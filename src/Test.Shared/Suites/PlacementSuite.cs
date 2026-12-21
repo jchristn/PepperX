@@ -13,7 +13,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Where the shards of an extent go (STORAGE_BACKEND_PLAN.md, ST5).
+    /// Where the shards of an extent go (archive/STORAGE_BACKEND_PLAN.md, ST5).
     /// </summary>
     public static class PlacementSuite
     {

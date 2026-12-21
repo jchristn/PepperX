@@ -802,7 +802,7 @@ Log:
 
 ## Relationship to the other plans
 
-`STORAGE_BACKEND_PLAN.md`: snapshots hold extents through references, so the distributed driver keeps their shards until
+`archive/STORAGE_BACKEND_PLAN.md`: snapshots hold extents through references, so the distributed driver keeps their shards until
 the reclaimer releases them; repair and scrub treat `Retained` extents like any other. `FILE_PROTOCOLS_PLAN.md`:
 filesystem containers are snapshotted as rows plus chunk extents, and SN15 exposes them to file clients.
 

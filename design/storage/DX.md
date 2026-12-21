@@ -1,6 +1,6 @@
 # Storage backend: developer experience design
 
-This is the output of ST26 in `STORAGE_BACKEND_PLAN.md`: the contract for everything a developer or operator writes
+This is the output of ST26 in `archive/STORAGE_BACKEND_PLAN.md`: the contract for everything a developer or operator writes
 against. Build it literally. Where this file and the plan disagree, this file wins, and the difference is listed in
 [Changes to the plan](#changes-to-the-plan).
 

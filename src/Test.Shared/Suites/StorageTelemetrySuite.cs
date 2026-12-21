@@ -15,7 +15,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// What controllers and storage nodes tell about distributed storage (STORAGE_BACKEND_PLAN.md, ST12.4, ST15, ST24.4).
+    /// What controllers and storage nodes tell about distributed storage (archive/STORAGE_BACKEND_PLAN.md, ST12.4, ST15, ST24.4).
     /// </summary>
     public static class StorageTelemetrySuite
     {

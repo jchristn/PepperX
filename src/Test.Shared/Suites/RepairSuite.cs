@@ -15,7 +15,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Repair of lost and damaged shards (STORAGE_BACKEND_PLAN.md, ST9 and ST10).
+    /// Repair of lost and damaged shards (archive/STORAGE_BACKEND_PLAN.md, ST9 and ST10).
     /// </summary>
     public static class RepairSuite
     {

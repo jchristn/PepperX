@@ -20,7 +20,7 @@ namespace PepperX.Bench.StorageCheck
     using Test.Shared.Legacy;
 
     /// <summary>
-    /// Short checks of the storage drivers, a few seconds each (STORAGE_BACKEND_PLAN.md, ST12.5, ST20, ST22.6). Everything runs on one
+    /// Short checks of the storage drivers, a few seconds each (archive/STORAGE_BACKEND_PLAN.md, ST12.5, ST20, ST22.6). Everything runs on one
     /// machine and one disk, so the numbers compare drivers with each other and say nothing about a cluster's throughput.
     /// Needs the PostgreSQL of docker/compose.test.yaml. Usage: dotnet run -c Release --project bench/storage-check
     /// </summary>

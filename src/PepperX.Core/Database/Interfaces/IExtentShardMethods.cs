@@ -8,7 +8,7 @@ namespace PepperX.Core.Database.Interfaces
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Rows that name the shards of extents, and the extents that no client wrote (STORAGE_BACKEND_PLAN.md, "States of a shard row").
+    /// Rows that name the shards of extents, and the extents that no client wrote (archive/STORAGE_BACKEND_PLAN.md, "States of a shard row").
     /// </summary>
     public interface IExtentShardMethods
     {

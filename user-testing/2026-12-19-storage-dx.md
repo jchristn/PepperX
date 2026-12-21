@@ -1,6 +1,6 @@
 # Simulated user testing: developer experience of the storage backend, 2026-12-19
 
-Item ST28 of `STORAGE_BACKEND_PLAN.md`. A developer who knows none of the code does the DX tasks of `design/storage/DX.md` from
+Item ST28 of `archive/STORAGE_BACKEND_PLAN.md`. A developer who knows none of the code does the DX tasks of `design/storage/DX.md` from
 the shipped documents alone, then provokes the documented errors and judges each message. The diagrams of ST29.6 are checked as well.
 
 ## Summary

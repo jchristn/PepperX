@@ -113,7 +113,7 @@ off by default.
 
 ## Product checklist
 
-"Node" in this plan means a controller as defined in `STORAGE_BACKEND_PLAN.md`: NFS and SMB listeners run on
+"Node" in this plan means a controller as defined in `archive/STORAGE_BACKEND_PLAN.md`: NFS and SMB listeners run on
 controllers, never on storage nodes. Each row is checked against the merged code before FP18 closes.
 
 | Surface | What this plan changes | Items |
@@ -634,7 +634,7 @@ Status: Not started · Depends on: FP0 · Size: XL
 - [ ] FP1.5 Root inode on creation; inode allocation.
 - [ ] FP1.6 Memory mode refuses `Kind = Filesystem` with 409 (F6).
 - [ ] FP1.7 Namespace manifests: inodes, directory entries, and chunk maps exported in batches to the `_system`
-      namespace (`STORAGE_BACKEND_PLAN.md` ST12.2) with a sequence number, so a rebuild from storage nodes restores the
+      namespace (`archive/STORAGE_BACKEND_PLAN.md` ST12.2) with a sequence number, so a rebuild from storage nodes restores the
       directory tree; the bound on what a rebuild can lose is documented, as for structured values.
 
 Acceptance: a filesystem container can be created, listed, backed up, and rebuilt; no chunk key is visible anywhere.
@@ -1052,7 +1052,7 @@ Log:
 
 ## Relationship to the other plans
 
-`STORAGE_BACKEND_PLAN.md` stores chunk extents like any other extent, so filesystems inherit replication, erasure
+`archive/STORAGE_BACKEND_PLAN.md` stores chunk extents like any other extent, so filesystems inherit replication, erasure
 coding, and repair. `SNAPSHOTS_AND_CLONES_PLAN.md` snapshots a filesystem container as a set of inode, dirent, and chunk
 rows, and exposes snapshots as a read-only `.snapshot` directory over NFS and as Previous Versions over SMB; that item
 lives in the snapshots plan and depends on FP7 and FP8.

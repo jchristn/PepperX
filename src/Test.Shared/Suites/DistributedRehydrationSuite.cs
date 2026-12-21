@@ -16,7 +16,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Finding extents again from the storage nodes alone (STORAGE_BACKEND_PLAN.md, ST13).
+    /// Finding extents again from the storage nodes alone (archive/STORAGE_BACKEND_PLAN.md, ST13).
     /// </summary>
     public static class DistributedRehydrationSuite
     {

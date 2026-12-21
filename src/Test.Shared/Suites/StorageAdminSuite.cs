@@ -15,7 +15,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Storage administration over REST, with a controller and storage nodes that talk HTTP (STORAGE_BACKEND_PLAN.md, ST4, ST8 to ST11, ST16).
+    /// Storage administration over REST, with a controller and storage nodes that talk HTTP (archive/STORAGE_BACKEND_PLAN.md, ST4, ST8 to ST11, ST16).
     /// </summary>
     public static class StorageAdminSuite
     {

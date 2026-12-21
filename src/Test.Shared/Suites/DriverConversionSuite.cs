@@ -24,7 +24,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The conversion of files of the old Disk driver (STORAGE_BACKEND_PLAN.md, ST14).
+    /// The conversion of files of the old Disk driver (archive/STORAGE_BACKEND_PLAN.md, ST14).
     /// </summary>
     public static class DriverConversionSuite
     {

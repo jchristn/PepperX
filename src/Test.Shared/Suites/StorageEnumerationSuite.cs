@@ -12,7 +12,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Every list of storage administration pages the same way (STORAGE_BACKEND_PLAN.md, ST16.2): rows that were all created in
+    /// Every list of storage administration pages the same way (archive/STORAGE_BACKEND_PLAN.md, ST16.2): rows that were all created in
     /// the same instant, read by skip and by token, in each order, with GET and with POST.
     /// </summary>
     public static class StorageEnumerationSuite

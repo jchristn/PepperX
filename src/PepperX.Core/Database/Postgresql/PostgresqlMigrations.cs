@@ -228,7 +228,7 @@ namespace PepperX.Core.Database.Postgresql
 
         #region Private-Methods
 
-        // STORAGE_BACKEND_PLAN.md ST3 to ST12. A pure addition: no existing row changes, and nothing in these tables is needed to read
+        // archive/STORAGE_BACKEND_PLAN.md ST3 to ST12. A pure addition: no existing row changes, and nothing in these tables is needed to read
         // what an earlier version wrote.
         private static List<string> StorageNodes()
         {

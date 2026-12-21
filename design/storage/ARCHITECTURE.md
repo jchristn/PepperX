@@ -1,6 +1,6 @@
 # Target architecture for the storage backend
 
-These are the diagrams that [`STORAGE_BACKEND_PLAN.md`](../../STORAGE_BACKEND_PLAN.md) (ST29.2 and ST29.3) was built
+These are the diagrams that [`archive/STORAGE_BACKEND_PLAN.md`](../../archive/STORAGE_BACKEND_PLAN.md) (ST29.2 and ST29.3) was built
 from. [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) has the product as it runs. One thing was built differently:
 in Memory mode payloads stay in `MemoryStore`, and the storage node that the API shows there is the process itself.
 Where [`REVIEW.md`](REVIEW.md) recommended something else, the text below says so and gives the finding's number.

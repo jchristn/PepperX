@@ -1,7 +1,7 @@
 # Review of the shard format and the write path (ST0.3)
 
 Reviewed on 2026-12-19, branch `feature/storage-backend` at `aeb7633f`, by a Claude agent (Opus 5.5) that did not write
-the plan. It covers the sections of [`STORAGE_BACKEND_PLAN.md`](../../STORAGE_BACKEND_PLAN.md) on the shard format,
+the plan. It covers the sections of [`archive/STORAGE_BACKEND_PLAN.md`](../../archive/STORAGE_BACKEND_PLAN.md) on the shard format,
 placement, writes, reads, erasure coding, deletes, repair, and rebuild, read against the code in `src/PepperX.Core`.
 Nothing was run. The findings come from reading.
 

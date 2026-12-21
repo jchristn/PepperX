@@ -1,6 +1,6 @@
 # Distributed storage: UX design
 
-Work item ST25 of `STORAGE_BACKEND_PLAN.md`. Build the dashboards, Grafana files, alerts, and operator-facing messages from
+Work item ST25 of `archive/STORAGE_BACKEND_PLAN.md`. Build the dashboards, Grafana files, alerts, and operator-facing messages from
 this file as written. Where it and the plan disagree, this file holds for what people see, and the last section lists the
 plan text to change.
 

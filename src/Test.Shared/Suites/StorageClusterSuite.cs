@@ -18,7 +18,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// How controllers find storage nodes, agree on their health, and deal with slow and busy ones (STORAGE_BACKEND_PLAN.md, ST3 and ST6).
+    /// How controllers find storage nodes, agree on their health, and deal with slow and busy ones (archive/STORAGE_BACKEND_PLAN.md, ST3 and ST6).
     /// </summary>
     public static class StorageClusterSuite
     {

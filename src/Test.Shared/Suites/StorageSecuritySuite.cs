@@ -18,7 +18,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// The connection between controllers and storage nodes (STORAGE_BACKEND_PLAN.md, ST19): TLS, and changing the cluster key while
+    /// The connection between controllers and storage nodes (archive/STORAGE_BACKEND_PLAN.md, ST19): TLS, and changing the cluster key while
     /// the cluster works. Single requests with bad signatures are in the StorageNode suite.
     /// </summary>
     public static class StorageSecuritySuite

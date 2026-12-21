@@ -15,7 +15,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// Emptying storage nodes and volumes, evening out volumes, and protecting extents anew (STORAGE_BACKEND_PLAN.md, ST4 and ST11).
+    /// Emptying storage nodes and volumes, evening out volumes, and protecting extents anew (archive/STORAGE_BACKEND_PLAN.md, ST4 and ST11).
     /// </summary>
     public static class RebalanceSuite
     {

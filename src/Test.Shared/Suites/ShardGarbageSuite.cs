@@ -13,7 +13,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// What is left behind: files without a row, rows without a file, and writes that never ended (STORAGE_BACKEND_PLAN.md, ST8).
+    /// What is left behind: files without a row, rows without a file, and writes that never ended (archive/STORAGE_BACKEND_PLAN.md, ST8).
     /// </summary>
     public static class ShardGarbageSuite
     {

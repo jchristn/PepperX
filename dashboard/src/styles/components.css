@@ -3761,29 +3761,29 @@ mark {
 
 .objects-drop-hint {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-xs) var(--spacing-lg);
+  flex-direction: column;
+  gap: var(--spacing-xs);
   font-size: var(--font-size-sm);
 }
 
+/* One URL to a line, each the full width, so long container names stay readable. */
 .url-lines {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-xs) var(--spacing-lg);
+  flex-direction: column;
+  gap: var(--spacing-xs);
   min-width: 0;
 }
 
 .url-line {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
 }
 
 .url-line-label {
+  flex: 0 0 4ch;
   font-size: var(--font-size-xs);
   font-weight: 600;
   text-transform: uppercase;
@@ -3795,7 +3795,8 @@ mark {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 48ch;
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: var(--font-size-sm);
 }
 

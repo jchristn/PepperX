@@ -1,6 +1,6 @@
 # Simulated user testing: storage in both dashboards, 2026-12-19
 
-Items ST27.1 and ST21.5 of `STORAGE_BACKEND_PLAN.md`. An operator who knows none of the code walks the journeys of
+Items ST27.1 and ST21.5 of `archive/STORAGE_BACKEND_PLAN.md`. An operator who knows none of the code walks the journeys of
 `design/storage/UX.md` on running processes, in the node dashboard and in the Warden dashboard. Findings of
 `2026-12-19-storage-dx.md` are not repeated.
 
