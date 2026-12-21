@@ -6155,6 +6155,52 @@
           ]
         },
         {
+          "name": "Roll back (dry run)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshots/{{snapshotId}}/rollback",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshots",
+                "{{snapshotId}}",
+                "rollback"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"DryRun\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "id": "7b65b1d3-d231-546b-bfb4-927b0b91c97f",
           "name": "Roll back to the snapshot",
           "request": {
@@ -6591,6 +6637,52 @@
               }
             }
           ]
+        },
+        {
+          "name": "Preview a schedule's keep rules",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{restUrl}}/v1.0/containers/pm-{{runId}}/snapshot-schedules/pm-nightly/preview",
+              "host": [
+                "{{restUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "containers",
+                "pm-{{runId}}",
+                "snapshot-schedules",
+                "pm-nightly",
+                "preview"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Cron\": \"0 2 * * *\",\n  \"KeepDaily\": 7\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tenantAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
         },
         {
           "id": "7bd1276f-7ce3-5099-8580-376eae1113cd",

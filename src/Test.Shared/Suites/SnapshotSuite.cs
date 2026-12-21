@@ -419,7 +419,15 @@ namespace Test.Shared.Suites
                 await WriteAsync(rig, c.Name, "c", "added", ct);
                 await DurableTestHelper.SeedAsync(rig.Stack.Db, c.Id, "h", DurableTestHelper.Hash("f", "2", "g", "3"), ct);
 
+                SnapshotRollbackResult dry = await rig.Snapshots.RollbackAsync(c.Name, "good", new SnapshotRollbackRequest { DryRun = true }, ct);
+                Check.True(dry.DryRun && dry.SafetySnapshotId == null, "a dry run takes no safety snapshot");
+                Check.Equal("a:Restore,b:Restore,c:Delete,h:Restore", String.Join(",", dry.Changes!.Select(x => x.Key + ":" + x.Change).OrderBy(x => x, StringComparer.Ordinal)), "what a rollback would change");
+                Check.True(dry.KeysRestored == 3 && dry.KeysDeleted == 1 && dry.KeysUnchanged == 1 && !dry.ChangesTruncated, "its counts");
+                Check.Equal("a2", await ReadTextAsync(rig, c.Name, "a", ct), "and it changed nothing");
+                Check.Equal("added", await ReadTextAsync(rig, c.Name, "c", ct), "nor deleted anything");
+
                 SnapshotRollbackResult result = await rig.Snapshots.RollbackAsync(c.Name, "good", null, ct);
+                Check.True(!result.DryRun && result.Changes == null, "a real rollback lists no changes");
                 Check.Equal(3L, result.KeysRestored, "a, b, and h restored");
                 Check.Equal(1L, result.KeysDeleted, "c deleted");
                 Check.Equal(1L, result.KeysUnchanged, "same left alone");
@@ -597,6 +605,16 @@ namespace Test.Shared.Suites
                 EnumerationResult<Snapshot> taken = await rig.Snapshots.ListAsync(c.Name, new SnapshotListRequest { Kind = SnapshotKindEnum.Scheduled }, null, ct);
                 Check.Equal(1, taken.Objects.Count, "keep-last 1 leaves one");
                 Check.Equal(after.LastSnapshotId!, taken.Objects[0].Id, "the newest");
+
+                SnapshotSchedulePreview one = await rig.Snapshots.PreviewScheduleAsync(c.Name, new SnapshotScheduleRequest { Name = "every-minute", Cron = "* * * * *", KeepLast = 1 }, ct);
+                Check.True(one.Kept == 1 && one.Deleted == 1 && one.Snapshots[0].Id == after.LastSnapshotId, "the next run would replace the one kept");
+                SnapshotSchedulePreview all = await rig.Snapshots.PreviewScheduleAsync(c.Name, new SnapshotScheduleRequest { Name = "every-minute", Cron = "* * * * *" }, ct);
+                Check.True(all.Kept == 2 && all.Deleted == 0, "without a rule both are kept");
+                SnapshotSchedulePreview unsaved = await rig.Snapshots.PreviewScheduleAsync(c.Name, new SnapshotScheduleRequest { Name = "unsaved", Cron = "* * * * *", KeepLast = 1 }, ct);
+                Check.True(unsaved.Kept == 1 && unsaved.Deleted == 0, "a schedule not saved yet has only its next snapshot");
+                PepperXException taken2 = await CatchAsync(() => rig.Snapshots.PutScheduleAsync(c.Name, new SnapshotScheduleRequest { Name = "every-minute", Cron = "@daily", CreateOnly = true }, ct), "CreateOnly refuses a name in use");
+                Check.Equal(409, taken2.StatusCode, "409");
+                Check.Equal("* * * * *", (await rig.Snapshots.ReadScheduleAsync(c.Name, "every-minute", ct)).Cron, "and leaves the schedule");
                 await rig.Snapshots.DeleteScheduleAsync(c.Name, "every-minute", ct);
             });
 
@@ -706,6 +724,26 @@ namespace Test.Shared.Suites
                 Snapshot snap = await capture;
                 Check.Equal(2L, snap.ObjectCount, "both values counted");
                 Check.Equal(2L, await rig.Snapshots_CountEntriesAsync(snap.Id, ct), "both values entered");
+            });
+
+            yield return Shared("T-SNP-47", "A key overwritten and one deleted after the instant do not make the capture start over", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                for (int i = 0; i < 30; i++) await WriteAsync(rig, c.Name, "k" + i.ToString("00"), "old", ct);
+                Snapshot row = new Snapshot { Id = IdGenerator.GenerateSnapshotId(), ContainerId = c.Id, ContainerName = c.Name, Name = "busy", State = SnapshotStateEnum.Capturing, CreatedUtc = DateTime.UtcNow };
+                Check.True(await rig.Stack.Db.Snapshots!.CreateAsync(row, ct), "registered");
+                OverwritingSink sink = new OverwritingSink(async () =>
+                {
+                    await WriteAsync(rig, c.Name, "k05", "new", ct);
+                    await WriteAsync(rig, c.Name, "k25", "new", ct);
+                    await rig.Stack.Deletes.DeleteAsync(c.Name, "k26", ct);
+                });
+                SnapshotCaptureResult captured = await rig.Stack.Db.Snapshots!.CaptureAsync(row, sink, 5000, 1, 10, ct);
+                Check.Equal(30L, captured.ObjectCount, "every key");
+                row.AsOfUtc = captured.AsOfUtc;
+                row.ObjectCount = captured.ObjectCount;
+                Check.NotNull(await rig.Stack.Db.Snapshots!.CompleteAsync(row, null, ct), "ready");
+                foreach (string key in new string[] { "k05", "k25", "k26" }) Check.Equal("old", await SnapshotTextAsync(rig, c.Name, row.Id, key, ct), key + " as it was at the instant");
             });
 
             yield return Shared("T-SNP-46", "Giving up a stale capture leaves a snapshot that became ready alone", async (rig, ct) =>
@@ -866,6 +904,10 @@ namespace Test.Shared.Suites
                 Check.Equal("nightly", (string)schedule["Name"]!, "named by the path");
                 HttpResponseMessage replaced = await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly", Json("{\"Cron\":\"0 3 * * *\",\"KeepDaily\":7}"), ct);
                 Check.Equal(HttpStatusCode.OK, replaced.StatusCode, "schedule replaced: 200");
+                Check.Equal(HttpStatusCode.Conflict, (await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly", Json("{\"Cron\":\"0 4 * * *\",\"CreateOnly\":true}"), ct)).StatusCode, "CreateOnly: 409");
+                HttpResponseMessage preview = await client.PostAsync("/v1.0/containers/" + name + "/snapshot-schedules/nightly/preview", Json("{\"Cron\":\"0 3 * * *\",\"KeepDaily\":7}"), ct);
+                Check.Equal(HttpStatusCode.OK, preview.StatusCode, "preview");
+                Check.Equal(1, (int)JsonNode.Parse(await preview.Content.ReadAsStringAsync(ct))!["Kept"]!, "preview counts the next snapshot");
                 HttpResponseMessage zero = await client.PutAsync("/v1.0/containers/" + name + "/snapshot-schedules/zero", Json("{\"Cron\":\"0 2 * * *\",\"KeepLast\":0}"), ct);
                 Check.Equal(HttpStatusCode.BadRequest, zero.StatusCode, "a keep rule of 0 is refused");
                 Check.True((await zero.Content.ReadAsStringAsync(ct)).Contains("KeepLast takes 1 to 10000; leave it out to keep every snapshot.", StringComparison.Ordinal), "the reason says to leave it out");
@@ -1493,6 +1535,42 @@ namespace Test.Shared.Suites
         private static async Task MakeDueAsync(Rig rig, string scheduleId, CancellationToken ct)
         {
             await DurableTestHelper.ScalarAsync(rig.Stack.Db, "UPDATE snapshot_schedules SET next_run_utc = now() - interval '1 second' WHERE id = @p0;", ct, scheduleId).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Runs an action once, after a capture has fixed its instant and before it enters anything.
+        /// </summary>
+        private sealed class OverwritingSink : PepperX.Core.Database.Interfaces.IBackupCaptureSink
+        {
+            private readonly Func<Task> _Change;
+            private bool _Done = false;
+
+            internal OverwritingSink(Func<Task> change)
+            {
+                _Change = change;
+            }
+
+            public async Task OnProgressAsync(long planned, long processed, CancellationToken token)
+            {
+                if (_Done) return;
+                _Done = true;
+                await _Change().ConfigureAwait(false);
+            }
+
+            public Task OnObjectAsync(BackupObjectRecord record, CancellationToken token)
+            {
+                return Task.CompletedTask;
+            }
+
+            public Task<BackupSnapshotCapture> WriteSnapshotAsync(Extent row, ValueEnvelope value, CancellationToken token)
+            {
+                throw new NotSupportedException();
+            }
+
+            public Task OnRestartAsync(CancellationToken token)
+            {
+                return Task.CompletedTask;
+            }
         }
 
         private sealed class Rig : IDisposable

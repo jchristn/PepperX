@@ -407,6 +407,9 @@ rules leave it until the operation ends.
    instead of copying it.
 4. `SnapshotRolledBack` is published.
 
+**See it first.** With `"DryRun": true` nothing changes and no safety snapshot is taken: the answer counts, and lists up to
+1000 of, the keys a rollback now would restore or delete. Both dashboards show it before you confirm.
+
 The result counts `KeysRestored`, `KeysDeleted`, `KeysUnchanged`, `ExpiredSkipped`, and `Failed`, with up to 100
 `Warnings` naming keys that failed, and `Succeeded` (true when `Failed` is 0). A key that fails does not stop the
 others, and the answer is `200` either way: check `Succeeded`.
@@ -551,6 +554,10 @@ snapshot any rule keeps is kept, and the rest of the schedule's snapshots are de
 the schedule takes stays until its own expiry or deletion; leave the rules out to keep everything. A manual snapshot is never pruned by a schedule. A run that
 fails records `LastError` on the schedule (`GET .../snapshot-schedules/{name}`), and the next run comes at the next
 cron time. Runs missed while no controller was running are taken as one run, at the next maintenance pass. Deleting a schedule leaves the snapshots it took.
+
+A `PUT` replaces a schedule of the same name, keep rules included; `"CreateOnly": true` refuses instead (`409 Conflict`). To
+see what a change of keep rules would delete, `POST` the same body to `.../snapshot-schedules/{name}/preview`: it saves
+nothing and names the snapshots the next run would delete, with the least space that frees.
 
 **Who runs them.** Schedules, keep rules, and expiry run in the janitor's snapshot maintenance, every
 `Cluster.JanitorIntervalSeconds`, on every controller. In Durable mode each due run is claimed in PostgreSQL, so exactly

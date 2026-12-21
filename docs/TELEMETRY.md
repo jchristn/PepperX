@@ -802,6 +802,7 @@ under **Alerting**. To be notified, add a contact point and a notification polic
 | Scheduled snapshot failed | A scheduled capture or schedule run failed in the last hour | warning | `GET /v1.0/containers/{c}/snapshot-schedules/{name}` shows `LastError`; the node log has the reason |
 | Snapshot fence stall over the limit | A capture's fence was not taken within `Snapshots.MaxCaptureStallMs` in the last 15 minutes | warning | Captures retry up to `Snapshots.CaptureAttempts` times; a container under heavy writes may need a higher limit or a quieter time for its schedule |
 | Clone stuck | A clone copy has run for more than 1 hour | warning | `GET /v1.0/containers/{c}/clone` shows its progress; a copy whose node stopped is marked `Failed` after `Snapshots.StaleJobSeconds` |
+| Clone, rollback, or restore failed | One failed, in whole or for some keys, in the last 15 minutes | warning | The result's `Warnings` name the keys; for a clone, `GET .../clone` shows `Error` |
 
 A storage node whose protocol version a controller cannot speak counts as down, and
 `GET /v1.0/admin/storage/nodes/{storageNodeId}` names both versions.

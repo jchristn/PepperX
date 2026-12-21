@@ -86,6 +86,7 @@ import {
   toSnapshotRestoreResult,
   toSnapshotRollbackResult,
   toSnapshotSchedule,
+  toSnapshotSchedulePreview,
   toObjectVersionPage,
   toRetention,
   toVersionRestoreResult,
@@ -131,6 +132,7 @@ import type {
   SnapshotRollbackResult,
   SnapshotSchedule,
   SnapshotScheduleListRequest,
+  SnapshotSchedulePreview,
   SnapshotScheduleRequest,
   WaitForCloneOptions,
   ClusterSettings,
@@ -1179,6 +1181,19 @@ export class PepperXClient extends PepperXStorageClient {
   /** Create or replace a snapshot schedule. */
   async putSnapshotSchedule(container: string, schedule: string, request: SnapshotScheduleRequest): Promise<SnapshotSchedule> {
     return toSnapshotSchedule((await this.snapshotSend('PUT', schedulePath(container, schedule), snapshotScheduleToWire(request)))!);
+  }
+
+  /**
+   * Show which of a schedule's snapshots its next run would keep and delete if it were saved as given. Saves nothing; the
+   * schedule need not exist yet.
+   */
+  async previewSnapshotSchedule(
+    container: string,
+    schedule: string,
+    request: SnapshotScheduleRequest,
+  ): Promise<SnapshotSchedulePreview> {
+    const path = `${schedulePath(container, schedule)}/preview`;
+    return toSnapshotSchedulePreview((await this.snapshotSend('POST', path, snapshotScheduleToWire(request)))!);
   }
 
   /** Read a snapshot schedule by name or identifier, with its next and last run, or null when it does not exist. */

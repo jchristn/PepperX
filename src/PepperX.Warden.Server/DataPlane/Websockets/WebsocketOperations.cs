@@ -525,7 +525,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                         if (body == null) return BadRequest("Body must be an object.");
                         WebsocketEnvelope.Canonicalize(body, "Keys", "KeysBase64", "Prefix", "All", "TargetContainer", "Overwrite");
                         bool retired = !await _Snapshots.IsLiveAsync(tenantId, container, token).ConfigureAwait(false);
-                        GatewayDecision? refusal = await _Snapshots.RestoreTargetAsync(state, context, scope, body, retired, token).ConfigureAwait(false);
+                        GatewayDecision? refusal = await _Snapshots.RestoreTargetAsync(state, context, scope, body, container, request.Snapshot, retired, token).ConfigureAwait(false);
                         if (refusal != null) return Answer(state, refusal, null);
                         state.AcceptedAudit = RestSnapshotRoutes.AuditOf(context, "SnapshotRestore", container, request.Snapshot);
                         break;

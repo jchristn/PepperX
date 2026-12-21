@@ -27,6 +27,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Whether the schedule runs.</summary>
         public bool Enabled { get; set; } = true;
 
+        /// <summary>Refuse (409) when a schedule of this name exists, instead of replacing it.</summary>
+        public bool CreateOnly { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

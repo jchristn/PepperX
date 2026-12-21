@@ -17090,6 +17090,42 @@
               "id": "52fb81dd-a72f-5771-82e5-c3bfd4e71b8d"
             },
             {
+              "name": "Roll back (dry run)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshots/{{snapshot}}/rollback",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshots",
+                    "{{snapshot}}",
+                    "rollback"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"DryRun\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
               "name": "Roll back to the snapshot",
               "event": [
                 {
@@ -17923,6 +17959,42 @@
                 }
               ],
               "id": "0bee7ae2-a120-5927-a13f-77ec30a9eb87"
+            },
+            {
+              "name": "Preview a schedule's keep rules",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/snapshot-schedules/{{schedule}}/preview",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "snapshot-schedules",
+                    "{{schedule}}",
+                    "preview"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Cron\": \"0 2 * * *\",\n  \"KeepDaily\": 7\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
             },
             {
               "name": "Put snapshot schedule (bad cron, 400)",

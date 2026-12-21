@@ -522,6 +522,7 @@ snapshot operation on its container. `Editor` and `Viewer` hold none.
 | `GET /v1.0/containers/{c}/snapshot-schedules` | `SnapshotScheduleList` | `Snapshot:Read` |
 | `POST /v1.0/containers/{c}/snapshot-schedules/enumerate` | `SnapshotScheduleEnumerate` | `Snapshot:Read` |
 | `GET /v1.0/containers/{c}/snapshot-schedules/{name}` | `SnapshotScheduleRead` | `Snapshot:Read` |
+| `POST /v1.0/containers/{c}/snapshot-schedules/{name}/preview` | `SnapshotSchedulePreview` | `Snapshot:Read` |
 | `PUT /v1.0/containers/{c}/snapshot-schedules/{name}` | `SnapshotScheduleUpdate` | `Snapshot:Admin` |
 | `DELETE /v1.0/containers/{c}/snapshot-schedules/{name}` | `SnapshotScheduleDelete` | `Snapshot:Admin` |
 | `GET /v1.0/snapshots` (`container`, `containers=a,b`, `maxResults`, `continuationToken`, `kind`) | `SnapshotListAll` | Narrowed to the tenant's containers whose snapshots the caller may read, including containers deleted since |
@@ -540,7 +541,7 @@ and marks the row `Active` when it accepts. A clone the controller refuses (no s
 its mode) removes the row, is audited as `ContainerProvisionFailed`, and returns the controller's answer. A clone that was waited
 for and whose copy failed (`409 CloneFailed`) stays the tenant's container, to read and delete. `GET .../clone` reads the clone record of a container made by a clone, with the source
 container's frontend name. `POST .../restore` with a `TargetContainer` that does not exist creates it in the tenant
-the same way.
+the same way, once Warden has checked that the request selects something and that the snapshot is `Ready`.
 
 **Ownership.** Warden records which tenant owns each snapshot (`snapshotownership`) and each backup
 (`backupownership`) in its database, in all four providers (schema version 4). It writes a row when it sees a snapshot
@@ -556,7 +557,7 @@ deletes a container, its snapshots and backups stay the tenant's:
 
 **Audit.** A snapshot taken (`SnapshotCreated`), a snapshot deleted (`SnapshotDeleted`), a rollback
 (`SnapshotRolledBack`), a restore (`SnapshotRestored`), and a clone (`ContainerCloned`) are audited when the
-controller accepts them, with the frontend container name; denials are audited as `AuthorizationDenied` like every
+controller accepts them, with the frontend container name (a rollback with `DryRun` changes nothing and is not); denials are audited as `AuthorizationDenied` like every
 other data-plane denial. Reads are in request history only.
 
 **Other protocols.**

@@ -1312,6 +1312,24 @@ class SnapshotObjectRecord:
 
 
 @dataclass
+class SnapshotRollbackChange:
+    """A key that a rollback would change. ``change`` is ``Restore`` (the snapshot's value is written over the live one,
+    or a missing key comes back) or ``Delete`` (the snapshot does not hold the key). ``key`` is None when it is not valid
+    UTF-8; its bytes are then in ``key_base64``."""
+
+    key: str | None = None
+    key_base64: str | None = None
+    change: str = "Restore"
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotRollbackChange:
+        """Build from the server's JSON representation."""
+        return SnapshotRollbackChange(
+            key=data.get("Key"), key_base64=data.get("KeyBase64"), change=data.get("Change", "Restore")
+        )
+
+
+@dataclass
 class SnapshotRollbackResult:
     """The outcome of rolling a container back to a snapshot. ``safety_snapshot_id`` names the snapshot taken first
     (roll back to it to undo), or None when ``preserve_current`` was False."""
@@ -1330,6 +1348,11 @@ class SnapshotRollbackResult:
     ``succeeded`` or ``failed``."""
     warnings: list[str] = field(default_factory=list)
     duration_ms: float = 0.0
+    dry_run: bool = False
+    """True when nothing was changed: the counts are what a rollback at that moment would have done."""
+    changes: list[SnapshotRollbackChange] | None = None
+    """For a dry run, up to 1000 of the keys a rollback would change; None otherwise."""
+    changes_truncated: bool = False
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> SnapshotRollbackResult:
@@ -1347,6 +1370,32 @@ class SnapshotRollbackResult:
             succeeded=bool(data.get("Succeeded", (data.get("Failed") or 0) == 0)),
             warnings=list(data.get("Warnings") or []),
             duration_ms=float(data.get("DurationMs", 0) or 0),
+            dry_run=bool(data.get("DryRun", False)),
+            changes=None
+            if data.get("Changes") is None
+            else [SnapshotRollbackChange.from_wire(change) for change in data["Changes"]],
+            changes_truncated=bool(data.get("ChangesTruncated", False)),
+        )
+
+
+@dataclass
+class SnapshotSchedulePreview:
+    """What a schedule's next run would keep and delete. ``kept`` counts the snapshot that run takes; ``freed_bytes`` is
+    the least that deleting ``snapshots`` (newest first) frees, by the last measurement."""
+
+    kept: int = 0
+    deleted: int = 0
+    freed_bytes: int = 0
+    snapshots: list[Snapshot] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotSchedulePreview:
+        """Build from the server's JSON representation."""
+        return SnapshotSchedulePreview(
+            kept=data.get("Kept", 0),
+            deleted=data.get("Deleted", 0),
+            freed_bytes=data.get("FreedBytes", 0),
+            snapshots=[Snapshot.from_wire(item) for item in data.get("Snapshots") or []],
         )
 
 
@@ -1660,16 +1709,20 @@ class SnapshotScheduleListRequest:
 @dataclass
 class SnapshotRollbackRequest:
     """A rollback request. With ``preserve_current`` (the default) a safety snapshot of the container is taken first,
-    named ``safety_snapshot_name`` when given."""
+    named ``safety_snapshot_name`` when given. With ``dry_run`` nothing is changed and no safety snapshot is taken: the
+    result says what a rollback now would do."""
 
     preserve_current: bool = True
     safety_snapshot_name: str | None = None
+    dry_run: bool = False
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
         body: dict[str, Any] = {"PreserveCurrent": self.preserve_current}
         if self.safety_snapshot_name is not None:
             body["SafetySnapshotName"] = self.safety_snapshot_name
+        if self.dry_run:
+            body["DryRun"] = True
         return body
 
 
@@ -1722,7 +1775,8 @@ class CloneCreateRequest:
 
 @dataclass
 class SnapshotScheduleRequest:
-    """A schedule's settings; the name comes from the path. ``cron`` is required."""
+    """A schedule's settings; the name comes from the path. ``cron`` is required. With ``create_only`` the server refuses
+    (409) a name that exists instead of replacing that schedule."""
 
     cron: str = ""
     keep_last: int | None = None
@@ -1730,6 +1784,7 @@ class SnapshotScheduleRequest:
     keep_daily: int | None = None
     keep_weekly: int | None = None
     enabled: bool = True
+    create_only: bool = False
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON shape the server expects."""
@@ -1742,6 +1797,8 @@ class SnapshotScheduleRequest:
         ):
             if value is not None:
                 body[name] = value
+        if self.create_only:
+            body["CreateOnly"] = True
         return body
 
 

@@ -1789,6 +1789,7 @@ the container had, and `GET /v1.0/snapshots` still lists it.
 | `PUT /v1.0/containers/{container}/snapshot-schedules/{schedule}` | Create (`201`) or replace (`200`) a schedule |
 | `GET /v1.0/containers/{container}/snapshot-schedules/{schedule}` | Read a schedule by name or `sch_` identifier |
 | `DELETE /v1.0/containers/{container}/snapshot-schedules/{schedule}` | Delete a schedule. `204` |
+| `POST /v1.0/containers/{container}/snapshot-schedules/{schedule}/preview` | What the next run would keep and delete if the schedule were saved with this body |
 | `GET /v1.0/snapshots` | List every container's snapshots, newest first. Query: `maxResults`, `continuationToken`, `skip`, `kind`, `container`, `containers` |
 | `GET /v1.0/snapshots/{id}` | Read a snapshot by identifier |
 | `DELETE /v1.0/snapshots/{id}` | Delete a snapshot by identifier. `204` |
@@ -1950,6 +1951,7 @@ deleted, and unchanged keys are left alone. Writes made while it runs are not he
 |---|---|---|
 | `PreserveCurrent` | bool | Default `true`: take a `Safety` snapshot of the container first, so the rollback can be undone by rolling back to it |
 | `SafetySnapshotName` | string | Name of the safety snapshot. Default `pre-rollback-<time>` |
+| `DryRun` | bool | Default `false`. `true` changes nothing, takes no safety snapshot, and answers what a rollback now would do |
 
 ```bash
 curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-migration/rollback' \
@@ -1972,6 +1974,12 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
   "DurationMs": 412.5
 }
 ```
+
+With `DryRun`, the counts are what a rollback at that moment would do (writes made since can change them), `DryRun` is
+true, and `Changes` lists up to 1000 of the keys it would change: `{"Key":"2026/a.txt","Change":"Restore"}`, where
+`Restore` writes the snapshot's value over a live one that differs or brings a missing key back, and `Delete` removes a key
+the snapshot does not hold. A key that is not valid UTF-8 has a null `Key` and its bytes in `KeyBase64`. `ChangesTruncated`
+is true when there were more. A dry run publishes no event.
 
 The answer is `200` even when some keys failed: check `Succeeded` (true when `Failed` is 0). `Warnings` holds up
 to 100 messages about keys that failed. To undo a rollback, roll back to its safety snapshot without taking another:
@@ -2130,6 +2138,7 @@ from the path; a `Name` in the body must match it or be left out. A schedule nam
 | `KeepLast` | int | Keep the newest N scheduled snapshots |
 | `KeepHourly`, `KeepDaily`, `KeepWeekly` | int | Keep the newest snapshot of each of the last N hours, days, and ISO weeks |
 | `Enabled` | bool | Default `true` |
+| `CreateOnly` | bool | Default `false`. `true` answers `409 Conflict` when the schedule exists, instead of replacing it |
 
 The keep rules take 1 to 10000 and combine: a snapshot any rule keeps is kept. With no keep rule, every snapshot
 the schedule takes stays until its own expiry; leave the rules out to keep everything (`0` is refused, because it
@@ -2140,6 +2149,12 @@ would keep nothing). An invalid cron or keep rule is `400 BadRequest`. A schedul
 curl -X PUT 'http://127.0.0.1:8000/v1.0/containers/reports/snapshot-schedules/nightly' \
   -H 'Content-Type: application/json' -d '{"Cron":"0 2 * * *","KeepDaily":7,"KeepWeekly":4}'
 ```
+
+`POST .../snapshot-schedules/{schedule}/preview` takes the same body, saves nothing, and answers what the next run would do
+with those rules: `{"Kept":7,"Deleted":1,"FreedBytes":1048576,"Snapshots":[...]}`. `Kept` counts the snapshot that run
+takes, and `Snapshots` holds the ones it would delete, newest first. `FreedBytes` is the least that frees: it adds the
+`ExclusiveBytes` last measured, so bytes that several of the deleted snapshots share are left out. The schedule need not
+exist yet.
 
 ```json
 {

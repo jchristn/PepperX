@@ -116,6 +116,7 @@ export {
   toSnapshotRestoreResult,
   toSnapshotRollbackResult,
   toSnapshotSchedule,
+  toSnapshotSchedulePreview,
 } from './mappers.js';
 export type {
   NotificationListener,
@@ -188,10 +189,12 @@ export type {
   SnapshotObjectRecord,
   SnapshotRestoreRequest,
   SnapshotRestoreResult,
+  SnapshotRollbackChange,
   SnapshotRollbackRequest,
   SnapshotRollbackResult,
   SnapshotSchedule,
   SnapshotScheduleListRequest,
+  SnapshotSchedulePreview,
   SnapshotScheduleRequest,
   SnapshotState,
   WaitForCloneOptions,

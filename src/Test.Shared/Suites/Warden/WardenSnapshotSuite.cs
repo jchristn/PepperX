@@ -246,6 +246,20 @@ namespace Test.Shared.Suites.Warden
                     Check.False(all.Contains(firstId, StringComparison.Ordinal), "B's WebSocket list leaves out A's snapshot: " + all);
                 }
 
+                // A dry run changes nothing and is not audited; a keep-rule preview names the tenant's container.
+                string dry = (await RawAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/rollback", adminA, "{\"DryRun\":true}", ct).ConfigureAwait(false)).Body;
+                Check.True(dry.Contains("\"Change\":\"Restore\"", StringComparison.Ordinal) && !dry.Contains("wx-", StringComparison.Ordinal), "dry run: " + dry);
+                Check.Equal("v2", await ReadAsync(h, adminA, "/v1.0/containers/orders/object?key=k", ct).ConfigureAwait(false), "nothing rolled back");
+                EnumerationResult<AuditRecord> audited = await h.Server.Database!.AuditRecords.EnumerateAsync(null, new EnumerationQuery { MaxResults = 1000 }, ct).ConfigureAwait(false);
+                foreach (AuditRecord record in audited.Objects) Check.False(record.EventType == AuditEventTypeEnum.SnapshotRolledBack, "a dry run is not audited as a rollback");
+                Check.Equal("1", Text(await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshot-schedules/nightly/preview", adminA, "{\"Cron\":\"@daily\",\"KeepDaily\":7}", 200, ct).ConfigureAwait(false), "Kept"), "preview");
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshot-schedules/nightly/preview", adminB, "{\"Cron\":\"@daily\"}", 404, ct).ConfigureAwait(false);
+
+                // A restore the node would refuse leaves no empty target behind.
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{\"TargetContainer\":\"orders-empty\"}", 400, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/nope/restore", adminA, "{\"TargetContainer\":\"orders-empty\",\"All\":true}", 404, ct).ConfigureAwait(false);
+                Check.True(await h.Server.Namespace!.ResolveAsync(a.Id, "orders-empty", ct).ConfigureAwait(false) == null, "no container for a refused restore");
+
                 // A rollback; its safety snapshot is the tenant's too.
                 JsonElement rolled = await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/rollback", adminA, "{}", 200, ct).ConfigureAwait(false);
                 Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders/object?key=k", ct).ConfigureAwait(false), "rolled back");

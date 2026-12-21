@@ -224,6 +224,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             string path = RestDecisionHandler.CanonicalPath(route, gateway.Path, container.BackendName);
             string? query = null;
             JsonObject? body = null;
+            bool dryRun = false;
             switch (scope.RequestType)
             {
                 case OperationScopeMap.CloneFromSnapshotRequestType:
@@ -235,7 +236,11 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     break;
 
                 case "SnapshotRollback":
-                    state.AcceptedOwnership = PendingOwnership.Record(OwnershipKindEnum.Snapshot, container, "SafetySnapshotId");
+                    // A dry run changes nothing, so it is no rollback to audit and has no safety snapshot to own.
+                    GatewayDecision? unread = _Surface.ReadJson(gateway, state, context, out body);
+                    if (unread != null) return unread;
+                    dryRun = RestPayload.GetBool(body!, "DryRun");
+                    if (!dryRun) state.AcceptedOwnership = PendingOwnership.Record(OwnershipKindEnum.Snapshot, container, "SafetySnapshotId");
                     break;
 
                 case "SnapshotDelete":
@@ -246,7 +251,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 case "SnapshotRestore":
                     GatewayDecision? refusal = _Surface.ReadJson(gateway, state, context, out body);
                     if (refusal != null) return refusal;
-                    refusal = await RestoreTargetAsync(state, context, scope, body!, retired, token).ConfigureAwait(false);
+                    refusal = await RestoreTargetAsync(state, context, scope, body!, container, snapshot, retired, token).ConfigureAwait(false);
                     if (refusal != null) return refusal;
                     break;
 
@@ -275,7 +280,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                     break;
             }
 
-            state.AcceptedAudit = AuditOf(context, scope.RequestType, container, snapshot);
+            state.AcceptedAudit = dryRun ? null : AuditOf(context, scope.RequestType, container, snapshot);
             state.Mode = scope.RequestType == "SnapshotObjectRead" || scope.RequestType == "SnapshotObjectHead" ? RestRewriteModeEnum.Headers : RestRewriteModeEnum.Json;
             bool list = scope.RequestType == "SnapshotList" || scope.RequestType == "SnapshotObjectList" || scope.RequestType == "SnapshotScheduleList"
                 || scope.RequestType == "SnapshotEnumerate" || scope.RequestType == "SnapshotObjectEnumerate" || scope.RequestType == "SnapshotScheduleEnumerate";
@@ -527,10 +532,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         /// <param name="context">Request.</param>
         /// <param name="scope">The restore's classification.</param>
         /// <param name="body">The restore body, rewritten in place.</param>
+        /// <param name="container">The snapshot's container.</param>
+        /// <param name="snapshot">Snapshot name or ID.</param>
         /// <param name="retired">Whether the snapshot's container was deleted.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>A refusal, or null to go on.</returns>
-        public async Task<GatewayDecision?> RestoreTargetAsync(RestRequestState state, RequestContext context, OperationScope scope, JsonObject body, bool retired, CancellationToken token)
+        public async Task<GatewayDecision?> RestoreTargetAsync(RestRequestState state, RequestContext context, OperationScope scope, JsonObject body, FrontendContainer container, string? snapshot, bool retired, CancellationToken token)
         {
             string? target = RestPayload.GetString(body, "TargetContainer");
             if (String.IsNullOrEmpty(target))
@@ -542,6 +549,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             FrontendContainer? into = await _Surface.Namespace.ResolveAsync(context.TenantId!, target, token).ConfigureAwait(false);
             if (into == null)
             {
+                (int status, string error, string message)? refused = await RestoreRefusalAsync(container, snapshot, body, token).ConfigureAwait(false);
+                if (refused != null) return _Surface.Error(state, context, refused.Value.status, refused.Value.error, refused.Value.message);
                 await state.TakeSlotAsync(token).ConfigureAwait(false);
                 ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, target, null, null, token).ConfigureAwait(false);
                 if (!created.IsSuccess || created.Container == null) return _Containers.Failure(state, context, created, ContainerProvisioningService.CreateScope);
@@ -552,6 +561,29 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (!intoDecision.IsPermitted) return _Surface.Denied(state, context, scope, intoDecision);
             state.Touch(into);
             RestPayload.Set(body, "TargetContainer", into.BackendName);
+            return null;
+        }
+
+        /// <summary>
+        /// Why the node would refuse a restore, so that no empty target container is created for it: nothing is selected, or
+        /// the snapshot does not exist or is not ready.
+        /// </summary>
+        /// <param name="container">The snapshot's container.</param>
+        /// <param name="snapshot">Snapshot name or ID.</param>
+        /// <param name="body">The restore body or arguments (names in any case).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Status, error code, and message, or null to go on.</returns>
+        public async Task<(int Status, string Error, string Message)?> RestoreRefusalAsync(FrontendContainer container, string? snapshot, JsonObject body, CancellationToken token)
+        {
+            bool selected = RestPayload.GetBool(body, "All") || !String.IsNullOrEmpty(RestPayload.GetString(body, "Prefix"))
+                || RestPayload.Get(body, "Keys") is JsonArray { Count: > 0 } || RestPayload.Get(body, "KeysBase64") is JsonArray { Count: > 0 };
+            if (!selected) return (400, "BadRequest", "Name Keys, KeysBase64, or Prefix, or set All to restore every object.");
+            if (String.IsNullOrEmpty(snapshot)) return (400, "BadRequest", "Name the snapshot.");
+            BackendResult read = await _Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/containers/" + Uri.EscapeDataString(container.BackendName) + "/snapshots/" + Uri.EscapeDataString(snapshot), null, "snapshot.read", token).ConfigureAwait(false);
+            if (read.StatusCode == 404) return (404, "SnapshotNotFound", "Container '" + container.Name + "' has no snapshot '" + snapshot + "'.");
+            if (!read.IsSuccess || String.IsNullOrEmpty(read.Body)) return null;
+            string? state = JsonNode.Parse(read.Body) is JsonObject found ? RestPayload.GetString(found, "State") : null;
+            if (state != null && !String.Equals(state, "Ready", StringComparison.OrdinalIgnoreCase)) return (409, "SnapshotNotReady", "Snapshot '" + snapshot + "' is not ready (" + state + ").");
             return null;
         }
 

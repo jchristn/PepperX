@@ -697,6 +697,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", c + "/lineage", Authorized("ContainerLineageRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshot-schedules", Authorized("SnapshotScheduleList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshot-schedules/enumerate", Authorized("SnapshotScheduleEnumerate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/snapshot-schedules/{schedule}/preview", Authorized("SnapshotSchedulePreview", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshot-schedules/{schedule}", Authorized("SnapshotScheduleRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("PUT", c + "/snapshot-schedules/{schedule}", Admin("SnapshotScheduleUpdate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("DELETE", c + "/snapshot-schedules/{schedule}", Admin("SnapshotScheduleDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));

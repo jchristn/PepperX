@@ -29,7 +29,8 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
   `PEPPERX.SNAPSHOT.SELECT`, which answers `READONLY` to writes.
 - **Rollback** makes a container match a snapshot, after taking a safety snapshot it can be rolled back to. **Selective restore** copies some or
   all of a snapshot's objects into the container or another one; the request names `Keys`, `KeysBase64`, or `Prefix`, or sets `All`, so an
-  empty body restores nothing. Both results carry `Succeeded`, false when any key failed.
+  empty body restores nothing. Both results carry `Succeeded`, false when any key failed. With `DryRun`, a rollback changes nothing and answers
+  which keys it would restore and delete.
 - **Clones** of a snapshot, or of a container now through an implicit snapshot that is deleted when the copy finishes (`KeepSnapshot` keeps
   it). The clone's progress and lineage can be read; the container's settings are copied, its RESP database index is not. With `Wait`, a copy
   that fails answers `409 CloneFailed` with the clone record.
@@ -45,7 +46,8 @@ snapshot or of a container now. A container can be rolled back to a snapshot, or
   a clone, or a restore into a container it creates, recreates them and builds each index from the copied objects. Migration 21 adds the
   column that holds them.
 - **Schedules** (cron in UTC) with keep rules (last, hourly, daily, weekly; 1 to 10,000 each, or left out to keep every snapshot) and expiry
-  for any snapshot, as an absolute time or in days (`RetentionDays` 0 keeps it until it is deleted).
+  for any snapshot, as an absolute time or in days (`RetentionDays` 0 keeps it until it is deleted). `CreateOnly` refuses to replace a
+  schedule, and `POST .../snapshot-schedules/{schedule}/preview` answers which snapshots the next run would delete.
 - **Space accounting**: `GET /v1.0/containers/{container}/snapshot-space` splits a container's bytes between live data, bytes only its snapshots
   hold, and bytes they share with live data.
 - **Rebuild from storage** registers Durable-mode snapshots again from their manifests.

@@ -17,6 +17,12 @@ namespace PepperX.Core.Requests
         /// </summary>
         public string? SafetySnapshotName { get; set; } = null;
 
+        /// <summary>
+        /// Change nothing and take no safety snapshot; answer what a rollback now would do, with the keys it would change.
+        /// Default false.
+        /// </summary>
+        public bool DryRun { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

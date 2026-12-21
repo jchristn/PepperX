@@ -80,6 +80,7 @@ namespace PepperX.Core.Services
         private readonly ConcurrentDictionary<string, Task> _Jobs = new ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
         private readonly bool _IsMemory;
         private readonly ConcurrentDictionary<string, string> _CopyingFrom = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        private const int _MaxRollbackChanges = 1000;
         private readonly ConcurrentDictionary<SnapshotUse, string> _InUse = new ConcurrentDictionary<SnapshotUse, string>();
 
         private SnapshotSettings _Settings => _AllSettings.Snapshots;
@@ -638,6 +639,8 @@ namespace PepperX.Core.Services
         /// <returns>Result.</returns>
         public Task<SnapshotRollbackResult> RollbackAsync(string containerName, string nameOrId, SnapshotRollbackRequest? request, CancellationToken token = default)
         {
+            // A dry run is a read, not a rollback to count.
+            if (request != null && request.DryRun) return RollbackCoreAsync(containerName, nameOrId, request, token);
             return MeasureAsync("rollback", () => RollbackCoreAsync(containerName, nameOrId, request, token), r => r.Failed == 0);
         }
 
@@ -655,8 +658,9 @@ namespace PepperX.Core.Services
                     + "'; restore it into this one with POST .../restore instead.");
             }
 
-            SnapshotRollbackResult result = new SnapshotRollbackResult { ContainerName = container.Name, SnapshotId = snapshot.Id };
-            if (request.PreserveCurrent)
+            SnapshotRollbackResult result = new SnapshotRollbackResult { ContainerName = container.Name, SnapshotId = snapshot.Id, DryRun = request.DryRun };
+            if (request.DryRun) result.Changes = new List<SnapshotRollbackChange>();
+            if (request.PreserveCurrent && !request.DryRun)
             {
                 SnapshotCreateRequest safety = new SnapshotCreateRequest
                 {
@@ -690,6 +694,12 @@ namespace PepperX.Core.Services
                 foreach (string key in keys)
                 {
                     if (current.Contains(key)) continue;
+                    if (request.DryRun)
+                    {
+                        result.KeysDeleted++;
+                        AddChange(result, key, SnapshotRollbackChangeEnum.Delete);
+                        continue;
+                    }
                     try
                     {
                         if (await _Deletes.DeleteAsync(container.Name, key, token).ConfigureAwait(false)) result.KeysDeleted++;
@@ -729,7 +739,8 @@ namespace PepperX.Core.Services
                             result.KeysUnchanged++;
                             continue;
                         }
-                        await RestoreRecordAsync(record, container, token).ConfigureAwait(false);
+                        if (request.DryRun) AddChange(result, record.Key, SnapshotRollbackChangeEnum.Restore);
+                        else await RestoreRecordAsync(record, container, token).ConfigureAwait(false);
                         result.KeysRestored++;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
@@ -745,10 +756,17 @@ namespace PepperX.Core.Services
             }
 
             result.DurationMs = Stopwatch.GetElapsedTime(ts).TotalMilliseconds;
+            if (request.DryRun) return result;
             _Logging?.Info(_Header + "rolled container '" + container.Name + "' back to snapshot " + snapshot.Id + ": " + result.KeysRestored + " restored, "
                 + result.KeysDeleted + " deleted, " + result.KeysUnchanged + " unchanged, " + result.Failed + " failed");
             Publish(ObjectEventTypeEnum.SnapshotRolledBack, container.Id, container.Name, snapshot.Id, snapshot.Name, null);
             return result;
+        }
+
+        private static void AddChange(SnapshotRollbackResult result, string key, SnapshotRollbackChangeEnum change)
+        {
+            if (result.Changes!.Count >= _MaxRollbackChanges) result.ChangesTruncated = true;
+            else result.Changes.Add(new SnapshotRollbackChange { Key = key, Change = change });
         }
 
         /// <summary>
@@ -1048,16 +1066,13 @@ namespace PepperX.Core.Services
             Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
             if (String.IsNullOrWhiteSpace(request.Name)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name the schedule.");
             string name = request.Name.Trim();
-            ValidateName(name, "schedule", _MaxScheduleNameLength);
-            if (!CronSchedule.TryParse(request.Cron, out CronSchedule? cron, out string? error)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, error ?? "The cron expression is not valid.");
-            ValidateKeep(request.KeepLast, "KeepLast");
-            ValidateKeep(request.KeepHourly, "KeepHourly");
-            ValidateKeep(request.KeepDaily, "KeepDaily");
-            ValidateKeep(request.KeepWeekly, "KeepWeekly");
+            CronSchedule cron = ValidateSchedule(name, request);
 
             SnapshotSchedule? existing = await methods.ReadScheduleByNameAsync(container.Id, name, token).ConfigureAwait(false);
+            if (existing != null && request.CreateOnly)
+                throw new PepperXException(ApiErrorEnum.Conflict, 409, "Container '" + container.Name + "' already has a schedule named '" + name + "'; leave CreateOnly out to replace it.");
             SnapshotSchedule schedule = existing ?? new SnapshotSchedule { Id = IdGenerator.GenerateSnapshotScheduleId(), ContainerId = container.Id, ContainerName = container.Name, Name = name, CreatedUtc = DateTime.UtcNow };
-            schedule.Cron = cron!.Expression.Trim();
+            schedule.Cron = cron.Expression.Trim();
             schedule.KeepLast = request.KeepLast;
             schedule.KeepHourly = request.KeepHourly;
             schedule.KeepDaily = request.KeepDaily;
@@ -1067,6 +1082,55 @@ namespace PepperX.Core.Services
             if (!await methods.UpsertScheduleAsync(schedule, token).ConfigureAwait(false))
                 throw new PepperXException(ApiErrorEnum.Conflict, 409, "Container '" + container.Name + "' already has a schedule named '" + name + "'.");
             return (await methods.ReadScheduleAsync(schedule.Id, token).ConfigureAwait(false) ?? schedule, existing == null);
+        }
+
+        /// <summary>
+        /// What the next run of a schedule would keep and delete if it were saved as given. Saves nothing.
+        /// </summary>
+        /// <param name="containerName">Container.</param>
+        /// <param name="request">The schedule as it would be saved; its name need not exist yet.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Preview.</returns>
+        public async Task<SnapshotSchedulePreview> PreviewScheduleAsync(string containerName, SnapshotScheduleRequest request, CancellationToken token = default)
+        {
+            ISnapshotMethods methods = RequireMethods();
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            Container container = await _Containers.RequireAsync(containerName, token).ConfigureAwait(false);
+            if (String.IsNullOrWhiteSpace(request.Name)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Name the schedule.");
+            string name = request.Name.Trim();
+            CronSchedule cron = ValidateSchedule(name, request);
+
+            // The run's own snapshot counts against the rules.
+            List<Snapshot> taken = new List<Snapshot> { new Snapshot { Id = "next", AsOfUtc = cron.Next(DateTime.UtcNow) ?? DateTime.UtcNow } };
+            SnapshotSchedule? existing = await methods.ReadScheduleByNameAsync(container.Id, name, token).ConfigureAwait(false);
+            if (existing != null) taken.AddRange(await methods.ListByScheduleAsync(existing.Id, token).ConfigureAwait(false));
+
+            SnapshotSchedulePreview preview = new SnapshotSchedulePreview();
+            bool prunes = request.KeepLast.HasValue || request.KeepHourly.HasValue || request.KeepDaily.HasValue || request.KeepWeekly.HasValue;
+            HashSet<string> keep = SelectKept(taken, request.KeepLast ?? 0, request.KeepHourly ?? 0, request.KeepDaily ?? 0, request.KeepWeekly ?? 0);
+            foreach (Snapshot snapshot in taken)
+            {
+                if (!prunes || keep.Contains(snapshot.Id))
+                {
+                    preview.Kept++;
+                    continue;
+                }
+                preview.Deleted++;
+                preview.FreedBytes += snapshot.ExclusiveBytes ?? 0;
+                preview.Snapshots.Add(snapshot);
+            }
+            return preview;
+        }
+
+        private static CronSchedule ValidateSchedule(string name, SnapshotScheduleRequest request)
+        {
+            ValidateName(name, "schedule", _MaxScheduleNameLength);
+            if (!CronSchedule.TryParse(request.Cron, out CronSchedule? cron, out string? error)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, error ?? "The cron expression is not valid.");
+            ValidateKeep(request.KeepLast, "KeepLast");
+            ValidateKeep(request.KeepHourly, "KeepHourly");
+            ValidateKeep(request.KeepDaily, "KeepDaily");
+            ValidateKeep(request.KeepWeekly, "KeepWeekly");
+            return cron!;
         }
 
         /// <summary>

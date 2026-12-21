@@ -1524,6 +1524,31 @@ export interface SnapshotObjectRecord {
   noncurrentSinceUtc: Date | null;
 }
 
+/** A key that a rollback would change. */
+export interface SnapshotRollbackChange {
+  /** Object key, or null when it is not valid UTF-8. */
+  key: string | null;
+  /** The key's bytes in base64 when it is not valid UTF-8, or null. */
+  keyBase64: string | null;
+  /**
+   * `Restore`: the snapshot's value is written over the live one, or a missing key comes back. `Delete`: the snapshot
+   * does not hold the key.
+   */
+  change: 'Restore' | 'Delete';
+}
+
+/** What a schedule's next run would keep and delete. */
+export interface SnapshotSchedulePreview {
+  /** Snapshots of the schedule that would be left, the one the run takes included. */
+  kept: number;
+  /** Snapshots the keep rules would delete. */
+  deleted: number;
+  /** The least that deleting them frees, by the last measurement. */
+  freedBytes: number;
+  /** The snapshots that would be deleted, newest first. */
+  snapshots: Snapshot[];
+}
+
 /** The outcome of a rollback. */
 export interface SnapshotRollbackResult {
   /** Container rolled back. */
@@ -1551,6 +1576,12 @@ export interface SnapshotRollbackResult {
   succeeded: boolean;
   /** Up to 100 warnings. */
   warnings: string[];
+  /** True when nothing was changed: the counts are what a rollback at that moment would have done. */
+  dryRun: boolean;
+  /** For a dry run, up to 1000 of the keys a rollback would change; null otherwise. */
+  changes: SnapshotRollbackChange[] | null;
+  /** Whether a dry run found more changes than `changes` holds. */
+  changesTruncated: boolean;
   /** Duration in milliseconds. */
   durationMs: number;
 }
@@ -1743,6 +1774,8 @@ export interface SnapshotRollbackRequest {
   preserveCurrent?: boolean;
   /** Name of the safety snapshot. */
   safetySnapshotName?: string;
+  /** Change nothing and take no safety snapshot; answer what a rollback now would do. Default false. */
+  dryRun?: boolean;
 }
 
 /**
@@ -1800,4 +1833,6 @@ export interface SnapshotScheduleRequest {
   keepWeekly?: number;
   /** Whether it runs. Default true. */
   enabled?: boolean;
+  /** Refuse (409) when a schedule of this name exists, instead of replacing it. Default false. */
+  createOnly?: boolean;
 }

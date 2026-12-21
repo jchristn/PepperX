@@ -37,6 +37,7 @@ from .models import (
     SnapshotRollbackResult,
     SnapshotSchedule,
     SnapshotScheduleListRequest,
+    SnapshotSchedulePreview,
     SnapshotScheduleRequest,
 )
 from .storage import _page, _StorageRequest
@@ -286,6 +287,13 @@ class SnapshotMethods:
             self._storage(_send("PUT", _schedule(container, schedule), request.to_wire()))
         )
 
+    def preview_snapshot_schedule(
+        self, container: str, schedule: str, request: SnapshotScheduleRequest
+    ) -> SnapshotSchedulePreview:
+        """What the schedule's next run would keep and delete if it were saved as given. Saves nothing."""
+        path = _schedule(container, schedule) + "/preview"
+        return SnapshotSchedulePreview.from_wire(self._storage(_send("POST", path, request.to_wire())))
+
     def read_snapshot_schedule(self, container: str, schedule: str) -> SnapshotSchedule | None:
         """Read a schedule with its next and last run, or None when there is none."""
         return _map(self._storage(_get(_schedule(container, schedule)), missing=True), SnapshotSchedule.from_wire)
@@ -424,6 +432,13 @@ class AsyncSnapshotMethods:
         return SnapshotSchedule.from_wire(
             await self._storage(_send("PUT", _schedule(container, schedule), request.to_wire()))
         )
+
+    async def preview_snapshot_schedule(
+        self, container: str, schedule: str, request: SnapshotScheduleRequest
+    ) -> SnapshotSchedulePreview:
+        """What the schedule's next run would keep and delete if it were saved as given. Saves nothing."""
+        path = _schedule(container, schedule) + "/preview"
+        return SnapshotSchedulePreview.from_wire(await self._storage(_send("POST", path, request.to_wire())))
 
     async def read_snapshot_schedule(self, container: str, schedule: str) -> SnapshotSchedule | None:
         """Read a schedule, or None."""

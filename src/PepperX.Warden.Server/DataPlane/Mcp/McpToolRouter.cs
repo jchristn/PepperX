@@ -582,6 +582,8 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             FrontendContainer? into = await _Surface.Namespace.ResolveAsync(context.TenantId!, target, token).ConfigureAwait(false);
             if (into == null)
             {
+                (int status, string error, string reason)? refused = await _Snapshots.RestoreRefusalAsync(container, RestPayload.GetString(args, "snapshot"), args, token).ConfigureAwait(false);
+                if (refused != null) return ToolError(message, refused.Value.error, refused.Value.reason);
                 await state.TakeSlotAsync(token).ConfigureAwait(false);
                 ContainerOperationResult created = await _Surface.Provisioning.CreateAsync(context, target, null, null, token).ConfigureAwait(false);
                 if (!created.IsSuccess || created.Container == null) return Failure(message, state, context, created, ContainerProvisioningService.CreateScope);

@@ -34,6 +34,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 "/v1.0/backups",
                 "/v1.0/backups/enumerate",
                 "/v1.0/backups/{id}/restore",
+                "/v1.0/containers/{container}/snapshots/{snapshot}/rollback",
                 "/v1.0/containers/{container}/snapshots/{snapshot}/restore",
                 "/v1.0/containers/{container}/snapshots/enumerate",
                 "/v1.0/containers/{container}/snapshots/{snapshot}/objects/enumerate",
@@ -66,6 +67,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 case "BackupCreate":
                 case "BackupEnumerate":
                 case "BackupRestore":
+                case "SnapshotRollback":
                 case "SnapshotRestore":
                 case "CloneFromSnapshot":
                 case "CloneFromContainer":

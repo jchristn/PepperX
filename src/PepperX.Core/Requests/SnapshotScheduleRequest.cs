@@ -42,6 +42,11 @@ namespace PepperX.Core.Requests
         /// </summary>
         public bool Enabled { get; set; } = true;
 
+        /// <summary>
+        /// Refuse (409) when the container already has a schedule of this name, instead of replacing it. Default false.
+        /// </summary>
+        public bool CreateOnly { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

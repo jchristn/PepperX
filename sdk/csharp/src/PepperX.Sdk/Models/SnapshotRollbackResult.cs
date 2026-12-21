@@ -54,6 +54,15 @@ namespace PepperX.Sdk.Models
             }
         }
 
+        /// <summary>True when nothing was changed: the counts are what a rollback at that moment would have done.</summary>
+        public bool DryRun { get; set; } = false;
+
+        /// <summary>For a dry run, up to 1000 of the keys a rollback would change; null otherwise.</summary>
+        public List<SnapshotRollbackChange>? Changes { get; set; } = null;
+
+        /// <summary>Whether a dry run found more changes than <see cref="Changes"/> holds.</summary>
+        public bool ChangesTruncated { get; set; } = false;
+
         /// <summary>Duration in milliseconds.</summary>
         public double DurationMs { get; set; } = 0;
 

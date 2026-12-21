@@ -737,6 +737,7 @@ await client.DeleteSnapshotAsync("app", "before-migration");
 | `ReadLineageAsync(container)` | `GET /v1.0/containers/{container}/lineage` |
 | `ListSnapshotSchedulesAsync(container, request)` | `GET /v1.0/containers/{container}/snapshot-schedules` |
 | `PutSnapshotScheduleAsync(container, schedule, request)` | `PUT .../snapshot-schedules/{schedule}` |
+| `PreviewSnapshotScheduleAsync(container, schedule, request)` | `POST .../snapshot-schedules/{schedule}/preview` |
 | `ReadSnapshotScheduleAsync(container, schedule)` | `GET .../snapshot-schedules/{schedule}` |
 | `DeleteSnapshotScheduleAsync(container, schedule)` | `DELETE .../snapshot-schedules/{schedule}` |
 

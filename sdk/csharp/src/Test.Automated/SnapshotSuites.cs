@@ -572,6 +572,7 @@ namespace PepperX.Sdk.Test.Automated
                     SdkSuites.Assert(schedule.NextRunUtc.HasValue, "next run");
                     SdkSuites.AssertEqual(1, (await client.ListSnapshotSchedulesAsync(c, null, ct).ConfigureAwait(false)).Objects.Count, "schedules listed");
                     SdkSuites.AssertEqual(7, (await client.ReadSnapshotScheduleAsync(c, "nightly", ct).ConfigureAwait(false))!.KeepDaily, "schedule read");
+                    SdkSuites.AssertEqual(1L, (await client.PreviewSnapshotScheduleAsync(c, "nightly", new SnapshotScheduleRequest { Cron = "0 2 * * *", KeepDaily = 7 }, ct).ConfigureAwait(false)).Kept, "schedule preview");
                     SdkSuites.Assert(await client.DeleteSnapshotScheduleAsync(c, "nightly", ct).ConfigureAwait(false), "schedule deleted");
                     SdkSuites.Assert(await client.ReadSnapshotScheduleAsync(c, "nightly", ct).ConfigureAwait(false) == null, "schedule gone");
 

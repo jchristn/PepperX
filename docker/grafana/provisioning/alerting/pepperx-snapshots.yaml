@@ -95,3 +95,31 @@ groups:
               expression: A
               conditions:
                 - evaluator: { type: gt, params: [3600] }
+      - uid: pepperx-snapshot-operation-failed
+        title: Clone, rollback, or restore failed
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'A {{ $labels.pepperx_operation }} failed, in whole or in part, in the last 15 minutes.'
+          description: 'A rollback or restore that failed for some keys names them in Warnings. For a clone, GET /v1.0/containers/{container}/clone shows Error; delete the partial container and clone again.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum by (pepperx_operation) (increase(pepperx_container_snapshot_operations{pepperx_operation=~"clone|rollback|restore",pepperx_status="error"}[15m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }

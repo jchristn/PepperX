@@ -2,6 +2,7 @@ namespace PepperX.Core.Responses
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.Json.Serialization;
 
     /// <summary>
     /// What a rollback did.
@@ -75,6 +76,22 @@ namespace PepperX.Core.Responses
                 _Warnings = value ?? new List<string>();
             }
         }
+
+        /// <summary>
+        /// True when nothing was changed: the counts are what a rollback at that moment would have done.
+        /// </summary>
+        public bool DryRun { get; set; } = false;
+
+        /// <summary>
+        /// For a dry run, up to 1000 of the keys a rollback would change; null otherwise.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<SnapshotRollbackChange>? Changes { get; set; } = null;
+
+        /// <summary>
+        /// Whether a dry run found more changes than <see cref="Changes"/> holds.
+        /// </summary>
+        public bool ChangesTruncated { get; set; } = false;
 
         /// <summary>
         /// Duration in milliseconds.

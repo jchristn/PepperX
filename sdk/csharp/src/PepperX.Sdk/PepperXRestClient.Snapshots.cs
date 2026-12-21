@@ -397,6 +397,25 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Show which of a schedule's snapshots its next run would keep and delete if it were saved as given. Saves nothing;
+        /// the schedule need not exist yet.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="schedule">Schedule name.</param>
+        /// <param name="request">The schedule as for <see cref="PutSnapshotScheduleAsync"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The preview.</returns>
+        /// <exception cref="PepperXException">The cron expression or a keep rule is invalid (400).</exception>
+        public async Task<SnapshotSchedulePreview> PreviewSnapshotScheduleAsync(string container, string schedule, SnapshotScheduleRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Post, SchedulePath(container, schedule) + "/preview") { Content = JsonBody(request) })
+            {
+                return await SendAsync<SnapshotSchedulePreview>(message, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Read a snapshot schedule, with its next and last run.
         /// </summary>
         /// <param name="container">Container name.</param>

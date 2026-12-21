@@ -109,6 +109,7 @@ namespace PepperX.Server.Api.Rest
             AdminOpenApi.Add(s, typeof(CloneRecord), "The record of a container made by a clone: its source, state (Copying, Ready, Failed), and progress.", clone);
             AdminOpenApi.Add(s, typeof(ContainerSnapshotSpace), "How a container's space divides between live data, bytes only its snapshots hold, and bytes its snapshots share with live data.", new { ContainerName = "orders", LiveBytes = 48230400L, SnapshotExclusiveBytes = 1048576L, SharedBytes = 47000000L, SnapshotCount = 3 });
             AdminOpenApi.Add(s, typeof(ContainerLineage), "A container's lineage: the clone it was made by, if any, and the clones made from it, newest first.", new { ContainerName = "orders", ClonedFrom = (object?)null, Clones = new object[] { clone } });
+            AdminOpenApi.Add(s, typeof(SnapshotSchedulePreview), "What a schedule's next run would keep and delete, and the least that frees.", new { Kept = 7, Deleted = 1, FreedBytes = 1048576, Snapshots = Array.Empty<object>() });
             AdminOpenApi.Add(s, typeof(SnapshotSchedule), "A snapshot schedule, with its next and last run.", schedule);
             AdminOpenApi.Add(s, typeof(EnumerationResult<SnapshotSchedule>), "A page of a container's snapshot schedules in name order.", null, "SnapshotScheduleList");
             AdminOpenApi.Add(s, typeof(SnapshotListRequest), "A snapshot list query. Every field is optional; Container and Containers apply to the node-wide list only.", new { MaxResults = 100, Skip = 0, Kind = "Manual", Containers = new string[] { "orders", "invoices" } });
@@ -214,7 +215,7 @@ namespace PepperX.Server.Api.Rest
                 .WithTag(Tag).WithDescription("Make the container match the snapshot: keys it holds get its value, keys it does not hold are deleted, unchanged keys are left alone. With PreserveCurrent (default true) a safety snapshot of the container is taken first, so the rollback can be undone by rolling back to it. Writes made while it runs are not held back.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
-                .WithRequestBody(AdminOpenApi.Body("SnapshotRollbackRequest", "PreserveCurrent (default true), SafetySnapshotName (optional)"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotRollbackRequest", "PreserveCurrent (default true), SafetySnapshotName (optional), DryRun (default false: true changes nothing and answers what a rollback would do)"))
                 .WithResponse(200, DataTypeOpenApi.Json("Rollback result; check Succeeded, as some keys can fail", "SnapshotRollbackResult"))
                 .WithResponse(400, DataTypeOpenApi.Error("The snapshot was taken of an earlier container with this name; use restore (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("No such container or snapshot"))
@@ -285,9 +286,19 @@ namespace PepperX.Server.Api.Rest
                 .WithTag(Tag).WithDescription("Create or replace a schedule. Cron is five UTC fields (minute hour day-of-month month day-of-week) or @hourly, @daily, @weekly, @monthly. KeepLast keeps the newest N; KeepHourly, KeepDaily, and KeepWeekly keep the newest of each of the last N hours, days, and ISO weeks (each 1 to 10000). With no keep rule every snapshot is kept until its own expiry. Answers 201 when it created the schedule, 200 when it replaced one.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("schedule", "Schedule name"))
-                .WithRequestBody(AdminOpenApi.Body("SnapshotScheduleRequest", "Cron (required), KeepLast, KeepHourly, KeepDaily, KeepWeekly, Enabled (default true)"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotScheduleRequest", "Cron (required), KeepLast, KeepHourly, KeepDaily, KeepWeekly, Enabled (default true), CreateOnly (default false: replace a schedule of this name)"))
+                .WithResponse(409, DataTypeOpenApi.Error("CreateOnly was set and the schedule exists (Conflict)"))
                 .WithResponse(200, DataTypeOpenApi.Json("Schedule replaced", "SnapshotSchedule"))
                 .WithResponse(201, DataTypeOpenApi.Json("Schedule created", "SnapshotSchedule"))
+                .WithResponse(400, DataTypeOpenApi.Error("Invalid name, cron, or keep rule, or the body names another schedule (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
+
+            server.Post<SnapshotScheduleRequest>("/v1.0/containers/{container}/snapshot-schedules/{schedule}/preview", PreviewScheduleAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("Show which of the schedule's snapshots its next run would keep and delete if it were saved with this body, counting the snapshot that run takes. Saves nothing; the schedule need not exist yet. FreedBytes is the least that deleting them frees.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("schedule", "Schedule name"))
+                .WithRequestBody(AdminOpenApi.Body("SnapshotScheduleRequest", "As for the PUT"))
+                .WithResponse(200, DataTypeOpenApi.Json("Preview", "SnapshotSchedulePreview"))
                 .WithResponse(400, DataTypeOpenApi.Error("Invalid name, cron, or keep rule, or the body names another schedule (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
 
@@ -713,15 +724,29 @@ namespace PepperX.Server.Api.Rest
             });
         }
 
+        private static SnapshotScheduleRequest ScheduleBody(ApiRequest request)
+        {
+            SnapshotScheduleRequest body = request.GetData<SnapshotScheduleRequest>() ?? new SnapshotScheduleRequest();
+            string name = Required(request, "schedule", "Schedule name");
+            if (!String.IsNullOrEmpty(body.Name) && !String.Equals(body.Name, name, StringComparison.Ordinal))
+                throw new ArgumentException("The body names schedule '" + body.Name + "', the path '" + name + "'; leave Name out or make them agree.");
+            body.Name = name;
+            return body;
+        }
+
+        private Task<object> PreviewScheduleAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                return await _Snapshots.PreviewScheduleAsync(RouteHelpers.Container(request), ScheduleBody(request), request.CancellationToken).ConfigureAwait(false);
+            });
+        }
+
         private Task<object> PutScheduleAsync(ApiRequest request)
         {
             return RouteHelpers.HandleAsync(request, async () =>
             {
-                SnapshotScheduleRequest body = request.GetData<SnapshotScheduleRequest>() ?? new SnapshotScheduleRequest();
-                string name = Required(request, "schedule", "Schedule name");
-                if (!String.IsNullOrEmpty(body.Name) && !String.Equals(body.Name, name, StringComparison.Ordinal))
-                    throw new ArgumentException("The body names schedule '" + body.Name + "', the path '" + name + "'; leave Name out or make them agree.");
-                body.Name = name;
+                SnapshotScheduleRequest body = ScheduleBody(request);
                 (SnapshotSchedule schedule, bool created) = await _Snapshots.UpsertScheduleAsync(RouteHelpers.Container(request), body, request.CancellationToken).ConfigureAwait(false);
                 request.Http.Response.StatusCode = created ? 201 : 200;
                 return schedule;

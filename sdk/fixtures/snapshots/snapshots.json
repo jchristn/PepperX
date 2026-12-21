@@ -160,7 +160,8 @@
       "Type": "SnapshotRollbackRequest",
       "Request": {
         "PreserveCurrent": true,
-        "SafetySnapshotName": "pre-rollback"
+        "SafetySnapshotName": "pre-rollback",
+        "DryRun": true
       },
       "Rest": {
         "Method": "POST",
@@ -290,7 +291,8 @@
         "KeepHourly": 24,
         "KeepDaily": 7,
         "KeepWeekly": 4,
-        "Enabled": true
+        "Enabled": true,
+        "CreateOnly": true
       },
       "Rest": {
         "Method": "PUT",
@@ -298,6 +300,23 @@
       },
       "Status": 200,
       "Returns": "SnapshotSchedule",
+      "Page": false
+    },
+    {
+      "Name": "PreviewSnapshotSchedule",
+      "Container": "reports",
+      "Schedule": "nightly",
+      "Type": "SnapshotScheduleRequest",
+      "Request": {
+        "Cron": "0 2 * * *",
+        "KeepDaily": 7
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/containers/reports/snapshot-schedules/nightly/preview"
+      },
+      "Status": 200,
+      "Returns": "SnapshotSchedulePreview",
       "Page": false
     },
     {
@@ -390,6 +409,15 @@
       "Warnings": [
         "Key 'x' was skipped: its expiry has passed"
       ],
+      "DryRun": true,
+      "Changes": [
+        {
+          "Key": "2026/a.txt",
+          "KeyBase64": "MjAyNi9hLnR4dA==",
+          "Change": "Restore"
+        }
+      ],
+      "ChangesTruncated": true,
       "DurationMs": 12.5
     },
     "SnapshotRestoreResult": {
@@ -499,6 +527,36 @@
       "LastError": "Error text",
       "CreatedUtc": "2026-12-01T11:32:00.123456Z",
       "LastUpdateUtc": "2026-12-01T11:33:00.123456Z"
+    },
+    "SnapshotSchedulePreview": {
+      "Kept": 801,
+      "Deleted": 802,
+      "FreedBytes": 803,
+      "Snapshots": [
+        {
+          "Id": "snp_mz1m2b3c_Hq7Wn4KxR2d",
+          "ContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
+          "ContainerName": "reports",
+          "Name": "before-migration",
+          "Description": "Before the schema migration",
+          "State": "Ready",
+          "Kind": "Scheduled",
+          "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+          "AsOfUtc": "2026-12-01T11:10:00.123456Z",
+          "CompletedUtc": "2026-12-01T11:11:00.123456Z",
+          "ExpiresUtc": "2026-12-01T11:12:00.123456Z",
+          "ObjectCount": 201,
+          "VersionCount": 202,
+          "TotalBytes": 203,
+          "ExclusiveBytes": 204,
+          "ExclusiveBytesUtc": "2026-12-01T11:13:00.123456Z",
+          "ScheduleId": "sch_mz1m2c4d_Lp8Vb3NzQ5e",
+          "CaptureStallMs": 12.5,
+          "Error": "Error text",
+          "CreatedUtc": "2026-12-01T11:14:00.123456Z",
+          "LastUpdateUtc": "2026-12-01T11:15:00.123456Z"
+        }
+      ]
     }
   },
   "ObjectRead": {

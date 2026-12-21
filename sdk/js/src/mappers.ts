@@ -24,6 +24,7 @@ import type {
   SnapshotRollbackResult,
   SnapshotSchedule,
   SnapshotScheduleListRequest,
+  SnapshotSchedulePreview,
   SnapshotScheduleRequest,
   ClusterSettings,
   Container,
@@ -970,6 +971,16 @@ export function toSnapshotObjectRecord(r: Record<string, any>): SnapshotObjectRe
   };
 }
 
+/** Map a schedule preview. */
+export function toSnapshotSchedulePreview(r: Record<string, any>): SnapshotSchedulePreview {
+  return {
+    kept: r.Kept ?? 0,
+    deleted: r.Deleted ?? 0,
+    freedBytes: r.FreedBytes ?? 0,
+    snapshots: (r.Snapshots ?? []).map(toSnapshot),
+  };
+}
+
 /** Map a rollback result. */
 export function toSnapshotRollbackResult(r: Record<string, any>): SnapshotRollbackResult {
   return {
@@ -984,6 +995,14 @@ export function toSnapshotRollbackResult(r: Record<string, any>): SnapshotRollba
     failed: r.Failed ?? 0,
     succeeded: r.Succeeded ?? (r.Failed ?? 0) === 0,
     warnings: r.Warnings ?? [],
+    dryRun: r.DryRun ?? false,
+    changes:
+      r.Changes?.map((c: Record<string, any>) => ({
+        key: c.Key ?? null,
+        keyBase64: c.KeyBase64 ?? null,
+        change: c.Change,
+      })) ?? null,
+    changesTruncated: r.ChangesTruncated ?? false,
     durationMs: r.DurationMs ?? 0,
   };
 }
@@ -1123,6 +1142,7 @@ export function snapshotQueryToString(
 export function snapshotRollbackToWire(request: SnapshotRollbackRequest = {}): Record<string, unknown> {
   const body: Record<string, unknown> = { PreserveCurrent: request.preserveCurrent ?? true };
   if (request.safetySnapshotName != null) body.SafetySnapshotName = request.safetySnapshotName;
+  if (request.dryRun) body.DryRun = true;
   return body;
 }
 
@@ -1149,5 +1169,6 @@ export function snapshotScheduleToWire(request: SnapshotScheduleRequest): Record
   if (request.keepHourly != null) body.KeepHourly = request.keepHourly;
   if (request.keepDaily != null) body.KeepDaily = request.keepDaily;
   if (request.keepWeekly != null) body.KeepWeekly = request.keepWeekly;
+  if (request.createOnly) body.CreateOnly = true;
   return body;
 }
