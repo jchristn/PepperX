@@ -4,7 +4,7 @@
 
 # PepperX
 
-> **Alpha, v0.5.0.** Interfaces, the database schema, and on-disk formats may change between releases.
+> **Alpha, v0.6.0.** Interfaces, the database schema, and on-disk formats may change between releases.
 
 A key-value store with native Redis data types and searchable metadata, reachable over five protocols
 at once: REST, S3, Redis RESP, WebSockets, and MCP. Values are strings or any Redis
@@ -52,7 +52,7 @@ the internet.
 | `jchristn77/pepperx-warden` | PepperX.Warden: authentication, tenants, and access control in front of the controllers ([below](#pepperxwarden)) |
 | `jchristn77/pepperx-warden-dashboard` | The Warden dashboard (static, served by nginx) |
 
-Tags: `v0.5.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
+Tags: `v0.6.0` for a pinned version, `latest` for the newest build. Pin the version in anything you
 depend on: this is alpha software, and `latest` will move under you.
 
 All five images are multi-architecture: `linux/amd64` and `linux/arm64/v8`, so they run on Intel/AMD
@@ -84,7 +84,7 @@ services:
       retries: 20
 
   pepperx:
-    image: jchristn77/pepperx-server:v0.5.0
+    image: jchristn77/pepperx-server:v0.6.0
     depends_on:
       postgres: { condition: service_healthy }
     ports:
@@ -99,7 +99,7 @@ services:
       - storage-data:/app/data/storage
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.5.0
+    image: jchristn77/pepperx-dashboard:v0.6.0
     environment:
       # Pre-filled on the connect screen. Resolved by the browser, not the container.
       PEPPERX_SERVER_URL: http://127.0.0.1:8000
@@ -137,7 +137,7 @@ name: pepperx-memory
 
 services:
   pepperx:
-    image: jchristn77/pepperx-server:v0.5.0
+    image: jchristn77/pepperx-server:v0.6.0
     mem_limit: 2g
     environment:
       PEPPERX_MODE: Memory
@@ -153,7 +153,7 @@ services:
       - ./memory.json:/app/pepperx.json:ro
 
   dashboard:
-    image: jchristn77/pepperx-dashboard:v0.5.0
+    image: jchristn77/pepperx-dashboard:v0.6.0
     environment:
       PEPPERX_SERVER_URL: http://127.0.0.1:8000
     ports:

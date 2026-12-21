@@ -348,8 +348,8 @@ Switchboard configuration.
 Upgrade storage nodes one at a time, with `docker compose up -d --no-deps storage-1` and so on, and wait for `Healthy` between them. They
 may run beside controllers of a neighboring version ([protocol versions](STORAGE_NODE_API.md#protocol-versions)).
 
-**A release that changes the schema or the file format** (for example 0.2.0 to 0.3.0, or 0.3.0 to
-0.4.0) needs every controller stopped first. Never run two versions against the same database at once: an
+**A release that changes the schema or the file format** (for example 0.4.0 to 0.5.0, or 0.5.0 to
+0.6.0) needs every controller stopped first. Never run two versions against the same database at once: an
 older controller does not know the newer data, and would serve it incorrectly.
 
 1. Copy the volumes ([Backups](#backups)). There is no supported downgrade: once a migration has run,

@@ -701,7 +701,7 @@ snapshot of a live clone while the `nodes` table shows a live peer (one that sen
 ```
 
 The check is cached for five seconds. Reading, restoring from, and deleting existing snapshots are not affected.
-Schema migration 20 adds the snapshot tables; it is additive, and is applied by the first 0.6.0 controller to start
+Schema migrations 20 (the snapshot tables) and 21 (their search catalogs) are additive, and are applied by the first 0.6.0 controller to start
 ([OPERATIONS.md](OPERATIONS.md#upgrading)). Warden 0.6.0 adds its ownership tables in its own migration 4.
 
 ---

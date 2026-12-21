@@ -1,6 +1,6 @@
 # PepperX Data Types
 
-PepperX 0.5.0 (alpha) stores the Redis data types natively, next to the plain byte strings it has
+PepperX 0.6.0 (alpha) stores the Redis data types natively, next to the plain byte strings it has
 always stored. This document says, for every type and every protocol, what a read returns and what a
 write does.
 

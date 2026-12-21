@@ -812,7 +812,7 @@ Status: In progress · Depends on: all others · Size: M
 
 - [x] SN17.1 `docs/SNAPSHOTS.md` (model, consistency, costs, retention, rebuild limits, Memory mode); updates to
       `BACKUPS.md`, `VERSIONING.md`, `README.md`, both `DOCKERHUB_README.md` files, `WARDEN.md`. (Claude, 2026-12-20)
-- [ ] SN17.2 CHANGELOG entry under 0.6.0; version numbers set to 0.6.0 (maintainer, 2026-12-20).
+- [x] SN17.2 CHANGELOG entry under 0.6.0; version numbers set to 0.6.0 (maintainer, 2026-12-20). (Claude, 2026-12-20)
 - [ ] SN17.3 Simulated user session covering snapshot, clone, and rollback journeys.
 
 Acceptance: a user can take, browse, clone, and roll back a snapshot from the docs alone.
@@ -839,6 +839,9 @@ Log:
   inside the extent-reference pass, which Memory mode skips), covered by T-MSN-07; `Snapshots.StaleJobSeconds` has an
   environment variable and a live settings field; the OpenAPI mode note no longer says Memory mode refuses snapshots;
   the SN10 section of SNAPSHOTS.md is filled in.
+- 2026-12-20: SN17.2. The CHANGELOG `[0.6.0]` entry covers the DX changes. The README, both Docker Hub pages, `docker/README.md`,
+  the dashboard and SDK READMEs, and the documents that name the current release say 0.6.0; the README introduces snapshots
+  and clones, and the upgrade text lists 0.5.0 to 0.6.0 among the releases that change the schema.
 
 ### SN18. UX design pass
 
@@ -989,7 +992,7 @@ Log:
 
 ~~M1, M2, M3.~~ No staged rollout; the maintainer decides when it is released.
 
-**Mixed versions**: the new tables are additive, but the capture fence must be honoured by every writer. A node without
+**Mixed versions** (done: 65174cb2, `ClusterUpgradeRequired`, T-SNP-68): the new tables are additive, but the capture fence must be honoured by every writer. A node without
 SN3 would write through a fence, so the upgrade notes say to upgrade every node before taking a snapshot, and a node
 refuses snapshot creation while the `nodes` table shows a peer on an older version.
 
