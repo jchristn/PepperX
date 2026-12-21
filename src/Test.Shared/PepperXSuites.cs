@@ -127,6 +127,7 @@ namespace Test.Shared
                     TestTarget.Retarget(JsonEngineSuite.Build(), TestTargetEnum.Memory, JsonEngineSuite.MemorySkips),
                     BackupSuite.Build(),
                     SnapshotSuite.Build(),
+                    MemorySnapshotSuite.Build(),
                     BackupRebuildSuite.Build(),
                     DatabaseContainerSuite.Build(),
                     DatabaseContainerSuite.Build(TestTargetEnum.Memory),

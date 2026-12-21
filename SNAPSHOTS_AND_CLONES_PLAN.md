@@ -78,7 +78,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN6 | Restore and rollback | SN3, SN5 | L | Done on branch |
 | SN7 | Space accounting, retention, schedules | SN3 | M | Done on branch |
 | SN8 | Surviving a rebuild | SN3 | M | Done on branch |
-| SN9 | Memory mode | SN0 (S4) | L | Not started |
+| SN9 | Memory mode | SN0 (S4) | L | Done on branch |
 | SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Not started |
 | SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Not started |
 | SN12 | Node dashboard | SN11, SN18 | M | Not started |
@@ -614,14 +614,29 @@ Log:
 
 ### SN9. Memory mode
 
-Status: Not started · Depends on: SN0 (S4) · Size: L
+Status: Done on branch · Depends on: SN0 (S4) · Size: L
 
-- [ ] SN9.1 Capture, read, clone, rollback under the container gate; memory accounting.
-- [ ] SN9.2 `MemorySnapshotSuite`; Memory targets for the read and clone suites.
+- [x] SN9.1 Capture, read, clone, rollback under the container gate; memory accounting.
+- [x] SN9.2 `MemorySnapshotSuite` (T-MSN-01 to 06) runs every read, clone, rollback, restore, and RESP path against a
+  Memory-mode server.
 
 Acceptance: as decided in S4.
 
 Log:
+
+- 2026-12-20: `MemorySnapshotMethods` implements `ISnapshotMethods` in the Memory metadata driver. A capture takes the
+  container gate's write side (waiting at most `Snapshots.MaxCaptureStallMs` for a script) and copies every live entry,
+  noncurrent version, and delete marker: a string shares its immutable `MemoryPayload`, a structured value of any type
+  (sketches and vector sets included) is deep-copied through `MemoryValueOperations.ToEnvelope` into the snapshot file
+  format. Each copy is a payload record under `~snapshots/`, so `SnapshotService` reads them through the Memory storage
+  driver unchanged; the driver leaves them out of its extent listing, and container deletion leaves them. The copies'
+  accounted bytes are reserved all at once against `MaxMemoryBytes`; a capture that does not fit fails with 507
+  `InsufficientStorage` and evicts nothing, and deleting a snapshot releases its bytes. Shared string payloads are
+  charged in full, so `snapshot-space` reports every byte as snapshot-only. Rollback, restore, and clones write through
+  `ObjectWriteService` (strings, with metadata, attributes, and absolute expiry) and the data-type engine's
+  `ValueReplaceAsync` (structured values), so indexes, events, and accounting stay right; a versioned clone replays
+  history as ordinary writes, with new version IDs. Memory-mode snapshots have no manifest and are lost on restart.
+  MemorySnapshot, Snapshot, MemoryStorageContract, MemoryStorageDriver, and MemoryAccounting suites pass.
 
 - (none yet)
 

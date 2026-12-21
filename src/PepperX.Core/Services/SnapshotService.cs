@@ -66,6 +66,7 @@ namespace PepperX.Core.Services
         private readonly LoggingModule? _Logging;
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
         private readonly ConcurrentDictionary<string, Task> _Jobs = new ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
+        private readonly bool _IsMemory;
         private readonly ConcurrentDictionary<string, string> _CopyingFrom = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
 
         private SnapshotSettings _Settings => _AllSettings.Snapshots;
@@ -101,7 +102,23 @@ namespace PepperX.Core.Services
             _Events = events;
             _NodeId = nodeId;
             _Logging = logging;
+            _IsMemory = db.DatabaseType == DatabaseTypeEnum.Memory;
         }
+
+        #endregion
+
+        #region Public-Members
+
+        /// <summary>
+        /// The object write service Memory mode restores strings through (SN9); set by the server. Durable mode restores rows
+        /// through the backup service instead.
+        /// </summary>
+        public ObjectWriteService? MemoryWrites { get; set; } = null;
+
+        /// <summary>
+        /// The data-type engine Memory mode restores structured values through (SN9); set by the server.
+        /// </summary>
+        public PepperX.Core.DataTypes.Engine.IValueEngine? MemoryEngine { get; set; } = null;
 
         #endregion
 
@@ -196,7 +213,8 @@ namespace PepperX.Core.Services
             snapshot.TotalBytes = captured.TotalBytes;
             snapshot.CaptureStallMs = Math.Round(captured.StallMs, 3);
 
-            string? manifest = await WriteManifestAsync(snapshot, token).ConfigureAwait(false);
+            // A Memory-mode snapshot does not outlive the process, so it has no manifest to rebuild from.
+            string? manifest = _IsMemory ? null : await WriteManifestAsync(snapshot, token).ConfigureAwait(false);
             Snapshot? ready = await methods.CompleteAsync(snapshot, manifest, token).ConfigureAwait(false);
             if (captured.Released.Count > 0) await _Deletes.Reclaimer.ReclaimManyAsync(captured.Released, token).ConfigureAwait(false);
             if (ready == null)
@@ -592,7 +610,7 @@ namespace PepperX.Core.Services
                             result.KeysUnchanged++;
                             continue;
                         }
-                        await _Backups.RestoreRecordAsync(record, container, token).ConfigureAwait(false);
+                        await RestoreRecordAsync(record, container, token).ConfigureAwait(false);
                         result.KeysRestored++;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
@@ -653,7 +671,7 @@ namespace PepperX.Core.Services
                         result.Skipped++;
                         return;
                     }
-                    await _Backups.RestoreRecordAsync(record, target, token).ConfigureAwait(false);
+                    await RestoreRecordAsync(record, target, token).ConfigureAwait(false);
                     result.KeysRestored++;
                     result.BytesRestored += record.SizeBytes;
                 }
@@ -1146,6 +1164,65 @@ namespace PepperX.Core.Services
             return methods;
         }
 
+        /// <summary>
+        /// Restore one record into a container: in Durable mode the backup service's row-level restore, in Memory mode a write
+        /// through the object write service or the data-type engine (SN9), which keeps every index and the memory accounting.
+        /// </summary>
+        private async Task RestoreRecordAsync(BackupObjectRecord record, Container target, CancellationToken token)
+        {
+            if (!_IsMemory)
+            {
+                await _Backups.RestoreRecordAsync(record, target, token).ConfigureAwait(false);
+                return;
+            }
+
+            if (record.IsDeleteMarker)
+            {
+                await _Deletes.DeleteAsync(target.Name, record.Key, token).ConfigureAwait(false);
+                return;
+            }
+
+            object? metadataObject = null;
+            if (record.HasMetadataObject)
+            {
+                ExtentHeader header = await DriverOf(record).ReadHeaderAsync(record.StorageLocation, token).ConfigureAwait(false);
+                metadataObject = header.Object;
+            }
+            List<string>? labels = record.Labels.Count > 0 ? new List<string>(record.Labels) : null;
+            Dictionary<string, string>? tags = record.Tags.Count > 0 ? new Dictionary<string, string>(record.Tags) : null;
+
+            if (record.ValueType == ValueTypeEnum.String)
+            {
+                ObjectWriteService writes = MemoryWrites ?? throw new InvalidOperationException("Memory-mode restores need SnapshotService.MemoryWrites.");
+                ObjectExpiry expiry = ObjectExpiry.FromRequest(null, record.ExpiresUtc, !record.ExpiresUtc.HasValue);
+                await using (ExtentPayloadStream stream = await DriverOf(record).OpenReadAsync(record.StorageLocation, true, token).ConfigureAwait(false))
+                {
+                    await writes.WriteAsync(target.Name, record.Key, stream, record.ContentType, labels, tags, metadataObject, false, token, null, expiry, ObjectAttributes.CloneOrNull(record.Attributes)).ConfigureAwait(false);
+                }
+                return;
+            }
+
+            PepperX.Core.DataTypes.Engine.IValueEngine engine = MemoryEngine ?? throw new InvalidOperationException("Memory-mode restores need SnapshotService.MemoryEngine.");
+            ValueEnvelope value = await ReadValueAsync(record, token).ConfigureAwait(false);
+            PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(new PepperX.Core.DataTypes.Engine.DataTypeContainer(target.Id, target.Name))
+            {
+                Source = CommandSourceEnum.Rest,
+                CanBlock = false,
+                NoTouch = true
+            };
+            PepperX.Core.DataTypes.Engine.ValueReplaceRequest replace = new PepperX.Core.DataTypes.Engine.ValueReplaceRequest
+            {
+                Key = record.Key,
+                Envelope = value,
+                Labels = labels,
+                Tags = tags,
+                MetadataObject = metadataObject,
+                ExpiresUtc = record.ExpiresUtc,
+                NoDefaultTtl = true
+            };
+            await engine.ValueReplaceAsync(context, replace, token).ConfigureAwait(false);
+        }
+
         private static Snapshot RequireReady(Snapshot snapshot)
         {
             if (snapshot.State != SnapshotStateEnum.Ready)
@@ -1351,7 +1428,7 @@ namespace PepperX.Core.Services
                         }
                         try
                         {
-                            await _Backups.RestoreRecordAsync(record, target, token).ConfigureAwait(false);
+                            await RestoreRecordAsync(record, target, token).ConfigureAwait(false);
                             clone.CopiedObjects++;
                             if (!record.IsDeleteMarker) clone.CopiedBytes += record.SizeBytes;
                         }

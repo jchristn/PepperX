@@ -410,6 +410,12 @@ namespace PepperX.Server
 
             // Snapshots and clones reuse the backup service's per-record restore and snapshot-file writer.
             ContainerSnapshots = new SnapshotService(_Db, _Storage, _Settings, containers, Backups, deletes, _Cache, _Events, _NodeId, _Logging);
+            if (_MemoryStore != null)
+            {
+                // Memory mode restores, rolls back, and clones through the ordinary write paths (SN9).
+                ContainerSnapshots.MemoryWrites = writes;
+                ContainerSnapshots.MemoryEngine = _DataTypes;
+            }
             SnapshotService snapshotsForJanitor = ContainerSnapshots;
             if (_Db.Snapshots != null)
             {
