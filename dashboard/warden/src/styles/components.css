@@ -1472,6 +1472,20 @@
   background-color: var(--color-success);
 }
 
+/* Work goes on although the figures stand still: a light runs along the track, the empty part of it included. */
+.usage-bar.is-working {
+  background-image: linear-gradient(90deg, transparent 25%, var(--color-text-muted) 50%, transparent 75%);
+  background-size: 200% 100%;
+  animation: meter-run 2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-bar.is-working {
+    background-image: none;
+    animation: none;
+  }
+}
+
 .drift-list {
   margin: 0;
   padding-inline-start: var(--spacing-lg);

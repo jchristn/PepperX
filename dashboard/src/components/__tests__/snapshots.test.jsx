@@ -878,7 +878,9 @@ describe('snapshot UX findings', () => {
       ...base,
     ]);
     await screen.findByText('before-migration');
-    fireEvent.click(screen.getByRole('button', { name: 'Clone container' }));
+    const cloneButton = screen.getByRole('button', { name: 'Clone container' });
+    cloneButton.focus();
+    fireEvent.click(cloneButton);
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(/at least as much space again: 4 KiB/)).toBeInTheDocument();
     const name = within(dialog).getByLabelText('New container name');
@@ -898,6 +900,8 @@ describe('snapshot UX findings', () => {
     expect(await screen.findByText('Partial copy demo-copy deleted.')).toBeInTheDocument();
     expect(calls(fetchMock, 'DELETE', '/containers/demo-copy?force=true')).toHaveLength(1);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // UXV-19: back where the dialog was opened.
+    expect(cloneButton).toHaveFocus();
   });
 
   it('UX-27: shows a finished clone without a progress bar, and a source that is gone without a link', async () => {
@@ -950,6 +954,95 @@ describe('snapshot UX findings', () => {
     await openMenu('object orders/1.json', 'Download payload');
     await waitFor(() => expect(saved).toEqual(['1.json']));
     vi.restoreAllMocks();
+  });
+
+  it('UXV-19: keeps the focus in Compare when it opens, and on Refresh while it loads', async () => {
+    renderAt(at, route, <ContainerSnapshotsView />, [previewed, ...base]);
+    await openMenu('snapshot before-migration', 'Compare with live');
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toContainElement(document.activeElement);
+    await within(dialog).findByText('2 keys differ or are missing in the live container');
+    const refresh = within(dialog).getByRole('button', { name: 'Refresh' });
+    refresh.focus();
+    fireEvent.click(refresh);
+    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    expect(refresh).toBeEnabled();
+    expect(refresh).toHaveFocus();
+    await within(dialog).findByText('2 keys differ or are missing in the live container');
+    expect(refresh).toHaveFocus();
+  });
+
+  it('UXV-20: puts the focus on the list when the row that had it is deleted, and in the dialog while a rollback runs', async () => {
+    let items = [snapshot];
+    const answer = held(response({ json: rolledBack }));
+    renderAt(at, route, <ContainerSnapshotsView />, [
+      ['DELETE /v1.0/containers/demo/snapshots/snp_1', () => {
+        items = [];
+        return response({ status: 204 });
+      }],
+      ['GET /v1.0/containers/demo/snapshots\\?', () => list(items)],
+      previewed,
+      ['POST /v1.0/containers/demo/snapshots/snp_1/rollback$', () => answer.handler()],
+      ...base,
+    ]);
+    const rollback = await openRollback();
+    document.activeElement.blur();
+    fireEvent.click(within(rollback).getByRole('button', { name: 'Roll back' }));
+    await within(rollback).findByRole('button', { name: 'Rolling back' });
+    expect(rollback).toHaveFocus();
+    answer.release();
+    expect(await within(rollback).findByRole('heading', { name: 'Rollback result' })).toHaveFocus();
+    fireEvent.keyDown(rollback, { key: 'Escape' });
+
+    await openMenu('snapshot before-migration', 'Delete');
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByText('before-migration')).toBeNull());
+    expect(screen.getByRole('heading', { name: 'Snapshots', level: 2 })).toHaveFocus();
+  });
+
+  it('UXV-23, UXV-25: shows that a copy at 0% is running, and calls equal keys unchanged when overwriting', async () => {
+    const copying = { ContainerName: 'copy', SourceContainerName: 'demo', State: 'Copying', TotalObjects: 2500, CopiedObjects: 0, CopiedBytes: 0, FailedObjects: 0 };
+    renderAt(at, route, <ContainerSnapshotsView />, [
+      ['POST /v1.0/containers/demo/snapshots/snp_1/clone', () => response({ status: 202, json: copying })],
+      ['POST /v1.0/containers/demo/snapshots/snp_1/restore', () => response({ json: { TargetContainer: 'demo', KeysRestored: 1, Skipped: 57, Failed: 0, Succeeded: true, Warnings: [] } })],
+      ...base,
+    ]);
+    await openMenu('snapshot before-migration', 'Clone');
+    fireEvent.change(await screen.findByLabelText('New container name'), { target: { value: 'copy' } });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clone' }));
+    expect(await screen.findByRole('progressbar')).toHaveClass('is-working');
+    fireEvent.click(screen.getByRole('button', { name: 'Running in the background' }));
+
+    const restore = async (overwrite) => {
+      await openMenu('snapshot before-migration', 'Restore');
+      if (!overwrite) fireEvent.click(await screen.findByLabelText('Overwrite keys that exist in the target'));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restore' }));
+      const label = await screen.findByText(overwrite ? 'Keys unchanged' : 'Skipped (exist)');
+      expect(label.nextSibling).toHaveTextContent('57');
+      fireEvent.keyDown(label, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+    await restore(true);
+    await restore(false);
+  });
+
+  it('UXV-27: does not call a container deleted that never was, and explains the Lineage tab of one that is gone', async () => {
+    const { unmount } = renderAt(at, route, <ContainerSnapshotsView />, [
+      ['GET /v1.0/containers/demo$', notFound],
+      ['GET /v1.0/containers/demo/snapshots\\?', () => list([])],
+      ['GET /v1.0/containers/demo/snapshot-(space|schedules)', notFound],
+    ]);
+    expect(await screen.findByText('There is no container named demo, and there are no snapshots of one.')).toBeInTheDocument();
+    expect(screen.queryByText('Deleted')).toBeNull();
+    expect(screen.queryByText(/demo has been deleted/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Take snapshot' })).toBeNull();
+    unmount();
+
+    renderAt('/data/containers/demo/lineage', '/data/containers/:container/lineage', <ContainerLineageView />, [['GET /v1.0/containers/demo/lineage', notFound]]);
+    expect(await screen.findByText('There is no container named demo')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open snapshots' })).toHaveAttribute('href', at);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
   it('UX-39: names the container and the snapshot in the page title', async () => {

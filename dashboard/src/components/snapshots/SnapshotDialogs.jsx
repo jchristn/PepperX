@@ -132,7 +132,7 @@ export function CloneProgress({ clone }) {
       </p>
       <div className="backup-progress">
         {copying ? (
-          <div className="usage-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)} aria-label={t('snapshots.cloneProgress')}>
+          <div className="usage-bar is-working" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)} aria-label={t('snapshots.cloneProgress')}>
             <span style={{ width: `${ratio * 100}%` }} />
           </div>
         ) : null}
@@ -624,7 +624,8 @@ export function RestoreSnapshotModal({ snapshot, container, isDeleted = false, i
             <dd>{formatters.bytes(result.BytesRestored)}</dd>
             <dt>{t('snapshots.notFound')}</dt>
             <dd>{formatters.number(result.NotFound)}</dd>
-            <dt>{t('snapshots.skipped')}</dt>
+            {/* With overwrite on, a key is left alone only because it already has the snapshot's value. */}
+            <dt>{overwrite ? t('snapshots.keysUnchanged') : t('snapshots.skipped')}</dt>
             <dd>{formatters.number(result.Skipped)}</dd>
             <dt>{t('backups.expiredSkipped')}</dt>
             <dd>{formatters.number(result.ExpiredSkipped)}</dd>

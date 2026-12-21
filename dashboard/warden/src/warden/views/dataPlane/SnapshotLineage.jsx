@@ -12,10 +12,9 @@ import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { Badge } from '@components/Badges.jsx';
 import DataTable from '@components/DataTable.jsx';
-import { ErrorBanner } from '@components/EmptyState.jsx';
 import { Card } from '@components/PageHeader.jsx';
 import { MISSING_VALUE } from '../../../i18n/formatters.js';
-import { CLONE_POLL_MS, CloneProgress, cloneTone, snapshotsPath } from './SnapshotParts.jsx';
+import { CLONE_POLL_MS, CloneProgress, SnapshotErrorBanner, cloneTone, snapshotsPath } from './SnapshotParts.jsx';
 
 /** The snapshot a clone was made from, or that it was made from the live container (its implicit snapshot is gone). */
 function sourceSnapshotName(t, clone) {
@@ -23,7 +22,7 @@ function sourceSnapshotName(t, clone) {
   return clone.SourceSnapshotName || clone.SourceSnapshotId || MISSING_VALUE;
 }
 
-export default function LineageCard({ container, refreshKey, liveNames }) {
+export default function LineageCard({ container, refreshKey, live }) {
   const { t } = useTranslation();
   const { client } = useApp();
   const formatters = useFormatters();
@@ -48,16 +47,16 @@ export default function LineageCard({ container, refreshKey, liveNames }) {
   const copying = source?.State === 'Copying' || clones.some((clone) => clone.State === 'Copying');
   useEffect(() => {
     if (!copying) return undefined;
-    const timer = window.setInterval(() => void load(), CLONE_POLL_MS);
+    const timer = window.setInterval(() => void load(), CLONE_POLL_MS * 2);
     return () => window.clearInterval(timer);
   }, [copying, load]);
 
   const state = (clone) => <Badge tone={cloneTone(clone.State)}>{t(`warden.snapshots.cloneState.${clone.State}`, { defaultValue: clone.State })}</Badge>;
-  const sourceGone = Boolean(source && liveNames && !liveNames.has(source.SourceContainerName));
+  const sourceGone = Boolean(source && live && !live.has(source.SourceContainerName));
 
   return (
     <Card title={t('warden.snapshots.lineageTitle')} help={t('warden.snapshots.lineageHelp')}>
-      <ErrorBanner error={error} onRetry={() => void load()} />
+      <SnapshotErrorBanner error={error} onRetry={() => void load()} />
       {!lineage && !error ? <p className="muted card-padded">{t('common.loading')}</p> : null}
       {lineage ? (
         <>

@@ -12,13 +12,14 @@ import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import { Badge } from '@components/Badges.jsx';
 import DataTable from '@components/DataTable.jsx';
+import { ErrorBanner } from '@components/EmptyState.jsx';
 import KeyLabel from '@components/KeyLabel.jsx';
 import Modal from '@components/Modal.jsx';
 import { keyId, objectKeyOf } from '@utils/keys.js';
 import { pathFor } from '../../navigation.js';
 
 /** How often a clone still copying is re-read. */
-export const CLONE_POLL_MS = 2000;
+export const CLONE_POLL_MS = 1000;
 
 /** Badge tone for a clone state (`Copying`, `Ready`, `Failed`). */
 export function cloneTone(state) {
@@ -44,6 +45,46 @@ export function snapshotsPath(container) {
 /** Whether a rollback or restore result is only partial: the node answers 200 either way. */
 export function isPartial(result) {
   return result?.Succeeded === false || (result?.Failed ?? 0) > 0;
+}
+
+/**
+ * What a refusal of a snapshot call says: this page's own sentence when snapshots are turned off (the server's names an
+ * administrator's route, which a tenant cannot call), otherwise the server's message.
+ */
+export function snapshotErrorText(t, error) {
+  if (error?.isNetworkError) return t('errors.unreachable');
+  if (error?.errorType === 'SnapshotsDisabled') return t('warden.snapshots.disabled');
+  return error?.message || t('common.error');
+}
+
+/** An `ErrorBanner` that words a refusal as {@link snapshotErrorText}. */
+export function SnapshotErrorBanner({ error, onRetry = null }) {
+  const { t } = useTranslation();
+  return <ErrorBanner error={error ? { message: snapshotErrorText(t, error) } : null} onRetry={onRetry} />;
+}
+
+/** Whether the server refused a name because something has it already. */
+export function isNameTaken(error) {
+  return error?.status === 409 && error.errorType === 'Conflict';
+}
+
+/**
+ * Whether the container a snapshot was taken of still stands: `live`, `deleted`, or `earlier` (deleted, and another
+ * container has its name now). `live` maps the names of the tenant's containers to their IDs; without it (the list is
+ * unknown or not complete) the container counts as live, so nothing is refused on a guess.
+ */
+export function containerStateOf(snapshot, live) {
+  if (!snapshot || !live) return 'live';
+  if (!live.has(snapshot.ContainerName)) return 'deleted';
+  const id = live.get(snapshot.ContainerName);
+  return id && snapshot.ContainerId && snapshot.ContainerId !== id ? 'earlier' : 'live';
+}
+
+/** The badge of a container that is gone, or nothing. */
+export function ContainerStateBadge({ state }) {
+  const { t } = useTranslation();
+  if (state === 'live') return null;
+  return <Badge tone="warning">{state === 'earlier' ? t('warden.snapshots.earlierBadge') : t('warden.snapshots.containerDeleted')}</Badge>;
 }
 
 /**
@@ -119,7 +160,7 @@ export function CloneProgress({ clone }) {
   return (
     <div className="backup-progress">
       {copying ? (
-        <div className="usage-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)} aria-label={t('warden.snapshots.cloneProgress')}>
+        <div className="usage-bar is-working" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)} aria-label={t('warden.snapshots.cloneProgress')}>
           <span style={{ width: `${ratio * 100}%` }} />
         </div>
       ) : null}
@@ -187,7 +228,7 @@ export function RollbackChanges({ preview, mode = 'change' }) {
   const [open, setOpen] = useState(compare);
   const { loading, result, error } = preview;
 
-  if (error) return <FormError message={t('warden.snapshots.changesFailed', { error: error.message })} />;
+  if (error) return <FormError message={t('warden.snapshots.changesFailed', { error: snapshotErrorText(t, error) })} />;
 
   const changes = result?.Changes ?? [];
   const same = !result?.KeysRestored && !result?.KeysDeleted;

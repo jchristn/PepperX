@@ -217,6 +217,13 @@ describe('tab URLs', () => {
     await waitFor(() => expect(location()).toBe('/dashboard/system/server'));
   });
 
+  it("names the container in the title of its Snapshots page (UXV-16)", async () => {
+    renderAs(ADMIN, '/dashboard/data/snapshots?container=media');
+    await waitFor(() => expect(document.title).toBe('PepperX Warden | Snapshots of media'));
+    navigateTo('/dashboard/data/snapshots');
+    await waitFor(() => expect(document.title).toBe('PepperX Warden | Snapshots'));
+  });
+
   it.each([
     ['/dashboard/users?search=ann', '/dashboard/access/users?search=ann'],
     ['/dashboard/node-settings', '/dashboard/node/settings'],

@@ -16,7 +16,8 @@ import AppContext from '../../context/AppContext.jsx';
 import WardenDataClient from '../api/dataPlaneClient.js';
 import { NOT_SUPPORTED_IN_MODE, WardenSnapshotsView, probeSnapshots } from '../views/dataPlane/SnapshotsPage.jsx';
 import ContainersView from '../../views/ContainersView.jsx';
-import { containerGone, keepSummary, parseKeys, scheduleProblem, snapshotTone } from '../views/dataPlane/SnapshotModals.jsx';
+import { keepSummary, parseKeys, scheduleProblem, snapshotTone } from '../views/dataPlane/SnapshotModals.jsx';
+import { containerStateOf } from '../views/dataPlane/SnapshotParts.jsx';
 import { NAV_ITEMS } from '../navigation.js';
 import { RESOURCE_TYPES, AUDIT_EVENTS } from '../views/admin/resources.jsx';
 
@@ -70,6 +71,7 @@ function stubClient(overrides = {}) {
     restoreSnapshot: vi.fn(async () => ({ TargetContainer: 'restored', KeysRestored: 3 })),
     cloneContainer: vi.fn(async () => ({ ContainerName: 'media-copy', SourceContainerName: 'media', State: 'Ready', TotalObjects: 3, CopiedObjects: 3 })),
     cloneSnapshot: vi.fn(async () => ({ ContainerName: 'logs-copy', SourceContainerName: 'old-logs', State: 'Ready', TotalObjects: 3, CopiedObjects: 3 })),
+    readSnapshotSchedule: vi.fn(async (container, name) => ({ Name: name, Cron: '@hourly', KeepLast: 24, Enabled: true })),
     putSnapshotSchedule: vi.fn(async () => ({})),
     deleteSnapshotSchedule: vi.fn(async () => null),
     deleteSnapshotById: vi.fn(async () => null),
@@ -330,13 +332,13 @@ describe('UX review: restore, browse, compare, and roll back', () => {
 
   it('UX-06, UX-23, UX-37: keeps a partial result open with what failed, focuses it, and offers Undo', async () => {
     const outcome = { Succeeded: false, KeysRestored: 3, KeysDeleted: 1, KeysUnchanged: 5, Failed: 6, SafetySnapshotId: 'snp_safe', SafetySnapshotName: 'pre-1', Warnings: ['orders/3: no space'] };
-    const client = stubClient({ rollbackSnapshot: vi.fn(async () => outcome) });
+    const client = stubClient({ rollbackSnapshot: vi.fn(async () => outcome), readSnapshotById: vi.fn(async () => Promise.reject(new Error('gone'))) });
     const { notify } = renderPage({ client }, MEDIA);
     await chooseAction('nightly', t('warden.snapshots.rollback'));
     fireEvent.click(within(topDialog()).getByRole('button', { name: t('warden.snapshots.rollback') }));
     const heading = await screen.findByRole('heading', { name: t('warden.snapshots.rollbackResultPart') });
     expect(heading).toHaveFocus();
-    expect(screen.getByRole('alert')).toHaveTextContent(t('warden.snapshots.rolledBackPart', { container: 'media', failed: 6, safety: 'pre-1' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(t('warden.snapshots.rolledBackPart', { container: 'media', count: 6, safety: 'pre-1' }));
     expect(screen.getByText('orders/3: no space')).toBeInTheDocument();
     expect(notify).toHaveBeenCalledWith(t('warden.snapshots.rolledBackFailed', { container: 'media', restored: 3, deleted: 1, unchanged: 5, failed: 6 }), 'warning');
 
@@ -554,14 +556,245 @@ describe('UX review: finding and deleting', () => {
   });
 });
 
+const refusal = (status, errorType, message = 'refused') => Object.assign(new Error(message), { status, errorType });
+
+describe('UX validation', () => {
+  const EARLIER = { ...READY, Id: 'snp_old', Name: 'old-media', ContainerId: 'wct_0' };
+  const NOW = { ...READY, ContainerId: 'wct_1' };
+
+  it('UXV-01: marks a snapshot of an earlier container whose name is used again, and restores it only into a named target', async () => {
+    const client = stubClient({ listSnapshots: vi.fn(async () => page([NOW, EARLIER])), readSnapshotById: vi.fn(async (id) => (id === EARLIER.Id ? EARLIER : NOW)) });
+    renderPage({ client }, MEDIA);
+    const badge = await screen.findByText(t('warden.snapshots.earlierBadge'));
+    expect(badge.closest('tr')).toHaveTextContent('old-media');
+    expect(screen.getAllByText(t('warden.snapshots.earlierBadge'))).toHaveLength(1);
+    // The container itself stands.
+    expect(screen.getByRole('button', { name: t('warden.snapshots.create') })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: t('warden.table.actionsFor', { name: 'old-media' }) }));
+    const rollback = await screen.findByRole('menuitem', { name: new RegExp(`^${t('warden.snapshots.rollback')}`) });
+    expect(rollback).toHaveAccessibleDescription(t('warden.snapshots.earlierReason'));
+    fireEvent.click(screen.getByRole('menuitem', { name: t('common.view') }));
+    const detail = await screen.findByRole('dialog');
+    expect(within(detail).getByText(t('warden.snapshots.earlierDetail', { container: 'media' }))).toBeInTheDocument();
+    expect(within(detail).getByRole('button', { name: t('warden.snapshots.rollback') })).toBeDisabled();
+    expect(await within(detail).findByText('a.txt')).toBeInTheDocument();
+
+    fireEvent.click(within(detail).getByRole('button', { name: t('warden.snapshots.restore') }));
+    const restore = topDialog();
+    expect(within(restore).getByText(t('warden.snapshots.restoreEarlier', { container: 'media' }))).toBeInTheDocument();
+    const submit = within(restore).getByRole('button', { name: t('warden.snapshots.restore') });
+    expect(submit).toBeDisabled();
+    expect(submit).not.toHaveClass('button-danger');
+    // The new container of that name is live data too.
+    fireEvent.change(within(restore).getByLabelText(t('warden.snapshots.target')), { target: { value: 'media' } });
+    expect(submit).toHaveClass('button-danger');
+    fireEvent.click(submit);
+    await waitFor(() => expect(client.restoreSnapshot).toHaveBeenCalledWith('media', 'snp_old', expect.objectContaining({ targetContainer: 'media' })));
+  });
+
+  it("UXV-02: turns a schedule off as it is now, not as the list last showed it", async () => {
+    const client = stubClient({ readSnapshotSchedule: vi.fn(async () => ({ Name: 'hourly', Cron: '30 * * * *', KeepLast: 48, KeepDaily: 7, Enabled: true })) });
+    renderPage({ client }, MEDIA);
+    await chooseAction('hourly', t('warden.snapshots.scheduleDisable'));
+    await waitFor(() => expect(client.putSnapshotSchedule).toHaveBeenCalledWith('media', 'hourly', { cron: '30 * * * *', keepLast: 48, keepHourly: undefined, keepDaily: 7, keepWeekly: undefined, enabled: false }));
+  });
+
+  it('UXV-03: warns before a restore replaces live data, and not when it does not', async () => {
+    renderPage({ client: stubClient() }, MEDIA);
+    await chooseAction('nightly', t('warden.snapshots.restore'));
+    const dialog = topDialog();
+    const submit = within(dialog).getByRole('button', { name: t('warden.snapshots.restore') });
+    const warning = (container) => within(dialog).queryByText(t('warden.snapshots.restoreOverwrites', { container }));
+    expect(warning('media')).toBeInTheDocument();
+    expect(submit).toHaveClass('button-danger');
+    const target = within(dialog).getByLabelText(t('warden.snapshots.target'));
+    fireEvent.change(target, { target: { value: 'brand-new' } });
+    expect(within(dialog).queryByRole('note')).not.toBeInTheDocument();
+    expect(submit).toHaveClass('button-primary');
+    fireEvent.change(target, { target: { value: 'logs' } });
+    expect(warning('logs')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByLabelText(t('warden.snapshots.overwriteLabel')));
+    expect(within(dialog).queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('UXV-04, UXV-11: names the container to clone, and submits the forms with Enter', async () => {
+    const client = stubClient();
+    renderPage({ client }, MEDIA);
+    await screen.findByText('nightly');
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.cloneContainer') }));
+    expect(topDialog()).toHaveTextContent('full copy of media now');
+    expect(topDialog()).not.toHaveTextContent('{{');
+    fireEvent.change(screen.getByLabelText(t('warden.snapshots.cloneName')), { target: { value: 'media-copy' } });
+    fireEvent.submit(screen.getByLabelText(t('warden.snapshots.cloneName')).form);
+    await waitFor(() => expect(client.cloneContainer).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(topDialog()).getAllByRole('button', { name: t('common.close') })[1]);
+
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.create') }));
+    fireEvent.submit(screen.getByLabelText(t('common.name')).form);
+    await waitFor(() => expect(client.createSnapshot).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.scheduleAdd') }));
+    fireEvent.change(screen.getByLabelText(t('common.name')), { target: { value: 'daily' } });
+    fireEvent.submit(screen.getByLabelText(t('common.name')).form);
+    await waitFor(() => expect(client.putSnapshotSchedule).toHaveBeenCalledTimes(1));
+  });
+
+  it('UXV-06, UXV-25: says how many keys a restore failed on, and calls equal keys unchanged', async () => {
+    const client = stubClient({ restoreSnapshot: vi.fn(async () => ({ TargetContainer: 'media', KeysRestored: 2, Skipped: 57, Failed: 1, Succeeded: false })) });
+    const { notify } = renderPage({ client }, MEDIA);
+    await chooseAction('nightly', t('warden.snapshots.restore'));
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('warden.snapshots.restore') }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 key could not be restored into media.');
+    expect(notify).toHaveBeenCalledWith('1 key could not be restored into media.', 'warning');
+    expect(screen.getByText(t('warden.snapshots.keysUnchanged')).nextSibling).toHaveTextContent('57');
+    expect(screen.queryByText(t('warden.snapshots.skipped'))).not.toBeInTheDocument();
+    cleanup();
+
+    renderPage({ client }, MEDIA);
+    await chooseAction('nightly', t('warden.snapshots.restore'));
+    fireEvent.click(within(topDialog()).getByLabelText(t('warden.snapshots.overwriteLabel')));
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('warden.snapshots.restore') }));
+    expect(await screen.findByText(t('warden.snapshots.skipped'))).toBeInTheDocument();
+  });
+
+  it('UXV-07, UXV-15: counts one failed key as one, says when the snapshot was taken, and rolls back again', async () => {
+    const client = stubClient({ rollbackSnapshot: vi.fn(async () => ({ Succeeded: false, Failed: 1, SafetySnapshotId: 'snp_safe', SafetySnapshotName: 'pre-1' })) });
+    renderPage({ client }, MEDIA);
+    await chooseAction('nightly', t('warden.snapshots.rollback'));
+    expect(within(topDialog()).getByText(/^Make media match snapshot nightly, taken .*2026.*\?$/)).toBeInTheDocument();
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('warden.snapshots.rollback') }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('1 key failed.');
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.rollbackAgain') }));
+    expect(await screen.findByLabelText(t('warden.snapshots.preserveLabel'))).toHaveFocus();
+    await waitFor(() => expect(client.previewRollback).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('warden.snapshots.rollback') }));
+    await waitFor(() => expect(client.rollbackSnapshot).toHaveBeenCalledTimes(2));
+
+    // The safety snapshot's record gives the time to the question that undoes the rollback.
+    client.readSnapshotById.mockResolvedValueOnce({ ...READY, Id: 'snp_safe', Name: 'pre-1' });
+    fireEvent.click(await screen.findByRole('button', { name: t('warden.snapshots.undo') }));
+    expect(await screen.findByText(/^Make media match snapshot pre-1, taken /)).toBeInTheDocument();
+  });
+
+  it('UXV-08, UXV-09: does not say there are none after a failed load, and says what the count holds', async () => {
+    renderPage({ client: stubClient({ listSnapshots: vi.fn(async () => Promise.reject(refusal(500, 'InternalError'))) }) }, MEDIA);
+    expect(await screen.findByText(t('warden.snapshots.loadFailed'))).toBeInTheDocument();
+    expect(screen.queryByText(t('warden.snapshots.empty'))).not.toBeInTheDocument();
+    expect(await screen.findByText('Manual and scheduled snapshots')).toBeInTheDocument();
+  });
+
+  it('UXV-12: ties a taken name and a bad cron expression to their fields', async () => {
+    const taken = refusal(409, 'Conflict', 'The name is taken.');
+    const client = stubClient({
+      createSnapshot: vi.fn(async () => Promise.reject(taken)),
+      cloneContainer: vi.fn(async () => Promise.reject(taken)),
+      rollbackSnapshot: vi.fn(async () => Promise.reject(taken)),
+      putSnapshotSchedule: vi.fn(async () => Promise.reject(refusal(400, 'BadRequest', 'A cron expression has five fields.'))),
+    });
+    renderPage({ client }, MEDIA);
+    await screen.findByText('nightly');
+    const check = async (label, value, button, message) => {
+      const dialog = topDialog();
+      const field = within(dialog).getByLabelText(label);
+      fireEvent.change(field, { target: { value } });
+      fireEvent.click(within(dialog).getByRole('button', { name: button }));
+      await waitFor(() => expect(field).toHaveAccessibleDescription(expect.stringContaining(message)));
+      expect(field).toHaveFocus();
+      fireEvent.click(within(dialog).getByRole('button', { name: t('common.cancel') }));
+    };
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.create') }));
+    await check(t('common.name'), 'nightly', t('warden.snapshots.create'), 'The name is taken.');
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.cloneContainer') }));
+    await check(t('warden.snapshots.cloneName'), 'logs', t('warden.snapshots.clone'), 'The name is taken.');
+    await chooseAction('nightly', t('warden.snapshots.rollback'));
+    await check(t('warden.snapshots.safetyName'), 'nightly', t('warden.snapshots.rollback'), 'The name is taken.');
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.scheduleAdd') }));
+    fireEvent.change(within(topDialog()).getByLabelText(t('common.name')), { target: { value: 'daily' } });
+    await check(t('warden.snapshots.cron'), 'soon', t('warden.snapshots.scheduleSave'), 'A cron expression has five fields.');
+  });
+
+  it('UXV-13: puts the focus in the form when an existing schedule is opened', async () => {
+    renderPage({ client: stubClient() }, MEDIA);
+    await screen.findByText('hourly');
+    const add = screen.getByRole('button', { name: t('warden.snapshots.scheduleAdd') });
+    add.focus();
+    fireEvent.click(add);
+    fireEvent.change(within(topDialog()).getByLabelText(t('common.name')), { target: { value: 'hourly' } });
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('warden.snapshots.scheduleSave') }));
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.scheduleEditExisting', { name: 'hourly' }) }));
+    const edit = await screen.findByRole('dialog', { name: t('warden.snapshots.scheduleEditTitle', { name: 'hourly' }) });
+    expect(within(edit).getByLabelText(t('warden.snapshots.cron'))).toHaveFocus();
+  });
+
+  it('UXV-14: says that the operator turned snapshots off, not which administrator route turns them on', async () => {
+    const off = refusal(409, 'SnapshotsDisabled', 'turn them on with PUT /v1.0/admin/settings');
+    renderPage({ client: stubClient({ createSnapshot: vi.fn(async () => Promise.reject(off)) }) }, MEDIA);
+    await screen.findByText('nightly');
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.create') }));
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('warden.snapshots.create') }));
+    expect(await within(topDialog()).findByRole('alert')).toHaveTextContent(t('warden.snapshots.disabled'));
+    expect(screen.queryByText(/admin\/settings/)).not.toBeInTheDocument();
+  });
+
+  it('UXV-17, UXV-20: opens a snapshot from its name, and puts the focus on the list when it is deleted', async () => {
+    const client = stubClient();
+    client.listSnapshots.mockResolvedValueOnce(page([READY])).mockResolvedValue(page([]));
+    renderPage({ client }, MEDIA);
+    const name = await screen.findByRole('button', { name: 'nightly' });
+    name.focus();
+    fireEvent.click(name);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: t('common.delete') }));
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('common.delete') }));
+    expect(await screen.findByText(t('warden.snapshots.empty'))).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: t('warden.snapshots.listTitle', { container: 'media' }) })).toHaveFocus();
+  });
+
+  it('UXV-20: keeps the focus in the dialog while a rollback runs, whatever had it', async () => {
+    renderPage({ client: stubClient({ rollbackSnapshot: vi.fn(() => new Promise(() => {})) }) }, MEDIA);
+    await chooseAction('nightly', t('warden.snapshots.rollback'));
+    // The checkbox turns off while the rollback runs.
+    within(topDialog()).getByLabelText(t('warden.snapshots.preserveLabel')).focus();
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('warden.snapshots.rollback') }));
+    await screen.findByText(t('warden.snapshots.rollingBack'));
+    expect(topDialog()).toHaveFocus();
+  });
+
+  it('UXV-18: fills the picker from the snapshots when the containers may not be listed', async () => {
+    renderPage({ client: stubClient({ enumerateContainers: vi.fn(async () => Promise.reject(refusal(403, 'AuthorizationDenied'))) }) }, '/dashboard/data/snapshots?container=other');
+    expect(await screen.findByRole('option', { name: 'old-logs' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'media' })).toBeInTheDocument();
+    // The container of the address is shown as chosen, and nothing is called deleted.
+    expect(screen.getByLabelText(t('search.container'))).toHaveValue('other');
+    expect(screen.queryByText(t('warden.snapshots.containerDeleted'))).not.toBeInTheDocument();
+  });
+
+  it('UXV-23: shows that a copy still at 0% is running', async () => {
+    const clone = { ContainerName: 'media-copy', SourceContainerName: 'media', State: 'Copying', TotalObjects: 2500, CopiedObjects: 0 };
+    renderPage({ client: stubClient({ cloneContainer: vi.fn(async () => clone), readClone: vi.fn(async () => clone) }) }, MEDIA);
+    await screen.findByText('nightly');
+    fireEvent.click(screen.getByRole('button', { name: t('warden.snapshots.cloneContainer') }));
+    fireEvent.change(screen.getByLabelText(t('warden.snapshots.cloneName')), { target: { value: 'media-copy' } });
+    fireEvent.click(within(topDialog()).getByRole('button', { name: t('warden.snapshots.clone') }));
+    expect(await screen.findByRole('progressbar')).toHaveClass('is-working');
+  });
+});
+
 describe('snapshot helpers and tables', () => {
   it('reads states, keys, and deleted containers', () => {
     expect(snapshotTone('Ready')).toBe('success');
     expect(snapshotTone('Failed')).toBe('danger');
     expect(snapshotTone('Capturing')).toBe('info');
     expect(parseKeys(' a\n\nb\r\na \n')).toEqual(['a', 'b']);
-    expect(containerGone({ ContainerName: 'x' }, new Set(['y']))).toBe(true);
-    expect(containerGone({ ContainerName: 'x' }, null)).toBe(false);
+    const live = new Map([['x', 'wct_new'], ['y', undefined]]);
+    expect(containerStateOf({ ContainerName: 'gone', ContainerId: 'wct_1' }, live)).toBe('deleted');
+    expect(containerStateOf({ ContainerName: 'x', ContainerId: 'wct_old' }, live)).toBe('earlier');
+    expect(containerStateOf({ ContainerName: 'x', ContainerId: 'wct_new' }, live)).toBe('live');
+    // Nothing is refused on a guess: an unknown list or an unknown ID counts as the live container.
+    expect(containerStateOf({ ContainerName: 'x', ContainerId: 'wct_old' }, null)).toBe('live');
+    expect(containerStateOf({ ContainerName: 'x' }, live)).toBe('live');
+    expect(containerStateOf({ ContainerName: 'y', ContainerId: 'wct_1' }, live)).toBe('live');
   });
 
   it('routes the page under Data, gated on Snapshot:Read, and lists the resource type and audit events', () => {
@@ -645,5 +878,10 @@ describe('WardenDataClient snapshot calls', () => {
     expect(value.bytes).toHaveLength(3);
     expect(await client.downloadSnapshotObject('media', 'snp_1', 'a/b.txt')).toBe('b.txt');
     expect(fetchMock.mock.calls[1][1].headers).toMatchObject({ Authorization: 'Bearer tok', 'x-tenant-guid': 'ten_acme' });
+
+    // UXV-10: a structured value is saved as the JSON it is.
+    fetchMock.mockResolvedValue({ ...answer, headers: { get: (name) => (name === 'x-pepperx-value-type' ? 'Hash' : null) } });
+    expect(await client.downloadSnapshotObject('media', 'snp_1', 'user:1')).toBe('user_1.json');
+    expect(await client.downloadObject('media', 'user.json')).toBe('user.json');
   });
 });
