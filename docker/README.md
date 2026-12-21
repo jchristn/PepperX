@@ -90,7 +90,7 @@ is named `node`.
 | `postgres-init/` | Creates Switchboard's role and database in `compose.yaml`'s PostgreSQL on a fresh volume |
 | `warden/` | The Warden stack's settings: `warden.json`, `node.json`, `edge/sb.json`, `postgres-init/`, `grafana/`, `bench/`, the image Dockerfiles, and `rolling-restart.sh` ([warden/README.md](warden/README.md)) |
 | `server/Dockerfile`, `storage/Dockerfile`, `dashboard/Dockerfile` | The controller, storage node, and dashboard images |
-| `otel-collector/`, `prometheus/`, `tempo/`, `loki/`, `grafana/` | The observability stack. Grafana has a `PepperX` folder and four `Switchboard` folders, plus a `PepperX.Warden` folder in the Warden stack |
+| `otel-collector/`, `prometheus/`, `tempo/`, `loki/`, `grafana/` | The observability stack. Grafana has a `PepperX` folder and four Switchboard folders (`Switchboard`, `Switchboard HTTP`, `Switchboard TCP`, `Switchboard Shared`), plus a `PepperX Warden` folder in the Warden stack |
 | `factory/` | `reset.sh` and `reset.bat` (factory reset), `seed.py` (sample data for PepperX), `seed_warden.py` (sample tenants for Warden) |
 | `smoke/` | Smoke and load tests for the scale-out stack and, with `--warden`, the Warden stack |
 | `update.sh`, `update.bat` | Pull the latest registry images and restart, keeping data (not for local builds) |
@@ -570,7 +570,7 @@ docker compose -f compose.warden.yaml up -d --scale warden=3 --scale node=3
   `max_connections` is 600 in `compose.warden.yaml`, which leaves room for a third controller and a third replica; raise
   it before scaling further.
 - **Observability.** With the `telemetry` profile, Grafana (http://127.0.0.1:3001) has a
-  `PepperX.Warden` folder (Overview, Authentication, Authorization, Protocols, Backend, High
+  `PepperX Warden` folder (Overview, Authentication, Authorization, Protocols, Backend, High
   availability), the `PepperX` folder for the controllers, and the `Switchboard` folders for the edge.
   Warden's metric names are listed in `src/PepperX.Warden.Core/Telemetry/WardenTelemetry.cs`.
 - **Configuration.** [warden/README.md](warden/README.md) describes `warden.json`, `node.json`, and `edge/sb.json`.

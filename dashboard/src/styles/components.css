@@ -3649,3 +3649,234 @@ mark {
   text-transform: uppercase;
   color: var(--color-text-muted);
 }
+
+/* Columns control (table paging strip) ------------------------------------ */
+
+.columns-control-trigger {
+  gap: var(--spacing-xs);
+}
+
+.columns-control-trigger.has-hidden {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.columns-control {
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, calc(100vh - 16px));
+  padding: var(--spacing-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.columns-control-title {
+  padding: 0 var(--spacing-xs) var(--spacing-xs);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+}
+
+.columns-control-list {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.columns-control-item {
+  min-height: 30px;
+  padding: 0 var(--spacing-xs);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.columns-control-item:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.columns-control-item.is-required {
+  cursor: default;
+  color: var(--color-text-secondary);
+}
+
+.columns-control-note {
+  margin-inline-start: auto;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.columns-control-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--color-border);
+  margin-top: var(--spacing-xs);
+}
+
+/* A table without paging still gets a strip for its Columns control. */
+.table-pagination.is-toolbar-only {
+  justify-content: flex-end;
+  padding-top: var(--spacing-xs);
+  padding-bottom: var(--spacing-xs);
+}
+
+.table-pagination.is-attached-top {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.columns-slot {
+  display: contents;
+}
+
+/* Objects: drag and drop, and the container's URLs --------------------------- */
+
+.objects-page {
+  position: relative;
+}
+
+.drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  border: 2px dashed var(--color-accent);
+  border-radius: var(--radius-lg);
+  background-color: color-mix(in srgb, var(--color-surface) 85%, transparent);
+  color: var(--color-accent);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.objects-drop-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-lg);
+  font-size: var(--font-size-sm);
+}
+
+.url-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs) var(--spacing-lg);
+  min-width: 0;
+}
+
+.url-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.url-line-label {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+}
+
+.url-line-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 48ch;
+  font-size: var(--font-size-sm);
+}
+
+.url-modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.url-modal-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.url-modal-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* API Explorer parameters: a compact grid, several fields to a row ---------- */
+
+.explorer-params {
+  padding: var(--spacing-md) var(--spacing-lg) 0;
+}
+
+.explorer-params .detail-heading {
+  margin: 0 0 var(--spacing-sm);
+}
+
+.explorer-param-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--spacing-sm) var(--spacing-md);
+}
+
+.explorer-param {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.explorer-param-label {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--color-text);
+}
+
+.explorer-param-required {
+  color: var(--color-danger);
+}
+
+.explorer-param-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.explorer-param input,
+.explorer-param select {
+  min-height: 32px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--font-size-sm);
+}
+
+.explorer-params + .explorer-section-heading {
+  margin-top: var(--spacing-md);
+}
+
+/* A paragraph placed straight on a page keeps no browser margin of its own: the page's gap spaces every block alike. */
+.page > p,
+.page > .field-hint,
+.warden-embedded > p {
+  margin: 0;
+}

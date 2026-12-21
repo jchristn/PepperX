@@ -126,7 +126,17 @@
     "bulkProgress": "Suppression {{done}} sur {{total}}…",
     "bulkDeleted": "Enregistrements supprimés : {{count}}.",
     "bulkPartial": "{{deleted}} sur {{total}} supprimés. Ceux-ci n'ont pas pu être supprimés et restent sélectionnés :",
-    "bulkUnknownError": "Le serveur n'a donné aucune raison."
+    "bulkUnknownError": "Le serveur n'a donné aucune raison.",
+    "columns": "Colonnes",
+    "columnsHidden": "Colonnes ({{count}} masquées)",
+    "columnsTooltip": "Choisir les colonnes affichées dans ce tableau",
+    "columnsTitle": "Afficher les colonnes",
+    "columnRequired": "{{name}} est toujours affichée",
+    "columnHide": "Masquer la colonne {{name}}",
+    "columnShow": "Afficher la colonne {{name}}",
+    "columnAlways": "Toujours",
+    "columnsReset": "Colonnes par défaut",
+    "columnsResetTooltip": "Réafficher les colonnes par défaut de ce tableau"
   },
   "home": {
     "title": "Accueil",
@@ -384,7 +394,15 @@
     "kpiStored": "Stockés",
     "valueType": "Type",
     "members": "Membres",
-    "filterType": "Type de valeur"
+    "filterType": "Type de valeur",
+    "membersTooltip": "Membres d'une valeur de collection (champs de hash, éléments de liste, membres d'ensemble, etc.)",
+    "uploadTooltip": "Téléverser un fichier comme objet, avec ses métadonnées",
+    "dropHere": "Déposez des fichiers pour les téléverser dans {{container}}",
+    "dropHint": "Déposez des fichiers n'importe où sur cette page pour les téléverser.",
+    "dropHintTooltip": "Chaque fichier déposé devient un objet portant le nom du fichier ; un objet ayant cette clé est remplacé.",
+    "dropProgress": "Téléversement {{done}} sur {{total}}…",
+    "dropUploaded": "{{count}} fichiers téléversés dans {{container}}.",
+    "dropFailed": "{{count}} fichiers n'ont pas pu être téléversés : {{list}}"
   },
   "expiry": {
     "label": "Expire",
@@ -494,7 +512,6 @@
     "rehydrateMemory": "Ceci compare la base de données avec les nœuds de stockage. Le mode Mémoire n'a pas de base de données, cela ne s'applique donc pas ici.",
     "usedOnDisk": "Utilisé sur disque",
     "usedOnDiskNote": "avec toutes les copies et tous les fragments",
-    "clusterMoved": "Les contrôleurs et les nœuds de stockage sont sur la page Cluster.",
     "rehydrateNodeDown": "Nœuds de stockage en panne : {{host}}. Les extents qui n'existent que là seraient retirés de la base de données. Attendez leur retour."
   },
   "requests": {
@@ -2507,5 +2524,27 @@
       "running": "Des fichiers sont déjà en cours de suppression. Attendez la fin de cette tâche ou annulez-la."
     },
     "usedOf": "{{used}} sur {{total}}"
+  },
+  "objectUrls": {
+    "rest": "REST",
+    "s3": "S3",
+    "none": "Indisponible",
+    "getRest": "Obtenir l'URL REST",
+    "getS3": "Obtenir l'URL S3",
+    "getRestTooltip": "Afficher l'URL du contenu de cet objet sur l'API REST",
+    "getS3Tooltip": "Afficher l'URL de style chemin de cet objet sur l'API S3",
+    "restTitle": "URL REST",
+    "s3Title": "URL S3",
+    "copyRest": "Copier l'URL REST",
+    "copyS3": "Copier l'URL S3",
+    "containerRestTooltip": "L'URL de ce conteneur sur l'API REST",
+    "containerS3Tooltip": "L'URL de ce conteneur sur l'API S3, en tant que bucket (style chemin)",
+    "restHint": "Un GET sur cette URL renvoie le contenu. PepperX ne demande aucun identifiant ; gardez-la sur un réseau de confiance.",
+    "restHintWarden": "Les requêtes vers cette URL passent par Warden et exigent un jeton bearer ou une clé d'accès.",
+    "s3Hint": "Style chemin. Les clients qui signent leurs requêtes l'utilisent avec n'importe quels identifiants, sauf si le nœud refuse les requêtes anonymes.",
+    "s3HintWarden": "Style chemin, via Warden. Signez les requêtes avec une clé d'accès et une clé secrète Warden.",
+    "noS3Url": "Cet objet n'a pas d'URL S3.",
+    "noS3Key": "S3 adresse les clés sous forme de texte, et cette clé n'est pas du texte",
+    "noS3Listener": "L'écouteur S3 n'est pas connu"
   }
 }

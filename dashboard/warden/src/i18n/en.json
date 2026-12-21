@@ -120,7 +120,17 @@
     "bulkProgress": "Deleting {{done}} of {{total}}…",
     "bulkDeleted": "Records deleted: {{count}}.",
     "bulkPartial": "Deleted {{deleted}} of {{total}}. These could not be deleted and stay selected:",
-    "bulkUnknownError": "The server gave no reason."
+    "bulkUnknownError": "The server gave no reason.",
+    "columns": "Columns",
+    "columnsHidden": "Columns ({{count}} hidden)",
+    "columnsTooltip": "Choose which columns this table shows",
+    "columnsTitle": "Show columns",
+    "columnRequired": "{{name}} is always shown",
+    "columnHide": "Hide the {{name}} column",
+    "columnShow": "Show the {{name}} column",
+    "columnAlways": "Always",
+    "columnsReset": "Default columns",
+    "columnsResetTooltip": "Show this table's default columns again"
   },
   "home": {
     "title": "Home",
@@ -363,7 +373,15 @@
     "kpiStored": "Stored",
     "valueType": "Type",
     "members": "Members",
-    "filterType": "Value type"
+    "filterType": "Value type",
+    "membersTooltip": "Members of a collection value (hash fields, list items, set members, and so on)",
+    "uploadTooltip": "Upload a file as an object, with its metadata",
+    "dropHere": "Drop files to upload them into {{container}}",
+    "dropHint": "Drop files anywhere on this page to upload them.",
+    "dropHintTooltip": "Each dropped file becomes an object named after the file; an object with that key is replaced.",
+    "dropProgress": "Uploading {{done}} of {{total}}…",
+    "dropUploaded": "Uploaded {{count}} files into {{container}}.",
+    "dropFailed": "{{count}} files could not be uploaded: {{list}}"
   },
   "expiry": {
     "label": "Expires",
@@ -470,7 +488,6 @@
     "rehydrateMemory": "This compares the database with storage nodes. Memory mode has no database, so it does not apply here.",
     "usedOnDisk": "Used on disk",
     "usedOnDiskNote": "with all copies and shards",
-    "clusterMoved": "Controllers and storage nodes are on the Cluster page.",
     "rehydrateNodeDown": "Storage nodes that are down: {{host}}. Extents that exist only there would be dropped from the database. Wait until they are back."
   },
   "requests": {
@@ -2357,5 +2374,27 @@
       "running": "Files are already being deleted. Wait for that job or cancel it."
     },
     "usedOf": "{{used}} of {{total}}"
+  },
+  "objectUrls": {
+    "rest": "REST",
+    "s3": "S3",
+    "none": "Not available",
+    "getRest": "Get REST URL",
+    "getS3": "Get S3 URL",
+    "getRestTooltip": "Show the URL of this object's payload on the REST API",
+    "getS3Tooltip": "Show the path-style URL of this object on the S3 API",
+    "restTitle": "REST URL",
+    "s3Title": "S3 URL",
+    "copyRest": "Copy the REST URL",
+    "copyS3": "Copy the S3 URL",
+    "containerRestTooltip": "This container's URL on the REST API",
+    "containerS3Tooltip": "This container's URL on the S3 API, as a bucket (path-style)",
+    "restHint": "A GET on this URL answers the payload. PepperX asks for no credentials; keep it on a trusted network.",
+    "restHintWarden": "Requests to this URL go through Warden and need a bearer token or an access key.",
+    "s3Hint": "Path-style. Clients that sign requests use it with any credentials unless the node refuses anonymous requests.",
+    "s3HintWarden": "Path-style, through Warden. Sign requests with a Warden access key and secret key.",
+    "noS3Url": "This object has no S3 URL.",
+    "noS3Key": "S3 addresses keys as text, and this key is not text",
+    "noS3Listener": "The S3 listener is not known"
   }
 }

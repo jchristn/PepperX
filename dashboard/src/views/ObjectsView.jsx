@@ -11,7 +11,7 @@
  * the store does.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -37,6 +37,8 @@ import TableFrame from '@components/TableFrame.jsx';
 import EmptyState, { ErrorBanner } from '@components/EmptyState.jsx';
 import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { ContainerIcon, PlusIcon, UploadIcon } from '@components/Icons.jsx';
+import { ContainerUrls, ObjectUrlModal, useS3Base } from '@components/ObjectUrls.jsx';
+import { restContainerUrl, restObjectUrl, s3ContainerUrl, s3ObjectUrl } from '@utils/objectUrls.js';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 import { ObjectVersionsModal, VersionListing, useVersionPermissions, versionHistoryGate } from '@components/Versioning.jsx';
@@ -48,6 +50,17 @@ import { DEFAULT_MAX_USER_METADATA_BYTES, buildContentHeaders, buildUserMetadata
 const EMPTY_ATTRIBUTES = { contentDisposition: '', cacheControl: '', contentEncoding: '', contentLanguage: '', expiresHeader: '', metadata: [] };
 
 const EMPTY_FILTERS = { prefix: '', labels: [], tags: {}, valueType: '' };
+
+/** A dropped file's bytes. `Blob.arrayBuffer` where the browser has it, otherwise a `FileReader`. */
+export function readFileBytes(file) {
+  if (typeof file.arrayBuffer === 'function') return file.arrayBuffer().then((buffer) => new Uint8Array(buffer));
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(file);
+  });
+}
 
 export default function ObjectsView() {
   const { t } = useTranslation();
@@ -88,6 +101,13 @@ export default function ObjectsView() {
   const [jsonTarget, setJsonTarget] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [urlTarget, setUrlTarget] = useState(null);
+  const s3Base = useS3Base();
+
+  // Drag and drop: files dropped on the page are uploaded into the container, each under its file name.
+  const [dragging, setDragging] = useState(false);
+  const [dropProgress, setDropProgress] = useState(null);
+  const dragDepth = useRef(0);
 
   // Versioning (S3_VERSIONING_PLAN.md V14): the container record says whether it keeps versions; "Show versions"
   // swaps the object table for the version listing, and `versionsTarget` is the key whose history is open.
@@ -276,6 +296,57 @@ export default function ObjectsView() {
     }
   };
 
+  const uploadDropped = async (files) => {
+    if (!files.length || !container || dropProgress) return;
+    const failed = [];
+    setDropProgress({ done: 0, total: files.length });
+    for (let index = 0; index < files.length; index += 1) {
+      const file = files[index];
+      try {
+        const bytes = await readFileBytes(file);
+        await client.writeObject(container, file.name, bytes, { contentType: file.type || 'application/octet-stream' });
+      } catch (caught) {
+        failed.push(`${file.name}: ${caught?.message || t('table.bulkUnknownError')}`);
+      }
+      setDropProgress({ done: index + 1, total: files.length });
+    }
+    setDropProgress(null);
+    const uploaded = files.length - failed.length;
+    if (uploaded) notify(t('objects.dropUploaded', { count: uploaded, container }), failed.length ? 'warning' : 'success');
+    if (failed.length) notify(t('objects.dropFailed', { count: failed.length, list: failed.join('; ') }), 'danger');
+    setPageNumber(1);
+    await load(filters, 1, pageSize);
+  };
+
+  const hasFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  const dropHandlers = container
+    ? {
+        onDragEnter: (event) => {
+          if (!hasFiles(event)) return;
+          event.preventDefault();
+          dragDepth.current += 1;
+          setDragging(true);
+        },
+        onDragOver: (event) => {
+          if (!hasFiles(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+        },
+        onDragLeave: (event) => {
+          if (!hasFiles(event)) return;
+          dragDepth.current = Math.max(0, dragDepth.current - 1);
+          if (dragDepth.current === 0) setDragging(false);
+        },
+        onDrop: (event) => {
+          if (!hasFiles(event)) return;
+          event.preventDefault();
+          dragDepth.current = 0;
+          setDragging(false);
+          void uploadDropped(Array.from(event.dataTransfer.files ?? []));
+        },
+      }
+    : {};
+
   const columns = [
     { key: 'Key', label: t('objects.key'), render: (item) => <KeyLabel item={item} className="mono link-text" /> },
     {
@@ -286,6 +357,8 @@ export default function ObjectsView() {
     {
       key: 'MemberCount',
       label: t('objects.members'),
+      tooltip: t('objects.membersTooltip'),
+      defaultHidden: true,
       align: 'right',
       render: (item) =>
         item.ValueType && item.ValueType !== 'String' ? formatters.number(item.MemberCount) : <span className="muted">{MISSING_VALUE}</span>,
@@ -296,10 +369,11 @@ export default function ObjectsView() {
       align: 'right',
       render: (item) => formatters.bytes(item.SizeBytes),
     },
-    { key: 'ContentType', label: t('objects.contentType'), render: (item) => item.ContentType || <span className="muted">—</span> },
+    { key: 'ContentType', label: t('objects.contentType'), defaultHidden: true, render: (item) => item.ContentType || <span className="muted">—</span> },
     {
       key: 'Labels',
       label: t('objects.labels'),
+      defaultHidden: true,
       render: (item) =>
         item.Labels?.length ? (
           <span className="chip-list">
@@ -322,6 +396,7 @@ export default function ObjectsView() {
     {
       key: 'ExpiresUtc',
       label: t('expiry.label'),
+      defaultHidden: true,
       render: (item) => <ExpiryValue value={item.ExpiresUtc} compact />,
     },
     {
@@ -357,6 +432,25 @@ export default function ObjectsView() {
                 onClick: () => window.open(client.objectUrl(container, objectKeyOf(item)), '_blank', 'noopener'),
                 ...gate,
               },
+              {
+                key: 'restUrl',
+                label: t('objectUrls.getRest'),
+                title: t('objectUrls.getRestTooltip'),
+                onClick: () =>
+                  setUrlTarget({ kind: 'rest', name: formatKeyRef(objectKeyOf(item)).text, url: restObjectUrl(client, container, objectKeyOf(item)) }),
+                ...gate,
+              },
+              (() => {
+                const url = s3ObjectUrl(s3Base, container, objectKeyOf(item));
+                return {
+                  key: 's3Url',
+                  label: t('objectUrls.getS3'),
+                  title: t('objectUrls.getS3Tooltip'),
+                  disabled: !url,
+                  reason: url ? undefined : s3Base ? t('objectUrls.noS3Key') : t('objectUrls.noS3Listener'),
+                  onClick: () => setUrlTarget({ kind: 's3', name: formatKeyRef(objectKeyOf(item)).text, url }),
+                };
+              })(),
               { key: 'delete', label: t('common.delete'), variant: 'danger', onClick: () => setDeleteTarget(item), ...gate },
             ]}
           />
@@ -370,7 +464,13 @@ export default function ObjectsView() {
   const containerStats = container ? (stats?.Containers ?? []).find((entry) => entry.Name === container) : null;
 
   return (
-    <div className="page">
+    <div className={`page objects-page${dragging ? ' is-dragging' : ''}`} {...dropHandlers}>
+      {dragging ? (
+        <div className="drop-overlay" aria-hidden="true">
+          <UploadIcon size={28} />
+          <span>{t('objects.dropHere', { container })}</span>
+        </div>
+      ) : null}
       <PageHeader
         breadcrumb={discrete ? null : <Link to="/data/containers">{t('nav.containers')}</Link>}
         title={discrete ? t('objects.pageTitle') : t('objects.title', { container })}
@@ -393,7 +493,7 @@ export default function ObjectsView() {
                 <PlusIcon size={16} />
                 {t('editor.newValue')}
               </button>
-              <button type="button" className="button-primary" onClick={() => setUploadOpen(true)}>
+              <button type="button" className="button-primary" onClick={() => setUploadOpen(true)} title={t('objects.uploadTooltip')}>
                 <UploadIcon size={16} />
                 {t('objects.upload')}
               </button>
@@ -403,6 +503,15 @@ export default function ObjectsView() {
       />
 
       <ErrorBanner error={error} onRetry={() => void load()} />
+
+      {container ? (
+        <div className="objects-drop-hint">
+          <ContainerUrls restUrl={restContainerUrl(client, container)} s3Url={s3ContainerUrl(s3Base, container)} />
+          <span className="muted" title={t('objects.dropHintTooltip')}>
+            {dropProgress ? t('objects.dropProgress', { done: dropProgress.done, total: dropProgress.total }) : t('objects.dropHint')}
+          </span>
+        </div>
+      ) : null}
 
       {container ? (
         <div className="metric-grid">
@@ -556,6 +665,8 @@ export default function ObjectsView() {
           )}
         </>
       )}
+
+      <ObjectUrlModal target={urlTarget} onClose={() => setUrlTarget(null)} />
 
       <UploadModal
         open={uploadOpen}

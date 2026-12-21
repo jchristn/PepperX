@@ -25,20 +25,28 @@
  */
 
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import AppContext from '@context/AppContext.jsx';
 import { failureMessage, runBulk } from '@utils/bulk.js';
 import { BulkActionBar, BulkResult } from './BulkActions.jsx';
+import ColumnsControl, { ColumnsSlotContext } from './ColumnsControl.jsx';
 import ConfirmModal from './ConfirmModal.jsx';
+import useColumnVisibility, { columnName } from '@hooks/useColumnVisibility.js';
 
 const NO_SELECTION = new Set();
 
 /**
- * @param {object[]} columns `{ key, label, style, cellClass, align, render(item) }`
+ * @param {object[]} columns `{ key, label, style, cellClass, align, render(item), tooltip, required, defaultHidden, columnLabel }`
+ *
+ * Every table has a Columns control (`useColumnVisibility`, `ColumnsControl`). `TableFrame` puts it in its paging
+ * strip and passes `columnsControl={false}` with the columns to show. Otherwise the table draws a slim strip of its
+ * own for it, or portals it into the paging strip of a `ColumnsSlotContext` above it. `columnsKey` names the table for
+ * the stored choice. A header shows `tooltip`, or its label, on hover.
  */
 export default function DataTable({
-  columns,
+  columns: allColumns,
   items = [],
   loading = false,
   emptyMessage,
@@ -50,9 +58,14 @@ export default function DataTable({
   attached = false,
   bulkDelete = null,
   selectionKey = null,
+  columnsControl = true,
+  columnsKey = null,
 }) {
   const { t } = useTranslation();
   const notify = useContext(AppContext)?.notify;
+  const columnsSlot = useContext(ColumnsSlotContext);
+  const columnsState = useColumnVisibility(allColumns, columnsKey);
+  const columns = columnsControl ? columnsState.visibleColumns : allColumns;
 
   const bulk = bulkDelete && bulkDelete.enabled !== false ? bulkDelete : null;
   const [ownSelected, setOwnSelected] = useState(() => new Set());
@@ -159,10 +172,19 @@ export default function DataTable({
 
   const columnCount = columns.length + (showSelect ? 1 : 0);
   const barVisible = Boolean(bulk) && (count > 0 || running);
-  const standalone = !attached;
+  const ownStrip = columnsControl && !columnsSlot;
+  const standalone = !attached && !ownStrip;
 
   return (
     <>
+      {columnsControl && columnsSlot ? createPortal(<ColumnsControl state={columnsState} />, columnsSlot) : null}
+      {ownStrip ? (
+        <div className={`table-pagination is-toolbar-only${attached ? ' is-attached-top' : ''}`}>
+          <div className="table-pagination-controls">
+            <ColumnsControl state={columnsState} />
+          </div>
+        </div>
+      ) : null}
       {barVisible ? (
         <BulkActionBar
           count={count}
@@ -178,7 +200,7 @@ export default function DataTable({
       ) : null}
       {bulk ? <BulkResult result={result} standalone={standalone && !barVisible} onDismiss={() => setResult(null)} /> : null}
 
-      <div className={`table-wrapper${attached || barVisible || (bulk && result?.failed.length) ? ' is-attached' : ''}`}>
+      <div className={`table-wrapper${attached || ownStrip || barVisible || (bulk && result?.failed.length) ? ' is-attached' : ''}`}>
         <table className="data-table">
           <thead>
             <tr>
@@ -199,7 +221,12 @@ export default function DataTable({
                 </th>
               ) : null}
               {columns.map((column) => (
-                <th key={column.key} style={column.style} className={column.align === 'right' ? 'align-right' : undefined}>
+                <th
+                  key={column.key}
+                  style={column.style}
+                  className={column.align === 'right' ? 'align-right' : undefined}
+                  title={column.tooltip || columnName(column) || undefined}
+                >
                   {column.label}
                 </th>
               ))}

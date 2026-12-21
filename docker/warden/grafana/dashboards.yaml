@@ -2,12 +2,12 @@
 # compose.memory.yaml keep using grafana/provisioning/dashboards/dashboards.yaml, so their Grafana is
 # unchanged.
 #
-#   PepperX.Warden        dashboards/warden                  Warden replicas: start here
+#   PepperX Warden        dashboards/warden                  Warden replicas: start here
 #   PepperX               dashboards/pepperx                 the PepperX nodes behind Warden
 #   Switchboard           dashboards/switchboard/overview    the edge Switchboard
-#   Switchboard / HTTP    dashboards/switchboard/http
-#   Switchboard / TCP     dashboards/switchboard/tcp
-#   Switchboard / Shared  dashboards/switchboard/shared
+#   Switchboard HTTP      dashboards/switchboard/http
+#   Switchboard TCP       dashboards/switchboard/tcp
+#   Switchboard Shared    dashboards/switchboard/shared
 #
 # The Switchboard folders show the edge (its Telemetry.ServiceName is "switchboard"). The Switchboard
 # embedded in each Warden replica exports no metrics of its own; Warden's own metrics cover it.
@@ -17,7 +17,7 @@ apiVersion: 1
 providers:
   - name: PepperX.Warden
     orgId: 1
-    folder: PepperX.Warden
+    folder: PepperX Warden
     folderUid: pepperx-warden
     type: file
     disableDeletion: false
@@ -54,7 +54,7 @@ providers:
 
   - name: Switchboard HTTP
     orgId: 1
-    folder: Switchboard / HTTP
+    folder: Switchboard HTTP
     folderUid: switchboard-http
     type: file
     disableDeletion: false
@@ -66,7 +66,7 @@ providers:
 
   - name: Switchboard TCP
     orgId: 1
-    folder: Switchboard / TCP
+    folder: Switchboard TCP
     folderUid: switchboard-tcp
     type: file
     disableDeletion: false
@@ -78,7 +78,7 @@ providers:
 
   - name: Switchboard Shared
     orgId: 1
-    folder: Switchboard / Shared
+    folder: Switchboard Shared
     folderUid: switchboard-shared
     type: file
     disableDeletion: false

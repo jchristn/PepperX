@@ -126,7 +126,17 @@
     "bulkProgress": "正在删除 {{done}}/{{total}}…",
     "bulkDeleted": "已删除记录：{{count}} 条。",
     "bulkPartial": "已删除 {{deleted}}/{{total}}。以下项目无法删除，仍保持选中：",
-    "bulkUnknownError": "服务器未说明原因。"
+    "bulkUnknownError": "服务器未说明原因。",
+    "columns": "列",
+    "columnsHidden": "列（已隐藏 {{count}} 个）",
+    "columnsTooltip": "选择此表格显示的列",
+    "columnsTitle": "显示的列",
+    "columnRequired": "{{name}} 始终显示",
+    "columnHide": "隐藏 {{name}} 列",
+    "columnShow": "显示 {{name}} 列",
+    "columnAlways": "始终显示",
+    "columnsReset": "默认列",
+    "columnsResetTooltip": "恢复此表格的默认列"
   },
   "home": {
     "title": "主页",
@@ -384,7 +394,15 @@
     "kpiStored": "已存储",
     "valueType": "类型",
     "members": "成员",
-    "filterType": "值类型"
+    "filterType": "值类型",
+    "membersTooltip": "集合值的成员数（哈希字段、列表元素、集合成员等）",
+    "uploadTooltip": "将文件连同元数据作为对象上传",
+    "dropHere": "拖放文件以上传到 {{container}}",
+    "dropHint": "将文件拖放到此页面任意位置即可上传。",
+    "dropHintTooltip": "每个拖放的文件都会成为以文件名命名的对象；具有相同键的对象将被替换。",
+    "dropProgress": "正在上传第 {{done}} 个，共 {{total}} 个…",
+    "dropUploaded": "已将 {{count}} 个文件上传到 {{container}}。",
+    "dropFailed": "{{count}} 个文件无法上传：{{list}}"
   },
   "expiry": {
     "label": "过期时间",
@@ -494,7 +512,6 @@
     "rehydrateMemory": "此功能将数据库与存储节点进行比较。内存模式没有数据库，因此不适用。",
     "usedOnDisk": "磁盘占用",
     "usedOnDiskNote": "包含所有副本和分片",
-    "clusterMoved": "控制器和存储节点位于集群页面。",
     "rehydrateNodeDown": "宕机的存储节点：{{host}}。仅存在于那里的区段会从数据库中移除。请等待它们恢复。"
   },
   "requests": {
@@ -2507,5 +2524,27 @@
       "running": "已在删除文件。请等待该作业完成或将其取消。"
     },
     "usedOf": "{{used}} / {{total}}"
+  },
+  "objectUrls": {
+    "rest": "REST",
+    "s3": "S3",
+    "none": "不可用",
+    "getRest": "获取 REST URL",
+    "getS3": "获取 S3 URL",
+    "getRestTooltip": "显示此对象内容在 REST API 上的 URL",
+    "getS3Tooltip": "显示此对象在 S3 API 上的路径样式 URL",
+    "restTitle": "REST URL",
+    "s3Title": "S3 URL",
+    "copyRest": "复制 REST URL",
+    "copyS3": "复制 S3 URL",
+    "containerRestTooltip": "此容器在 REST API 上的 URL",
+    "containerS3Tooltip": "此容器在 S3 API 上的 URL（作为存储桶，路径样式）",
+    "restHint": "对此 URL 执行 GET 会返回内容。PepperX 不要求凭据，请仅在可信网络中使用。",
+    "restHintWarden": "对此 URL 的请求经过 Warden，需要持有者令牌或访问密钥。",
+    "s3Hint": "路径样式。对请求签名的客户端可使用任意凭据访问，除非节点拒绝匿名请求。",
+    "s3HintWarden": "路径样式，经过 Warden。请使用 Warden 的访问密钥和私密密钥对请求签名。",
+    "noS3Url": "此对象没有 S3 URL。",
+    "noS3Key": "S3 以文本寻址键，而此键不是文本",
+    "noS3Listener": "S3 监听器未知"
   }
 }

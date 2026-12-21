@@ -4,7 +4,7 @@
  * chosen before signing in, and the server URLs are editable because one console can point at any deployment.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -53,6 +53,9 @@ export default function LoginView() {
   const location = useLocation();
   const { theme, toggleTheme } = useApp();
   const { isAuthenticated, isRestoring, endReason, login, restore } = useAuth();
+  useEffect(() => {
+    document.title = t('warden.app.pageTitle', { page: t('warden.auth.signIn') });
+  }, [t]);
   const servers = rememberedServers();
   const { developmentCredentials } = wardenConfig();
 

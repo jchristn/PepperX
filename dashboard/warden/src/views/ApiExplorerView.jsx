@@ -89,6 +89,41 @@ export function toOperations(spec) {
   return operations.sort((a, b) => a.tag.localeCompare(b.tag) || a.path.localeCompare(b.path));
 }
 
+/** A parameter's type, default, or choices, for the placeholder of its field. */
+export function parameterPlaceholder(parameter) {
+  const schema = parameter?.schema ?? {};
+  if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum.join(' | ');
+  if (schema.default !== undefined && schema.default !== null) return String(schema.default);
+  if (schema.type === 'array') return schema.items?.type ? `${schema.items.type}[]` : 'array';
+  return schema.format || schema.type || '';
+}
+
+/**
+ * One parameter in the compact grid: its name (with a mark when it is required), its field, and its description on one
+ * line, which shows in full on hover.
+ */
+function ParamCell({ id, parameter, children }) {
+  const description = String(parameter.description || '').trim();
+  return (
+    <div className="explorer-param">
+      <label htmlFor={id} className="explorer-param-label" title={description || parameter.name}>
+        <span className="mono">{parameter.name}</span>
+        {parameter.required ? (
+          <span className="explorer-param-required" aria-hidden="true">
+            *
+          </span>
+        ) : null}
+      </label>
+      {children}
+      {description ? (
+        <div className="explorer-param-hint" title={description}>
+          {description}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function ApiExplorerView() {
   const { t } = useTranslation();
   const { client, endpoint } = useApp();
@@ -275,76 +310,83 @@ export default function ApiExplorerView() {
             }
           >
             {pathParams.length > 0 ? (
-              <>
+              <section className="explorer-params">
                 <h3 className="detail-heading">{t('explorer.pathParams')}</h3>
-                {pathParams.map((parameter) =>
-                  parameter.name === 'container' && !customParams.container ? (
-                    <Field key={parameter.name} id={`path-${parameter.name}`} label={parameter.name} hint={parameter.description}>
-                      <select
-                        id={`path-${parameter.name}`}
-                        value={pathValues.container ?? ''}
-                        onChange={(event) => {
-                          if (event.target.value === CUSTOM_CONTAINER) {
-                            setCustomParams({ ...customParams, container: true });
-                            setPathValues({ ...pathValues, container: '' });
-                          } else {
-                            setPathValues({ ...pathValues, container: event.target.value });
-                          }
-                        }}
-                      >
-                        <option value="">{t('explorer.selectContainer')}</option>
-                        {containers.map((name) => (
-                          <option key={name} value={name}>
-                            {name}
-                          </option>
-                        ))}
-                        <option value={CUSTOM_CONTAINER}>{t('explorer.enterContainer')}</option>
-                      </select>
-                    </Field>
-                  ) : (
-                    <Field key={parameter.name} id={`path-${parameter.name}`} label={parameter.name} hint={parameter.description}>
-                      <div className="row explorer-param-row">
-                        <input
+                <div className="explorer-param-grid">
+                  {pathParams.map((parameter) =>
+                    parameter.name === 'container' && !customParams.container ? (
+                      <ParamCell key={parameter.name} id={`path-${parameter.name}`} parameter={parameter}>
+                        <select
                           id={`path-${parameter.name}`}
-                          type="text"
-                          spellCheck={false}
-                          value={pathValues[parameter.name] ?? ''}
-                          onChange={(event) => setPathValues({ ...pathValues, [parameter.name]: event.target.value })}
-                        />
-                        {parameter.name === 'container' ? (
-                          <button
-                            type="button"
-                            className="button-secondary"
-                            onClick={() => {
-                              setCustomParams({ ...customParams, container: false });
+                          value={pathValues.container ?? ''}
+                          onChange={(event) => {
+                            if (event.target.value === CUSTOM_CONTAINER) {
+                              setCustomParams({ ...customParams, container: true });
                               setPathValues({ ...pathValues, container: '' });
-                            }}
-                          >
-                            {t('explorer.pickContainer')}
-                          </button>
-                        ) : null}
-                      </div>
-                    </Field>
-                  ),
-                )}
-              </>
+                            } else {
+                              setPathValues({ ...pathValues, container: event.target.value });
+                            }
+                          }}
+                        >
+                          <option value="">{t('explorer.selectContainer')}</option>
+                          {containers.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                          <option value={CUSTOM_CONTAINER}>{t('explorer.enterContainer')}</option>
+                        </select>
+                      </ParamCell>
+                    ) : (
+                      <ParamCell key={parameter.name} id={`path-${parameter.name}`} parameter={parameter}>
+                        <div className="row explorer-param-row">
+                          <input
+                            id={`path-${parameter.name}`}
+                            type="text"
+                            spellCheck={false}
+                            placeholder={parameterPlaceholder(parameter)}
+                            value={pathValues[parameter.name] ?? ''}
+                            onChange={(event) => setPathValues({ ...pathValues, [parameter.name]: event.target.value })}
+                          />
+                          {parameter.name === 'container' ? (
+                            <button
+                              type="button"
+                              className="button-secondary"
+                              title={t('explorer.pickContainer')}
+                              onClick={() => {
+                                setCustomParams({ ...customParams, container: false });
+                                setPathValues({ ...pathValues, container: '' });
+                              }}
+                            >
+                              {t('explorer.pickContainer')}
+                            </button>
+                          ) : null}
+                        </div>
+                      </ParamCell>
+                    ),
+                  )}
+                </div>
+              </section>
             ) : null}
 
             {queryParams.length > 0 ? (
-              <>
+              <section className="explorer-params">
                 <h3 className="detail-heading">{t('explorer.queryParams')}</h3>
-                {queryParams.map((parameter) => (
-                  <Field key={parameter.name} id={`query-${parameter.name}`} label={parameter.name} hint={parameter.description}>
-                    <input
-                      id={`query-${parameter.name}`}
-                      type="text"
-                      spellCheck={false}
-                      value={queryValues[parameter.name] ?? ''}
-                      onChange={(event) => setQueryValues({ ...queryValues, [parameter.name]: event.target.value })}
-                    />
-                  </Field>
-                ))}
-              </>
+                <div className="explorer-param-grid">
+                  {queryParams.map((parameter) => (
+                    <ParamCell key={parameter.name} id={`query-${parameter.name}`} parameter={parameter}>
+                      <input
+                        id={`query-${parameter.name}`}
+                        type="text"
+                        spellCheck={false}
+                        placeholder={parameterPlaceholder(parameter)}
+                        value={queryValues[parameter.name] ?? ''}
+                        onChange={(event) => setQueryValues({ ...queryValues, [parameter.name]: event.target.value })}
+                      />
+                    </ParamCell>
+                  ))}
+                </div>
+              </section>
             ) : null}
 
             <div className="explorer-section-heading">

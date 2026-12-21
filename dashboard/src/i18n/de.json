@@ -126,7 +126,17 @@
     "bulkProgress": "Lösche {{done}} von {{total}}…",
     "bulkDeleted": "Gelöschte Einträge: {{count}}.",
     "bulkPartial": "{{deleted}} von {{total}} gelöscht. Diese konnten nicht gelöscht werden und bleiben ausgewählt:",
-    "bulkUnknownError": "Der Server nannte keinen Grund."
+    "bulkUnknownError": "Der Server nannte keinen Grund.",
+    "columns": "Spalten",
+    "columnsHidden": "Spalten ({{count}} ausgeblendet)",
+    "columnsTooltip": "Auswählen, welche Spalten diese Tabelle zeigt",
+    "columnsTitle": "Spalten anzeigen",
+    "columnRequired": "{{name}} wird immer angezeigt",
+    "columnHide": "Spalte {{name}} ausblenden",
+    "columnShow": "Spalte {{name}} einblenden",
+    "columnAlways": "Immer",
+    "columnsReset": "Standardspalten",
+    "columnsResetTooltip": "Wieder die Standardspalten dieser Tabelle anzeigen"
   },
   "home": {
     "title": "Start",
@@ -384,7 +394,15 @@
     "kpiStored": "Gespeichert",
     "valueType": "Typ",
     "members": "Mitglieder",
-    "filterType": "Werttyp"
+    "filterType": "Werttyp",
+    "membersTooltip": "Elemente eines Sammlungswerts (Hash-Felder, Listeneinträge, Set-Mitglieder usw.)",
+    "uploadTooltip": "Eine Datei als Objekt hochladen, mit ihren Metadaten",
+    "dropHere": "Dateien hier ablegen, um sie in {{container}} hochzuladen",
+    "dropHint": "Legen Sie Dateien irgendwo auf dieser Seite ab, um sie hochzuladen.",
+    "dropHintTooltip": "Jede abgelegte Datei wird ein Objekt mit dem Dateinamen; ein Objekt mit diesem Schlüssel wird ersetzt.",
+    "dropProgress": "Lade {{done}} von {{total}} hoch…",
+    "dropUploaded": "{{count}} Dateien in {{container}} hochgeladen.",
+    "dropFailed": "{{count}} Dateien konnten nicht hochgeladen werden: {{list}}"
   },
   "expiry": {
     "label": "Läuft ab",
@@ -494,7 +512,6 @@
     "rehydrateMemory": "Dies vergleicht die Datenbank mit den Speicherknoten. Der Memory-Modus hat keine Datenbank, deshalb gilt es hier nicht.",
     "usedOnDisk": "Auf der Festplatte belegt",
     "usedOnDiskNote": "mit allen Kopien und Shards",
-    "clusterMoved": "Controller und Speicherknoten stehen auf der Seite Cluster.",
     "rehydrateNodeDown": "Ausgefallene Speicherknoten: {{host}}. Extents, die nur dort liegen, würden aus der Datenbank entfernt. Warten Sie, bis sie zurück sind."
   },
   "requests": {
@@ -2507,5 +2524,27 @@
       "running": "Es werden bereits Dateien gelöscht. Warten Sie auf diesen Auftrag oder brechen Sie ihn ab."
     },
     "usedOf": "{{used}} von {{total}}"
+  },
+  "objectUrls": {
+    "rest": "REST",
+    "s3": "S3",
+    "none": "Nicht verfügbar",
+    "getRest": "REST-URL anzeigen",
+    "getS3": "S3-URL anzeigen",
+    "getRestTooltip": "Die URL der Nutzdaten dieses Objekts in der REST-API anzeigen",
+    "getS3Tooltip": "Die pfadbasierte URL dieses Objekts in der S3-API anzeigen",
+    "restTitle": "REST-URL",
+    "s3Title": "S3-URL",
+    "copyRest": "REST-URL kopieren",
+    "copyS3": "S3-URL kopieren",
+    "containerRestTooltip": "Die URL dieses Containers in der REST-API",
+    "containerS3Tooltip": "Die URL dieses Containers in der S3-API, als Bucket (pfadbasiert)",
+    "restHint": "Ein GET auf diese URL liefert die Nutzdaten. PepperX verlangt keine Anmeldedaten; halten Sie sie in einem vertrauenswürdigen Netz.",
+    "restHintWarden": "Anfragen an diese URL laufen über Warden und brauchen ein Bearer-Token oder einen Zugriffsschlüssel.",
+    "s3Hint": "Pfadbasiert. Clients, die Anfragen signieren, nutzen sie mit beliebigen Anmeldedaten, sofern der Knoten anonyme Anfragen nicht ablehnt.",
+    "s3HintWarden": "Pfadbasiert, über Warden. Signieren Sie Anfragen mit einem Zugriffsschlüssel und geheimen Schlüssel von Warden.",
+    "noS3Url": "Dieses Objekt hat keine S3-URL.",
+    "noS3Key": "S3 adressiert Schlüssel als Text, und dieser Schlüssel ist kein Text",
+    "noS3Listener": "Der S3-Listener ist nicht bekannt"
   }
 }

@@ -120,7 +120,17 @@
     "bulkProgress": "{{total}} 件中 {{done}} 件を削除中…",
     "bulkDeleted": "削除したレコード: {{count}} 件。",
     "bulkPartial": "{{total}} 件中 {{deleted}} 件を削除しました。次の項目は削除できず、選択されたままです:",
-    "bulkUnknownError": "サーバーは理由を返しませんでした。"
+    "bulkUnknownError": "サーバーは理由を返しませんでした。",
+    "columns": "列",
+    "columnsHidden": "列（{{count}} 件非表示）",
+    "columnsTooltip": "この表に表示する列を選択",
+    "columnsTitle": "表示する列",
+    "columnRequired": "{{name}} は常に表示されます",
+    "columnHide": "{{name}} 列を非表示にする",
+    "columnShow": "{{name}} 列を表示する",
+    "columnAlways": "常に表示",
+    "columnsReset": "既定の列",
+    "columnsResetTooltip": "この表の既定の列に戻す"
   },
   "home": {
     "title": "ホーム",
@@ -363,7 +373,15 @@
     "kpiStored": "保存量",
     "valueType": "型",
     "members": "メンバー",
-    "filterType": "値の型"
+    "filterType": "値の型",
+    "membersTooltip": "コレクション値のメンバー数（ハッシュのフィールド、リストの要素、セットのメンバーなど）",
+    "uploadTooltip": "ファイルをメタデータ付きでオブジェクトとしてアップロード",
+    "dropHere": "ファイルをドロップして {{container}} にアップロード",
+    "dropHint": "このページのどこにでもファイルをドロップしてアップロードできます。",
+    "dropHintTooltip": "ドロップした各ファイルはファイル名のオブジェクトになります。同じキーのオブジェクトは置き換えられます。",
+    "dropProgress": "{{total}} 件中 {{done}} 件をアップロード中…",
+    "dropUploaded": "{{container}} に {{count}} 件のファイルをアップロードしました。",
+    "dropFailed": "{{count}} 件のファイルをアップロードできませんでした: {{list}}"
   },
   "expiry": {
     "label": "有効期限",
@@ -470,7 +488,6 @@
     "rehydrateMemory": "データベースとストレージノードを比較する機能です。Memory モードにはデータベースがないため、ここでは適用されません。",
     "usedOnDisk": "ディスク使用量",
     "usedOnDiskNote": "すべてのコピーとシャードを含む",
-    "clusterMoved": "コントローラーとストレージノードはクラスターページにあります。",
     "rehydrateNodeDown": "停止中のストレージノード: {{host}}。そこにしかないエクステントはデータベースから削除されます。戻るまでお待ちください。"
   },
   "requests": {
@@ -2357,5 +2374,27 @@
       "running": "すでにファイルを削除中です。そのジョブの終了を待つか、キャンセルしてください。"
     },
     "usedOf": "{{used}} / {{total}}"
+  },
+  "objectUrls": {
+    "rest": "REST",
+    "s3": "S3",
+    "none": "利用できません",
+    "getRest": "REST URL を取得",
+    "getS3": "S3 URL を取得",
+    "getRestTooltip": "REST API でのこのオブジェクトのペイロードの URL を表示",
+    "getS3Tooltip": "S3 API でのこのオブジェクトのパス形式の URL を表示",
+    "restTitle": "REST URL",
+    "s3Title": "S3 URL",
+    "copyRest": "REST URL をコピー",
+    "copyS3": "S3 URL をコピー",
+    "containerRestTooltip": "REST API でのこのコンテナーの URL",
+    "containerS3Tooltip": "S3 API でのこのコンテナーの URL（バケット、パス形式）",
+    "restHint": "この URL への GET はペイロードを返します。PepperX は認証情報を求めないため、信頼できるネットワーク内で使用してください。",
+    "restHintWarden": "この URL へのリクエストは Warden を経由し、ベアラートークンまたはアクセスキーが必要です。",
+    "s3Hint": "パス形式です。リクエストに署名するクライアントは、ノードが匿名リクエストを拒否しない限り、任意の認証情報で使用できます。",
+    "s3HintWarden": "Warden 経由のパス形式です。Warden のアクセスキーとシークレットキーでリクエストに署名してください。",
+    "noS3Url": "このオブジェクトには S3 URL がありません。",
+    "noS3Key": "S3 はキーをテキストで指定しますが、このキーはテキストではありません",
+    "noS3Listener": "S3 リスナーが不明です"
   }
 }

@@ -706,8 +706,8 @@ series limits are too low for the workload; see [ANALYTICS.md](ANALYTICS.md#trou
 
 Dashboards are provisioned automatically. PepperX's own are in the `PepperX` folder (no subfolders;
 dashboards are separated by domain through their titles). Switchboard's are in four folders,
-`Switchboard` (start with its overview), `Switchboard / HTTP`, `Switchboard / TCP`, and
-`Switchboard / Shared`, copied from the Switchboard repository for the version in `compose.yaml`:
+`Switchboard` (start with its overview), `Switchboard HTTP`, `Switchboard TCP`, and
+`Switchboard Shared`, copied from the Switchboard repository for the version in `compose.yaml`:
 
 | Dashboard | Covers |
 |---|---|
@@ -746,7 +746,7 @@ passes appear as spans in Tempo rather than as panels.
 A dashboard variable `instance` filters by `service_instance_id` (controller). To add your own, drop JSON into
 `docker/grafana/dashboards/pepperx/`; it is picked up within 30s.
 
-The PepperX.Warden stack (`docker/compose.warden.yaml`, `telemetry` profile) adds a `PepperX.Warden` folder with
+The PepperX.Warden stack (`docker/compose.warden.yaml`, `telemetry` profile) adds a `PepperX Warden` folder with
 six dashboards (Overview, Authentication, Authorization, Protocols, Backend, and High availability), from
 `docker/grafana/dashboards/warden/`. Warden publishes its metrics and spans under `PepperX.Warden`; see
 [WARDEN.md](WARDEN.md). `PepperX.Warden - Protocols` has an **S3 outcomes** row for the `warden_s3_*` counters

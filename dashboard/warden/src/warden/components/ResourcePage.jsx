@@ -58,7 +58,7 @@ function SortHeader({ label, ascending, descending, ordering, onOrdering }) {
   );
 }
 
-export default function ResourcePage({ config, embedded = false }) {
+export default function ResourcePage({ config, embedded = false, notice = null }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   const { notify } = useApp();
@@ -245,6 +245,7 @@ export default function ResourcePage({ config, embedded = false }) {
   if (needsTenant) {
     return (
       <div className={embedded ? 'warden-embedded' : 'page'}>
+        {notice}
         {header}
         <ChooseTenantState />
       </div>
@@ -255,6 +256,7 @@ export default function ResourcePage({ config, embedded = false }) {
 
   return (
     <div className={embedded ? 'warden-embedded' : 'page'}>
+      {notice}
       {header}
       {config.intro ? config.intro(ctx) : null}
 

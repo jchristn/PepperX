@@ -41,7 +41,7 @@
 #
 # Compose profiles (COMPOSE_PROFILES in .env):
 #   telemetry   otel-collector, Prometheus, Tempo, Loki, and Grafana, as in compose.yaml. Grafana adds a
-#               PepperX.Warden folder. Leave it out to send OTLP elsewhere (WARDEN_OTLP_ENDPOINT,
+#               PepperX Warden folder. Leave it out to send OTLP elsewhere (WARDEN_OTLP_ENDPOINT,
 #               PEPPERX_OTLP_ENDPOINT) or to run without telemetry.
 
 name: ${WARDEN_PROJECT_NAME:-pepperx-warden}
@@ -463,7 +463,7 @@ services:
       GF_SERVER_ROOT_URL: "http://127.0.0.1:${WARDEN_GRAFANA_PORT:-3001}/"
       GF_SECURITY_CSRF_ADDITIONAL_HEADERS: "X-Forwarded-Host"
     volumes:
-      # The shared datasources, and this stack's own dashboard providers: the PepperX.Warden folder plus
+      # The shared datasources, and this stack's own dashboard providers: the PepperX Warden folder plus
       # the PepperX and Switchboard folders compose.yaml provisions.
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./warden/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro

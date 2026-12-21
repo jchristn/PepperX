@@ -7,7 +7,6 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
@@ -218,10 +217,6 @@ export default function CapacityView() {
         )}
       </Card>
       )}
-
-      <p className="muted">
-        <Link to="/cluster">{t('capacity.clusterMoved')}</Link>
-      </p>
 
       <Modal
         open={rehydrateOpen}

@@ -31,6 +31,7 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import WardenDataClient from '../api/dataPlaneClient.js';
 import { offeredPolicies as loadOfferedPolicies } from '../protection.js';
 import { ChooseTenantState } from './UnavailableState.jsx';
+import { wardenConfig } from '../config.js';
 
 export function DataPlaneProvider({ children, nodeScope = false, extra = null }) {
   const app = useApp();
@@ -66,6 +67,8 @@ export function DataPlaneProvider({ children, nodeScope = false, extra = null })
       mode: nodeMode(state.serverInfo),
       health: state.status === 'ready' ? 'healthy' : 'checking',
       warden: true,
+      // Warden's S3 listener, for the S3 URLs of containers and objects (`components/ObjectUrls.jsx`).
+      s3Url: wardenConfig().s3Url,
       mayDelete: (resourceType) => can(whoami, resourceType, 'Delete'),
       mayDo: (resourceType, operation) => can(whoami, resourceType, operation),
       offeredPolicies,

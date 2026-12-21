@@ -5,12 +5,14 @@
  * around it spaces its children apart (`.page` is a flex column with a gap).
  *
  * Views that need paging use this instead of wiring the pieces together themselves, which keeps the
- * paging behavior identical everywhere. `bulkDelete` is handed to `DataTable` (see there); the selection clears
+ * paging behavior identical everywhere. The strip carries the Columns control (`useColumnVisibility`), keyed by
+ * `columnsKey`, or else `storageKey`. `bulkDelete` is handed to `DataTable` (see there); the selection clears
  * when the page or page size changes, and when `selectionKey` (the view's filter and sort state) changes.
  */
 
 import React from 'react';
 
+import useColumnVisibility from '@hooks/useColumnVisibility.js';
 import DataTable from './DataTable.jsx';
 import TablePagination from './TablePagination.jsx';
 
@@ -33,7 +35,9 @@ export default function TableFrame({
   storageKey = null,
   leftSlot = null,
   rightSlot = null,
+  columnsKey = null,
 }) {
+  const columnsState = useColumnVisibility(columns, columnsKey || storageKey);
   return (
     <div className="table-frame">
       <TablePagination
@@ -48,10 +52,12 @@ export default function TableFrame({
         storageKey={storageKey}
         leftSlot={leftSlot}
         rightSlot={rightSlot}
+        columnsState={columnsState}
       />
 
       <DataTable
-        columns={columns}
+        columns={columnsState.visibleColumns}
+        columnsControl={false}
         items={items}
         loading={loading}
         emptyMessage={emptyMessage}

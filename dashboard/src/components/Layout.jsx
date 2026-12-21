@@ -9,6 +9,7 @@ import React, { useEffect, useState } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 
 import { useApp } from '@context/AppContext.jsx';
+import usePageTitle from '@hooks/usePageTitle.js';
 import Sidebar from './Sidebar.jsx';
 import ModeBanner from './ModeBanner.jsx';
 import Topbar from './Topbar.jsx';
@@ -17,6 +18,7 @@ const COLLAPSE_KEY = 'pepperx.sidebarCollapsed';
 
 export default function Layout() {
   const { endpoint } = useApp();
+  usePageTitle();
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem(COLLAPSE_KEY) === 'true';

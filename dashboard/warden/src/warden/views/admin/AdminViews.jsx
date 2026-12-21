@@ -52,19 +52,17 @@ export const AdministratorsView = () => <ResourcePage config={administratorsConf
 export function UsersView() {
   const { t } = useTranslation();
   const { whoami } = useAuth();
-  return (
-    <>
-      {String(whoami?.principalType || '').toLowerCase() === 'administrator' ? (
-        <div className="banner banner-info" role="note">
-          <InfoIcon size={16} />
-          <span>
-            {t('warden.pages.users.adminsElsewhere')} <Link to="/dashboard/system/administrators">{t('warden.pages.users.openAdmins')}</Link>
-          </span>
-        </div>
-      ) : null}
-      <ResourcePage config={usersConfig} />
-    </>
-  );
+  // The notice goes inside the page, so the page's own gap spaces it from the title like every other block.
+  const notice =
+    String(whoami?.principalType || '').toLowerCase() === 'administrator' ? (
+      <div className="banner banner-info" role="note">
+        <InfoIcon size={16} />
+        <span>
+          {t('warden.pages.users.adminsElsewhere')} <Link to="/dashboard/system/administrators">{t('warden.pages.users.openAdmins')}</Link>
+        </span>
+      </div>
+    ) : null;
+  return <ResourcePage config={usersConfig} notice={notice} />;
 }
 
 export const CredentialsView = () => <ResourcePage config={credentialsConfig} />;

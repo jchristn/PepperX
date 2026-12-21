@@ -307,7 +307,7 @@ and sample traffic (`factory/seed_warden.py`; the credentials are written to
 bootstrap administrator `admin@pepperx` with password `password` (public development defaults; change them in
 production), and the `example` container with `hello.txt` that Warden puts in the `default` tenant on first start.
 
-**Monitoring.** With the `telemetry` profile, Grafana at http://127.0.0.1:3001 has a `PepperX.Warden` folder
+**Monitoring.** With the `telemetry` profile, Grafana at http://127.0.0.1:3001 has a `PepperX Warden` folder
 (Overview, Authentication, Authorization, Protocols, Backend, High availability) next to the `PepperX` and
 `Switchboard` folders. Warden's audit records and request history are on its management API and in the Warden
 dashboard; the stack keeps request history 60 days (`requestHistory.retentionDays` in `warden/warden.json`) and

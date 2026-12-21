@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 
 import useFormatters from '@hooks/useFormatters.js';
 import AutoRefresh from './AutoRefresh.jsx';
+import ColumnsControl from './ColumnsControl.jsx';
 import {
   ChevronFirstIcon,
   ChevronLastIcon,
@@ -53,6 +54,8 @@ export default function TablePagination({
   storageKey = null,
   leftSlot = null,
   rightSlot = null,
+  columnsState = null,
+  columnsSlotRef = null,
 }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
@@ -94,6 +97,9 @@ export default function TablePagination({
 
       <div className="table-pagination-controls">
         {rightSlot}
+
+        {columnsState ? <ColumnsControl state={columnsState} /> : null}
+        {columnsSlotRef ? <span className="columns-slot" ref={columnsSlotRef} /> : null}
 
         <label className="table-pagination-size">
           <span className="visually-hidden">{t('table.pageSize')}</span>

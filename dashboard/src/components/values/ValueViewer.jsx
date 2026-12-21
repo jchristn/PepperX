@@ -14,6 +14,7 @@ import { PAGED_TYPES, base64ToText, bytesToBase64, envelopeForWrite, textToBase6
 import CopyButton from '../CopyButton.jsx';
 import EmptyState, { ErrorBanner, LoadingState } from '../EmptyState.jsx';
 import TablePagination from '../TablePagination.jsx';
+import { ColumnsSlotContext } from '../ColumnsControl.jsx';
 import { Badge } from '../Badges.jsx';
 import { RefreshIcon } from '../Icons.jsx';
 import { useValueTypeLabel } from '../DataTypePanels.jsx';
@@ -54,6 +55,7 @@ export default function ValueViewer({ container, objectKey, valueType = null, on
   const [pageNumber, setPageNumber] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [asBase64, setAsBase64] = useState(false);
+  const [columnsSlot, setColumnsSlot] = useState(null);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -191,10 +193,13 @@ export default function ValueViewer({ container, objectKey, valueType = null, on
           onRefresh={() => void load()}
           autoRefresh={false}
           disabled={loading}
+          columnsSlotRef={setColumnsSlot}
         />
       ) : null}
 
-      <div className="viewer-body">{body}</div>
+      <ColumnsSlotContext.Provider value={isPaged ? columnsSlot : null}>
+        <div className="viewer-body">{body}</div>
+      </ColumnsSlotContext.Provider>
     </div>
   );
 }

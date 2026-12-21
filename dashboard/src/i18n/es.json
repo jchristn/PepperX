@@ -126,7 +126,17 @@
     "bulkProgress": "Eliminando {{done}} de {{total}}…",
     "bulkDeleted": "Registros eliminados: {{count}}.",
     "bulkPartial": "Eliminados {{deleted}} de {{total}}. Estos no se pudieron eliminar y siguen seleccionados:",
-    "bulkUnknownError": "El servidor no indicó el motivo."
+    "bulkUnknownError": "El servidor no indicó el motivo.",
+    "columns": "Columnas",
+    "columnsHidden": "Columnas ({{count}} ocultas)",
+    "columnsTooltip": "Elegir qué columnas muestra esta tabla",
+    "columnsTitle": "Mostrar columnas",
+    "columnRequired": "{{name}} se muestra siempre",
+    "columnHide": "Ocultar la columna {{name}}",
+    "columnShow": "Mostrar la columna {{name}}",
+    "columnAlways": "Siempre",
+    "columnsReset": "Columnas predeterminadas",
+    "columnsResetTooltip": "Volver a mostrar las columnas predeterminadas de esta tabla"
   },
   "home": {
     "title": "Inicio",
@@ -384,7 +394,15 @@
     "kpiStored": "Almacenado",
     "valueType": "Tipo",
     "members": "Miembros",
-    "filterType": "Tipo de valor"
+    "filterType": "Tipo de valor",
+    "membersTooltip": "Miembros de un valor de colección (campos de hash, elementos de lista, miembros de conjunto, etc.)",
+    "uploadTooltip": "Subir un archivo como objeto, con sus metadatos",
+    "dropHere": "Suelte archivos para subirlos a {{container}}",
+    "dropHint": "Suelte archivos en cualquier parte de esta página para subirlos.",
+    "dropHintTooltip": "Cada archivo soltado se convierte en un objeto con el nombre del archivo; un objeto con esa clave se reemplaza.",
+    "dropProgress": "Subiendo {{done}} de {{total}}…",
+    "dropUploaded": "Se subieron {{count}} archivos a {{container}}.",
+    "dropFailed": "No se pudieron subir {{count}} archivos: {{list}}"
   },
   "expiry": {
     "label": "Caduca",
@@ -494,7 +512,6 @@
     "rehydrateMemory": "Esto compara la base de datos con los nodos de almacenamiento. El modo Memoria no tiene base de datos, así que no se aplica aquí.",
     "usedOnDisk": "Usado en disco",
     "usedOnDiskNote": "con todas las copias y fragmentos",
-    "clusterMoved": "Los controladores y los nodos de almacenamiento están en la página Clúster.",
     "rehydrateNodeDown": "Nodos de almacenamiento caídos: {{host}}. Los extents que existen solo ahí se quitarían de la base de datos. Espere a que vuelvan."
   },
   "requests": {
@@ -2507,5 +2524,27 @@
       "running": "Ya se están borrando archivos. Espere a que termine ese trabajo o cancélelo."
     },
     "usedOf": "{{used}} de {{total}}"
+  },
+  "objectUrls": {
+    "rest": "REST",
+    "s3": "S3",
+    "none": "No disponible",
+    "getRest": "Obtener URL REST",
+    "getS3": "Obtener URL S3",
+    "getRestTooltip": "Mostrar la URL del contenido de este objeto en la API REST",
+    "getS3Tooltip": "Mostrar la URL de estilo ruta de este objeto en la API S3",
+    "restTitle": "URL REST",
+    "s3Title": "URL S3",
+    "copyRest": "Copiar la URL REST",
+    "copyS3": "Copiar la URL S3",
+    "containerRestTooltip": "La URL de este contenedor en la API REST",
+    "containerS3Tooltip": "La URL de este contenedor en la API S3, como bucket (estilo ruta)",
+    "restHint": "Un GET a esta URL devuelve el contenido. PepperX no pide credenciales; manténgala en una red de confianza.",
+    "restHintWarden": "Las solicitudes a esta URL pasan por Warden y necesitan un token bearer o una clave de acceso.",
+    "s3Hint": "Estilo ruta. Los clientes que firman solicitudes la usan con cualquier credencial, salvo que el nodo rechace las solicitudes anónimas.",
+    "s3HintWarden": "Estilo ruta, a través de Warden. Firme las solicitudes con una clave de acceso y una clave secreta de Warden.",
+    "noS3Url": "Este objeto no tiene URL S3.",
+    "noS3Key": "S3 direcciona las claves como texto, y esta clave no es texto",
+    "noS3Listener": "No se conoce el listener S3"
   }
 }

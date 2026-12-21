@@ -75,7 +75,7 @@ export default function ApiExplorerView() {
   }, [operations]);
   const selected = operations.find((operation) => operation.id === selectedId) ?? null;
   const pathNames = selected ? [...selected.path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]) : [];
-  const queryNames = selected ? selected.parameters.filter((parameter) => parameter.in === 'query').map((parameter) => parameter.name) : [];
+  const queryParams = selected ? selected.parameters.filter((parameter) => parameter.in === 'query') : [];
   const resolvedPath = selected ? previewPath(selected.path, pathValues) : '';
   const missingPath = pathNames.some((name) => !String(pathValues[name] ?? '').trim());
 
@@ -155,20 +155,49 @@ export default function ApiExplorerView() {
               help={selected.summary || null}
             >
               <div className="stack">
-                {pathNames.map((name) => (
-                  <div className="form-field" key={`path-${name}`}>
-                    <label htmlFor={`path-${name}`}>
-                      {name} <span className="warden-required">{t('warden.explorer.pathParameter')}</span>
-                    </label>
-                    <input id={`path-${name}`} className="mono" value={pathValues[name] ?? ''} onChange={(event) => setPathValues({ ...pathValues, [name]: event.target.value })} />
+                {pathNames.length || queryParams.length ? (
+                  <div className="explorer-param-grid">
+                    {pathNames.map((name) => (
+                      <div className="explorer-param" key={`path-${name}`}>
+                        <label htmlFor={`path-${name}`} className="explorer-param-label" title={t('warden.explorer.pathParameter')}>
+                          <span className="mono">{name}</span>
+                          <span className="explorer-param-required" aria-hidden="true">
+                            *
+                          </span>
+                        </label>
+                        <input id={`path-${name}`} className="mono" value={pathValues[name] ?? ''} onChange={(event) => setPathValues({ ...pathValues, [name]: event.target.value })} />
+                        <div className="explorer-param-hint">{t('warden.explorer.pathParameter')}</div>
+                      </div>
+                    ))}
+                    {queryParams.map((parameter) => {
+                      const description = String(parameter.description || '').trim();
+                      return (
+                        <div className="explorer-param" key={`query-${parameter.name}`}>
+                          <label htmlFor={`query-${parameter.name}`} className="explorer-param-label" title={description || parameter.name}>
+                            <span className="mono">{parameter.name}</span>
+                            {parameter.required ? (
+                              <span className="explorer-param-required" aria-hidden="true">
+                                *
+                              </span>
+                            ) : null}
+                          </label>
+                          <input
+                            id={`query-${parameter.name}`}
+                            className="mono"
+                            placeholder={parameter.schema?.type || ''}
+                            value={queryValues[parameter.name] ?? ''}
+                            onChange={(event) => setQueryValues({ ...queryValues, [parameter.name]: event.target.value })}
+                          />
+                          {description ? (
+                            <div className="explorer-param-hint" title={description}>
+                              {description}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
-                {queryNames.map((name) => (
-                  <div className="form-field" key={`query-${name}`}>
-                    <label htmlFor={`query-${name}`}>{name}</label>
-                    <input id={`query-${name}`} className="mono" value={queryValues[name] ?? ''} onChange={(event) => setQueryValues({ ...queryValues, [name]: event.target.value })} />
-                  </div>
-                ))}
+                ) : null}
                 {selected.hasBody ? (
                   <div className="form-field">
                     <label htmlFor="explorer-body">{t('warden.explorer.body')}</label>

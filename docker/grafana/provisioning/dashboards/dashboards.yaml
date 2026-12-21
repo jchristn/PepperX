@@ -5,9 +5,9 @@
 #
 #   PepperX               dashboards/pepperx                 PepperX nodes (HTTP, S3, RESP, MCP, ...)
 #   Switchboard           dashboards/switchboard/overview    the load balancer in compose.yaml; start here
-#   Switchboard / HTTP    dashboards/switchboard/http        HTTP traffic, latency, gateway, WebSockets
-#   Switchboard / TCP     dashboards/switchboard/tcp         RESP and MCP over TCP connections
-#   Switchboard / Shared  dashboards/switchboard/shared      origins, failover, policies, traces and logs
+#   Switchboard HTTP      dashboards/switchboard/http        HTTP traffic, latency, gateway, WebSockets
+#   Switchboard TCP       dashboards/switchboard/tcp         RESP and MCP over TCP connections
+#   Switchboard Shared    dashboards/switchboard/shared      origins, failover, policies, traces and logs
 #
 # The Switchboard dashboards come from the Switchboard repository (Docker/telemetry/grafana/dashboards)
 # for the version in compose.yaml. In compose.memory.yaml, which has no Switchboard, their folders stay
@@ -43,7 +43,7 @@ providers:
 
   - name: Switchboard HTTP
     orgId: 1
-    folder: Switchboard / HTTP
+    folder: Switchboard HTTP
     folderUid: switchboard-http
     type: file
     disableDeletion: false
@@ -55,7 +55,7 @@ providers:
 
   - name: Switchboard TCP
     orgId: 1
-    folder: Switchboard / TCP
+    folder: Switchboard TCP
     folderUid: switchboard-tcp
     type: file
     disableDeletion: false
@@ -67,7 +67,7 @@ providers:
 
   - name: Switchboard Shared
     orgId: 1
-    folder: Switchboard / Shared
+    folder: Switchboard Shared
     folderUid: switchboard-shared
     type: file
     disableDeletion: false

@@ -15,6 +15,7 @@ import './styles/components.css';
 import './warden/warden.css';
 import App from './App.jsx';
 import { loadRuntimeConfig } from '@utils/runtimeConfig.js';
+import { installAutoTooltips } from '@utils/autoTooltips.js';
 
 // Applied here rather than in a hook: a hook runs after the first paint, which is exactly when a
 // dark-mode user would see a white flash.
@@ -36,6 +37,9 @@ try {
 //
 // Chained rather than awaited at the top level: top-level await would force the build target up to
 // es2022, dropping browsers this otherwise supports, for no benefit here.
+// Every control and value gets a hover tooltip in the current language (utils/autoTooltips.js).
+installAutoTooltips();
+
 loadRuntimeConfig().then(() => {
   createRoot(document.getElementById('root')).render(
     <React.StrictMode>
