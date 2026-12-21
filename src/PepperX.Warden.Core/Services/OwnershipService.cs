@@ -202,6 +202,26 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
+        /// The tenant's retired containers that had a frontend name, newest first.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="name">Frontend name.</param>
+        /// <param name="live">The tenant's containers now.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The containers. Never null.</returns>
+        public async Task<List<FrontendContainer>> FindAllRetiredAsync(string tenantId, string name, IEnumerable<FrontendContainer> live, CancellationToken token = default)
+        {
+            List<FrontendContainer> found = new List<FrontendContainer>();
+            if (String.IsNullOrEmpty(name)) return found;
+            foreach (FrontendContainer container in await ListRetiredAsync(tenantId, live, token).ConfigureAwait(false))
+            {
+                if (String.Equals(container.Name, name, StringComparison.Ordinal)) found.Add(container);
+            }
+
+            return found;
+        }
+
+        /// <summary>
         /// The retired container of the tenant with a backend name, or null.
         /// </summary>
         /// <param name="tenantId">Tenant.</param>

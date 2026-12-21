@@ -61,6 +61,7 @@ namespace PepperX.Core.Services
         private const int _MaxScheduleNameLength = 64;
         private static readonly Regex _NamePattern = new Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private static readonly TimeSpan _TouchInterval = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan _ProgressInterval = TimeSpan.FromSeconds(1);
 
         private readonly IMetadataDatabaseDriver _Db;
         private static readonly TimeSpan _PeerCheckInterval = TimeSpan.FromSeconds(5);
@@ -937,7 +938,8 @@ namespace PepperX.Core.Services
             if (implicitSnapshot)
             {
                 if (source == null) throw new ContainerNotFoundException(sourceContainerName);
-                SnapshotCreateRequest create = new SnapshotCreateRequest { Name = DefaultName("clone-" + Truncate(name, 80)), Description = "Taken to clone '" + sourceContainerName + "' into '" + name + "'." };
+                // The name does not carry the clone's: a gateway that renames containers cannot rewrite it, since it is looked up by.
+                SnapshotCreateRequest create = new SnapshotCreateRequest { Name = DefaultName("clone") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6), Description = "Taken to clone '" + sourceContainerName + "' into '" + name + "'." };
                 snapshot = await CreateAsync(sourceContainerName, create, SnapshotKindEnum.Implicit, null, token).ConfigureAwait(false);
             }
             else
@@ -1887,6 +1889,11 @@ namespace PepperX.Core.Services
                     if (batch.Count == 0) break;
                     foreach (BackupObjectRecord record in batch)
                     {
+                        if (DateTime.UtcNow - lastUpdate > _ProgressInterval)
+                        {
+                            lastUpdate = DateTime.UtcNow;
+                            await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
+                        }
                         if (!replayHistory && (record.State != ExtentStateEnum.Active || record.IsDeleteMarker)) continue;
                         if (!String.Equals(record.Key, currentKey, StringComparison.Ordinal))
                         {
@@ -1920,11 +1927,6 @@ namespace PepperX.Core.Services
                     BackupObjectRecord last = batch[batch.Count - 1];
                     afterKey = last.Key;
                     afterSeq = last.VersionSequence;
-                    if (DateTime.UtcNow - lastUpdate > _TouchInterval)
-                    {
-                        lastUpdate = DateTime.UtcNow;
-                        await methods.UpdateCloneAsync(clone, token).ConfigureAwait(false);
-                    }
                     if (batch.Count < _Settings.CloneCopyBatchSize) break;
                 }
 

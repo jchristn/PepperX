@@ -76,21 +76,38 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
         /// <summary>
         /// A container of the tenant by frontend name: a live one, or else (when <paramref name="allowRetired"/>) a
-        /// deleted one whose snapshots or backups the tenant still owns.
+        /// deleted one whose snapshots or backups the tenant still owns. A name can have had several containers: with a
+        /// <paramref name="snapshot"/>, the one that holds it is found, the live one first and then the newest.
         /// </summary>
         /// <param name="surface">Shared services.</param>
         /// <param name="tenantId">Tenant.</param>
         /// <param name="name">Frontend name.</param>
         /// <param name="allowRetired">Whether a deleted container counts.</param>
+        /// <param name="snapshot">Name or ID of the snapshot the request is about, or null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The container, or null.</returns>
-        public static async Task<FrontendContainer?> FindAsync(RestSurface surface, string tenantId, string name, bool allowRetired, CancellationToken token)
+        public static async Task<FrontendContainer?> FindAsync(RestSurface surface, string tenantId, string name, bool allowRetired, string? snapshot, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(surface);
             FrontendContainer? live = await surface.Namespace.ResolveAsync(tenantId, name, token).ConfigureAwait(false);
-            if (live != null || !allowRetired || surface.Ownership == null) return live;
+            if (!allowRetired || surface.Ownership == null || (live != null && String.IsNullOrEmpty(snapshot))) return live;
             List<FrontendContainer> all = await surface.TenantContainersAsync(tenantId, token).ConfigureAwait(false);
-            return await surface.Ownership.FindRetiredAsync(tenantId, name, all, token).ConfigureAwait(false);
+            List<FrontendContainer> candidates = await surface.Ownership.FindAllRetiredAsync(tenantId, name, all, token).ConfigureAwait(false);
+            if (live != null)
+            {
+                candidates.RemoveAll(candidate => String.Equals(candidate.BackendName, live.BackendName, StringComparison.Ordinal));
+                candidates.Insert(0, live);
+            }
+
+            if (candidates.Count == 0) return null;
+            if (candidates.Count == 1 || String.IsNullOrEmpty(snapshot)) return candidates[0];
+            foreach (FrontendContainer candidate in candidates)
+            {
+                BackendResult read = await surface.Node.SendAsync(HttpMethod.Get, "/v1.0/containers/" + Uri.EscapeDataString(candidate.BackendName) + "/snapshots/" + Uri.EscapeDataString(snapshot), null, "snapshot.read", token).ConfigureAwait(false);
+                if (read.IsSuccess) return candidate;
+            }
+
+            return candidates[0];
         }
 
         /// <summary>
@@ -210,7 +227,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             string name = parameters["container"];
             string? snapshot;
             parameters.TryGetValue("snapshot", out snapshot);
-            FrontendContainer? container = await FindAsync(_Surface, tenantId, name, AllowsRetired(scope.RequestType), token).ConfigureAwait(false);
+            FrontendContainer? container = await FindAsync(_Surface, tenantId, name, AllowsRetired(scope.RequestType), snapshot, token).ConfigureAwait(false);
             AuthorizationDecision decision = await _Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return _Surface.Denied(state, context, scope, decision);
             if (container == null)
@@ -220,6 +237,23 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             bool retired = !await IsLiveAsync(tenantId, container, token).ConfigureAwait(false);
+            if (scope.RequestType == "SnapshotList" || scope.RequestType == "SnapshotEnumerate")
+            {
+                // The name may have had containers before this one: their snapshots are listed with its own.
+                List<FrontendContainer> named = await SelectAsync(context, decision.Bypass, name, null, token).ConfigureAwait(false);
+                if (named.Count > 1 && named.Count <= _MaxNames)
+                {
+                    if (scope.RequestType == "SnapshotEnumerate")
+                    {
+                        JsonObject? listed;
+                        GatewayDecision? invalid = _Surface.ReadJson(gateway, state, context, out listed);
+                        return invalid ?? ForwardList(state, context, null, listed, named);
+                    }
+
+                    return ForwardList(state, context, RestSurface.Query(gateway), null, named);
+                }
+            }
+
             state.Target = state.Touch(container);
             string path = RestDecisionHandler.CanonicalPath(route, gateway.Path, container.BackendName);
             string? query = null;
@@ -276,7 +310,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             state.AcceptedAudit = AuditOf(context, scope.RequestType, container, snapshot);
-            state.Mode = scope.RequestType == "SnapshotObjectRead" || scope.RequestType == "SnapshotObjectHead" ? RestRewriteModeEnum.Headers : RestRewriteModeEnum.Json;
+            state.Mode = scope.RequestType == "SnapshotObjectHead" ? RestRewriteModeEnum.Headers
+                : scope.RequestType == "SnapshotObjectRead" ? RestRewriteModeEnum.ErrorsOnly : RestRewriteModeEnum.Json;
             bool list = scope.RequestType == "SnapshotList" || scope.RequestType == "SnapshotObjectList" || scope.RequestType == "SnapshotScheduleList"
                 || scope.RequestType == "SnapshotEnumerate" || scope.RequestType == "SnapshotObjectEnumerate" || scope.RequestType == "SnapshotScheduleEnumerate";
             GatewayDecision forward = _Surface.Forward(state, context, path, query, list);
@@ -323,8 +358,14 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (names != null && names.Count > _MaxNames) return _Surface.Error(state, context, 400, "BadRequest", "containers accepts at most 1000 names.");
             List<FrontendContainer> selected = await SelectAsync(context, decision.Bypass, single, names, token).ConfigureAwait(false);
             if (selected.Count > _MaxNames) return _Surface.Error(state, context, 400, "TooManyContainers", "Name at most 1000 containers.");
+            return ForwardList(state, context, post ? null : query, body, selected);
+        }
+
+        // The node-wide list, narrowed to containers: by the query of a GET, or by the body of the POST form.
+        private GatewayDecision ForwardList(RestRequestState state, RequestContext context, NameValueCollection? query, JsonObject? body, List<FrontendContainer> selected)
+        {
             foreach (FrontendContainer container in selected) state.Touch(container);
-            if (post)
+            if (query == null)
             {
                 JsonArray backends = new JsonArray();
                 foreach (FrontendContainer container in selected) backends.Add(container.BackendName);

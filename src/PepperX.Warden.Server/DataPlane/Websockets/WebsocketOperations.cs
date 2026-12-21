@@ -481,7 +481,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
 
             // A snapshot outlives its container: the operations that read, delete, or restore snapshots also take the name
             // of one the tenant deleted, as their REST routes do.
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, tenantId, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), token).ConfigureAwait(false);
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, tenantId, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), request.Snapshot, token).ConfigureAwait(false);
             AuthorizationDecision decision = await Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, decision), null);
             if (container == null)
@@ -500,6 +500,13 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                         JsonObject? body = request.BodyObject();
                         if (body == null) return BadRequest("Body must be an object.");
                         CapMax(body);
+                        if (request.Operation == "SnapshotList")
+                        {
+                            // The name may have had containers before this one: their snapshots are listed with its own.
+                            List<FrontendContainer> named = await _Snapshots.SelectAsync(context, decision.Bypass, name, null, token).ConfigureAwait(false);
+                            if (named.Count > 1 && named.Count <= 1000) return await SnapshotListOfAsync(state, context, body, named, token).ConfigureAwait(false);
+                        }
+
                         break;
                     }
 
@@ -563,7 +570,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 context.RequestType = scope.RequestType;
             }
 
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, context.TenantId!, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), token).ConfigureAwait(false);
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, context.TenantId!, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), snapshot, token).ConfigureAwait(false);
             AuthorizationDecision decision = await Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, decision), null);
             if (container == null)
@@ -590,8 +597,13 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             if (body == null) return BadRequest("Body must be an object.");
             List<FrontendContainer> selected = await _Snapshots.SelectAsync(context, decision.Bypass, null, null, token).ConfigureAwait(false);
             if (selected.Count > 1000) return Answer(state, Surface.Error(state, context, 400, "TooManyContainers", "The list would span more than 1000 containers; name one in Container."), null);
-            foreach (FrontendContainer container in selected) state.Touch(container);
             CapMax(body);
+            return await SnapshotListOfAsync(state, context, body, selected, token).ConfigureAwait(false);
+        }
+
+        private async Task<WebsocketDispatch> SnapshotListOfAsync(RestRequestState state, RequestContext context, JsonObject body, List<FrontendContainer> selected, CancellationToken token)
+        {
+            foreach (FrontendContainer container in selected) state.Touch(container);
             string query = Mcp.McpToolRouter.SnapshotListQuery(selected, RestPayload.GetInt(body, "MaxResults"), RestPayload.GetString(body, "ContinuationToken"), RestPayload.GetString(body, "Kind"));
             BackendResult read = await Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/snapshots?" + query, null, "snapshot.list", token).ConfigureAwait(false);
             if (read.Outcome == BackendOutcomeEnum.Unavailable) return Answer(state, Surface.Error(state, context, 503, "BackendUnavailable", "The node did not answer."), null);

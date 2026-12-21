@@ -517,10 +517,17 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
 
             // A snapshot outlives its container: the tools that read, delete, or restore snapshots also take the name of one
             // the tenant deleted, as their REST routes do.
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, tenantId, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), token).ConfigureAwait(false);
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, tenantId, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), RestPayload.GetString(args, "snapshot"), token).ConfigureAwait(false);
             AuthorizationDecision decision = await AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
             if (container == null) return NotFound(message, context, "The container does not exist.");
+            if (message.ToolName == "pepperx_snapshot_list")
+            {
+                // The name may have had containers before this one: their snapshots are listed with its own.
+                List<FrontendContainer> named = await _Snapshots.SelectAsync(context, decision.Bypass, name, null, token).ConfigureAwait(false);
+                if (named.Count > 1 && named.Count <= _MaxNames) return await SnapshotListOfAsync(message, args, state, named, token).ConfigureAwait(false);
+            }
+
             state.Touch(container);
             RestPayload.Set(args, "container", container.BackendName);
             CapMax(args);
@@ -614,7 +621,7 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
                 context.RequestType = scope.RequestType;
             }
 
-            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, context.TenantId!, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), token).ConfigureAwait(false);
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(_Surface, context.TenantId!, name, RestSnapshotRoutes.AllowsRetired(scope.RequestType), snapshot, token).ConfigureAwait(false);
             AuthorizationDecision decision = await AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
             if (container == null) return NotFound(message, context, "The container does not exist.");
@@ -654,6 +661,12 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             if (!decision.IsPermitted) return Denied(message, context, scope, decision);
             List<FrontendContainer> selected = await _Snapshots.SelectAsync(context, decision.Bypass, null, null, token).ConfigureAwait(false);
             if (selected.Count > _MaxNames) return ToolError(message, "TooManyContainers", "The list would span more than 1000 containers; name one in container.");
+            return await SnapshotListOfAsync(message, args, state, selected, token).ConfigureAwait(false);
+        }
+
+        private async Task<McpOutcome> SnapshotListOfAsync(McpMessage message, JsonObject args, McpRequestState state, List<FrontendContainer> selected, CancellationToken token)
+        {
+            CapMax(args);
             foreach (FrontendContainer container in selected) state.Touch(container);
             string query = SnapshotListQuery(selected, RestPayload.GetInt(args, "maxResults"), RestPayload.GetString(args, "continuationToken"), RestPayload.GetString(args, "kind"));
             BackendResult read = await _Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/snapshots?" + query, null, "snapshot.list", token).ConfigureAwait(false);

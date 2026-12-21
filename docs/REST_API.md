@@ -2092,7 +2092,7 @@ curl 'http://127.0.0.1:8000/v1.0/containers/reports-dev/clone'
   "SourceContainerId": "ctr_mz1m1a1b_Re1Po2Rt3Ss",
   "SourceContainerName": "reports",
   "SourceSnapshotId": "snp_mz1m2b3c_Hq7Wn4KxR2d",
-  "SourceSnapshotName": "clone-reports-dev-20261201-111000-123",
+  "SourceSnapshotName": "clone-20261201-111000-123-4f9c2e",
   "ImplicitSnapshot": true,
   "KeepSnapshot": false,
   "State": "Copying",

@@ -556,6 +556,11 @@ deletes a container, its snapshots and backups stay the tenant's:
 - Restore needs a `TargetContainer`.
 - Clone works.
 
+The same holds when the tenant has since made another container with that name. `GET /v1.0/containers/{name}/snapshots` lists the
+snapshots of both, told apart by `ContainerId`, and a snapshot named in a path is looked for in the live container first and then in
+the earlier ones, so use its ID when both have one of that name. A restore of an earlier container's snapshot needs a
+`TargetContainer`, which can be the new container of that name. Over RESP and S3 the name means the live container only.
+
 **Audit.** A snapshot taken (`SnapshotCreated`), a snapshot deleted (`SnapshotDeleted`), a rollback
 (`SnapshotRolledBack`), a restore (`SnapshotRestored`), and a clone (`ContainerCloned`) are audited when the
 controller accepts them, with the frontend container name; denials are audited as `AuthorizationDenied` like every

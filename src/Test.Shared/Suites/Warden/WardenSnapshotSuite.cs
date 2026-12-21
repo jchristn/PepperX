@@ -322,6 +322,44 @@ namespace Test.Shared.Suites.Warden
                 await CallAsync(h, HttpMethod.Get, "/v1.0/snapshots/" + firstId, adminB, null, 404, ct).ConfigureAwait(false);
                 await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots", adminB, null, 404, ct).ConfigureAwait(false);
 
+                // The name is used again: the earlier container's snapshots stay within reach, beside the new one's.
+                await CallAsync(h, HttpMethod.Put, "/v1.0/containers", adminA, "{\"Name\":\"orders\"}", 201, ct).ConfigureAwait(false);
+                await WriteAsync(h, adminA, "orders", "k", "new", ct).ConfigureAwait(false);
+                string secondId = Text(await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots", adminA, "{\"Name\":\"second\"}", 201, ct).ConfigureAwait(false), "Id");
+                foreach (HttpMethod method in new HttpMethod[] { HttpMethod.Get, HttpMethod.Post })
+                {
+                    string path = "/v1.0/containers/orders/snapshots" + (method == HttpMethod.Post ? "/enumerate" : String.Empty);
+                    WardenRestReply both = await RawAsync(h, method, path, adminA, method == HttpMethod.Post ? "{}" : null, ct).ConfigureAwait(false);
+                    Check.True(both.Status == 200 && both.Body.Contains(firstId, StringComparison.Ordinal) && both.Body.Contains(secondId, StringComparison.Ordinal) && !both.Body.Contains("wx-", StringComparison.Ordinal), method + " lists both: " + both);
+                }
+
+                string oldOwner = Text(await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots/" + firstId, adminA, null, 200, ct).ConfigureAwait(false), "ContainerId");
+                string newOwner = Text(await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots/second", adminA, null, 200, ct).ConfigureAwait(false), "ContainerId");
+                Check.Equal(orders.Id, oldOwner, "the earlier container's own ID");
+                Check.Equal((await h.Server.Namespace!.ResolveAsync(a.Id, "orders", ct).ConfigureAwait(false))!.Id, newOwner, "the new container's ID");
+                Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders/snapshots/first/object?key=k", ct).ConfigureAwait(false), "read by the snapshot's name");
+                await CallAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots/" + firstId + "/objects", adminA, null, 200, ct).ConfigureAwait(false);
+                WardenRestReply absent = await RawAsync(h, HttpMethod.Get, "/v1.0/containers/orders/snapshots/first/object?key=absent", adminA, null, ct).ConfigureAwait(false);
+                Check.True(absent.Status == 404 && !absent.Body.Contains("wx-", StringComparison.Ordinal), "no backend name in a read error: " + absent);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/rollback", adminA, "{}", 404, ct).ConfigureAwait(false);
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{\"All\":true}", 400, ct).ConfigureAwait(false);
+                Check.Equal("new", await ReadAsync(h, adminA, "/v1.0/containers/orders/object?key=k", ct).ConfigureAwait(false), "the new container is untouched");
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/clone", adminA, "{\"Name\":\"orders-first\",\"Wait\":true}", 201, ct).ConfigureAwait(false);
+                Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders-first/object?key=k", ct).ConfigureAwait(false), "cloned from the earlier container");
+                await CallAsync(h, HttpMethod.Post, "/v1.0/containers/orders/snapshots/first/restore", adminA, "{\"All\":true,\"TargetContainer\":\"orders\"}", 200, ct).ConfigureAwait(false);
+                Check.Equal("v1", await ReadAsync(h, adminA, "/v1.0/containers/orders/object?key=k", ct).ConfigureAwait(false), "restored into the new container of that name");
+                await using (WardenWsClient ws = await h.WebsocketAsync(adminA, ct).ConfigureAwait(false))
+                {
+                    string named = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotList\",\"Container\":\"orders\"}", ct).ConfigureAwait(false);
+                    Check.True(named.Contains(firstId, StringComparison.Ordinal) && named.Contains(secondId, StringComparison.Ordinal), "the WebSocket list has both: " + named);
+                    string read = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRead\",\"Container\":\"orders\",\"Snapshot\":\"" + firstId + "\"}", ct).ConfigureAwait(false);
+                    Check.True(read.Contains("\"StatusCode\":200", StringComparison.Ordinal), "read over WebSockets by ID: " + read);
+                }
+
+                await CallAsync(h, HttpMethod.Delete, "/v1.0/containers/orders/snapshots/second", adminA, null, 204, ct).ConfigureAwait(false);
+                WardenRestReply again = await RawAsync(h, HttpMethod.Delete, "/v1.0/containers/orders?force=true", adminA, null, ct).ConfigureAwait(false);
+                Check.True(again.Status == 200 || again.Status == 204, "delete again: " + again);
+
                 // Deleting by ID forgets the owner.
                 await CallAsync(h, HttpMethod.Delete, "/v1.0/snapshots/" + safetyId, adminA, null, 204, ct).ConfigureAwait(false);
                 await ExpectOwnerAsync(h, OwnershipKindEnum.Snapshot, safetyId, null, ct).ConfigureAwait(false);
