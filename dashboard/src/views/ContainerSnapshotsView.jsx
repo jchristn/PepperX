@@ -1,5 +1,5 @@
 /**
- * A container's Snapshots tab (`/data/containers/:container/snapshots`, SNAPSHOTS_AND_CLONES_PLAN.md SN12): how its
+ * A container's Snapshots tab (`/data/containers/:container/snapshots`, archive/SNAPSHOTS_AND_CLONES_PLAN.md SN12): how its
  * space divides between live data and snapshots, its snapshots (take, browse, roll back, restore, clone, delete), a
  * clone of the live container, and its snapshot schedules. The route inventory is in `utils/snapshots.js`.
  *

@@ -11,7 +11,7 @@ affects the other.
 
 Snapshots and clones came in PepperX 0.6.0 and work in Durable and Memory mode, with the differences described in
 [Memory mode](#memory-mode). This document covers PepperX v0.6.0, which is alpha software. The design is in
-[`SNAPSHOTS_AND_CLONES_PLAN.md`](../SNAPSHOTS_AND_CLONES_PLAN.md); the routes are in
+[`archive/SNAPSHOTS_AND_CLONES_PLAN.md`](../archive/SNAPSHOTS_AND_CLONES_PLAN.md); the routes are in
 [`REST_API.md`](REST_API.md#snapshots-and-clones).
 
 ---
@@ -246,6 +246,10 @@ The same steps are in the C#, JavaScript, and Python SDKs ([`sdk/README.md`](../
 collection's Snapshots folder.
 
 ---
+
+**In the dashboard.** Open Data > Containers. **Create snapshot** and **Create clone** are in a container's row menu, and **Snapshots**
+there opens the container's snapshots, with compare, rollback, restore, clone, and schedules. Data > Snapshots lists every
+container's. The Warden dashboard has the same actions, each shown only to callers whose role allows it.
 
 ## The model
 
@@ -704,9 +708,9 @@ snapshot count and exclusive bytes. Spans are `pepperx.container_snapshot.captur
 instruments are listed in [TELEMETRY.md](TELEMETRY.md#data-types-memory-mode-snapshots-and-backups); they are not the
 `pepperx_snapshot_*` instruments, which belong to structured-value snapshot files.
 
-**Grafana.** The `PepperX - Storage` dashboard has a **Snapshots and clones** row. Three alert rules are provisioned
+**Grafana.** The `PepperX - Storage` dashboard has a **Snapshots and clones** row. Four alert rules are provisioned
 ([TELEMETRY.md](TELEMETRY.md#alerts)): a scheduled snapshot failed, a capture fence was not taken within
-`Snapshots.MaxCaptureStallMs`, and a clone has been copying for more than an hour.
+`Snapshots.MaxCaptureStallMs`, a clone has been copying for more than an hour, and a clone, rollback, or restore failed.
 
 ---
 

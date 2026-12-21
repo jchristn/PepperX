@@ -6,7 +6,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
     /// <summary>
     /// A snapshot or backup ownership change that waits for the node's answer (S10 in
-    /// <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>): record the ID the answer names under <see cref="Property"/> as the tenant's,
+    /// <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>): record the ID the answer names under <see cref="Property"/> as the tenant's,
     /// or forget <see cref="ForgetId"/>. Not thread-safe; one per request.
     /// </summary>
     public sealed class PendingOwnership

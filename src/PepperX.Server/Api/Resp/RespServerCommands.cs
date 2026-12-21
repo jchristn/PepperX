@@ -241,7 +241,7 @@ namespace PepperX.Server.Api.Resp
 
         private async Task<CommandReply> SelectSnapshotAsync(IReadOnlyList<byte[]> args, RespConnectionState state, CancellationToken token)
         {
-            // PEPPERX.SNAPSHOT.SELECT <container> <snapshot> | NONE (SNAPSHOTS_AND_CLONES_PLAN.md S6).
+            // PEPPERX.SNAPSHOT.SELECT <container> <snapshot> | NONE (archive/SNAPSHOTS_AND_CLONES_PLAN.md S6).
             if (args.Count == 2)
             {
                 if (!String.Equals(Text(args[1]), "NONE", StringComparison.OrdinalIgnoreCase)) return CommandReply.Error(RedisErrors.Syntax);

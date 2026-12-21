@@ -13,7 +13,7 @@ namespace PepperX.Core.DataTypes.Search
     /// <summary>
     /// Exports a container's Query Engine catalog and recreates it in another container by replaying the commands that
     /// made it (<c>FT.CREATE</c>, <c>FT.ALTER</c>, <c>FT.SYNUPDATE</c>, <c>FT.ALIASADD</c>, <c>FT.DICTADD</c>) through the
-    /// engine, so both modes build the indexes from the objects the target holds (SNAPSHOTS_AND_CLONES_PLAN.md SN10).
+    /// engine, so both modes build the indexes from the objects the target holds (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN10).
     /// </summary>
     public static class SearchCatalogTransfer
     {

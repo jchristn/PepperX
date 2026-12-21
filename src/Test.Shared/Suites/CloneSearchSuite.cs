@@ -17,7 +17,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-CSR: search indexes and vector sets in clones and restores (SNAPSHOTS_AND_CLONES_PLAN.md SN10). The gate:
+    /// T-CSR: search indexes and vector sets in clones and restores (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN10). The gate:
     /// <c>FT.SEARCH</c> and <c>VSIM</c> on a clone return what they returned on the source at the snapshot's instant, because a
     /// snapshot keeps the container's index definitions, aliases, synonyms, and dictionaries and a clone recreates them over
     /// the copied objects. Rollback and restore into an existing container leave its definitions as they are.

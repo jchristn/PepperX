@@ -11,7 +11,7 @@ namespace PepperX.Warden.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// Which tenant owns each node snapshot and backup (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>). A node keeps a
+    /// Which tenant owns each node snapshot and backup (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>). A node keeps a
     /// container's snapshots and backups after the container is deleted and finds them by its backend name; once Warden
     /// has deleted the container's own record, these records are how it still knows the tenant, the frontend name, and the
     /// container ID. Records are written when Warden sees a snapshot or backup created, and for every snapshot and backup

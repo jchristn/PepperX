@@ -556,7 +556,7 @@ namespace PepperX.Core.Services
         /// <summary>
         /// Restore one record into a container: a delete marker, a string (sharing the kept file when the target is its own
         /// container and key, otherwise copying it), or a structured value from its snapshot file. Snapshot rollback, selective
-        /// restore, and clones use the same paths (SNAPSHOTS_AND_CLONES_PLAN.md). The caller skips expired records.
+        /// restore, and clones use the same paths (archive/SNAPSHOTS_AND_CLONES_PLAN.md). The caller skips expired records.
         /// </summary>
         /// <param name="obj">Record.</param>
         /// <param name="target">Target container.</param>

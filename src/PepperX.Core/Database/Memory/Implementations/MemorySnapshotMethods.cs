@@ -21,7 +21,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using PepperX.Core.Storage.Format;
 
     /// <summary>
-    /// Memory-mode container snapshots (SNAPSHOTS_AND_CLONES_PLAN.md SN9). A capture takes the container gate's write side, so no
+    /// Memory-mode container snapshots (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN9). A capture takes the container gate's write side, so no
     /// command or script is inside the container, and copies every current object, noncurrent version, and delete marker: a string
     /// shares its immutable payload, and a structured value is deep-copied into the snapshot file format. Each copy is a payload
     /// record of the store under <see cref="LocationPrefix"/>, so snapshot reads go through the Memory storage driver as they go

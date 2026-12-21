@@ -136,7 +136,7 @@ namespace PepperX.Warden.Core.Security
         public const string CloneFromContainerRequestType = "CloneFromContainer";
 
         /// <summary>
-        /// The S3 header that names a snapshot to read from (SNAPSHOTS_AND_CLONES_PLAN.md SN4); the query parameter is
+        /// The S3 header that names a snapshot to read from (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN4); the query parameter is
         /// <see cref="S3SnapshotQuery"/>.
         /// </summary>
         public const string S3SnapshotHeader = "x-pepperx-snapshot";
@@ -676,7 +676,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("DELETE", "/v1.0/backups/{id}", Admin("BackupDelete", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("POST", "/v1.0/backups/{id}/restore", Admin("BackupRestore", ResourceTypeEnum.Backup, OperationTypeEnum.Admin, "container")));
 
-            // Snapshots, clones, rollback, restore, and schedules (SNAPSHOTS_AND_CLONES_PLAN.md SN13). The resource is the
+            // Snapshots, clones, rollback, restore, and schedules (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN13). The resource is the
             // container the snapshot was taken of; a clone also needs Container:Create, checked when it is provisioned.
             r.Add(new RouteTemplate("POST", c + "/snapshots", Authorized("SnapshotCreate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots", Authorized("SnapshotList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));

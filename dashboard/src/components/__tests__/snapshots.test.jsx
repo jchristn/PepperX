@@ -1,5 +1,5 @@
 /**
- * Snapshots, clones, schedules, and lineage (SNAPSHOTS_AND_CLONES_PLAN.md SN12): the helpers, the client's routes and
+ * Snapshots, clones, schedules, and lineage (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN12): the helpers, the client's routes and
  * bodies, and the pages: a container's Snapshots tab, one snapshot, the Lineage tab, and Data > Snapshots. Every server
  * call goes through a routed fetch mock, as in the Backups tests.
  */

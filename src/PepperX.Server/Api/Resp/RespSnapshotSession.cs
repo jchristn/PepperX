@@ -18,7 +18,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Services;
 
     /// <summary>
-    /// A RESP connection's read-only view of one snapshot (<c>PEPPERX.SNAPSHOT.SELECT</c>, SNAPSHOTS_AND_CLONES_PLAN.md S6).
+    /// A RESP connection's read-only view of one snapshot (<c>PEPPERX.SNAPSHOT.SELECT</c>, archive/SNAPSHOTS_AND_CLONES_PLAN.md S6).
     /// A read command runs on a scratch in-memory engine that holds only the keys the command names, loaded from the
     /// snapshot just before it runs, so every read command answers exactly as it does on live data. <c>SCAN</c>,
     /// <c>KEYS</c>, <c>DBSIZE</c>, and <c>RANDOMKEY</c> are answered from the snapshot's entries. Writes answer

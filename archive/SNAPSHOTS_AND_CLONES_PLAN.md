@@ -1,6 +1,8 @@
 # PepperX Snapshots and Clones Plan
 
-Status: **In progress** on `feature/v0.6.0` (drafted 2026-12-18; decisions answered 2026-12-20, see [Decisions](#decisions)).
+Status: **Done** (archived 2026-12-21), merged into `main` for 0.6.0. Drafted 2026-12-18; decisions answered 2026-12-20, see
+[Decisions](#decisions). Open by choice: SN18.4, the maintainer's own reading of `design/snapshots/UX.md`. File protocols (SN15)
+moved to `FILE_PROTOCOLS_PLAN.md`.
 
 This plan adds container snapshots and clones. A **snapshot** is a read-only, point-in-time view of a container that
 costs almost nothing to take and can be read, listed, restored from, and kept on a schedule. A **clone** is a new,
@@ -69,30 +71,30 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
-| SN0 | Decisions and design review | | S | Done on branch |
+| SN0 | Decisions and design review | | S | Done |
 | SN1 | ~~Cross-container file sharing~~ | SN0 | L | Dropped (S1: clones are full copies, so no file is shared across containers) |
-| SN2 | Snapshot model and schema | SN0, SN19 | M | Done on branch |
-| SN3 | Atomic capture | SN2 | XL | Done on branch |
-| SN4 | Reading snapshots (REST, S3, WebSockets, MCP, RESP) | SN3, SN19 | L | Done on branch |
-| SN5 | Clones | SN3 | XL | Done on branch |
-| SN6 | Restore and rollback | SN3, SN5 | L | Done on branch |
-| SN7 | Space accounting, retention, schedules | SN3 | M | Done on branch |
-| SN8 | Surviving a rebuild | SN3 | M | Done on branch |
-| SN9 | Memory mode | SN0 (S4) | L | Done on branch |
-| SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Done on branch |
-| SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Done on branch |
-| SN12 | Node dashboard | SN11, SN18 | M | Done on branch |
-| SN13 | Warden: RBAC, scoping, audit, ownership | SN11, SN18 | L | Done on branch |
-| SN14 | Telemetry and Grafana | SN3 to SN7 | S | Done on branch |
+| SN2 | Snapshot model and schema | SN0, SN19 | M | Done |
+| SN3 | Atomic capture | SN2 | XL | Done |
+| SN4 | Reading snapshots (REST, S3, WebSockets, MCP, RESP) | SN3, SN19 | L | Done |
+| SN5 | Clones | SN3 | XL | Done |
+| SN6 | Restore and rollback | SN3, SN5 | L | Done |
+| SN7 | Space accounting, retention, schedules | SN3 | M | Done |
+| SN8 | Surviving a rebuild | SN3 | M | Done |
+| SN9 | Memory mode | SN0 (S4) | L | Done |
+| SN10 | Search indexes and vector sets in clones and restores | SN5, SN6 | M | Done |
+| SN11 | REST API, OpenAPI, Postman, SDKs, MCP | SN4 to SN7, SN19 | L | Done |
+| SN12 | Node dashboard | SN11, SN18 | M | Done |
+| SN13 | Warden: RBAC, scoping, audit, ownership | SN11, SN18 | L | Done |
+| SN14 | Telemetry and Grafana | SN3 to SN7 | S | Done |
 | SN15 | ~~File protocol exposure (`.snapshot`, Previous Versions)~~ | | M | Dropped (moved to `FILE_PROTOCOLS_PLAN.md`, which builds the NFS and SMB frontends) |
 | SN16 | ~~Benchmarks~~ | | M | Dropped (no long-running benchmarks; correctness is shown by targeted tests) |
-| SN17 | Documentation | all others | M | Done on branch |
-| SN18 | UX design pass | SN0 | M | Done on branch; the maintainer has not read it |
-| SN19 | DX design pass | SN0 | M | Done on branch |
-| SN20 | UX validation against the implementation | SN12, SN13 | M | Done on branch |
-| SN21 | DX validation against the implementation | SN4, SN11 | M | Done on branch |
-| SN22 | Architecture document and block diagrams | SN0 | M | Done on branch |
-| SN23 | RESP and S3 compatibility documents | SN4 | S | Done on branch |
+| SN17 | Documentation | all others | M | Done |
+| SN18 | UX design pass | SN0 | M | Done; the maintainer has not read it |
+| SN19 | DX design pass | SN0 | M | Done |
+| SN20 | UX validation against the implementation | SN12, SN13 | M | Done |
+| SN21 | DX validation against the implementation | SN4, SN11 | M | Done |
+| SN22 | Architecture document and block diagrams | SN0 | M | Done |
+| SN23 | RESP and S3 compatibility documents | SN4 | S | Done |
 
 ~~**Milestones.** M1: SN0 to SN4, SN7, SN11, SN14 (snapshots in Durable mode). M2: SN5, SN6, SN8, SN10 (clones and
 rollback). M3: SN9, SN12, SN13, SN15 to SN17.~~ No milestones: work is ordered by dependency only, and the maintainer
@@ -435,7 +437,7 @@ struck out. Validation runs alongside, not instead of, the simulated user sessio
 
 ### SN0. Decisions and design review
 
-Status: Done on branch · Depends on: none · Size: S
+Status: Done · Depends on: none · Size: S
 
 - [x] SN0.1 [HUMAN] Answer S1 to S10. (maintainer, 2026-12-20)
 - [x] SN0.2 Rewrite sections the answers change; strike out what they replace. (Claude, 2026-12-20)
@@ -490,7 +492,7 @@ Log:
 
 ### SN2. Snapshot model and schema
 
-Status: Done on branch · Depends on: SN0, SN19 · Size: M
+Status: Done · Depends on: SN0, SN19 · Size: M
 
 - [x] SN2.1 Migration: tables in [Model](#model), ~~`container_capture` rows,~~ indexes (migration 20).
 - [x] SN2.2 `ISnapshotMethods` (domain-specific methods) with SQL in `Queries/`.
@@ -508,7 +510,7 @@ Log:
 
 ### SN3. Atomic capture
 
-Status: Done on branch · Depends on: SN2 · Size: XL
+Status: Done · Depends on: SN2 · Size: XL
 
 - [x] SN3.1 Capture fence taken in share mode by every write path to a container (strings, structured, metadata,
       expiry, deletes, multipart complete, scripts, transactions).
@@ -533,7 +535,7 @@ Log:
 
 ### SN4. Reading snapshots
 
-Status: Done on branch · Depends on: SN3, SN19 · Size: L
+Status: Done · Depends on: SN3, SN19 · Size: L
 
 - [x] SN4.1 Read path by snapshot entry for REST, S3 (header and query), WebSockets, MCP.
 - [x] SN4.2 `PEPPERX.SNAPSHOT.SELECT` and read-only RESP session state.
@@ -559,7 +561,7 @@ Log:
 
 ### SN5. Clones
 
-Status: Done on branch · Depends on: SN3 · Size: XL
+Status: Done · Depends on: SN3 · Size: XL
 
 - [x] SN5.1 Clone creation: container, settings, lineage, copy job queued.
 - [x] SN5.2 Clone job copying strings (new files through the driver) and structured values in pages; ~~writes refused until `Ready`~~ a key written to the clone while it copies is kept (no overwrite).
@@ -579,7 +581,7 @@ Log:
 
 ### SN6. Restore and rollback
 
-Status: Done on branch · Depends on: SN3, SN5 · Size: L
+Status: Done · Depends on: SN3, SN5 · Size: L
 
 - [x] SN6.1 Rollback ~~job~~ with safety snapshot and events.
 - [x] SN6.2 Selective restore by key list or prefix.
@@ -597,7 +599,7 @@ Log:
 
 ### SN7. Space accounting, retention, schedules
 
-Status: Done on branch · Depends on: SN3 · Size: M
+Status: Done · Depends on: SN3 · Size: M
 
 - [x] SN7.1 Exclusive bytes job; container statistics split.
 - [x] SN7.2 Schedules and keep rules in the maintenance loop.
@@ -617,7 +619,7 @@ Log:
 
 ### SN8. Surviving a rebuild
 
-Status: Done on branch · Depends on: SN3 · Size: M
+Status: Done · Depends on: SN3 · Size: M
 
 - [x] SN8.1 Snapshot manifests written through the driver.
 - ~~SN8.2 Sharing manifests with sequence numbers.~~ (S1)
@@ -639,7 +641,7 @@ Log:
 
 ### SN9. Memory mode
 
-Status: Done on branch · Depends on: SN0 (S4) · Size: L
+Status: Done · Depends on: SN0 (S4) · Size: L
 
 - [x] SN9.1 Capture, read, clone, rollback under the container gate; memory accounting.
 - [x] SN9.2 `MemorySnapshotSuite` (T-MSN-01 to 06) runs every read, clone, rollback, restore, and RESP path against a
@@ -667,7 +669,7 @@ Log:
 
 ### SN10. Search indexes and vector sets in clones and restores
 
-Status: Done on branch · Depends on: SN5, SN6 · Size: M
+Status: Done · Depends on: SN5, SN6 · Size: M
 
 - [x] SN10.1 Copy search definitions, aliases, synonyms, dictionaries; bump the catalog; rebuild indexes.
 - [x] SN10.2 Confirm vector-set graph rebuild by new extent IDs.
@@ -700,7 +702,7 @@ Log:
 
 ### SN11. REST API, OpenAPI, Postman, SDKs, MCP
 
-Status: Done on branch · Depends on: SN4 to SN7, SN19 · Size: L
+Status: Done · Depends on: SN4 to SN7, SN19 · Size: L
 
 - [x] SN11.1 Routes in [API surface](#api-surface), registrar class, typed models, OpenAPI.
 - [x] SN11.2 Enumeration tests for every collection (clamp at 1000, three pages by skip and token, equal timestamps,
@@ -727,7 +729,7 @@ Log:
 
 ### SN12. Node dashboard
 
-Status: Done on branch · Depends on: SN11, SN18 · Size: M
+Status: Done · Depends on: SN11, SN18 · Size: M
 
 - [x] SN12.1 Route inventory before building.
 - [x] SN12.2 Snapshots tab per container (list, create, browse, rollback with confirmation, clone, schedules,
@@ -750,7 +752,7 @@ Log:
 
 ### SN13. Warden: RBAC, scoping, audit, ownership
 
-Status: Done on branch · Depends on: SN11, SN18 · Size: L
+Status: Done · Depends on: SN11, SN18 · Size: L
 
 - [x] SN13.1 `ResourceTypeEnum.Snapshot`, scope map rows for REST, WebSockets, MCP, RESP; coverage evaluation.
 - [x] SN13.2 Clone provisioning through `ContainerProvisioningService`.
@@ -779,7 +781,7 @@ Log:
 
 ### SN14. Telemetry and Grafana
 
-Status: Done on branch · Depends on: SN3 to SN7 · Size: S
+Status: Done · Depends on: SN3 to SN7 · Size: S
 
 - [x] SN14.1 Metrics and spans in [Telemetry](#telemetry); `docs/TELEMETRY.md` rows.
 - [x] SN14.2 Grafana row and the alert rules listed in the [Product checklist](#product-checklist).
@@ -830,7 +832,7 @@ Log:
 
 ### SN17. Documentation
 
-Status: Done on branch (2026-12-21) · Depends on: all others · Size: M
+Status: Done (2026-12-21) · Depends on: all others · Size: M
 
 - [x] SN17.1 `docs/SNAPSHOTS.md` (model, consistency, costs, retention, rebuild limits, Memory mode); updates to
       `BACKUPS.md`, `VERSIONING.md`, `README.md`, both `DOCKERHUB_README.md` files, `WARDEN.md`. (Claude, 2026-12-20)
@@ -871,7 +873,7 @@ Log:
 
 ### SN18. UX design pass
 
-Status: Done on branch; SN18.4's review by the maintainer is open · Depends on: SN0 · Size: M
+Status: Done; SN18.4's review by the maintainer is open · Depends on: SN0 · Size: M
 
 - [x] SN18.1 [HUMAN] Assign the UX designer: a separate agent that did not write the code (maintainer, 2026-12-20).
 - [x] SN18.2 Walk the journeys in [Design reviews](#design-reviews) against the current product and the plan.
@@ -890,10 +892,13 @@ Log:
   T-SNP-40, WardenSnapshot). Both dashboards: "Compare with live", what a rollback changes, partial results with Undo,
   schedule previews, value viewer and download in Warden, lineage in Warden, wording in six languages, keyboard and focus.
 - 2026-12-20: Left as it is: UX-33, UX-38, and most of UX-34 (all Minor).
+- 2026-12-21: The maintainer tried both dashboards in Docker and asked for two changes, both made: a tenant selector of the size of
+  what surrounds it in Warden's topbar, and Create snapshot and Create clone in the row menu of the containers list. The plan was then
+  archived at the maintainer's request; SN18.4 was not recorded as done.
 
 ### SN19. DX design pass
 
-Status: Done on branch · Depends on: SN0 · Size: M
+Status: Done · Depends on: SN0 · Size: M
 
 - [x] SN19.1 [HUMAN] Assign the DX reviewer: a separate agent that did not write the code (maintainer, 2026-12-20).
 - [x] SN19.2 Write `design/snapshots/DX.md` with the contents listed in [Design reviews](#design-reviews).
@@ -922,7 +927,7 @@ Log:
 
 ### SN20. UX validation against the implementation
 
-Status: Done on branch (2026-12-21) · Depends on: SN12, SN13 · Size: M
+Status: Done (2026-12-21) · Depends on: SN12, SN13 · Size: M
 
 - [x] SN20.1 Walk every journey on the running product; write `user-testing/{date}-snapshots-ux.md`.
 - [x] SN20.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
@@ -942,7 +947,7 @@ Log:
 
 ### SN21. DX validation against the implementation
 
-Status: Done on branch (2026-12-20) · Depends on: SN4, SN11 · Size: M
+Status: Done (2026-12-20) · Depends on: SN4, SN11 · Size: M
 
 - [x] SN21.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-snapshots-dx.md`.
 - [x] SN21.2 Provoke every documented error and judge its message; fix what does not say what to do.
@@ -964,7 +969,7 @@ Log:
 
 ### SN22. Architecture document and block diagrams
 
-Status: Done on branch · Depends on: SN0 · Size: M
+Status: Done · Depends on: SN0 · Size: M
 
 `docs/ARCHITECTURE.md` is the one place that shows how PepperX fits together, with a block diagram for every deployment
 mode. Diagrams are Mermaid blocks in the document, so they render on GitHub and change in reviewable diffs. Whichever
@@ -1011,7 +1016,7 @@ Log:
 
 ### SN23. RESP and S3 compatibility documents
 
-Status: Done on branch · Depends on: SN4 · Size: S
+Status: Done · Depends on: SN4 · Size: S
 
 Asked for by the maintainer with S6 (2026-12-20).
 

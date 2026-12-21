@@ -126,7 +126,7 @@ namespace PepperX.Warden.Core.Enums
         Script,
 
         /// <summary>
-        /// Snapshots of a container, and clones made from them (<c>SNAPSHOTS_AND_CLONES_PLAN.md</c> SN13). Scopable to
+        /// Snapshots of a container, and clones made from them (<c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c> SN13). Scopable to
         /// the container the snapshot was taken of. <c>Read</c> lists and reads snapshots and their objects (and clones
         /// from one, with <c>Container:Create</c>), <c>Create</c> takes one (and clones a container as it is now),
         /// <c>Delete</c> removes one, and <c>Admin</c> rolls a container back, restores from a snapshot, and changes

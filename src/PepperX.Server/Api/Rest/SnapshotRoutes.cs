@@ -19,7 +19,7 @@ namespace PepperX.Server.Api.Rest
     using ApiErrorResponse = PepperX.Core.Responses.ApiErrorResponse;
 
     /// <summary>
-    /// Container snapshot, rollback, restore, clone, and schedule routes (SNAPSHOTS_AND_CLONES_PLAN.md SN4 to SN7). A snapshot
+    /// Container snapshot, rollback, restore, clone, and schedule routes (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN4 to SN7). A snapshot
     /// is addressed by its name or its <c>snp_</c> identifier under the container it was taken of; it outlives the container,
     /// so the container-scoped routes still find it by the name the container had. <c>/v1.0/snapshots</c> lists every
     /// container's.

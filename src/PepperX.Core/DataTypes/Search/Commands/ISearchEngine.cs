@@ -338,7 +338,7 @@ namespace PepperX.Core.DataTypes.Search
         /// <summary>
         /// The container's catalog: every index as the <c>FT.CREATE</c> and <c>FT.ALTER</c> commands that made it, with its
         /// aliases and synonym groups, and every dictionary. Not a Redis command: snapshots keep it so a clone gets the same
-        /// indexes (SNAPSHOTS_AND_CLONES_PLAN.md SN10).
+        /// indexes (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN10).
         /// </summary>
         /// <remarks>Complexity: O(indexes + aliases + synonym terms + dictionary terms). Memory: from the container's state.
         /// Durable: from the catalog in PostgreSQL, reloaded when its version changed.</remarks>

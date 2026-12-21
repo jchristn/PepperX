@@ -51,7 +51,7 @@ namespace PepperX.Core.Responses
         }
 
         /// <summary>
-        /// The container snapshot section (SNAPSHOTS_AND_CLONES_PLAN.md SN7); <c>Applicable: false</c> where snapshots are
+        /// The container snapshot section (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN7); <c>Applicable: false</c> where snapshots are
         /// not available. (<see cref="Snapshots"/> is the structured value snapshot writer's section.)
         /// </summary>
         public ContainerSnapshotStatisticsResponse ContainerSnapshots

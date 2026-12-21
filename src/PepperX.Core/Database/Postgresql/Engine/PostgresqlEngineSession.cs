@@ -218,7 +218,7 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Take the capture fences of <paramref name="fences"/> shared (SNAPSHOTS_AND_CLONES_PLAN.md SN3.1), then advisory locks
+        /// Take the capture fences of <paramref name="fences"/> shared (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN3.1), then advisory locks
         /// (ascending), and fix the clock: the frozen time when given, otherwise PostgreSQL's wall clock read after the lock wait.
         /// </summary>
         /// <param name="lockIds">Lock ids, ascending and distinct.</param>
@@ -353,7 +353,7 @@ namespace PepperX.Core.Database.Postgresql
                 bool fencing = missing.Length > 0 && !_Fenced.Contains(container.Id);
                 if (fencing)
                 {
-                    // The container's capture fence, shared, before its key locks (SNAPSHOTS_AND_CLONES_PLAN.md SN3.1).
+                    // The container's capture fence, shared, before its key locks (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN3.1).
                     NpgsqlBatchCommand fence = new NpgsqlBatchCommand(SnapshotQueries.FenceShared);
                     fence.Parameters.AddWithValue("fence", container.Id);
                     batch.BatchCommands.Add(fence);

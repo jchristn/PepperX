@@ -100,7 +100,7 @@ namespace PepperX.Core.Database.Memory
         }
 
         /// <summary>
-        /// Container snapshots, held in process memory (SNAPSHOTS_AND_CLONES_PLAN.md SN9).
+        /// Container snapshots, held in process memory (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN9).
         /// </summary>
         public ISnapshotMethods? Snapshots => _Snapshots;
 

@@ -80,7 +80,7 @@ problems show up there first.
 
 The dialogs added in v0.2.0, in both themes: the value viewer for every value type, its command
 console, the envelope editor, the restart confirmation, the mode-switch confirmation (cancelled, never
-confirmed), the backup form (Durable only), and the snapshot dialogs (SNAPSHOTS_AND_CLONES_PLAN.md SN12) on the
+confirmed), the backup form (Durable only), and the snapshot dialogs (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN12) on the
 Snapshots tab of the QA container: take snapshot, clone container, and add schedule (opened, never submitted). For each it checks that focus starts inside the
 dialog, Tab and Shift+Tab stay inside it, Escape closes it, and focus returns to the control that
 opened it. It records the Tab order in the report.

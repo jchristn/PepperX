@@ -64,7 +64,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (connection == null) throw new ArgumentNullException(nameof(connection));
             if (transaction == null) throw new ArgumentNullException(nameof(transaction));
-            // The container's capture fence first, shared (SNAPSHOTS_AND_CLONES_PLAN.md SN3.1), then the key locks.
+            // The container's capture fence first, shared (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN3.1), then the key locks.
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.FenceShared, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("fence", containerId);

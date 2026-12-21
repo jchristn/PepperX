@@ -275,7 +275,7 @@ namespace PepperX.Server.Api.Resp
         public SettingsUpdateService? SettingsUpdates { get; set; } = null;
 
         /// <summary>
-        /// The snapshot service for <c>PEPPERX.SNAPSHOT.SELECT</c> (SNAPSHOTS_AND_CLONES_PLAN.md S6), or null where
+        /// The snapshot service for <c>PEPPERX.SNAPSHOT.SELECT</c> (archive/SNAPSHOTS_AND_CLONES_PLAN.md S6), or null where
         /// snapshots are not available.
         /// </summary>
         public SnapshotService? Snapshots { get; set; } = null;

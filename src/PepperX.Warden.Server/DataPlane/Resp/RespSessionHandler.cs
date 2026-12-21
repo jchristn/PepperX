@@ -1097,7 +1097,7 @@ namespace PepperX.Warden.Server.DataPlane.Resp
 
         private async ValueTask<bool> SelectSnapshotAsync(List<byte[]> args, ReadOnlyMemory<byte> raw, CancellationToken token)
         {
-            // PEPPERX.SNAPSHOT.SELECT <container> <snapshot> | NONE (SNAPSHOTS_AND_CLONES_PLAN.md S6, SN13).
+            // PEPPERX.SNAPSHOT.SELECT <container> <snapshot> | NONE (archive/SNAPSHOTS_AND_CLONES_PLAN.md S6, SN13).
             OperationScope scope = OperationScopeMap.RespServerCommands["pepperx.snapshot.select"];
             RespContainerTarget? target = null;
             if (args.Count == 3)

@@ -4,7 +4,7 @@ namespace PepperX.Core.Models
     using System.Collections.Generic;
 
     /// <summary>
-    /// What registering snapshots from their manifests did (SNAPSHOTS_AND_CLONES_PLAN.md SN8).
+    /// What registering snapshots from their manifests did (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN8).
     /// </summary>
     public class SnapshotRegistration
     {

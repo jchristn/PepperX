@@ -9,7 +9,7 @@ namespace PepperX.Core.Telemetry
     using PepperX.Core.Models;
 
     /// <summary>
-    /// Instruments for container snapshots and clones (SNAPSHOTS_AND_CLONES_PLAN.md SN14), on <see cref="PepperXTelemetry.Meter"/>.
+    /// Instruments for container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN14), on <see cref="PepperXTelemetry.Meter"/>.
     /// Labels are the operation, the outcome, and the snapshot kind; never a container or snapshot name.
     /// <list type="bullet">
     /// <item><c>pepperx.container_snapshot.capture.duration</c> (s, histogram; <c>pepperx.kind</c>, <c>pepperx.status</c>): a capture from start to ready</item>

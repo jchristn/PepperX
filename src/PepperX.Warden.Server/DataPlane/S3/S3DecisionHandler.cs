@@ -946,7 +946,7 @@ namespace PepperX.Warden.Server.DataPlane.S3
                 Dictionary<string, string> query = SigV4.QueryValues(gateway.QueryString);
                 classified = S3RequestClassifier.Classify(gateway.Method, path, query, gateway.Headers.Get("x-amz-copy-source"));
 
-                // A read naming a snapshot (SNAPSHOTS_AND_CLONES_PLAN.md SN4.2) reads the bucket's snapshot: Snapshot:Read on
+                // A read naming a snapshot (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN4.2) reads the bucket's snapshot: Snapshot:Read on
                 // the bucket. Anything else naming one keeps its own scope, and the node refuses it with 405.
                 string? snapshotQuery;
                 bool namesSnapshot = !String.IsNullOrWhiteSpace(gateway.Headers.Get(OperationScopeMap.S3SnapshotHeader))

@@ -1030,9 +1030,9 @@ Log:
 
 ### FP25. Snapshots over NFS and SMB
 
-Status: Not started · Depends on: FP7, FP8, `SNAPSHOTS_AND_CLONES_PLAN.md` SN4 · Size: M
+Status: Not started · Depends on: FP7, FP8, `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN4 · Size: M
 
-Moved from `SNAPSHOTS_AND_CLONES_PLAN.md` SN15 on 2026-12-20. Snapshots themselves (capture, reading in place, clones,
+Moved from `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN15 on 2026-12-20. Snapshots themselves (capture, reading in place, clones,
 rollback) are built by that plan; this item exposes them to file clients.
 
 - [ ] FP25.1 Snapshots of filesystem containers capture inode, dirent, and chunk rows (chunks are extents, so
@@ -1073,7 +1073,7 @@ Log:
 ## Relationship to the other plans
 
 `archive/STORAGE_BACKEND_PLAN.md` stores chunk extents like any other extent, so filesystems inherit replication, erasure
-coding, and repair. `SNAPSHOTS_AND_CLONES_PLAN.md` snapshots a filesystem container as a set of inode, dirent, and chunk
+coding, and repair. `archive/SNAPSHOTS_AND_CLONES_PLAN.md` snapshots a filesystem container as a set of inode, dirent, and chunk
 rows. ~~That item lives in the snapshots plan.~~ Exposing snapshots to file clients moved here as FP25 on 2026-12-20
 (it was the snapshots plan's SN15), because this plan builds the NFS and SMB frontends.
 

@@ -41,7 +41,7 @@ namespace PepperX.Server.Api.Mcp
         public BackupService? Backups { get; set; } = null;
 
         /// <summary>
-        /// Snapshot service for the snapshot tools (SNAPSHOTS_AND_CLONES_PLAN.md SN4.3), set by the host before <c>Start</c>;
+        /// Snapshot service for the snapshot tools (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN4.3), set by the host before <c>Start</c>;
         /// null answers them with NotImplemented.
         /// </summary>
         public SnapshotService? Snapshots { get; set; } = null;

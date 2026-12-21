@@ -3,7 +3,7 @@
 // backup form) in both themes and checks keyboard behaviour: focus starts inside the dialog, Tab and
 // Shift+Tab stay inside it, Escape closes it, and focus returns to the control that opened it. It also opens the
 // upload dialog's S3 attributes and an object's S3 details (S3_IMPROVEMENTS_PLAN.md S23), and the snapshot dialogs
-// (SNAPSHOTS_AND_CLONES_PLAN.md SN12): take snapshot, clone container, add schedule, and on a snapshot the sweep takes
+// (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN12): take snapshot, clone container, add schedule, and on a snapshot the sweep takes
 // itself (qa-snap-..., deleted at the end) the rollback, restore, and clone dialogs, plus its page and object viewer.
 //
 // The value viewers read keys from the RESP database 0 container (resp0), so load data over RESP first

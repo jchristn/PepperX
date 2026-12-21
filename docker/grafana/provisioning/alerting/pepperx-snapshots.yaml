@@ -1,4 +1,4 @@
-# Alert rules for container snapshots and clones (SNAPSHOTS_AND_CLONES_PLAN.md SN14). Grafana shows them under Alerting;
+# Alert rules for container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN14). Grafana shows them under Alerting;
 # to be told, add a contact point and a notification policy there (labels: service=pepperx, severity=warning). Described
 # in docs/TELEMETRY.md. Counters are summed over controllers; the clone age is the oldest on any controller. No data is no
 # alert: a controller that has never taken a snapshot has none of these series yet.

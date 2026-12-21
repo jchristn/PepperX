@@ -124,7 +124,7 @@ namespace PepperX.Server.Api.Websockets
         BackupRestore,
 
         /// <summary>
-        /// Take a snapshot of the envelope's Container (SNAPSHOTS_AND_CLONES_PLAN.md SN4.3). Body: a SnapshotCreateRequest
+        /// Take a snapshot of the envelope's Container (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN4.3). Body: a SnapshotCreateRequest
         /// (Name, Description, RetentionDays or ExpiresUtc; all optional). Answers 201 with the ready snapshot.
         /// </summary>
         SnapshotCreate,

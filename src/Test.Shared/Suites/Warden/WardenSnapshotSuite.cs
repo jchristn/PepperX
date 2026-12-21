@@ -16,7 +16,7 @@ namespace Test.Shared.Suites.Warden
     using Touchstone.Core;
 
     /// <summary>
-    /// SNAPSHOTS_AND_CLONES_PLAN.md SN13 on a Durable node behind Warden: snapshots through the tenant's names, clones
+    /// archive/SNAPSHOTS_AND_CLONES_PLAN.md SN13 on a Durable node behind Warden: snapshots through the tenant's names, clones
     /// created in the tenant's namespace, ownership that outlives the container (snapshots and backups of a deleted
     /// container stay the tenant's, by its old name and by ID), refusals for another tenant, snapshot sessions over RESP,
     /// and the audit records.

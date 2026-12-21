@@ -3,7 +3,7 @@ namespace PepperX.Core.Settings
     using System;
 
     /// <summary>
-    /// Container snapshots and clones (SNAPSHOTS_AND_CLONES_PLAN.md). Every field is clamped on assignment and read live:
+    /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md). Every field is clamped on assignment and read live:
     /// a change applies to the next capture, clone, or maintenance pass.
     /// </summary>
     public class SnapshotSettings

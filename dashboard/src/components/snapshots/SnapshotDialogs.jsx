@@ -1,5 +1,5 @@
 /**
- * The snapshot dialogs (SNAPSHOTS_AND_CLONES_PLAN.md SN12), shared by a container's Snapshots tab, a snapshot's page,
+ * The snapshot dialogs (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN12), shared by a container's Snapshots tab, a snapshot's page,
  * the node-wide Snapshots page, and the Lineage tab: take a snapshot, roll back, restore, clone (from a snapshot or
  * from the live container, waiting or following the copy), and create or edit a schedule. Each follows the backup
  * dialogs: a form, then the result in the same dialog.

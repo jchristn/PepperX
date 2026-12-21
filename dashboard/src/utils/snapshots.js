@@ -1,5 +1,5 @@
 /**
- * Container snapshots, clones, and schedules (SNAPSHOTS_AND_CLONES_PLAN.md SN12): the pure helpers the views share.
+ * Container snapshots, clones, and schedules (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN12): the pure helpers the views share.
  *
  * Route inventory (SN12.1): which dashboard view calls which REST route, through which `ApiClient` method.
  *

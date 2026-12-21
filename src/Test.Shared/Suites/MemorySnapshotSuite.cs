@@ -13,7 +13,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-MSN: container snapshots, rollback, restore, and clones in Memory mode (SNAPSHOTS_AND_CLONES_PLAN.md SN9). The gates: a
+    /// T-MSN: container snapshots, rollback, restore, and clones in Memory mode (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN9). The gates: a
     /// capture copies every value type so later writes never reach it, its copies count against <c>MaxMemoryBytes</c> and a capture
     /// that does not fit fails without evicting, deleting a snapshot gives the memory back, and rollback, restore, and clones
     /// reproduce the snapshot through the ordinary write paths.

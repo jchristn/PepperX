@@ -40,7 +40,7 @@ namespace PepperX.Warden.Core.Services
         public Func<bool>? ShouldRun { get; set; } = null;
 
         /// <summary>
-        /// Snapshot and backup ownership (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null. When set, finishing an
+        /// Snapshot and backup ownership (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null. When set, finishing an
         /// interrupted delete first records the owner of every snapshot and backup the node still holds of the container.
         /// </summary>
         public OwnershipService? Ownership { get; set; } = null;

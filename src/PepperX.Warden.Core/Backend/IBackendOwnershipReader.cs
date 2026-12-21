@@ -6,7 +6,7 @@ namespace PepperX.Warden.Core.Backend
     using System.Threading.Tasks;
 
     /// <summary>
-    /// Reads which snapshots and backups a node holds for a container (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>), so
+    /// Reads which snapshots and backups a node holds for a container (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>), so
     /// Warden can record their owner before it deletes the container. Implementations are thread-safe.
     /// </summary>
     public interface IBackendOwnershipReader

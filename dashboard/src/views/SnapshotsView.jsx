@@ -1,5 +1,5 @@
 /**
- * Data > Snapshots (`/data/snapshots`, SNAPSHOTS_AND_CLONES_PLAN.md SN12): every container's snapshots, those of
+ * Data > Snapshots (`/data/snapshots`, archive/SNAPSHOTS_AND_CLONES_PLAN.md SN12): every container's snapshots, those of
  * deleted containers included, with the `ContainerSnapshots` section of `/v1.0/admin/stats` above them, as Backups
  * shows its own. A snapshot opens on its container's Snapshots tab, where it can be browsed, rolled back, restored,
  * and cloned; here it can be taken and deleted.

@@ -137,7 +137,7 @@ namespace PepperX.Warden.Core.Database
         public IProtectionPolicyPublicationMethods ProtectionPolicyPublications { get; protected set; } = null!;
 
         /// <summary>
-        /// Which tenant owns each node snapshot and backup (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>).
+        /// Which tenant owns each node snapshot and backup (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>).
         /// </summary>
         public IOwnershipMethods Ownership { get; protected set; } = null!;
 

@@ -174,7 +174,7 @@ namespace PepperX.Warden.Server
         public RespIndexService? RespIndexes { get; private set; } = null;
 
         /// <summary>
-        /// Which tenant owns each node snapshot and backup (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>), shared by the
+        /// Which tenant owns each node snapshot and backup (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>), shared by the
         /// container delete flows and every data plane. Built by <see cref="RunAsync"/>; null before then.
         /// </summary>
         public OwnershipService? Ownership { get; private set; } = null;

@@ -18,7 +18,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
     using Switchboard.Core;
 
     /// <summary>
-    /// The snapshot and clone routes (SNAPSHOTS_AND_CLONES_PLAN.md SN13). A snapshot belongs to the tenant that owns its
+    /// The snapshot and clone routes (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN13). A snapshot belongs to the tenant that owns its
     /// container. The node keeps snapshots after their container is deleted and finds them by the container's old name, so
     /// the routes that only read or remove snapshots, restore them into another container, or clone them also accept the
     /// frontend name of one of the tenant's deleted containers, found through the ownership records

@@ -1,5 +1,5 @@
 /**
- * A container's Lineage tab (`/data/containers/:container/lineage`, SNAPSHOTS_AND_CLONES_PLAN.md SN12): what it was
+ * A container's Lineage tab (`/data/containers/:container/lineage`, archive/SNAPSHOTS_AND_CLONES_PLAN.md SN12): what it was
  * cloned from, and the clones made from it. A clone is an independent full copy, so lineage is history: deleting the
  * source does not touch its clones. While this container is still being copied, its progress is re-read from
  * `GET /containers/{c}/clone`.

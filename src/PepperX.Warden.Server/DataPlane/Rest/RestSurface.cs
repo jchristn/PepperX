@@ -100,7 +100,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public RestScripts? Scripts { get; set; } = null;
 
         /// <summary>
-        /// Snapshot and backup ownership (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null when not kept.
+        /// Snapshot and backup ownership (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null when not kept.
         /// </summary>
         public OwnershipService? Ownership { get; set; } = null;
 

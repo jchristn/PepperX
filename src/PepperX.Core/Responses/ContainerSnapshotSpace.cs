@@ -3,7 +3,7 @@ namespace PepperX.Core.Responses
     using System;
 
     /// <summary>
-    /// How a container's space divides between live data and its snapshots (SNAPSHOTS_AND_CLONES_PLAN.md SN7).
+    /// How a container's space divides between live data and its snapshots (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN7).
     /// </summary>
     public class ContainerSnapshotSpace
     {

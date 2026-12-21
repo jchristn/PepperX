@@ -3,7 +3,7 @@ namespace PepperX.Core.Responses
     using PepperX.Core.Models;
 
     /// <summary>
-    /// The container snapshot section of the statistics response (SNAPSHOTS_AND_CLONES_PLAN.md SN7).
+    /// The container snapshot section of the statistics response (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN7).
     /// </summary>
     public class ContainerSnapshotStatisticsResponse
     {

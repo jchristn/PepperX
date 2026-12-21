@@ -21,7 +21,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Serialization;
 
     /// <summary>
-    /// PostgreSQL implementation of container snapshots (SNAPSHOTS_AND_CLONES_PLAN.md SN2, SN3). A capture fixes one
+    /// PostgreSQL implementation of container snapshots (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN2, SN3). A capture fixes one
     /// <c>REPEATABLE READ</c> snapshot of the container, taken while its writers are fenced for at most
     /// <c>Snapshots.MaxCaptureStallMs</c>, and enters every current object, noncurrent version, and delete marker it sees. Strings are
     /// entered by reference to their own extent; structured values by reference to a snapshot file of the version the capture sees
@@ -1054,7 +1054,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <summary>
         /// Fence a container's writers for at most <paramref name="maxStallMs"/>, begin a <c>REPEATABLE READ</c> transaction, fix
         /// its snapshot, and release the fence, so the transaction sees the container at one instant between writes
-        /// (SNAPSHOTS_AND_CLONES_PLAN.md S2). With a null <paramref name="containerId"/> no fence is taken (a node-wide read).
+        /// (archive/SNAPSHOTS_AND_CLONES_PLAN.md S2). With a null <paramref name="containerId"/> no fence is taken (a node-wide read).
         /// The fence is never left held: a failure before the snapshot is fixed releases it.
         /// </summary>
         /// <param name="connection">An open connection with no transaction.</param>

@@ -31,7 +31,7 @@ namespace PepperX.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// Container snapshots and clones (SNAPSHOTS_AND_CLONES_PLAN.md). A snapshot is a read-only view of one container at one
+    /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md). A snapshot is a read-only view of one container at one
     /// instant that holds the container's payloads by reference; a clone is a new, independent container copied from a snapshot.
     /// Rollback makes a container match one of its snapshots, after taking a safety snapshot of what it replaces.
     /// </summary>

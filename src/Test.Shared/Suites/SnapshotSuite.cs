@@ -28,7 +28,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-SNP: container snapshots, rollback, selective restore, and clones in Durable mode (SNAPSHOTS_AND_CLONES_PLAN.md SN3,
+    /// T-SNP: container snapshots, rollback, selective restore, and clones in Durable mode (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN3,
     /// SN5, SN6, SN7). The gates: a snapshot shows its container at one instant, holds its payloads for as long as it exists,
     /// and rollback and clones reproduce it exactly.
     /// </summary>

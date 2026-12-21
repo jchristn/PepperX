@@ -6,7 +6,7 @@ namespace PepperX.Warden.Core.Models
 
     /// <summary>
     /// Which tenant owns a node snapshot or backup, and the container it was taken of (S10 in
-    /// <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>). The node keeps snapshots and backups after their container is deleted, and
+    /// <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>). The node keeps snapshots and backups after their container is deleted, and
     /// finds them by the container's backend name; this record is how Warden still knows the tenant, the frontend name,
     /// and the container ID once the container's own record is gone.
     /// </summary>

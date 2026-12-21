@@ -40,7 +40,7 @@ namespace PepperX.Warden.Core.S3
         private const int _PageSize = 1000;
         private const int _MaxPages = 1000;
         /// <summary>
-        /// Snapshot and backup ownership (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null. When set, a bucket delete
+        /// Snapshot and backup ownership (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null. When set, a bucket delete
         /// first records the owner of every snapshot and backup the node holds of the container.
         /// </summary>
         public OwnershipService? Ownership { get; set; } = null;

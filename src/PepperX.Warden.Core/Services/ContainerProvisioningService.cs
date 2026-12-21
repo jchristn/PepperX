@@ -56,7 +56,7 @@ namespace PepperX.Warden.Core.Services
         public IBackendContainerClient Backend { get; }
 
         /// <summary>
-        /// Snapshot and backup ownership (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null. When set, a delete first
+        /// Snapshot and backup ownership (S10 in <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null. When set, a delete first
         /// records the owner of every snapshot and backup the node holds of the container, so the tenant keeps them.
         /// </summary>
         public OwnershipService? Ownership { get; set; } = null;
@@ -137,7 +137,7 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
-        /// Create a container in the request's tenant as a clone (SNAPSHOTS_AND_CLONES_PLAN.md SN13): the same flow as
+        /// Create a container in the request's tenant as a clone (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN13): the same flow as
         /// <see cref="CreateAsync"/> (name rules, <c>Container:Create</c>, a <c>Provisioning</c> record with a fresh backend
         /// name, activation or removal), except that the node creates the container itself when <paramref name="create"/>
         /// asks it to clone into the backend name it is given. The caller authorizes the source first.

@@ -2,7 +2,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
 {
     /// <summary>
     /// SQL over <c>snapshots</c>, <c>snapshot_entries</c>, <c>snapshot_schedules</c>, and <c>clones</c>
-    /// (SNAPSHOTS_AND_CLONES_PLAN.md SN2, SN3).
+    /// (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN2, SN3).
     /// </summary>
     internal static class SnapshotQueries
     {

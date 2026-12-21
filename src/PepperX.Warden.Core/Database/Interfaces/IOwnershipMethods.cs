@@ -9,7 +9,7 @@ namespace PepperX.Warden.Core.Database.Interfaces
 
     /// <summary>
     /// Which tenant owns each node snapshot (<c>snapshotownership</c>) and backup (<c>backupownership</c>), S10 in
-    /// <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>. Implementations are thread-safe.
+    /// <c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c>. Implementations are thread-safe.
     /// </summary>
     public interface IOwnershipMethods
     {

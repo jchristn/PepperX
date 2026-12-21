@@ -1,5 +1,5 @@
 /**
- * One snapshot (`/data/containers/:container/snapshots/:snapshot`, SNAPSHOTS_AND_CLONES_PLAN.md SN12): its record,
+ * One snapshot (`/data/containers/:container/snapshots/:snapshot`, archive/SNAPSHOTS_AND_CLONES_PLAN.md SN12): its record,
  * its objects (by prefix, with noncurrent versions and delete markers on request), one object as the snapshot holds it,
  * and the actions: compare with live, roll back, restore (everything, a prefix, or the selected keys), clone, delete.
  */

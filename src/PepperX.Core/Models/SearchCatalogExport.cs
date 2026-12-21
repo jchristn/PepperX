@@ -6,7 +6,7 @@ namespace PepperX.Core.Models
     /// <summary>
     /// A container's Query Engine catalog: its index definitions (as the <c>FT.CREATE</c> and <c>FT.ALTER</c> commands that
     /// made them), aliases, synonym groups, and dictionaries. A snapshot keeps one, taken when it is captured, so a clone,
-    /// or a restore into a container the restore creates, gets the same indexes (SNAPSHOTS_AND_CLONES_PLAN.md SN10).
+    /// or a restore into a container the restore creates, gets the same indexes (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN10).
     /// The index contents are not kept: they are built again from the copied objects.
     /// </summary>
     public class SearchCatalogExport

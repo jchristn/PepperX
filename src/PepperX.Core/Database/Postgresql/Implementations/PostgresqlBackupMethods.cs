@@ -940,7 +940,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // reclaimed meanwhile fails that insert (foreign key) and the capture starts over.
             List<string> snapshotRefs = new List<string>();
 
-            // SNAPSHOTS_AND_CLONES_PLAN.md SN3.6: one point in time for strings and structured values alike. A container backup
+            // archive/SNAPSHOTS_AND_CLONES_PLAN.md SN3.6: one point in time for strings and structured values alike. A container backup
             // fences the container's writers while its REPEATABLE READ snapshot is fixed, as a container snapshot does; a node
             // backup fixes its snapshot without a fence. While the backup is Creating no extent in its scope is reclaimed
             // (ExtentReferenceQueries.Referenced), so every string the snapshot sees can still be referenced in it.

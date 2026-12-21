@@ -173,7 +173,7 @@ namespace PepperX.Server
         public BackupService? Backups { get; private set; }
 
         /// <summary>
-        /// Container snapshots and clones (SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
+        /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
         /// keeps them it refuses every operation.
         /// </summary>
         public SnapshotService? ContainerSnapshots { get; private set; }

@@ -13,7 +13,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-SNE: paging of the snapshot collections over REST (SNAPSHOTS_AND_CLONES_PLAN.md SN11.2): a container's snapshots, every
+    /// T-SNE: paging of the snapshot collections over REST (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN11.2): a container's snapshots, every
     /// container's snapshots, a snapshot's objects, and a container's schedules. Each is read by skip and by token, which must
     /// agree; a page holds at most 1000 records; a page past the end is empty; bad paging is refused with 400. Snapshot rows
     /// are seeded with one shared timestamp, so the order cannot lean on time.

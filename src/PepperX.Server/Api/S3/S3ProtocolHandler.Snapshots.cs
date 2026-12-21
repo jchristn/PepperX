@@ -11,7 +11,7 @@ namespace PepperX.Server.Api.S3
     using S3ServerLibrary.S3Objects;
 
     /// <summary>
-    /// Snapshot reads over S3 (SNAPSHOTS_AND_CLONES_PLAN.md SN4.2): GetObject, HeadObject, ListObjects, and ListObjectsV2 with the
+    /// Snapshot reads over S3 (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN4.2): GetObject, HeadObject, ListObjects, and ListObjectsV2 with the
     /// <c>x-pepperx-snapshot</c> header or the <c>snapshot</c> query parameter read the named snapshot of the bucket instead of
     /// its live objects. Any other operation that names a snapshot is <c>405 MethodNotAllowed</c>: a snapshot is read-only.
     /// </summary>
