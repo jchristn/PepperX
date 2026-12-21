@@ -255,6 +255,8 @@ namespace PepperX.Core.Services
             // A token is the identifier of the last snapshot of the previous page; anything else is refused, not used as a bound.
             if (request.ContinuationToken != null && !_TokenPattern.IsMatch(request.ContinuationToken))
                 throw new PepperXException(ApiErrorEnum.BadRequest, 400, "The continuation token is not valid.");
+            if (allowedContainers != null && allowedContainers.Count > 1000)
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "containers names at most 1000 containers.");
             return methods.EnumerateAsync(null, String.IsNullOrEmpty(containerName) ? null : containerName, allowedContainers, request.Kind, Math.Clamp(request.MaxResults, 1, 1000), request.ContinuationToken, request.Skip, token);
         }
 

@@ -907,6 +907,77 @@ namespace Test.Shared.Suites
                 }
             });
 
+            yield return ServerCase("T-SNP-67", "WebSocket and MCP narrow the node-wide list to Containers; HEAD reads a snapshot object's headers; RESP names a missing snapshot without a REST path", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                HttpClient client = server.Client;
+                string a = DbTest.NewContainerName();
+                string b = DbTest.NewContainerName();
+                string c = DbTest.NewContainerName();
+                foreach (string n in new string[] { a, b, c })
+                {
+                    await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + n + "\"}"), ct);
+                    await client.PutAsync("/v1.0/containers/" + n + "/object?key=doc", new ByteArrayContent(Encoding.UTF8.GetBytes("hello")), ct);
+                    Check.Equal(HttpStatusCode.Created, (await client.PostAsync("/v1.0/containers/" + n + "/snapshots", Json("{\"Name\":\"s\"}"), ct)).StatusCode, "snapshot of " + n);
+                }
+                await client.PostAsync("/v1.0/containers/" + a + "/command", Json("{\"Command\":\"RPUSH\",\"Arguments\":[\"l\",\"x\",\"y\"]}"), ct);
+                await client.PostAsync("/v1.0/containers/" + a + "/snapshots", Json("{\"Name\":\"t\"}"), ct);
+
+                using (ClientWebSocket ws = await BackupSuite.ConnectWsAsync(server, ct))
+                {
+                    JsonNode two = await BackupSuite.WsAsync(ws, new { RequestId = "a", Operation = "SnapshotList", Body = new { Containers = new string[] { a, b } } }, ct);
+                    List<string> names = two["Objects"]!.AsArray().Select(o => (string)o!["ContainerName"]!).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+                    Check.Equal(String.Join(",", new string[] { a, b }.OrderBy(x => x, StringComparer.Ordinal)), String.Join(",", names), "WS list narrowed to two containers");
+                    JsonNode one = await BackupSuite.WsAsync(ws, new { RequestId = "b", Operation = "SnapshotList", Body = new { Container = c } }, ct);
+                    Check.Equal(1, one["Objects"]!.AsArray().Count, "WS list narrowed by the body's Container");
+                    BackupSuite.WsResponse tooMany = await BackupSuite.WsRawAsync(ws, new { RequestId = "c", Operation = "SnapshotList", Body = new { Containers = Enumerable.Range(0, 1001).Select(i => "c" + i).ToArray() } }, ct);
+                    Check.Equal(400, tooMany.StatusCode, "WS refuses more than 1000 names");
+                }
+
+                using (BackupSuite.McpClient mcp = await BackupSuite.McpClient.ConnectAsync(server.McpHttpPort, ct))
+                {
+                    string listed = await mcp.ToolAsync("pepperx_snapshot_list", "{\"containers\":[\"" + b + "\",\"" + c + "\"]}", ct);
+                    Check.True(listed.Contains(b, StringComparison.Ordinal) && listed.Contains(c, StringComparison.Ordinal) && !listed.Contains(a, StringComparison.Ordinal), "MCP list narrowed to two containers: " + listed);
+                }
+
+                using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, "/v1.0/containers/" + a + "/snapshots/s/object?key=doc"))
+                using (HttpResponseMessage reply = await client.SendAsync(head, ct))
+                {
+                    Check.Equal(HttpStatusCode.OK, reply.StatusCode, "HEAD of a string");
+                    Check.Equal(5L, reply.Content.Headers.ContentLength ?? -1, "the Content-Length a GET would send");
+                    Check.True(reply.Headers.Contains("x-pepperx-snapshot") && reply.Headers.ETag != null, "snapshot header and ETag");
+                    Check.Equal("String", reply.Headers.GetValues("x-pepperx-value-type").First(), "value type");
+                    using (HttpRequestMessage again = new HttpRequestMessage(HttpMethod.Head, "/v1.0/containers/" + a + "/snapshots/s/object?key=doc"))
+                    {
+                        again.Headers.IfNoneMatch.Add(reply.Headers.ETag!);
+                        using (HttpResponseMessage cached = await client.SendAsync(again, ct))
+                            Check.Equal(HttpStatusCode.NotModified, cached.StatusCode, "If-None-Match");
+                    }
+                }
+                long envelope;
+                using (HttpResponseMessage get = await client.GetAsync("/v1.0/containers/" + a + "/snapshots/t/object?key=l", ct))
+                    envelope = (await get.Content.ReadAsByteArrayAsync(ct)).LongLength;
+                using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, "/v1.0/containers/" + a + "/snapshots/t/object?key=l"))
+                using (HttpResponseMessage reply = await client.SendAsync(head, ct))
+                {
+                    Check.Equal(HttpStatusCode.OK, reply.StatusCode, "HEAD of a list");
+                    Check.Equal(envelope, reply.Content.Headers.ContentLength ?? -1, "the envelope's length");
+                    Check.Equal("List", reply.Headers.GetValues("x-pepperx-value-type").First(), "list type");
+                }
+                foreach (string path in new string[] { "/v1.0/containers/" + a + "/snapshots/s/object?key=missing", "/v1.0/containers/" + a + "/snapshots/nope/object?key=doc" })
+                {
+                    using (HttpRequestMessage head = new HttpRequestMessage(HttpMethod.Head, path))
+                    using (HttpResponseMessage reply = await client.SendAsync(head, ct))
+                        Check.Equal(HttpStatusCode.NotFound, reply.StatusCode, "HEAD " + path);
+                }
+
+                using (RawResp r = await RawResp.ConnectAsync("127.0.0.1:" + server.RespPort, ct))
+                {
+                    string missing = await r.CommandAsync("PEPPERX.SNAPSHOT.SELECT", a, "nope");
+                    Check.Equal("-ERR Container '" + a + "' has no snapshot named 'nope'.\r\n", missing, "a plain sentence");
+                }
+            });
+
             yield return ServerCase("T-SNP-65", "RESP: PEPPERX.SNAPSHOT.SELECT reads the snapshot with every read command, answers READONLY to writes, and NONE returns to live data", async ct =>
             {
                 RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);

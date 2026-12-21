@@ -510,6 +510,7 @@ snapshot operation on its container. `Editor` and `Viewer` hold none.
 | `GET /v1.0/containers/{c}/snapshots/{s}/objects` | `SnapshotObjectList` | `Snapshot:Read` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/objects/enumerate` | `SnapshotObjectEnumerate` | `Snapshot:Read` |
 | `GET /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectRead` | `Snapshot:Read` |
+| `HEAD /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectHead` | `Snapshot:Read` |
 | `GET /v1.0/containers/{c}/snapshots/{s}/object/metadata?key=` | `SnapshotObjectReadMetadata` | `Snapshot:Read` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` | `SnapshotRollback` | `Snapshot:Admin` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/restore` | `SnapshotRestore` | `Snapshot:Admin` on the container, and on `TargetContainer` when the body names one |

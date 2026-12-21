@@ -7,6 +7,7 @@ namespace PepperX.Server.Api.Rest
     using PepperX.Core;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -185,6 +186,17 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(200, DataTypeOpenApi.ObjectReadResponse())
                 .WithResponse(404, DataTypeOpenApi.Error("No such snapshot (SnapshotNotFound), or the snapshot does not hold the key (NotFound)"))
                 .WithResponse(405, DataTypeOpenApi.Error("versionId names a delete marker (MethodNotAllowed)")));
+
+            server.Head("/v1.0/containers/{container}/snapshots/{snapshot}/object", HeadObjectAsync, openApi => openApi
+                .WithTag(Tag).WithDescription("The headers a GET of the snapshot's object would send, with no body: Content-Length, ETag, Last-Modified, x-pepperx-value-type, x-pepperx-version, x-pepperx-snapshot. 404 with no body when the snapshot or key is missing; 405 for a delete marker.")
+                .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
+                .WithParameter(OpenApiParameterMetadata.Path("snapshot", SnapshotParameterText))
+                .WithParameter(OpenApiParameterMetadata.Query("key", ObjectRoutes.KeyParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("keyBase64", ObjectRoutes.KeyBase64ParameterText, false))
+                .WithParameter(OpenApiParameterMetadata.Query("versionId", ObjectRoutes.VersionIdParameterText, false))
+                .WithResponse(200, OpenApiResponseMetadata.Create("Headers only"))
+                .WithResponse(404, OpenApiResponseMetadata.Create("No such snapshot or key"))
+                .WithResponse(405, OpenApiResponseMetadata.Create("versionId names a delete marker")));
 
             server.Get("/v1.0/containers/{container}/snapshots/{snapshot}/object/metadata", ReadObjectMetadataAsync, openApi => openApi
                 .WithTag(Tag).WithDescription("Read the record of an object in the snapshot (no payload).")
@@ -536,7 +548,82 @@ namespace PepperX.Server.Api.Rest
             });
         }
 
-        private Task<object> RollbackAsync(ApiRequest request)
+        private Task<object> HeadObjectAsync(ApiRequest request)
+        {
+            return RouteHelpers.HandleAsync(request, async () =>
+            {
+                string container = RouteHelpers.Container(request);
+                string key = RouteHelpers.Key(request);
+                string? versionId = RouteHelpers.VersionId(request);
+                HttpResponseBase response = request.Http.Response;
+                Snapshot snapshot;
+                BackupObjectRecord record;
+                try
+                {
+                    (snapshot, record) = await _Snapshots.ReadObjectAsync(container, SnapshotName(request), key, versionId, request.CancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is SnapshotNotFoundException || ex is ObjectNotFoundException)
+                {
+                    // A HEAD has no body to carry an error, as on the live object route.
+                    response.StatusCode = 404;
+                    return null!;
+                }
+
+                response.Headers.Add(SnapshotHeader, snapshot.Id);
+                if (!String.IsNullOrEmpty(record.VersionId)) response.Headers.Add(ObjectVersions.VersionIdHeader, record.VersionId);
+                if (record.IsDeleteMarker)
+                {
+                    response.Headers.Add(ObjectVersions.DeleteMarkerHeader, "true");
+                    response.StatusCode = 405;
+                    return null!;
+                }
+
+                // The Content-Length and ETag a GET would send: the rendered envelope's for a structured value.
+                StructuredValueRead? value = null;
+                string etag;
+                if (record.ValueType != ValueTypeEnum.String)
+                {
+                    value = await _Snapshots.RenderValueAsync(record, 0, null, request.CancellationToken).ConfigureAwait(false);
+                    etag = value?.Body != null ? (value.Md5 ?? String.Empty) : String.Empty;
+                }
+                else
+                {
+                    etag = RestConditionalRead.Etag(record.Etag, record.Md5, record.Sha256);
+                }
+
+                S3Preconditions conditions = S3Preconditions.FromHeaders(request.Http.Request.Headers);
+                bool notModified;
+                try
+                {
+                    notModified = RestConditionalRead.NotModified(conditions, etag, record.CreatedUtc);
+                }
+                catch (PepperXException failed) when (failed.ErrorType == ApiErrorEnum.PreconditionFailed)
+                {
+                    return await RestConditionalRead.SendHeadFailedAsync(request, failed).ConfigureAwait(false);
+                }
+                if (notModified) return await RestConditionalRead.SendNotModifiedAsync(request, etag, record.CreatedUtc).ConfigureAwait(false);
+                RestConditionalRead.AddValidators(response, etag, record.CreatedUtc);
+                response.Headers.Add(Constants.ValueTypeHeader, record.ValueType.ToString());
+                response.Headers.Add(Constants.VersionHeader, record.Version.ToString(CultureInfo.InvariantCulture));
+                if (record.ExpiresUtc.HasValue) response.Headers.Add(Constants.ExpiresUtcHeader, RouteHelpers.FormatExpiry(record.ExpiresUtc.Value));
+                response.StatusCode = 200;
+                if (record.ValueType != ValueTypeEnum.String)
+                {
+                    response.ContentType = Constants.ValueEnvelopeContentType;
+                    await response.Send(value?.Body != null ? value.Body.LongLength : 0, request.CancellationToken).ConfigureAwait(false);
+                    return null!;
+                }
+
+                response.ContentType = record.ContentType ?? Constants.OctetStreamContentType;
+                response.Headers.Add(Constants.Sha256Header, record.Sha256);
+                if (!String.IsNullOrEmpty(record.Md5)) response.Headers.Add(Constants.Md5Header, record.Md5);
+                ObjectAttributeFields.AddHeaders(response, record.Attributes);
+                await response.Send(record.SizeBytes, request.CancellationToken).ConfigureAwait(false);
+                return null!;
+            });
+        }
+
+                private Task<object> RollbackAsync(ApiRequest request)
         {
             return RouteHelpers.HandleAsync(request, async () =>
             {

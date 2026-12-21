@@ -186,7 +186,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `BackupDelete` | | backup id | | `DELETE /v1.0/backups/{id}` |
 | `BackupRestore` | | backup id | `{ TargetContainer, SourceContainer, ClearTarget }` | `POST /v1.0/backups/{id}/restore` |
 | `SnapshotCreate` | yes | | `{ Name, Description, RetentionDays, ExpiresUtc }` | `POST /v1.0/containers/{c}/snapshots` |
-| `SnapshotList` | optional | | `{ MaxResults, ContinuationToken, Skip, Kind }`; without `Container`, every container's snapshots | `GET /v1.0/containers/{c}/snapshots`, `GET /v1.0/snapshots` |
+| `SnapshotList` | optional | | `{ MaxResults, ContinuationToken, Skip, Kind, Container, Containers }`; without a container, every container's snapshots | `GET /v1.0/containers/{c}/snapshots`, `GET /v1.0/snapshots` |
 | `SnapshotRead` | yes | | (the envelope's `Snapshot`) | `GET /v1.0/containers/{c}/snapshots/{s}` |
 | `SnapshotObjectList` | yes | | `{ MaxResults, ContinuationToken, Skip, Prefix, IncludeVersions }` (and the envelope's `Snapshot`) | `GET .../snapshots/{s}/objects` |
 | `SnapshotObjectRead` | yes | yes | `{ Offset, Count }` for structured values; the envelope's `Snapshot` and `VersionId` | `GET .../snapshots/{s}/object` |
@@ -468,7 +468,7 @@ snapshot's objects in place. Rollback, restore, clones, and schedules are REST o
 | Operation | Result |
 |---|---|
 | `SnapshotCreate` | The ready snapshot (`StatusCode` `201`). The operation returns once the capture finishes |
-| `SnapshotList` | One page of snapshots, newest first: of `Container` (including those of a deleted container that had the name), or of every container when `Container` is absent. `MaxResults` is clamped to 1 to 1000 (default 100); `Kind` is `Manual`, `Scheduled`, `Implicit`, or `Safety` |
+| `SnapshotList` | One page of snapshots, newest first: of `Container` (including those of a deleted container that had the name), of the body's `Containers` (at most 1000 names; more is `400`), or of every container when neither is given. `MaxResults` is clamped to 1 to 1000 (default 100); `Kind` is `Manual`, `Scheduled`, `Implicit`, or `Safety` |
 | `SnapshotRead` | The snapshot record |
 | `SnapshotObjectList` | One page of object records in key order. `IncludeVersions: true` lists noncurrent versions and delete markers too. Objects whose expiry has passed are left out |
 | `SnapshotObjectRead` | The object as the snapshot holds it, in the same shape as `ObjectRead`: a string's metadata in `Result` (`Key`, `SnapshotId`, `SizeBytes`, `Sha256`, `ContentType`, `ExpiresUtc`, `ValueType`, `Version`, `VersionId`) and its bytes in the response's `DataBase64`; a structured value's envelope, paged by `Body.Offset` and `Body.Count`. The envelope's `VersionId` reads one version |

@@ -562,7 +562,12 @@ namespace PepperX.Server.Api.Websockets
                     return Ok(request, await RequireSnapshots().CreateAsync(RequireContainer(request), Bind<SnapshotCreateRequest>(request.Body) ?? new SnapshotCreateRequest(), ct).ConfigureAwait(false), 201);
 
                 case WsOperationEnum.SnapshotList:
-                    return Ok(request, await RequireSnapshots().ListAsync(String.IsNullOrEmpty(request.Container) ? null : request.Container, Bind<SnapshotListRequest>(request.Body) ?? new SnapshotListRequest(), null, ct).ConfigureAwait(false));
+                    {
+                        // Container narrows to one container; the body's Containers to several (at most 1000), as on REST.
+                        SnapshotListRequest list = Bind<SnapshotListRequest>(request.Body) ?? new SnapshotListRequest();
+                        string? one = !String.IsNullOrEmpty(request.Container) ? request.Container : list.Container;
+                        return Ok(request, await RequireSnapshots().ListAsync(String.IsNullOrEmpty(one) ? null : one, list, list.Containers, ct).ConfigureAwait(false));
+                    }
 
                 case WsOperationEnum.SnapshotRead:
                     return Ok(request, await RequireSnapshots().ReadAsync(RequireContainer(request), RequireSnapshot(request), ct).ConfigureAwait(false));

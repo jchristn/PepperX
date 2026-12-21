@@ -698,9 +698,10 @@ namespace PepperX.Server.Api.Mcp
             }, "container"), async (a, ct) =>
                 Ok(await RequireSnapshots().CreateAsync(a.Container ?? string.Empty, new SnapshotCreateRequest { Name = a.Name, Description = a.Description, RetentionDays = a.RetentionDays, ExpiresUtc = a.ExpiresUtc }, ct).ConfigureAwait(false)));
 
-            Reg("pepperx_snapshot_list", "List snapshots, newest first: of one container (container), or of every container.", Schema(new
+            Reg("pepperx_snapshot_list", "List snapshots, newest first: of one container (container), of several (containers), or of every container.", Schema(new
             {
                 container = Prop("string", "Only snapshots of the container with this name, including one deleted since."),
+                containers = StringArray("Only snapshots of these containers, at most 1000 names."),
                 kind = EnumProp<SnapshotKindEnum>("Only snapshots of this kind."),
                 maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
                 continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
@@ -709,7 +710,7 @@ namespace PepperX.Server.Api.Mcp
                 int max = a.MaxResults ?? 100;
                 if (max < 1 || max > 1000) return Err("maxResults must be from 1 to 1000.");
                 SnapshotListRequest list = new SnapshotListRequest { MaxResults = max, ContinuationToken = a.ContinuationToken, Kind = ParseEnum<SnapshotKindEnum>("kind", a.Kind) };
-                return Ok(await RequireSnapshots().ListAsync(String.IsNullOrEmpty(a.Container) ? null : a.Container, list, null, ct).ConfigureAwait(false));
+                return Ok(await RequireSnapshots().ListAsync(String.IsNullOrEmpty(a.Container) ? null : a.Container, list, a.Containers, ct).ConfigureAwait(false));
             });
 
             Reg("pepperx_snapshot_read", "Read a snapshot: state, instant (AsOfUtc), object and version counts, expiry, and exclusive bytes.", Schema(new

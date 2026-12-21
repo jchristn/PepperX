@@ -304,7 +304,7 @@ name, or a value with a control character, is a tool error with the message only
 | Tool | Required | Notes |
 |---|---|---|
 | `pepperx_snapshot_create` | `container` | `name` (1 to 128 letters, digits, `.`, `_`, or `-`, unique in the container; default `snap-<time>`), `description`, `retentionDays`, `expiresUtc` (ISO 8601; not with `retentionDays`). Returns the ready snapshot |
-| `pepperx_snapshot_list` | | `container` (only that container's snapshots, including a deleted container's; omit for every container), `kind` (`Manual`, `Scheduled`, `Implicit`, `Safety`), `maxResults` (1 to 1000, default 100; outside that range is a tool error), `continuationToken`. Newest first |
+| `pepperx_snapshot_list` | | `container` (only that container's snapshots, including a deleted container's; omit for every container), `containers` (only these containers, at most 1000 names), `kind` (`Manual`, `Scheduled`, `Implicit`, `Safety`), `maxResults` (1 to 1000, default 100; outside that range is a tool error), `continuationToken`. Newest first |
 | `pepperx_snapshot_read` | `container`, `snapshot` | State, instant (`AsOfUtc`), object and version counts, expiry, and exclusive bytes |
 | `pepperx_snapshot_objects` | `container`, `snapshot` | `prefix`, `includeVersions` (noncurrent versions and delete markers too; default `false`), `maxResults` (1 to 1000, default 100), `continuationToken`. Key order |
 | `pepperx_snapshot_object_read` | `container`, `snapshot` | `key` or `keyBase64` (one is needed), `versionId`, `offset` and `count` (structured values) |

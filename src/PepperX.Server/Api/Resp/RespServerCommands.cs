@@ -260,6 +260,11 @@ namespace PepperX.Server.Api.Resp
                 state.EnterSnapshot(new RespSnapshotSession(snapshots, snapshot, container));
                 return CommandReply.Ok;
             }
+            catch (SnapshotNotFoundException)
+            {
+                // The exception's message points at a REST route; a RESP client gets the plain sentence.
+                return CommandReply.Error("ERR Container '" + container + "' has no snapshot named '" + name + "'.");
+            }
             catch (PepperXException ex)
             {
                 return CommandReply.Error("ERR " + ex.Message);

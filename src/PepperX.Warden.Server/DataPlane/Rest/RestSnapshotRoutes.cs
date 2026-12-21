@@ -31,7 +31,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         private const int _MaxNames = 1000;
         private static readonly HashSet<string> _RetiredAllowed = new HashSet<string>(StringComparer.Ordinal)
         {
-            "SnapshotList", "SnapshotEnumerate", "SnapshotObjectEnumerate", "SnapshotRead", "SnapshotDelete", "SnapshotObjectList", "SnapshotObjectRead", "SnapshotObjectReadMetadata", "SnapshotRestore", OperationScopeMap.CloneFromSnapshotRequestType
+            "SnapshotList", "SnapshotEnumerate", "SnapshotObjectEnumerate", "SnapshotRead", "SnapshotDelete", "SnapshotObjectList", "SnapshotObjectRead", "SnapshotObjectHead", "SnapshotObjectReadMetadata", "SnapshotRestore", OperationScopeMap.CloneFromSnapshotRequestType
         };
 
         private readonly RestSurface _Surface;
@@ -276,7 +276,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             }
 
             state.AcceptedAudit = AuditOf(context, scope.RequestType, container, snapshot);
-            state.Mode = scope.RequestType == "SnapshotObjectRead" ? RestRewriteModeEnum.Headers : RestRewriteModeEnum.Json;
+            state.Mode = scope.RequestType == "SnapshotObjectRead" || scope.RequestType == "SnapshotObjectHead" ? RestRewriteModeEnum.Headers : RestRewriteModeEnum.Json;
             bool list = scope.RequestType == "SnapshotList" || scope.RequestType == "SnapshotObjectList" || scope.RequestType == "SnapshotScheduleList"
                 || scope.RequestType == "SnapshotEnumerate" || scope.RequestType == "SnapshotObjectEnumerate" || scope.RequestType == "SnapshotScheduleEnumerate";
             GatewayDecision forward = _Surface.Forward(state, context, path, query, list);

@@ -1769,6 +1769,7 @@ the container had, and `GET /v1.0/snapshots` still lists it.
 | `DELETE /v1.0/containers/{container}/snapshots/{snapshot}` | Delete a snapshot. Payloads only it held are reclaimed. `204` |
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/objects` | List the snapshot's objects in key order. Query: `maxResults`, `continuationToken`, `skip`, `prefix`, `includeVersions` |
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | Read an object as the snapshot holds it |
+| `HEAD /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | The headers that GET would send, with no body; `404` with no body for a missing snapshot or key |
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/object/metadata?key={key}` | Read the record of an object in the snapshot, without its payload |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback` | Make the container match the snapshot |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/restore` | Restore some or all of the snapshot's current objects, into the container or another one |
