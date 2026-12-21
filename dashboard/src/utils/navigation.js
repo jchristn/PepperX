@@ -33,6 +33,7 @@ export const SECTIONS = {
       { id: 'search', labelKey: 'nav.search' },
       { id: 'query', labelKey: 'nav.query' },
       { id: 'backups', labelKey: 'nav.backups' },
+      { id: 'snapshots', labelKey: 'nav.snapshots' },
     ],
   },
   node: {

@@ -2,7 +2,9 @@
 // console tab, the envelope editor, the restart confirmation, the mode-switch confirmation, and the
 // backup form) in both themes and checks keyboard behaviour: focus starts inside the dialog, Tab and
 // Shift+Tab stay inside it, Escape closes it, and focus returns to the control that opened it. It also opens the
-// upload dialog's S3 attributes and an object's S3 details (S3_IMPROVEMENTS_PLAN.md S23).
+// upload dialog's S3 attributes and an object's S3 details (S3_IMPROVEMENTS_PLAN.md S23), and the snapshot dialogs
+// (SNAPSHOTS_AND_CLONES_PLAN.md SN12): take snapshot, clone container, add schedule, and on a snapshot the sweep takes
+// itself (qa-snap-..., deleted at the end) the rollback, restore, and clone dialogs, plus its page and object viewer.
 //
 // The value viewers read keys from the RESP database 0 container (resp0), so load data over RESP first
 // (one key per type: str:1, h:1, l:1, s:1, z:1, stream:1, geo:1, hll:1, json:1, bf:1, cf:1, cms:1,
@@ -104,6 +106,25 @@ async function checkDialog(page, label, open, { trigger = null, screenshot = nul
 
 const orders = [];
 
+// Snapshot dialogs: one snapshot of the QA container, taken here over REST and deleted at the end, so the row dialogs
+// have a ready snapshot to open on. A node without snapshots answers 409 and the row dialogs are skipped.
+const SNAPSHOT_NAME = `qa-snap-${Date.now()}`;
+async function takeQaSnapshot() {
+  const response = await fetch(`${ENDPOINT}/v1.0/containers/${encodeURIComponent(CONTAINER)}/snapshots`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ Name: SNAPSHOT_NAME, Description: 'Dashboard QA, deleted by the sweep', RetentionDays: 1 }),
+  });
+  if (response.status === 201) return response.json();
+  console.log(`snapshots: not offered here (${response.status}); the snapshot row dialogs are skipped`);
+  return null;
+}
+const qaSnapshot = await takeQaSnapshot();
+
+/** A 409 from a snapshot route: a node without snapshots, whose pages say so. Not a page error. */
+const isSnapshot409 = (message) =>
+  /status of 409/.test(message.text()) && /\/v1\.0\/(snapshots|containers\/[^/]+\/(snapshots|snapshot-space|snapshot-schedules|lineage))/.test(message.location()?.url || '');
+
 for (const theme of ['light', 'dark']) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await context.addInitScript(
@@ -125,6 +146,7 @@ for (const theme of ['light', 'dark']) {
     if (message.type() !== 'error') return;
     // A 404 from an analytics route is the "not available on this node" state, not a page error.
     if (/status of 404/.test(message.text()) && /\/v1\.0\/admin\/analytics/.test(message.location()?.url || '')) return;
+    if (isSnapshot409(message)) return;
     problems.push(`[console ${theme}] ${message.text()}`);
   });
 
@@ -412,10 +434,81 @@ for (const theme of ['light', 'dark']) {
     ]);
   }
 
+  // Snapshots tab: take snapshot, clone container, and add schedule from their buttons (opened and closed, never
+  // submitted); then, on the sweep's own snapshot, the row menu's rollback, restore, and clone dialogs, the rollback
+  // dialog again with the safety snapshot unchecked, the snapshot's page, and an object in it.
+  await page.goto(`${BASE}/data/containers/${encodeURIComponent(CONTAINER)}/snapshots`, { waitUntil: 'networkidle' });
+  for (const [label, name] of [
+    ['snapshot-create', 'Take snapshot'],
+    ['snapshot-clone-live', 'Clone container'],
+    ['snapshot-schedule', 'Add schedule'],
+  ]) {
+    const button = page.getByRole('button', { name, exact: true }).first();
+    if (!(await button.count())) continue;
+    orders.push([`${theme} ${label}`, await checkDialog(page, `${theme}/${label}`, () => button.click(), { trigger: button, screenshot: `${OUT}/${PREFIX}${theme}-${label}.png` })]);
+  }
+  if (qaSnapshot) {
+    const row = page.locator('tbody tr', { hasText: SNAPSHOT_NAME }).first();
+    if (await row.count()) {
+      for (const [label, item] of [
+        ['snapshot-rollback', 'Roll back'],
+        ['snapshot-restore', 'Restore'],
+        ['snapshot-clone', 'Clone'],
+      ]) {
+        orders.push([
+          `${theme} ${label}`,
+          await checkDialog(
+            page,
+            `${theme}/${label}`,
+            async () => {
+              await row.getByRole('button', { name: 'Actions' }).click();
+              await page.getByRole('menuitem', { name: item, exact: true }).click();
+            },
+            { screenshot: `${OUT}/${PREFIX}${theme}-${label}.png` },
+          ),
+        ]);
+      }
+      // Rollback without a safety snapshot: the warning and the typed confirmation, then Cancel.
+      await row.getByRole('button', { name: 'Actions' }).click();
+      await page.getByRole('menuitem', { name: 'Roll back', exact: true }).click();
+      const dialog = page.locator('[role="dialog"]');
+      await dialog.getByLabel('Take a safety snapshot of the container first').uncheck();
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-snapshot-rollback-unsafe.png` });
+      if (!(await dialog.getByRole('button', { name: 'Roll back' }).isDisabled())) {
+        problems.push(`[snapshot-rollback ${theme}] Roll back is enabled without a safety snapshot before the name is typed`);
+      }
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+    } else {
+      problems.push(`[snapshots ${theme}] ${SNAPSHOT_NAME} is not listed on the Snapshots tab of ${CONTAINER}`);
+    }
+
+    await page.goto(`${BASE}/data/containers/${encodeURIComponent(CONTAINER)}/snapshots/${qaSnapshot.Id}`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-snapshot-page.png`, fullPage: true });
+    const objectRow = page.locator('tbody tr').filter({ hasText: 'str:1' }).first();
+    if (await objectRow.count()) {
+      orders.push([
+        `${theme} snapshot-object`,
+        await checkDialog(page, `${theme}/snapshot-object`, () => objectRow.locator('td').nth(1).click(), { screenshot: `${OUT}/${PREFIX}${theme}-snapshot-object.png` }),
+      ]);
+    } else {
+      problems.push(`[snapshot-object ${theme}] str:1 is not listed in ${SNAPSHOT_NAME}`);
+    }
+  }
+
+  await page.goto(`${BASE}/data/containers/${encodeURIComponent(CONTAINER)}/lineage`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUT}/${PREFIX}${theme}-snapshot-lineage.png`, fullPage: true });
+
   await context.close();
 }
 
 await browser.close();
+if (qaSnapshot) {
+  const removed = await fetch(`${ENDPOINT}/v1.0/snapshots/${encodeURIComponent(qaSnapshot.Id)}`, { method: 'DELETE' });
+  if (removed.status !== 204) problems.push(`[snapshots] could not delete ${SNAPSHOT_NAME} (${removed.status}); delete it by hand`);
+}
 const report = [
   problems.join('\n') || 'no problems detected',
   '',

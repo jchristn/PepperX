@@ -28,6 +28,9 @@ const ROUTES = [
   ['capacity', '/node/capacity'],
   ['observability', '/analytics/protocols#observability'],
   ['backups', '/data/backups'],
+  ['snapshots', '/data/snapshots'],
+  ['container-snapshots', '/data/containers/telemetry/snapshots'],
+  ['container-lineage', '/data/containers/telemetry/lineage'],
   ['uploads-selected', '/data/uploads?container=telemetry'],
   ['clients', '/node/clients'],
   ['settings', '/node/settings'],
@@ -67,8 +70,8 @@ for (const locale of LOCALES) {
     }));
 
     if (state.overflow > 1) problems.push(`[overflow ${locale}/${name}] ${state.overflow}px`);
-    // A translation key printed instead of its text (analytics.metrics.p99 and the like).
-    const rawKey = await page.evaluate(() => (document.querySelector('main, .app-content')?.innerText || '').match(/\banalytics\.[a-zA-Z]+\.[a-zA-Z0-9_]+\b/)?.[0] ?? null);
+    // A translation key printed instead of its text (analytics.metrics.p99, snapshots.kind.Manual, and the like).
+    const rawKey = await page.evaluate(() => (document.querySelector('main, .app-content')?.innerText || '').match(/\b(?:analytics\.[a-zA-Z]+\.[a-zA-Z0-9_]+|snapshots\.[a-zA-Z][a-zA-Z0-9_.]*[a-zA-Z0-9])\b/)?.[0] ?? null);
     if (rawKey) problems.push(`[i18n ${locale}/${name}] raw translation key: ${rawKey}`);
     if (state.lang !== locale) problems.push(`[lang ${locale}/${name}] document.lang is "${state.lang}"`);
 

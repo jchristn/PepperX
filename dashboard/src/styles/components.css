@@ -1968,6 +1968,16 @@ a.observability-open {
   outline-offset: -2px;
 }
 
+/* A page's own tabs under its header (a container's Objects, Snapshots, and Lineage): lighter than the section's. */
+.section-tabs.is-sub {
+  margin-bottom: 0;
+}
+
+.section-tabs.is-sub .section-tab {
+  min-height: 34px;
+  font-weight: 500;
+}
+
 .explorer-url {
   display: flex;
   align-items: center;
@@ -2169,7 +2179,8 @@ a.observability-open {
   padding: var(--spacing-sm) var(--spacing-lg);
 }
 
-/* A labelled select sits under its label, as it did when selects filled their container. */
+/* A labelled select or text field sits under its label, as it did when selects filled their container. */
+.inline-filters > label > input:not([type='checkbox']),
 .inline-filters > label > select {
   display: block;
   margin-top: var(--spacing-xs);
@@ -2613,6 +2624,19 @@ mark {
   min-width: 140px;
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
+}
+
+/* Snapshots: a clone's copy, and the checkbox row among the inline filters. */
+.clone-progress > p {
+  margin: 0 0 var(--spacing-xs);
+}
+
+.clone-progress .backup-progress {
+  min-width: 0;
+}
+
+.inline-filters > .checkbox-row {
+  min-height: 36px;
 }
 
 .snippet + .snippet {

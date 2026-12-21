@@ -823,9 +823,14 @@ export default class ApiClient {
    * members. A string resolves to `{ kind: 'string', bytes, contentType, totalBytes, truncated, ... }`; only
    * the first `previewBytes` are read when the caller already knows it is a string.
    */
-  async readValue(container, key, { offset, count, valueType, previewBytes = STRING_PREVIEW_BYTES, signal } = {}) {
+  readValue(container, key, options = {}) {
+    return this._readValueAt(`/v1.0/containers/${encodeURIComponent(container)}/object`, key, options);
+  }
+
+  /** {@link readValue} at an object route (`.../object` of a container or of a snapshot). */
+  async _readValueAt(base, key, { offset, count, valueType, previewBytes = STRING_PREVIEW_BYTES, signal, versionId } = {}) {
     const paging = buildQuery({ offset, count });
-    const path = `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}${paging ? `&${paging.slice(1)}` : ''}`;
+    const path = `${base}?${keyQuery(key)}${versionQuery(versionId)}${paging ? `&${paging.slice(1)}` : ''}`;
     const headers = {};
     if (valueType === 'String' && previewBytes > 0) headers.Range = `bytes=0-${previewBytes - 1}`;
 
@@ -834,7 +839,7 @@ export default class ApiClient {
       response = await this._request('GET', path, { headers, raw: true, signal });
     } catch (caught) {
       // An empty string cannot satisfy a range; read it again without one.
-      if (caught.status === 416 && headers.Range) return this.readValue(container, key, { offset, count, signal });
+      if (caught.status === 416 && headers.Range) return this._readValueAt(base, key, { offset, count, signal, versionId, previewBytes: 0 });
       throw caught;
     }
 
@@ -855,9 +860,11 @@ export default class ApiClient {
       };
     }
 
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    let bytes = new Uint8Array(await response.arrayBuffer());
     const range = response.headers.get('Content-Range');
     const total = range && range.includes('/') ? Number(range.split('/')[1]) : bytes.length;
+    // A route that ignores Range (a snapshot's string read answers 200 with every byte) is cut to the preview here.
+    if (headers.Range && !range && bytes.length > previewBytes) bytes = bytes.slice(0, previewBytes);
     return {
       kind: 'string',
       bytes,
@@ -1011,6 +1018,147 @@ export default class ApiClient {
     if (targetContainer) body.TargetContainer = targetContainer;
     if (sourceContainer) body.SourceContainer = sourceContainer;
     return this._request('POST', `/v1.0/backups/${encodeURIComponent(id)}/restore`, { body });
+  }
+
+  // ------------------------------------------------------------- snapshots
+
+  /** `/v1.0/containers/{container}/snapshots[/{snapshot}]`: a snapshot is addressed by its name or its `snp_` ID. */
+  _snapshotPath(container, snapshot) {
+    const base = `/v1.0/containers/${encodeURIComponent(container)}/snapshots`;
+    return snapshot === undefined || snapshot === null ? base : `${base}/${encodeURIComponent(snapshot)}`;
+  }
+
+  /** One page of a container's snapshots, newest first; `kind` is Manual, Scheduled, Implicit, or Safety. */
+  async listSnapshots(container, { maxResults = 100, continuationToken, kind } = {}) {
+    return toBackupPage(await this._request('GET', `${this._snapshotPath(container)}${buildQuery({ maxResults, continuationToken, kind })}`));
+  }
+
+  /** One page of every container's snapshots (`/v1.0/snapshots`), optionally of one container name. */
+  async listAllSnapshots({ maxResults = 100, continuationToken, kind, container } = {}) {
+    return toBackupPage(await this._request('GET', `/v1.0/snapshots${buildQuery({ maxResults, continuationToken, kind, container })}`));
+  }
+
+  /**
+   * Take a snapshot. Give `retentionDays` or `expiresUtc` (ISO 8601), not both; neither keeps it until deleted. The
+   * server answers 201 once the snapshot is ready.
+   */
+  createSnapshot(container, { name, description, retentionDays, expiresUtc } = {}) {
+    const body = {};
+    if (name) body.Name = name;
+    if (description) body.Description = description;
+    if (retentionDays !== undefined && retentionDays !== null && retentionDays !== '') body.RetentionDays = Number(retentionDays);
+    if (expiresUtc) body.ExpiresUtc = expiresUtc;
+    return this._request('POST', this._snapshotPath(container), { body });
+  }
+
+  readSnapshot(container, snapshot) {
+    return this._request('GET', this._snapshotPath(container, snapshot));
+  }
+
+  /** Delete a snapshot. 409 CloneInProgress while a clone still copies from it. */
+  deleteSnapshot(container, snapshot) {
+    return this._request('DELETE', this._snapshotPath(container, snapshot));
+  }
+
+  readSnapshotById(id) {
+    return this._request('GET', `/v1.0/snapshots/${encodeURIComponent(id)}`);
+  }
+
+  deleteSnapshotById(id) {
+    return this._request('DELETE', `/v1.0/snapshots/${encodeURIComponent(id)}`);
+  }
+
+  /** One page of a snapshot's object records in key order; `includeVersions` adds noncurrent versions and delete markers. */
+  async listSnapshotObjects(container, snapshot, { maxResults = 100, continuationToken, prefix, includeVersions = false } = {}) {
+    const query = buildQuery({ maxResults, continuationToken, prefix, includeVersions: includeVersions ? 'true' : undefined });
+    return toBackupPage(await this._request('GET', `${this._snapshotPath(container, snapshot)}/objects${query}`));
+  }
+
+  /** The record of one object as the snapshot holds it (no payload). */
+  readSnapshotObjectMetadata(container, snapshot, key, { versionId } = {}) {
+    return this._request('GET', `${this._snapshotPath(container, snapshot)}/object/metadata?${keyQuery(key)}${versionQuery(versionId)}`);
+  }
+
+  /** An object as the snapshot holds it, in the shape of {@link readValue}. */
+  readSnapshotValue(container, snapshot, key, options = {}) {
+    return this._readValueAt(`${this._snapshotPath(container, snapshot)}/object`, key, options);
+  }
+
+  /** The URL of an object's payload in a snapshot, for a download link. */
+  snapshotObjectUrl(container, snapshot, key, versionId) {
+    return `${this.baseUrl}${this._snapshotPath(container, snapshot)}/object?${keyQuery(key)}${versionQuery(versionId)}`;
+  }
+
+  /**
+   * Make the container match the snapshot. `preserveCurrent` (default true) takes a safety snapshot first, named
+   * `safetySnapshotName` when given. Resolves to the rollback result (KeysRestored, KeysDeleted, SafetySnapshotId, ...).
+   */
+  rollbackSnapshot(container, snapshot, { preserveCurrent = true, safetySnapshotName } = {}) {
+    const body = { PreserveCurrent: Boolean(preserveCurrent) };
+    if (preserveCurrent && safetySnapshotName) body.SafetySnapshotName = safetySnapshotName;
+    return this._request('POST', `${this._snapshotPath(container, snapshot)}/rollback`, { body });
+  }
+
+  /**
+   * Restore some or all of a snapshot's objects: `keys` (at most 1000) or `prefix`, or everything; into the container
+   * or `targetContainer` (created when missing). `overwrite: false` skips keys that exist.
+   */
+  restoreSnapshot(container, snapshot, { keys, prefix, targetContainer, overwrite = true } = {}) {
+    const body = { Overwrite: Boolean(overwrite) };
+    if (keys?.length) body.Keys = keys;
+    if (prefix) body.Prefix = prefix;
+    if (targetContainer) body.TargetContainer = targetContainer;
+    return this._request('POST', `${this._snapshotPath(container, snapshot)}/restore`, { body });
+  }
+
+  /** Clone a snapshot into a new container `name`. Without `wait` the server answers 202 at once; follow {@link readClone}. */
+  cloneSnapshot(container, snapshot, { name, wait = false } = {}) {
+    return this._request('POST', `${this._snapshotPath(container, snapshot)}/clone`, { body: { Name: name, Wait: Boolean(wait) } });
+  }
+
+  /** Clone a container as it is now into a new container `name`; `keepSnapshot` keeps the implicit snapshot. */
+  cloneContainer(container, { name, keepSnapshot = false, wait = false } = {}) {
+    return this._request('POST', `/v1.0/containers/${encodeURIComponent(container)}/clone`, {
+      body: { Name: name, KeepSnapshot: Boolean(keepSnapshot), Wait: Boolean(wait) },
+    });
+  }
+
+  /** The clone record of a container made by a clone (state, progress); 404 for a container that is not a clone. */
+  readClone(container) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/clone`);
+  }
+
+  /** How a container's space divides: LiveBytes, SnapshotExclusiveBytes, SharedBytes, SnapshotCount. */
+  snapshotSpace(container) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/snapshot-space`);
+  }
+
+  /** What a container was cloned from (`ClonedFrom`) and the clones made from it (`Clones`). */
+  containerLineage(container) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/lineage`);
+  }
+
+  async listSnapshotSchedules(container, { maxResults = 100, continuationToken } = {}) {
+    const path = `/v1.0/containers/${encodeURIComponent(container)}/snapshot-schedules${buildQuery({ maxResults, continuationToken })}`;
+    return toBackupPage(await this._request('GET', path));
+  }
+
+  /** Create or replace a schedule: `{ cron, keepLast, keepHourly, keepDaily, keepWeekly, enabled }`; empty keep rules are left out. */
+  putSnapshotSchedule(container, name, { cron, keepLast, keepHourly, keepDaily, keepWeekly, enabled = true } = {}) {
+    const body = { Cron: cron, Enabled: Boolean(enabled) };
+    const keep = { KeepLast: keepLast, KeepHourly: keepHourly, KeepDaily: keepDaily, KeepWeekly: keepWeekly };
+    for (const [field, value] of Object.entries(keep)) {
+      if (value !== undefined && value !== null && value !== '') body[field] = Number(value);
+    }
+    return this._request('PUT', `/v1.0/containers/${encodeURIComponent(container)}/snapshot-schedules/${encodeURIComponent(name)}`, { body });
+  }
+
+  readSnapshotSchedule(container, name) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/snapshot-schedules/${encodeURIComponent(name)}`);
+  }
+
+  deleteSnapshotSchedule(container, name) {
+    return this._request('DELETE', `/v1.0/containers/${encodeURIComponent(container)}/snapshot-schedules/${encodeURIComponent(name)}`);
   }
 
   // ----------------------------------------------------------------- admin
