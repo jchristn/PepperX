@@ -250,22 +250,22 @@ s3.meta.events.register("before-sign.s3.*", add_snapshot)
 | `GetObject` | Reads the object as the snapshot holds it: whole or with `Range`, a structured value as its envelope, with the conditional read headers and the `response-*` overrides. `versionId` reads a version the snapshot holds |
 | `HeadObject` | The same, without the body |
 | `ListObjects`, `ListObjectsV2` | Lists the snapshot's current, unexpired objects, with `prefix`, `delimiter`, paging, and `encoding-type` as for live objects |
-| `HeadBucket` | Accepted; it answers for the live bucket, and the snapshot is not looked up |
+| `HeadBucket` | `200` with `x-pepperx-snapshot` when the bucket has the snapshot and it is ready, otherwise `404` |
 | Any other operation (`PutObject`, `DeleteObject`, `CopyObject`, `ListObjectVersions`, the tagging and multipart operations, `ListBuckets`, and the rest) | `405 MethodNotAllowed`: a snapshot is read-only. Nothing runs |
 
 | Error | When |
 |---|---|
 | `404 NoSuchKey`, with the message `Container '<bucket>' has no snapshot named '<snapshot>'. List its snapshots with GET /v1.0/containers/<bucket>/snapshots.` | The bucket has no such snapshot (by name, or an identifier of another container's snapshot) |
-| `404 NoSuchKey` | The snapshot does not hold the key (it was written after the snapshot, or had expired), or the named version |
+| `404 NoSuchKey` | The snapshot does not hold the key (it was written after the snapshot, or had expired) |
+| `404 NoSuchVersion` | The snapshot does not hold the version `versionId` names |
+| `400 InvalidArgument` | `partNumber` with a snapshot: a snapshot holds whole objects |
 | `403 InvalidObjectState`, with the message `Snapshot '<name>' is <state>; only a ready snapshot can be read or used.` | The snapshot is still being taken, or is being deleted |
 | `405 MethodNotAllowed` with `x-amz-delete-marker: true` | The named version in the snapshot is a delete marker |
-| `501 NotImplemented` | The node has no snapshots (Memory mode) |
 | `405 MethodNotAllowed` | An operation other than those above names a snapshot. A subresource PepperX does not implement is still `501` first |
 
-What a snapshot read does not return, compared with a live read: the object's user metadata (`x-amz-meta-*` other
-than `pepperx-value-type` and `pepperx-expires-utc`), its content headers (`Cache-Control`, `Content-Disposition`,
-`Content-Encoding`, `Content-Language`, `Expires`), and its stored checksum. `partNumber` is not supported with a
-snapshot; do not combine them.
+A snapshot read returns what a live read returns: the object's user metadata (`x-amz-meta-*`), its content headers
+(`Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Expires`), and its stored checksum
+when one is asked for (none on a ranged read). Snapshots work in Memory mode too; they are lost when the node restarts.
 
 A bucket name holds only lowercase letters, digits, and hyphens, so it cannot carry a snapshot; that is why the
 snapshot is named in a header or parameter.

@@ -43,6 +43,12 @@ namespace PepperX.Core.Services
         /// </summary>
         public bool Available => _Methods != null && _Settings.Enabled;
 
+        /// <summary>
+        /// Whether this node keeps snapshots at all. Existing snapshots can be read, listed, and deleted while
+        /// <c>Snapshots.Enabled</c> is false; only new snapshots, clones, rollback, and restore are refused then.
+        /// </summary>
+        public bool Supported => _Methods != null;
+
         #endregion
 
         #region Private-Members

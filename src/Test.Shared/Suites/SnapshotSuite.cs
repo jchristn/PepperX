@@ -782,6 +782,56 @@ namespace Test.Shared.Suites
                 }
             });
 
+            yield return ServerCase("T-SNP-66", "S3 and RESP edges: partNumber, HeadBucket, unknown versions, user metadata, MULTI, and SCAN TYPE names", async ct =>
+            {
+                RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);
+                HttpClient client = server.Client;
+                string name = DbTest.NewContainerName();
+                await client.PutAsync("/v1.0/containers", Json("{\"Name\":\"" + name + "\"}"), ct);
+                AmazonS3Config config = new AmazonS3Config
+                {
+                    ServiceURL = server.S3ServiceUrl,
+                    ForcePathStyle = true,
+                    UseHttp = true,
+                    AuthenticationRegion = "us-west-1",
+                    RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
+                    ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED
+                };
+                using (AmazonS3Client s3 = new AmazonS3Client(new BasicAWSCredentials("pepperx", "pepperx"), config))
+                {
+                    PutObjectRequest put = new PutObjectRequest { BucketName = name, Key = "doc", ContentBody = "meta-bytes", ContentType = "text/plain" };
+                    put.Metadata.Add("owner", "alice");
+                    await s3.PutObjectAsync(put, ct);
+                }
+                await client.PostAsync("/v1.0/containers/" + name + "/command", Json("{\"Command\":\"BF.ADD\",\"Arguments\":[\"bf\",\"x\"]}"), ct);
+                HttpResponseMessage taken = await client.PostAsync("/v1.0/containers/" + name + "/snapshots", Json("{\"Name\":\"edges\"}"), ct);
+                Check.Equal(HttpStatusCode.Created, taken.StatusCode, "snapshot");
+
+                using (HttpClient raw = new HttpClient { BaseAddress = new Uri(server.S3ServiceUrl!) })
+                {
+                    HttpResponseMessage part = await raw.GetAsync("/" + name + "/doc?snapshot=edges&partNumber=1", ct);
+                    Check.Equal(HttpStatusCode.BadRequest, part.StatusCode, "partNumber with a snapshot is refused: " + await part.Content.ReadAsStringAsync(ct));
+                    HttpResponseMessage get = await raw.GetAsync("/" + name + "/doc?snapshot=edges", ct);
+                    Check.Equal("alice", get.Headers.GetValues("x-amz-meta-owner").First(), "user metadata as captured");
+                    HttpResponseMessage version = await raw.GetAsync("/" + name + "/doc?snapshot=edges&versionId=00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ct);
+                    Check.Equal(HttpStatusCode.NotFound, version.StatusCode, "unknown version 404");
+                    Check.True((await version.Content.ReadAsStringAsync(ct)).Contains("NoSuchVersion", StringComparison.Ordinal), "NoSuchVersion");
+                    Check.Equal(HttpStatusCode.OK, (await raw.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/" + name + "?snapshot=edges"), ct)).StatusCode, "HeadBucket of a snapshot");
+                    Check.Equal(HttpStatusCode.NotFound, (await raw.SendAsync(new HttpRequestMessage(HttpMethod.Head, "/" + name + "?snapshot=nope"), ct)).StatusCode, "HeadBucket of an unknown snapshot");
+                }
+
+                using (RawResp r = await RawResp.ConnectAsync("127.0.0.1:" + server.RespPort, ct))
+                {
+                    Check.Equal("+OK\r\n", await r.CommandAsync("PEPPERX.SELECT", name), "select container");
+                    Check.Equal("+OK\r\n", await r.CommandAsync("MULTI"), "multi");
+                    Check.True((await r.CommandAsync("PEPPERX.SNAPSHOT.SELECT", name, "edges")).StartsWith("-ERR PEPPERX.SNAPSHOT.SELECT is not allowed in a transaction", StringComparison.Ordinal), "refused at once in MULTI");
+                    await r.CommandAsync("DISCARD");
+                    Check.Equal("+OK\r\n", await r.CommandAsync("PEPPERX.SNAPSHOT.SELECT", name, "edges"), "enter");
+                    string scan = await r.CommandAsync("SCAN", "0", "TYPE", "MBbloom--");
+                    Check.True(scan.Contains("$2\r\nbf\r\n", StringComparison.Ordinal), "SCAN TYPE uses Redis's module type names: " + scan);
+                }
+            });
+
             yield return ServerCase("T-SNP-64", "WebSocket and MCP: create, list, read a snapshot, list its objects, and read an object as it held it", async ct =>
             {
                 RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, ct);

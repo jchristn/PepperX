@@ -262,7 +262,7 @@ OK
 | `+OK` | The snapshot was found and is ready; the session now reads it. Or `NONE`: the session ended (also when there was none) |
 | `-ERR Container '<container>' has no snapshot named '<snapshot>'. List its snapshots with GET /v1.0/containers/<container>/snapshots.` | No such snapshot. The connection stays where it was, in its earlier snapshot session if it had one |
 | `-ERR Snapshot '<name>' is <state>; only a ready snapshot can be read or used.` | The snapshot is still being taken, or is being deleted |
-| `-ERR snapshots are not available on this node` | Memory mode, or `Snapshots.Enabled` is false |
+| `-ERR snapshots are not available on this node` | The node keeps no snapshots. `Snapshots.Enabled` set to false stops new snapshots, not reads of existing ones |
 | `-ERR syntax error` | One argument other than `NONE` |
 | `-ERR wrong number of arguments for 'pepperx.snapshot.select' command` | No argument, or more than two |
 
@@ -279,6 +279,7 @@ that has since been deleted can still be read by the container's old name.
 | Any write (`SET`, `DEL`, `HSET`, `EXPIRE`, `FLUSHDB`, `FT.CREATE`, a blocking pop, and the rest) | `-READONLY You can't write against a read only snapshot. Use PEPPERX.SNAPSHOT.SELECT NONE to return to live data.` |
 | Other container-wide reads (`TS.MGET`, `TS.MRANGE`, `TS.MREVRANGE`, `TS.QUERYINDEX`, `TS.QUERYLABELS`) | `-ERR <NAME> is not available in a snapshot session` |
 | `MULTI`, `WATCH` | `-ERR MULTI is not available in a snapshot session` (or `WATCH`) |
+| `SCAN ... TYPE <type>` | Matches the names `TYPE` returns on live data, Redis 8 module types included (`ReJSON-RL`, `MBbloom--`, `TSDB-TYPE`, `vectorset`) |
 | `EVAL`, `EVALSHA`, `EVAL_RO`, `EVALSHA_RO`, `FCALL`, `FCALL_RO` | `-ERR scripts are not available in a snapshot session` |
 | `SELECT`, `PEPPERX.SELECT`, `RESET`, `PEPPERX.SNAPSHOT.SELECT NONE` | Leave the session (and do what they do otherwise). `PEPPERX.SNAPSHOT.SELECT` of another snapshot moves to it |
 | Connection, server, and pub/sub commands (`PING`, `CLIENT`, `INFO`, `CONFIG`, `COMMAND`, `SUBSCRIBE`, `PUBLISH`), and `SCRIPT` and `FUNCTION` management | Work as usual, on the live server |
@@ -288,8 +289,9 @@ that has since been deleted can still be read by the container's old name.
   costs the whole value.
 - Blocking reads (`XREAD ... BLOCK`, `TS.READ ... BLOCK`) do not block.
 - The `FT.*` read commands find no index in a session: the snapshot view holds keys, not search indexes.
-- Do not send it inside `MULTI`. It is queued like other connection commands, and takes effect only when `EXEC`
-  runs, after the queued commands have run against live data.
+- Inside `MULTI` it is answered at once with `-ERR PEPPERX.SNAPSHOT.SELECT is not allowed in a transaction`, and
+  nothing is queued.
+- Memory mode has snapshots too; they live in process memory and are lost when the node restarts.
 
 ### `PEPPERX.SCRIPTCONTEXT`
 

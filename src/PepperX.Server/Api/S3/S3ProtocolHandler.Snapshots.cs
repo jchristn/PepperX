@@ -72,6 +72,24 @@ namespace PepperX.Server.Api.S3
             throw new S3Exception(new Error(ErrorCode.MethodNotAllowed, ctx.Request.Key ?? ctx.Request.Bucket));
         }
 
+        private async Task<bool> SnapshotExistsAsync(S3Context ctx, string snapshotName)
+        {
+            try
+            {
+                Snapshot snapshot = await RequireSnapshots().ReadReadyAsync(ctx.Request.Bucket, snapshotName, ctx.Http.Token).ConfigureAwait(false);
+                ctx.Response.Headers.Add(SnapshotHeader, snapshot.Id);
+                return true;
+            }
+            catch (PepperX.Core.Exceptions.PepperXException ex) when (ex.ErrorType == ApiErrorEnum.SnapshotNotFound)
+            {
+                return false;
+            }
+            catch (Exception ex)
+            {
+                throw S3ErrorMapper.Map(ex);
+            }
+        }
+
         private SnapshotService RequireSnapshots()
         {
             return Snapshots ?? throw new PepperX.Core.Exceptions.NotSupportedInModeException(ServerModeEnum.Memory, "Snapshots are not available on this node.");
@@ -81,8 +99,20 @@ namespace PepperX.Server.Api.S3
         {
             SnapshotService snapshots = RequireSnapshots();
             string? versionId = S3VersioningHandler.RequestedVersionId(ctx);
-            (Snapshot snapshot, BackupObjectRecord record) = await snapshots.ReadObjectAsync(ctx.Request.Bucket, snapshotName, ctx.Request.Key, versionId, ctx.Http.Token).ConfigureAwait(false);
+            if (ctx.Request.RequestedPartNumber != null)
+            {
+                Error partError = new Error(ErrorCode.InvalidArgument, S3KeyRules.XmlSafe(ctx.Request.Key));
+                partError.Message = "partNumber cannot be combined with a snapshot read; a snapshot holds whole objects.";
+                throw new S3Exception(partError);
+            }
+            Snapshot snapshot = await snapshots.ReadReadyAsync(ctx.Request.Bucket, snapshotName, ctx.Http.Token).ConfigureAwait(false);
+            BackupObjectRecord? found = await snapshots.ReadEntryAsync(snapshot, ctx.Request.Key, versionId, ctx.Http.Token).ConfigureAwait(false);
             ctx.Response.Headers.Add(SnapshotHeader, snapshot.Id);
+            if (found == null)
+            {
+                throw new S3Exception(versionId != null ? new Error(ErrorCode.NoSuchVersion, S3KeyRules.XmlSafe(ctx.Request.Key), versionId) : new Error(ErrorCode.NoSuchKey, S3KeyRules.XmlSafe(ctx.Request.Key)));
+            }
+            BackupObjectRecord record = found;
             if (record.IsDeleteMarker)
             {
                 ctx.Response.Headers.Add("x-amz-delete-marker", "true");
@@ -112,6 +142,7 @@ namespace PepperX.Server.Api.S3
 
                 S3ConditionalRead.Require(ctx, conditions, ResolveEtag(record.Etag, record.Md5, record.Sha256), record.CreatedUtc);
                 AddValueTypeHeader(ctx, ValueTypeEnum.String);
+                S3ObjectHeaders.AddToResponse(ctx.Response.Headers, record.Attributes);
                 long total = record.SizeBytes;
                 long? offset = null;
                 long? count = null;
@@ -124,6 +155,9 @@ namespace PepperX.Server.Api.S3
                     offset = start;
                     count = end - start + 1;
                 }
+
+                // The stored checksum describes the whole object, so a ranged read reports none, as a live read does.
+                if (!offset.HasValue) S3FlexibleChecksum.AddIfRequested(ctx, record.Attributes);
                 ObjectReadHandle handle = await snapshots.OpenStringAsync(record, offset, count, ctx.Http.Token).ConfigureAwait(false);
                 return new S3Object
                 {
@@ -161,6 +195,8 @@ namespace PepperX.Server.Api.S3
                 }
                 string etag = ResolveEtag(record.Etag, record.Md5, record.Sha256);
                 S3ConditionalRead.Require(ctx, conditions, etag, record.CreatedUtc);
+                S3ObjectHeaders.AddToResponse(ctx.Response.Headers, record.Attributes);
+                S3FlexibleChecksum.AddIfRequested(ctx, record.Attributes);
                 S3ServerLibrary.S3Objects.ObjectMetadata stringHead = new S3ServerLibrary.S3Objects.ObjectMetadata(record.Key, record.CreatedUtc, "\"" + etag + "\"", record.SizeBytes, _Owner);
                 stringHead.ContentType = record.ContentType ?? "application/octet-stream";
                 return stringHead;

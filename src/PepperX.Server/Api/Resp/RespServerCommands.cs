@@ -251,7 +251,7 @@ namespace PepperX.Server.Api.Resp
             if (args.Count != 3) return CommandReply.Error(RedisErrors.WrongArgumentCount("pepperx.snapshot.select"));
             if (state.Transaction.InMulti) return CommandReply.Error("ERR PEPPERX.SNAPSHOT.SELECT is not allowed in a transaction");
             PepperX.Core.Services.SnapshotService? snapshots = _Handler.Snapshots;
-            if (snapshots == null || !snapshots.Available) return CommandReply.Error("ERR snapshots are not available on this node");
+            if (snapshots == null || !snapshots.Supported) return CommandReply.Error("ERR snapshots are not available on this node");
             string container = Text(args[1]);
             string name = Text(args[2]);
             try

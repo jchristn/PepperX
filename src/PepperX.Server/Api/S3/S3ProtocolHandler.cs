@@ -748,6 +748,8 @@ namespace PepperX.Server.Api.S3
 
         private async Task<bool> BucketExistsAsync(S3Context ctx)
         {
+            // HeadBucket naming a snapshot answers for the snapshot: 404 when the bucket has no such ready snapshot.
+            if (RequestedSnapshot(ctx) is string snapshotName) return await SnapshotExistsAsync(ctx, snapshotName).ConfigureAwait(false);
             return await _Containers.ExistsAsync(ctx.Request.Bucket, ctx.Http.Token).ConfigureAwait(false);
         }
 
@@ -1232,9 +1234,9 @@ namespace PepperX.Server.Api.S3
 
         private async Task<S3Object> ObjectReadAsync(S3Context ctx)
         {
-            // S14: a read by part number.
-            if (ctx.Request.RequestedPartNumber is int partNumber) return await PartObjectAsync(ctx, partNumber, false).ConfigureAwait(false);
+            // A snapshot read first, so partNumber can never fall through to live data; then S14, a read by part number.
             if (RequestedSnapshot(ctx) is string snapshotName) return await SnapshotObjectReadAsync(ctx, snapshotName, false).ConfigureAwait(false);
+            if (ctx.Request.RequestedPartNumber is int partNumber) return await PartObjectAsync(ctx, partNumber, false).ConfigureAwait(false);
 
             try
             {
@@ -1423,9 +1425,9 @@ namespace PepperX.Server.Api.S3
 
         private async Task<S3ServerLibrary.S3Objects.ObjectMetadata> ObjectExistsAsync(S3Context ctx)
         {
-            // S14: a HEAD by part number.
-            if (ctx.Request.RequestedPartNumber is int partNumber) return await PartMetadataAsync(ctx, partNumber).ConfigureAwait(false);
+            // A snapshot HEAD first, as for GetObject; then S14, a HEAD by part number.
             if (RequestedSnapshot(ctx) is string snapshotName) return await SnapshotObjectExistsAsync(ctx, snapshotName).ConfigureAwait(false);
+            if (ctx.Request.RequestedPartNumber is int partNumber) return await PartMetadataAsync(ctx, partNumber).ConfigureAwait(false);
 
             try
             {

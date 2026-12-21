@@ -92,7 +92,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | SN20 | UX validation against the implementation | SN12, SN13 | M | Not started |
 | SN21 | DX validation against the implementation | SN4, SN11 | M | Not started |
 | SN22 | Architecture document and block diagrams | SN0 | M | Not started |
-| SN23 | RESP and S3 compatibility documents | SN4 | S | Not started |
+| SN23 | RESP and S3 compatibility documents | SN4 | S | Done on branch |
 
 ~~**Milestones.** M1: SN0 to SN4, SN7, SN11, SN14 (snapshots in Durable mode). M2: SN5, SN6, SN8, SN10 (clones and
 rollback). M3: SN9, SN12, SN13, SN15 to SN17.~~ No milestones: work is ordered by dependency only, and the maintainer
@@ -853,22 +853,32 @@ Log:
 
 ### SN23. RESP and S3 compatibility documents
 
-Status: Not started · Depends on: SN4 · Size: S
+Status: Done on branch · Depends on: SN4 · Size: S
 
 Asked for by the maintainer with S6 (2026-12-20).
 
-- [ ] SN23.1 `docs/RESP_COMPATIBILITY.md`: every Redis command family and how far PepperX supports it, what behaves
+- [x] SN23.1 `docs/RESP_COMPATIBILITY.md`: every Redis command family and how far PepperX supports it, what behaves
       differently, what is not supported, and every command beyond Redis (`PEPPERX.*`, including
       `PEPPERX.SNAPSHOT.SELECT`), each with syntax, replies, and errors.
-- [ ] SN23.2 `docs/S3_COMPATIBILITY.md`: every S3 operation and how far PepperX supports it, differences, what is not
+- [x] SN23.2 `docs/S3_COMPATIBILITY.md`: every S3 operation and how far PepperX supports it, differences, what is not
       supported, and every extension beyond S3 (headers, query parameters such as `x-pepperx-snapshot` and `?snapshot=`).
-- [ ] SN23.3 Linked from `docs/README.md`, `RESP_API.md`, `S3_API.md`, and `README.md`.
+- [x] SN23.3 Linked from `docs/README.md`, `RESP_API.md`, `S3_API.md`, and `README.md`.
 
 Acceptance: a developer can tell from either document alone whether a command or operation works and how it differs.
 
 Log:
 
-- (none yet)
+- 2026-12-20: `docs/RESP_COMPATIBILITY.md` lists every Redis 8.12.1 command family (389 of 461 commands answered, the 72
+  others named), the subcommands not implemented, the differences, and the four `PEPPERX.*` commands with syntax,
+  replies, and errors, including what each kind of command answers in a `PEPPERX.SNAPSHOT.SELECT` session.
+  `docs/S3_COMPATIBILITY.md` lists every S3 operation and how it is answered, the refused subresources and headers, the
+  differences from Amazon S3, and every extension. Both are linked from `docs/README.md`, `RESP_API.md`, `S3_API.md`,
+  and `README.md`.
+- 2026-12-20: Fixed what writing them found, so the documents describe the fixed behaviour. `PEPPERX.SNAPSHOT.SELECT`
+  in `MULTI` is now refused at once instead of being queued. S3 checks for a snapshot before `partNumber`, and refuses
+  the pair with 400. Snapshot reads return user metadata, content headers, and the stored checksum. `HeadBucket` looks
+  the snapshot up. An unknown `versionId` gives `NoSuchVersion`. `SCAN ... TYPE` in a session uses Redis's module type
+  names. RESP reads existing snapshots when `Snapshots.Enabled` is false, as REST and S3 do. Covered by T-SNP-66.
 
 ## Rollout
 

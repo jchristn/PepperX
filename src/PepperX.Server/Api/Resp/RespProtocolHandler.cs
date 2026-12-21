@@ -177,7 +177,7 @@ namespace PepperX.Server.Api.Resp
 
         private static readonly HashSet<string> _ImmediateInMulti = new HashSet<string>(StringComparer.Ordinal)
         {
-            "exec", "discard", "multi", "watch", "quit", "reset", "pepperx.scriptcontext", "pepperx.scriptdenials"
+            "exec", "discard", "multi", "watch", "quit", "reset", "pepperx.scriptcontext", "pepperx.scriptdenials", "pepperx.snapshot.select"
         };
 
         private static readonly HashSet<string> _ScriptCommandNames = new HashSet<string>(StringComparer.Ordinal)

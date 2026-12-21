@@ -243,16 +243,8 @@ namespace PepperX.Server.Api.Resp
 
         private static string RedisTypeName(ValueTypeEnum type)
         {
-            switch (type)
-            {
-                case ValueTypeEnum.String: return "string";
-                case ValueTypeEnum.Hash: return "hash";
-                case ValueTypeEnum.List: return "list";
-                case ValueTypeEnum.Set: return "set";
-                case ValueTypeEnum.SortedSet: return "zset";
-                case ValueTypeEnum.Stream: return "stream";
-                default: return type.ToString().ToLowerInvariant();
-            }
+            // The names TYPE and SCAN ... TYPE use on live data, Redis 8 module types included.
+            return PepperX.Core.Memory.Engine.MemoryKeyOperations.TypeName(type);
         }
 
         #endregion
