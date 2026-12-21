@@ -25,7 +25,27 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
             {
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
                 new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
-                new SchemaMigration(3, "Protection policies published to tenants", Version3())
+                new SchemaMigration(3, "Protection policies published to tenants", Version3()),
+                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4())
+            };
+        }
+
+        private static List<string> Version4()
+        {
+            // backupownership was created by version 1 and never written, so it is replaced rather than altered.
+            return new List<string>
+            {
+                "IF OBJECT_ID(N'backupownership', N'U') IS NOT NULL DROP TABLE backupownership",
+                "IF OBJECT_ID(N'backupownership', N'U') IS NULL CREATE TABLE backupownership (\n    id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n    guid NVARCHAR(64) NOT NULL,\n    backupid NVARCHAR(64) NOT NULL,\n    tenantguid NVARCHAR(64) NOT NULL,\n    containerguid NVARCHAR(64) NULL,\n    containername NVARCHAR(64) NULL,\n    backendname NVARCHAR(64) NULL,\n    active BIT NOT NULL DEFAULT 1,\n    createdutc DATETIME2(7) NOT NULL,\n    lastupdateutc DATETIME2(7) NOT NULL\n)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_backupownership_guid' AND object_id = OBJECT_ID(N'backupownership')) CREATE UNIQUE INDEX ux_backupownership_guid ON backupownership (guid)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_backupownership_backup' AND object_id = OBJECT_ID(N'backupownership')) CREATE UNIQUE INDEX ux_backupownership_backup ON backupownership (backupid)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_backupownership_tenant_created' AND object_id = OBJECT_ID(N'backupownership')) CREATE INDEX ix_backupownership_tenant_created ON backupownership (tenantguid, createdutc, id)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_backupownership_tenant_container' AND object_id = OBJECT_ID(N'backupownership')) CREATE INDEX ix_backupownership_tenant_container ON backupownership (tenantguid, containername)",
+                "IF OBJECT_ID(N'snapshotownership', N'U') IS NULL CREATE TABLE snapshotownership (\n    id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n    guid NVARCHAR(64) NOT NULL,\n    snapshotid NVARCHAR(64) NOT NULL,\n    tenantguid NVARCHAR(64) NOT NULL,\n    containerguid NVARCHAR(64) NULL,\n    containername NVARCHAR(64) NULL,\n    backendname NVARCHAR(64) NULL,\n    active BIT NOT NULL DEFAULT 1,\n    createdutc DATETIME2(7) NOT NULL,\n    lastupdateutc DATETIME2(7) NOT NULL\n)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_snapshotownership_guid' AND object_id = OBJECT_ID(N'snapshotownership')) CREATE UNIQUE INDEX ux_snapshotownership_guid ON snapshotownership (guid)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_snapshotownership_snapshot' AND object_id = OBJECT_ID(N'snapshotownership')) CREATE UNIQUE INDEX ux_snapshotownership_snapshot ON snapshotownership (snapshotid)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_snapshotownership_tenant_created' AND object_id = OBJECT_ID(N'snapshotownership')) CREATE INDEX ix_snapshotownership_tenant_created ON snapshotownership (tenantguid, createdutc, id)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_snapshotownership_tenant_container' AND object_id = OBJECT_ID(N'snapshotownership')) CREATE INDEX ix_snapshotownership_tenant_container ON snapshotownership (tenantguid, containername)"
             };
         }
 

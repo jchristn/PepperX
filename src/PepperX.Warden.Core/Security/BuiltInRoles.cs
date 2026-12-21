@@ -113,7 +113,7 @@ namespace PepperX.Warden.Core.Security
             ResourceTypeEnum[] containerTree = new ResourceTypeEnum[]
             {
                 ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.ObjectVersion, ResourceTypeEnum.SearchIndex,
-                ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics
+                ResourceTypeEnum.Backup, ResourceTypeEnum.Analytics, ResourceTypeEnum.Snapshot
             };
             OperationTypeEnum[] read = new OperationTypeEnum[] { OperationTypeEnum.Read };
 
@@ -132,7 +132,7 @@ namespace PepperX.Warden.Core.Security
                 {
                     Permit("Audit: read identity, audit, and request history", identityAndHistory, read)
                 }),
-                new BuiltInRoleDefinition(ContainerAdmin, "Every operation on the assigned container and its contents (including permanently deleting object versions), backups, and analytics.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
+                new BuiltInRoleDefinition(ContainerAdmin, "Every operation on the assigned container and its contents (including permanently deleting object versions), backups, snapshots, and analytics.", ResourceScopeEnum.Resource, new List<BuiltInPermissionDefinition>
                 {
                     Permit("Container administration", containerTree, new OperationTypeEnum[] { OperationTypeEnum.All })
                 }),

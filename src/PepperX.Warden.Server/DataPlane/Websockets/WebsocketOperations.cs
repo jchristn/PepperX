@@ -3,10 +3,12 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
     using System;
     using System.Collections.Generic;
     using System.Collections.Specialized;
+    using System.Net.Http;
     using System.Text;
     using System.Text.Json.Nodes;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Responses;
@@ -34,6 +36,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
         private static readonly OperationScope _ObjectRead = OperationScopeMap.ClassifyWebSocket("ObjectRead");
         private readonly RestContainerApi _Containers;
         private readonly RestCollectionRoutes _Collections;
+        private readonly RestSnapshotRoutes _Snapshots;
 
         /// <summary>
         /// Instantiate.
@@ -45,6 +48,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             Surface = surface ?? throw new ArgumentNullException(nameof(surface));
             _Containers = new RestContainerApi(surface);
             _Collections = new RestCollectionRoutes(surface, _Containers);
+            _Snapshots = new RestSnapshotRoutes(surface, _Containers);
         }
 
         /// <summary>
@@ -113,6 +117,14 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 case "BackupDelete":
                 case "BackupRestore":
                     return await BackupByIdAsync(request, state, context, scope, token).ConfigureAwait(false);
+                case "SnapshotList":
+                    if (String.IsNullOrEmpty(request.Container)) return await SnapshotListAllAsync(request, state, context, scope, token).ConfigureAwait(false);
+                    return await SnapshotAsync(request, state, context, scope, token).ConfigureAwait(false);
+                case "SnapshotCreate":
+                case "SnapshotRead":
+                case "SnapshotObjectList":
+                case "SnapshotObjectRead":
+                    return await SnapshotAsync(request, state, context, scope, token).ConfigureAwait(false);
             }
 
             if (scope.ResourceParameter == "container") return await ContainerOperationAsync(request, state, context, scope, token).ConfigureAwait(false);
@@ -450,6 +462,61 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             GatewayDecision decision = await _Collections.BackupByIdAsync(Gateway(context, method, path, null, body), state, context, scope, id, path, token).ConfigureAwait(false);
             request.Container = null;
             return Continue(request, state, decision, null);
+        }
+
+        private async Task<WebsocketDispatch> SnapshotAsync(WebsocketRequest request, RestRequestState state, RequestContext context, OperationScope scope, CancellationToken token)
+        {
+            string? name = request.Container;
+            if (String.IsNullOrEmpty(name)) return BadRequest("Container is required.");
+            bool create = request.Operation == "SnapshotCreate";
+
+            // A snapshot outlives its container: the read operations also take the name of one the tenant deleted.
+            FrontendContainer? container = await RestSnapshotRoutes.FindAsync(Surface, context.TenantId!, name, !create, token).ConfigureAwait(false);
+            AuthorizationDecision decision = await Surface.AuthorizeAsync(context, scope, container?.Id, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, decision), null);
+            if (container == null)
+            {
+                Surface.AuditNotFound(context, scope, "The container does not exist.");
+                return Answer(state, Surface.Error(state, context, 404, "NotFound", "The container does not exist."), null);
+            }
+
+            state.Target = state.Touch(container);
+            if (request.Operation == "SnapshotList" || request.Operation == "SnapshotObjectList")
+            {
+                JsonObject? body = request.BodyObject();
+                if (body == null) return BadRequest("Body must be an object.");
+                CapMax(body);
+            }
+
+            if (create)
+            {
+                JsonObject? body = request.Body as JsonObject;
+                state.AcceptedAudit = RestSnapshotRoutes.AuditOf(context, "SnapshotCreate", container, body == null ? null : RestPayload.GetString(body, "Name"));
+                state.AcceptedOwnership = PendingOwnership.Record(OwnershipKindEnum.Snapshot, container, "Id");
+            }
+
+            RestRewriteModeEnum mode = request.Operation == "SnapshotObjectRead" ? RestRewriteModeEnum.ErrorsOnly : RestRewriteModeEnum.Json;
+            RestSurface.Fill(state, context);
+            return WebsocketDispatch.Send(WebsocketEnvelope.Canonical(request, container.BackendName), Pending(request, state, mode));
+        }
+
+        private async Task<WebsocketDispatch> SnapshotListAllAsync(WebsocketRequest request, RestRequestState state, RequestContext context, OperationScope scope, CancellationToken token)
+        {
+            // The node's SnapshotList without a Container lists every container's snapshots with no filter, so Warden
+            // answers from the node's REST list filtered to the containers whose snapshots the caller may read.
+            AuthorizationDecision decision = await Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, decision), null);
+            JsonObject? body = request.BodyObject();
+            if (body == null) return BadRequest("Body must be an object.");
+            List<FrontendContainer> selected = await _Snapshots.SelectAsync(context, decision.Bypass, null, null, token).ConfigureAwait(false);
+            if (selected.Count > 1000) return Answer(state, Surface.Error(state, context, 400, "TooManyContainers", "The list would span more than 1000 containers; name one in Container."), null);
+            foreach (FrontendContainer container in selected) state.Touch(container);
+            CapMax(body);
+            string query = Mcp.McpToolRouter.SnapshotListQuery(selected, RestPayload.GetInt(body, "MaxResults"), RestPayload.GetString(body, "ContinuationToken"), RestPayload.GetString(body, "Kind"));
+            BackendResult read = await Surface.Node.SendAsync(HttpMethod.Get, "/v1.0/snapshots?" + query, null, "snapshot.list", token).ConfigureAwait(false);
+            if (read.Outcome == BackendOutcomeEnum.Unavailable) return Answer(state, Surface.Error(state, context, 503, "BackendUnavailable", "The node did not answer."), null);
+            string text = Surface.Rewriter.RewriteJson(read.Body, state.Containers, read.IsSuccess);
+            return Answer(state, Surface.Answer(state, context, read.StatusCode, text, null), null);
         }
 
         private WebsocketDispatch Continue(WebsocketRequest request, RestRequestState state, GatewayDecision decision, JsonNode? emptyResult)

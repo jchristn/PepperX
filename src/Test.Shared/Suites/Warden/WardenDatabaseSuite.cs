@@ -26,7 +26,7 @@ namespace Test.Shared.Suites.Warden
             "userrolemaps", "credentialscopeassignments", "credentialscopeoperations", "credentialscoperesourcetypes",
             "permissions", "permissionresourcetypes", "permissionoperationtypes", "rolepermissionmaps", "auditrecords",
             "requesthistory", "requesthistoryheaders", "requestnonces", "containers", "containerrespindexes", "protectionpolicypublications",
-            "backupownership", "mcpsessions", "leases", "authzversion"
+            "backupownership", "snapshotownership", "mcpsessions", "leases", "authzversion"
         };
 
         /// <summary>
@@ -41,9 +41,9 @@ namespace Test.Shared.Suites.Warden
                 displayName: "Warden database (" + p + ")",
                 cases: new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("WardenDatabase", "MigrateFromEmpty", p + ": a new database gets every table at schema version 3", _ => WithDatabaseAsync(async db =>
+                    new TestCaseDescriptor("WardenDatabase", "MigrateFromEmpty", p + ": a new database gets every table at schema version 4", _ => WithDatabaseAsync(async db =>
                     {
-                        Check.Equal(3, db.SchemaVersion, "schema version");
+                        Check.Equal(4, db.SchemaVersion, "schema version");
                         foreach (string table in Tables)
                         {
                             DataTable count = await db.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM " + table).ConfigureAwait(false);
@@ -51,7 +51,7 @@ namespace Test.Shared.Suites.Warden
                         }
 
                         DataTable applied = await db.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                        Check.Equal(3L, RowReader.GetInt64(applied.Rows[0], "c"), "three migrations recorded");
+                        Check.Equal(4L, RowReader.GetInt64(applied.Rows[0], "c"), "four migrations recorded");
                     })),
 
                     new TestCaseDescriptor("WardenDatabase", "SecondStart", p + ": initializing an existing database changes nothing", async _ =>
@@ -66,9 +66,9 @@ namespace Test.Shared.Suites.Warden
 
                             await using (DatabaseDriverBase second = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
                             {
-                                Check.Equal(3, second.SchemaVersion, "schema version");
+                                Check.Equal(4, second.SchemaVersion, "schema version");
                                 DataTable applied = await second.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                                Check.Equal(3L, RowReader.GetInt64(applied.Rows[0], "c"), "still three migrations recorded");
+                                Check.Equal(4L, RowReader.GetInt64(applied.Rows[0], "c"), "still four migrations recorded");
                                 DataTable tenants = await second.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM tenants").ConfigureAwait(false);
                                 Check.Equal(1L, RowReader.GetInt64(tenants.Rows[0], "c"), "data kept");
                             }
@@ -90,12 +90,13 @@ namespace Test.Shared.Suites.Warden
                                 await first.AuditRecords.CreateAsync(old).ConfigureAwait(false);
                                 await first.ExecuteQueryAsync("ALTER TABLE auditrecords DROP COLUMN details").ConfigureAwait(false);
                                 await first.ExecuteQueryAsync("DROP TABLE protectionpolicypublications").ConfigureAwait(false);
+                                await first.ExecuteQueryAsync("DROP TABLE snapshotownership").ConfigureAwait(false);
                                 await first.ExecuteQueryAsync("DELETE FROM schema_migrations WHERE version >= 2").ConfigureAwait(false);
                             }
 
                             await using (DatabaseDriverBase second = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
                             {
-                                Check.Equal(3, second.SchemaVersion, "schema version after the upgrade");
+                                Check.Equal(4, second.SchemaVersion, "schema version after the upgrade");
                                 AuditRecord? kept = await second.AuditRecords.ReadAsync(old.Id).ConfigureAwait(false);
                                 Check.Equal("before the upgrade", kept?.StatusDescription, "the record from before the upgrade");
                                 Check.True(kept!.Details == null, "it has no details");
@@ -121,9 +122,9 @@ namespace Test.Shared.Suites.Warden
                             List<Task<DatabaseDriverBase>> starts = new List<Task<DatabaseDriverBase>>();
                             for (int i = 0; i < 4; i++) starts.Add(Task.Run(() => WardenTestDatabase.OpenAsync(settings)));
                             drivers.AddRange(await Task.WhenAll(starts).ConfigureAwait(false));
-                            foreach (DatabaseDriverBase d in drivers) Check.Equal(3, d.SchemaVersion, "schema version");
+                            foreach (DatabaseDriverBase d in drivers) Check.Equal(4, d.SchemaVersion, "schema version");
                             DataTable applied = await drivers[0].ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                            Check.Equal(3L, RowReader.GetInt64(applied.Rows[0], "c"), "three migrations recorded");
+                            Check.Equal(4L, RowReader.GetInt64(applied.Rows[0], "c"), "four migrations recorded");
                         }
                         finally
                         {
@@ -131,6 +132,34 @@ namespace Test.Shared.Suites.Warden
                             await WardenTestDatabase.DropAsync(settings).ConfigureAwait(false);
                         }
                     }),
+
+                    new TestCaseDescriptor("WardenDatabase", "Ownership", p + ": snapshot and backup ownership records are kept once, read, listed by container, and deleted", _ => WithDatabaseAsync(async db =>
+                    {
+                        foreach (OwnershipKindEnum kind in new OwnershipKindEnum[] { OwnershipKindEnum.Snapshot, OwnershipKindEnum.Backup })
+                        {
+                            string prefix = kind == OwnershipKindEnum.Snapshot ? "snp_" : "bkp_";
+                            OwnershipRecord first = new OwnershipRecord { Kind = kind, ResourceId = prefix + "1", TenantId = "ten_a", ContainerId = "wct_1", ContainerName = "orders", BackendName = "wx-0001" };
+                            await db.Ownership.RecordAsync(first).ConfigureAwait(false);
+                            OwnershipRecord again = new OwnershipRecord { Kind = kind, ResourceId = prefix + "1", TenantId = "ten_b", ContainerId = "wct_9", ContainerName = "other", BackendName = "wx-0009" };
+                            await db.Ownership.RecordAsync(again).ConfigureAwait(false);
+                            await db.Ownership.RecordAsync(new OwnershipRecord { Kind = kind, ResourceId = prefix + "2", TenantId = "ten_a", ContainerId = "wct_1", ContainerName = "orders", BackendName = "wx-0001" }).ConfigureAwait(false);
+                            await db.Ownership.RecordAsync(new OwnershipRecord { Kind = kind, ResourceId = prefix + "3", TenantId = "ten_a", ContainerId = "wct_2", ContainerName = "orders", BackendName = "wx-0002" }).ConfigureAwait(false);
+
+                            OwnershipRecord? read = await db.Ownership.ReadAsync(kind, prefix + "1").ConfigureAwait(false);
+                            Check.Equal("ten_a", read?.TenantId, kind + ": the first owner stays");
+                            Check.Equal("wx-0001", read?.BackendName, kind + ": backend name");
+                            Check.Equal("orders", read?.ContainerName, kind + ": frontend name");
+                            List<OwnershipRecord> containers = await db.Ownership.ListContainersAsync(kind, "ten_a").ConfigureAwait(false);
+                            Check.Equal(2, containers.Count, kind + ": one entry per container");
+                            Check.Equal(0, (await db.Ownership.ListContainersAsync(kind, "ten_b").ConfigureAwait(false)).Count, kind + ": the other tenant has none");
+                            await db.Ownership.DeleteAsync(kind, prefix + "1").ConfigureAwait(false);
+                            Check.True(await db.Ownership.ReadAsync(kind, prefix + "1").ConfigureAwait(false) == null, kind + ": deleted");
+                        }
+
+                        await db.Tenants.PurgeAuxiliaryAsync("ten_a").ConfigureAwait(false);
+                        Check.Equal(0, (await db.Ownership.ListContainersAsync(OwnershipKindEnum.Snapshot, "ten_a").ConfigureAwait(false)).Count, "the tenant purge removes snapshot ownership");
+                        Check.Equal(0, (await db.Ownership.ListContainersAsync(OwnershipKindEnum.Backup, "ten_a").ConfigureAwait(false)).Count, "the tenant purge removes backup ownership");
+                    })),
 
                     new TestCaseDescriptor("WardenDatabase", "TypeRoundTrip", p + ": strings, text, integers, doubles, booleans, timestamps, and nulls round trip", _ => WithDatabaseAsync(async db =>
                     {

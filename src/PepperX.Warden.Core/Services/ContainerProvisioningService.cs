@@ -55,6 +55,12 @@ namespace PepperX.Warden.Core.Services
         /// </summary>
         public IBackendContainerClient Backend { get; }
 
+        /// <summary>
+        /// Snapshot and backup ownership (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null. When set, a delete first
+        /// records the owner of every snapshot and backup the node holds of the container, so the tenant keeps them.
+        /// </summary>
+        public OwnershipService? Ownership { get; set; } = null;
+
         private const string _Header = "[ContainerProvisioning] ";
         private readonly DatabaseDriverBase _Database;
         /// <summary>
@@ -127,7 +133,34 @@ namespace PepperX.Warden.Core.Services
             string? problem = AdminFlagPolicy.IsSystemAdministrator(context) ? null : await ProtectionProblemAsync(tenantId, body, token).ConfigureAwait(false);
             if (problem != null) return Fail(ContainerOperationResultEnum.Invalid, 403, ProtectionNotAllowed, problem, name, decision);
 
-            return await ProvisionAsync(context, tenantId, name, body, context.Authentication.PrincipalId, decision, token).ConfigureAwait(false);
+            return await ProvisionAsync(context, tenantId, name, body, context.Authentication.PrincipalId, decision, null, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Create a container in the request's tenant as a clone (SNAPSHOTS_AND_CLONES_PLAN.md SN13): the same flow as
+        /// <see cref="CreateAsync"/> (name rules, <c>Container:Create</c>, a <c>Provisioning</c> record with a fresh backend
+        /// name, activation or removal), except that the node creates the container itself when <paramref name="create"/>
+        /// asks it to clone into the backend name it is given. The caller authorizes the source first.
+        /// </summary>
+        /// <param name="context">The authenticated request with its tenant resolved.</param>
+        /// <param name="name">Frontend name of the new container.</param>
+        /// <param name="create">Asks the node to create the clone under a backend name, and returns its answer.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The result; on success the node's status (201 or 202) with the active container and the node's answer
+        /// in <see cref="ContainerOperationResult.Backend"/>. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="create"/> is null.</exception>
+        public async Task<ContainerOperationResult> CloneAsync(RequestContext context, string name, Func<string, CancellationToken, Task<BackendResult>> create, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(create);
+            string? tenantId = context.TenantId;
+            if (String.IsNullOrEmpty(tenantId)) return NoTenant();
+            ContainerOperationResult? invalid = CheckName(name, "name");
+            if (invalid != null) return invalid;
+
+            AuthorizationDecision decision = await _Evaluator.AuthorizeAsync(context, CreateScope, null, token).ConfigureAwait(false);
+            if (!decision.IsPermitted) return Denied(decision, name);
+            return await ProvisionAsync(context, tenantId, name, null, context.Authentication.PrincipalId, decision, create, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -145,7 +178,7 @@ namespace PepperX.Warden.Core.Services
             ArgumentException.ThrowIfNullOrEmpty(tenantId);
             ContainerOperationResult? invalid = CheckName(name, "name");
             if (invalid != null) return invalid;
-            return await ProvisionAsync(null, tenantId, name, null, null, null, token).ConfigureAwait(false);
+            return await ProvisionAsync(null, tenantId, name, null, null, null, null, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -187,6 +220,8 @@ namespace PepperX.Warden.Core.Services
             }
 
             await Namespace.InvalidateAsync(container, token).ConfigureAwait(false);
+            OwnershipService? ownership = Ownership;
+            if (ownership != null) await ownership.RetireAsync(container, token).ConfigureAwait(false);
             BackendResult answer = await Backend.DeleteAsync(container.BackendName, force, token).ConfigureAwait(false);
             BackendOutcomeEnum gone = answer.Outcome;
             if (gone == BackendOutcomeEnum.Unavailable)
@@ -340,7 +375,7 @@ namespace PepperX.Warden.Core.Services
             return null;
         }
 
-        private async Task<ContainerOperationResult> ProvisionAsync(RequestContext? context, string tenantId, string name, string? body, string? createdBy, AuthorizationDecision? decision, CancellationToken token)
+        private async Task<ContainerOperationResult> ProvisionAsync(RequestContext? context, string tenantId, string name, string? body, string? createdBy, AuthorizationDecision? decision, Func<string, CancellationToken, Task<BackendResult>>? create, CancellationToken token)
         {
             FrontendContainer? existing = await _Database.Containers.ReadByNameAsync(tenantId, name, token).ConfigureAwait(false);
             if (existing != null) return Exists(name, decision);
@@ -365,13 +400,15 @@ namespace PepperX.Warden.Core.Services
 
             for (int attempt = 0; ; attempt++)
             {
-                BackendResult answer = await Backend.CreateAsync(created.BackendName, body, token).ConfigureAwait(false);
+                BackendResult answer = create != null
+                    ? await create(created.BackendName, token).ConfigureAwait(false)
+                    : await Backend.CreateAsync(created.BackendName, body, token).ConfigureAwait(false);
                 if (answer.Outcome == BackendOutcomeEnum.Success)
                 {
                     return await ActivateAsync(context, created, answer, decision, token).ConfigureAwait(false);
                 }
 
-                if (answer.Outcome == BackendOutcomeEnum.Conflict && attempt == 0 && !CannotProtect(answer))
+                if (answer.Outcome == BackendOutcomeEnum.Conflict && attempt == 0 && !CannotProtect(answer) && create == null)
                 {
                     string fresh = ContainerNameRules.NewBackendName(Namespace.Options.BackendPrefix);
                     if (await _Database.Containers.ChangeBackendNameAsync(tenantId, created.Id, fresh, token).ConfigureAwait(false))
@@ -397,7 +434,9 @@ namespace PepperX.Warden.Core.Services
                 }
 
                 await _Database.Containers.DeleteInStateAsync(tenantId, created.Id, ContainerStateEnum.Provisioning, token).ConfigureAwait(false);
-                int status = answer.Outcome == BackendOutcomeEnum.Rejected || CannotProtect(answer) ? answer.StatusCode : (answer.Outcome == BackendOutcomeEnum.Unavailable ? 503 : 502);
+                // A clone's refusal (no such snapshot, snapshots not kept in this mode) is the node's own answer.
+                bool relayed = answer.Outcome == BackendOutcomeEnum.Rejected || CannotProtect(answer) || (create != null && answer.Outcome != BackendOutcomeEnum.Unavailable && answer.StatusCode > 0);
+                int status = relayed ? answer.StatusCode : (answer.Outcome == BackendOutcomeEnum.Unavailable ? 503 : 502);
                 await AuditAsync(AuditEventTypeEnum.ContainerProvisionFailed, context, created, status, "container " + created.Name + " not created: the node answered " + answer, token).ConfigureAwait(false);
                 if (CannotProtect(answer) && (context == null || !AdminFlagPolicy.IsSystemAdministrator(context)))
                     return Fail(ContainerOperationResultEnum.BackendRejected, status, "PolicyUnsatisfiable", PolicyNotAvailable, name, decision);
@@ -427,7 +466,8 @@ namespace PepperX.Warden.Core.Services
 
             await Namespace.InvalidateAsync(now, token).ConfigureAwait(false);
             await AuditAsync(AuditEventTypeEnum.ContainerProvisioned, context, now, 201, "container " + now.Name + " created", token).ConfigureAwait(false);
-            ContainerOperationResult ok = ContainerOperationResult.Ok(201, now, "Created.");
+            int status = answer.IsSuccess && (answer.StatusCode == 201 || answer.StatusCode == 202) ? answer.StatusCode : 201;
+            ContainerOperationResult ok = ContainerOperationResult.Ok(status, now, "Created.");
             ok.Decision = decision;
             ok.Backend = answer;
             return ok;

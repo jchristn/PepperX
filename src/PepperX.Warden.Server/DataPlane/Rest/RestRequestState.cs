@@ -50,6 +50,12 @@ namespace PepperX.Warden.Server.DataPlane.Rest
         public AuditRecord? AcceptedAudit { get; set; } = null;
 
         /// <summary>
+        /// Snapshot or backup ownership to record, or forget, when the node accepts the request
+        /// (<see cref="RestSurface.SettleOwnershipAsync"/>), or null.
+        /// </summary>
+        public PendingOwnership? AcceptedOwnership { get; set; } = null;
+
+        /// <summary>
         /// Whether errors of the node must not say how many storage nodes there are.
         /// </summary>
         public bool HidesCluster { get; set; } = false;

@@ -25,7 +25,7 @@ namespace PepperX.Warden.Core.Backend
     /// go to one node and move to the next when it cannot be connected to (<see cref="NodeEndpointList"/>). Each call is
     /// counted on <c>warden_backend_calls_total</c> (surface <c>container</c>) and traced. Thread-safe.
     /// </summary>
-    public sealed class RestBackendContainerClient : IBackendContainerClient, IBackendPolicyClient, IDisposable
+    public sealed class RestBackendContainerClient : IBackendContainerClient, IBackendPolicyClient, IBackendOwnershipReader, IDisposable
     {
         /// <summary>
         /// Base URL, without a trailing slash: the node calls go to now.
@@ -197,6 +197,66 @@ namespace PepperX.Warden.Core.Backend
             }
 
             throw new BackendUnavailableException("Container listing did not end after " + _MaxPages + " pages.");
+        }
+
+        /// <inheritdoc />
+        public Task<List<string>> ListSnapshotIdsAsync(string backendName, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(backendName);
+            return ListIdsAsync("/v1.0/snapshots?container=" + Uri.EscapeDataString(backendName), "snapshots", token);
+        }
+
+        /// <inheritdoc />
+        public Task<List<string>> ListBackupIdsAsync(string backendName, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(backendName);
+            return ListIdsAsync("/v1.0/backups?container=" + Uri.EscapeDataString(backendName), "backups", token);
+        }
+
+        private async Task<List<string>> ListIdsAsync(string path, string operation, CancellationToken token)
+        {
+            List<string> ids = new List<string>();
+            string? continuation = null;
+            for (int page = 0; page < _MaxPages; page++)
+            {
+                string url = path + "&maxResults=" + _PageSize.ToString(CultureInfo.InvariantCulture);
+                if (continuation != null) url += "&continuationToken=" + Uri.EscapeDataString(continuation);
+                BackendResult result = await SendAsync(baseUrl => new HttpRequestMessage(HttpMethod.Get, baseUrl + url), operation, token).ConfigureAwait(false);
+
+                // A node that keeps no snapshots or backups (Memory mode, no metadata database) holds none.
+                if (result.StatusCode == 409 || result.StatusCode == 501) return ids;
+                if (!result.IsSuccess || String.IsNullOrEmpty(result.Body)) throw new BackendUnavailableException("Listing " + operation + " failed: " + (result.Message ?? result.ToString()));
+                bool end;
+                try
+                {
+                    using (JsonDocument doc = JsonDocument.Parse(result.Body))
+                    {
+                        JsonElement root = doc.RootElement;
+                        JsonElement objects;
+                        if (TryGet(root, "Objects", out objects) && objects.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (JsonElement item in objects.EnumerateArray())
+                            {
+                                JsonElement id;
+                                if (TryGet(item, "Id", out id) && id.ValueKind == JsonValueKind.String && !String.IsNullOrEmpty(id.GetString())) ids.Add(id.GetString()!);
+                            }
+                        }
+
+                        JsonElement endElement;
+                        JsonElement tokenElement;
+                        end = !TryGet(root, "EndOfResults", out endElement) || endElement.ValueKind != JsonValueKind.False;
+                        continuation = TryGet(root, "ContinuationToken", out tokenElement) && tokenElement.ValueKind == JsonValueKind.String ? tokenElement.GetString() : null;
+                    }
+                }
+                catch (JsonException ex)
+                {
+                    throw new BackendUnavailableException("Listing " + operation + " was not valid JSON.", ex);
+                }
+
+                if (end || String.IsNullOrEmpty(continuation)) return ids;
+            }
+
+            throw new BackendUnavailableException("Listing " + operation + " did not end after " + _MaxPages + " pages.");
         }
 
         /// <inheritdoc />

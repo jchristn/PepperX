@@ -123,6 +123,15 @@ namespace PepperX.Warden.Core.Enums
         /// them, <c>Create</c> loads them, <c>Delete</c> removes them, and <c>Admin</c> kills a running one or restores
         /// libraries from a dump. The commands inside a script need their own permissions.
         /// </summary>
-        Script
+        Script,
+
+        /// <summary>
+        /// Snapshots of a container, and clones made from them (<c>SNAPSHOTS_AND_CLONES_PLAN.md</c> SN13). Scopable to
+        /// the container the snapshot was taken of. <c>Read</c> lists and reads snapshots and their objects (and clones
+        /// from one, with <c>Container:Create</c>), <c>Create</c> takes one (and clones a container as it is now),
+        /// <c>Delete</c> removes one, and <c>Admin</c> rolls a container back, restores from a snapshot, and changes
+        /// snapshot schedules.
+        /// </summary>
+        Snapshot
     }
 }

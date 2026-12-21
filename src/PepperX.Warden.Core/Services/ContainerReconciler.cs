@@ -40,6 +40,12 @@ namespace PepperX.Warden.Core.Services
         public Func<bool>? ShouldRun { get; set; } = null;
 
         /// <summary>
+        /// Snapshot and backup ownership (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>), or null. When set, finishing an
+        /// interrupted delete first records the owner of every snapshot and backup the node still holds of the container.
+        /// </summary>
+        public OwnershipService? Ownership { get; set; } = null;
+
+        /// <summary>
         /// Delay before the first pass after <see cref="Start"/>. Default 15 seconds; minimum 0.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
@@ -247,6 +253,8 @@ namespace PepperX.Warden.Core.Services
                     }
                     else
                     {
+                        OwnershipService? ownership = Ownership;
+                        if (ownership != null) await ownership.RetireAsync(container, token).ConfigureAwait(false);
                         changed = await _Database.Containers.DeleteInStateAsync(container.TenantId, container.Id, ContainerStateEnum.Deleting, token).ConfigureAwait(false);
                         kind = ReconcileFindingKindEnum.DeleteCompleted;
                         eventType = AuditEventTypeEnum.ContainerDeleted;

@@ -5,7 +5,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
 
     /// <summary>
     /// One client request envelope as Warden reads it (W11.2): the operation by its canonical name and its
-    /// classification, and the fields PepperX reads (<c>Container</c>, <c>Key</c>, <c>KeyBase64</c>, <c>VersionId</c>, <c>Body</c>), each
+    /// classification, and the fields PepperX reads (<c>Container</c>, <c>Snapshot</c>, <c>Key</c>, <c>KeyBase64</c>, <c>VersionId</c>, <c>Body</c>), each
     /// taken once whatever its spelling, so the node sees exactly what Warden classified. Built by
     /// <see cref="WebsocketEnvelope.ReadRequest"/>. Not thread-safe.
     /// </summary>
@@ -30,6 +30,11 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
         /// The envelope's <c>Container</c>, or null.
         /// </summary>
         public string? Container { get; set; } = null;
+
+        /// <summary>
+        /// The envelope's <c>Snapshot</c> (a snapshot name or ID, for the snapshot operations), or null.
+        /// </summary>
+        public string? Snapshot { get; set; } = null;
 
         /// <summary>
         /// The envelope's <c>Key</c>, detached, or null.

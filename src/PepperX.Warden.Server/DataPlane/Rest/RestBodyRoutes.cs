@@ -5,8 +5,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
     /// <summary>
     /// The REST routes whose request bodies the decision hook buffers (W8.1): Warden classifies <c>/command</c> and
-    /// <c>/transaction</c> from the payload and rewrites container names in container create, the enumerate routes, and
-    /// the backup bodies. Every other body (object uploads, multipart parts) streams untouched. Stateless.
+    /// <c>/transaction</c> from the payload and rewrites container names in container create, the enumerate routes, the
+    /// backup bodies, snapshot restores, and clones. Every other body (object uploads, multipart parts) streams untouched. Stateless.
     /// </summary>
     public static class RestBodyRoutes
     {
@@ -33,7 +33,10 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 "/v1.0/containers/{container}/transaction",
                 "/v1.0/backups",
                 "/v1.0/backups/enumerate",
-                "/v1.0/backups/{id}/restore"
+                "/v1.0/backups/{id}/restore",
+                "/v1.0/containers/{container}/snapshots/{snapshot}/restore",
+                "/v1.0/containers/{container}/snapshots/{snapshot}/clone",
+                "/v1.0/containers/{container}/clone"
             };
             return routes;
         }
@@ -59,6 +62,9 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 case "BackupCreate":
                 case "BackupEnumerate":
                 case "BackupRestore":
+                case "SnapshotRestore":
+                case "CloneFromSnapshot":
+                case "CloneFromContainer":
                     return true;
                 default:
                     return false;

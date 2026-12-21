@@ -136,6 +136,11 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
         public const string Purge4 = "DELETE FROM protectionpolicypublications WHERE tenantguid = @guid";
 
         /// <summary>
+        /// Purge step 5: snapshot ownership.
+        /// </summary>
+        public const string Purge5 = "DELETE FROM snapshotownership WHERE tenantguid = @guid";
+
+        /// <summary>
         /// Paging clause for enumerations.
         /// </summary>
         public const string Paging = "LIMIT @take OFFSET @skip";

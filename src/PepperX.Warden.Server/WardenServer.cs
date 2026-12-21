@@ -174,6 +174,12 @@ namespace PepperX.Warden.Server
         public RespIndexService? RespIndexes { get; private set; } = null;
 
         /// <summary>
+        /// Which tenant owns each node snapshot and backup (S10 in <c>SNAPSHOTS_AND_CLONES_PLAN.md</c>), shared by the
+        /// container delete flows and every data plane. Built by <see cref="RunAsync"/>; null before then.
+        /// </summary>
+        public OwnershipService? Ownership { get; private set; } = null;
+
+        /// <summary>
         /// The container reconciler (W7.4), run only on the replica holding the
         /// <see cref="ContainerReconciler.LeaseName"/> lease. Built and started by <see cref="RunAsync"/>; null before
         /// then.
@@ -401,6 +407,7 @@ namespace PepperX.Warden.Server
                     surface = new RestSurface(Authentication, Authorization, Namespace, Provisioning, RespIndexes, _RestNode, _Settings.DataPlane.RestProtocol, _Settings.Security.RequireTenantHeaderForAdmins, _Logging);
                     surface.CorsOrigins = () => _Settings.Management.CorsOrigins;
                     surface.Audit = Audit;
+                    surface.Ownership = Ownership;
                     surface.Scripts = new RestScripts(Authorization, () => _Settings.Scripting, _Logging);
                     surface.Scripts.Audit = Audit;
                     _RestScripts = surface.Scripts;
@@ -855,6 +862,11 @@ namespace PepperX.Warden.Server
             Provisioning = new ContainerProvisioningService(Namespace, backend, authorization, Audit, _Logging);
             RespIndexes = new RespIndexService(Provisioning, authorization);
             Reconciler = new ContainerReconciler(database, backend, options, Namespace, Audit, _Logging);
+
+            // A test double for the container API reads no snapshots or backups; the REST clients do.
+            Ownership = new OwnershipService(database, backend as IBackendOwnershipReader, _Logging);
+            Provisioning.Ownership = Ownership;
+            Reconciler.Ownership = Ownership;
             if (Leases != null)
             {
                 LeaseKeeper leases = Leases;
@@ -867,10 +879,10 @@ namespace PepperX.Warden.Server
 
         private void UseNamespaceResolvers(AuthorizationEvaluator authorization)
         {
-            if (S3Containers == null && Namespace != null) S3Containers = new NamespaceS3ContainerResolver(Namespace);
+            if (S3Containers == null && Namespace != null) S3Containers = new NamespaceS3ContainerResolver(Namespace) { Ownership = Ownership };
             if (RespContainerResolver == null && Provisioning != null && RespIndexes != null)
             {
-                RespContainerResolver = new NamespaceRespContainerResolver(Provisioning, RespIndexes, authorization);
+                RespContainerResolver = new NamespaceRespContainerResolver(Provisioning, RespIndexes, authorization) { Ownership = Ownership };
             }
         }
 

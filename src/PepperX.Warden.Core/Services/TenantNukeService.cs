@@ -28,7 +28,7 @@ namespace PepperX.Warden.Core.Services
     /// <see cref="AuditEventTypeEnum.TenantNukeIncomplete"/> system event is recorded, and the result lists what
     /// remains. Calling the nuke again resumes from there; a container left <c>Deleting</c> whose backend is already gone
     /// is also finished by the reconciler.</item>
-    /// <item>Otherwise remove the RESP index mappings, backup ownership, MCP sessions, nonces, request history, and the
+    /// <item>Otherwise remove the RESP index mappings, backup and snapshot ownership, MCP sessions, nonces, request history, and the
     /// tenant's audit records, then the tenant with its users, credentials, sessions, roles, permissions, maps,
     /// assignments, and credential scopes (one transaction), and record one
     /// <see cref="AuditEventTypeEnum.TenantNuked"/> event at system level (no tenant), so it outlives the tenant.</item>
