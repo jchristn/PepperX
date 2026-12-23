@@ -78,6 +78,50 @@ namespace PepperX.Sdk.Test.Automated
 
                     ObjectMetadata bare = JsonSerializer.Deserialize<ObjectMetadata>("{\"Key\":\"k\",\"UserMetadata\":null}")!;
                     SdkSuites.Assert(bare.UserMetadata != null && bare.UserMetadata.Count == 0, "UserMetadata is never null");
+                    SdkSuites.Assert(attributes.FileAttributes == null, "no FileAttributes block parses as null");
+                }),
+
+                Unit("FileAttributesModel", "metadata-file-attributes.json parses the FileAttributes block", async () =>
+                {
+                    ObjectMetadata metadata = await ReadMetadataFixtureAsync("metadata-file-attributes.json").ConfigureAwait(false);
+                    SdkSuites.Assert(metadata.FileAttributes != null, "FileAttributes present");
+                    Models.FileAttributes attributes = metadata.FileAttributes!;
+                    SdkSuites.AssertEqual(4182L, attributes.ObjectId, "object ID");
+                    SdkSuites.AssertEqual("File", attributes.Kind, "kind");
+                    SdkSuites.AssertEqual("0644", attributes.Mode, "mode");
+                    SdkSuites.AssertEqual(1000L, attributes.Uid, "uid");
+                    SdkSuites.AssertEqual(1000L, attributes.Gid, "gid");
+                    SdkSuites.AssertEqual(1, attributes.LinkCount, "link count");
+                    SdkSuites.AssertEqual(new DateTime(2026, 12, 22, 8, 0, 11, DateTimeKind.Utc), attributes.BirthUtc!.Value.ToUniversalTime(), "birth");
+                    SdkSuites.Assert(attributes.ModifiedUtc.HasValue && attributes.AccessedUtc.HasValue && attributes.ChangedUtc.HasValue, "timestamps");
+                    SdkSuites.AssertEqual(43L, attributes.ChangeCounter, "change counter");
+                    SdkSuites.AssertEqual(1, attributes.DosAttributes!.Count, "one Windows attribute");
+                    SdkSuites.AssertEqual("Archive", attributes.DosAttributes[0], "Archive");
+                }),
+
+                Unit("FileAttributesUpdate", "UpdateMetadataRequest.FileAttributes sends only the fields set", async () =>
+                {
+                    FixtureExchangeHandler handler = new FixtureExchangeHandler(200, null, WriteResponse);
+                    using (HttpClient http = new HttpClient(handler))
+                    using (PepperXRestClient client = new PepperXRestClient("http://test", http))
+                    {
+                        UpdateMetadataRequest update = new UpdateMetadataRequest
+                        {
+                            FileAttributes = new Models.FileAttributes { Mode = "0640", Gid = 2000, DosAttributes = new List<string> { "ReadOnly" } }
+                        };
+                        await client.UpdateObjectMetadataAsync("fixtures", "report.pdf", update).ConfigureAwait(false);
+                        SdkSuites.AssertEqual("PUT", handler.LastMethod, "method");
+                        JsonObject body = JsonNode.Parse(handler.LastBody)!.AsObject();
+                        JsonObject sent = body["FileAttributes"]!.AsObject();
+                        SdkSuites.AssertEqual(3, sent.Count, "only the three fields set");
+                        SdkSuites.AssertEqual("0640", sent["Mode"]!.GetValue<string>(), "mode");
+                        SdkSuites.AssertEqual(2000L, sent["Gid"]!.GetValue<long>(), "gid");
+                        SdkSuites.AssertEqual("ReadOnly", sent["DosAttributes"]![0]!.GetValue<string>(), "Windows attributes");
+                        SdkSuites.Assert(body["Labels"] == null, "labels not sent");
+
+                        await client.UpdateObjectMetadataAsync("fixtures", "report.pdf", new UpdateMetadataRequest { Labels = new List<string>() }).ConfigureAwait(false);
+                        SdkSuites.Assert(JsonNode.Parse(handler.LastBody)!.AsObject()["FileAttributes"] == null, "no FileAttributes when not set");
+                    }
                 }),
 
                 Unit("ReadAttributes", "read-attributes.json: the REST read result carries user metadata and the content headers", async () =>

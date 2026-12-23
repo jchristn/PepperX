@@ -208,8 +208,37 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
 }
 
 /**
- * The body of the object detail: identity, size, checksum, expiry (with its editor), labels, tags, and
- * the metadata object. Shared by the detail modal and the value modal's Details tab.
+ * An object's file attributes (FILE_PROTOCOLS_PLAN.md FP1.6), read-only: object ID, mode, owner, group, and
+ * modified time. Renders nothing when the metadata carries no `FileAttributes` block (a structured value, a delete
+ * marker, or an older server).
+ */
+export function FileAttributesDetail({ attributes }) {
+  const { t } = useTranslation();
+  const formatters = useFormatters();
+  if (!attributes) return null;
+
+  return (
+    <>
+      <h3 className="detail-heading">{t('fileAttributes.section')}</h3>
+      <dl className="detail-grid" aria-label={t('fileAttributes.section')}>
+        <dt>{t('fileAttributes.objectId')}</dt>
+        <dd className="mono">{attributes.ObjectId}</dd>
+        <dt>{t('fileAttributes.mode')}</dt>
+        <dd className="mono">{attributes.Mode}</dd>
+        <dt>{t('fileAttributes.owner')}</dt>
+        <dd className="mono">{attributes.Uid}</dd>
+        <dt>{t('fileAttributes.group')}</dt>
+        <dd className="mono">{attributes.Gid}</dd>
+        <dt>{t('fileAttributes.modified')}</dt>
+        <dd>{attributes.ModifiedUtc ? formatters.dateTime(attributes.ModifiedUtc) : null}</dd>
+      </dl>
+    </>
+  );
+}
+
+/**
+ * The body of the object detail: identity, size, checksum, expiry (with its editor), file attributes, labels,
+ * tags, and the metadata object. Shared by the detail modal and the value modal's Details tab.
  */
 export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) {
   const { t } = useTranslation();
@@ -243,6 +272,8 @@ export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) 
           <ExpiryValue value={detail.ExpiresUtc} />
         </dd>
       </dl>
+
+      <FileAttributesDetail attributes={detail.FileAttributes} />
 
       <ObjectAttributesDetail detail={detail} />
 

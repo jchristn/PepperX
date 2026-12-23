@@ -30,6 +30,8 @@ import type {
   Container,
   EnumerationQuery,
   EnumerationResult,
+  FileAttributes,
+  FileAttributesUpdate,
   MemoryContainerUsage,
   MemoryStatistics,
   MemoryUpdateRequest,
@@ -420,7 +422,39 @@ export function toObjectMetadata(data: Record<string, any>): ObjectMetadata {
     checksumValue: optionalString(data.ChecksumValue),
     checksumType: optionalString(data.ChecksumType),
     partCount: typeof data.PartCount === 'number' ? data.PartCount : null,
+    fileAttributes: toFileAttributes(data.FileAttributes),
   };
+}
+
+/** Map a `FileAttributes` block, or null when it is absent. */
+export function toFileAttributes(data: Record<string, any> | null | undefined): FileAttributes | null {
+  if (data == null || typeof data !== 'object') return null;
+  return {
+    objectId: data.ObjectId ?? 0,
+    kind: data.Kind ?? 'File',
+    mode: data.Mode ?? '',
+    uid: data.Uid ?? 0,
+    gid: data.Gid ?? 0,
+    linkCount: data.LinkCount ?? 0,
+    accessedUtc: toOptionalDate(data.AccessedUtc),
+    modifiedUtc: toOptionalDate(data.ModifiedUtc),
+    changedUtc: toOptionalDate(data.ChangedUtc),
+    birthUtc: toOptionalDate(data.BirthUtc),
+    changeCounter: data.ChangeCounter ?? 0,
+    dosAttributes: Array.isArray(data.DosAttributes) ? data.DosAttributes : [],
+  };
+}
+
+/** The wire (PascalCase) body of a file attributes change, with only the fields set. */
+export function fileAttributesToWire(update: FileAttributesUpdate): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (update.mode !== undefined) body.Mode = update.mode;
+  if (update.uid !== undefined) body.Uid = update.uid;
+  if (update.gid !== undefined) body.Gid = update.gid;
+  if (update.accessedUtc !== undefined) body.AccessedUtc = toWireTime(update.accessedUtc);
+  if (update.modifiedUtc !== undefined) body.ModifiedUtc = toWireTime(update.modifiedUtc);
+  if (update.dosAttributes !== undefined) body.DosAttributes = update.dosAttributes;
+  return body;
 }
 
 /** Map a write result. */

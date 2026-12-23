@@ -403,6 +403,55 @@ export interface ObjectMetadata {
   checksumType: ChecksumType | null;
   /** Number of parts of an S3 multipart object, or null for anything else. */
   partCount: number | null;
+  /** The object's file attributes, or null for a structured value, a delete marker, or a server that does not report them. */
+  fileAttributes: FileAttributes | null;
+}
+
+/**
+ * An object's file attributes: identity, permission bits, owner, group, timestamps, change counter, and Windows
+ * attributes. They belong to the object, not to one version.
+ */
+export interface FileAttributes {
+  /** Object ID. */
+  objectId: number;
+  /** What the object is: `File` for every object today. */
+  kind: string;
+  /** Permission bits as four octal digits, for example `0644`. */
+  mode: string;
+  /** Owner, 0 to 4294967294. */
+  uid: number;
+  /** Group, 0 to 4294967294. */
+  gid: number;
+  /** Hard link count. */
+  linkCount: number;
+  /** Last access time. */
+  accessedUtc: Date | null;
+  /** Last content change time. */
+  modifiedUtc: Date | null;
+  /** Last attribute or content change time. */
+  changedUtc: Date | null;
+  /** Creation time of the object, kept across overwrites. */
+  birthUtc: Date | null;
+  /** The object's change counter, which every change raises. */
+  changeCounter: number;
+  /** Windows attributes by name: `ReadOnly`, `Hidden`, `System`, `Archive`, `Temporary`, `Offline`, `NotContentIndexed`. */
+  dosAttributes: string[];
+}
+
+/** File attributes to change. A field left out keeps its value; the other attributes are read-only. */
+export interface FileAttributesUpdate {
+  /** Permission bits in octal, for example `0640`. */
+  mode?: string;
+  /** Owner, 0 to 4294967294. */
+  uid?: number;
+  /** Group, 0 to 4294967294. */
+  gid?: number;
+  /** Last access time (a `Date` or an ISO 8601 string). */
+  accessedUtc?: Date | string;
+  /** Last content change time (a `Date` or an ISO 8601 string). */
+  modifiedUtc?: Date | string;
+  /** Windows attributes by name; an empty array clears them. */
+  dosAttributes?: string[];
 }
 
 /** The result of writing (creating or replacing) an object. */
@@ -538,6 +587,10 @@ export interface UpdateMetadataOptions {
   clearObject?: boolean;
   /** Update this version instead of the current one; a noncurrent version takes labels and tags only. */
   versionId?: string;
+  /**
+   * File attributes to change, in place: the ETag and version ID stay the same. Not allowed with `versionId`.
+   */
+  fileAttributes?: FileAttributesUpdate;
 }
 
 /** A page of enumeration results. */

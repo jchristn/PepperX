@@ -234,6 +234,34 @@ describe('object detail (S23.1)', () => {
   });
 });
 
+describe('object detail file attributes (FP1.6)', () => {
+  const client = { objectUrl: () => '#', updateObjectExpiry: vi.fn() };
+  const base = { Key: 'notes.txt', ContainerName: 'logs', SizeBytes: 1, CreatedUtc: '2026-12-01T00:00:00Z' };
+
+  it('shows the object ID, mode, owner, group, and modified time read-only', () => {
+    renderWith(
+      client,
+      <ObjectDetailBody
+        container="logs"
+        detail={{ ...base, FileAttributes: { ObjectId: 4182, Kind: 'File', Mode: '0640', Uid: 1001, Gid: 2002, ModifiedUtc: '2026-12-23T10:14:02Z' } }}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'File attributes' })).toBeInTheDocument();
+    expect(screen.getByText('Object ID')).toBeInTheDocument();
+    expect(screen.getByText('4182')).toBeInTheDocument();
+    expect(screen.getByText('0640')).toBeInTheDocument();
+    expect(screen.getByText('Owner (uid)').nextElementSibling).toHaveTextContent('1001');
+    expect(screen.getByText('Group (gid)').nextElementSibling).toHaveTextContent('2002');
+    expect(screen.getByText('Modified').nextElementSibling.textContent).not.toBe('');
+    expect(screen.queryByRole('textbox', { name: 'Mode' })).toBeNull();
+  });
+
+  it('shows nothing when the metadata has no FileAttributes block', () => {
+    renderWith(client, <ObjectDetailBody container="logs" detail={base} />);
+    expect(screen.queryByRole('heading', { name: 'File attributes' })).toBeNull();
+  });
+});
+
 // ------------------------------------------------------------------ upload dialog
 
 describe('upload dialog (S23.2)', () => {

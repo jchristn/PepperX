@@ -30,6 +30,7 @@ from pepperx import (
     ChecksumAlgorithm,
     ChecksumType,
     ConditionalWriteConflictError,
+    FileAttributes,
     ObjectMetadata,
     PepperXClient,
     PepperXError,
@@ -113,6 +114,29 @@ def test_checksum_enums_tolerate_unknown_values() -> None:
     assert parsed.checksum_type == "SomethingNew"
     legacy = ObjectMetadata.from_wire({"Key": "k"})
     assert legacy.user_metadata == {} and legacy.checksum_algorithm is None and legacy.part_count is None
+
+
+def test_file_attributes_parse() -> None:
+    metadata = ObjectMetadata.from_wire(fixture("metadata-file-attributes.json"))
+    attributes = metadata.file_attributes
+    assert attributes is not None
+    assert attributes.object_id == 4182 and attributes.kind == "File" and attributes.mode == "0644"
+    assert attributes.uid == 1000 and attributes.gid == 1000 and attributes.link_count == 1
+    assert attributes.birth_utc == datetime(2026, 12, 22, 8, 0, 11, tzinfo=timezone.utc)
+    assert attributes.modified_utc is not None and attributes.accessed_utc is not None
+    assert attributes.changed_utc is not None
+    assert attributes.change_counter == 43 and attributes.dos_attributes == ["Archive"]
+    assert ObjectMetadata.from_wire(fixture("metadata-attributes.json")).file_attributes is None
+
+
+def test_file_attributes_to_wire_sends_only_fields_set() -> None:
+    modified = datetime(2026, 12, 23, 10, 0, 0, tzinfo=timezone.utc)
+    assert FileAttributes(mode="0640", gid=2000, modified_utc=modified).to_wire() == {
+        "Mode": "0640",
+        "Gid": 2000,
+        "ModifiedUtc": "2026-12-23T10:00:00Z",
+    }
+    assert FileAttributes(dos_attributes=[]).to_wire() == {"DosAttributes": []}
 
 
 def test_precondition_failed_is_typed() -> None:
@@ -406,6 +430,41 @@ async def test_async_rest_attributes_and_conditions() -> None:
         assert cached is not None and cached.not_modified and cached.data == b""
         with pytest.raises(ValueError):
             await client.write_object("fixtures", "report.pdf", b"v", if_none_match='"x"')
+
+
+def test_update_object_metadata_sends_file_attributes() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"Key": "report.pdf", "VersionId": "null"})
+
+    with rest_client(handler) as client:
+        client.update_object_metadata("fixtures", "report.pdf", file_attributes=FileAttributes(mode="0640", uid=1001))
+        body = json.loads(seen[-1].content)
+        assert seen[-1].method == "PUT" and seen[-1].url.path.endswith("/object/metadata")
+        assert body["FileAttributes"] == {"Mode": "0640", "Uid": 1001}
+        assert "Labels" not in body
+        client.update_object_metadata(
+            "fixtures",
+            "report.pdf",
+            file_attributes={"mode": "0600", "Gid": 7, "DosAttributes": ["Hidden"], "uid": None},
+        )
+        assert json.loads(seen[-1].content)["FileAttributes"] == {"Mode": "0600", "Gid": 7, "DosAttributes": ["Hidden"]}
+        client.update_object_metadata("fixtures", "report.pdf", labels=["a"])
+        assert "FileAttributes" not in json.loads(seen[-1].content)
+
+
+async def test_async_update_object_metadata_sends_file_attributes() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"Key": "report.pdf", "VersionId": "null"})
+
+    async with async_rest_client(handler) as client:
+        await client.update_object_metadata("fixtures", "report.pdf", file_attributes={"Mode": "0755"})
+        assert json.loads(seen[-1].content)["FileAttributes"] == {"Mode": "0755"}
 
 
 # ------------------------------------------------------------------------------------------- WebSockets

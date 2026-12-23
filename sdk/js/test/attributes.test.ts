@@ -98,6 +98,35 @@ describe('object metadata fixtures', () => {
     const m = toObjectMetadata({ Key: 'k' });
     expect([m.userMetadata, m.contentDisposition, m.checksumAlgorithm, m.checksumType, m.partCount]).toEqual([{}, null, null, null, null]);
     expect(toObjectMetadata({ Key: 'k', ChecksumAlgorithm: 'Md5Future' }).checksumAlgorithm).toBe('Md5Future');
+    expect(m.fileAttributes).toBeNull();
+  });
+
+  it('parses the FileAttributes block', () => {
+    const a = toObjectMetadata(fixture('metadata-file-attributes.json')).fileAttributes;
+    expect(a).not.toBeNull();
+    expect([a!.objectId, a!.kind, a!.mode, a!.uid, a!.gid, a!.linkCount, a!.changeCounter]).toEqual([4182, 'File', '0644', 1000, 1000, 1, 43]);
+    expect(a!.birthUtc!.toISOString()).toBe('2026-12-22T08:00:11.000Z');
+    expect(a!.modifiedUtc).toBeInstanceOf(Date);
+    expect(a!.accessedUtc).toBeInstanceOf(Date);
+    expect(a!.changedUtc).toBeInstanceOf(Date);
+    expect(a!.dosAttributes).toEqual(['Archive']);
+  });
+});
+
+describe('metadata updates', () => {
+  it('sends fileAttributes with only the fields set, in the wire shape', async () => {
+    const { client, sent } = cannedClient(() => new Response(JSON.stringify(WRITE_RESULT), { status: 200, headers: { 'content-type': 'application/json' } }));
+    await client.updateObjectMetadata('fixtures', 'report.pdf', {
+      fileAttributes: { mode: '0640', gid: 2000, modifiedUtc: new Date(Date.UTC(2026, 11, 23, 10, 0, 0)), dosAttributes: ['ReadOnly'] },
+    });
+    expect(sent[0]!.method).toBe('PUT');
+    expect(sent[0]!.url.pathname).toBe('/v1.0/containers/fixtures/object/metadata');
+    const body = JSON.parse(String(sent[0]!.body));
+    expect(body.FileAttributes).toEqual({ Mode: '0640', Gid: 2000, ModifiedUtc: '2026-12-23T10:00:00.000Z', DosAttributes: ['ReadOnly'] });
+    expect(body.Labels).toBeUndefined();
+
+    await client.updateObjectMetadata('fixtures', 'report.pdf', { labels: ['a'] });
+    expect(JSON.parse(String(sent[1]!.body)).FileAttributes).toBeUndefined();
   });
 });
 

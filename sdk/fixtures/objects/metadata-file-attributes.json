@@ -1,0 +1,39 @@
+{
+  "Key": "reports/2026/q1.csv",
+  "ExtentId": "ext_mxl82b2n_kNv1Pepoq1cy",
+  "ContainerId": "ctr_mxl82b26_h3C60cMhQZ7",
+  "ContainerName": "fixtures",
+  "SizeBytes": 9,
+  "Sha256": "29d1283686193dc1461a7deac4f53d9bc5402a28b95d854f69e94986756fd0a9",
+  "Md5": "ccddd5b3b30a96131e643da414673113",
+  "ContentType": "text/csv",
+  "Labels": [],
+  "Tags": {},
+  "HasMetadataObject": false,
+  "ValueType": "String",
+  "Version": 43,
+  "MemberCount": 0,
+  "MemberBytes": 0,
+  "VersionId": "null",
+  "IsDeleteMarker": false,
+  "IsLatest": true,
+  "VersionSequence": 1,
+  "CreatedUtc": "2026-12-22T08:00:11Z",
+  "UserMetadata": {},
+  "FileAttributes": {
+    "ObjectId": 4182,
+    "Kind": "File",
+    "Mode": "0644",
+    "Uid": 1000,
+    "Gid": 1000,
+    "LinkCount": 1,
+    "AccessedUtc": "2026-12-23T10:14:02.1183327Z",
+    "ModifiedUtc": "2026-12-23T10:14:02.1183327Z",
+    "ChangedUtc": "2026-12-23T10:14:02.1183327Z",
+    "BirthUtc": "2026-12-22T08:00:11Z",
+    "ChangeCounter": 43,
+    "DosAttributes": [
+      "Archive"
+    ]
+  }
+}

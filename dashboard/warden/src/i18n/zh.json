@@ -2396,5 +2396,13 @@
     "noS3Url": "此对象没有 S3 URL。",
     "noS3Key": "S3 以文本寻址键，而此键不是文本",
     "noS3Listener": "S3 监听器未知"
+  },
+  "fileAttributes": {
+    "section": "文件属性",
+    "objectId": "对象 ID",
+    "mode": "模式",
+    "owner": "所有者 (uid)",
+    "group": "组 (gid)",
+    "modified": "修改时间"
   }
 }
