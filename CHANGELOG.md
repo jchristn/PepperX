@@ -59,6 +59,13 @@ All notable changes to PepperX are documented here. The format follows
   by its object ID. A read maps the range to pieces, holes read as zeros; a write's bytes become one new data extent, cut into pieces at
   multiples of the container's piece size, each with its CRC-32C, committed with the size, times, and change counter in one transaction.
   A 4 KiB write into a large single-extent object writes 4 KiB and references the rest of the old extent.
+- **Write-back buffer** (FP2.2): unstable file writes wait in a per-controller buffer keyed by object ID and offset, overlapping writes
+  replace each other in memory, and a flush writes an object's dirty ranges as one data extent and one commit. Flushes happen on commit,
+  a sync or write-through write, close, after `Files.WriteBackMaxAgeMs`, or when the buffer is over `Files.WriteBackMaxBytes` (writers
+  are slowed until it drains). Reads on the same controller see buffered writes; everything else sees committed content. New settings
+  `Files.WriteBackMaxBytes` (default 256 MiB, 16 MiB to 16 GiB, `PEPPERX_FILES_WRITE_BACK_MAX_BYTES`) and `Files.WriteBackMaxAgeMs`
+  (default 5000, 100 to 60000, `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS`), both live through `PUT /v1.0/admin/settings`
+  (`FilesWriteBackMaxBytes`, `FilesWriteBackMaxAgeMs`).
 
 ### Fixed
 

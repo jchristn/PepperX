@@ -707,6 +707,32 @@ still waiting in the queue, which are newer than every segment, so a delete that
 Inline and multi-piece content is written only once every live controller and storage node runs a version that reads it (see the
 upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRequired`.
 
+### File data path
+
+The file protocols (NFS and SMB, from FP4 and FP8) read and write byte ranges of an object named by its object ID, through one file
+data service per controller. A read maps the range to pieces; holes read as zeros. A write's bytes become one new data extent, cut into
+pieces at multiples of the container's piece size (each with its CRC-32C), and a commit replaces the object's piece list, size, times,
+and change counter in one transaction. Untouched ranges keep pointing at the extents they were in, so a 4 KiB write into a 5 GiB file
+writes 4 KiB.
+
+**Write-back buffer.** An unstable write (NFS `UNSTABLE`, SMB without write-through) waits in the controller's write-back buffer, keyed
+by object ID and offset; overlapping buffered writes replace each other in memory. The buffer is flushed for an object on NFS `COMMIT`,
+a `FILE_SYNC` or `DATA_SYNC` write, SMB `FLUSH`, write-through, or close (each waits for the commit before it answers), and on its own
+when its oldest dirty byte is older than `Files.WriteBackMaxAgeMs` or the buffer is over `Files.WriteBackMaxBytes` (a write then first
+flushes the objects with the oldest dirty bytes, which slows writers until the buffer drains). Every flush is one commit, so a write
+becomes visible to S3, REST, and RESP at the latest at a commit or close, and earlier when age or pressure flushes it. A read on the
+controller that holds buffered writes sees them; every other controller and every object protocol sees committed content only.
+
+**What a crash can lose.** Committed data is in the database and on the storage nodes before `COMMIT`, `FLUSH`, or close answers. A
+controller crash loses its buffered writes: an NFS client sees a new write verifier and resends them, as NFS is designed to do; an SMB
+client does not resend, so up to `Files.WriteBackMaxAgeMs` of acknowledged SMB writes without write-through can be lost, as with Windows
+Server's cache (F22). The file data service can commit every write before answering (`WriteThroughAlways`); the per-share setting
+arrives with the SMB server.
+
+**Two controllers, one object.** Their buffers are independent. Commits of one object serialize on its key lock, and each lays its
+ranges over the piece list committed before it, so where two controllers wrote the same range the later commit wins and no
+acknowledged byte of either is lost elsewhere.
+
 ### Files settings
 
 | Setting | Default | Range | Live | Variable |
@@ -718,6 +744,8 @@ upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRe
 | `Files.DefaultDirectoryMode` | 493 (0755) | 0 to 4095 | yes | `PEPPERX_FILES_DEFAULT_DIRECTORY_MODE` |
 | `Files.DefaultUid`, `Files.DefaultGid` | 0 | 0 to 4294967294 | yes | `PEPPERX_FILES_DEFAULT_UID`, `PEPPERX_FILES_DEFAULT_GID` |
 | `Files.FeatureCheckIntervalSeconds` | 30 | 1 to 3600 | yes | `PEPPERX_FILES_FEATURE_CHECK_INTERVAL_SECONDS` |
+| `Files.WriteBackMaxBytes` | 268435456 (256 MiB) | 16777216 to 17179869184 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_BYTES` |
+| `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS` |
 
 ## Settings
 

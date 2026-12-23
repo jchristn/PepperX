@@ -55,6 +55,32 @@ namespace PepperX.Core.Settings
         public const int ManifestMinimumIntervalSeconds = 1;
 
         /// <summary>
+        /// Smallest value <see cref="WriteBackMaxBytes"/> accepts, in bytes (16 MiB).
+        /// </summary>
+        public const long MinWriteBackBytes = 16777216L;
+
+        /// <summary>
+        /// Largest value <see cref="WriteBackMaxBytes"/> accepts, in bytes (16 GiB).
+        /// </summary>
+        public const long MaxWriteBackBytes = 17179869184L;
+
+        /// <summary>
+        /// Smallest value <see cref="WriteBackMaxAgeMs"/> accepts.
+        /// </summary>
+        public const int MinWriteBackAgeMs = 100;
+
+        /// <summary>
+        /// Largest value <see cref="WriteBackMaxAgeMs"/> accepts.
+        /// </summary>
+        public const int MaxWriteBackAgeMs = 60000;
+
+        /// <summary>
+        /// The write-back flusher looks for dirty data older than <see cref="WriteBackMaxAgeMs"/> this many times per
+        /// <see cref="WriteBackMaxAgeMs"/>.
+        /// </summary>
+        public const int WriteBackChecksPerAge = 4;
+
+        /// <summary>
         /// Most bytes one file read or write moves (FILE_PROTOCOLS_PLAN.md FP2): 64 MiB, above every NFS and SMB transfer size.
         /// </summary>
         public const int MaxRangeIoBytes = 67108864;
@@ -195,10 +221,46 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Most dirty bytes this controller's write-back buffer holds (FILE_PROTOCOLS_PLAN.md FP2.2). Unstable NFS writes and SMB
+        /// writes without write-through wait here until a commit, a close, or <see cref="WriteBackMaxAgeMs"/>; over this limit,
+        /// a write first flushes the oldest objects, which slows writers until the buffer drains. 16777216 (16 MiB) to
+        /// 17179869184 (16 GiB), default 268435456 (256 MiB).
+        /// </summary>
+        public long WriteBackMaxBytes
+        {
+            get
+            {
+                return _WriteBackMaxBytes;
+            }
+            set
+            {
+                _WriteBackMaxBytes = Math.Clamp(value, MinWriteBackBytes, MaxWriteBackBytes);
+            }
+        }
+
+        /// <summary>
+        /// Most time a buffered write waits before it is committed, in milliseconds (FP2.2). It bounds how much acknowledged SMB
+        /// data a controller crash can lose (F22). 100 to 60000, default 5000.
+        /// </summary>
+        public int WriteBackMaxAgeMs
+        {
+            get
+            {
+                return _WriteBackMaxAgeMs;
+            }
+            set
+            {
+                _WriteBackMaxAgeMs = Math.Clamp(value, MinWriteBackAgeMs, MaxWriteBackAgeMs);
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private long _WriteBackMaxBytes = 268435456L;
+        private int _WriteBackMaxAgeMs = 5000;
         private int _PieceBytes = 4194304;
         private int _InlineMaxBytes = 4096;
         private int _ManifestCheckpointEvery = 64;
@@ -249,7 +311,9 @@ namespace PepperX.Core.Settings
                 DefaultDirectoryMode = _DefaultDirectoryMode,
                 DefaultUid = _DefaultUid,
                 DefaultGid = _DefaultGid,
-                FeatureCheckIntervalSeconds = _FeatureCheckIntervalSeconds
+                FeatureCheckIntervalSeconds = _FeatureCheckIntervalSeconds,
+                WriteBackMaxBytes = _WriteBackMaxBytes,
+                WriteBackMaxAgeMs = _WriteBackMaxAgeMs
             };
         }
 

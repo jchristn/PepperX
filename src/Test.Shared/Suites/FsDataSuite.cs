@@ -38,6 +38,7 @@ namespace Test.Shared.Suites
         {
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             cases.AddRange(RangeCases());
+            cases.AddRange(BufferCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "File data path (FP2)",
@@ -54,7 +55,7 @@ namespace Test.Shared.Suites
             {
                 string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
                 long oid = await NewFileAsync(stack, c, "f", "hello", ct).ConfigureAwait(false);
-                FileWriteResult w = await stack.FileData.WriteAsync(oid, 10, Bytes("world"), ct).ConfigureAwait(false);
+                FileWriteResult w = await stack.FileData.WriteAsync(oid, 10, Bytes("world"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
                 Check.True(w.Committed, "a write without the buffer is committed");
                 Check.Equal(15L, w.SizeBytes, "size grows to the end of the write");
                 Check.Equal(oid, w.ObjectId, "object ID");
@@ -81,7 +82,7 @@ namespace Test.Shared.Suites
                 int pieceBytes = container.PieceBytes;
                 byte[] data = Pattern(2 * pieceBytes + 100, 7);
                 long offset = pieceBytes / 2;
-                await stack.FileData.WriteAsync(oid, offset, data, ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, offset, data, FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
 
                 Extent row = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!;
                 List<ContentPiece> pieces = await PiecesAsync(stack, row, ct).ConfigureAwait(false);
@@ -103,7 +104,7 @@ namespace Test.Shared.Suites
                 Extent before = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!;
                 FileAttributes was = FileAttributes.From(before)!;
                 await Task.Delay(20, ct).ConfigureAwait(false);
-                FileWriteResult w = await stack.FileData.WriteAsync(oid, 1, Bytes("ZZZZ"), ct).ConfigureAwait(false);
+                FileWriteResult w = await stack.FileData.WriteAsync(oid, 1, Bytes("ZZZZ"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
                 Extent after = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!;
                 FileAttributes now = FileAttributes.From(after)!;
                 Check.Equal(after.Version, w.ChangeCounter, "the answer has the committed change counter");
@@ -135,6 +136,196 @@ namespace Test.Shared.Suites
                 FileReadResult back = await stack.FileData.ReadAsync(oid, at - 10, 4116, ct).ConfigureAwait(false);
                 Check.True(back.Data.AsSpan().SequenceEqual(big.AsSpan((int)(at - 10), 4116)), "bytes around the write");
             });
+        }
+
+        private static IEnumerable<TestCaseDescriptor> BufferCases()
+        {
+            yield return DbTest.StackCase(SuiteId, "UnstableUntilCommit", "FP2.2: an unstable write waits in this controller's buffer, reads back here only, and is committed at COMMIT as one version", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "0123456789", ct).ConfigureAwait(false);
+                long counter = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!.Version;
+                FileWriteResult first = await stack.FileData.WriteAsync(oid, 2, Bytes("ab"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                FileWriteResult second = await stack.FileData.WriteAsync(oid, 12, Bytes("XY"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                Check.False(first.Committed, "unstable is not committed");
+                Check.Equal(14L, second.SizeBytes, "the size counts buffered writes");
+                Check.Equal(stack.FileData.WriteVerifier, second.WriteVerifier, "the answer carries the verifier");
+
+                Check.Equal("01ab456789\0\0XY", Text((await stack.FileData.ReadAsync(oid, 0, 100, ct).ConfigureAwait(false)).Data), "read your writes on this controller");
+                Check.Equal("0123456789", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "object protocols see committed content only");
+                using (FileDataService other = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings))
+                {
+                    Check.Equal("0123456789", Text((await other.ReadAsync(oid, 0, 100, ct).ConfigureAwait(false)).Data), "another controller sees committed content only");
+                }
+                Check.Equal(14L, await stack.FileData.GetSizeAsync(oid, ct).ConfigureAwait(false), "size here counts the buffer");
+                Check.True(stack.FileData.GetStatistics().BufferedBytes >= 4, "bytes are buffered");
+
+                FileCommitResult commit = await stack.FileData.CommitAsync(oid, ct).ConfigureAwait(false);
+                Check.Equal(4L, commit.BytesFlushed, "four bytes flushed");
+                Check.Equal("01ab456789\0\0XY", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "visible after the commit");
+                Extent row = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!;
+                Check.Equal(commit.ChangeCounter, row.Version, "the commit reports the change counter");
+                Check.True(row.Version > counter, "one commit moved the counter");
+                List<ContentPiece> pieces = await PiecesAsync(stack, row, ct).ConfigureAwait(false);
+                Check.Equal(1, pieces.Where(p => p.ObjectOffset >= 2 && p.ObjectOffset != 4).Select(p => p.ExtentId).Distinct().Count(), "both ranges went to one data extent");
+                FileCommitResult again = await stack.FileData.CommitAsync(oid, ct).ConfigureAwait(false);
+                Check.Equal(0L, again.BytesFlushed, "a commit with nothing buffered writes nothing");
+                Check.Equal(row.Version, again.ChangeCounter, "and changes nothing");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "OverlappingWritesReplace", "FP2.2: overlapping buffered writes replace each other in memory, so a flush writes each byte once", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 0, Bytes("aaaaaaaaaa"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 5, Bytes("bbb"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 8, Bytes("cccc"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 1, Bytes("d"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                FileCommitResult commit = await stack.FileData.CommitAsync(oid, ct).ConfigureAwait(false);
+                Check.Equal(12L, commit.BytesFlushed, "twelve distinct bytes flushed, not nineteen");
+                Check.Equal(12L, commit.DataBytesWritten, "twelve bytes in the data extent");
+                Check.Equal("adaaabbbcccc", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "later writes win");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "SyncWriteCommitsBuffer", "FP2.2: a FILE_SYNC write commits the object's buffered writes with it; WriteThroughAlways commits every write (F22)", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "....", ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 0, Bytes("A"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                FileWriteResult sync = await stack.FileData.WriteAsync(oid, 3, Bytes("B"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                Check.True(sync.Committed, "committed");
+                Check.Equal("A..B", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "the earlier unstable write went with it");
+                FileWriteResult data = await stack.FileData.WriteAsync(oid, 1, Bytes("C"), FileWriteStabilityEnum.DataSync, ct).ConfigureAwait(false);
+                Check.True(data.Committed, "DATA_SYNC commits too");
+
+                using (FileDataService through = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings) { WriteThroughAlways = true })
+                {
+                    FileWriteResult w = await through.WriteAsync(oid, 2, Bytes("D"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                    Check.True(w.Committed, "WriteThroughAlways commits an unstable write");
+                    Check.Equal(0L, through.GetStatistics().BufferedBytes, "nothing left buffered");
+                }
+                Check.Equal("ACDB", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "content");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "AgeFlush", "FP2.2: buffered writes older than Files.WriteBackMaxAgeMs are committed without a client asking", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "old", ct).ConfigureAwait(false);
+                int age = stack.Settings.Files.WriteBackMaxAgeMs;
+                try
+                {
+                    stack.Settings.Files.WriteBackMaxAgeMs = PepperX.Core.Settings.FilesSettings.MinWriteBackAgeMs;
+                    await stack.FileData.WriteAsync(oid, 0, Bytes("new"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                    Check.Equal(0, await stack.FileData.FlushAgedAsync(ct).ConfigureAwait(false), "not old enough yet");
+                    await Task.Delay(stack.Settings.Files.WriteBackMaxAgeMs + 50, ct).ConfigureAwait(false);
+                    Check.Equal(1, await stack.FileData.FlushAgedAsync(ct).ConfigureAwait(false), "flushed by age");
+                    Check.Equal("new", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "committed");
+
+                    // The timer does it on its own once started.
+                    using (FileDataService timed = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings))
+                    {
+                        timed.Start();
+                        await timed.WriteAsync(oid, 0, Bytes("tmr"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+                        while (DateTime.UtcNow < deadline && await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false) != "tmr")
+                            await Task.Delay(20, ct).ConfigureAwait(false);
+                        Check.Equal("tmr", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "the age timer committed it");
+                    }
+                }
+                finally
+                {
+                    stack.Settings.Files.WriteBackMaxAgeMs = age;
+                }
+            });
+
+            yield return DbTest.StackCase(SuiteId, "PressureFlush", "FP2.2: over Files.WriteBackMaxBytes a write first flushes the oldest objects, so the buffer stays under its limit", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long a = await NewFileAsync(stack, c, "a", "", ct).ConfigureAwait(false);
+                long b = await NewFileAsync(stack, c, "b", "", ct).ConfigureAwait(false);
+                long limit = stack.Settings.Files.WriteBackMaxBytes;
+                using (FileDataService node = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings))
+                {
+                    try
+                    {
+                        stack.Settings.Files.WriteBackMaxBytes = PepperX.Core.Settings.FilesSettings.MinWriteBackBytes;
+                        int block = 1024 * 1024;
+                        int blocks = (int)(PepperX.Core.Settings.FilesSettings.MinWriteBackBytes / block) + 4;
+                        for (int i = 0; i < blocks; i++)
+                        {
+                            long target = i % 2 == 0 ? a : b;
+                            await node.WriteAsync(target, (long)(i / 2) * block, Pattern(block, i), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                            Check.True(node.GetStatistics().BufferedBytes <= stack.Settings.Files.WriteBackMaxBytes, "under the limit after write " + i);
+                        }
+                        FileDataStatistics stats = node.GetStatistics();
+                        Check.True(stats.Flushes >= 1, "pressure flushed (" + stats.Flushes + ")");
+                        await node.FlushAllAsync(ct).ConfigureAwait(false);
+                        Check.Equal(0L, node.GetStatistics().BufferedBytes, "all committed");
+                        FileReadResult first = await node.ReadAsync(a, 0, block, ct).ConfigureAwait(false);
+                        Check.True(first.Data.AsSpan().SequenceEqual(Pattern(block, 0)), "a's first block");
+                        FileReadResult last = await node.ReadAsync(b, (long)((blocks - 1) / 2) * block, block, ct).ConfigureAwait(false);
+                        Check.True(last.Data.AsSpan().SequenceEqual(Pattern(block, blocks - 1)), "b's last block");
+                    }
+                    finally
+                    {
+                        stack.Settings.Files.WriteBackMaxBytes = limit;
+                    }
+                }
+            });
+
+            yield return DbTest.StackCase(SuiteId, "SequentialCoalesce", "FP2.2: sequential 4 KiB unstable writes coalesce: one flush writes each byte once, in one extent", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
+                int block = 4096;
+                int blocks = 256;
+                for (int i = 0; i < blocks; i++) await stack.FileData.WriteAsync(oid, (long)i * block, Pattern(block, i), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                FileCommitResult commit = await stack.FileData.CommitAsync(oid, ct).ConfigureAwait(false);
+                Check.Equal((long)block * blocks, commit.BytesFlushed, "one flush of every byte");
+                Check.Equal((long)block * blocks, commit.DataBytesWritten, "written once");
+                FileReadResult back = await stack.FileData.ReadAsync(oid, 100 * block, block, ct).ConfigureAwait(false);
+                Check.True(back.Data.AsSpan().SequenceEqual(Pattern(block, 100)), "block 100");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "TwoControllersNoLoss", "FP2.2: concurrent writers on two controllers lose no acknowledged byte", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
+                await TwoControllersAsync(stack, oid, 4096, 128, ct).ConfigureAwait(false);
+            });
+        }
+
+        /// <summary>
+        /// Two controllers (two write-back buffers over one database and storage) write interleaved blocks of one object with
+        /// unstable writes, commit every few blocks, and commit at the end. Every block either wrote must read back.
+        /// </summary>
+        internal static async Task TwoControllersAsync(ServiceStack stack, long oid, int block, int blocks, CancellationToken ct)
+        {
+            using (FileDataService one = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings))
+            using (FileDataService two = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings))
+            {
+                Task first = WriteBlocksAsync(one, oid, block, blocks, 0, ct);
+                Task second = WriteBlocksAsync(two, oid, block, blocks, 1, ct);
+                await Task.WhenAll(first, second).ConfigureAwait(false);
+                await one.CommitAsync(oid, ct).ConfigureAwait(false);
+                await two.CommitAsync(oid, ct).ConfigureAwait(false);
+                for (int i = 0; i < blocks; i++)
+                {
+                    FileReadResult back = await one.ReadAsync(oid, (long)i * block, block, ct).ConfigureAwait(false);
+                    Check.True(back.Data.AsSpan().SequenceEqual(Pattern(block, i)), "block " + i + " written by controller " + (i % 2 == 0 ? "one" : "two") + " survived");
+                }
+            }
+        }
+
+        private static async Task WriteBlocksAsync(FileDataService node, long oid, int block, int blocks, int parity, CancellationToken ct)
+        {
+            int written = 0;
+            for (int i = parity; i < blocks; i += 2)
+            {
+                await node.WriteAsync(oid, (long)i * block, Pattern(block, i), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                if (++written % 8 == 0) await node.CommitAsync(oid, ct).ConfigureAwait(false);
+            }
         }
 
         // ---------------------------------------------------------------- helpers

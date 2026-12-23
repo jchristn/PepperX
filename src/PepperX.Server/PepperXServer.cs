@@ -363,6 +363,7 @@ namespace PepperX.Server
             }
             // FP2: the file data path, one per controller (the NFS and SMB servers use it).
             _FileData = new FileDataService(_Db, _Storage, writes, _Settings, _Logging);
+            _FileData.Start();
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
             ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache) { Files = _Settings.Files };
             SearchService search = new SearchService(_Db);
