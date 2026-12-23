@@ -167,7 +167,7 @@ namespace Test.Shared
             ObjectWriteService writes = new ObjectWriteService(db, storage, settings, reads, deletes, cache, null, events);
             ObjectExpiryService expiry = new ObjectExpiryService(db, storage, events);
             ExpirySweeperService sweeper = new ExpirySweeperService(db, deletes, settings, events);
-            ContainerService containers = new ContainerService(db, storage, deletes, cache);
+            ContainerService containers = new ContainerService(db, storage, deletes, cache) { Files = settings.Files };
             SearchService search = new SearchService(db);
             StatisticsService statistics = new StatisticsService(db, storage, settings);
             RehydrationService rehydration = new RehydrationService(db, storage);
@@ -240,7 +240,7 @@ namespace Test.Shared
             ObjectWriteService writes = new ObjectWriteService(db, storage, settings, reads, deletes, cache, null, events);
             ObjectExpiryService expiry = new ObjectExpiryService(db, storage, events);
             ExpirySweeperService sweeper = new ExpirySweeperService(db, deletes, settings, events);
-            ContainerService containers = new ContainerService(db, storage, deletes, cache);
+            ContainerService containers = new ContainerService(db, storage, deletes, cache) { Files = settings.Files };
             SearchService search = new SearchService(db);
             StatisticsService statistics = new StatisticsService(db, storage, settings, resolvedStore);
             RehydrationService rehydration = new RehydrationService(db, storage);

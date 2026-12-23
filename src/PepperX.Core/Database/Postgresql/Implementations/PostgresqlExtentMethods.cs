@@ -24,7 +24,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
-        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns;
+        internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns;
         private const string _Live = "(expires_utc IS NULL OR expires_utc > now())";
         private const string _ExpiredFlag = "(expires_utc IS NOT NULL AND expires_utc <= now()) AS expired";
         private const string _UniqueViolation = "23505";
@@ -281,6 +281,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         // Versioned (V1): the prior current string becomes noncurrent in this transaction; the new row
                         // is the next version (a generated ID when enabled, the null version when suspended).
                         VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(connection, tx, newExtent.ContainerId, newExtent.Key, versioning, RetireScopeEnum.All, true, false, false, token).ConfigureAwait(false);
+                        newExtent.InheritFrom(outcome.PriorCurrent);
                         PostgresqlVersioning.AssignVersionId(newExtent, versioning);
                         newExtent.Version = NextVersion(newExtent.Version, PostgresqlVersioning.PriorVersionAfter(outcome));
                         await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
@@ -299,7 +300,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     long oldVersion = -1;
 
                     await using (NpgsqlCommand tombstone = new NpgsqlCommand(
-                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active' RETURNING id, size_bytes, version;",
+                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active' RETURNING id, size_bytes, version, created_utc, " +
+                        PostgresqlContentColumns.Columns + ";",
                         connection, tx))
                     {
                         tombstone.Parameters.AddWithValue("cid", newExtent.ContainerId);
@@ -311,6 +313,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                                 oldId = reader.GetString(0);
                                 oldSize = reader.GetInt64(1);
                                 oldVersion = reader.GetInt64(2);
+                                Extent prior = new Extent { Id = oldId, ContainerId = newExtent.ContainerId, Key = newExtent.Key, CreatedUtc = DateTime.SpecifyKind(reader.GetDateTime(3), DateTimeKind.Utc) };
+                                PostgresqlContentColumns.Read(reader, prior, 4);
+                                newExtent.InheritFrom(prior);
                             }
                         }
                     }
@@ -1091,7 +1096,24 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("vt", (short)pending.ValueType);
                 cmd.Parameters.AddWithValue("ver", pending.Version);
                 cmd.Parameters.Add(new NpgsqlParameter("src", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)pending.SourceExtentId ?? DBNull.Value });
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    // The object ID the intent took (migration 22): the key's prior object, or a new one.
+                    if (await reader.ReadAsync(token).ConfigureAwait(false) && !reader.IsDBNull(1))
+                    {
+                        pending.ObjectId = reader.GetInt64(1);
+                        PosixAttributes prior = new PosixAttributes
+                        {
+                            Mode = reader.GetInt32(2),
+                            Uid = reader.GetInt64(3),
+                            Gid = reader.GetInt64(4),
+                            LinkCount = Math.Max(1, reader.GetInt32(5)),
+                            DosAttributes = reader.GetInt32(6)
+                        };
+                        if (!prior.IsDefault()) prior.BirthUtc = reader.IsDBNull(7) ? null : DateTime.SpecifyKind(reader.GetDateTime(7), DateTimeKind.Utc);
+                        pending.Posix = PosixAttributes.NullIfDefault(prior);
+                    }
+                }
             }
             return true;
         }
@@ -1610,7 +1632,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static string PrefixColumns()
         {
             return "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.snapshot_utc, e.encoding_hint, e.source_extent_id, e.file_extent_id, e.version_id, e.version_seq, e.is_delete_marker, e.noncurrent_since_utc, " +
-                "e.content_disposition, e.content_encoding, e.content_language, e.cache_control, e.expires_header, e.checksum_algorithm, e.checksum_value, e.checksum_type";
+                "e.content_disposition, e.content_encoding, e.content_language, e.cache_control, e.expires_header, e.checksum_algorithm, e.checksum_value, e.checksum_type, " +
+                PostgresqlContentColumns.PrefixedColumns;
         }
 
         internal static async Task InsertExtentAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, CancellationToken token)
@@ -1668,7 +1691,20 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("dm", extent.IsDeleteMarker);
                 cmd.Parameters.Add(new NpgsqlParameter("ncs", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = extent.NoncurrentSinceUtc.HasValue ? Converters.AsUtc(extent.NoncurrentSinceUtc.Value) : DBNull.Value });
                 PostgresqlObjectAttributes.AddParameters(cmd.Parameters, extent.Attributes);
-                object? sequence = await batch.ExecuteScalarAsync(token).ConfigureAwait(false);
+                PostgresqlContentColumns.AddParameters(cmd.Parameters, extent);
+                object? sequence = null;
+                await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    do
+                    {
+                        if (sequence == null && await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            sequence = reader.GetValue(0);
+                            if (reader.FieldCount > 1 && !reader.IsDBNull(1)) extent.ObjectId = reader.GetInt64(1);
+                        }
+                    }
+                    while (await reader.NextResultAsync(token).ConfigureAwait(false));
+                }
                 if (promote && sequence == null)
                 {
                     bool exists;

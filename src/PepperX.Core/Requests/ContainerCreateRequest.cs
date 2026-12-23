@@ -2,6 +2,7 @@ namespace PepperX.Core.Requests
 {
     using System;
     using System.Collections.Generic;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// Request body to create a container.
@@ -60,6 +61,37 @@ namespace PepperX.Core.Requests
         /// Accept policies whose copies may all be in RAM, where a restart loses them. Durable mode only.
         /// </summary>
         public bool Volatile { get; set; } = false;
+
+        /// <summary>
+        /// Piece size of the container's content in bytes (F3), 1048576 to 67108864, fixed at creation. Null for
+        /// <c>Files.PieceBytes</c>.
+        /// </summary>
+        public int? PieceBytes { get; set; } = null;
+
+        /// <summary>
+        /// How names are compared (F14), fixed at creation. Null for <see cref="NameCaseEnum.Sensitive"/>.
+        /// </summary>
+        public NameCaseEnum? NameCase { get; set; } = null;
+
+        /// <summary>
+        /// Owner of objects written without one, 0 to 4294967294. Null for <c>Files.DefaultUid</c>.
+        /// </summary>
+        public long? DefaultUid { get; set; } = null;
+
+        /// <summary>
+        /// Group of objects written without one, 0 to 4294967294. Null for <c>Files.DefaultGid</c>.
+        /// </summary>
+        public long? DefaultGid { get; set; } = null;
+
+        /// <summary>
+        /// Mode of files written without one, 0 to 4095 (07777). Null for <c>Files.DefaultFileMode</c>.
+        /// </summary>
+        public int? DefaultFileMode { get; set; } = null;
+
+        /// <summary>
+        /// Mode of directories created without one, 0 to 4095 (07777). Null for <c>Files.DefaultDirectoryMode</c>.
+        /// </summary>
+        public int? DefaultDirectoryMode { get; set; } = null;
 
         #endregion
 

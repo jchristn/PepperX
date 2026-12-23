@@ -121,6 +121,22 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// The unified storage model: inline content, piece lists, manifest records, and default POSIX attributes. Never
+        /// null.
+        /// </summary>
+        public FilesSettings Files
+        {
+            get
+            {
+                return _Files;
+            }
+            set
+            {
+                _Files = value ?? new FilesSettings();
+            }
+        }
+
+        /// <summary>
         /// Object change notification settings. Never null.
         /// </summary>
         public NotificationSettings Notifications
@@ -268,6 +284,7 @@ namespace PepperX.Core.Settings
         private ExpirySettings _Expiry = new ExpirySettings();
         private BackupSettings _Backups = new BackupSettings();
         private SnapshotSettings _Snapshots = new SnapshotSettings();
+        private FilesSettings _Files = new FilesSettings();
         private NotificationSettings _Notifications = new NotificationSettings();
         private RestSettings _Rest = new RestSettings();
         private S3Settings _S3 = new S3Settings();
@@ -367,6 +384,7 @@ namespace PepperX.Core.Settings
             if (!_Mcp.Validate(out error)) return false;
             if (!_Backups.Validate(out error)) return false;
             if (!_Snapshots.Validate(out error)) return false;
+            if (!_Files.Validate(out error)) return false;
             if (!_Analytics.Validate(out error)) return false;
             error = null;
             return true;

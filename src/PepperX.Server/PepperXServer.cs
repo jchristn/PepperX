@@ -348,7 +348,7 @@ namespace PepperX.Server
             ObjectReadService reads = new ObjectReadService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _NodeId, _Logging);
             ObjectWriteService writes = new ObjectWriteService(_Db, _Storage, _Settings, reads, deletes, _Cache, _Logging, _Events);
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
-            ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache);
+            ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache) { Files = _Settings.Files };
             SearchService search = new SearchService(_Db);
             StatisticsService statistics = new StatisticsService(_Db, _Storage, _Settings, _MemoryStore);
 

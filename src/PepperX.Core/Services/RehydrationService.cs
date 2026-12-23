@@ -104,7 +104,7 @@ namespace PepperX.Core.Services
                 Dictionary<string, List<RehydrationVersionFile>> structuredFiles = new Dictionary<string, List<RehydrationVersionFile>>(StringComparer.Ordinal);
                 foreach (ContainerManifest manifest in manifests)
                 {
-                    await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, manifest.DefaultTtlSeconds, mutate, report, token).ConfigureAwait(false);
+                    await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, manifest.DefaultTtlSeconds, manifest, mutate, report, token).ConfigureAwait(false);
                     if (mutate) await RestoreVersioningAsync(manifest, token).ConfigureAwait(false);
                     if (mutate) await ProtectionRestorer.RestoreAsync(_Db, manifest, report.Drift, token).ConfigureAwait(false);
                     if (!targetCount.ContainsKey(manifest.Id)) { targetCount[manifest.Id] = 0; targetBytes[manifest.Id] = 0; }
@@ -164,7 +164,7 @@ namespace PepperX.Core.Services
                         continue;
                     }
 
-                    await EnsureContainerAsync(header.ContainerId, header.ContainerName, null, null, null, null, null, mutate, report, token).ConfigureAwait(false);
+                    await EnsureContainerAsync(header.ContainerId, header.ContainerName, null, null, null, null, null, null, mutate, report, token).ConfigureAwait(false);
 
                     if (header.ValueType != ValueTypeEnum.String)
                     {
@@ -282,7 +282,7 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
-        private async Task EnsureContainerAsync(string containerId, string containerName, Dictionary<string, string>? tags, ContainerCacheSettings? cache, int? respIndex, int? multipartExpiryDays, long? defaultTtlSeconds, bool mutate, RehydrationReport report, CancellationToken token)
+        private async Task EnsureContainerAsync(string containerId, string containerName, Dictionary<string, string>? tags, ContainerCacheSettings? cache, int? respIndex, int? multipartExpiryDays, long? defaultTtlSeconds, ContainerManifest? manifest, bool mutate, RehydrationReport report, CancellationToken token)
         {
             Container? existing = await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false);
             if (existing != null)
@@ -313,6 +313,7 @@ namespace PepperX.Core.Services
             if (respIndex.HasValue) container.RespDatabaseIndex = respIndex.Value;
             if (multipartExpiryDays.HasValue) container.MultipartUploadExpiryDays = multipartExpiryDays;
             if (defaultTtlSeconds.HasValue) container.DefaultTtlSeconds = defaultTtlSeconds;
+            manifest?.ApplyFileSettings(container);
             try
             {
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
@@ -777,7 +778,11 @@ namespace PepperX.Core.Services
                 MemberBytes = header.MemberBytes,
                 EncodingHint = header.EncodingHint,
                 // S06: a string's user metadata, content headers, checksum, and part layout travel in its header.
-                Attributes = header.ValueType == ValueTypeEnum.String ? ObjectAttributes.CloneOrNull(header.Attributes) : null
+                Attributes = header.ValueType == ValueTypeEnum.String ? ObjectAttributes.CloneOrNull(header.Attributes) : null,
+                // FP1: the object ID and POSIX attributes the file names (zero and null in a file written before 0.7.0).
+                ObjectId = header.ObjectId,
+                Posix = PosixAttributes.CloneOrNull(header.Posix),
+                PosixExplicit = header.Posix != null
             };
         }
 

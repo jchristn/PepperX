@@ -187,6 +187,7 @@ namespace PepperX.Core.Database.Postgresql
 
             foreach (Extent row in current)
             {
+                outcome.PriorCurrent ??= row;
                 outcome.PriorVersion = Math.Max(outcome.PriorVersion, row.Version);
                 bool keep = keepCurrent && !(replaceNullCurrent && VersionIdGenerator.IsNullVersion(row.VersionId));
                 if (keep)
@@ -231,6 +232,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 if (outcome.PriorVersion < 0) outcome.PriorVersion = await ReadLatestVersionAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
                 Extent marker = NewMarker(containerId, key, state, outcome.PriorVersion);
+                if (outcome.PriorCurrent != null) marker.ObjectId = outcome.PriorCurrent.ObjectId;
                 await PostgresqlExtentMethods.InsertExtentAsync(connection, tx, marker, token).ConfigureAwait(false);
                 outcome.Marker = marker;
             }

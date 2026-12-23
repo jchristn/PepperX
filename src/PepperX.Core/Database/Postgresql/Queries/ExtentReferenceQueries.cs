@@ -37,20 +37,29 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string InsertExtent =
             "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, " +
             "value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, is_delete_marker, noncurrent_since_utc, " +
-            PostgresqlObjectAttributes.Columns + ") " +
+            PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns + ") " +
             "SELECT @id, @cid, @key, @state, @size, @sha, @md5, @etag, @ct, @driver, @loc, @hasobj, @cu, @lu, @exp, @vt, @ver, @mc, @mb, @snap, @hint, @src, @file, @vid, @dm, @ncs, " +
-            PostgresqlObjectAttributes.Parameters + " " +
-            "WHERE @state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE) RETURNING version_seq;";
+            PostgresqlObjectAttributes.Parameters + ", COALESCE(@oid, " + PostgresqlContentColumns.PriorObjectId + ", nextval('object_id_seq')), " +
+            "@cform, @inline, @pmode, @puid, @pgid, @pnlink, @patime, @pmtime, @pctime, @pbirth, @pdos, @manifested " +
+            "WHERE @state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE) RETURNING version_seq, object_id;";
 
         /// <summary>
         /// Write an intent row before an extent file is written. Its commit does not wait for the WAL flush: the commit of
         /// the write it belongs to flushes the log past it, so an acknowledged write never depends on a lost intent, and a
         /// write whose intent a database crash lost fails when it tries to consume it. Parameters <c>@id</c>, <c>@cid</c>, <c>@key</c>,
-        /// <c>@driver</c>, <c>@loc</c>, <c>@vt</c> smallint, <c>@ver</c> bigint, <c>@src</c> (nullable).
+        /// <c>@driver</c>, <c>@loc</c>, <c>@vt</c> smallint, <c>@ver</c> bigint, <c>@src</c> (nullable). Returns the object ID the
+        /// intent took (the key's prior one for an overwrite or a new version, or a new one) and the prior version's POSIX
+        /// attributes and birth time, which the write's extent header carries.
         /// </summary>
-        internal const string InsertPending =
-            "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location, value_type, version, source_extent_id) " +
-            "VALUES (@id, @cid, @key, 'Pending', 0, '', @driver, @loc, @vt, @ver, @src) RETURNING set_config('synchronous_commit', 'off', true);";
+        internal static readonly string InsertPending =
+            "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location, value_type, version, source_extent_id, " +
+            "object_id, mode, uid, gid, nlink, dos_attributes, birth_utc) " +
+            "SELECT @id, @cid, @key, 'Pending', 0, '', @driver, @loc, @vt, @ver, @src, COALESCE(o.object_id, nextval('object_id_seq')), " +
+            "COALESCE(o.mode, 420), COALESCE(o.uid, 0), COALESCE(o.gid, 0), COALESCE(o.nlink, 1), COALESCE(o.dos_attributes, 32), " +
+            "CASE WHEN o.object_id IS NULL THEN NULL ELSE COALESCE(o.birth_utc, o.created_utc) END " +
+            "FROM (SELECT 1) one LEFT JOIN LATERAL (SELECT p.object_id, p.mode, p.uid, p.gid, p.nlink, p.dos_attributes, p.birth_utc, p.created_utc FROM extents p " +
+            "WHERE p.container_id = @cid AND p.object_key = @key AND p.state IN ('Active', 'Noncurrent', 'DeleteMarker') ORDER BY p.version_seq DESC LIMIT 1) o ON true " +
+            "RETURNING set_config('synchronous_commit', 'off', true), object_id, mode, uid, gid, nlink, dos_attributes, birth_utc;";
 
         /// <summary>
         /// Turn a string's intent row into its live row as the write commits. Deleting the intent and inserting a new row
@@ -62,8 +71,10 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "UPDATE extents SET container_id = @cid, object_key = @key, state = @state, size_bytes = @size, sha256 = @sha, md5 = @md5, etag = @etag, content_type = @ct, storage_driver = @driver, " +
             "storage_location = @loc, has_metadata_object = @hasobj, created_utc = @cu, last_update_utc = @lu, expires_utc = @exp, value_type = @vt, version = @ver, member_count = @mc, " +
             "member_bytes = @mb, snapshot_utc = @snap, encoding_hint = @hint, source_extent_id = @src, file_extent_id = @file, version_id = @vid, is_delete_marker = @dm, " +
-            "noncurrent_since_utc = @ncs, version_seq = nextval('extents_version_seq'), (" + PostgresqlObjectAttributes.Columns + ") = (" + PostgresqlObjectAttributes.Parameters + ") " +
-            "WHERE id = @id AND state = 'Pending' AND (@state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE)) RETURNING version_seq;";
+            "noncurrent_since_utc = @ncs, version_seq = nextval('extents_version_seq'), (" + PostgresqlObjectAttributes.Columns + ") = (" + PostgresqlObjectAttributes.Parameters + "), " +
+            "object_id = COALESCE(@oid, object_id), content_form = @cform, inline_content = @inline, mode = @pmode, uid = @puid, gid = @pgid, nlink = @pnlink, " +
+            "atime_utc = @patime, mtime_utc = @pmtime, ctime_utc = @pctime, birth_utc = @pbirth, dos_attributes = @pdos, manifested = @manifested " +
+            "WHERE id = @id AND state = 'Pending' AND (@state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE)) RETURNING version_seq, object_id;";
 
         /// <summary>
         /// Consume a structured value's intent row as its write commits (the committing transaction inserts the live row

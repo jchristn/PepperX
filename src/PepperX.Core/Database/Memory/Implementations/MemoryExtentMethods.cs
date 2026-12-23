@@ -60,6 +60,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 RequirePresent(container);
                 if (_Store.GetEntryForWrite(container, extent.Key) != null) throw new ObjectAlreadyExistsException(extent.ContainerId, extent.Key);
+                AssignIdentity(container, extent, _Store.GetEntryIncludingExpired(container, extent.Key));
                 MemoryEntry entry = Insert(container, extent, null);
                 CopyBack(entry, extent);
             }
@@ -448,6 +449,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 // was evaluated against (or there still is none), checked under the key's stripe lock.
                 RequireCondition(old, newExtent.Key, condition);
                 result.Replaced = old != null;
+                AssignIdentity(container, newExtent, old);
 
                 // A new extent marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
                 // keeps the version ID): the old entry is replaced outright, nothing becomes noncurrent.
@@ -936,9 +938,23 @@ namespace PepperX.Core.Database.Memory.Implementations
             return _Store.PrepareEntry(metadata, value, objectBytes, 0);
         }
 
+        // A new value of a key keeps the key's object ID and, unless its writer set them, the object's attributes and birth
+        // time (FILE_PROTOCOLS_PLAN.md, "Identity", "Attributes"). Caller holds the key's stripe.
+        private void AssignIdentity(MemoryContainer container, Extent extent, MemoryEntry? old)
+        {
+            if (extent.ObjectId > 0) return;
+            if (old != null)
+            {
+                extent.InheritFrom(old.Metadata);
+                if (extent.ObjectId > 0) return;
+            }
+            extent.ObjectId = _Store.ResolveObjectId(container, extent.Key);
+        }
+
         private static void CopyBack(MemoryEntry entry, Extent extent)
         {
             extent.Version = entry.Version;
+            extent.ObjectId = entry.Metadata.ObjectId;
             extent.VersionId = entry.Metadata.VersionId;
             extent.VersionSequence = entry.Metadata.VersionSequence;
         }

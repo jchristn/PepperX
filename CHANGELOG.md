@@ -4,6 +4,24 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Upgrade notes
+
+- **Migration 22 (unified storage model) adds columns and tables and moves no data.** Every existing object version gets an object ID
+  (one per key, shared by its versions) and the default POSIX attributes (0644, owner and group 0); every container gets a root object ID
+  and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_objects`,
+  `cluster_features`. The `object_id` backfill rewrites `extents` once, so a large table takes time to migrate.
+
+### Added
+
+- **Object IDs.** Every object has a stable ID from one cluster-wide sequence, kept across overwrites and by every version and delete
+  marker, never reused. Version listings report it (`ObjectId`), and the extent header records it so a rebuild keeps it.
+- **Container file settings** on create: `PieceBytes` (1 MiB to 64 MiB, default `Files.PieceBytes`) and `NameCase` (fixed at creation),
+  `DefaultUid`, `DefaultGid`, `DefaultFileMode`, `DefaultDirectoryMode`; containers report them with `RootObjectId`.
+- **`Files` settings**: `PieceBytes`, `InlineMaxBytes`, `ManifestCheckpointEvery`, `DefaultFileMode`, `DefaultDirectoryMode`, `DefaultUid`,
+  `DefaultGid`, `FeatureCheckIntervalSeconds`, with `PEPPERX_FILES_*` environment overrides and live updates through `PUT /v1/settings`.
+
 ## [0.6.0] - 2026-12-21
 
 Containers get **snapshots** and **clones**. A snapshot is a read-only view of a container at one instant: every object, noncurrent version,

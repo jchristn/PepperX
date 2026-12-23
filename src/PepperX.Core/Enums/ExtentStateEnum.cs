@@ -54,6 +54,12 @@ namespace PepperX.Core.Enums
         /// and zero size. A key whose latest version is a marker has no <see cref="Active"/> row and is absent from
         /// every read, listing, and counter.
         /// </summary>
-        DeleteMarker
+        DeleteMarker,
+        /// <summary>
+        /// A data extent (OQ4): a file of bytes that pieces of object versions name (<c>content_pieces</c>), not an object
+        /// version itself. Invisible to reads, listing, search, and counters, like <see cref="Retained"/>; kept while any
+        /// piece references it and reclaimed by the janitor's retained scan when its last reference goes.
+        /// </summary>
+        Piece
     }
 }

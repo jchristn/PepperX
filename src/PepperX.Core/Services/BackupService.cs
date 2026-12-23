@@ -1095,6 +1095,7 @@ namespace PepperX.Core.Services
             container.MultipartUploadExpiryDays = manifest.MultipartUploadExpiryDays;
             container.DefaultTtlSeconds = manifest.DefaultTtlSeconds;
             container.RespDatabaseIndex = manifest.RespDatabaseIndex;
+            manifest.ApplyFileSettings(container);
             try
             {
                 await _Db.Containers.CreateAsync(container, token).ConfigureAwait(false);
@@ -1146,7 +1147,7 @@ namespace PepperX.Core.Services
                 NoncurrentVersionExpirationDays = container.NoncurrentVersionExpirationDays,
                 NewerNoncurrentVersions = container.NewerNoncurrentVersions,
                 ExpiredObjectDeleteMarkerCleanup = container.ExpiredObjectDeleteMarkerCleanup
-            };
+            }.WithFileSettings(container);
         }
 
         private void PublishWritten(Container container, string key, string extentId, long size, DateTime? expiresUtc, ValueTypeEnum valueType)

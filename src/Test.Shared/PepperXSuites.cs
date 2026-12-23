@@ -148,6 +148,8 @@ namespace Test.Shared
                     DatabaseMultipartSuite.Build(TestTargetEnum.Memory),
                     ObjectLifecycleSuite.Build(),
                     TestTarget.Retarget(ObjectLifecycleSuite.Build(), TestTargetEnum.Memory),
+                    UnifiedStorageSuite.Build(),
+                    TestTarget.Retarget(UnifiedStorageSuite.Build(), TestTargetEnum.Memory),
                     MultipartUploadSuite.Build(),
                     TestTarget.Retarget(MultipartUploadSuite.Build(), TestTargetEnum.Memory),
                     MultipartConcurrencySuite.Build(),

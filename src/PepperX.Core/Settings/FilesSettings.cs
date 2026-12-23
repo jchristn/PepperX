@@ -1,0 +1,233 @@
+namespace PepperX.Core.Settings
+{
+    using System;
+
+    /// <summary>
+    /// The unified storage model (FILE_PROTOCOLS_PLAN.md, "Unified storage model"): how object content is laid out as inline
+    /// bytes, one extent, or a piece list, the manifest records that let a database be rebuilt from storage nodes, and the
+    /// POSIX attributes an object gets when the protocol that wrote it carries none. Every field is clamped on assignment and
+    /// read live: chunk size applies to containers created afterwards, the inline limit and manifest cadence to the next
+    /// commit, and the default attributes to objects written afterwards.
+    /// </summary>
+    public class FilesSettings
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Smallest chunk size a container can be created with, in bytes (1 MiB).
+        /// </summary>
+        public const int MinPieceBytes = 1048576;
+
+        /// <summary>
+        /// Largest chunk size a container can be created with, in bytes (64 MiB).
+        /// </summary>
+        public const int MaxPieceBytes = 67108864;
+
+        /// <summary>
+        /// Largest value <see cref="InlineMaxBytes"/> accepts, in bytes (64 KiB).
+        /// </summary>
+        public const int MaxInlineBytes = 65536;
+
+        /// <summary>
+        /// The permission bits a mode can carry (<c>07777</c>: the set-user-ID, set-group-ID, and sticky bits and the nine
+        /// permission bits). The file type is not part of the stored mode.
+        /// </summary>
+        public const int ModeMask = 4095;
+
+        /// <summary>
+        /// Largest POSIX user or group ID (4294967294; 4294967295 is reserved as "no ID").
+        /// </summary>
+        public const long MaxPosixId = 4294967294L;
+
+        /// <summary>
+        /// The logical piece size of content, in bytes, for containers created after a change: whole-object writes are
+        /// described as pieces of this size and partial writes land in chunks of it (F3). 1 MiB to 64 MiB, default 4 MiB.
+        /// A container keeps the size it was created with.
+        /// </summary>
+        public int PieceBytes
+        {
+            get
+            {
+                return _PieceBytes;
+            }
+            set
+            {
+                _PieceBytes = Math.Clamp(value, MinPieceBytes, MaxPieceBytes);
+            }
+        }
+
+        /// <summary>
+        /// Largest content kept in the object's database row instead of an extent (F17), in bytes. Applies to content
+        /// committed through the content path (file protocols); whole-object writes over the object protocols always write
+        /// one extent. 0 (never inline) to 65536, default 4096.
+        /// </summary>
+        public int InlineMaxBytes
+        {
+            get
+            {
+                return _InlineMaxBytes;
+            }
+            set
+            {
+                _InlineMaxBytes = Math.Clamp(value, 0, MaxInlineBytes);
+            }
+        }
+
+        /// <summary>
+        /// Piece-list changes of one object between full manifest checkpoints. Each change in between writes a delta record
+        /// with only the pieces that changed; rehydration replays the newest checkpoint and the deltas after it. 1 (every
+        /// record is a checkpoint) to 4096, default 64.
+        /// </summary>
+        public int ManifestCheckpointEvery
+        {
+            get
+            {
+                return _ManifestCheckpointEvery;
+            }
+            set
+            {
+                _ManifestCheckpointEvery = Math.Clamp(value, 1, 4096);
+            }
+        }
+
+        /// <summary>
+        /// Permission bits of a file written by a protocol without attributes (S3, REST, RESP, WebSockets, MCP), when its
+        /// container sets none. Octal permission bits, 0 to 07777, default 0644 (420).
+        /// </summary>
+        public int DefaultFileMode
+        {
+            get
+            {
+                return _DefaultFileMode;
+            }
+            set
+            {
+                _DefaultFileMode = value & ModeMask;
+            }
+        }
+
+        /// <summary>
+        /// Permission bits of a directory created without attributes, when its container sets none. Octal permission bits,
+        /// 0 to 07777, default 0755 (493).
+        /// </summary>
+        public int DefaultDirectoryMode
+        {
+            get
+            {
+                return _DefaultDirectoryMode;
+            }
+            set
+            {
+                _DefaultDirectoryMode = value & ModeMask;
+            }
+        }
+
+        /// <summary>
+        /// Owner of an object written without attributes, when its container sets none. 0 to 4294967294, default 0.
+        /// </summary>
+        public long DefaultUid
+        {
+            get
+            {
+                return _DefaultUid;
+            }
+            set
+            {
+                _DefaultUid = Math.Clamp(value, 0, MaxPosixId);
+            }
+        }
+
+        /// <summary>
+        /// Group of an object written without attributes, when its container sets none. 0 to 4294967294, default 0.
+        /// </summary>
+        public long DefaultGid
+        {
+            get
+            {
+                return _DefaultGid;
+            }
+            set
+            {
+                _DefaultGid = Math.Clamp(value, 0, MaxPosixId);
+            }
+        }
+
+        /// <summary>
+        /// How long a controller trusts its last answer to "does every node understand multi-piece content" (FP1.7), in
+        /// seconds. Until every live controller reports the capability, inline and multi-piece commits are refused with
+        /// 409 <c>ClusterUpgradeRequired</c>; once they all do, the cluster records it and the check is never made again.
+        /// 1 to 3600, default 30.
+        /// </summary>
+        public int FeatureCheckIntervalSeconds
+        {
+            get
+            {
+                return _FeatureCheckIntervalSeconds;
+            }
+            set
+            {
+                _FeatureCheckIntervalSeconds = Math.Clamp(value, 1, 3600);
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private int _PieceBytes = 4194304;
+        private int _InlineMaxBytes = 4096;
+        private int _ManifestCheckpointEvery = 64;
+        private int _DefaultFileMode = 420;
+        private int _DefaultDirectoryMode = 493;
+        private long _DefaultUid = 0;
+        private long _DefaultGid = 0;
+        private int _FeatureCheckIntervalSeconds = 30;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate with defaults.
+        /// </summary>
+        public FilesSettings()
+        {
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Validate the section. Every field is clamped on assignment, so there is nothing that cannot work.
+        /// </summary>
+        /// <param name="error">One-line reason naming the field, when the result is false.</param>
+        /// <returns>True when valid.</returns>
+        public bool Validate(out string? error)
+        {
+            error = null;
+            return true;
+        }
+
+        /// <summary>
+        /// Copy the section.
+        /// </summary>
+        /// <returns>A copy.</returns>
+        public FilesSettings Clone()
+        {
+            return new FilesSettings
+            {
+                PieceBytes = _PieceBytes,
+                InlineMaxBytes = _InlineMaxBytes,
+                ManifestCheckpointEvery = _ManifestCheckpointEvery,
+                DefaultFileMode = _DefaultFileMode,
+                DefaultDirectoryMode = _DefaultDirectoryMode,
+                DefaultUid = _DefaultUid,
+                DefaultGid = _DefaultGid,
+                FeatureCheckIntervalSeconds = _FeatureCheckIntervalSeconds
+            };
+        }
+
+        #endregion
+    }
+}

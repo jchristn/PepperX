@@ -126,6 +126,41 @@ namespace PepperX.Core.Responses
         public long DeleteMarkerCount { get; set; } = 0;
 
         /// <summary>
+        /// Object ID of the root directory (the NFS file ID and SMB file ID of the container's root).
+        /// </summary>
+        public long RootObjectId { get; set; } = 0;
+
+        /// <summary>
+        /// Piece size of the container's content in bytes, fixed at creation.
+        /// </summary>
+        public int PieceBytes { get; set; } = 4194304;
+
+        /// <summary>
+        /// How names are compared, fixed at creation.
+        /// </summary>
+        public NameCaseEnum NameCase { get; set; } = NameCaseEnum.Sensitive;
+
+        /// <summary>
+        /// Owner of objects written without one, or null for the Files settings.
+        /// </summary>
+        public long? DefaultUid { get; set; } = null;
+
+        /// <summary>
+        /// Group of objects written without one, or null for the Files settings.
+        /// </summary>
+        public long? DefaultGid { get; set; } = null;
+
+        /// <summary>
+        /// Mode of files written without one, or null for the Files settings.
+        /// </summary>
+        public int? DefaultFileMode { get; set; } = null;
+
+        /// <summary>
+        /// Mode of directories created without one, or null for the Files settings.
+        /// </summary>
+        public int? DefaultDirectoryMode { get; set; } = null;
+
+        /// <summary>
         /// Per-container cache configuration. Never null.
         /// </summary>
         public ContainerCacheSettings Cache
@@ -189,6 +224,13 @@ namespace PepperX.Core.Responses
                 NoncurrentVersionCount = container.NoncurrentVersionCount,
                 NoncurrentBytes = container.NoncurrentBytes,
                 DeleteMarkerCount = container.DeleteMarkerCount,
+                RootObjectId = container.RootObjectId,
+                PieceBytes = container.PieceBytes,
+                NameCase = container.NameCase,
+                DefaultUid = container.DefaultUid,
+                DefaultGid = container.DefaultGid,
+                DefaultFileMode = container.DefaultFileMode,
+                DefaultDirectoryMode = container.DefaultDirectoryMode,
                 Cache = container.Cache.Clone()
             };
         }

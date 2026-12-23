@@ -385,6 +385,14 @@ namespace PepperX.Core.Services
             if (u.SnapshotsCloneCopyBatchSize.HasValue) Range("SnapshotsCloneCopyBatchSize", u.SnapshotsCloneCopyBatchSize.Value, 10, 10000);
             if (u.SnapshotsExclusiveBytesIntervalSeconds.HasValue) Range("SnapshotsExclusiveBytesIntervalSeconds", u.SnapshotsExclusiveBytesIntervalSeconds.Value, 60, 86400);
             if (u.SnapshotsStaleJobSeconds.HasValue) Range("SnapshotsStaleJobSeconds", u.SnapshotsStaleJobSeconds.Value, 60, 86400);
+            if (u.FilesPieceBytes.HasValue) Range("FilesPieceBytes", u.FilesPieceBytes.Value, Settings.FilesSettings.MinPieceBytes, Settings.FilesSettings.MaxPieceBytes);
+            if (u.FilesInlineMaxBytes.HasValue) Range("FilesInlineMaxBytes", u.FilesInlineMaxBytes.Value, 0, Settings.FilesSettings.MaxInlineBytes);
+            if (u.FilesManifestCheckpointEvery.HasValue) Range("FilesManifestCheckpointEvery", u.FilesManifestCheckpointEvery.Value, 1, 4096);
+            if (u.FilesDefaultFileMode.HasValue) Range("FilesDefaultFileMode", u.FilesDefaultFileMode.Value, 0, Settings.FilesSettings.ModeMask);
+            if (u.FilesDefaultDirectoryMode.HasValue) Range("FilesDefaultDirectoryMode", u.FilesDefaultDirectoryMode.Value, 0, Settings.FilesSettings.ModeMask);
+            if (u.FilesDefaultUid.HasValue) Range("FilesDefaultUid", u.FilesDefaultUid.Value, 0, Settings.FilesSettings.MaxPosixId);
+            if (u.FilesDefaultGid.HasValue) Range("FilesDefaultGid", u.FilesDefaultGid.Value, 0, Settings.FilesSettings.MaxPosixId);
+            if (u.FilesFeatureCheckIntervalSeconds.HasValue) Range("FilesFeatureCheckIntervalSeconds", u.FilesFeatureCheckIntervalSeconds.Value, 1, 3600);
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
             if (u.RespStreamNodeMaxEntries.HasValue) Range("RespStreamNodeMaxEntries", u.RespStreamNodeMaxEntries.Value, 0, 1000000);
@@ -581,6 +589,16 @@ namespace PepperX.Core.Services
             Add(u.SnapshotsCloneCopyBatchSize.HasValue, "Snapshots.CloneCopyBatchSize", true, live, restart);
             Add(u.SnapshotsExclusiveBytesIntervalSeconds.HasValue, "Snapshots.ExclusiveBytesIntervalSeconds", true, live, restart);
             Add(u.SnapshotsStaleJobSeconds.HasValue, "Snapshots.StaleJobSeconds", true, live, restart);
+
+            // The content path and the container service read these from the shared settings on every operation.
+            Add(u.FilesPieceBytes.HasValue, "Files.PieceBytes", true, live, restart);
+            Add(u.FilesInlineMaxBytes.HasValue, "Files.InlineMaxBytes", true, live, restart);
+            Add(u.FilesManifestCheckpointEvery.HasValue, "Files.ManifestCheckpointEvery", true, live, restart);
+            Add(u.FilesDefaultFileMode.HasValue, "Files.DefaultFileMode", true, live, restart);
+            Add(u.FilesDefaultDirectoryMode.HasValue, "Files.DefaultDirectoryMode", true, live, restart);
+            Add(u.FilesDefaultUid.HasValue, "Files.DefaultUid", true, live, restart);
+            Add(u.FilesDefaultGid.HasValue, "Files.DefaultGid", true, live, restart);
+            Add(u.FilesFeatureCheckIntervalSeconds.HasValue, "Files.FeatureCheckIntervalSeconds", true, live, restart);
 
             // Between an empty list and one with entries lies a different shape of cluster, which only a start can build.
             Add(u.DistributedSeeds != null, "Storage.Distributed.Seeds", durable && u.DistributedSeeds?.Count > 0 && _RunningWithSeeds, live, restart);

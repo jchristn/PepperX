@@ -246,7 +246,7 @@ namespace PepperX.Server
         {
             PepperX.Core.Caching.ContainerCacheManager cache = new PepperX.Core.Caching.ContainerCacheManager(logging);
             ObjectDeleteService deletes = new ObjectDeleteService(db, storage, settings, new LocalLockRegistry(), cache, logging);
-            ContainerService containers = new ContainerService(db, storage, deletes, cache);
+            ContainerService containers = new ContainerService(db, storage, deletes, cache) { Files = settings.Files };
             return new BackupService(db, storage, settings, containers, deletes, cache, null, null, settings.Cluster.NodeId, logging);
         }
 

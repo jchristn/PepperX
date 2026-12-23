@@ -28,10 +28,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal static readonly string CopyRowReturning =
             "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, " +
             "created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, " +
-            "version_id, version_seq, is_delete_marker, noncurrent_since_utc) " +
+            "version_id, version_seq, is_delete_marker, noncurrent_since_utc, object_id, mode, uid, gid, nlink, atime_utc, mtime_utc, ctime_utc, birth_utc, dos_attributes) " +
             "SELECT @dst, e.container_id, e.object_key, 'Noncurrent', GREATEST(e.member_bytes + @db, 0), e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, " +
             "COALESCE(s.storage_location, ''), s.id IS NOT NULL, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, " +
-            "GREATEST(e.member_count + @dc, 0), GREATEST(e.member_bytes + @db, 0), NULL, e.encoding_hint, NULL, s.id, e.version_id, e.version_seq, false, now() " +
+            "GREATEST(e.member_count + @dc, 0), GREATEST(e.member_bytes + @db, 0), NULL, e.encoding_hint, NULL, s.id, e.version_id, e.version_seq, false, now(), " +
+            "e.object_id, e.mode, e.uid, e.gid, e.nlink, e.atime_utc, e.mtime_utc, e.ctime_utc, e.birth_utc, e.dos_attributes " +
             "FROM extents e LEFT JOIN LATERAL (SELECT x.id, x.storage_location FROM extents x WHERE e.has_metadata_object AND x.source_extent_id = e.id " +
             "AND x.state = 'Snapshot' AND x.storage_location = e.storage_location ORDER BY x.id DESC LIMIT 1) s ON true " +
             "WHERE e.id = @src AND e.state = 'Active' RETURNING " + PostgresqlExtentMethods.Columns + ";";

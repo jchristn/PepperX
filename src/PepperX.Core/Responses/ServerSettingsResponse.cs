@@ -192,6 +192,11 @@ namespace PepperX.Core.Responses
         public PepperX.Core.Settings.SnapshotSettings Snapshots { get; set; } = new PepperX.Core.Settings.SnapshotSettings();
 
         /// <summary>
+        /// The <c>Files</c> settings: inline content, piece lists, manifest records, and default POSIX attributes.
+        /// </summary>
+        public PepperX.Core.Settings.FilesSettings Files { get; set; } = new PepperX.Core.Settings.FilesSettings();
+
+        /// <summary>
         /// The <c>Resp.Scripting</c> settings: Lua scripts and functions.
         /// </summary>
         public ScriptingSettingsView Scripting
@@ -352,6 +357,7 @@ namespace PepperX.Core.Responses
                 Memory = settings.Storage.Memory.Clone(),
                 Distributed = DistributedStorageSettingsView.FromSettings(settings.Storage.Distributed),
                 Snapshots = settings.Snapshots.Clone(),
+                Files = settings.Files.Clone(),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
                 Scripting = ScriptingSettingsView.FromSettings(settings.Resp.Scripting),

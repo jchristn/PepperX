@@ -229,13 +229,145 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(21, "Search catalog of a snapshot", new List<string>
                 {
                     "ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS search_catalog jsonb NULL;"
-                })
+                }),
+
+                // FILE_PROTOCOLS_PLAN.md FP1.1. Additive: every existing row is the single-extent form with default attributes and
+                // gets an object ID (one per key), every existing container gets a root object ID, and no payload moves.
+                new SchemaMigration(22, "Unified storage model: object IDs, attributes, inline content, piece lists, manifests", UnifiedStorageModel())
             };
         }
 
         #endregion
 
         #region Private-Methods
+
+        // FILE_PROTOCOLS_PLAN.md FP1.1 and design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.2 to 4.15. Every statement is idempotent.
+        private static List<string> UnifiedStorageModel()
+        {
+            return new List<string>
+            {
+                // 4.1: object IDs come from one cluster-wide sequence and are never reused. Every version of a key shares one.
+                @"CREATE SEQUENCE IF NOT EXISTS object_id_seq;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS object_id bigint;",
+                @"WITH k AS (SELECT container_id, object_key, nextval('object_id_seq') AS oid
+                        FROM (SELECT DISTINCT container_id, object_key FROM extents WHERE object_id IS NULL) d)
+                    UPDATE extents e SET object_id = k.oid FROM k
+                    WHERE e.object_id IS NULL AND e.container_id = k.container_id AND e.object_key = k.object_key;",
+                @"ALTER TABLE extents ALTER COLUMN object_id SET DEFAULT nextval('object_id_seq');",
+                @"ALTER TABLE extents ALTER COLUMN object_id SET NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_object ON extents (object_id);",
+
+                // 4.2, 4.3: the content form (0 one extent, 1 inline, 2 pieces, 3 none) and inline bytes.
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS content_form smallint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS inline_content bytea;",
+
+                // 4.6: POSIX attributes. The defaults are what every existing object has: 0644, owner and group 0, one link,
+                // the archive bit; a null time means the version's own times. The change counter is the existing version column.
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS mode integer NOT NULL DEFAULT 420;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS uid bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS gid bigint NOT NULL DEFAULT 0;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS nlink integer NOT NULL DEFAULT 1;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS atime_utc timestamptz;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS mtime_utc timestamptz;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS ctime_utc timestamptz;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS birth_utc timestamptz;",
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS dos_attributes integer NOT NULL DEFAULT 32;",
+
+                // 4.10: whether manifest records describe the object (a rebuild restores it from them).
+                @"ALTER TABLE extents ADD COLUMN IF NOT EXISTS manifested boolean NOT NULL DEFAULT false;",
+
+                // 4.4: piece lists. Destroying a version row drops its pieces (CASCADE); the database refuses to drop an extent a
+                // piece names (RESTRICT). Pieces never overlap; a gap is a hole.
+                @"CREATE TABLE IF NOT EXISTS content_pieces (
+                    version_row_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE CASCADE,
+                    piece_index integer NOT NULL,
+                    object_offset bigint NOT NULL,
+                    length bigint NOT NULL,
+                    extent_id varchar(64) NOT NULL REFERENCES extents(id) ON DELETE RESTRICT,
+                    extent_offset bigint NOT NULL,
+                    crc32c integer,
+                    PRIMARY KEY (version_row_id, piece_index),
+                    CHECK (length > 0 AND object_offset >= 0 AND extent_offset >= 0)
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_content_pieces_offset ON content_pieces (version_row_id, object_offset);",
+                @"CREATE INDEX IF NOT EXISTS ix_content_pieces_extent ON content_pieces (extent_id);",
+
+                // 4.15, OQ17: a multipart part can be a data extent a completion references (FP2.6 fills these).
+                @"ALTER TABLE multipart_parts ADD COLUMN IF NOT EXISTS extent_id varchar(64) REFERENCES extents(id) ON DELETE RESTRICT;",
+                @"ALTER TABLE multipart_parts ADD COLUMN IF NOT EXISTS piece_crc32c integer[];",
+                @"CREATE INDEX IF NOT EXISTS ix_multipart_parts_extent ON multipart_parts (extent_id) WHERE extent_id IS NOT NULL;",
+
+                // F3, F14, OQ2: the piece size and name case fixed at creation, the root directory's object ID, and the default
+                // attributes of objects written without any (null: the Files settings).
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS root_object_id bigint;",
+                @"UPDATE containers SET root_object_id = nextval('object_id_seq') WHERE root_object_id IS NULL;",
+                @"ALTER TABLE containers ALTER COLUMN root_object_id SET DEFAULT nextval('object_id_seq');",
+                @"ALTER TABLE containers ALTER COLUMN root_object_id SET NOT NULL;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS piece_bytes integer NOT NULL DEFAULT 4194304;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS name_case varchar(16) NOT NULL DEFAULT 'Sensitive';",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS default_uid bigint;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS default_gid bigint;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS default_file_mode integer;",
+                @"ALTER TABLE containers ADD COLUMN IF NOT EXISTS default_directory_mode integer;",
+
+                // FP1.7: what each controller's build understands, and features the cluster turned on once every controller did.
+                @"ALTER TABLE nodes ADD COLUMN IF NOT EXISTS capabilities text[] NOT NULL DEFAULT '{}';",
+                @"CREATE TABLE IF NOT EXISTS cluster_features (
+                    name varchar(64) PRIMARY KEY,
+                    enabled_utc timestamptz NOT NULL DEFAULT now()
+                );",
+
+                // 4.10, OQ11: manifest records wait here, queued in the transaction of the change they describe, until a writer
+                // puts them in a segment (a system extent of kind ObjectManifest) on the storage nodes.
+                @"CREATE TABLE IF NOT EXISTS manifest_queue (
+                    id bigserial PRIMARY KEY,
+                    container_id varchar(64) NOT NULL,
+                    object_id bigint NOT NULL,
+                    xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
+                    record jsonb NOT NULL,
+                    created_utc timestamptz NOT NULL DEFAULT now()
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_manifest_queue_container ON manifest_queue (container_id, id);",
+                @"CREATE INDEX IF NOT EXISTS ix_manifest_queue_object ON manifest_queue (object_id, xid);",
+
+                // Which segments still hold records a rebuild needs: each object's last checkpoint and the records after it.
+                @"CREATE TABLE IF NOT EXISTS manifest_objects (
+                    object_id bigint PRIMARY KEY,
+                    container_id varchar(64) NOT NULL,
+                    checkpoint_segment bigint NOT NULL,
+                    last_segment bigint NOT NULL,
+                    records_since_checkpoint integer NOT NULL DEFAULT 0,
+                    released boolean NOT NULL DEFAULT false
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_manifest_objects_container ON manifest_objects (container_id, checkpoint_segment);",
+
+                // When a manifested object's current row stops being current, and no manifested row replaced it in the same
+                // transaction, a release record says the object is gone (Deleted) or that its extent header describes it again.
+                @"CREATE OR REPLACE FUNCTION pepperx_manifest_release() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF EXISTS (SELECT 1 FROM extents a WHERE a.object_id = OLD.object_id AND a.state = 'Active' AND a.manifested) THEN
+                        RETURN NULL;
+                    END IF;
+                    IF EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = OLD.object_id AND q.xid = pg_current_xact_id()
+                        AND q.record->>'Kind' = 'Release') THEN
+                        RETURN NULL;
+                    END IF;
+                    INSERT INTO manifest_queue (container_id, object_id, record) VALUES (OLD.container_id, OLD.object_id,
+                        jsonb_build_object('Kind', 'Release', 'ObjectId', OLD.object_id, 'ContainerId', OLD.container_id,
+                            'KeyBase64', encode(OLD.object_key, 'base64'), 'ChangeCounter', OLD.version + 1,
+                            'Deleted', NOT EXISTS (SELECT 1 FROM extents a WHERE a.object_id = OLD.object_id AND a.state = 'Active'),
+                            'CommittedUtc', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD""T""HH24:MI:SS.US""Z""')));
+                    RETURN NULL;
+                END;
+                $$;",
+                @"DROP TRIGGER IF EXISTS trg_extents_manifest_release_update ON extents;",
+                @"DROP TRIGGER IF EXISTS trg_extents_manifest_release_delete ON extents;",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_manifest_release_update AFTER UPDATE OF state ON extents DEFERRABLE INITIALLY DEFERRED
+                    FOR EACH ROW WHEN (OLD.manifested AND OLD.state = 'Active' AND NEW.state <> 'Active') EXECUTE FUNCTION pepperx_manifest_release();",
+                @"CREATE CONSTRAINT TRIGGER trg_extents_manifest_release_delete AFTER DELETE ON extents DEFERRABLE INITIALLY DEFERRED
+                    FOR EACH ROW WHEN (OLD.manifested AND OLD.state = 'Active') EXECUTE FUNCTION pepperx_manifest_release();"
+            };
+        }
 
         // archive/STORAGE_BACKEND_PLAN.md ST3 to ST12. A pure addition: no existing row changes, and nothing in these tables is needed to read
         // what an earlier version wrote.

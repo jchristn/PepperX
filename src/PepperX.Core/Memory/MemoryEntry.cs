@@ -314,6 +314,12 @@ namespace PepperX.Core.Memory
                 VersionSequence = source.VersionSequence,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc,
                 Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
+                ObjectId = source.ObjectId,
+                ContentForm = source.ContentForm,
+                InlineContent = source.InlineContent,
+                Posix = PosixAttributes.CloneOrNull(source.Posix),
+                Manifested = source.Manifested,
+                StoredPieces = source.StoredPieces,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };

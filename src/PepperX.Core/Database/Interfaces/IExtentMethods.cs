@@ -295,7 +295,9 @@ namespace PepperX.Core.Database.Interfaces
         /// no file ever exists without a row naming it (D37). The row carries the extent id, container, key, and
         /// the file's location. A caller that gets true sets <see cref="Extent.State"/> to Pending on the extent it
         /// later creates or replaces with, and the committing transaction consumes the intent. Drivers that keep
-        /// no extent files (Memory mode) return false. Added in v0.2.0 with a default implementation.
+        /// no extent files (Memory mode) return false. Added in v0.2.0 with a default implementation. Since 0.7.0 the
+        /// intent takes the object ID the write will have (the key's prior object, or a new one) and sets it on
+        /// <paramref name="pending"/> (<see cref="Extent.ObjectId"/>), so the extent's header can carry it.
         /// </summary>
         /// <param name="pending">The intent: id, container, key, storage location, value type, version, and source extent id.</param>
         /// <param name="token">Cancellation token.</param>

@@ -216,7 +216,7 @@ namespace PepperX.Core.Services
                 byte[]? capturedPayload = null;
 
                 // D37: the intent row names the file before it exists, so no file is ever without a row.
-                string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+                string? intentLocation = await RecordIntentAsync(container.Id, key, header, token).ConfigureAwait(false);
                 bool committed = false;
                 string? writtenLocation = intentLocation;
                 try
@@ -704,7 +704,7 @@ namespace PepperX.Core.Services
             ObjectAttributes? normalizedAttributes = ObjectAttributesRules.Normalize(attributes, _StorageSettings.MaxUserMetadataBytes);
             ObjectAttributesRules.RequireLayoutMatches(normalizedAttributes, payload.LongLength);
             ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etag, expiresUtc, normalizedAttributes);
-            string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+            string? intentLocation = await RecordIntentAsync(container.Id, key, header, token).ConfigureAwait(false);
             ExtentWriteResult result;
             Func<CancellationToken, Task>? writeFile = null;
             if (intentLocation != null)
@@ -931,7 +931,7 @@ namespace PepperX.Core.Services
 
                     Extent newExtent;
                     byte[]? capturedPayload = null;
-                    string? intentLocation = await RecordIntentAsync(container.Id, key, header.ExtentId, token).ConfigureAwait(false);
+                    string? intentLocation = await RecordIntentAsync(container.Id, key, header, token).ConfigureAwait(false);
                     bool committed = false;
                     string? writtenLocation = intentLocation;
                     try
@@ -1129,8 +1129,9 @@ namespace PepperX.Core.Services
             });
         }
 
-        private async Task<string?> RecordIntentAsync(string containerId, string key, string extentId, CancellationToken token)
+        private async Task<string?> RecordIntentAsync(string containerId, string key, ExtentHeader header, CancellationToken token)
         {
+            string extentId = header.ExtentId;
             string? location = _Storage.ResolveLocation(containerId, extentId);
             if (location == null) return null;
             Extent intent = new Extent
@@ -1143,7 +1144,13 @@ namespace PepperX.Core.Services
                 StorageLocation = location
             };
             bool recorded = await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
-            return recorded ? location : null;
+            if (!recorded) return null;
+
+            // The file names its object (OQ9) and, when not the defaults, the attributes it keeps (the prior version's,
+            // unless the write set its own), so a rebuild restores both.
+            header.ObjectId = intent.ObjectId;
+            if (header.Posix == null) header.Posix = intent.Posix;
+            return location;
         }
 
         private async Task AbandonWriteAsync(bool intent, string extentId, string? location)
@@ -1317,6 +1324,7 @@ namespace PepperX.Core.Services
             return new Extent
             {
                 Id = header.ExtentId,
+                ObjectId = header.ObjectId,
                 ContainerId = container.Id,
                 Key = key,
                 State = PepperX.Core.Enums.ExtentStateEnum.Active,

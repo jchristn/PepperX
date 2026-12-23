@@ -73,6 +73,12 @@ namespace PepperX.Core.Models
         public string ExtentId { get; set; } = String.Empty;
 
         /// <summary>
+        /// The object this is a version of (FILE_PROTOCOLS_PLAN.md, "Identity"): every version and delete marker of one
+        /// object shares it. Zero when not known.
+        /// </summary>
+        public long ObjectId { get; set; } = 0;
+
+        /// <summary>
         /// Payload size in bytes; zero for a delete marker.
         /// </summary>
         public long SizeBytes { get; set; } = 0;
@@ -172,6 +178,7 @@ namespace PepperX.Core.Models
                 VersionSequence = extent.VersionSequence,
                 LastModifiedUtc = extent.CreatedUtc,
                 NoncurrentSinceUtc = extent.NoncurrentSinceUtc,
+                ObjectId = extent.ObjectId,
                 ExpiresUtc = extent.State == ExtentStateEnum.Active ? extent.ExpiresUtc : null
             };
         }
