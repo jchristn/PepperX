@@ -21,6 +21,7 @@ This document covers PepperX v0.6.0, which is alpha software.
 - [Configuration](#configuration)
 - [Memory accounting](#memory-accounting)
 - [Eviction policies](#eviction-policies)
+- [Object content and file attributes](#object-content-and-file-attributes)
 - [Versioned containers](#versioned-containers)
 - [When memory runs out](#when-memory-runs-out)
 - [Expiry and the controller clock](#expiry-and-the-controller-clock)
@@ -358,6 +359,13 @@ Choosing a policy:
 The Redis 8 `lrm` policies (`allkeys-lrm`, `volatile-lrm`) are not supported and fail validation.
 
 ---
+
+## Object content and file attributes
+
+Memory mode keeps the storage model Durable mode keeps ([STORAGE.md](STORAGE.md#object-content-and-manifests)): every object has an object
+ID and file attributes (the container's defaults for a new object), and content can be one payload, inline, or a piece list. A piece
+list holds references to immutable payloads, so a range write copies only the bytes it changes.
+There are no manifest records, because nothing is rebuilt from storage.
 
 ## Versioned containers
 

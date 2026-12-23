@@ -57,6 +57,7 @@ from .models import (
     EnumerationQuery,
     EnumerationResult,
     ExpiryCondition,
+    FileAttributes,
     HealthInfo,
     MemoryStatistics,
     MemoryUpdateRequest,
@@ -79,6 +80,7 @@ from .models import (
     ValueType,
     VersioningState,
     _parse_optional_datetime,
+    file_attributes_to_wire,
     format_expiry,
 )
 from .snapshots import AsyncSnapshotMethods, SnapshotMethods, snapshot_object_path
@@ -1023,11 +1025,16 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
         metadata_object: Any | None = None,
         clear_object: bool = False,
         version_id: str | None = None,
+        file_attributes: FileAttributes | dict[str, Any] | None = None,
     ) -> ObjectWriteResult:
         """Update an object's metadata (labels, tags, and the metadata object), preserving its payload.
 
         Updates apply to the current version, or with ``version_id`` to that version. A noncurrent version
         takes labels and tags only, in place; changing its metadata object is a bad request (400).
+
+        ``file_attributes`` (a :class:`FileAttributes` or a dict) changes any of mode, uid, gid,
+        accessed and modified times, and Windows attributes, in place: the ETag and version ID stay the
+        same. The other attributes are read-only (400), and it cannot be combined with ``version_id``.
         """
         body: dict[str, Any] = {"ClearObject": clear_object}
         if labels is not None:
@@ -1036,6 +1043,8 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
             body["Tags"] = tags
         if metadata_object is not None:
             body["Object"] = metadata_object
+        if file_attributes is not None:
+            body["FileAttributes"] = file_attributes_to_wire(file_attributes)
         response = self._http.put(_object_metadata_path(container, key, version_id), json=body)
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
@@ -1704,6 +1713,7 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStora
         metadata_object: Any | None = None,
         clear_object: bool = False,
         version_id: str | None = None,
+        file_attributes: FileAttributes | dict[str, Any] | None = None,
     ) -> ObjectWriteResult:
         """Update an object's metadata, preserving its payload. Behaves as
         :meth:`PepperXClient.update_object_metadata`."""
@@ -1714,6 +1724,8 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStora
             body["Tags"] = tags
         if metadata_object is not None:
             body["Object"] = metadata_object
+        if file_attributes is not None:
+            body["FileAttributes"] = file_attributes_to_wire(file_attributes)
         response = await self._http.put(_object_metadata_path(container, key, version_id), json=body)
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())

@@ -206,6 +206,25 @@ namespace PepperX.Core.Models
         public ObjectAttributes? Attributes { get; set; } = null;
 
         /// <summary>
+        /// The object's ID (FILE_PROTOCOLS_PLAN.md FP1.6). Not itself written to JSON; see <see cref="FileAttributes"/>.
+        /// </summary>
+        [JsonIgnore]
+        public long ObjectId { get; set; } = 0;
+
+        /// <summary>
+        /// The object's POSIX attributes, or null for the defaults. Not itself written to JSON; see <see cref="FileAttributes"/>.
+        /// </summary>
+        [JsonIgnore]
+        public PosixAttributes? Posix { get; set; } = null;
+
+        /// <summary>
+        /// The object's file attributes (design/files/DX.md "The FileAttributes block"), or null for a structured value or a
+        /// delete marker. Omitted from JSON when null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public FileAttributes? FileAttributes { get; set; } = null;
+
+        /// <summary>
         /// User metadata (lowercase names, without the <c>x-amz-meta-</c> prefix), or null when the object has none.
         /// Omitted from JSON when null. See <see cref="ObjectAttributes.UserMetadata"/>.
         /// </summary>

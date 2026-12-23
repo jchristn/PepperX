@@ -81,6 +81,16 @@ namespace Test.Shared
         public ExpirySweeperService Sweeper { get; }
 
         /// <summary>
+        /// Manifest writer (Durable mode), or null. Not started: cases run its passes themselves.
+        /// </summary>
+        public ManifestWriterService? ManifestWriter { get; private set; } = null;
+
+        /// <summary>
+        /// Mixed-version gate for inline and multi-piece content (FP1.7).
+        /// </summary>
+        public ClusterFeatureService Features { get; private set; }
+
+        /// <summary>
         /// The target this stack runs on.
         /// </summary>
         public TestTargetEnum Target { get; private set; } = TestTargetEnum.Durable;
@@ -123,6 +133,10 @@ namespace Test.Shared
             Rehydration = rehydration;
             Janitor = janitor;
             Multipart = multipart;
+            Features = new ClusterFeatureService(db, settings, nodeId, storage is PepperX.Core.Storage.Distributed.DistributedExtentStorageDriver distributed ? () => distributed.Cluster.Topology : null);
+            writes.MultiPieceGate = Features.RequireContentFormsAsync;
+            ManifestWriter = ManifestWriterService.For(db, storage, settings);
+            if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushContainerAsync;
         }
 
         #endregion
@@ -167,7 +181,7 @@ namespace Test.Shared
             ObjectWriteService writes = new ObjectWriteService(db, storage, settings, reads, deletes, cache, null, events);
             ObjectExpiryService expiry = new ObjectExpiryService(db, storage, events);
             ExpirySweeperService sweeper = new ExpirySweeperService(db, deletes, settings, events);
-            ContainerService containers = new ContainerService(db, storage, deletes, cache);
+            ContainerService containers = new ContainerService(db, storage, deletes, cache) { Files = settings.Files };
             SearchService search = new SearchService(db);
             StatisticsService statistics = new StatisticsService(db, storage, settings);
             RehydrationService rehydration = new RehydrationService(db, storage);
@@ -240,7 +254,7 @@ namespace Test.Shared
             ObjectWriteService writes = new ObjectWriteService(db, storage, settings, reads, deletes, cache, null, events);
             ObjectExpiryService expiry = new ObjectExpiryService(db, storage, events);
             ExpirySweeperService sweeper = new ExpirySweeperService(db, deletes, settings, events);
-            ContainerService containers = new ContainerService(db, storage, deletes, cache);
+            ContainerService containers = new ContainerService(db, storage, deletes, cache) { Files = settings.Files };
             SearchService search = new SearchService(db);
             StatisticsService statistics = new StatisticsService(db, storage, settings, resolvedStore);
             RehydrationService rehydration = new RehydrationService(db, storage);

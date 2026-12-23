@@ -2213,6 +2213,49 @@
               "id": "7416b95d-cf3a-503d-b165-8d52e199d21a"
             },
             {
+              "name": "Update file attributes",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}/object/metadata?key={{objectKey}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}",
+                    "object",
+                    "metadata"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "{{objectKey}}",
+                      "description": "Object key, URL-encoded. May contain slashes."
+                    }
+                  ]
+                },
+                "description": "Change an object's file attributes in place (FP1.6): any of Mode (octal text), Uid, Gid, AccessedUtc, ModifiedUtc, DosAttributes. The content, ETag, and version ID stay; the other FileAttributes fields are read-only (400). GET and HEAD return them in x-pepperx-object-id, x-pepperx-file-mode, x-pepperx-file-uid, x-pepperx-file-gid, x-pepperx-file-mtime, and x-pepperx-change-counter; a raw PUT sets them with the x-pepperx-file-* request headers.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"FileAttributes\": {\n    \"Mode\": \"0640\",\n    \"Gid\": 2000\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "id": "7416b95d-cf3a-503d-b165-8d52e199d21a"
+            },
+            {
               "name": "Update expiry",
               "request": {
                 "method": "PUT",

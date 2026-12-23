@@ -438,6 +438,39 @@ namespace PepperX.Core.Storage.Distributed
         }
 
         /// <inheritdoc />
+        public Task<bool> WriteObjectManifestAsync(PepperX.Core.Storage.Manifest.ManifestSegment segment, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(segment);
+            return MeasureAsync("write_object_manifest", async () =>
+            {
+                byte[] json = System.Text.Encoding.UTF8.GetBytes(_Serializer.SerializeJson(segment, false) ?? "null");
+                using (MemoryStream payload = new MemoryStream(json, false))
+                {
+                    await WriteSystemAsync(SystemExtentKindEnum.ObjectManifest, segment.ContainerId, SegmentName(segment.Segment), payload, true, token).ConfigureAwait(false);
+                }
+                return true;
+            });
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<PepperX.Core.Storage.Manifest.ManifestSegment>> ReadObjectManifestsAsync(ICollection<string>? problems, CancellationToken token = default)
+        {
+            return await ReadAllSystemJsonAsync<PepperX.Core.Storage.Manifest.ManifestSegment>(SystemExtentKindEnum.ObjectManifest, problems, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public Task<bool> DeleteObjectManifestAsync(string containerId, long segment, CancellationToken token = default)
+        {
+            return DeleteSystemAsync(SystemExtentKindEnum.ObjectManifest, containerId, SegmentName(segment), token);
+        }
+
+        // Fixed width, so names sort as numbers.
+        private static string SegmentName(long segment)
+        {
+            return segment.ToString("D20", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <inheritdoc />
         public Task<StorageCapacity> GetCapacityAsync(CancellationToken token = default)
         {
             return Task.FromResult(Cluster.Topology.ReadCapacity());
@@ -596,7 +629,14 @@ namespace PepperX.Core.Storage.Distributed
             bool isSystem = !String.IsNullOrEmpty(head.SystemKind);
             SystemExtentKindEnum kind = isSystem ? Enum.Parse<SystemExtentKindEnum>(head.SystemKind!) : SystemExtentKindEnum.Part;
             bool isVolatile = isSystem ? Cluster.Topology.IsAllInRam : MayLiveInRam(head.ContainerId);
-            ProtectionPolicy policy = isSystem ? Cluster.Topology.DefaultPolicy : Cluster.Topology.PolicyOf(head.ContainerId);
+            string? scope = null;
+            if (isSystem && kind == SystemExtentKindEnum.ObjectManifest && head.SystemName != null)
+            {
+                // Segment numbers come from one sequence, so the name alone finds the segment's container.
+                List<SystemExtent> named = await _Shards.ReadSystemAsync(kind, null, head.SystemName, token).ConfigureAwait(false);
+                if (named.Count > 0) scope = named[0].Scope;
+            }
+            ProtectionPolicy policy = isSystem ? SystemPolicyOf(kind, scope) : Cluster.Topology.PolicyOf(head.ContainerId);
             bool isCopied = policy.Scheme == ProtectionSchemeEnum.ErasureCoding
                 && (extent.SizeBytes < Math.Min(policy.SmallObjectReplicationBelowBytes ?? 0, _MaxPeekBytes) || (isSystem && kind != SystemExtentKindEnum.Part && kind != SystemExtentKindEnum.BackupExport && kind != SystemExtentKindEnum.SnapshotManifest));
             ShardLayout layout = LayoutOf(policy, isCopied);
@@ -821,6 +861,14 @@ namespace PepperX.Core.Storage.Distributed
             throw await _Reader.TooFewAsync(extent, 0, failure, token).ConfigureAwait(false);
         }
 
+        // F21: an object manifest segment carries inline content, so it is kept under its container's protection policy, as
+        // the content would be in an extent. Every other system extent follows the default policy.
+        private ProtectionPolicy SystemPolicyOf(SystemExtentKindEnum kind, string? scope)
+        {
+            if (kind == SystemExtentKindEnum.ObjectManifest && !String.IsNullOrEmpty(scope)) return Cluster.Topology.PolicyOf(scope);
+            return Cluster.Topology.DefaultPolicy;
+        }
+
         private async Task<ExtentHeader> WriteSystemAsync(SystemExtentKindEnum kind, string scope, string name, Stream payload, bool isCopied, CancellationToken token)
         {
             SystemExtent system = new SystemExtent { Id = IdGenerator.GenerateExtentId(), Kind = kind, Scope = scope, Name = name };
@@ -830,7 +878,7 @@ namespace PepperX.Core.Storage.Distributed
             {
                 ExtentHeader header = new ExtentHeader { ExtentId = system.Id, ContainerId = ExtentShardWriter.SystemContainerId };
                 ShardWriteRequest request = new ShardWriteRequest { ExtentId = system.Id, ContainerId = header.ContainerId, Header = header, System = system, IsVolatile = Cluster.Topology.IsAllInRam };
-                ShardWriteOutcome outcome = await WriteShardsAsync(request, payload, Cluster.Topology.DefaultPolicy, isCopied, token).ConfigureAwait(false);
+                ShardWriteOutcome outcome = await WriteShardsAsync(request, payload, SystemPolicyOf(kind, scope), isCopied, token).ConfigureAwait(false);
                 await ConfirmAsync(outcome, token).ConfigureAwait(false);
                 system.SizeBytes = header.SizeBytes;
                 if (!await _Shards.CommitSystemAsync(system, token).ConfigureAwait(false)) throw new StorageUnavailableException("The write of " + kind + " '" + scope + "' took too long and was given up. Retry.");

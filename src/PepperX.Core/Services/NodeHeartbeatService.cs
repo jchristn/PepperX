@@ -56,7 +56,8 @@ namespace PepperX.Core.Services
                 Hostname = hostname,
                 StartedUtc = DateTime.UtcNow,
                 Version = Constants.ProductVersion,
-                InProcessStorageNodeId = inProcessStorageNodeId
+                InProcessStorageNodeId = inProcessStorageNodeId,
+                Capabilities = new List<string> { Constants.CapabilityContentForms }
             };
             if (settings.Rest.Enabled) _Node.Protocols.Add("REST");
             if (settings.S3.Enabled) _Node.Protocols.Add("S3");

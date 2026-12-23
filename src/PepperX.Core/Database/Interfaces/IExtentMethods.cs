@@ -295,7 +295,9 @@ namespace PepperX.Core.Database.Interfaces
         /// no file ever exists without a row naming it (D37). The row carries the extent id, container, key, and
         /// the file's location. A caller that gets true sets <see cref="Extent.State"/> to Pending on the extent it
         /// later creates or replaces with, and the committing transaction consumes the intent. Drivers that keep
-        /// no extent files (Memory mode) return false. Added in v0.2.0 with a default implementation.
+        /// no extent files (Memory mode) return false. Added in v0.2.0 with a default implementation. Since 0.7.0 the
+        /// intent takes the object ID the write will have (the key's prior object, or a new one) and sets it on
+        /// <paramref name="pending"/> (<see cref="Extent.ObjectId"/>), so the extent's header can carry it.
         /// </summary>
         /// <param name="pending">The intent: id, container, key, storage location, value type, version, and source extent id.</param>
         /// <param name="token">Cancellation token.</param>
@@ -303,6 +305,46 @@ namespace PepperX.Core.Database.Interfaces
         Task<bool> RecordPendingAsync(Extent pending, CancellationToken token = default)
         {
             return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Read the piece list of an object version whose content form is <see cref="ContentFormEnum.Pieces"/>, ordered by
+        /// object offset, each piece with the driver and location of the file that holds its bytes. Empty for any other
+        /// version. Added in 0.7.0 with a default implementation (no pieces).
+        /// </summary>
+        /// <param name="versionRowId">The version row's extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Pieces, possibly empty.</returns>
+        Task<List<ContentPiece>> ReadPiecesAsync(string versionRowId, CancellationToken token = default)
+        {
+            return Task.FromResult(new List<ContentPiece>());
+        }
+
+        /// <summary>
+        /// Allocate an object ID from the cluster-wide sequence (FILE_PROTOCOLS_PLAN.md, "Identity"). Added in 0.7.0 with a
+        /// default implementation that returns 0 (the row allocates one when it is inserted).
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A new object ID, or 0.</returns>
+        Task<long> AllocateObjectIdAsync(CancellationToken token = default)
+        {
+            return Task.FromResult(0L);
+        }
+
+        /// <summary>
+        /// Change the POSIX attributes of a key's current string in place (FILE_PROTOCOLS_PLAN.md FP1.6): mode, owner, group,
+        /// and DOS attributes as given, the change time now; content, ETag, and version ID are unchanged. In Durable mode the
+        /// row becomes manifested and a manifest record is queued in the same transaction, so a rebuild keeps the change.
+        /// Added in 0.7.0 with a default implementation that refuses.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="posix">The new attributes (times other than the change time are kept from the row).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated row, or null when the key has no current string.</returns>
+        Task<Extent?> SetPosixAsync(string containerId, string key, PosixAttributes posix, CancellationToken token = default)
+        {
+            throw new NotSupportedException("This metadata driver cannot change object attributes.");
         }
 
         /// <summary>

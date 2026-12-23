@@ -187,7 +187,33 @@ namespace PepperX.Core.Database.Postgresql
                 container.DeleteMarkerCount = Math.Max(0, reader.GetInt64(reader.GetOrdinal("delete_marker_count")));
             }
 
+            // The unified storage model (migration v22): piece size, name case, and default attributes, projected together.
+            int chunkOrdinal = Ordinal(reader, "piece_bytes");
+            if (chunkOrdinal >= 0)
+            {
+                container.PieceBytes = reader.GetInt32(chunkOrdinal);
+                container.NameCase = Enum.TryParse(reader.GetString(reader.GetOrdinal("name_case")), out NameCaseEnum nameCase) ? nameCase : NameCaseEnum.Sensitive;
+                int duid = reader.GetOrdinal("default_uid");
+                int dgid = reader.GetOrdinal("default_gid");
+                int dfm = reader.GetOrdinal("default_file_mode");
+                int ddm = reader.GetOrdinal("default_directory_mode");
+                container.DefaultUid = reader.IsDBNull(duid) ? null : reader.GetInt64(duid);
+                container.DefaultGid = reader.IsDBNull(dgid) ? null : reader.GetInt64(dgid);
+                container.DefaultFileMode = reader.IsDBNull(dfm) ? null : reader.GetInt32(dfm);
+                container.DefaultDirectoryMode = reader.IsDBNull(ddm) ? null : reader.GetInt32(ddm);
+                container.RootObjectId = reader.GetInt64(reader.GetOrdinal("root_object_id"));
+            }
+
             return container;
+        }
+
+        private static int Ordinal(NpgsqlDataReader reader, string columnName)
+        {
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                if (String.Equals(reader.GetName(i), columnName, StringComparison.OrdinalIgnoreCase)) return i;
+            }
+            return -1;
         }
 
         private static bool HasColumn(NpgsqlDataReader reader, string columnName)
@@ -312,6 +338,9 @@ namespace PepperX.Core.Database.Postgresql
             // rows, hydrated with the labels and tags. A row written before v9 reads with none.
             extent.Attributes = PostgresqlObjectAttributes.ReadColumns(reader, c => HasColumn(reader, c));
 
+            // The unified storage model (migration 22), projected together.
+            PostgresqlContentColumns.Read(reader, extent, Ordinal(reader, "object_id"));
+
             return extent;
         }
 
@@ -337,6 +366,7 @@ namespace PepperX.Core.Database.Postgresql
                 Version = reader.GetString(reader.GetOrdinal("version")),
                 RunsBackgroundJobs = reader.GetBoolean(reader.GetOrdinal("runs_background_jobs")),
                 Protocols = new List<string>(reader.GetFieldValue<string[]>(reader.GetOrdinal("protocols"))),
+                Capabilities = HasColumn(reader, "capabilities") ? new List<string>(reader.GetFieldValue<string[]>(reader.GetOrdinal("capabilities"))) : new List<string>(),
                 InProcessStorageNodeId = reader.IsDBNull(storageOrdinal) ? null : reader.GetString(storageOrdinal),
                 StorageSettings = JsonSerializer.Deserialize<Dictionary<string, long>>(reader.GetString(reader.GetOrdinal("storage_settings"))) ?? new Dictionary<string, long>()
             };

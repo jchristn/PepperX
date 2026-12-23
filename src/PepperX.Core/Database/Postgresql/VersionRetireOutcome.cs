@@ -47,6 +47,11 @@ namespace PepperX.Core.Database.Postgresql
         internal long PriorVersion { get; set; } = -1;
 
         /// <summary>
+        /// The key's current row before the retire (live or expired), whose identity and attributes a new version keeps.
+        /// </summary>
+        internal Extent? PriorCurrent { get; set; } = null;
+
+        /// <summary>
         /// Current rows taken off the object counters.
         /// </summary>
         internal long ActiveCount

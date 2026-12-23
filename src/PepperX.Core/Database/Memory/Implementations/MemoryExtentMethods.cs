@@ -60,6 +60,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 RequirePresent(container);
                 if (_Store.GetEntryForWrite(container, extent.Key) != null) throw new ObjectAlreadyExistsException(extent.ContainerId, extent.Key);
+                AssignIdentity(container, extent, _Store.GetEntryIncludingExpired(container, extent.Key));
                 MemoryEntry entry = Insert(container, extent, null);
                 CopyBack(entry, extent);
             }
@@ -330,6 +331,34 @@ namespace PepperX.Core.Database.Memory.Implementations
             }
         }
 
+        /// <inheritdoc />
+        public async Task<Extent?> SetPosixAsync(string containerId, string key, PosixAttributes posix, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (posix == null) throw new ArgumentNullException(nameof(posix));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return null;
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
+            {
+                MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
+                if (entry == null || entry.Metadata.ValueType != ValueTypeEnum.String) return null;
+                DateTime now = _Store.Clock.UtcNow;
+                PosixAttributes updated = (entry.Metadata.Posix ?? PosixAttributes.Defaults).Clone();
+                updated.Mode = posix.Mode;
+                updated.Uid = posix.Uid;
+                updated.Gid = posix.Gid;
+                updated.DosAttributes = posix.DosAttributes;
+                if (posix.AccessedUtc.HasValue) updated.AccessedUtc = posix.AccessedUtc;
+                if (posix.ModifiedUtc.HasValue) updated.ModifiedUtc = posix.ModifiedUtc;
+                updated.ChangedUtc = now;
+                if (!updated.BirthUtc.HasValue) updated.BirthUtc = entry.Metadata.CreatedUtc;
+                entry.Metadata.Posix = PosixAttributes.NullIfDefault(updated);
+                entry.Metadata.LastUpdateUtc = now;
+                return entry.ToExtent();
+            }
+        }
+
         /// <summary>
         /// Claim up to <paramref name="limit"/> expired entries for reclamation, earliest expiry first: tombstone
         /// them and release their counters. An entry whose stripe is busy is skipped (the equivalent of
@@ -448,6 +477,8 @@ namespace PepperX.Core.Database.Memory.Implementations
                 // was evaluated against (or there still is none), checked under the key's stripe lock.
                 RequireCondition(old, newExtent.Key, condition);
                 result.Replaced = old != null;
+                AssignIdentity(container, newExtent, old);
+                ResolveMemoryPieces(newExtent);
 
                 // A new extent marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
                 // keeps the version ID): the old entry is replaced outright, nothing becomes noncurrent.
@@ -460,6 +491,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 {
                     MemoryEntry entry = Insert(container, newExtent, old, sameVersion);
                     CopyBack(entry, newExtent);
+                    ReleaseDataRecords(newExtent);
                     if (old != null) result.ReclaimedIds.Add(old.ExtentId);
                     return result;
                 }
@@ -475,6 +507,7 @@ namespace PepperX.Core.Database.Memory.Implementations
 
                 _Store.CommitEntry(container, prepared);
                 CopyBack(prepared, newExtent);
+                ReleaseDataRecords(newExtent);
                 return result;
             }
         }
@@ -933,12 +966,58 @@ namespace PepperX.Core.Database.Memory.Implementations
                 value = EmptyValue(extent.ValueType);
             }
 
-            return _Store.PrepareEntry(metadata, value, objectBytes, 0);
+            MemoryEntry entry = _Store.PrepareEntry(metadata, value, objectBytes, 0);
+
+            // A piece list has no whole-object digest: its entity tag is its object ID and change counter (FP1.3).
+            if (metadata.ContentForm == ContentFormEnum.Pieces) metadata.Etag = Helpers.ContentEtag.For(metadata.ObjectId, entry.Version);
+            return entry;
+        }
+
+        // FP1.8: in memory a piece holds the immutable payload it reads, so no file needs keeping for it. The payload of a
+        // data extent written for the commit, or of the version a piece reads from, is taken before that record can go.
+        private void ResolveMemoryPieces(Extent extent)
+        {
+            if (extent.ContentForm != ContentFormEnum.Pieces || extent.CommitPieces == null) return;
+            List<ContentPiece> pieces = new List<ContentPiece>(extent.CommitPieces.Count);
+            foreach (ContentPiece piece in extent.CommitPieces)
+            {
+                ContentPiece resolved = piece.Clone();
+                if (resolved.MemorySource == null)
+                {
+                    MemoryPayloadRecord record;
+                    if (!_Store.TryGetPayloadRecord(resolved.StorageLocation, out record))
+                        throw new ConcurrentModificationException("The bytes of a piece of key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' are gone; retry the operation.");
+                    resolved.MemorySource = record.Payload;
+                }
+                pieces.Add(resolved);
+            }
+            extent.StoredPieces = pieces;
+        }
+
+        // The data extents' bytes now belong to the version that holds them: their staged records go.
+        private void ReleaseDataRecords(Extent extent)
+        {
+            if (extent.CommitDataExtents == null) return;
+            foreach (Extent data in extent.CommitDataExtents) _Store.RemovePayloadRecord(data.StorageLocation);
+        }
+
+        // A new value of a key keeps the key's object ID and, unless its writer set them, the object's attributes and birth
+        // time (FILE_PROTOCOLS_PLAN.md, "Identity", "Attributes"). Caller holds the key's stripe.
+        private void AssignIdentity(MemoryContainer container, Extent extent, MemoryEntry? old)
+        {
+            if (extent.ObjectId > 0) return;
+            if (old != null)
+            {
+                extent.InheritFrom(old.Metadata);
+                if (extent.ObjectId > 0) return;
+            }
+            extent.ObjectId = _Store.ResolveObjectId(container, extent.Key);
         }
 
         private static void CopyBack(MemoryEntry entry, Extent extent)
         {
             extent.Version = entry.Version;
+            extent.ObjectId = entry.Metadata.ObjectId;
             extent.VersionId = entry.Metadata.VersionId;
             extent.VersionSequence = entry.Metadata.VersionSequence;
         }

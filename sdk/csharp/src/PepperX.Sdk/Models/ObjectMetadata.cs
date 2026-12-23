@@ -6,8 +6,8 @@ namespace PepperX.Sdk.Models
 
     /// <summary>
     /// Metadata for a stored object: identity, size, checksum, content type, labels, tags, the freeform
-    /// JSON metadata object, and the object attributes S3 shares (user metadata, content headers, stored checksum, and part
-    /// count).
+    /// JSON metadata object, the object attributes S3 shares (user metadata, content headers, stored checksum, and part
+    /// count), and the file attributes.
     /// </summary>
     public class ObjectMetadata
     {
@@ -147,6 +147,12 @@ namespace PepperX.Sdk.Models
 
         /// <summary>The number of parts of an object uploaded over S3 in parts; null for any other object.</summary>
         public int? PartCount { get; set; } = null;
+
+        /// <summary>
+        /// The object's file attributes (object ID, mode, owner, group, timestamps, change counter, Windows attributes);
+        /// null for a structured value, a delete marker, or a server that does not report them.
+        /// </summary>
+        public FileAttributes? FileAttributes { get; set; } = null;
 
         /// <summary>Type of the value the key holds.</summary>
         public ValueTypeEnum ValueType { get; set; } = ValueTypeEnum.String;

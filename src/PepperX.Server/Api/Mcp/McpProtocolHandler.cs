@@ -380,7 +380,7 @@ namespace PepperX.Server.Api.Mcp
             });
 
             Reg("pepperx_object_update_metadata", "Update an object's metadata, or with versionId the metadata of one version. A noncurrent version takes labels and tags only; a delete marker has no metadata (an error).", SchemaObjectMetadata(), async (a, ct) =>
-                Ok(await ObjectVersions.UpdateMetadataAsync(_Reads, _Writes, a.Container ?? string.Empty, ObjectKey(a), new UpdateMetadataRequest { Labels = a.Labels, Tags = a.Tags, Object = a.Object }, ObjectVersions.Parse(a.VersionId), ct).ConfigureAwait(false)));
+                Ok(await ObjectVersions.UpdateMetadataAsync(_Reads, _Writes, a.Container ?? string.Empty, ObjectKey(a), new UpdateMetadataRequest { Labels = a.Labels, Tags = a.Tags, Object = a.Object, FileAttributes = a.FileAttributes }, ObjectVersions.Parse(a.VersionId), ct).ConfigureAwait(false)));
 
             Reg("pepperx_object_delete", "Delete an object. In a versioned container this leaves a delete marker and keeps the previous version (restore it with pepperx_object_restore_version). With versionId it permanently removes that version or delete marker; removing the latest delete marker undeletes the key. Returns Deleted, VersionId (the marker created or the version removed), IsDeleteMarker, DeleteMarkerCreated, DeleteMarkerVersionId, and PromotedVersionId.", SchemaObjectVersioned("Version or delete marker to remove permanently, from pepperx_object_versions, or null for the null version. Omit to delete the current version."), async (a, ct) =>
             {
@@ -1184,6 +1184,20 @@ namespace PepperX.Server.Api.Mcp
                     labels = StringArray("Complete replacement label list. Omit to leave labels unchanged."),
                     tags = StringMap("Complete replacement tag map. Omit to leave tags unchanged."),
                     @object = new { description = "Replacement freeform JSON metadata. Omit to leave it unchanged. A noncurrent version's cannot change." },
+                    fileAttributes = new
+                    {
+                        type = "object",
+                        description = "File attributes to change in place (they belong to the object, so not with versionId); a field left out keeps its value. pepperx_object_read_metadata returns them in FileAttributes.",
+                        properties = new
+                        {
+                            mode = Prop("string", "Permission bits in octal, for example 0640."),
+                            uid = Prop("integer", "Owner, 0 to 4294967294."),
+                            gid = Prop("integer", "Group, 0 to 4294967294."),
+                            accessedUtc = Prop("string", "Last access time, ISO 8601 UTC."),
+                            modifiedUtc = Prop("string", "Last modification time, ISO 8601 UTC."),
+                            dosAttributes = StringArray("Windows attributes: ReadOnly, Hidden, System, Archive, Temporary, Offline, NotContentIndexed.")
+                        }
+                    },
                     versionId = new { type = new[] { "string", "null" }, description = "Version to update, from pepperx_object_versions, or null for the null version. Omit for the current version." }
                 },
                 "container");

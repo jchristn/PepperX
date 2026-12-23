@@ -5,6 +5,7 @@ namespace PepperX.Core.Models
     using System.Text.RegularExpressions;
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Settings;
 
     /// <summary>
     /// A container is the top-level scope that holds extents. A container maps to an S3 bucket and to a
@@ -304,6 +305,104 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// Logical piece size of the container's content, in bytes (F3): whole-object writes are described as pieces of this
+        /// size and partial writes land in chunks of it. Chosen at creation from <c>Files.PieceBytes</c> unless the
+        /// request names one, and fixed afterwards. 1 MiB to 64 MiB, default 4 MiB; a value out of range is clamped.
+        /// </summary>
+        public int PieceBytes
+        {
+            get
+            {
+                return _PieceBytes;
+            }
+            set
+            {
+                _PieceBytes = Math.Clamp(value, FilesSettings.MinPieceBytes, FilesSettings.MaxPieceBytes);
+            }
+        }
+
+        /// <summary>
+        /// Object ID of the container's root directory (OQ2), allocated from the cluster-wide object ID sequence when the
+        /// container is created, or 0 before it is stored. The entry tree (FP3) hangs off it.
+        /// </summary>
+        public long RootObjectId { get; set; } = 0;
+
+        /// <summary>
+        /// How names are compared (F14). Chosen at creation and fixed afterwards. Default <see cref="NameCaseEnum.Sensitive"/>.
+        /// </summary>
+        public NameCaseEnum NameCase { get; set; } = NameCaseEnum.Sensitive;
+
+        /// <summary>
+        /// Owner given to objects written without attributes, or null to use <c>Files.DefaultUid</c>. 0 to 4294967294.
+        /// </summary>
+        public long? DefaultUid
+        {
+            get
+            {
+                return _DefaultUid;
+            }
+            set
+            {
+                if (value.HasValue && (value.Value < 0 || value.Value > FilesSettings.MaxPosixId))
+                    throw new ArgumentOutOfRangeException(nameof(DefaultUid), "A user ID is 0 to " + FilesSettings.MaxPosixId + ".");
+                _DefaultUid = value;
+            }
+        }
+
+        /// <summary>
+        /// Group given to objects written without attributes, or null to use <c>Files.DefaultGid</c>. 0 to 4294967294.
+        /// </summary>
+        public long? DefaultGid
+        {
+            get
+            {
+                return _DefaultGid;
+            }
+            set
+            {
+                if (value.HasValue && (value.Value < 0 || value.Value > FilesSettings.MaxPosixId))
+                    throw new ArgumentOutOfRangeException(nameof(DefaultGid), "A group ID is 0 to " + FilesSettings.MaxPosixId + ".");
+                _DefaultGid = value;
+            }
+        }
+
+        /// <summary>
+        /// Permission bits given to files written without attributes, or null to use <c>Files.DefaultFileMode</c>.
+        /// 0 to 4095 (octal 07777).
+        /// </summary>
+        public int? DefaultFileMode
+        {
+            get
+            {
+                return _DefaultFileMode;
+            }
+            set
+            {
+                if (value.HasValue && (value.Value < 0 || value.Value > FilesSettings.ModeMask))
+                    throw new ArgumentOutOfRangeException(nameof(DefaultFileMode), "A mode is 0 to 07777 (4095).");
+                _DefaultFileMode = value;
+            }
+        }
+
+        /// <summary>
+        /// Permission bits given to directories created without attributes, or null to use
+        /// <c>Files.DefaultDirectoryMode</c>. 0 to 4095 (octal 07777).
+        /// </summary>
+        public int? DefaultDirectoryMode
+        {
+            get
+            {
+                return _DefaultDirectoryMode;
+            }
+            set
+            {
+                if (value.HasValue && (value.Value < 0 || value.Value > FilesSettings.ModeMask))
+                    throw new ArgumentOutOfRangeException(nameof(DefaultDirectoryMode), "A mode is 0 to 07777 (4095).");
+                _DefaultDirectoryMode = value;
+            }
+        }
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
@@ -333,6 +432,11 @@ namespace PepperX.Core.Models
         private long _NoncurrentVersionCount = 0;
         private long _NoncurrentBytes = 0;
         private long _DeleteMarkerCount = 0;
+        private int _PieceBytes = 4194304;
+        private long? _DefaultUid = null;
+        private long? _DefaultGid = null;
+        private int? _DefaultFileMode = null;
+        private int? _DefaultDirectoryMode = null;
 
         #endregion
 

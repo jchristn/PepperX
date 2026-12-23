@@ -23,6 +23,19 @@ namespace PepperX.Core
         /// </summary>
         public const string ProductVersion = "0.6.0";
 
+        /// <summary>
+        /// The capability a controller reports in its heartbeat when it reads every content form (inline content and piece
+        /// lists, FILE_PROTOCOLS_PLAN.md FP1.7). Multi-piece and inline content is written only once every live controller
+        /// reports it.
+        /// </summary>
+        public const string CapabilityContentForms = "content-forms-1";
+
+        /// <summary>
+        /// The cluster feature recorded (once, for good) when every live controller and storage node understands content
+        /// forms (FP1.7).
+        /// </summary>
+        public const string FeatureContentForms = "content-forms";
+
         #endregion
 
         #region Identifier-Prefixes
@@ -175,6 +188,36 @@ namespace PepperX.Core
         /// Response header carrying the extent identifier.
         /// </summary>
         public const string ExtentIdHeader = "x-pepperx-extent-id";
+
+        /// <summary>
+        /// Response header carrying the object ID (FILE_PROTOCOLS_PLAN.md FP1.6, design/files/DX.md).
+        /// </summary>
+        public const string ObjectIdHeader = "x-pepperx-object-id";
+
+        /// <summary>
+        /// Request and response header carrying the object's permission bits, four octal digits (FP1.6).
+        /// </summary>
+        public const string FileModeHeader = "x-pepperx-file-mode";
+
+        /// <summary>
+        /// Request and response header carrying the object's owner (FP1.6).
+        /// </summary>
+        public const string FileUidHeader = "x-pepperx-file-uid";
+
+        /// <summary>
+        /// Request and response header carrying the object's group (FP1.6).
+        /// </summary>
+        public const string FileGidHeader = "x-pepperx-file-gid";
+
+        /// <summary>
+        /// Request and response header carrying the object's modification time, ISO 8601 UTC (FP1.6).
+        /// </summary>
+        public const string FileMtimeHeader = "x-pepperx-file-mtime";
+
+        /// <summary>
+        /// Response header carrying the object's change counter (FP1.6).
+        /// </summary>
+        public const string ChangeCounterHeader = "x-pepperx-change-counter";
 
         /// <summary>
         /// Response header carrying the payload SHA-256 (hex).

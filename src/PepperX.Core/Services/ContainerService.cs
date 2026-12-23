@@ -47,6 +47,12 @@ namespace PepperX.Core.Services
         /// </summary>
         public Func<CancellationToken, Task>? ProtectionChanged { get; set; } = null;
 
+        /// <summary>
+        /// The Files settings that a new container's piece size comes from when its request names none. Null means the
+        /// built-in defaults.
+        /// </summary>
+        public PepperX.Core.Settings.FilesSettings? Files { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -122,6 +128,10 @@ namespace PepperX.Core.Services
                 // Optional per-container default time-to-live; the model setter coerces anything below 1 to
                 // null (no default) and clamps to ten years.
                 container.DefaultTtlSeconds = request.DefaultTtlSeconds;
+
+                // The unified storage model (F3, F14): piece size and name case are fixed at creation; the default attributes
+                // of objects written without any can be changed later.
+                ApplyFileSettings(container, request);
 
                 container.ProtectionPolicyId = String.IsNullOrEmpty(request.ProtectionPolicyId) ? null : request.ProtectionPolicyId;
                 container.Volatile = request.Volatile;
@@ -740,6 +750,28 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
+        private void ApplyFileSettings(Container container, ContainerCreateRequest request)
+        {
+            int pieceBytes = request.PieceBytes ?? Files?.PieceBytes ?? container.PieceBytes;
+            if (pieceBytes < PepperX.Core.Settings.FilesSettings.MinPieceBytes || pieceBytes > PepperX.Core.Settings.FilesSettings.MaxPieceBytes)
+            {
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, "PieceBytes must be " + PepperX.Core.Settings.FilesSettings.MinPieceBytes + " to " + PepperX.Core.Settings.FilesSettings.MaxPieceBytes + ".");
+            }
+            container.PieceBytes = pieceBytes;
+            if (request.NameCase.HasValue) container.NameCase = request.NameCase.Value;
+            try
+            {
+                container.DefaultUid = request.DefaultUid;
+                container.DefaultGid = request.DefaultGid;
+                container.DefaultFileMode = request.DefaultFileMode;
+                container.DefaultDirectoryMode = request.DefaultDirectoryMode;
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                throw new PepperXException(ApiErrorEnum.BadRequest, 400, ex.Message, ex);
+            }
+        }
+
         private static ContainerManifest ToManifest(Container container)
         {
             return new ContainerManifest
@@ -758,7 +790,7 @@ namespace PepperX.Core.Services
                 NewerNoncurrentVersions = container.NewerNoncurrentVersions,
                 ExpiredObjectDeleteMarkerCleanup = container.ExpiredObjectDeleteMarkerCleanup,
                 Cache = container.Cache.Clone()
-            };
+            }.WithFileSettings(container);
         }
 
         #endregion

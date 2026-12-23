@@ -320,6 +320,13 @@ namespace PepperX.Core.Memory
                     NoncurrentVersionCount = _Model.NoncurrentVersionCount,
                     NoncurrentBytes = _Model.NoncurrentBytes,
                     DeleteMarkerCount = _Model.DeleteMarkerCount,
+                    RootObjectId = _Model.RootObjectId,
+                    PieceBytes = _Model.PieceBytes,
+                    NameCase = _Model.NameCase,
+                    DefaultUid = _Model.DefaultUid,
+                    DefaultGid = _Model.DefaultGid,
+                    DefaultFileMode = _Model.DefaultFileMode,
+                    DefaultDirectoryMode = _Model.DefaultDirectoryMode,
                     CreatedUtc = _Model.CreatedUtc,
                     LastUpdateUtc = _Model.LastUpdateUtc
                 };

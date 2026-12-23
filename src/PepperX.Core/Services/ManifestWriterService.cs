@@ -1,0 +1,194 @@
+namespace PepperX.Core.Services
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Database;
+    using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.Settings;
+    using PepperX.Core.Storage;
+    using PepperX.Core.Storage.Manifest;
+    using SyslogLogging;
+
+    /// <summary>
+    /// Writes queued object manifest records to the storage nodes (FILE_PROTOCOLS_PLAN.md FP1.5): every controller runs one;
+    /// records are taken with <c>SKIP LOCKED</c>, so writers never write the same record twice at once. A pass runs every
+    /// <c>Storage.StructuredSnapshotDelaySeconds</c> (at least <see cref="FilesSettings.ManifestMinimumIntervalSeconds"/>),
+    /// so that bounds how far a rebuild can fall behind. After <c>Files.ManifestCheckpointEvery</c> segments a container
+    /// gets a checkpoint and its earlier segments are retired. Thread safe.
+    /// </summary>
+    public sealed class ManifestWriterService : IDisposable
+    {
+        #region Private-Members
+
+        private readonly string _Header = "[ManifestWriterService] ";
+        private readonly IManifestMethods _Manifests;
+        private readonly IExtentStorageDriver _Storage;
+        private readonly PepperXSettings _Settings;
+        private readonly LoggingModule? _Logging;
+        private readonly SemaphoreSlim _Pass = new SemaphoreSlim(1, 1);
+        private Timer? _Timer;
+        private bool _Disposed;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate a writer.
+        /// </summary>
+        /// <param name="manifests">The database's manifest methods.</param>
+        /// <param name="storage">Extent storage.</param>
+        /// <param name="settings">Settings.</param>
+        /// <param name="logging">Logging, or null.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public ManifestWriterService(IManifestMethods manifests, IExtentStorageDriver storage, PepperXSettings settings, LoggingModule? logging = null)
+        {
+            _Manifests = manifests ?? throw new ArgumentNullException(nameof(manifests));
+            _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _Logging = logging;
+        }
+
+        /// <summary>
+        /// A writer for a database that keeps manifests, or null.
+        /// </summary>
+        /// <param name="db">Database.</param>
+        /// <param name="storage">Storage.</param>
+        /// <param name="settings">Settings.</param>
+        /// <param name="logging">Logging, or null.</param>
+        /// <returns>Writer, or null in Memory mode.</returns>
+        public static ManifestWriterService? For(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, LoggingModule? logging = null)
+        {
+            if (db == null) throw new ArgumentNullException(nameof(db));
+            return db.Manifests == null ? null : new ManifestWriterService(db.Manifests, storage, settings, logging);
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Start the periodic passes.
+        /// </summary>
+        public void Start()
+        {
+            int seconds = Math.Max(FilesSettings.ManifestMinimumIntervalSeconds, _Settings.Storage.StructuredSnapshotDelaySeconds);
+            int intervalMs = seconds * 1000;
+            _Timer = new Timer(_ => Tick(), null, intervalMs, intervalMs);
+        }
+
+        /// <summary>
+        /// One pass: drain every container that has records waiting.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Records written.</returns>
+        public async Task<int> RunOnceAsync(CancellationToken token = default)
+        {
+            int written = 0;
+            await _Pass.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                List<string> containers = await _Manifests.ListQueuedContainersAsync(FilesSettings.ManifestContainersPerPass, token).ConfigureAwait(false);
+                foreach (string containerId in containers) written += await DrainContainerAsync(containerId, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _Pass.Release();
+            }
+            return written;
+        }
+
+        /// <summary>
+        /// Write a container's waiting records now (a commit that asked to wait for its record).
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task FlushContainerAsync(string containerId, CancellationToken token)
+        {
+            await DrainContainerAsync(containerId, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Write a checkpoint of a container now and retire its earlier segments.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Segments retired, or -1 when another writer holds the checkpoint.</returns>
+        public async Task<int> CheckpointAsync(string containerId, CancellationToken token)
+        {
+            List<long>? retired = await _Manifests.CheckpointAsync(containerId, WriteAsync, token).ConfigureAwait(false);
+            if (retired == null) return -1;
+            foreach (long segment in retired)
+            {
+                try
+                {
+                    await _Storage.DeleteObjectManifestAsync(containerId, segment, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A retired segment left in storage only repeats what the checkpoint says.
+                    _Logging?.Debug(_Header + "could not delete manifest segment " + segment + " of " + containerId + ": " + ex.Message);
+                }
+            }
+            return retired.Count;
+        }
+
+        /// <summary>
+        /// Stop the passes.
+        /// </summary>
+        public void Dispose()
+        {
+            if (_Disposed) return;
+            _Disposed = true;
+            _Timer?.Dispose();
+            _Timer = null;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private async Task<int> DrainContainerAsync(string containerId, CancellationToken token)
+        {
+            int written = 0;
+            while (true)
+            {
+                int n = await _Manifests.DrainAsync(containerId, FilesSettings.ManifestSegmentRecords, WriteAsync, token).ConfigureAwait(false);
+                written += n;
+                if (n < FilesSettings.ManifestSegmentRecords) break;
+            }
+            if (written > 0 && await _Manifests.SegmentsSinceCheckpointAsync(containerId, token).ConfigureAwait(false) >= _Settings.Files.ManifestCheckpointEvery)
+            {
+                await CheckpointAsync(containerId, token).ConfigureAwait(false);
+            }
+            return written;
+        }
+
+        private async Task WriteAsync(ManifestSegment segment, CancellationToken token)
+        {
+            if (!await _Storage.WriteObjectManifestAsync(segment, token).ConfigureAwait(false))
+                throw new InvalidOperationException("The storage driver keeps no object manifests.");
+        }
+
+        private void Tick()
+        {
+            if (_Disposed) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await RunOnceAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging?.Warn(_Header + "pass failed, retrying next pass: " + ex.Message);
+                }
+            });
+        }
+
+        #endregion
+    }
+}

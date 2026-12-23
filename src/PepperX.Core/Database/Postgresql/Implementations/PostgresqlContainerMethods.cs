@@ -31,6 +31,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             "cache_enabled, cache_policy, cache_max_objects, cache_max_memory_bytes, cache_evict_count, cache_max_object_bytes, " +
             "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds, " +
             "versioning_state, noncurrent_version_expiration_days, newer_noncurrent_versions, expired_object_delete_marker_cleanup, policy_id, volatile_storage, " +
+            "piece_bytes, name_case, default_uid, default_gid, default_file_mode, default_directory_mode, root_object_id, " +
             ContainerCounterQueries.Columns;
         private readonly NpgsqlDataSource _DataSource;
 
@@ -64,9 +65,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "cache_enabled, cache_policy, cache_max_objects, cache_max_memory_bytes, cache_evict_count, cache_max_object_bytes, " +
                 "resp_database_index, multipart_upload_expiry_days, default_ttl_seconds, " +
                 "versioning_state, noncurrent_version_expiration_days, newer_noncurrent_versions, expired_object_delete_marker_cleanup, " +
-                "noncurrent_version_count, noncurrent_bytes, delete_marker_count, policy_id, volatile_storage) " +
+                "noncurrent_version_count, noncurrent_bytes, delete_marker_count, policy_id, volatile_storage, " +
+                "piece_bytes, name_case, default_uid, default_gid, default_file_mode, default_directory_mode, root_object_id) " +
                 "VALUES (@id, @name, @tags, @oc, @tb, @cu, @lu, @ce, @cp, @cmo, @cmm, @cec, @cmob, @rdi, @mued, @dttl, " +
-                "@vs, @nved, @nnv, @eodmc, @nvc, @nb, @dmc, @policy, @volatile);"))
+                "@vs, @nved, @nnv, @eodmc, @nvc, @nb, @dmc, @policy, @volatile, @piece, @case, @duid, @dgid, @dfm, @ddm, COALESCE(@root, nextval('object_id_seq'))) RETURNING root_object_id;"))
             {
                 cmd.Parameters.AddWithValue("id", container.Id);
                 cmd.Parameters.AddWithValue("name", container.Name);
@@ -93,10 +95,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("dmc", container.DeleteMarkerCount);
                 cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("policy", container.ProtectionPolicyId));
                 cmd.Parameters.AddWithValue("volatile", container.Volatile);
+                cmd.Parameters.AddWithValue("piece", container.PieceBytes);
+                cmd.Parameters.AddWithValue("case", container.NameCase.ToString());
+                cmd.Parameters.Add(new NpgsqlParameter("duid", NpgsqlTypes.NpgsqlDbType.Bigint) { Value = (object?)container.DefaultUid ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("dgid", NpgsqlTypes.NpgsqlDbType.Bigint) { Value = (object?)container.DefaultGid ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("dfm", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)container.DefaultFileMode ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("ddm", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)container.DefaultDirectoryMode ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("root", NpgsqlTypes.NpgsqlDbType.Bigint) { Value = container.RootObjectId > 0 ? container.RootObjectId : DBNull.Value });
 
                 try
                 {
-                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    object? root = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    if (root != null && root != DBNull.Value) container.RootObjectId = Convert.ToInt64(root);
                 }
                 catch (PostgresException ex) when (ex.SqlState == "23505")
                 {

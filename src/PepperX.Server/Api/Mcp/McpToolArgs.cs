@@ -41,6 +41,9 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Freeform metadata object (for write).</summary>
         public object? Object { get; set; } = null;
 
+        /// <summary>File attributes to change (for update metadata, FP1.6): mode, uid, gid, accessedUtc, modifiedUtc, dosAttributes.</summary>
+        public PepperX.Core.Models.FileAttributes? FileAttributes { get; set; } = null;
+
         /// <summary>Whether to fail if the key exists (for write).</summary>
         public bool NoOverwrite { get; set; } = false;
 

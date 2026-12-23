@@ -6,7 +6,47 @@ All notable changes to PepperX are documented here. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Migration 22 (unified storage model) adds columns and tables and moves no data.** Every existing object version gets an object ID
+  (one per key, shared by its versions) and the default POSIX attributes (0644, owner and group 0); every container gets a root object ID
+  and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_segments`,
+  `cluster_features`. The `object_id` backfill rewrites `extents` once, so a large table takes time to migrate.
+- **Inline and multi-piece content waits for the whole cluster.** Until every live controller reports the `content-forms-1` capability in
+  its heartbeat and every storage node runs this version or later, a write that would store inline or multi-piece content is refused with
+  `409 ClusterUpgradeRequired` naming the older node (whole-object writes are unaffected). Once they all do, the cluster records the
+  `content-forms` feature in `cluster_features` and never checks again, so **never start an older node once it is recorded**. The answer
+  is cached for `Files.FeatureCheckIntervalSeconds`.
+
 ### Added
+
+- **Object IDs.** Every object has a stable ID from one cluster-wide sequence, kept across overwrites and by every version and delete
+  marker, never reused. Version listings report it (`ObjectId`), and the extent header records it so a rebuild keeps it.
+- **Container file settings** on create: `PieceBytes` (1 MiB to 64 MiB, default `Files.PieceBytes`) and `NameCase` (fixed at creation),
+  `DefaultUid`, `DefaultGid`, `DefaultFileMode`, `DefaultDirectoryMode`; containers report them with `RootObjectId`.
+- **`Files` settings**: `PieceBytes`, `InlineMaxBytes`, `ManifestCheckpointEvery`, `DefaultFileMode`, `DefaultDirectoryMode`, `DefaultUid`,
+  `DefaultGid`, `FeatureCheckIntervalSeconds`, with `PEPPERX_FILES_*` environment overrides and live updates through `PUT /v1/settings`.
+- **Piece lists and inline content** (internal; the file protocols are their first users). An object's content can be one extent (every
+  object written today, unchanged), a list of pieces in data extents (written by a range write or a resize, sparse ranges read as zeros),
+  or inline in its row (up to `Files.InlineMaxBytes`, only where a caller allows it). Reads through REST, S3, and RESP see the same bytes
+  whatever the form; snapshots and clones hold piece lists by reference, and a clone or backup restore copies them.
+- **Reference accounting for data extents.** A data extent is held by every version row whose piece list names it, and the database
+  refuses to remove an extent a piece list or multipart part names; the janitor reclaims a data extent once nothing holds it.
+- **Object manifests.** Each change to a piece list, inline content, or attributes queues a record in the same transaction; every controller
+  writes queued records to the storage nodes in segments (at most `Storage.StructuredSnapshotDelaySeconds` behind), with a checkpoint
+  every `Files.ManifestCheckpointEvery` segments that retires the earlier ones. A rebuild from the storage nodes restores piece lists and
+  inline content byte for byte, with object IDs, and moves the object ID sequence past them. Rebuild reports count
+  `ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`. Inline content is acknowledged only once its manifest record is on the
+  storage nodes, kept under the container's protection policy, so a small object is exactly as protected as in 0.6.0 (F21).
+- **Memory mode keeps the same model** (FP1.8, F6): object IDs, file attributes with container defaults, inline content, and piece lists
+  held as references to immutable payloads; it has no manifests, because nothing is rebuilt from storage.
+- **File attributes on every object** (FP1.6). Object metadata, listings, and search results carry a `FileAttributes` block (`ObjectId`,
+  `Kind`, `Mode` in octal, `Uid`, `Gid`, `LinkCount`, access, modification, change, and birth times, `ChangeCounter`, `DosAttributes`).
+  `PUT .../object/metadata` (and WebSocket `ObjectUpdateMetadata`, MCP `pepperx_object_update_metadata` with `fileAttributes`) changes
+  `Mode`, `Uid`, `Gid`, `AccessedUtc`, `ModifiedUtc`, and `DosAttributes` in place, keeping the ETag and version ID. A raw PUT and an S3
+  PutObject take `x-pepperx-file-mode`, `-uid`, `-gid`, and `-mtime` request headers; REST and S3 GET and HEAD return them with
+  `x-pepperx-object-id` and `x-pepperx-change-counter`. A new object takes the container's default mode, owner, and group (else
+  `Files.Default*`); an overwrite keeps the object's attributes. A rebuild restores attribute changes.
 
 - **File protocols UX design** (`design/files/UX.md`, FP20): journeys, route inventory, wireframes and states for every new page and
   dialog of both dashboards (file browser, NFS exports, SMB shares and accounts, renamed keys, Connect commands per client, Warden

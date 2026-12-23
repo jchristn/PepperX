@@ -386,6 +386,46 @@ namespace PepperX.Core.Requests
         public int? SnapshotsStaleJobSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.PieceBytes</c>: 1048576 to 67108864. Live (containers created afterwards).
+        /// </summary>
+        public int? FilesPieceBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.InlineMaxBytes</c>: 0 to 65536. Live (content committed afterwards).
+        /// </summary>
+        public int? FilesInlineMaxBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.ManifestCheckpointEvery</c>: 1 to 4096. Live.
+        /// </summary>
+        public int? FilesManifestCheckpointEvery { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DefaultFileMode</c>: permission bits 0 to 4095 (octal 07777). Live (objects written afterwards).
+        /// </summary>
+        public int? FilesDefaultFileMode { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DefaultDirectoryMode</c>: permission bits 0 to 4095 (octal 07777). Live (directories created afterwards).
+        /// </summary>
+        public int? FilesDefaultDirectoryMode { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DefaultUid</c>: 0 to 4294967294. Live (objects written afterwards).
+        /// </summary>
+        public long? FilesDefaultUid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DefaultGid</c>: 0 to 4294967294. Live (objects written afterwards).
+        /// </summary>
+        public long? FilesDefaultGid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.FeatureCheckIntervalSeconds</c>: 1 to 3600. Live.
+        /// </summary>
+        public int? FilesFeatureCheckIntervalSeconds { get; set; } = null;
+
+        /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
         /// </summary>
         public List<string>? DistributedSeeds { get; set; } = null;
@@ -588,6 +628,14 @@ namespace PepperX.Core.Requests
             if (SnapshotsCloneCopyBatchSize.HasValue) settings.Snapshots.CloneCopyBatchSize = SnapshotsCloneCopyBatchSize.Value;
             if (SnapshotsExclusiveBytesIntervalSeconds.HasValue) settings.Snapshots.ExclusiveBytesIntervalSeconds = SnapshotsExclusiveBytesIntervalSeconds.Value;
             if (SnapshotsStaleJobSeconds.HasValue) settings.Snapshots.StaleJobSeconds = SnapshotsStaleJobSeconds.Value;
+            if (FilesPieceBytes.HasValue) settings.Files.PieceBytes = FilesPieceBytes.Value;
+            if (FilesInlineMaxBytes.HasValue) settings.Files.InlineMaxBytes = FilesInlineMaxBytes.Value;
+            if (FilesManifestCheckpointEvery.HasValue) settings.Files.ManifestCheckpointEvery = FilesManifestCheckpointEvery.Value;
+            if (FilesDefaultFileMode.HasValue) settings.Files.DefaultFileMode = FilesDefaultFileMode.Value;
+            if (FilesDefaultDirectoryMode.HasValue) settings.Files.DefaultDirectoryMode = FilesDefaultDirectoryMode.Value;
+            if (FilesDefaultUid.HasValue) settings.Files.DefaultUid = FilesDefaultUid.Value;
+            if (FilesDefaultGid.HasValue) settings.Files.DefaultGid = FilesDefaultGid.Value;
+            if (FilesFeatureCheckIntervalSeconds.HasValue) settings.Files.FeatureCheckIntervalSeconds = FilesFeatureCheckIntervalSeconds.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());

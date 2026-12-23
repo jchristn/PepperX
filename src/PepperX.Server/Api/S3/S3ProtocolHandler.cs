@@ -1186,6 +1186,9 @@ namespace PepperX.Server.Api.S3
                 // none of them (D9).
                 if (structuredWrite) RefuseStructuredAttributes(ctx);
                 PepperX.Core.Models.ObjectAttributes? attributes = structuredWrite ? null : RequestAttributes(ctx);
+                // FP1.6: x-pepperx-file-mode, -uid, -gid, -mtime set the file attributes (checked before the body is read).
+                PepperX.Core.Models.FileAttributes? fileAttributes = structuredWrite ? null : FileAttributeHeaders.Parse(ctx.Http.Request.Headers);
+                if (fileAttributes != null) fileAttributes.ApplyTo(PepperX.Core.Models.PosixAttributes.Defaults);
                 byte[]? expectedMd5 = S3ContentMd5.Expected(ctx);
 
                 // S13: If-None-Match: * and If-Match are evaluated before the body is read and held to the commit.
@@ -1218,6 +1221,7 @@ namespace PepperX.Server.Api.S3
                     return;
                 }
                 ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5, checksum, condition).ConfigureAwait(false);
+                if (fileAttributes != null) await _Writes.SetAttributesAsync(ctx.Request.Bucket, ctx.Request.Key, fileAttributes, false, ctx.Http.Token).ConfigureAwait(false);
                 AddEtagHeader(ctx, ResolveEtag(null, written.Md5, written.Sha256));
                 S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
                 if (checksum != null && checksum.Value != null)
@@ -1400,6 +1404,7 @@ namespace PepperX.Server.Api.S3
 
                 AddExpiryHeader(ctx, extent.ExpiresUtc);
                 S3ObjectHeaders.AddToResponse(ctx.Response.Headers, extent.Attributes);
+                FileAttributeHeaders.Add(ctx.Response.Headers, extent);
 
                 // The stored checksum describes the whole object: a ranged read reports none, as Amazon S3 does (S10,
                 // probe CHK-6). SDKs validate a returned checksum against the bytes they received.
@@ -1464,6 +1469,7 @@ namespace PepperX.Server.Api.S3
                 AddExpiryHeader(ctx, meta.ExpiresUtc);
                 AddValueTypeHeader(ctx, meta.ValueType);
                 S3ObjectHeaders.AddToResponse(ctx.Response.Headers, meta.Attributes);
+                FileAttributeHeaders.Add(ctx.Response.Headers, meta.FileAttributes);
                 if (value != null)
                 {
                     S3ServerLibrary.S3Objects.ObjectMetadata head = new S3ServerLibrary.S3Objects.ObjectMetadata(meta.Key, meta.CreatedUtc, "\"" + value.Md5 + "\"", value.Body!.LongLength, _Owner);

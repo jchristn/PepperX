@@ -70,6 +70,7 @@ namespace PepperX.Core.Services
         private readonly SemaphoreSlim? _HoldSlots;
         private readonly ISnapshotMethods? _Methods;
         private readonly IExtentStorageDriver _Storage;
+        private readonly ContentResolver _Content;
         private readonly PepperXSettings _AllSettings;
         private readonly ContainerService _Containers;
         private readonly BackupService _Backups;
@@ -110,6 +111,7 @@ namespace PepperX.Core.Services
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Methods = db.Snapshots;
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            _Content = new ContentResolver(db, storage);
             _AllSettings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Backups = backups ?? throw new ArgumentNullException(nameof(backups));
@@ -586,11 +588,11 @@ namespace PepperX.Core.Services
             {
                 if (record.ValueType != ValueTypeEnum.String) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Key '" + RedisKeyCodec.Display(record.Key) + "' holds a " + record.ValueType + ", not a string.");
                 long length = count ?? Math.Max(0, record.SizeBytes - offset.Value);
-                ExtentPayloadStream ranged = await DriverOf(record).OpenReadRangeAsync(record.StorageLocation, offset.Value, length, token).ConfigureAwait(false);
+                ExtentPayloadStream ranged = await _Content.OpenRecordAsync(record, offset.Value, length, true, token).ConfigureAwait(false);
                 return new ObjectReadHandle(ToExtent(record), ranged, () => ValueTask.CompletedTask);
             }
             if (record.ValueType != ValueTypeEnum.String) throw new PepperXException(ApiErrorEnum.BadRequest, 400, "Key '" + RedisKeyCodec.Display(record.Key) + "' holds a " + record.ValueType + ", not a string.");
-            ExtentPayloadStream payload = await DriverOf(record).OpenReadAsync(record.StorageLocation, true, token).ConfigureAwait(false);
+            ExtentPayloadStream payload = await _Content.OpenRecordAsync(record, null, null, true, token).ConfigureAwait(false);
             return new ObjectReadHandle(ToExtent(record), payload, () => ValueTask.CompletedTask);
         }
 
@@ -1519,7 +1521,7 @@ namespace PepperX.Core.Services
             {
                 ObjectWriteService writes = MemoryWrites ?? throw new InvalidOperationException("Memory-mode restores need SnapshotService.MemoryWrites.");
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(null, record.ExpiresUtc, !record.ExpiresUtc.HasValue);
-                await using (ExtentPayloadStream stream = await DriverOf(record).OpenReadAsync(record.StorageLocation, true, token).ConfigureAwait(false))
+                await using (ExtentPayloadStream stream = await _Content.OpenRecordAsync(record, null, null, true, token).ConfigureAwait(false))
                 {
                     await writes.WriteAsync(target.Name, record.Key, stream, record.ContentType, labels, tags, metadataObject, false, token, null, expiry, ObjectAttributes.CloneOrNull(record.Attributes)).ConfigureAwait(false);
                 }

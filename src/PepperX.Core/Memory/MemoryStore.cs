@@ -369,6 +369,7 @@ namespace PepperX.Core.Memory
         private MemoryAllContainersLock? _AllContainersHolder = null;
         private long _VersionCounter = 0;
         private long _VersionSequence = 0;
+        private long _ObjectIdSequence = 0;
         private readonly ConcurrentDictionary<string, MemoryVersion> _VersionsById = new ConcurrentDictionary<string, MemoryVersion>(StringComparer.Ordinal);
         private readonly ConcurrentQueue<MemoryVersion> _EvictableVersions = new ConcurrentQueue<MemoryVersion>();
         private readonly object _EvictableCompactSync = new object();
@@ -562,6 +563,7 @@ namespace PepperX.Core.Memory
         public MemoryContainer CreateContainer(Container container)
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
+            if (container.RootObjectId == 0) container.RootObjectId = NextObjectId();
             Container model = CopyContainer(container);
             MemoryContainer created = new MemoryContainer(model);
             lock (_ContainerSync)
@@ -1098,6 +1100,7 @@ namespace PepperX.Core.Memory
                 entry.Metadata.VersionId = Constants.NullVersionId;
             }
             entry.Metadata.VersionSequence = NextVersionSequence();
+            if (entry.Metadata.ObjectId == 0) entry.Metadata.ObjectId = NextObjectId();
             entry.Metadata.NoncurrentSinceUtc = null;
             entry.Metadata.IsDeleteMarker = false;
 
@@ -1745,11 +1748,13 @@ namespace PepperX.Core.Memory
             if (container == null) throw new ArgumentNullException(nameof(container));
             ContainerVersioningStateEnum state = container.GetVersioningState();
             if (state == ContainerVersioningStateEnum.Unversioned) return null;
+            long objectId = ResolveObjectId(container, key);
             if (state == ContainerVersioningStateEnum.Suspended) DropNullVersions(container, key);
 
             DateTime now = _Clock.UtcNow;
             Extent marker = new Extent
             {
+                ObjectId = objectId,
                 Id = Helpers.IdGenerator.GenerateExtentId(),
                 ContainerId = container.Id,
                 Key = key,
@@ -1976,6 +1981,36 @@ namespace PepperX.Core.Memory
         public long NextVersionSequence()
         {
             return Interlocked.Increment(ref _VersionSequence);
+        }
+
+        /// <summary>
+        /// Allocate an object ID (FILE_PROTOCOLS_PLAN.md, "Identity"): process-wide, never reused while the store lives.
+        /// </summary>
+        /// <returns>A new object ID, 1 or greater.</returns>
+        public long NextObjectId()
+        {
+            return Interlocked.Increment(ref _ObjectIdSequence);
+        }
+
+        /// <summary>
+        /// The object ID a new value of a key takes: that of the key's entry (live or expired, not removed), else of its newest
+        /// noncurrent version or marker, else a new one. Caller holds the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>Object ID.</returns>
+        public long ResolveObjectId(MemoryContainer container, string key)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            MemoryEntry? entry = GetEntryIncludingExpired(container, key);
+            if (entry != null && entry.Metadata.ObjectId > 0) return entry.Metadata.ObjectId;
+            List<MemoryVersion> chain = container.SnapshotVersions(key);
+            for (int i = chain.Count - 1; i >= 0; i--)
+            {
+                long id = chain[i].Metadata.ObjectId;
+                if (id > 0) return id;
+            }
+            return NextObjectId();
         }
 
         private bool RetireOrRemove(MemoryContainer container, MemoryEntry entry, MemoryRemovalReasonEnum reason, ContainerVersioningStateEnum state, bool replacingNull)
@@ -2257,6 +2292,12 @@ namespace PepperX.Core.Memory
                 IsDeleteMarker = source.IsDeleteMarker,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc,
                 Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
+                ObjectId = source.ObjectId,
+                ContentForm = source.ContentForm,
+                InlineContent = source.InlineContent,
+                Posix = PosixAttributes.CloneOrNull(source.Posix),
+                Manifested = source.Manifested,
+                StoredPieces = source.StoredPieces,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
@@ -2426,6 +2467,13 @@ namespace PepperX.Core.Memory
                 NoncurrentVersionCount = source.NoncurrentVersionCount,
                 NoncurrentBytes = source.NoncurrentBytes,
                 DeleteMarkerCount = source.DeleteMarkerCount,
+                RootObjectId = source.RootObjectId,
+                PieceBytes = source.PieceBytes,
+                NameCase = source.NameCase,
+                DefaultUid = source.DefaultUid,
+                DefaultGid = source.DefaultGid,
+                DefaultFileMode = source.DefaultFileMode,
+                DefaultDirectoryMode = source.DefaultDirectoryMode,
                 CreatedUtc = source.CreatedUtc,
                 LastUpdateUtc = source.LastUpdateUtc
             };
@@ -2448,7 +2496,14 @@ namespace PepperX.Core.Memory
                 NoncurrentVersionExpirationDays = source.NoncurrentVersionExpirationDays,
                 NewerNoncurrentVersions = source.NewerNoncurrentVersions,
                 ExpiredObjectDeleteMarkerCleanup = source.ExpiredObjectDeleteMarkerCleanup,
-                Cache = source.Cache.Clone()
+                Cache = source.Cache.Clone(),
+                RootObjectId = source.RootObjectId,
+                PieceBytes = source.PieceBytes,
+                NameCase = source.NameCase,
+                DefaultUid = source.DefaultUid,
+                DefaultGid = source.DefaultGid,
+                DefaultFileMode = source.DefaultFileMode,
+                DefaultDirectoryMode = source.DefaultDirectoryMode
             };
         }
 

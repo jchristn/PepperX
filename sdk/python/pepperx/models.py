@@ -346,6 +346,117 @@ class Container:
 
 
 @dataclass
+class FileAttributes:
+    """An object's file attributes: identity, permission bits, owner, group, timestamps, change counter,
+    and Windows attributes.
+
+    Read from :attr:`ObjectMetadata.file_attributes`, which is None for a structured value and a delete
+    marker. To change them, pass one to ``update_object_metadata(..., file_attributes=...)`` with any of
+    ``mode`` (four octal digits, for example ``"0644"``), ``uid``, ``gid``, ``accessed_utc``,
+    ``modified_utc``, and ``dos_attributes`` (names: ``ReadOnly``, ``Hidden``, ``System``, ``Archive``,
+    ``Temporary``, ``Offline``, ``NotContentIndexed``). The other fields are read-only, and the server
+    refuses a request that sets one. A field left None is not sent and keeps its value. Attributes belong
+    to the object, not to one version.
+    """
+
+    object_id: int | None = None
+    kind: str | None = None
+    mode: str | None = None
+    uid: int | None = None
+    gid: int | None = None
+    link_count: int | None = None
+    accessed_utc: datetime | None = None
+    modified_utc: datetime | None = None
+    changed_utc: datetime | None = None
+    birth_utc: datetime | None = None
+    change_counter: int | None = None
+    dos_attributes: list[str] | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> FileAttributes | None:
+        """Build from the server's JSON representation, or return None when the block is absent."""
+        if not data:
+            return None
+        dos = data.get("DosAttributes")
+        return FileAttributes(
+            object_id=data.get("ObjectId"),
+            kind=data.get("Kind"),
+            mode=data.get("Mode"),
+            uid=data.get("Uid"),
+            gid=data.get("Gid"),
+            link_count=data.get("LinkCount"),
+            accessed_utc=_parse_optional_datetime(data.get("AccessedUtc")),
+            modified_utc=_parse_optional_datetime(data.get("ModifiedUtc")),
+            changed_utc=_parse_optional_datetime(data.get("ChangedUtc")),
+            birth_utc=_parse_optional_datetime(data.get("BirthUtc")),
+            change_counter=data.get("ChangeCounter"),
+            dos_attributes=list(dos) if dos is not None else None,
+        )
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize the fields that are set to the server's JSON shape (PascalCase)."""
+        body: dict[str, Any] = {}
+        for name, value in (
+            ("ObjectId", self.object_id),
+            ("Kind", self.kind),
+            ("Mode", self.mode),
+            ("Uid", self.uid),
+            ("Gid", self.gid),
+            ("LinkCount", self.link_count),
+            ("AccessedUtc", self.accessed_utc),
+            ("ModifiedUtc", self.modified_utc),
+            ("ChangedUtc", self.changed_utc),
+            ("BirthUtc", self.birth_utc),
+            ("ChangeCounter", self.change_counter),
+            ("DosAttributes", self.dos_attributes),
+        ):
+            if value is None:
+                continue
+            if isinstance(value, datetime):
+                value = format_expiry(value)
+            elif isinstance(value, list):
+                value = list(value)
+            body[name] = value
+        return body
+
+
+_FILE_ATTRIBUTE_WIRE_NAMES = {
+    "object_id": "ObjectId",
+    "kind": "Kind",
+    "mode": "Mode",
+    "uid": "Uid",
+    "gid": "Gid",
+    "link_count": "LinkCount",
+    "accessed_utc": "AccessedUtc",
+    "modified_utc": "ModifiedUtc",
+    "changed_utc": "ChangedUtc",
+    "birth_utc": "BirthUtc",
+    "change_counter": "ChangeCounter",
+    "dos_attributes": "DosAttributes",
+}
+
+
+def file_attributes_to_wire(value: FileAttributes | dict[str, Any]) -> dict[str, Any]:
+    """Serialize file attributes for ``PUT .../object/metadata``.
+
+    A :class:`FileAttributes` sends the fields that are set. A dict may use the wire names
+    (``Mode``, ``Uid``) or the snake_case field names (``mode``, ``uid``); a datetime value is formatted
+    as ISO 8601 UTC, and an entry whose value is None is left out.
+    """
+    if isinstance(value, FileAttributes):
+        return value.to_wire()
+    if not isinstance(value, dict):
+        raise TypeError("file_attributes must be a FileAttributes or a dict")
+    body: dict[str, Any] = {}
+    for name, item in value.items():
+        if item is None:
+            continue
+        wire_name = _FILE_ATTRIBUTE_WIRE_NAMES.get(name, name)
+        body[wire_name] = format_expiry(item) if isinstance(item, datetime) else item
+    return body
+
+
+@dataclass
 class ObjectMetadata:
     """Metadata for a stored object.
 
@@ -368,6 +479,9 @@ class ObjectMetadata:
     checksum, and ``part_count`` the number of parts of an S3 multipart object (None otherwise). An
     algorithm or type the SDK does not know stays its string. ``etag`` is the S3 ETag of a multipart
     object, without quotes.
+
+    ``file_attributes`` holds the object's :class:`FileAttributes` (object ID, mode, owner, group,
+    timestamps, change counter, Windows attributes); None for a structured value or a delete marker.
     """
 
     key: str | None = ""
@@ -406,6 +520,7 @@ class ObjectMetadata:
     checksum_value: str | None = None
     checksum_type: ChecksumType | str | None = None
     part_count: int | None = None
+    file_attributes: FileAttributes | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectMetadata:
@@ -448,6 +563,7 @@ class ObjectMetadata:
             checksum_value=data.get("ChecksumValue"),
             checksum_type=_parse_lenient(ChecksumType, data.get("ChecksumType")),
             part_count=data.get("PartCount"),
+            file_attributes=FileAttributes.from_wire(data.get("FileAttributes")),
         )
 
 

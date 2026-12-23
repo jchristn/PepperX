@@ -1,0 +1,216 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+    using PepperX.Core.Responses;
+    using PepperX.Core.Services;
+    using PepperX.Core.Storage.Distributed;
+    using PepperX.Core.Storage.Manifest;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// Object manifests (FILE_PROTOCOLS_PLAN.md FP1.5): records queued with each content commit reach the storage nodes,
+    /// checkpoints retire earlier segments, and a database lost and rebuilt from the storage nodes restores inline content
+    /// and multi-piece objects byte for byte, with their object IDs. Durable mode only (Memory mode has no rebuild).
+    /// </summary>
+    public static class ManifestRehydrationSuite
+    {
+        #region Public-Methods
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            return new TestSuiteDescriptor(
+                suiteId: "ManifestRehydration",
+                displayName: "Object manifests and rehydration",
+                cases: new List<TestCaseDescriptor>
+                {
+                    Case("RebuildRestoresContent", "A lost database is rebuilt with piece lists, inline content, object IDs, and deletes", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            long rootId = (await stack.Db.Containers.ReadByIdAsync(cid, ct).ConfigureAwait(false))!.RootObjectId;
+
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "whole-then-range", "abcdefghij", ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "whole-then-range", 3, "XYZ", null, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "sparse", 0, "head", null, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "sparse", 8, "tail", null, ct).ConfigureAwait(false);
+                            await stack.Writes.WriteContentAsync(c, "inline", new MemoryStream(Encoding.UTF8.GetBytes("small")), new ContentCommitOptions { AllowInline = true }, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "deleted", 0, "gone", null, ct).ConfigureAwait(false);
+                            Check.True(await stack.Deletes.DeleteAsync(c, "deleted", ct).ConfigureAwait(false), "deleted");
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "plain", "unchanged", ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "chmod", "attrs", ct).ConfigureAwait(false);
+                            await stack.Writes.SetAttributesAsync(c, "chmod", new PepperX.Core.Models.FileAttributes { Mode = "0700", Uid = 42 }, false, ct).ConfigureAwait(false);
+
+                            Dictionary<string, long> ids = new Dictionary<string, long>(StringComparer.Ordinal);
+                            foreach (string key in new string[] { "whole-then-range", "sparse", "inline", "plain" })
+                                ids[key] = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, key, ct).ConfigureAwait(false);
+
+                            Check.True(await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false) > 0, "records written");
+                            Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM manifest_queue;", ct).ConfigureAwait(false)), "queue drained");
+
+                            await DurableTestHelper.WithFreshDriverAsync(async target =>
+                            {
+                                TestStorage.Close(root);
+                                await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(target, root, "rebuild", null, ct).ConfigureAwait(false);
+                                RehydrationReport report = await new RehydrationService(target, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct).ConfigureAwait(false);
+                                Check.True(report.ManifestSegmentsRead > 0, "segments read");
+                                Check.True(report.ManifestVersionsRestored >= 3, "manifested versions restored");
+
+                                await using (PepperX.Core.Storage.ExtentPayloadStream s1 = await OpenAsync(target, storage, cid, "whole-then-range", ct).ConfigureAwait(false))
+                                    Check.Equal("abcXYZghij", await UnifiedStorageSuite.DrainAsync(s1, ct).ConfigureAwait(false), "a range over a whole-object write");
+                                await using (PepperX.Core.Storage.ExtentPayloadStream s2 = await OpenAsync(target, storage, cid, "sparse", ct).ConfigureAwait(false))
+                                    Check.Equal("head\0\0\0\0tail", await UnifiedStorageSuite.DrainAsync(s2, ct).ConfigureAwait(false), "a sparse piece list");
+                                await using (PepperX.Core.Storage.ExtentPayloadStream s3 = await OpenAsync(target, storage, cid, "inline", ct).ConfigureAwait(false))
+                                    Check.Equal("small", await UnifiedStorageSuite.DrainAsync(s3, ct).ConfigureAwait(false), "inline content");
+                                await using (PepperX.Core.Storage.ExtentPayloadStream s4 = await OpenAsync(target, storage, cid, "plain", ct).ConfigureAwait(false))
+                                    Check.Equal("unchanged", await UnifiedStorageSuite.DrainAsync(s4, ct).ConfigureAwait(false), "a whole-object write from its header");
+                                Check.True(await target.Extents.ReadActiveAsync(cid, "deleted", ct).ConfigureAwait(false) == null, "a deleted object stays deleted");
+                                Extent chmod = (await target.Extents.ReadActiveAsync(cid, "chmod", ct).ConfigureAwait(false))!;
+                                Check.Equal(448, chmod.Posix?.Mode ?? -1, "an attribute change to a whole-object write is kept");
+                                Check.Equal(42L, chmod.Posix?.Uid ?? -1, "with its owner");
+
+                                foreach (KeyValuePair<string, long> pair in ids)
+                                    Check.Equal(pair.Value, (await target.Extents.ReadActiveAsync(cid, pair.Key, ct).ConfigureAwait(false))!.ObjectId, pair.Key + " keeps its object ID");
+                                Check.Equal(rootId, (await target.Containers.ReadByIdAsync(cid, ct).ConfigureAwait(false))!.RootObjectId, "the root keeps its object ID");
+
+                                long next = await target.Extents.AllocateObjectIdAsync(ct).ConfigureAwait(false);
+                                foreach (long id in ids.Values) Check.True(next > id, "the sequence moved past every restored object ID");
+                            }, ct).ConfigureAwait(false);
+                        }, ct).ConfigureAwait(false);
+                    }),
+
+                    Case("CheckpointRetires", "A checkpoint retires earlier segments and a rebuild still restores the object", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            stack.Settings.Files.ManifestCheckpointEvery = 2;
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            StringBuilder expected = new StringBuilder();
+                            for (int i = 0; i < 6; i++)
+                            {
+                                string chunk = "c" + i;
+                                await UnifiedStorageSuite.WriteRangeAsync(stack, c, "k", expected.Length, chunk, null, ct).ConfigureAwait(false);
+                                expected.Append(chunk);
+                                await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                            }
+                            IReadOnlyList<ManifestSegment> segments = await stack.Storage.ReadObjectManifestsAsync(null, ct).ConfigureAwait(false);
+                            Check.True(segments.Count <= 3, "earlier segments were retired (" + segments.Count + " left)");
+                            bool hasCheckpoint = false;
+                            foreach (ManifestSegment segment in segments) hasCheckpoint |= segment.Checkpoint;
+                            Check.True(hasCheckpoint, "a checkpoint segment exists");
+
+                            await DurableTestHelper.WithFreshDriverAsync(async target =>
+                            {
+                                TestStorage.Close(root);
+                                await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(target, root, "rebuild", null, ct).ConfigureAwait(false);
+                                await new RehydrationService(target, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct).ConfigureAwait(false);
+                                await using (PepperX.Core.Storage.ExtentPayloadStream s = await OpenAsync(target, storage, cid, "k", ct).ConfigureAwait(false))
+                                    Check.Equal(expected.ToString(), await UnifiedStorageSuite.DrainAsync(s, ct).ConfigureAwait(false), "content after checkpoints");
+                            }, ct).ConfigureAwait(false);
+                        }, ct).ConfigureAwait(false);
+                    }),
+
+                    Case("VerifyHealthy", "Verify and Repair over a healthy database with piece lists and inline content change nothing", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "p", 0, "pieces", null, ct).ConfigureAwait(false);
+                            await stack.Writes.WriteContentAsync(c, "i", new MemoryStream(Encoding.UTF8.GetBytes("inline")), new ContentCommitOptions { AllowInline = true }, ct).ConfigureAwait(false);
+                            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                            RehydrationService rehydration = new RehydrationService(stack.Db, stack.Storage);
+                            RehydrationReport verify = await rehydration.RehydrateAsync(RehydrationModeEnum.Verify, ct).ConfigureAwait(false);
+                            Check.Equal(0, verify.Drift.Count, "no drift: " + String.Join("; ", verify.Drift));
+                            RehydrationReport repair = await rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct).ConfigureAwait(false);
+                            Check.Equal(0L, repair.RowsAdded + repair.RowsRemoved, "nothing added or removed");
+                            Check.Equal(2L, (await stack.Db.Containers.ReadByIdAsync(cid, ct).ConfigureAwait(false))!.ObjectCount, "both objects counted");
+                        }, ct).ConfigureAwait(false);
+                    }),
+
+                    Case("MixedVersionGate", "FP1.7: inline and multi-piece content wait until every live controller reports the capability, then stay on", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            await DurableTestHelper.ExecAsync(stack.Db,
+                                "INSERT INTO nodes (id, hostname, started_utc, last_heartbeat_utc, created_utc, version, runs_background_jobs, protocols, storage_settings) " +
+                                "VALUES ('nod_older', 'old', now(), now(), now(), '0.6.0', false, '{}', '{}');", ct).ConfigureAwait(false);
+                            PepperX.Core.Exceptions.PepperXException? refused = null;
+                            try
+                            {
+                                await UnifiedStorageSuite.WriteRangeAsync(stack, c, "r", 0, "x", null, ct).ConfigureAwait(false);
+                            }
+                            catch (PepperX.Core.Exceptions.PepperXException ex)
+                            {
+                                refused = ex;
+                            }
+                            Check.NotNull(refused, "a range write is refused while an older controller is live");
+                            Check.True(refused!.Message.Contains("nod_older", StringComparison.Ordinal), "the refusal names the node: " + refused.Message);
+                            await Check.ThrowsAsync<PepperX.Core.Exceptions.PepperXException>(
+                                () => stack.Writes.WriteContentAsync(c, "i", new MemoryStream(Encoding.UTF8.GetBytes("small")), new ContentCommitOptions { AllowInline = true }, ct),
+                                "inline content is refused too");
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "whole", "fine", ct).ConfigureAwait(false);
+
+                            await DurableTestHelper.ExecAsync(stack.Db, "UPDATE nodes SET capabilities = ARRAY['content-forms-1'] WHERE id = 'nod_older';", ct).ConfigureAwait(false);
+                            stack.Features.Recheck();
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "r", 0, "x", null, ct).ConfigureAwait(false);
+                            Check.Equal(1L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM cluster_features WHERE name = 'content-forms';", ct).ConfigureAwait(false)), "the feature is recorded");
+
+                            await DurableTestHelper.ExecAsync(stack.Db, "UPDATE nodes SET capabilities = '{}' WHERE id = 'nod_older';", ct).ConfigureAwait(false);
+                            stack.Features.Recheck();
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "r", 1, "y", null, ct).ConfigureAwait(false);
+                        }, ct).ConfigureAwait(false);
+                    }),
+
+                    DbTest.StackCase("ManifestRehydration", "SyncManifest", "A commit that asks for it has its manifest record on the storage nodes before it returns", async (stack, ct) =>
+                    {
+                        if (stack.Target != TestTargetEnum.Durable) return;
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                        ContentCommitResult result = await stack.Writes.WriteRangeAsync(c, "s", 0, new MemoryStream(Encoding.UTF8.GetBytes("now")), new ContentCommitOptions { SyncManifest = true }, ct).ConfigureAwait(false);
+                        Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM manifest_queue WHERE container_id = @p0;", ct, cid).ConfigureAwait(false)), "nothing left queued");
+                        bool found = false;
+                        foreach (ManifestSegment segment in await stack.Storage.ReadObjectManifestsAsync(null, ct).ConfigureAwait(false))
+                        {
+                            foreach (ManifestRecord record in segment.Records) found |= record.VersionRowId == result.ExtentId;
+                        }
+                        Check.True(found, "the record is in a segment");
+                    })
+                });
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static TestCaseDescriptor Case(string caseId, string name, Func<CancellationToken, Task> body)
+        {
+            if (!PostgresTestFixture.IsAvailable())
+                return new TestCaseDescriptor("ManifestRehydration", caseId, name, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
+            return new TestCaseDescriptor("ManifestRehydration", caseId, name, body);
+        }
+
+        private static async Task<PepperX.Core.Storage.ExtentPayloadStream> OpenAsync(PepperX.Core.Database.IMetadataDatabaseDriver db, PepperX.Core.Storage.IExtentStorageDriver storage, string containerId, string key, CancellationToken ct)
+        {
+            Extent? row = await db.Extents.ReadActiveAsync(containerId, key, ct).ConfigureAwait(false);
+            if (row == null) throw new InvalidOperationException(key + " was not restored");
+            return await new ContentResolver(db, storage).OpenAsync(row, null, null, true, ct).ConfigureAwait(false);
+        }
+
+        #endregion
+    }
+}

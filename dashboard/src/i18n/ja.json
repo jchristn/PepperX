@@ -2911,5 +2911,13 @@
     "noS3Url": "このオブジェクトには S3 URL がありません。",
     "noS3Key": "S3 はキーをテキストで指定しますが、このキーはテキストではありません",
     "noS3Listener": "S3 リスナーが不明です"
+  },
+  "fileAttributes": {
+    "section": "ファイル属性",
+    "objectId": "オブジェクト ID",
+    "mode": "モード",
+    "owner": "所有者 (uid)",
+    "group": "グループ (gid)",
+    "modified": "更新日時"
   }
 }

@@ -23,6 +23,15 @@ namespace PepperX.Sdk.Models
         /// <summary>When true, removes the metadata object regardless of <see cref="Object"/>.</summary>
         public bool ClearObject { get; set; } = false;
 
+        /// <summary>
+        /// File attributes to change, or null to leave them unchanged. Only <see cref="Models.FileAttributes.Mode"/>,
+        /// <see cref="Models.FileAttributes.Uid"/>, <see cref="Models.FileAttributes.Gid"/>,
+        /// <see cref="Models.FileAttributes.AccessedUtc"/>, <see cref="Models.FileAttributes.ModifiedUtc"/>, and
+        /// <see cref="Models.FileAttributes.DosAttributes"/> may be set; a null property keeps its value. They change in
+        /// place: the ETag and version ID stay the same. Not allowed when updating a specific version.
+        /// </summary>
+        public FileAttributes? FileAttributes { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

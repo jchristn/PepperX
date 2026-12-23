@@ -72,7 +72,10 @@ import type {
   ObjectEventFilter,
   ObjectEventType,
   ObjectAttributes,
+  FileAttributes,
+  FileAttributesUpdate,
   ObjectMetadata,
+  UpdateMetadataOptions,
   ObjectReadOptions,
   ObjectReadResult,
   ObjectWriteResult,
@@ -235,6 +238,8 @@ async function surface(rest: PepperXClient, ws: PepperXWebsocketClient): Promise
 // S24: object attributes, conditions, typed errors, and the Warden S3 settings.
 assertType<Equal<ObjectMetadata['userMetadata'], Record<string, string>>>();
 assertType<Equal<ObjectMetadata['partCount'], number | null>>();
+assertType<Equal<ObjectMetadata['fileAttributes'], FileAttributes | null>>();
+assertType<Equal<UpdateMetadataOptions['fileAttributes'], FileAttributesUpdate | undefined>>();
 assertType<Equal<ObjectReadResult['notModified'], boolean>>();
 assertType<Equal<ObjectReadResult['expiresHeader'], string | null>>();
 assertType<Equal<Extract<keyof WriteValueOptions, keyof ObjectAttributes>, never>>();

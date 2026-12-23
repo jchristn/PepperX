@@ -262,6 +262,7 @@ namespace PepperX.Server
         private StorageMaintenance? _Maintenance;
         private StructuredSnapshotWriter? _Snapshots;
         private ExpirySweeperService? _Sweeper;
+        private ManifestWriterService? _ManifestWriter;
         private VersionRetentionService? _Retention;
         private ObjectEventBus? _Events;
         private RequestHistoryCaptureService? _Capture;
@@ -347,8 +348,20 @@ namespace PepperX.Server
             ObjectDeleteService deletes = new ObjectDeleteService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _Logging, _Events);
             ObjectReadService reads = new ObjectReadService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _NodeId, _Logging);
             ObjectWriteService writes = new ObjectWriteService(_Db, _Storage, _Settings, reads, deletes, _Cache, _Logging, _Events);
+
+            // FP1.5: queued manifest records go to the storage nodes from every controller (Durable mode only).
+            // FP1.7: inline and multi-piece content only once every controller and storage node understands them.
+            DistributedExtentStorageDriver? featureStorage = _Storage as DistributedExtentStorageDriver;
+            ClusterFeatureService features = new ClusterFeatureService(_Db, _Settings, _NodeId, featureStorage != null ? () => featureStorage.Cluster.Topology : null);
+            writes.MultiPieceGate = features.RequireContentFormsAsync;
+            _ManifestWriter = ManifestWriterService.For(_Db, _Storage, _Settings, _Logging);
+            if (_ManifestWriter != null)
+            {
+                writes.ManifestFlush = _ManifestWriter.FlushContainerAsync;
+                _ManifestWriter.Start();
+            }
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
-            ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache);
+            ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache) { Files = _Settings.Files };
             SearchService search = new SearchService(_Db);
             StatisticsService statistics = new StatisticsService(_Db, _Storage, _Settings, _MemoryStore);
 
@@ -586,6 +599,7 @@ namespace PepperX.Server
             }
 
             _Sweeper?.Dispose();
+            _ManifestWriter?.Dispose();
             _Retention?.Dispose();
             _Janitor?.Dispose();
             if (StorageAdmin != null) await StorageAdmin.DisposeAsync().ConfigureAwait(false);
@@ -855,6 +869,8 @@ namespace PepperX.Server
             context.Response.Headers.Add("Access-Control-Expose-Headers", "Content-Range, Content-Length, ETag, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
                 + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader + ", "
                 + Constants.ValueTypeHeader + ", " + Constants.MemberCountHeader + ", " + Constants.VersionHeader + ", "
+                + Constants.ObjectIdHeader + ", " + Constants.FileModeHeader + ", " + Constants.FileUidHeader + ", " + Constants.FileGidHeader + ", "
+                + Constants.FileMtimeHeader + ", " + Constants.ChangeCounterHeader + ", "
                 + PepperX.Server.Api.ObjectVersions.VersionIdHeader + ", " + PepperX.Server.Api.ObjectVersions.DeleteMarkerHeader);
         }
 

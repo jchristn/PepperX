@@ -225,6 +225,14 @@ namespace PepperX.Core.Settings
             settings.Snapshots.CloneCopyBatchSize = OverrideInt("PEPPERX_SNAPSHOTS_CLONE_COPY_BATCH_SIZE", settings.Snapshots.CloneCopyBatchSize);
             settings.Snapshots.ExclusiveBytesIntervalSeconds = OverrideInt("PEPPERX_SNAPSHOTS_EXCLUSIVE_BYTES_INTERVAL_SECONDS", settings.Snapshots.ExclusiveBytesIntervalSeconds);
             settings.Snapshots.StaleJobSeconds = OverrideInt("PEPPERX_SNAPSHOTS_STALE_JOB_SECONDS", settings.Snapshots.StaleJobSeconds);
+            settings.Files.PieceBytes = OverrideInt("PEPPERX_FILES_PIECE_BYTES", settings.Files.PieceBytes);
+            settings.Files.InlineMaxBytes = OverrideInt("PEPPERX_FILES_INLINE_MAX_BYTES", settings.Files.InlineMaxBytes);
+            settings.Files.ManifestCheckpointEvery = OverrideInt("PEPPERX_FILES_MANIFEST_CHECKPOINT_EVERY", settings.Files.ManifestCheckpointEvery);
+            settings.Files.DefaultFileMode = OverrideInt("PEPPERX_FILES_DEFAULT_FILE_MODE", settings.Files.DefaultFileMode);
+            settings.Files.DefaultDirectoryMode = OverrideInt("PEPPERX_FILES_DEFAULT_DIRECTORY_MODE", settings.Files.DefaultDirectoryMode);
+            settings.Files.DefaultUid = OverrideLong("PEPPERX_FILES_DEFAULT_UID", settings.Files.DefaultUid);
+            settings.Files.DefaultGid = OverrideLong("PEPPERX_FILES_DEFAULT_GID", settings.Files.DefaultGid);
+            settings.Files.FeatureCheckIntervalSeconds = OverrideInt("PEPPERX_FILES_FEATURE_CHECK_INTERVAL_SECONDS", settings.Files.FeatureCheckIntervalSeconds);
             settings.Storage.PendingExtentTimeoutSeconds = OverrideInt("PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS", settings.Storage.PendingExtentTimeoutSeconds);
             settings.Storage.VersionRetentionSweepIntervalSeconds = OverrideInt("PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS", settings.Storage.VersionRetentionSweepIntervalSeconds);
             settings.Storage.MaxUserMetadataBytes = OverrideInt("PEPPERX_MAX_USER_METADATA_BYTES", settings.Storage.MaxUserMetadataBytes);

@@ -201,6 +201,28 @@ namespace PepperX.Core.Storage.Format
         public PepperX.Core.Models.ObjectAttributes? Attributes { get; set; } = null;
 
         /// <summary>
+        /// The object's stable identity (OQ9), so a rebuild keeps object IDs (NFS file handles and SMB file IDs). Zero (not
+        /// written) in a file written before 0.7.0, which a rebuild gives a new object ID.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public long ObjectId { get; set; } = 0;
+
+        /// <summary>
+        /// What the file holds: one object version's whole content, or a data extent that only pieces name. Null (not
+        /// written) means <see cref="ExtentRoleEnum.Object"/>, which is what every file written before 0.7.0 holds.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        [JsonConverter(typeof(JsonStringEnumConverter<ExtentRoleEnum>))]
+        public ExtentRoleEnum? Role { get; set; } = null;
+
+        /// <summary>
+        /// The object's POSIX attributes when they differ from the defaults (0644, owner and group 0), so a rebuild restores
+        /// them. Null (not written) for the defaults. The change counter is <see cref="Version"/>.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public PepperX.Core.Models.PosixAttributes? Posix { get; set; } = null;
+
+        /// <summary>
         /// Format version of the file: set from the file's prefix when read; written as
         /// <see cref="ExtentFormatConstants.StringFormatVersion"/> for strings and
         /// <see cref="ExtentFormatConstants.FormatVersion"/> for structured values.

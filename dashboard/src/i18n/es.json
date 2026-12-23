@@ -2911,5 +2911,13 @@
     "noS3Url": "Este objeto no tiene URL S3.",
     "noS3Key": "S3 direcciona las claves como texto, y esta clave no es texto",
     "noS3Listener": "No se conoce el listener S3"
+  },
+  "fileAttributes": {
+    "section": "Atributos de archivo",
+    "objectId": "ID de objeto",
+    "mode": "Modo",
+    "owner": "Propietario (uid)",
+    "group": "Grupo (gid)",
+    "modified": "Modificado"
   }
 }

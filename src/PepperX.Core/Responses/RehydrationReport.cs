@@ -103,6 +103,21 @@ namespace PepperX.Core.Responses
         public long StaleSnapshots { get; set; } = 0;
 
         /// <summary>
+        /// Object manifest segments read (FILE_PROTOCOLS_PLAN.md FP1.5).
+        /// </summary>
+        public long ManifestSegmentsRead { get; set; } = 0;
+
+        /// <summary>
+        /// Object versions (inline content and piece lists) restored from manifest records.
+        /// </summary>
+        public long ManifestVersionsRestored { get; set; } = 0;
+
+        /// <summary>
+        /// Rows given new object IDs because a file written before 0.7.0 got an ID another object's file names.
+        /// </summary>
+        public long ObjectIdsRepaired { get; set; } = 0;
+
+        /// <summary>
         /// Human-readable descriptions of drift found (for verify mode) or reconciled. Never null.
         /// </summary>
         public List<string> Drift
