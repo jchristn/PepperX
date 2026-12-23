@@ -350,6 +350,10 @@ namespace PepperX.Server
             ObjectWriteService writes = new ObjectWriteService(_Db, _Storage, _Settings, reads, deletes, _Cache, _Logging, _Events);
 
             // FP1.5: queued manifest records go to the storage nodes from every controller (Durable mode only).
+            // FP1.7: inline and multi-piece content only once every controller and storage node understands them.
+            DistributedExtentStorageDriver? featureStorage = _Storage as DistributedExtentStorageDriver;
+            ClusterFeatureService features = new ClusterFeatureService(_Db, _Settings, _NodeId, featureStorage != null ? () => featureStorage.Cluster.Topology : null);
+            writes.MultiPieceGate = features.RequireContentFormsAsync;
             _ManifestWriter = ManifestWriterService.For(_Db, _Storage, _Settings, _Logging);
             if (_ManifestWriter != null)
             {

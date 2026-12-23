@@ -163,6 +163,8 @@ namespace PepperX.Core.Services
                     long newSize = change.Replace ? change.Length : (change.IsResize ? change.NewSize : Math.Max(oldSize, change.Offset + change.Length));
 
                     Extent row = NewContentRow(container, key, current, options, newSize);
+                    // FP1.7: an older node cannot read inline or multi-piece content, so neither is written until every node can.
+                    if (MultiPieceGate != null) await MultiPieceGate.Invoke(token).ConfigureAwait(false);
                     if (options.AllowInline && newSize <= inlineMax)
                     {
                         row.ContentForm = ContentFormEnum.Inline;
@@ -172,7 +174,6 @@ namespace PepperX.Core.Services
                     }
                     else
                     {
-                        if (MultiPieceGate != null) await MultiPieceGate.Invoke(token).ConfigureAwait(false);
                         if (written.Count == 0 && change.Chunks.Count > 0)
                         {
                             long at = change.Offset;

@@ -141,6 +141,41 @@ namespace Test.Shared.Suites
                         }, ct).ConfigureAwait(false);
                     }),
 
+                    Case("MixedVersionGate", "FP1.7: inline and multi-piece content wait until every live controller reports the capability, then stay on", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            await DurableTestHelper.ExecAsync(stack.Db,
+                                "INSERT INTO nodes (id, hostname, started_utc, last_heartbeat_utc, created_utc, version, runs_background_jobs, protocols, storage_settings) " +
+                                "VALUES ('nod_older', 'old', now(), now(), now(), '0.6.0', false, '{}', '{}');", ct).ConfigureAwait(false);
+                            PepperX.Core.Exceptions.PepperXException? refused = null;
+                            try
+                            {
+                                await UnifiedStorageSuite.WriteRangeAsync(stack, c, "r", 0, "x", null, ct).ConfigureAwait(false);
+                            }
+                            catch (PepperX.Core.Exceptions.PepperXException ex)
+                            {
+                                refused = ex;
+                            }
+                            Check.NotNull(refused, "a range write is refused while an older controller is live");
+                            Check.True(refused!.Message.Contains("nod_older", StringComparison.Ordinal), "the refusal names the node: " + refused.Message);
+                            await Check.ThrowsAsync<PepperX.Core.Exceptions.PepperXException>(
+                                () => stack.Writes.WriteContentAsync(c, "i", new MemoryStream(Encoding.UTF8.GetBytes("small")), new ContentCommitOptions { AllowInline = true }, ct),
+                                "inline content is refused too");
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "whole", "fine", ct).ConfigureAwait(false);
+
+                            await DurableTestHelper.ExecAsync(stack.Db, "UPDATE nodes SET capabilities = ARRAY['content-forms-1'] WHERE id = 'nod_older';", ct).ConfigureAwait(false);
+                            stack.Features.Recheck();
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "r", 0, "x", null, ct).ConfigureAwait(false);
+                            Check.Equal(1L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM cluster_features WHERE name = 'content-forms';", ct).ConfigureAwait(false)), "the feature is recorded");
+
+                            await DurableTestHelper.ExecAsync(stack.Db, "UPDATE nodes SET capabilities = '{}' WHERE id = 'nod_older';", ct).ConfigureAwait(false);
+                            stack.Features.Recheck();
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "r", 1, "y", null, ct).ConfigureAwait(false);
+                        }, ct).ConfigureAwait(false);
+                    }),
+
                     DbTest.StackCase("ManifestRehydration", "SyncManifest", "A commit that asks for it has its manifest record on the storage nodes before it returns", async (stack, ct) =>
                     {
                         if (stack.Target != TestTargetEnum.Durable) return;

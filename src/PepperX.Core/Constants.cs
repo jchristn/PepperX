@@ -23,6 +23,19 @@ namespace PepperX.Core
         /// </summary>
         public const string ProductVersion = "0.6.0";
 
+        /// <summary>
+        /// The capability a controller reports in its heartbeat when it reads every content form (inline content and piece
+        /// lists, FILE_PROTOCOLS_PLAN.md FP1.7). Multi-piece and inline content is written only once every live controller
+        /// reports it.
+        /// </summary>
+        public const string CapabilityContentForms = "content-forms-1";
+
+        /// <summary>
+        /// The cluster feature recorded (once, for good) when every live controller and storage node understands content
+        /// forms (FP1.7).
+        /// </summary>
+        public const string FeatureContentForms = "content-forms";
+
         #endregion
 
         #region Identifier-Prefixes

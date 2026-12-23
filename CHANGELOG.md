@@ -12,6 +12,11 @@ All notable changes to PepperX are documented here. The format follows
   (one per key, shared by its versions) and the default POSIX attributes (0644, owner and group 0); every container gets a root object ID
   and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_segments`,
   `cluster_features`. The `object_id` backfill rewrites `extents` once, so a large table takes time to migrate.
+- **Inline and multi-piece content waits for the whole cluster.** Until every live controller reports the `content-forms-1` capability in
+  its heartbeat and every storage node runs this version or later, a write that would store inline or multi-piece content is refused with
+  `409 ClusterUpgradeRequired` naming the older node (whole-object writes are unaffected). Once they all do, the cluster records the
+  `content-forms` feature in `cluster_features` and never checks again, so **never start an older node once it is recorded**. The answer
+  is cached for `Files.FeatureCheckIntervalSeconds`.
 
 ### Added
 

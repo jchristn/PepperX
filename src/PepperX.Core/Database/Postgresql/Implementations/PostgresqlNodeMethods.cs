@@ -17,7 +17,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
-        private const string _Columns = "id, hostname, started_utc, last_heartbeat_utc, created_utc, version, runs_background_jobs, protocols, in_process_storage_node_id, storage_settings";
+        private const string _Columns = "id, hostname, started_utc, last_heartbeat_utc, created_utc, version, runs_background_jobs, protocols, in_process_storage_node_id, storage_settings, capabilities";
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -44,10 +44,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (node == null) throw new ArgumentNullException(nameof(node));
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "INSERT INTO nodes (id, hostname, started_utc, last_heartbeat_utc, created_utc, version, runs_background_jobs, protocols, in_process_storage_node_id, storage_settings) " +
-                "VALUES (@id, @host, @start, @hb, @cu, @version, @jobs, @protocols, @storage, @settings) " +
+                "INSERT INTO nodes (id, hostname, started_utc, last_heartbeat_utc, created_utc, version, runs_background_jobs, protocols, in_process_storage_node_id, storage_settings, capabilities) " +
+                "VALUES (@id, @host, @start, @hb, @cu, @version, @jobs, @protocols, @storage, @settings, @caps) " +
                 "ON CONFLICT (id) DO UPDATE SET hostname = EXCLUDED.hostname, started_utc = EXCLUDED.started_utc, last_heartbeat_utc = EXCLUDED.last_heartbeat_utc, version = EXCLUDED.version, " +
-                "runs_background_jobs = EXCLUDED.runs_background_jobs, protocols = EXCLUDED.protocols, in_process_storage_node_id = EXCLUDED.in_process_storage_node_id, storage_settings = EXCLUDED.storage_settings;"))
+                "runs_background_jobs = EXCLUDED.runs_background_jobs, protocols = EXCLUDED.protocols, in_process_storage_node_id = EXCLUDED.in_process_storage_node_id, storage_settings = EXCLUDED.storage_settings, capabilities = EXCLUDED.capabilities;"))
             {
                 cmd.Parameters.AddWithValue("id", node.Id);
                 cmd.Parameters.AddWithValue("host", (object?)node.Hostname ?? DBNull.Value);
@@ -57,8 +57,31 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("version", node.Version);
                 cmd.Parameters.AddWithValue("jobs", node.RunsBackgroundJobs);
                 cmd.Parameters.AddWithValue("protocols", node.Protocols.ToArray());
+                cmd.Parameters.AddWithValue("caps", node.Capabilities.ToArray());
                 cmd.Parameters.Add(PostgresqlExtentShardMethods.Text("storage", node.InProcessStorageNodeId));
                 cmd.Parameters.Add(new NpgsqlParameter("settings", NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(node.StorageSettings) });
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> IsFeatureEnabledAsync(string name, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT EXISTS (SELECT 1 FROM cluster_features WHERE name = @name);"))
+            {
+                cmd.Parameters.AddWithValue("name", name);
+                return await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is true;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task EnableFeatureAsync(string name, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("INSERT INTO cluster_features (name) VALUES (@name) ON CONFLICT (name) DO NOTHING;"))
+            {
+                cmd.Parameters.AddWithValue("name", name);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }

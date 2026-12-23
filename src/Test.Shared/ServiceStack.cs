@@ -86,6 +86,11 @@ namespace Test.Shared
         public ManifestWriterService? ManifestWriter { get; private set; } = null;
 
         /// <summary>
+        /// Mixed-version gate for inline and multi-piece content (FP1.7).
+        /// </summary>
+        public ClusterFeatureService Features { get; private set; }
+
+        /// <summary>
         /// The target this stack runs on.
         /// </summary>
         public TestTargetEnum Target { get; private set; } = TestTargetEnum.Durable;
@@ -128,6 +133,8 @@ namespace Test.Shared
             Rehydration = rehydration;
             Janitor = janitor;
             Multipart = multipart;
+            Features = new ClusterFeatureService(db, settings, nodeId, storage is PepperX.Core.Storage.Distributed.DistributedExtentStorageDriver distributed ? () => distributed.Cluster.Topology : null);
+            writes.MultiPieceGate = Features.RequireContentFormsAsync;
             ManifestWriter = ManifestWriterService.For(db, storage, settings);
             if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushContainerAsync;
         }
