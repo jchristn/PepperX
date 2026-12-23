@@ -1,6 +1,7 @@
 # PepperX File Protocols Plan: NFS and SMB
 
-Status: **Not started** (drafted 2026-12-18). Nothing in [Decisions](#decisions) has been answered yet.
+Status: **In progress** on `feature/v0.7.0` (drafted 2026-12-18; storage model rewritten 2026-12-23). The library gates
+L1 to L7 shipped in OpenNFS 0.3.0 and OpenCIFS 0.3.0 on 2026-12-23. [Decisions](#decisions) are partly answered.
 
 This plan adds NFS and SMB (CIFS) as frontends to PepperX, on a node (the unauthenticated part of the system, where
 access is governed by the network, as it is for every other node protocol today) and through PepperX.Warden (the
@@ -8,18 +9,19 @@ authenticated, multi-tenant part). A container can then be mounted by Linux, mac
 files stay readable and writable over S3, REST, WebSockets, MCP, and RESP strings, which is the reason to put file
 access inside PepperX rather than beside it.
 
-Both protocol engines already exist and belong to the maintainer: `~/Code/OpenNFS` (NFSv3, NFSv4.0, NFSv4.1 sessions,
-NFSv4.2 gated; MIT) and `~/Code/OpenCIFS` (SMB 2.0.2 to 3.0.2, 3.1.1 preview; MIT). Neither is ready to host PepperX as
-it stands. OpenNFS never tells its storage seam who is calling. OpenCIFS's storage seam is synchronous, returns real
-`FileStream` objects, takes plaintext passwords from a static dictionary, and serializes every packet behind one lock.
-The [library gates](#library-gates) fix those in the libraries first, the way `archive/WARDEN_PLAN.md` W0 gated on
-Switchboard.
+Both protocol engines belong to the maintainer and are released for this plan: `~/Code/OpenNFS` 0.3.0 (NFSv3, NFSv4.0,
+NFSv4.1, and NFSv4.2 on one port, RPC-with-TLS, RPCSEC_GSS, caller identity on every host call, a pluggable state store;
+MIT) and `~/Code/OpenCIFS` 0.3.0 (SMB 2.0.2 to 3.1.1, an asynchronous handle-based storage seam, concurrent request
+processing, a credential resolver, externalized share modes, locks, and leases, share-level authorization, and
+server-side copy; MIT). The [library gates](#library-gates) record what each shipped.
 
 The hard part is not the wire protocols. It is that PepperX has no directories, no partial writes, and no rename that
 does not rewrite the payload. Hydra hit the same wall and chose to rewrite the whole object on every NFS WRITE
 (`~/Code/Hydra/src/Hydra.Access/Services/FileSystemContentService.cs`), which makes sequential writes quadratic. This plan
-adds a real filesystem namespace (inodes, directory entries, and files stored as chunks) and projects it back onto the
-object protocols.
+does not add a second layout for files. It extends the one storage model every protocol already uses
+([Unified storage model](#unified-storage-model)): content becomes a list of pieces over immutable extents, every object
+gets a stable identity and POSIX attributes, and a directory index makes keys browsable as paths. There is one way to
+store data, whatever protocol wrote it.
 
 Governing documents: this plan; `archive/WARDEN_PLAN.md` "Conventions for every item"; the product checklist in
 `archive/S3_IMPROVEMENTS_PLAN.md`; and `~/Code/Agents/requirements` (see
@@ -36,9 +38,10 @@ Code is cited by file and symbol. Re-check each symbol before relying on it.
 - [Goals and non-goals](#goals-and-non-goals)
 - [Decisions](#decisions)
 - [Library gates](#library-gates)
-- [Filesystem namespace](#filesystem-namespace)
-- [File data](#file-data)
-- [The object view of a filesystem](#the-object-view-of-a-filesystem)
+- [Unified storage model](#unified-storage-model)
+- [Namespace and directory index](#namespace-and-directory-index)
+- [File data path](#file-data-path)
+- [Every protocol on one model](#every-protocol-on-one-model)
 - [Locks, opens, and caching state](#locks-opens-and-caching-state)
 - [Node frontends](#node-frontends)
 - [Warden frontends](#warden-frontends)
@@ -74,25 +77,25 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 
 | ID | Item | Depends on | Size | Status |
 |---|---|---|---|---|
-| FP0 | Decisions and design review | | S | Not started |
-| L1 | OpenNFS: caller identity in every request | FP0, FP21 | M | Not started |
-| L2 | OpenNFS: all NFSv4 minor versions on one port; RPC-with-TLS (RFC 9289) with client certificates | FP0 | L | Not started |
-| L3 | OpenNFS: pluggable state store for opens, locks, and client records | FP0 | L | Not started |
-| L4 | OpenCIFS: asynchronous, handle-based storage seam without `FileStream` | FP0, FP21 | XL | Not started |
-| L5 | OpenCIFS: per-session concurrency (no global packet lock around storage calls) | L4 | L | Not started |
-| L6 | OpenCIFS: pluggable credential resolver and session identity | FP0, FP21 | M | Not started |
-| L7 | OpenCIFS: externalized share modes, byte-range locks, and lease breaks | L4 | L | Not started |
-| FP1 | Filesystem namespace: schema, inodes, directory entries | FP0 | XL | Not started |
-| FP2 | File data: chunks, write-back, commit, truncate | FP1 | XL | Not started |
-| FP3 | Namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Not started |
-| FP4 | Object view: S3, REST, WebSockets, MCP, RESP strings over a filesystem | FP2, FP3 | L | Not started |
+| FP0 | Decisions and design review | | S | In progress |
+| L1 | OpenNFS: caller identity in every request | FP0, FP21 | M | Done (0.3.0) |
+| L2 | OpenNFS: all NFSv4 minor versions on one port; RPC-with-TLS (RFC 9289) with client certificates | FP0 | L | Done (0.3.0) |
+| L3 | OpenNFS: pluggable state store for opens, locks, and client records | FP0 | L | Done (0.3.0) |
+| L4 | OpenCIFS: asynchronous, handle-based storage seam without `FileStream` | FP0, FP21 | XL | Done (0.3.0) |
+| L5 | OpenCIFS: per-session concurrency (no global packet lock around storage calls) | L4 | L | Done (0.3.0) |
+| L6 | OpenCIFS: pluggable credential resolver and session identity | FP0, FP21 | M | Done (0.3.0) |
+| L7 | OpenCIFS: externalized share modes, byte-range locks, and lease breaks | L4 | L | Done (0.3.0) |
+| FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Not started |
+| FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Not started |
+| FP3 | Directory index and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Not started |
+| FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Not started |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Not started |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Not started |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Not started |
 | FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Not started |
 | FP9 | NFS through Warden | FP7 | L | Not started |
 | FP10 | SMB through Warden | FP8 | L | Not started |
-| FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Not started |
+| FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Not started |
 | FP13 | Delegations, oplocks, and leases | FP12, L3, L7 | L | Not started |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Not started |
@@ -109,7 +112,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
 
 **Milestones.** M1: FP0, L1, L2, L3, FP1 to FP7, FP14 (NFSv4.1 on a node, Durable mode). M2: L4 to L7, FP8 (SMB on a
-node). M3: FP9, FP10 (Warden). M4: FP11 to FP13, FP15 to FP19. Each milestone ships alone behind its own enable flag,
+node). M3: FP9, FP10 (Warden). M4: FP12, FP13, FP15 to FP19. Each milestone ships alone behind its own enable flag,
 off by default.
 
 ## Product checklist
@@ -120,7 +123,7 @@ controllers, never on storage nodes. Each row is checked against the merged code
 | Surface | What this plan changes | Items |
 |---|---|---|
 | Libraries | OpenNFS and OpenCIFS releases | L1 to L7 |
-| Controller | Filesystem services, NFS and SMB frontends, settings with validation, environment overrides, settings API metadata | FP1 to FP8, FP11 to FP13 |
+| Controller | Filesystem services, NFS and SMB frontends, settings with validation, environment overrides, settings API metadata | FP1 to FP8, FP12, FP13 |
 | Warden | NFS and SMB data plane, identity, scope map, coverage evaluation, audit, certificate registration management API | FP9, FP10 |
 | PostgreSQL | Filesystem, lock, open, and export tables; Warden uid and gid columns in all four providers | FP1, FP5, FP7, FP9 |
 | REST, WebSockets, MCP | Filesystem API with OpenAPI; matching WebSocket operations; MCP file tools | FP6 |
@@ -155,37 +158,34 @@ Verified on 2026-12-18 against `feature/v0.4.0`.
 | Warden authentication | SigV4 for S3, `AUTH`/`HELLO` for RESP, bearer tokens for WebSockets, `warden/authenticate` for MCP over TCP. Credential secrets are reversible (`SecretProtector`), user passwords are PBKDF2 hashes. |
 | Warden authorization | `OperationScopeMap.Classify*`; unmapped means denied; `WardenCoverageSuite` checks REST, WebSockets, MCP, and RESP catalogs (not S3). Tenant names map to backend `wx-` names through `ContainerNamespaceService`. |
 
-**OpenNFS** (`~/Code/OpenNFS`, 0.2.2 in props): `INfsFileSystem` (lookup, getattr, readdir, read, write with stability,
-commit, create, symlink, hard link, delete, rename), optional `INfsAttributeMutation`, `INfsLocking`, `INfsAcls`,
-`INfsDelegations`, `INfsIdMapper`; `IFileHandleProvider`; `INfsExportProvider`; `INfsMountAuthorization` (client host
-only). AUTH_NONE and AUTH_SYS always accepted; RPCSEC_GSS krb5, krb5i, krb5p through `IRpcSecGssMechanism`. Separate
-default ports per version (v3 2049, v4.0 3049, v4.1 4049, v4.2 5049). No RPC-with-TLS found in its README. Touchstone
-370 of 371, plus pynfs, pjdfstest, and Connectathon evidence.
-
-**OpenCIFS** (`~/Code/OpenCIFS`, 0.2.2-alpha): `OpenCifsServerShareBackend`, an abstract, synchronous, path-based class
-returning `FileStream`; static accounts with plaintext passwords; NTLMv2 only (Kerberos is backlog, `TESTING_GAPS.md`
-TG-011); every packet dispatched inside `lock (host.SyncRoot)`; request callbacks (`AuthenticatedSessionCallback`,
-`TreeConnectCallback`, `CreateCallback`, `QueryDirectoryCallback`, `SetInfoCallback`, `IoctlCallback`) that can carry
-per-session authorization. Signing and SMB3 encryption required by default. 433 Touchstone cases; Samba, `mount.cifs`,
-and Windows interop.
+**OpenNFS** (`~/Code/OpenNFS`) and **OpenCIFS** (`~/Code/OpenCIFS`): ~~0.2.2 with no caller identity, separate ports per
+NFSv4 minor version, a synchronous `FileStream` SMB seam, plaintext passwords, and a global packet lock.~~ Both are at
+0.3.0 (2026-12-23) with the library gates done; see [Library gates](#library-gates). Facts PepperX must account for:
+neither library enforces AUTH_SYS permissions or ACLs (PepperX does, F10); OpenNFS filehandles are HMAC-signed, so
+every node behind Warden shares `FileHandleSecret`; OpenCIFS has share-level authorization (`IOpenCifsShareAuthorizer`),
+security descriptor storage (`IOpenCifsFileSystemSecurity`, with `EnforcesAccessControlLists`), and server-side copy;
+neither has NFS delegations, SMB directory leases, or SMB multichannel (FP13 needs library work); OpenCIFS has not been
+tested against a Windows client and was first run on Windows CI on 2026-12-23.
 
 ## Goals and non-goals
 
 **Goals**
 
-1. Mount a PepperX filesystem over NFSv4.1 and NFSv4.0 (and NFSv3 on a node) from Linux and macOS, and over SMB 3 from
+1. Mount any PepperX container over NFSv3, NFSv4.0, NFSv4.1, and NFSv4.2 (F4) from Linux and macOS, and over SMB 3 from
    Windows, macOS, and Linux.
 2. POSIX semantics good enough for build trees, home directories, media libraries, data pipelines, and shared project
    folders: atomic rename (files and directories), hard links, symlinks, mode bits, owners, timestamps, truncate,
    sparse files, byte-range locks, and close-to-open consistency. The bar is `pjdfstest` and the pynfs NFSv4.1 suite.
-3. A write of a few bytes costs a chunk, not the file. Sequential writes run at disk speed, not quadratically.
-4. One namespace: a file written over NFS is an object over S3 and REST the moment the write is committed, and the
+3. One way to store data, whatever protocol wrote it, with no regression for any protocol: whole-object reads and
+   writes over S3, REST, RESP, WebSockets, and MCP stay within 5% of 0.6.0 (FP17).
+4. A write of a few bytes costs those bytes, not the file. Sequential writes run at disk speed, not quadratically.
+5. One namespace: a file written over NFS is an object over S3 and REST the moment the write is committed, and the
    reverse.
-5. On a node: no authentication, as for every node protocol, but exports and shares restricted by client network,
+6. On a node: no authentication, as for every node protocol, but exports and shares restricted by client network,
    read-only flags, and root squashing.
-6. Through Warden: real authentication (no AUTH_SYS trust), per-operation authorization against Warden's RBAC, tenant
+7. Through Warden: real authentication (no AUTH_SYS trust), per-operation authorization against Warden's RBAC, tenant
    isolation, and audit of denials, matching what Warden does for every other protocol.
-7. Correct locking across nodes: two clients on two nodes cannot both hold conflicting locks.
+8. Correct locking across nodes: two clients on two nodes cannot both hold conflicting locks.
 
 **Non-goals**
 
@@ -195,34 +195,43 @@ and Windows interop.
   is backlog in OpenCIFS itself).
 - NFSv4 ACLs and Windows security descriptors beyond what mode bits can express, extended attributes, and alternate data
   streams. Each is a later item with its own decision.
-- Turning existing object containers into full filesystems in place. They can be exported in object mode (FP11) with
-  documented limits; a native filesystem is a new kind of container.
+- ~~Turning existing object containers into full filesystems in place.~~ No longer a non-goal (2026-12-23, F1): every
+  container is file-accessible under the unified storage model.
 - Process-level crash-injection testing (dropped by the maintainer on 2026-12-18). Failover tests in FP16 are functional.
 
 ## Decisions
 
-Open. The draft's recommendation is listed first.
+Answered decisions name the date; open ones list the recommendation first. Answers came from the maintainer through
+interactive questions on 2026-12-23.
 
-| # | Question | Recommendation | Affects |
+| # | Question | Answer or recommendation | Affects |
 |---|---|---|---|
-| F1 | Model for files | **A native filesystem namespace** (inodes, directory entries, chunked content) on containers created as filesystems, projected onto the object protocols (FP4). Object containers can also be exported in object mode with limits (FP11). | FP1 to FP4, FP11 |
-| F2 | Where file chunks live | **As extent rows** with a new value type `FileChunk` and a reserved key namespace hidden from every key enumeration, so reads, leases, reclaim, references, backups, snapshots, and the distributed driver work unchanged. A guard test lists every enumeration query and fails if one can return a chunk key. | FP1, FP2 |
-| F3 | Chunk size | **4 MiB default**, chosen per filesystem at creation (1 MiB to 64 MiB). | FP2 |
-| F4 | NFS versions | **NFSv4.1 primary, NFSv4.0 supported, NFSv3 on nodes only** (it needs MOUNT and NLM and has no session semantics). NFSv4.2 operations (`COPY`, `CLONE`, `SEEK`, `ALLOCATE`) later. | L2, FP7, FP9 |
-| F5 | SMB dialects | **3.0.2 and 3.1.1 through Warden, with signing and encryption required; 2.1 and up on nodes.** | FP8, FP10 |
-| F6 | Memory mode | **Not in the first release.** A Memory node refuses filesystem containers with 409, as it refuses backups. FP19 adds it later if wanted. | FP19 |
-| F7 | NFS authentication through Warden | **RPC-with-TLS (RFC 9289) with mutual TLS**: a client certificate registered to a Warden credential is the identity. Kerberos (RPCSEC_GSS) is a later item. AUTH_SYS is never accepted as authentication by Warden. | L2, FP9 |
-| F8 | SMB authentication through Warden | **NTLMv2 with access-key credentials** (user name = access key, password = secret key; Warden can derive the NT hash because secrets are reversible). User passwords cannot be used (PBKDF2). Kerberos later. | L6, FP10 |
-| F9 | SMB on a node, given Windows 11 24H2 blocks insecure guest logons and requires signing by default | **Guest access plus optional node-local share accounts** (secrets in settings, environment override), documented as network-level protection, not multi-tenant authentication. | FP8 |
-| F10 | POSIX permission checks | **Node: enforced from mode bits and AUTH_SYS ids, with squash options. Warden: RBAC decides; mode bits are kept and shown, and enforced only when `Files.EnforceModeBits` is on.** | FP7, FP9, FP10 |
-| F11 | NFS client state across nodes | **Locks and share reservations in PostgreSQL from day one (L3, FP5); client records and opens per node with source-address affinity, reclaimed through the grace period after a node failure.** Delegations off until FP13. | L3, FP5, FP7 |
-| F12 | Structured values in a filesystem container | **Refused.** A filesystem container holds files, directories, and symlinks. RESP string commands work on file paths; hashes, lists, and the rest answer `WRONGTYPE`-style errors with a clear message. | FP4 |
-| F13 | Ports | **NFS 2049 (all v4 minors), MOUNT 20048 for v3, SMB 445**, each with an `Enabled` flag off by default. | L2, FP7, FP8 |
+| F1 | Model for files | **Answered 2026-12-23: one uniform storage model for every protocol** ([Unified storage model](#unified-storage-model)). ~~A native filesystem namespace (inodes, directory entries, chunked content) on containers created as filesystems, projected onto the object protocols.~~ Struck because the maintainer does not want a different layout or representation depending on the input protocol. | FP1 to FP4 |
+| F2 | Where file content lives | **Answered 2026-12-23: as piece lists over ordinary immutable extents**, for every object; metadata in the database (authoritative) and manifest records in the extent store (for rebuilds). ~~As extent rows with a new value type `FileChunk` and a reserved key namespace hidden from every key enumeration.~~ Struck with F1. | FP1, FP2 |
+| F3 | Chunk size | **Answered 2026-12-23: 4 MiB default**, chosen per container at creation (1 MiB to 64 MiB). | FP2 |
+| F4 | NFS versions | **Answered 2026-12-23: NFSv3, NFSv4.0, NFSv4.1, and NFSv4.2**, on nodes and through Warden. ~~NFSv4.1 primary, NFSv4.0 supported, NFSv3 on nodes only.~~ Open detail: NFSv3 through Warden needs MOUNT and NLM through Warden and an identity for AUTH_SYS-only clients (see F7). | L2, FP7, FP9 |
+| F5 | SMB dialects | Open. **3.0.2 and 3.1.1 through Warden, with signing and encryption required; 2.1 and up on nodes.** | FP8, FP10 |
+| F6 | Memory mode | Open. **Not in the first release.** NFS and SMB listeners do not start on a Memory node. FP19 adds it later if wanted. | FP19 |
+| F7 | NFS authentication through Warden | Open. **RPC-with-TLS (RFC 9289) with mutual TLS**: a client certificate registered to a Warden credential is the identity. RPCSEC_GSS Kerberos (OpenNFS 0.3.0 supports it server-side) is a later item. AUTH_SYS is never accepted as authentication by Warden. | L2, FP9 |
+| F8 | SMB authentication through Warden | Open. **NTLMv2 with access-key credentials** (user name = access key, password = secret key; Warden can derive the NT hash because secrets are reversible). User passwords cannot be used (PBKDF2). Kerberos later. | L6, FP10 |
+| F9 | SMB on a node, given Windows 11 24H2 blocks insecure guest logons and requires signing by default | Open. **Optional node-local share accounts plus guest access** (OpenCIFS 0.3.0 grants guests read-only by default), documented as network-level protection, not multi-tenant authentication. | FP8 |
+| F10 | POSIX permission checks | Open. **Node: enforced by PepperX from mode bits and AUTH_SYS ids, with squash options (neither library enforces AUTH_SYS permissions or ACLs itself). Warden: RBAC decides; mode bits are kept and shown, and enforced only when `Files.EnforceModeBits` is on.** | FP7, FP9, FP10 |
+| F11 | NFS client state across nodes | Open. **Locks and share reservations in PostgreSQL through OpenNFS `INfsStateStore` and OpenCIFS `IOpenCifsSharedStateStore` from day one; client records and opens per node with source-address affinity, reclaimed through the cluster-wide grace period after a node failure.** Delegations off until FP13. | L3, FP5, FP7 |
+| F12 | Structured values | **Answered 2026-12-23 by F1**: they stay as they are; the file view hides them; RESP string commands work on any object. ~~Refused in a filesystem container.~~ | FP4 |
+| F13 | Ports | Open. **NFS 2049 (every version, single port), MOUNT 20048 and NLM for v3, SMB 445**, each with an `Enabled` flag off by default. | L2, FP7, FP8 |
+| F14 | Name case | **Answered 2026-12-23: chosen per container at creation**, case-sensitive (default) or case-insensitive and case-preserving, and fixed afterwards. | FP1, FP3, FP8 |
+| F15 | Keys that are not valid paths | Open (the 2026-12-23 answer, reject at write, assumed separate filesystem containers). **Recommendation: such objects stay fully usable over the object protocols, are hidden from the file view, and are counted in the dashboard and statistics.** | FP1, FP4 |
+| F16 | When file-protocol writes become visible to the object protocols | Open. **At NFS `COMMIT` or close and SMB `FLUSH` or close**, as one new version, matching NFS close-to-open consistency. | FP2, FP4 |
+| F17 | Inline small files | **Answered 2026-12-23: inline up to 4 KiB** (`Files.InlineMaxBytes`). | FP1, FP2 |
+| F18 | Directory rename cost | Open. **Recommendation: accept it**: a directory rename rewrites the keys and index rows beneath it in one transaction (metadata only, no data copied), with its cost documented and measured in FP17. | FP3 |
+| F19 | Packing small writes from different objects into shared extents | **Deferred** (recommended 2026-12-23): inline content covers the smallest files; revisit if FP17 shows extent counts hurting. | FP2 |
 
 ## Library gates
 
 Each library item lands in the library's repository, is released, and is consumed here as a `PackageReference`. When an
-item finds something the other library or RedisRespServer would want, its Log says so.
+item finds something the other library or RedisRespServer would want, its Log says so. **All seven shipped on
+2026-12-23 in OpenNFS 0.3.0 and OpenCIFS 0.3.0** (NuGet `OpenNFS.Server`, `OpenNFS.Client`, `OpenCIFS.Server`,
+`OpenCIFS.Client`, `OpenCIFS.Protocol`, `OpenCIFS.Security`, `OpenCIFS.Transport`).
 
 - **L1, OpenNFS caller identity.** Every request to `INfsFileSystem`, `INfsLocking`, and the other capability seams
   carries a `NfsCallerContext`: client address and port, transport (TCP or TLS), AUTH flavor, AUTH_SYS uid and gids,
@@ -246,76 +255,150 @@ item finds something the other library or RedisRespServer would want, its Log sa
 - **L7, OpenCIFS shared state.** Share modes, byte-range locks, and lease state behind an interface PepperX implements
   on PostgreSQL, plus an entry point to break a lease or oplock from outside (driven by PepperX events).
 
-## Filesystem namespace
+## Unified storage model
 
-A filesystem is a container created with `Kind = Filesystem` (`POST /v1.0/containers` with `"kind": "Filesystem"`).
-Containers keep `Kind = Object` by default and behave exactly as today.
+There is one way PepperX stores content, whatever protocol wrote it and whatever protocol reads it. NFS and SMB do not
+get a separate filesystem layout, and no container is created as a special kind. The object model every protocol
+already uses grows the five things file protocols need: partial writes, renames that move no data, an identity that
+survives a rename, fast listing of a directory's children, and POSIX attributes. Every container gains them at once, so
+any container can be exported over NFS and shared over SMB, and an object written over S3 is a file the moment it is
+committed, and the reverse.
 
-Schema (PostgreSQL, one migration in FP1):
+**Content is a piece list.** An object version's content is an ordered list of pieces. A piece names a byte range of an
+immutable extent: extent, offset in the extent, length, offset in the object, and a checksum of the range. Pieces are
+logical ranges, not physical splits: a whole-object write (S3 `PutObject`, REST, RESP `SET`) still writes one extent
+sequentially and gets a piece list that covers it in `Files.DefaultChunkBytes` ranges (4 MiB by default, chosen per
+container at creation, 1 MiB to 64 MiB), so its write and read paths are the ones they are today. A partial write (NFS
+`WRITE`, SMB `WRITE`, RESP `SETRANGE` and `APPEND`) writes only the new bytes as a new extent and commits a new piece
+list that points at them, with the untouched ranges still pointing at the old extents. Extents are never modified in
+place.
 
-| Table | Columns (beyond `created_utc`, `last_update_utc`) | Notes |
-|---|---|---|
-| `fs_inodes` | `container_id`, `inode_id bigint`, `kind` (File, Directory, Symlink), `mode`, `uid`, `gid`, `size_bytes`, `nlink`, `atime_utc`, `mtime_utc`, `ctime_utc`, `btime_utc`, `change bigint`, `generation`, `chunk_bytes`, `symlink_target bytea`, `dos_attributes`, `content_type` | `change` is the NFSv4 change attribute and the SMB change time source; it increments on every data or metadata change. |
-| `fs_dirents` | `container_id`, `parent_inode`, `name bytea`, `child_inode`, `sort_key bytea` | Primary key `(container_id, parent_inode, name)`. `sort_key` is the name with `/` appended for directories, so a depth-first walk in `sort_key` order yields full paths in byte order (FP4). |
-| `fs_chunks` | `container_id`, `inode_id`, `chunk_index`, `extent_id`, `length` | One row per non-sparse chunk; a missing row is a hole. |
-| `fs_counters` | `container_id`, `next_inode` | Inode allocation; inode 1 is the root directory. |
+**Inline content.** Content up to `Files.InlineMaxBytes` (4 KiB by default) is stored in the object's database row and has
+no piece list and no extent, which keeps directory trees of small files (source trees, configuration, home directories)
+to one row per file. Inline content moves to an extent when it grows past the limit.
 
-Names are bytes (NFS and SMB both allow names that are not valid UTF-8 on some clients), at most 255 bytes per component;
-the full path is limited by `Storage.MaxKeyBytes` so every file has an object key (FP4). File handles are
-`(container_id, inode_id, generation)`, stable across nodes and restarts, so `IFileHandleProvider` needs no mapping
-table. SMB file IDs are the inode IDs.
+**Existing data does not move.** An object written before this plan is an object whose piece list is one piece covering
+its existing extent. No migration rewrites data. The one-extent case is the fast path everywhere: an object whose
+content is a single piece keeps today's row shape (`extents.storage_location` is the content) and needs no piece rows,
+so object-protocol workloads that never write partially pay nothing for the model.
 
-Every namespace change is one PostgreSQL transaction under advisory locks on the affected inodes in ascending order:
-create (dirent, inode), remove (dirent, `nlink`, inode and chunks when `nlink` reaches 0 and no open remains), rename
-(dirents, and for a directory a cycle check against the destination's ancestors), link, symlink, and setattr. Rename of
-a directory with a million descendants is one row update.
+**Sharing.** Pieces of many object versions can point at one extent: versions that differ in a few ranges, snapshots,
+clones, `CopyObject`, and multipart completion (which concatenates the parts' piece lists and copies no bytes). An
+extent is reclaimed when no live piece, version, snapshot entry, backup, or clone references any of its ranges; the
+existing tombstone, drain, and reclaim sequence applies unchanged.
 
-## File data
+**Compaction.** A file rewritten by many small writes accumulates small pieces over many extents. A background
+compactor rewrites runs of small adjacent pieces of one object version into one extent of up to the chunk size and
+commits a new piece list, within `Files.CompactionMaxBytesPerSecond`. It never changes content, only where it lives,
+so readers on the old piece list are unaffected. Packing small writes from different objects into one shared extent is
+deferred (F19): inline content covers the smallest files, and packing would make reclaim copy live ranges out of
+partly dead extents.
 
-A file's content is a sequence of chunks of `chunk_bytes`. Each chunk is an immutable extent (F2), so a chunk is
-rewritten, never patched in place, and the old chunk goes through the normal tombstone, drain, and reclaim sequence.
+**Metadata lives in both places, and the database is authoritative.** The database holds every object row, its
+attributes, and its piece list, and every read and write path resolves content from it. The extent store keeps enough
+to rebuild it: every extent keeps its self-describing `ExtentHeader`, and every committed piece-list change also writes
+a manifest record to the extent store (the object's metadata and the changed pieces, with a full checkpoint every
+`Files.ManifestCheckpointEvery` changes and on close), so rehydration from storage nodes restores objects whose content
+spans several extents, as it restores single-extent objects today. The bound on what a rebuild can lose is the bound
+for structured values, and is documented.
 
-**Writes.** NFS `WRITE` (UNSTABLE) and SMB `WRITE` land in a per-node write-back buffer keyed by inode and chunk index,
-bounded by `Files.WriteBackMaxBytes` per node. A chunk is flushed when it is full, on NFS `COMMIT` or a FILE_SYNC write,
-on SMB `FLUSH` or close, when the buffer is over its limit, or after `Files.WriteBackMaxAgeMs`. Flushing a partially
-written chunk reads the old chunk (lease-free when it is small enough), overlays the dirty ranges, writes a new chunk
-extent, and commits in one transaction: the `fs_chunks` row, the inode's size and times, and `change`. Two nodes writing
-different chunks of the same file do not conflict; two writing the same chunk serialize on the chunk's advisory lock and
-the later commit overlays its dirty ranges on the earlier one's result, so no acknowledged byte is lost.
+**Identity.** Every object has a stable object ID allocated at creation that survives renames and is never reused. It is
+the NFS fileid and the SMB file ID, and NFS filehandles are derived from it and the container (signed with the shared
+`FileHandleSecret`, OpenNFS 0.3.0), so they are stable across nodes, restarts, and renames. A rename changes the key and
+never the content.
 
-The NFS write verifier is the node's boot instance ID. After a node restart, clients see a new verifier and resend
-uncommitted writes, which is how NFS is designed to survive a server crash.
+**Attributes.** Every object carries POSIX attributes: mode, uid, gid, link count, atime, mtime, ctime, birth time, the
+NFSv4 change counter, and DOS attributes for SMB. An object written over a protocol without attributes (S3, REST, RESP,
+WebSockets, MCP) gets defaults from its container (`Files.DefaultFileMode` 0644, `Files.DefaultDirectoryMode` 0755,
+the container's default owner and group, mtime equal to last-modified). Attributes are readable and settable on the
+object surfaces as well as over NFS and SMB. The change counter increments on every data or metadata change and is the
+ETag source for objects whose content is a piece list.
 
-**Reads.** `READ` maps the range to chunks and reads each with `OpenReadRangeAsync`, holes as zeros, through the
-existing read path (leases for large ranges). A per-node read cache for chunks is optional and keyed by extent ID, so it
+**Versioning.** A versioned container gets one new version per committed change, not per protocol write: NFS writes
+become visible at `COMMIT` or close and SMB writes at `FLUSH` or close (F16), so a file edited over NFS adds one version
+per save, as an S3 overwrite does.
+
+**What this costs, stated honestly.** The model is designed so that no protocol regresses, and FP17 holds it to that:
+whole-object reads and writes over S3, REST, RESP, WebSockets, and MCP stay within 5% of 0.6.0 throughput and latency.
+The new costs are elsewhere: creating or deleting a key also updates the directory index (one row), a partially written
+object reads from several extents until it is compacted, a piece-list change writes a small manifest record, and
+renaming a directory updates every key beneath it (F18).
+
+## Namespace and directory index
+
+Keys stay flat, exactly as today: arbitrary bytes, up to `Storage.MaxKeyBytes`, ordered by byte value, with S3 prefix
+and delimiter listings unchanged. The file view reads keys as paths split on `/`.
+
+**Directory index.** One row per parent path and child name, maintained in the same transaction as every key create,
+delete, and rename: `(container_id, parent bytea, name bytea, object_id, is_directory)`. NFS `READDIR`, SMB
+`QUERY_DIRECTORY`, S3 `ListObjectsV2` with a `/` delimiter, and the dashboard file browser read children from it with
+stable cookies (the name) and paging. A directory exists when it has an explicit directory object (key ending in `/`,
+the convention S3 consoles use) or any child; `mkdir` creates the directory object so empty directories survive.
+
+**Keys that are not paths (F15).** Some keys cannot be file paths: empty segments (`a//b`), `.` or `..` segments, a
+component over 255 bytes, a NUL byte, and a key that is both an object and a directory (`a` and `a/b`). Such objects
+stay fully readable and writable over the object protocols and are hidden from the file view; the container's
+dashboard page and REST statistics count them, so nothing disappears silently. A file-protocol create can never produce
+one.
+
+**Name case (F14).** Each container chooses at creation, permanently, between case-sensitive names (the default, POSIX)
+and case-insensitive, case-preserving names (for Windows-first shares). In a case-insensitive container two keys that
+differ only in case cannot coexist, on every protocol, and lookups fold case. SMB on a case-sensitive container says so
+in `FileFsAttributeInformation`.
+
+**Structured values (F12).** Hashes, lists, sets, sorted sets, and streams stay where they are. The file view hides
+them like keys that are not paths; RESP string commands work on any object.
+
+**Namespace operations** run in one transaction each, under advisory locks taken on object IDs in ascending order:
+create, mkdir, remove, rmdir (empty only), rename with replace, hard link, symlink (a symlink is an object whose content
+is its target and whose mode marks it), and setattr. A directory rename checks the destination is not inside the source
+and rewrites the keys and index rows beneath it in one transaction (F18). An object unlinked while a file client holds
+it open keeps its content until the last open closes or its lease expires (NFS removed-while-open semantics, which the
+OpenNFS and OpenCIFS 0.3.0 seams support).
+
+## File data path
+
+**Writes.** NFS `WRITE` (UNSTABLE) and SMB `WRITE` land in a per-node write-back buffer keyed by object ID and offset,
+bounded by `Files.WriteBackMaxBytes` per node. The buffer is flushed on NFS `COMMIT` or a FILE_SYNC write, on SMB
+`FLUSH` or close, when it is over its limit, or after `Files.WriteBackMaxAgeMs`. A flush writes the dirty ranges as one
+new extent and commits, in one transaction, the new piece list, the size and times, and the change counter. Two nodes
+writing different ranges of one object do not conflict; two writing the same object serialize on its advisory lock and
+the later commit lays its ranges over the earlier result, so no acknowledged byte is lost.
+
+**Write verifier.** Each node has its own NFS write verifier (its boot instance ID). Clients are kept on one node by
+source-address affinity; after a node restart or a failover to another node, the client sees a different verifier and
+resends its uncommitted writes, which is how NFS is designed to survive a server crash. Committed data is in the
+database and the extent store before `COMMIT` returns.
+
+**Reads.** A read maps the range to pieces and reads each through `OpenReadRangeAsync` (holes read as zeros) on the
+existing read path, with leases for large ranges. An optional per-node read cache is keyed by extent ID and range, so it
 can never be stale.
 
-**Truncate and sparse files.** Truncating removes whole chunks past the new end and rewrites the last partial chunk;
-extending leaves holes. `SEEK_DATA` and `SEEK_HOLE` (NFSv4.2) are later.
+**Truncate and sparse files.** Truncate drops pieces past the new end and trims the last one; extending leaves a hole
+(no piece). NFSv4.2 `SEEK`, `ALLOCATE`, and `DEALLOCATE` map to pieces and holes.
 
-**Large sequential writes** therefore cost one chunk write per `chunk_bytes`, and a 4 KiB random write costs one chunk
-rewrite (up to 4 MiB at the default). The trade-off is stated in the docs and measured in FP17.
+**Server-side copy and clone.** NFSv4.2 `COPY` and `CLONE`, SMB `FSCTL_SRV_COPYCHUNK` (through the OpenCIFS 0.3.0
+`IOpenCifsFileSystemServerSideCopy` seam), and S3 `CopyObject` copy piece references, not bytes.
 
-## The object view of a filesystem
-
-A filesystem container is still a container. Every file is an object whose key is its path from the root without a
-leading slash.
+## Every protocol on one model
 
 | Surface | Behavior |
 |---|---|
-| S3 `GetObject`, `HeadObject`, REST and WebSocket reads, MCP read tools | Resolve the path to an inode and stream its chunks; ranges supported; ETag from the inode's `change` and size; `Last-Modified` from `mtime`. |
-| S3 `PutObject`, multipart complete, REST and WebSocket writes | Write new chunks, then in one transaction create or replace the inode's content, creating missing parent directories with the filesystem's default mode. |
-| `DeleteObject` | Remove the directory entry (and the inode when unlinked). A directory key (`dir/`) deletes an empty directory. |
-| `ListObjectsV2` with or without delimiter, REST listing with prefix | A depth-first walk in `sort_key` order, so keys come back in the byte order S3 requires and continuation tokens are stable; with a delimiter, directories roll up as common prefixes without walking into them. |
-| `CopyObject` | Copies chunk references (new rows sharing extents through references), not bytes. |
-| Conditional requests | `If-Match` and `If-None-Match` against the inode's ETag. |
-| RESP | `GET`, `SET`, `DEL`, `EXISTS`, `STRLEN`, `GETRANGE`, `SETRANGE`, `APPEND` on paths, within `Resp.MaxValueBytes`; `SETRANGE` and `APPEND` rewrite only the affected chunks. Structured types are refused (F12). |
-| Labels, tags, user metadata | Stored per inode in side tables, exposed as today on the object surfaces and as xattr-like metadata later. |
+| S3, REST, WebSocket, and MCP reads | Resolve the key and stream its pieces (or inline content); ranges supported; unchanged for single-piece objects. |
+| S3, REST, and WebSocket writes, multipart complete | Write one extent per upload (multipart: the parts' extents) and commit a piece list; create missing parent directory index rows. |
+| `DeleteObject` | Remove the key and its index row; a directory key (`dir/`) deletes an empty directory. |
+| `ListObjectsV2`, REST listing | Unchanged key-ordered listing; with a `/` delimiter, roll-ups come from the directory index. |
+| `CopyObject` | Copies piece references. |
+| Conditional requests | `If-Match` and `If-None-Match` against the ETag (content hash for single-piece objects, change counter otherwise). |
+| RESP | Strings on any key; `SETRANGE` and `APPEND` write only the new bytes. Structured types unchanged. |
+| NFS and SMB | Paths over the directory index; content through the file data path; attributes from the object. |
+| Labels, tags, user metadata | Unchanged, on every object, exposed over NFS and SMB later as extended attributes. |
+| Snapshots and clones | Made exactly as today (`SNAPSHOTS.md`): a snapshot entry records the object version's metadata and holds its content, which is now its piece list; a clone shares pieces. Capture stays metadata-only. |
 
 ## Locks, opens, and caching state
 
 Byte-range locks (NFSv4 `LOCK`, NLM for v3, SMB `LOCK`) and share reservations (NFSv4 `OPEN` share access and deny,
-SMB share access) are stored in PostgreSQL (`fs_locks`, `fs_share_reservations`) keyed by inode, owner, and client,
+SMB share access) are stored in PostgreSQL (`fs_locks`, `fs_share_reservations`) keyed by object ID, owner, and client,
 with a lease expiry renewed by the owning node. A conflicting request on any node sees them. A node that dies stops
 renewing; after `Files.LockLeaseSeconds` (90) plus the protocol grace period its locks are released, and clients that
 reconnect elsewhere reclaim during the grace period.
@@ -328,8 +411,7 @@ file.
 ## Node frontends
 
 **NFS on a node** hosts `OpenNfsServerApplication` inside `PepperXServer` behind `Nfs.Enabled`. Exports are managed at
-runtime (`/v1.0/admin/nfs/exports`, stored in PostgreSQL) and each names a filesystem container (or, in FP11, an object
-container), a path inside it, allowed client networks (CIDR), read-only, and squash options (`root_squash`,
+runtime (`/v1.0/admin/nfs/exports`, stored in PostgreSQL) and each names a container, a path inside it, allowed client networks (CIDR), read-only, and squash options (`root_squash`,
 `all_squash`, `anonuid`, `anongid`). AUTH_SYS identities are trusted, as NFS always trusts them, and mode bits are
 enforced. RPC-with-TLS is available on a node too, for encryption in transit without identity mapping.
 
@@ -352,7 +434,7 @@ container name, the way it already terminates RESP and calls nodes.
   secret (F8). Both resolve to a `RequestContext` through `AuthenticationService`, and each principal gets a POSIX uid
   and gid (new fields on users and credentials, allocated per tenant) so ownership is meaningful to clients.
 - **Namespace.** The export or share name is the tenant's container name; Warden maps it to the backend `wx-` name with
-  `ContainerNamespaceService` and refuses containers that are not filesystems (until FP11).
+  `ContainerNamespaceService`.
 - **Authorization.** Every NFS operation and SMB command maps to an `OperationScope` (`ClassifyNfs`, `ClassifySmb`):
   reads, lookups, and readdir to `Read` on `Object`; writes, creates, setattr, and truncate to `Write`; remove and
   rename-over to `Delete`; lock operations to `Write`. Unmapped is denied. `WardenCoverageSuite` gains `EvaluateNfs`
@@ -368,14 +450,14 @@ New REST routes under `/v1.0/containers/{name}/fs/`, used by Warden, the dashboa
 
 | Route | Purpose |
 |---|---|
-| `GET /fs/inodes/{id}`, `GET /fs/resolve?path=` | Attributes; path resolution |
-| `GET /fs/inodes/{id}/entries` and `POST .../entries/enumerate` | Directory listing (`EnumerationQuery`, `EnumerationResult<T>`, continuation by name) |
-| `POST /fs/inodes/{id}/entries` | Create file, directory, or symlink |
-| `DELETE /fs/inodes/{id}/entries/{name}` | Remove |
+| `GET /fs/objects/{id}`, `GET /fs/resolve?path=` | Attributes; path resolution |
+| `GET /fs/objects/{id}/entries` and `POST .../entries/enumerate` | Directory listing (`EnumerationQuery`, `EnumerationResult<T>`, continuation by name) |
+| `POST /fs/objects/{id}/entries` | Create file, directory, or symlink |
+| `DELETE /fs/objects/{id}/entries/{name}` | Remove |
 | `POST /fs/rename`, `POST /fs/link` | Rename (with replace flag), hard link |
-| `PATCH /fs/inodes/{id}` | Set attributes, truncate |
-| `GET /fs/inodes/{id}/data` with `Range`; `PUT /fs/inodes/{id}/data?offset=&stable=` | Read and write raw bytes |
-| `POST /fs/inodes/{id}/commit` | Flush buffered writes |
+| `PATCH /fs/objects/{id}` | Set attributes, truncate |
+| `GET /fs/objects/{id}/data` with `Range`; `PUT /fs/objects/{id}/data?offset=&stable=` | Read and write raw bytes |
+| `POST /fs/objects/{id}/commit` | Flush buffered writes |
 | `GET/POST/DELETE /fs/locks` | Lock operations for Warden-hosted protocol state |
 
 Data travels as raw bodies, never base64. Every route is in OpenAPI, `docs/REST_API.md`, and the Postman collection, with
@@ -406,7 +488,12 @@ Node (`pepperx.json`), new sections. Each property validated and clamped, with l
 | `Smb.MinDialect` / `Smb.MaxDialect` | 2.1 / 3.1.1 | | Restart |
 | `Smb.AllowGuest`, `Smb.GuestUid`, `Smb.GuestGid` | false, 65534, 65534 | | Live |
 | `Smb.Accounts` | `[]` | secrets via environment | Live |
-| `Files.DefaultChunkBytes` | 4194304 | 1 MiB to 64 MiB | Live (new filesystems) |
+| `Files.DefaultChunkBytes` | 4194304 | 1 MiB to 64 MiB | Live (new containers) |
+| `Files.InlineMaxBytes` | 4096 | 0 to 65536 | Live (new writes) |
+| `Files.CompactionMaxBytesPerSecond` | 67108864 | 0 (off) to 4 GiB | Live |
+| `Files.ManifestCheckpointEvery` | 64 | 1 to 4096 | Live |
+| `Files.DefaultFileMode`, `Files.DefaultDirectoryMode` | 0644, 0755 | octal permission bits | Live (new objects) |
+| `Files.DefaultUid`, `Files.DefaultGid` | 0, 0 | 0 to 4294967294 | Live (new objects) |
 | `Files.WriteBackMaxBytes` | 268435456 | 16 MiB to 16 GiB | Live |
 | `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | Live |
 | `Files.LockLeaseSeconds` | 90 | 15 to 600 | Live |
@@ -422,7 +509,7 @@ pattern.
   `AnalyticsRecorder`, so the dashboards' protocol breakdowns include files.
 - Metrics: operation duration and count by protocol, operation, and status; write-back buffer bytes and age; chunk
   flushes and bytes; chunk rewrite amplification (bytes written to storage per byte written by clients); lock conflicts;
-  grace-period reclaims; delegation and lease recalls. Labels stay low-cardinality (no paths, inode IDs, or clients).
+  grace-period reclaims; delegation and lease recalls. Labels stay low-cardinality (no paths, object IDs, or clients).
 - Spans per protocol operation with child spans for namespace transactions and chunk I/O.
 - Grafana: `pepperx-files.json` in the PepperX folder; Warden's dashboards gain the two protocols.
 - Request history: one entry per connection plus every denial (the RESP precedent), not one per operation.
@@ -437,7 +524,9 @@ scripts.
 | `FsNamespaceSuite` | Create, lookup, remove, rename (file, directory, over existing, cycle refusal), hard links, symlinks, `nlink` and unlink-while-open, name bytes, limits |
 | `FsDataSuite` | Chunked writes and reads, partial chunk overlay, concurrent writers on one chunk and on different chunks across two nodes, truncate, holes, write-back flush triggers, verifier change after restart |
 | `FsObjectViewSuite` | S3, REST, RESP views; listing order equals S3 byte order for adversarial names; delimiter roll-ups; conditional writes; CopyObject shares chunks |
-| `FsChunkIsolationSuite` | Guard: no key enumeration, scan, keyspace notification, backup listing, or analytics view exposes chunk keys (F2) |
+| `ContentReferenceSuite` | Reference accounting: no extent is reclaimed while a piece, version, snapshot entry, backup, or clone references a range of it; shared ranges survive deleting any one referrer |
+| `ManifestRehydrationSuite` | A database rebuilt from storage nodes restores multi-piece objects, attributes, and object IDs byte for byte |
+| `ProtocolParitySuite` | The same object written over each protocol is stored identically and reads identically over every other protocol |
 | `FsLockSuite` | Conflicts across two nodes, lease expiry, grace-period reclaim, share modes |
 | `NfsNodeSuite`, `SmbNodeSuite` | Library clients (`OpenNFS.Client`, `OpenCIFS.Client`) against a node: exports, CIDR refusal, squash, read-only, guest |
 | `WardenNfsSuite`, `WardenSmbSuite` | Authentication, per-operation authorization, tenant isolation (breach-suite rows), audit of denials, coverage evaluation |
@@ -489,7 +578,7 @@ struck out. Validation runs alongside, not instead of, the simulated user sessio
 
 **UX journeys**
 
-1. Create a filesystem container and mount it from Windows, macOS, and Linux using only the Connect page.
+1. Create a container and mount it from Windows, macOS, and Linux using only the Connect page.
 2. Browse, upload, rename, and delete files in the dashboard file browser, and see the same files over S3.
 3. Create an export and a share with network limits, read-only, and squash options.
 4. Through Warden: register a client certificate, mount over NFS; connect over SMB with an access key; be refused for an
@@ -508,7 +597,7 @@ struck out. Validation runs alongside, not instead of, the simulated user sessio
 
 ### FP0. Decisions and design review
 
-Status: Not started · Depends on: none · Size: S
+Status: In progress · Depends on: none · Size: S
 
 - [ ] FP0.1 [HUMAN] Answer F1 to F13.
 - [ ] FP0.2 Rewrite sections the answers change; strike out what they replace.
@@ -520,177 +609,199 @@ Acceptance: decisions answered; library work is written down in the libraries' r
 
 Log:
 
-- (none yet)
+- 2026-12-23: F1 to F4, F12, F14, and F17 answered; F19 deferred; the storage model rewritten as one model for every
+  protocol (F1, F2). F5 to F11, F13, F15, F16, and F18 open. FP0.4 superseded: the library work shipped in 0.3.0.
 
 ### L1. OpenNFS: caller identity in every request
 
-Status: Not started · Depends on: FP0, FP21 · Size: M
+Status: Done (OpenNFS 0.3.0, 2026-12-23) · Depends on: FP0, FP21 · Size: M
 
-- [ ] L1.1 `NfsCallerContext` with the fields listed in [Library gates](#library-gates).
-- [ ] L1.2 Passed to every `INfsFileSystem`, capability, export, and mount-authorization call.
-- [ ] L1.3 Library tests; release; CHANGELOG.
+- [x] L1.1 `NfsCallerContext` with the fields listed in [Library gates](#library-gates).
+- [x] L1.2 Passed to every `INfsFileSystem`, capability, export, and mount-authorization call.
+- [x] L1.3 Library tests; release; CHANGELOG.
 
 Acceptance: a host can deny a `WRITE` for uid 1000 and allow it for uid 0 on the same export.
 
 Log:
 
-- (none yet)
+- 2026-12-23: shipped in OpenNFS 0.3.0 (see that repository's CHANGELOG); PepperX consumes OpenNFS 0.3.0.
 
 ### L2. OpenNFS: one port for NFSv4 minors; RPC-with-TLS
 
-Status: Not started · Depends on: FP0 · Size: L
+Status: Done (OpenNFS 0.3.0, 2026-12-23) · Depends on: FP0 · Size: L
 
-- [ ] L2.1 Single listener dispatching NFSv4.0, 4.1 (and 4.2 when enabled) by minor version.
-- [ ] L2.2 RPC-with-TLS: `AUTH_TLS` probe, STARTTLS upgrade, mutual TLS, certificate in `NfsCallerContext`.
-- [ ] L2.3 Interop with Linux `tlshd` and `mount -o xprtsec=mtls`.
-- [ ] L2.4 Release; CHANGELOG.
+- [x] L2.1 Single listener dispatching NFSv4.0, 4.1 (and 4.2 when enabled) by minor version.
+- [x] L2.2 RPC-with-TLS: `AUTH_TLS` probe, STARTTLS upgrade, mutual TLS, certificate in `NfsCallerContext`.
+- [x] L2.3 Interop with Linux `tlshd` and `mount -o xprtsec=mtls`.
+- [x] L2.4 Release; CHANGELOG.
 
 Acceptance: a Linux client mounts v4.1 and v4.0 on 2049, and with `xprtsec=mtls` the host sees the client certificate.
 
 Log:
 
-- (none yet)
+- 2026-12-23: shipped in OpenNFS 0.3.0 (see that repository's CHANGELOG); PepperX consumes OpenNFS 0.3.0.
 
 ### L3. OpenNFS: pluggable state store
 
-Status: Not started · Depends on: FP0 · Size: L
+Status: Done (OpenNFS 0.3.0, 2026-12-23) · Depends on: FP0 · Size: L
 
-- [ ] L3.1 `INfsStateStore` for client records, opens, share reservations, lock owners, locks; in-memory default.
-- [ ] L3.2 Grace-period reclaim through the store.
-- [ ] L3.3 Release; CHANGELOG.
+- [x] L3.1 `INfsStateStore` for client records, opens, share reservations, lock owners, locks; in-memory default.
+- [x] L3.2 Grace-period reclaim through the store.
+- [x] L3.3 Release; CHANGELOG.
 
 Acceptance: two server instances sharing a test store refuse conflicting locks from two clients.
 
 Log:
 
-- (none yet)
+- 2026-12-23: shipped in OpenNFS 0.3.0 (see that repository's CHANGELOG); PepperX consumes OpenNFS 0.3.0.
 
 ### L4. OpenCIFS: asynchronous, handle-based storage seam
 
-Status: Not started · Depends on: FP0, FP21 · Size: XL
+Status: Done (OpenCIFS 0.3.0, 2026-12-23) · Depends on: FP0, FP21 · Size: XL
 
-- [ ] L4.1 `IOpenCifsFileSystem` as described in [Library gates](#library-gates).
-- [ ] L4.2 The existing `OpenCifsServerShareBackend` becomes an adapter over it; all 433 cases still pass.
-- [ ] L4.3 File IDs stable across renames.
-- [ ] L4.4 Release; CHANGELOG.
+- [x] L4.1 `IOpenCifsFileSystem` as described in [Library gates](#library-gates).
+- [x] L4.2 The existing `OpenCifsServerShareBackend` becomes an adapter over it; all 433 cases still pass.
+- [x] L4.3 File IDs stable across renames.
+- [x] L4.4 Release; CHANGELOG.
 
 Acceptance: an in-memory implementation passes the library's share tests without touching the local filesystem.
 
 Log:
 
-- (none yet)
+- 2026-12-23: shipped in OpenCIFS 0.3.0 (see that repository's CHANGELOG); PepperX consumes OpenCIFS 0.3.0.
 
 ### L5. OpenCIFS: per-session concurrency
 
-Status: Not started · Depends on: L4 · Size: L
+Status: Done (OpenCIFS 0.3.0, 2026-12-23) · Depends on: L4 · Size: L
 
-- [ ] L5.1 Storage calls outside `host.SyncRoot`; ordering per session and tree where required.
-- [ ] L5.2 Concurrency stress test with a slow backend.
-- [ ] L5.3 Release; CHANGELOG.
+- [x] L5.1 Storage calls outside `host.SyncRoot`; ordering per session and tree where required.
+- [x] L5.2 Concurrency stress test with a slow backend.
+- [x] L5.3 Release; CHANGELOG.
 
 Acceptance: a backend call that takes 100 ms does not delay another session's request.
 
 Log:
 
-- (none yet)
+- 2026-12-23: shipped in OpenCIFS 0.3.0 (see that repository's CHANGELOG); PepperX consumes OpenCIFS 0.3.0.
 
 ### L6. OpenCIFS: credential resolver and session identity
 
-Status: Not started · Depends on: FP0, FP21 · Size: M
+Status: Done (OpenCIFS 0.3.0, 2026-12-23) · Depends on: FP0, FP21 · Size: M
 
-- [ ] L6.1 `IOpenCifsCredentialResolver` returning the NT one-way function value or declining.
-- [ ] L6.2 Session identity on every callback and storage call.
-- [ ] L6.3 Explicit guest configuration with signing behavior documented.
-- [ ] L6.4 Release; CHANGELOG.
+- [x] L6.1 `IOpenCifsCredentialResolver` returning the NT one-way function value or declining.
+- [x] L6.2 Session identity on every callback and storage call.
+- [x] L6.3 Explicit guest configuration with signing behavior documented.
+- [x] L6.4 Release; CHANGELOG.
 
 Acceptance: a host authenticates users from its own store without giving the library plaintext passwords.
 
 Log:
 
-- (none yet)
+- 2026-12-23: shipped in OpenCIFS 0.3.0 (see that repository's CHANGELOG); PepperX consumes OpenCIFS 0.3.0.
 
 ### L7. OpenCIFS: externalized share modes, locks, and lease breaks
 
-Status: Not started · Depends on: L4 · Size: L
+Status: Done (OpenCIFS 0.3.0, 2026-12-23) · Depends on: L4 · Size: L
 
-- [ ] L7.1 Interfaces for share modes, byte-range locks, and lease state; in-memory default.
-- [ ] L7.2 An external entry point to break a lease or oplock.
-- [ ] L7.3 Release; CHANGELOG.
+- [x] L7.1 Interfaces for share modes, byte-range locks, and lease state; in-memory default.
+- [x] L7.2 An external entry point to break a lease or oplock.
+- [x] L7.3 Release; CHANGELOG.
 
 Acceptance: two server instances sharing a test store enforce share modes between them.
 
 Log:
 
-- (none yet)
+- 2026-12-23: shipped in OpenCIFS 0.3.0 (see that repository's CHANGELOG); PepperX consumes OpenCIFS 0.3.0.
 
-### FP1. Filesystem namespace: schema, inodes, directory entries
+### FP1. Unified storage model: piece lists, object IDs, attributes, inline content, manifests
 
 Status: Not started · Depends on: FP0 · Size: XL
 
-- [ ] FP1.1 `ContainerKindEnum` (Object, Filesystem); `containers.kind`; container create, manifests, backups, and
-      rehydrate carry it.
-- [ ] FP1.2 Migration with the tables in [Filesystem namespace](#filesystem-namespace) and their indexes.
-- [ ] FP1.3 `IFilesystemMethods` (domain-specific, not CRUD) with handwritten SQL in `Queries/`.
-- [ ] FP1.4 `FileChunk` value type and the reserved key namespace; `FsChunkIsolationSuite`.
-- [ ] FP1.5 Root inode on creation; inode allocation.
-- [ ] FP1.6 Memory mode refuses `Kind = Filesystem` with 409 (F6).
-- [ ] FP1.7 Namespace manifests: inodes, directory entries, and chunk maps exported in batches to the `_system`
-      namespace (`archive/STORAGE_BACKEND_PLAN.md` ST12.2) with a sequence number, so a rebuild from storage nodes restores the
-      directory tree; the bound on what a rebuild can lose is documented, as for structured values.
+- [ ] FP1.1 Schema migration (PostgreSQL): stable `object_id` on every object version row, allocated by a sequence and
+      never reused; POSIX attribute columns (mode, uid, gid, nlink, atime, ctime, birth time, change counter, DOS
+      attributes); inline content column; `content_pieces` (object version, piece index, extent, extent offset, length,
+      object offset, checksum) for multi-piece content; container settings for chunk size and name case (F3, F14).
+      Existing rows get an object ID and default attributes in the migration, and no data moves.
+- [ ] FP1.2 The single-piece fast path: a version whose content is one whole extent keeps today's row shape and has no
+      piece rows; every read and write path is checked to take it.
+- [ ] FP1.3 Content resolution in `ObjectReadService` and `ObjectWriteService`: inline, single extent, or piece list,
+      behind one internal content abstraction so no protocol handler sees the difference.
+- [ ] FP1.4 Reference accounting: an extent is held while any piece, version, snapshot entry, backup, or clone
+      references a range of it; the reclaimer, janitor, and reference checks extended; `ContentReferenceSuite`.
+- [ ] FP1.5 Manifest records in the extent store for every piece-list change, with checkpoints; rehydration rebuilds
+      multi-piece objects; `ManifestRehydrationSuite`.
+- [ ] FP1.6 Default attributes from container settings for objects written without attributes; attributes on the object
+      surfaces (REST, S3 headers, MCP).
+- [ ] FP1.7 Mixed-version safety: a cluster feature flag turns on multi-piece content only when every controller and
+      storage node reports a version that understands it.
+- [ ] FP1.8 Memory mode (F6): single-extent and inline content only until FP19.
 
-Acceptance: a filesystem container can be created, listed, backed up, and rebuilt; no chunk key is visible anywhere.
+Acceptance: every existing suite passes unchanged on the migrated schema; S3, REST, RESP, WebSocket, and MCP whole-object
+throughput and latency are within 5% of 0.6.0 (FP17 harness); a database lost and rehydrated from storage nodes restores
+multi-piece objects byte for byte.
 
 Log:
 
 - (none yet)
 
-### FP2. File data: chunks, write-back, commit, truncate
+### FP2. File data path: partial writes, write-back, commit, truncate, compaction
 
 Status: Not started · Depends on: FP1 · Size: XL
 
-- [ ] FP2.1 `FileDataService`: chunk read with holes, chunk write, overlay of dirty ranges, commit transaction.
-- [ ] FP2.2 Per-node write-back buffer with the flush triggers and limits in settings.
-- [ ] FP2.3 Write verifier from the boot instance ID.
-- [ ] FP2.4 Truncate and extend; sparse files.
-- [ ] FP2.5 `FsDataSuite`.
+- [ ] FP2.1 `FileDataService`: range read over pieces with holes; range write as a new extent plus a new piece list;
+      commit transaction (pieces, size, times, change counter).
+- [ ] FP2.2 Per-node write-back buffer with the flush triggers and limits in [Settings](#settings).
+- [ ] FP2.3 Write verifier per node (boot instance ID).
+- [ ] FP2.4 Truncate, extend, holes; NFSv4.2 `SEEK`, `ALLOCATE`, `DEALLOCATE` over pieces.
+- [ ] FP2.5 Background compactor within `Files.CompactionMaxBytesPerSecond`; readers on old piece lists unaffected.
+- [ ] FP2.6 RESP `SETRANGE` and `APPEND` and S3 multipart completion on piece lists (no payload rewrite).
+- [ ] FP2.7 Server-side copy and clone as piece-reference copies (NFS `COPY`, `CLONE`; SMB copychunk; S3 `CopyObject`).
+- [ ] FP2.8 Versioning: one version per committed change (F16).
+- [ ] FP2.9 `FsDataSuite`.
 
-Acceptance: 1 GiB written in 4 KiB sequential writes costs at most 1.05 GiB of chunk writes; concurrent writers on two
-nodes lose no acknowledged byte.
+Acceptance: 1 GiB written in 4 KiB sequential writes costs at most 1.05 GiB of extent writes after compaction;
+concurrent writers on two nodes lose no acknowledged byte; a 4 KiB write into a 5 GiB object writes 4 KiB of data.
 
 Log:
 
 - (none yet)
 
-### FP3. Namespace operations
+### FP3. Directory index and namespace operations
 
 Status: Not started · Depends on: FP1 · Size: L
 
-- [ ] FP3.1 Create, mkdir, symlink, hard link, remove, rmdir (empty only).
-- [ ] FP3.2 Rename with replace, directory cycle check, lock order.
-- [ ] FP3.3 Readdir with stable cookies (by name) and `EnumerationResult<T>` paging.
-- [ ] FP3.4 Setattr: mode, uid, gid, times, size.
-- [ ] FP3.5 Unlink while open: inode kept until the last open closes or its lease expires.
-- [ ] FP3.6 `FsNamespaceSuite`.
+- [ ] FP3.1 Directory index table and its maintenance in every key create, delete, and rename on every protocol;
+      backfill for existing containers in the migration (index rows only).
+- [ ] FP3.2 Keys that are not paths (F15): classification, hiding from the file view, counting.
+- [ ] FP3.3 Case-insensitive containers (F14): uniqueness and lookup folding on every protocol.
+- [ ] FP3.4 Create, mkdir (directory objects), symlink, hard link, remove, rmdir (empty only).
+- [ ] FP3.5 Rename with replace, directory rename with cycle check (F18), lock order by object ID.
+- [ ] FP3.6 Readdir with stable cookies and `EnumerationResult<T>` paging.
+- [ ] FP3.7 Setattr: mode, uid, gid, times, size.
+- [ ] FP3.8 Unlink while open: content kept until the last open closes or its lease expires.
+- [ ] FP3.9 `FsNamespaceSuite`.
 
-Acceptance: `pjdfstest` passes through the REST API harness for the operations it covers.
+Acceptance: `pjdfstest` passes through the REST API harness for the operations it covers; an S3 bucket written with
+`aws s3 sync` lists as the same tree over the file view.
 
 Log:
 
 - (none yet)
 
-### FP4. Object view
+### FP4. Every object protocol on the model
 
 Status: Not started · Depends on: FP2, FP3 · Size: L
 
-- [ ] FP4.1 Path resolution in the object read, write, delete, head, and copy paths for filesystem containers.
-- [ ] FP4.2 Depth-first listing in byte order with continuation tokens; delimiter roll-ups.
-- [ ] FP4.3 S3 multipart into a filesystem container.
-- [ ] FP4.4 RESP string commands on paths; structured types refused (F12).
-- [ ] FP4.5 Events: an object event for every committed file change, with the path as key.
-- [ ] FP4.6 `FsObjectViewSuite`; the S3 client matrix against a filesystem container.
+- [ ] FP4.1 S3, REST, WebSocket, and MCP reads and writes through the content abstraction, with attributes exposed.
+- [ ] FP4.2 Delimiter listings from the directory index; key-ordered listings unchanged.
+- [ ] FP4.3 ETags and conditional requests for multi-piece content.
+- [ ] FP4.4 Events: an object event for every committed change, whatever protocol made it.
+- [ ] FP4.5 Snapshots and clones capture piece lists with no change to how they are made (`SNAPSHOTS.md`); the
+      snapshot, clone, backup, and restore suites pass on multi-piece objects.
+- [ ] FP4.6 `FsObjectViewSuite`; the S3 client matrix against a container written over NFS.
 
-Acceptance: the S3 client matrix passes against a filesystem container, and a file written over NFS (after FP7) is
-listed and read over S3 at once.
+Acceptance: the S3 client matrix passes unchanged; a file written over NFS (after FP7) is listed and read over S3 at
+once; a snapshot taken during NFS writes restores the committed content.
 
 Log:
 
@@ -742,7 +853,7 @@ Status: Not started · Depends on: L1, L2, L3, FP6, FP21 · Size: L
 - [ ] FP7.5 Settings, environment overrides, PROXY protocol, analytics.
 - [ ] FP7.6 `NfsNodeSuite`; Linux client harness.
 
-Acceptance: a Linux client mounts a filesystem container over v4.1, passes `pjdfstest`, and builds a real project tree.
+Acceptance: a Linux client mounts a container over v4.1, passes `pjdfstest`, and builds a real project tree.
 
 Log:
 
@@ -754,7 +865,7 @@ Status: Not started · Depends on: L4 to L7, FP6, FP21 · Size: L
 
 - [ ] FP8.1 `SmbFrontend` hosting OpenCIFS behind `Smb.Enabled` over `IOpenCifsFileSystem`.
 - [ ] FP8.2 Share management; guest and node-local accounts (F9).
-- [ ] FP8.3 DOS attributes and Windows times mapped to the inode.
+- [ ] FP8.3 DOS attributes and Windows times mapped to the object's attributes.
 - [ ] FP8.4 Settings, environment overrides, analytics.
 - [ ] FP8.5 `SmbNodeSuite`; `smbtorture` and `mount.cifs` harness.
 
@@ -802,19 +913,14 @@ Log:
 
 ### FP11. Object-mode exports of ordinary containers
 
-Status: Not started · Depends on: FP7, FP8 · Size: M
+Status: Dropped (2026-12-23, F1) · Depends on: FP7, FP8 · Size: M
 
-- [ ] FP11.1 Read-only object-mode exports: directories synthesized from `/` delimiters, files are objects, attributes
-      from object metadata.
-- [ ] FP11.2 [HUMAN] Decide whether to offer writes in object mode (whole-object writes at close, directory rename
-      refused) or stay read-only.
-- [ ] FP11.3 Tests and documented limits.
-
-Acceptance: an existing S3 bucket can be mounted read-only over NFS and SMB and browsed.
+~~Read-only object-mode exports of ordinary containers, with directories synthesized from `/` delimiters.~~ Dropped
+because the unified storage model makes every container exportable with full file semantics.
 
 Log:
 
-- (none yet)
+- 2026-12-23: dropped with F1.
 
 ### FP12. Change notification and cache coherence
 
@@ -864,7 +970,7 @@ Log:
 Status: Not started · Depends on: FP6, FP9, FP10, FP20 · Size: L
 
 - [ ] FP15.1 Route inventory before building.
-- [ ] FP15.2 Node dashboard: filesystem container creation, file browser (tree, upload, download, rename, delete),
+- [ ] FP15.2 Node dashboard: container creation options (chunk size, name case), file browser (tree, upload, download, rename, delete),
       exports and shares pages, Connect page with mount commands for each client.
 - [ ] FP15.3 Warden dashboard: certificate registration for NFS, SMB connection instructions per credential, tenant
       export and share views.
@@ -927,8 +1033,8 @@ Log:
 
 Status: Not started · Depends on: FP0 (F6) · Size: L
 
-- [ ] FP19.1 [HUMAN] Confirm whether Memory mode should support filesystem containers.
-- [ ] FP19.2 If yes: in-memory inode, dirent, and chunk structures under the container gate and key stripes, counted
+- [ ] FP19.1 [HUMAN] Confirm whether Memory mode should support NFS and SMB listeners (piece lists in memory).
+- [ ] FP19.2 If yes: in-memory piece lists and directory index under the container gate and key stripes, counted
       against the memory limit; same suites with the Memory target.
 
 Acceptance: as decided.
@@ -1035,8 +1141,7 @@ Status: Not started · Depends on: FP7, FP8, `archive/SNAPSHOTS_AND_CLONES_PLAN.
 Moved from `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN15 on 2026-12-20. Snapshots themselves (capture, reading in place, clones,
 rollback) are built by that plan; this item exposes them to file clients.
 
-- [ ] FP25.1 Snapshots of filesystem containers capture inode, dirent, and chunk rows (chunks are extents, so
-      snapshot references apply).
+- [ ] FP25.1 Snapshots capture piece lists like any other content (FP4.5), so nothing file-specific is captured.
 - [ ] FP25.2 NFS `.snapshot/{name}/` read-only directory (OpenNFS).
 - [ ] FP25.3 SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens) (OpenCIFS; check library support first).
 - [ ] FP25.4 Tests with Linux and Windows clients.
@@ -1052,29 +1157,31 @@ Log:
 1. **M1**: NFS on nodes, off by default, documented as preview.
 2. **M2**: SMB on nodes, preview.
 3. **M3**: Warden NFS and SMB, off by default; preview label removed from node NFS once FP16 is green.
-4. **Mixed versions**: the new tables are additive. A node without FP1 must not serve a filesystem container's object
-   view, since it would see no files; `containers.kind` makes an older node refuse such containers (it treats an unknown
-   kind as an error), and the upgrade notes say to upgrade every node before creating one.
-5. **Turning it off**: disable the listeners; filesystem containers stay readable over the object protocols.
+4. **Mixed versions**: the schema change is additive. Multi-piece content stays off until every controller and storage
+   node runs a version that understands it (FP1.7), so an older node never meets content it cannot read; the upgrade
+   notes say to upgrade every node first.
+5. **Turning it off**: disable the listeners; every container stays readable over the object protocols.
 
 ## Risks
 
 | Risk | Likelihood | Effect | Response |
 |---|---|---|---|
 | Library work is larger than planned (L4 especially) | High | Delay to SMB | SMB is M2, NFS ships first |
-| POSIX corner cases (rename races, unlink while open) | High | Data loss or client errors | `pjdfstest`, pynfs, explicit suites, inode-ordered locking |
+| POSIX corner cases (rename races, unlink while open) | High | Data loss or client errors | `pjdfstest`, pynfs, explicit suites, object-ID-ordered locking |
 | Chunk rewrite amplification for random writes | High | Slow for databases and VM images | Non-goal stated; write-back buffers; chunk size per filesystem |
 | PostgreSQL load from metadata-heavy workloads | Medium | Slow `git` and builds | Attribute caching, FP13 delegations, measured in FP17 |
-| Chunk keys leak into object listings | Medium | Confusing output, broken clients | `FsChunkIsolationSuite` guard |
+| Partial writes fragment content over many extents | High | Slower reads of heavily edited files | Background compaction (FP2.5), measured in FP17 |
+| The unified model slows existing object workloads | Medium | Regression for every protocol | Single-piece fast path; FP1 acceptance and FP17 hold whole-object paths within 5% of 0.6.0 |
+| Reference accounting bug reclaims a shared extent | Low | Data loss | `ContentReferenceSuite`, RESTRICT foreign keys, reclaim only after drain |
 | Windows guest restrictions make node SMB awkward | Certain | Support questions | F9, documentation of client settings |
 | NFS without Kerberos through Warden limits enterprise use | Medium | Adoption | RPC-with-TLS first, Kerberos as a follow-on |
 | Lock state lost on node failure | Medium | Lock violations | Locks in PostgreSQL, grace period, reclaim tests |
 
 ## Relationship to the other plans
 
-`archive/STORAGE_BACKEND_PLAN.md` stores chunk extents like any other extent, so filesystems inherit replication, erasure
-coding, and repair. `archive/SNAPSHOTS_AND_CLONES_PLAN.md` snapshots a filesystem container as a set of inode, dirent, and chunk
-rows. ~~That item lives in the snapshots plan.~~ Exposing snapshots to file clients moved here as FP25 on 2026-12-20
+`archive/STORAGE_BACKEND_PLAN.md` stores the extents that pieces point at like any other extent, so file content inherits
+replication, erasure coding, and repair. `archive/SNAPSHOTS_AND_CLONES_PLAN.md` snapshots and clones keep working as
+they are made today; their entries hold piece lists where they held single extents (FP4.5). ~~That item lives in the snapshots plan.~~ Exposing snapshots to file clients moved here as FP25 on 2026-12-20
 (it was the snapshots plan's SN15), because this plan builds the NFS and SMB frontends.
 
 ## Requirements compliance and divergences
