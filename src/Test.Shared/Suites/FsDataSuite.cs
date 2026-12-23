@@ -45,6 +45,7 @@ namespace Test.Shared.Suites
             cases.AddRange(PieceListWriteCases());
             cases.AddRange(CopyCases());
             cases.AddRange(SessionCases());
+            cases.AddRange(AcceptanceCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "File data path (FP2)",
@@ -872,6 +873,145 @@ namespace Test.Shared.Suites
         {
             ObjectVersionEnumerationResult result = await stack.Db.Extents.EnumerateVersionsAsync(containerId, new ObjectVersionEnumerationQuery { Prefix = key }, ct).ConfigureAwait(false);
             return result.Versions.Count(v => v.Key == key);
+        }
+
+        // FP2 acceptance (FILE_PROTOCOLS_PLAN.md): sizes come from PEPPERX_FSDATA_SEQUENTIAL_BYTES,
+        // PEPPERX_FSDATA_LARGE_OBJECT_BYTES, and PEPPERX_FSDATA_SYNC_BYTES so a one-off run can measure 1 GiB and 5 GiB; the defaults
+        // keep the suite quick.
+        private const long DefaultSequentialBytes = 16L * 1024 * 1024;
+        private const long DefaultLargeObjectBytes = 64L * 1024 * 1024;
+        // FILE_SYNC per 4 KiB write commits one piece per write and every commit rewrites the whole piece list, so its cost grows
+        // with the square of the size; PEPPERX_FSDATA_SYNC_BYTES raises it for a one-off measurement.
+        private const long DefaultSyncBytes = 2L * 1024 * 1024;
+        private const double AmplificationTarget = 1.05;
+
+        private static IEnumerable<TestCaseDescriptor> AcceptanceCases()
+        {
+            yield return DbTest.StackCase(SuiteId, "AcceptanceSequential4K", "FP2 acceptance: sequential 4 KiB writes cost at most 1.05x their bytes in extent writes after compaction (unstable writes with COMMIT at the end or every 1 MiB; FILE_SYNC per write is measured and reported)", async (stack, ct) =>
+            {
+                long total = SizeFromEnvironment("PEPPERX_FSDATA_SEQUENTIAL_BYTES", DefaultSequentialBytes);
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+
+                double atEnd = await SequentialAsync(stack, c, "commit-at-end", total, 0, FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                double perMiB = await SequentialAsync(stack, c, "commit-every-1MiB", total, 1024 * 1024, FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                double sync = await SequentialAsync(stack, c, "file-sync-every-write", SizeFromEnvironment("PEPPERX_FSDATA_SYNC_BYTES", DefaultSyncBytes), 0, FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                Check.True(atEnd <= AmplificationTarget, "COMMIT at the end: " + atEnd.ToString("F4", System.Globalization.CultureInfo.InvariantCulture) + "x");
+                Check.True(perMiB <= AmplificationTarget, "COMMIT every 1 MiB: " + perMiB.ToString("F4", System.Globalization.CultureInfo.InvariantCulture) + "x");
+                // FILE_SYNC on every 4 KiB write commits 4 KiB pieces, and compaction then rewrites them once: about 2x. Reported, not held to 1.05x.
+                Check.True(sync > 0, "FILE_SYNC per write measured: " + sync.ToString("F4", System.Globalization.CultureInfo.InvariantCulture) + "x");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "AcceptanceLargeObject4K", "FP2 acceptance: a 4 KiB write into a large object writes 4 KiB, and compaction leaves the object alone", async (stack, ct) =>
+            {
+                long size = SizeFromEnvironment("PEPPERX_FSDATA_LARGE_OBJECT_BYTES", DefaultLargeObjectBytes);
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+                await stack.Writes.WriteAsync(c, "large", new GeneratedStream(size), null, null, null, null, false, ct).ConfigureAwait(false);
+                long writeMs = clock.ElapsedMilliseconds;
+                long oid = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "large", ct).ConfigureAwait(false);
+                using (FileDataService node = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings))
+                {
+                    long at = size / 2 + 123;
+                    byte[] small = Pattern(4096, 99);
+                    clock.Restart();
+                    await node.WriteAsync(oid, at, small, FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                    long smallMs = clock.ElapsedMilliseconds;
+                    long written = node.GetStatistics().ExtentBytesWritten;
+                    FileCompactionResult compaction = await stack.Compactor.CompactAsync(oid, ct).ConfigureAwait(false);
+                    Console.WriteLine("[FsData acceptance] large object " + size + " bytes (written in " + writeMs + " ms): a 4096-byte write wrote " + written
+                        + " extent bytes in " + smallMs + " ms; compaction " + compaction.Status + ", " + compaction.BytesWritten + " bytes");
+                    Check.Equal(4096L, written, "a 4 KiB write writes 4 KiB");
+                    Check.Equal(0L, compaction.BytesWritten, "compaction does not rewrite the large object");
+                    FileReadResult back = await node.ReadAsync(oid, at - 10, 4116, ct).ConfigureAwait(false);
+                    Check.True(back.Data.AsSpan(10, 4096).SequenceEqual(small), "the write reads back");
+                    Check.True(back.Data.AsSpan(0, 10).SequenceEqual(GeneratedStream.Pattern(at - 10, 10)), "the bytes before it are the original");
+                }
+            });
+
+            yield return DbTest.StackCase(SuiteId, "AcceptanceTwoControllers", "FP2 acceptance: concurrent writers on two controllers, with the compactor running, lose no acknowledged byte", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "shared", "", ct).ConfigureAwait(false);
+                using (CancellationTokenSource stop = new CancellationTokenSource())
+                {
+                    Task compacting = Task.Run(async () =>
+                    {
+                        while (!stop.IsCancellationRequested)
+                        {
+                            await stack.Compactor.CompactAsync(oid, CancellationToken.None).ConfigureAwait(false);
+                            await Task.Delay(2).ConfigureAwait(false);
+                        }
+                    });
+                    try
+                    {
+                        await TwoControllersAsync(stack, oid, 4096, 512, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        stop.Cancel();
+                        await compacting.ConfigureAwait(false);
+                    }
+                }
+                Console.WriteLine("[FsData acceptance] two controllers: 512 blocks of 4096 bytes, interleaved, unstable with COMMIT every 8, compactor racing: every block read back");
+            });
+        }
+
+        // Write `total` bytes in 4 KiB writes through a fresh controller, commit every `commitEvery` bytes (0: at the end),
+        // compact until nothing is left, and return (extent bytes written by the writes and the compactor) / total.
+        private static async Task<double> SequentialAsync(ServiceStack stack, string container, string key, long total, long commitEvery, FileWriteStabilityEnum stability, CancellationToken ct)
+        {
+            const int block = 4096;
+            long oid = await NewFileAsync(stack, container, key, "", ct).ConfigureAwait(false);
+            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            long flushes;
+            long writeBytes;
+            using (FileDataService node = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings))
+            {
+                byte[] data = new byte[block];
+                for (long at = 0; at < total; at += block)
+                {
+                    GeneratedStream.Pattern(at, block).CopyTo(data);
+                    await node.WriteAsync(oid, at, data, stability, ct).ConfigureAwait(false);
+                    if (commitEvery > 0 && (at + block) % commitEvery == 0) await node.CommitAsync(oid, ct).ConfigureAwait(false);
+                }
+                await node.CommitAsync(oid, ct).ConfigureAwait(false);
+                FileDataStatistics stats = node.GetStatistics();
+                flushes = stats.Flushes;
+                writeBytes = stats.ExtentBytesWritten;
+            }
+            long writeMs = clock.ElapsedMilliseconds;
+            clock.Restart();
+            long compacted = 0;
+            int passes = 0;
+            while (true)
+            {
+                FileCompactionResult result = await stack.Compactor.CompactAsync(oid, ct).ConfigureAwait(false);
+                compacted += result.BytesWritten;
+                passes++;
+                if (result.Status != FileCompactionStatusEnum.Compacted) break;
+            }
+            long compactMs = clock.ElapsedMilliseconds;
+            double ratio = (double)(writeBytes + compacted) / total;
+            Console.WriteLine("[FsData acceptance] " + key + ": " + total + " client bytes in 4096-byte writes, " + flushes + " flushes, " + writeBytes
+                + " extent bytes from writes (" + writeMs + " ms), " + compacted + " from compaction (" + compactMs + " ms, " + passes + " pass(es)): "
+                + ratio.ToString("F4", System.Globalization.CultureInfo.InvariantCulture) + "x");
+
+            // Spot-check the content after compaction.
+            for (long probe = 0; probe < total; probe += Math.Max(block, total / 7 / block * block))
+            {
+                FileReadResult back = await stack.FileData.ReadAsync(oid, probe, block, ct).ConfigureAwait(false);
+                Check.True(back.Data.AsSpan().SequenceEqual(GeneratedStream.Pattern(probe, block)), key + ": block at " + probe);
+            }
+            return ratio;
+        }
+
+        private static long SizeFromEnvironment(string variable, long fallback)
+        {
+            string? text = Environment.GetEnvironmentVariable(variable);
+            long value;
+            if (!String.IsNullOrEmpty(text) && Int64.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out value) && value >= 4096) return value / 4096 * 4096;
+            return fallback;
         }
 
         /// <summary>

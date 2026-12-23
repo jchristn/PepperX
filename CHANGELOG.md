@@ -84,6 +84,9 @@ All notable changes to PepperX are documented here. The format follows
   the source's extent when no new checksum is needed, keeping the MD5 ETag.
 - **Write sessions** (FP2.8): in a versioned container a file save adds one version: the first commit of a session adds it and later
   commits replace it; a session ends at the last close, or after `Files.WriteBackMaxAgeMs` idle with no handle open (NFSv3).
+- **FsDataSuite** (FP2.9): file data path tests on Durable and Memory, including the FP2 acceptance measurements (write amplification
+  of sequential 4 KiB writes, a 4 KiB write into a large object, two controllers writing one object with the compactor running). Sizes
+  can be raised for one-off runs with `PEPPERX_FSDATA_SEQUENTIAL_BYTES`, `PEPPERX_FSDATA_LARGE_OBJECT_BYTES`, and `PEPPERX_FSDATA_SYNC_BYTES`.
 
 ### Fixed
 

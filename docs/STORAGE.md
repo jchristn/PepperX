@@ -767,6 +767,12 @@ with no handle open (NFSv3), after `Files.WriteBackMaxAgeMs` without a write or 
 the session's claim on that version, so the next commit adds a new one. Compaction never adds a version. In a container without
 versions every commit replaces the object, as always.
 
+**Costs.** Sequential small writes that reach the buffer unstable are coalesced and written once: 1 GiB in 4 KiB writes with
+`COMMIT` at the end or every 1 MiB writes 1 GiB of extents and compaction finds nothing to do. A client that makes every 4 KiB write
+`FILE_SYNC` (or SMB write-through) commits one 4 KiB piece per write, and compaction later rewrites those bytes once, so it writes
+about twice its bytes. Each commit also rewrites the object's whole piece list in the database, so many small commits to one large
+object cost more per commit as its piece list grows, until compaction merges it.
+
 **Write verifier.** Each controller has its own write verifier, 8 bytes derived from its node ID and its boot instance ID (made once
 per process start). Every write and commit answer carries it. It stays the same while the controller runs and changes when it
 restarts, so an NFS client that sees a new verifier resends the writes it has not seen committed.
