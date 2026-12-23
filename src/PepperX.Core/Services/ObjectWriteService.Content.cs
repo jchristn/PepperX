@@ -110,8 +110,7 @@ namespace PepperX.Core.Services
             Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
             if (current == null || current.ValueType != ValueTypeEnum.String) throw new ObjectNotFoundException(containerName, key);
             PosixAttributes posix = update.ApplyTo(current.Posix ?? PosixAttributes.Defaults);
-            if (posix.Uid < 0 || posix.Uid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Uid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", nameof(update));
-            if (posix.Gid < 0 || posix.Gid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Gid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", nameof(update));
+            ValidatePosix(posix, nameof(update));
             Extent? updated = await _Db.Extents.SetPosixAsync(container.Id, key, posix, token).ConfigureAwait(false);
             if (updated == null) throw new ObjectNotFoundException(containerName, key);
             if (syncManifest && ManifestFlush != null) await ManifestFlush.Invoke(container.Id, token).ConfigureAwait(false);
@@ -291,6 +290,15 @@ namespace PepperX.Core.Services
                 Gid = container.DefaultGid ?? _FilesSettings.DefaultGid
             };
             return PosixAttributes.NullIfDefault(posix);
+        }
+
+        /// <summary>
+        /// Refuse attributes whose owner or group is out of range.
+        /// </summary>
+        internal static void ValidatePosix(PosixAttributes posix, string parameter)
+        {
+            if (posix.Uid < 0 || posix.Uid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Uid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", parameter);
+            if (posix.Gid < 0 || posix.Gid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Gid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", parameter);
         }
 
         // The user metadata and content headers describe the object; the checksum and part layout describe bytes that changed.

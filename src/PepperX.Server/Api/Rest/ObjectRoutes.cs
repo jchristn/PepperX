@@ -312,17 +312,16 @@ namespace PepperX.Server.Api.Rest
                     byte[] decoded = request.Http.Request.DataAsBytes ?? Array.Empty<byte>();
                     using (MemoryStream buffered = new MemoryStream(decoded, false))
                     {
-                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum(), condition).ConfigureAwait(false);
+                        response = await _Writes.WriteAsync(container, key, buffered, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum(), condition, fileAttributes).ConfigureAwait(false);
                     }
                 }
                 else
                 {
                     Stream payload = request.Http.Request.Data ?? Stream.Null;
                     // S10.6: a REST write computes and stores the default full-object checksum, as an S3 PutObject does.
-                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum(), condition).ConfigureAwait(false);
+                    response = await _Writes.WriteAsync(container, key, payload, contentType, labels, tags, metadataObject, noOverwrite, request.CancellationToken, null, expiry, attributes, null, _Writes.DefaultChecksum(), condition, fileAttributes).ConfigureAwait(false);
                 }
 
-                if (fileAttributes != null) await _Writes.SetAttributesAsync(container, key, fileAttributes, false, request.CancellationToken).ConfigureAwait(false);
                 request.Http.Response.StatusCode = 201;
                 AddVersionHeader(request, response.VersionId);
                 return response;

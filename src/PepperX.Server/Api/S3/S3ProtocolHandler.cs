@@ -1220,8 +1220,8 @@ namespace PepperX.Server.Api.S3
                     if (!structured.Deleted) S3VersioningHandler.AddVersionHeader(ctx, structured.VersionId, false);
                     return;
                 }
-                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5, checksum, condition).ConfigureAwait(false);
-                if (fileAttributes != null) await _Writes.SetAttributesAsync(ctx.Request.Bucket, ctx.Request.Key, fileAttributes, false, ctx.Http.Token).ConfigureAwait(false);
+                // FP1.9: the file attributes are applied in the commit's transaction, so no reader sees the defaults.
+                ObjectWriteResponse written = await _Writes.WriteAsync(ctx.Request.Bucket, ctx.Request.Key, payload, ctx.Request.ContentType, null, tags, null, false, ctx.Http.Token, null, expiry, attributes, expectedMd5, checksum, condition, fileAttributes).ConfigureAwait(false);
                 AddEtagHeader(ctx, ResolveEtag(null, written.Md5, written.Sha256));
                 S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
                 if (checksum != null && checksum.Value != null)

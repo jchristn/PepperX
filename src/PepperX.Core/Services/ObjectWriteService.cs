@@ -148,6 +148,9 @@ namespace PepperX.Core.Services
         /// <param name="condition">Compare-and-write condition (S13.1, from <see cref="ResolveConditionAsync"/>), or null for
         /// none. Checked under the key lock in the commit's transaction; when the key's current object no longer satisfies
         /// it the written extent is abandoned and nothing changes. Ignored with <paramref name="noOverwrite"/>.</param>
+        /// <param name="fileAttributes">File attributes to set on the version (the <c>x-pepperx-file-*</c> headers, FP1.6), or
+        /// null for none. Applied in the commit's transaction over the previous version's attributes (an existing object) or
+        /// the container's defaults (a new one), so no reader sees the version with any other attributes.</param>
         /// <returns>The write result.</returns>
         /// <exception cref="ConditionalWriteConflictException">The key changed after <paramref name="condition"/> was evaluated.</exception>
         /// <exception cref="ArgumentException">The expiry is not in the future, or the attributes are malformed.</exception>
@@ -173,7 +176,8 @@ namespace PepperX.Core.Services
             ObjectAttributes? attributes = null,
             byte[]? expectedMd5 = null,
             S3PayloadChecksum? checksum = null,
-            ObjectWriteCondition? condition = null)
+            ObjectWriteCondition? condition = null,
+            PepperX.Core.Models.FileAttributes? fileAttributes = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("object.write", ActivityKind.Internal);
@@ -191,6 +195,7 @@ namespace PepperX.Core.Services
                 Dictionary<string, string> normalizedTags = tags ?? new Dictionary<string, string>();
                 ValidateMetadata(normalizedLabels, normalizedTags, metadataObject);
                 ObjectAttributes? normalizedAttributes = ObjectAttributesRules.Normalize(attributes, _StorageSettings.MaxUserMetadataBytes);
+                if (fileAttributes != null) ValidatePosix(fileAttributes.ApplyTo(PosixAttributes.Defaults), nameof(fileAttributes));
                 DateTime? expiresUtc = await ResolveExpiryAsync(container, key, expiry ?? ObjectExpiry.Default, token).ConfigureAwait(false);
 
                 ExtentHeader header = BuildHeader(container, key, contentType, normalizedLabels, normalizedTags, metadataObject, etagOverride, expiresUtc, normalizedAttributes);
@@ -219,6 +224,8 @@ namespace PepperX.Core.Services
 
                 // D37: the intent row names the file before it exists, so no file is ever without a row.
                 string? intentLocation = await RecordIntentAsync(container, key, header, token).ConfigureAwait(false);
+                // The file carries the attributes the writer named, so a rebuild from its header restores them.
+                if (fileAttributes != null) header.Posix = PosixAttributes.NullIfDefault(fileAttributes.ApplyTo(header.Posix ?? DefaultPosix(container) ?? PosixAttributes.Defaults));
                 bool committed = false;
                 string? writtenLocation = intentLocation;
                 try
@@ -236,6 +243,13 @@ namespace PepperX.Core.Services
                     ObjectAttributesRules.RequireLayoutMatches(normalizedAttributes, result.SizeBytes);
 
                     extent = BuildExtent(container, key, contentType, result, metadataObject != null, normalizedLabels, normalizedTags, header);
+                    if (fileAttributes != null)
+                    {
+                        // A new object takes the defaults with the named attributes over them; an existing one takes them
+                        // over its previous version's, in the commit's transaction (Extent.InheritFrom).
+                        extent.PosixUpdate = fileAttributes;
+                        extent.Posix = PosixAttributes.NullIfDefault(fileAttributes.ApplyTo(extent.Posix ?? PosixAttributes.Defaults));
+                    }
                     extent.Etag = etagOverride;
                     extent.ExpiresUtc = expiresUtc;
                     if (intentLocation != null) extent.State = ExtentStateEnum.Pending;
@@ -570,13 +584,9 @@ namespace PepperX.Core.Services
                 return BuildResponse(changed, false);
             }
 
+            if (file != null && file.Any()) ValidatePosix(file.ApplyTo(PosixAttributes.Defaults), nameof(request));
             ObjectWriteResponse? written = await UpdateCurrentMetadataAsync(containerName, key, request, null, token).ConfigureAwait(false);
             if (written == null) throw new ObjectNotFoundException(containerName, key);
-            if (file != null && file.Any())
-            {
-                Extent changed = await SetAttributesAsync(containerName, key, file, false, token).ConfigureAwait(false);
-                return BuildResponse(changed, false);
-            }
             return written;
         }
 
@@ -951,6 +961,8 @@ namespace PepperX.Core.Services
                     Extent newExtent;
                     byte[]? capturedPayload = null;
                     string? intentLocation = await RecordIntentAsync(container, key, header, token).ConfigureAwait(false);
+                    PepperX.Core.Models.FileAttributes? fileUpdate = request.FileAttributes != null && request.FileAttributes.Any() ? request.FileAttributes : null;
+                    if (fileUpdate != null) header.Posix = PosixAttributes.NullIfDefault(fileUpdate.ApplyTo(header.Posix ?? PosixAttributes.Defaults));
                     bool committed = false;
                     string? writtenLocation = intentLocation;
                     try
@@ -958,6 +970,8 @@ namespace PepperX.Core.Services
                         ExtentWriteResult result = await _Storage.WriteAsync(header, (Stream?)capture ?? handle.Payload, token).ConfigureAwait(false);
                         writtenLocation = result.Location;
                         newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
+                        // FP1.9: file attributes sent with the metadata change in the same transaction.
+                        newExtent.PosixUpdate = fileUpdate;
                         // A piece list's entity tag names its object and change counter; the rewritten single extent has an MD5.
                         newExtent.Etag = existing.ContentForm == ContentFormEnum.Pieces ? null : existing.Etag;
                         newExtent.ExpiresUtc = existing.ExpiresUtc;

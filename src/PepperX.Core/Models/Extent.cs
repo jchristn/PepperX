@@ -444,6 +444,13 @@ namespace PepperX.Core.Models
         internal bool PosixExplicit { get; set; } = false;
 
         /// <summary>
+        /// File attributes the writer named for this version (the <c>x-pepperx-file-*</c> headers of a whole-object write),
+        /// applied in the commit's transaction over the attributes the version would otherwise have: the previous version's
+        /// for an existing object, the container's defaults for a new one. Null when the writer named none.
+        /// </summary>
+        internal FileAttributes? PosixUpdate { get; set; } = null;
+
+        /// <summary>
         /// Set on an intent row when the key already had an object, whose ID and attributes the intent took.
         /// </summary>
         internal bool PriorFound { get; set; } = false;
@@ -519,6 +526,7 @@ namespace PepperX.Core.Models
                 posix.AccessedUtc = null;
                 posix.BirthUtc = birth;
             }
+            if (PosixUpdate != null) posix = PosixUpdate.ApplyTo(posix);
             Posix = PosixAttributes.NullIfDefault(posix);
         }
 
