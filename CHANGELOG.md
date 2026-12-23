@@ -68,6 +68,9 @@ All notable changes to PepperX are documented here. The format follows
   (`FilesWriteBackMaxBytes`, `FilesWriteBackMaxAgeMs`).
 - **Write verifier per controller** (FP2.3): every file write and commit answer carries the controller's write verifier, derived from its
   node ID and boot instance ID; it is stable while the controller runs and changes on restart, so an NFS client resends uncommitted writes.
+- **Truncate, extend, and holes over pieces** (FP2.4): the file data service sets sizes (truncate drops pieces past the end, extend adds a
+  hole), punches holes (`DEALLOCATE`), grows with `ALLOCATE` (no space reservation), and answers `SEEK` for data and holes over the
+  piece list and buffered writes.
 
 ### Fixed
 

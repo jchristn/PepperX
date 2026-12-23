@@ -729,6 +729,12 @@ client does not resend, so up to `Files.WriteBackMaxAgeMs` of acknowledged SMB w
 Server's cache (F22). The file data service can commit every write before answering (`WriteThroughAlways`); the per-share setting
 arrives with the SMB server.
 
+**Size and holes.** Setting a smaller size drops the pieces past it and trims the last one (buffered writes past it are dropped
+too); a larger size adds a hole that reads as zeros, never old bytes. NFSv4.2 `DEALLOCATE` (SMB `FSCTL_SET_ZERO_DATA`) punches a hole
+without changing the size. `ALLOCATE` grows the size to the end of the range with a hole; PepperX does not reserve storage ahead of
+writes, so a later write can still fail for lack of space. `SEEK` finds data and holes in the piece list and the controller's buffered
+writes; an object stored as one extent or inline is all data, and the end of an object is a hole.
+
 **Write verifier.** Each controller has its own write verifier, 8 bytes derived from its node ID and its boot instance ID (made once
 per process start). Every write and commit answer carries it. It stays the same while the controller runs and changes when it
 restarts, so an NFS client that sees a new verifier resends the writes it has not seen committed.

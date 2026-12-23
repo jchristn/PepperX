@@ -40,6 +40,7 @@ namespace Test.Shared.Suites
             cases.AddRange(RangeCases());
             cases.AddRange(BufferCases());
             cases.AddRange(VerifierCases());
+            cases.AddRange(SpaceCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "File data path (FP2)",
@@ -335,6 +336,91 @@ namespace Test.Shared.Suites
                     await afterRestart.CommitAsync(oid, ct).ConfigureAwait(false);
                     Check.Equal("AA..BBCC", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "the resent write is committed");
                 }
+            });
+        }
+
+        private static IEnumerable<TestCaseDescriptor> SpaceCases()
+        {
+            yield return DbTest.StackCase(SuiteId, "TruncateExtend", "FP2.4: truncate drops pieces and buffered bytes past the new end; extending adds a hole, never the old bytes", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                await stack.Writes.WriteAsync(c, "f", new MemoryStream(Bytes("abcdefghijklmnop")), null, null, null, null, false, ct).ConfigureAwait(false);
+                long oid = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "f", ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 12, Bytes("WXYZ"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 2, Bytes("CD"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                FileCommitResult cut = await stack.FileData.SetSizeAsync(oid, 6, ct).ConfigureAwait(false);
+                Check.Equal(6L, cut.SizeBytes, "truncated");
+                Check.Equal(2L, cut.BytesFlushed, "the buffered write past the end was dropped, the one inside committed");
+                Check.Equal("abCDef", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "content");
+                Check.Equal(0L, stack.FileData.GetStatistics().BufferedBytes, "nothing left buffered");
+
+                FileCommitResult grown = await stack.FileData.SetSizeAsync(oid, 10, ct).ConfigureAwait(false);
+                Check.Equal(10L, grown.SizeBytes, "extended");
+                Check.Equal("abCDef\0\0\0\0", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "the extension is a hole, not the old bytes");
+                FileSeekResult hole = await stack.FileData.SeekAsync(oid, 0, FileSeekTargetEnum.Hole, ct).ConfigureAwait(false);
+                Check.Equal(6L, hole.Offset, "the hole starts at the old end");
+
+                FileCommitResult zero = await stack.FileData.SetSizeAsync(oid, 0, ct).ConfigureAwait(false);
+                Check.Equal(0L, zero.SizeBytes, "empty");
+                Check.Equal(0, (await stack.FileData.ReadAsync(oid, 0, 10, ct).ConfigureAwait(false)).Data.Length, "nothing to read");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "DeallocateAllocate", "FP2.4: DEALLOCATE punches a hole without changing the size; ALLOCATE grows the size with a hole", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "0123456789", ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 4, Bytes("ab"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                FileCommitResult punched = await stack.FileData.DeallocateAsync(oid, 3, 4, ct).ConfigureAwait(false);
+                Check.Equal(10L, punched.SizeBytes, "size unchanged");
+                Check.Equal("012\0\0\0\0789", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "the range reads as zeros, buffered bytes in it included");
+                Extent row = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!;
+                List<ContentPiece> pieces = await PiecesAsync(stack, row, ct).ConfigureAwait(false);
+                Check.True(pieces.All(p => p.ObjectEnd <= 3 || p.ObjectOffset >= 7), "no piece in the hole");
+
+                FileCommitResult past = await stack.FileData.DeallocateAsync(oid, 8, 100, ct).ConfigureAwait(false);
+                Check.Equal(10L, past.SizeBytes, "deallocating past the end does not shrink the object");
+                Check.Equal("012\0\0\0\07\0\0", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "tail punched");
+
+                FileCommitResult allocated = await stack.FileData.AllocateAsync(oid, 8, 8, ct).ConfigureAwait(false);
+                Check.Equal(16L, allocated.SizeBytes, "ALLOCATE grows the size");
+                FileCommitResult inside = await stack.FileData.AllocateAsync(oid, 0, 4, ct).ConfigureAwait(false);
+                Check.Equal(allocated.ChangeCounter, inside.ChangeCounter, "ALLOCATE inside the object changes nothing");
+                Check.Equal("012\0\0\0\07\0\0\0\0\0\0\0\0", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "content");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "SeekDataHole", "FP2.4: SEEK finds data and holes over pieces and buffered writes; the end is a hole", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 100, Bytes("data"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 200, Bytes("more"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                await stack.FileData.SetSizeAsync(oid, 300, ct).ConfigureAwait(false);
+
+                FileSeekResult d0 = await stack.FileData.SeekAsync(oid, 0, FileSeekTargetEnum.Data, ct).ConfigureAwait(false);
+                Check.True(d0.Found && d0.Offset == 100 && !d0.Eof, "first data at 100");
+                FileSeekResult h0 = await stack.FileData.SeekAsync(oid, 0, FileSeekTargetEnum.Hole, ct).ConfigureAwait(false);
+                Check.Equal(0L, h0.Offset, "offset 0 is in a hole");
+                FileSeekResult h1 = await stack.FileData.SeekAsync(oid, 101, FileSeekTargetEnum.Hole, ct).ConfigureAwait(false);
+                Check.Equal(104L, h1.Offset, "hole after the first data");
+                FileSeekResult d1 = await stack.FileData.SeekAsync(oid, 104, FileSeekTargetEnum.Data, ct).ConfigureAwait(false);
+                Check.Equal(200L, d1.Offset, "next data");
+                FileSeekResult none = await stack.FileData.SeekAsync(oid, 204, FileSeekTargetEnum.Data, ct).ConfigureAwait(false);
+                Check.True(!none.Found && none.Eof, "no data after the last piece");
+                FileSeekResult end = await stack.FileData.SeekAsync(oid, 300, FileSeekTargetEnum.Hole, ct).ConfigureAwait(false);
+                Check.True(!end.Found && end.Eof, "at the end: nothing (NXIO)");
+
+                await stack.FileData.WriteAsync(oid, 150, Bytes("buf"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                FileSeekResult buffered = await stack.FileData.SeekAsync(oid, 104, FileSeekTargetEnum.Data, ct).ConfigureAwait(false);
+                Check.Equal(150L, buffered.Offset, "buffered writes count as data here");
+                await stack.FileData.CommitAsync(oid, ct).ConfigureAwait(false);
+
+                // A single-extent object is all data, with the hole at its end.
+                await stack.Writes.WriteAsync(c, "whole", new MemoryStream(Bytes("0123456789")), null, null, null, null, false, ct).ConfigureAwait(false);
+                long whole = await UnifiedStorageSuite.ObjectIdAsync(stack, await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false), "whole", ct).ConfigureAwait(false);
+                FileSeekResult wh = await stack.FileData.SeekAsync(whole, 3, FileSeekTargetEnum.Hole, ct).ConfigureAwait(false);
+                Check.True(wh.Found && wh.Offset == 10 && wh.Eof, "the only hole is the end");
             });
         }
 
