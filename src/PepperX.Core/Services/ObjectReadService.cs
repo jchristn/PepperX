@@ -28,6 +28,21 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class ObjectReadService
     {
+        #region Internal-Members
+
+        /// <summary>
+        /// The content abstraction this service reads through (FP1.3).
+        /// </summary>
+        internal ContentResolver Content
+        {
+            get
+            {
+                return _Content;
+            }
+        }
+
+        #endregion
+
         #region Private-Members
 
         private const int _ReadRaceRetryCount = 5;
@@ -41,6 +56,7 @@ namespace PepperX.Core.Services
         private readonly ContainerCacheManager _Cache;
         private readonly string _NodeId;
         private readonly LoggingModule? _Logging;
+        private readonly ContentResolver _Content;
         private readonly ConcurrentDictionary<string, byte> _Md5Backfills = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
 
         #endregion
@@ -63,6 +79,7 @@ namespace PepperX.Core.Services
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            _Content = new ContentResolver(db, storage);
             _StorageSettings = settings.Storage;
             _Cluster = settings.Cluster;
             _LocalLocks = localLocks ?? throw new ArgumentNullException(nameof(localLocks));
@@ -872,15 +889,20 @@ namespace PepperX.Core.Services
                 return Task.FromResult(ExtentPayloadStream.FromMemory(Array.Empty<byte>(), header));
             }
 
-            if (offset.HasValue)
+            // FP1.3: one extent (the fast path, as before), inline bytes, or a piece list. A range that starts past the end
+            // reads nothing; the protocol answers 416 from the object's size.
+            if (extent.ContentForm == ContentFormEnum.Extent)
             {
-                // A range that starts past the end reads nothing; the protocol answers 416 from the object's size.
-                long start = Math.Min(offset.Value, extent.SizeBytes);
-                long length = Math.Min(count ?? Int64.MaxValue, extent.SizeBytes - start);
-                return _Storage.For(extent).OpenReadRangeAsync(extent.StorageLocation, start, length, token);
+                if (offset.HasValue)
+                {
+                    long start = Math.Min(offset.Value, extent.SizeBytes);
+                    long length = Math.Min(count ?? Int64.MaxValue, extent.SizeBytes - start);
+                    return _Storage.For(extent).OpenReadRangeAsync(extent.StorageLocation, start, length, token);
+                }
+                return _Storage.For(extent).OpenReadAsync(extent.StorageLocation, _StorageSettings.VerifyChecksumOnRead, token);
             }
 
-            return _Storage.For(extent).OpenReadAsync(extent.StorageLocation, _StorageSettings.VerifyChecksumOnRead, token);
+            return _Content.OpenAsync(extent, offset, count, _StorageSettings.VerifyChecksumOnRead, token);
         }
 
         /// <summary>

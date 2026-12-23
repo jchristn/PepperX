@@ -308,6 +308,30 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// Read the piece list of an object version whose content form is <see cref="ContentFormEnum.Pieces"/>, ordered by
+        /// object offset, each piece with the driver and location of the file that holds its bytes. Empty for any other
+        /// version. Added in 0.7.0 with a default implementation (no pieces).
+        /// </summary>
+        /// <param name="versionRowId">The version row's extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Pieces, possibly empty.</returns>
+        Task<List<ContentPiece>> ReadPiecesAsync(string versionRowId, CancellationToken token = default)
+        {
+            return Task.FromResult(new List<ContentPiece>());
+        }
+
+        /// <summary>
+        /// Allocate an object ID from the cluster-wide sequence (FILE_PROTOCOLS_PLAN.md, "Identity"). Added in 0.7.0 with a
+        /// default implementation that returns 0 (the row allocates one when it is inserted).
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A new object ID, or 0.</returns>
+        Task<long> AllocateObjectIdAsync(CancellationToken token = default)
+        {
+            return Task.FromResult(0L);
+        }
+
+        /// <summary>
         /// Drop the intent row of a write whose file has already been removed (a failed or abandoned write). Added
         /// in v0.2.0 with a default implementation.
         /// </summary>

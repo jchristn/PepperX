@@ -1,0 +1,49 @@
+namespace PepperX.Core.Models
+{
+    using System;
+
+    /// <summary>
+    /// How a content commit (a range write, a truncate, or a small whole write through the file model) is stored and
+    /// acknowledged. The defaults keep today's behavior for every caller that does not opt in. Not thread safe.
+    /// </summary>
+    public class ContentCommitOptions
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Store content of at most <c>Files.InlineMaxBytes</c> in the row instead of in a data extent (OQ8). Off by default,
+        /// so a caller turns inline storage on for the writes it chooses.
+        /// </summary>
+        public bool AllowInline { get; set; } = false;
+
+        /// <summary>
+        /// Write the commit's manifest record to the storage nodes before acknowledging, rather than within
+        /// <c>Storage.StructuredSnapshotDelaySeconds</c>. Off by default.
+        /// </summary>
+        public bool SyncManifest { get; set; } = false;
+
+        /// <summary>
+        /// Content type of a new object, or null to keep the current one (or none).
+        /// </summary>
+        public string? ContentType { get; set; } = null;
+
+        /// <summary>
+        /// POSIX attributes of the new version, or null to keep the object's (or take the container's defaults for a new
+        /// object).
+        /// </summary>
+        public PosixAttributes? Posix { get; set; } = null;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate the default options.
+        /// </summary>
+        public ContentCommitOptions()
+        {
+        }
+
+        #endregion
+    }
+}

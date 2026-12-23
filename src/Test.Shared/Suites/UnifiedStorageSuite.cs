@@ -8,9 +8,11 @@ namespace Test.Shared.Suites
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
+    using PepperX.Core.Services;
     using Touchstone.Core;
 
     /// <summary>
@@ -117,6 +119,102 @@ namespace Test.Shared.Suites
                         await Check.ThrowsAsync<PepperXException>(
                             () => stack.Containers.CreateAsync(new ContainerCreateRequest { Name = DbTest.NewContainerName(), DefaultFileMode = 70000 }, ct),
                             "a mode out of range is refused");
+                    }),
+
+                    DbTest.StackCase("UnifiedStorage", "FastPath", "Whole-object writes keep one extent and no pieces (FP1.2)", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string containerId = await ContainerIdAsync(stack, container, ct).ConfigureAwait(false);
+                        await WriteAsync(stack, container, "rest", "payload", ct).ConfigureAwait(false);
+                        await RequireFastPathAsync(stack, containerId, "rest", ct).ConfigureAwait(false);
+
+                        await stack.Writes.UpdateMetadataAsync(container, "rest", new UpdateMetadataRequest { Labels = new List<string> { "x" } }, ct).ConfigureAwait(false);
+                        await RequireFastPathAsync(stack, containerId, "rest", ct).ConfigureAwait(false);
+
+                        MultipartUpload upload = await stack.Multipart.InitiateAsync(container, "multi", "text/plain", null, ct).ConfigureAwait(false);
+                        MultipartPart part = await stack.Multipart.UploadPartAsync(container, upload.Id, 1, new MemoryStream(Encoding.UTF8.GetBytes("multipart")), ct).ConfigureAwait(false);
+                        CompleteMultipartUploadRequest complete = new CompleteMultipartUploadRequest();
+                        complete.Parts.Add(new CompletedPart(1, part.Md5));
+                        await stack.Multipart.CompleteAsync(container, upload.Id, complete, ct).ConfigureAwait(false);
+                        await RequireFastPathAsync(stack, containerId, "multi", ct).ConfigureAwait(false);
+                    }),
+
+                    DbTest.StackCase("UnifiedStorage", "RangeWrites", "Range writes make a piece list, holes read as zeros, and ranges read back (FP1.3)", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string containerId = await ContainerIdAsync(stack, container, ct).ConfigureAwait(false);
+                        ContentCommitResult first = await WriteRangeAsync(stack, container, "f", 0, "hello", null, ct).ConfigureAwait(false);
+                        Check.Equal(ContentFormEnum.Pieces, first.ContentForm, "a range write commits a piece list");
+                        Check.Equal("hello", await ReadAllAsync(stack, container, "f", ct).ConfigureAwait(false), "first range");
+
+                        ContentCommitResult second = await WriteRangeAsync(stack, container, "f", 10, "world", null, ct).ConfigureAwait(false);
+                        Check.Equal(first.ObjectId, second.ObjectId, "same object");
+                        Check.Equal(15L, second.SizeBytes, "size grows to the end of the write");
+                        Check.Equal(2, second.PieceCount, "two pieces and a hole");
+                        Check.Equal("hello\0\0\0\0\0world", await ReadAllAsync(stack, container, "f", ct).ConfigureAwait(false), "the hole reads as zeros");
+                        Check.Equal("lo\0\0\0\0\0wo", await ReadRangeAsync(stack, container, "f", 3, 9, ct).ConfigureAwait(false), "a range across pieces and the hole");
+
+                        ContentCommitResult third = await WriteRangeAsync(stack, container, "f", 3, "LOW", null, ct).ConfigureAwait(false);
+                        Check.Equal("helLOW\0\0\0\0world", await ReadAllAsync(stack, container, "f", ct).ConfigureAwait(false), "an overwrite inside and across a piece");
+                        Check.True(third.ChangeCounter > second.ChangeCounter, "the change counter moves");
+                        Extent current = (await stack.Db.Extents.ReadActiveAsync(containerId, "f", ct).ConfigureAwait(false))!;
+                        Check.Equal(ContentEtag.For(current.ObjectId, current.Version), current.Etag ?? String.Empty, "a piece list's entity tag is its object ID and change counter");
+                    }),
+
+                    DbTest.StackCase("UnifiedStorage", "RangeOverExtent", "A range write over a whole-object write references the extent instead of copying it", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string containerId = await ContainerIdAsync(stack, container, ct).ConfigureAwait(false);
+                        await WriteAsync(stack, container, "o", "abcdefghij", ct).ConfigureAwait(false);
+                        Extent before = (await stack.Db.Extents.ReadActiveAsync(containerId, "o", ct).ConfigureAwait(false))!;
+                        ContentCommitResult result = await WriteRangeAsync(stack, container, "o", 2, "XY", null, ct).ConfigureAwait(false);
+                        Check.Equal(before.ObjectId, result.ObjectId, "same object");
+                        Check.Equal(3, result.PieceCount, "head and tail of the extent around the new piece");
+                        Check.Equal("abXYefghij", await ReadAllAsync(stack, container, "o", ct).ConfigureAwait(false), "content");
+                        Extent after = (await stack.Db.Extents.ReadActiveAsync(containerId, "o", ct).ConfigureAwait(false))!;
+                        List<ContentPiece> pieces = await stack.Db.Extents.ReadPiecesAsync(after.Id, ct).ConfigureAwait(false);
+                        if (stack.Target == TestTargetEnum.Durable)
+                        {
+                            Check.Equal(before.Id, pieces[0].ExtentId, "the head names the earlier extent");
+                            Check.Equal(before.Id, pieces[2].ExtentId, "the tail names the earlier extent");
+                        }
+                    }),
+
+                    DbTest.StackCase("UnifiedStorage", "InlineAndResize", "Small content is stored inline when asked, grows into pieces, and resizes", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        ContentCommitOptions inline = new ContentCommitOptions { AllowInline = true };
+                        ContentCommitResult small = await stack.Writes.WriteContentAsync(container, "s", new MemoryStream(Encoding.UTF8.GetBytes("tiny")), inline, ct).ConfigureAwait(false);
+                        Check.Equal(ContentFormEnum.Inline, small.ContentForm, "inline when it fits and the caller asks");
+                        Check.Equal("tiny", await ReadAllAsync(stack, container, "s", ct).ConfigureAwait(false), "inline content");
+                        ContentCommitResult notInline = await stack.Writes.WriteContentAsync(container, "p", new MemoryStream(Encoding.UTF8.GetBytes("tiny")), null, ct).ConfigureAwait(false);
+                        Check.Equal(ContentFormEnum.Pieces, notInline.ContentForm, "not inline unless asked");
+
+                        string big = new string('z', (int)stack.Settings.Files.InlineMaxBytes + 10);
+                        ContentCommitResult grown = await stack.Writes.WriteRangeAsync(container, "s", 4, new MemoryStream(Encoding.UTF8.GetBytes(big)), inline, ct).ConfigureAwait(false);
+                        Check.Equal(ContentFormEnum.Pieces, grown.ContentForm, "past Files.InlineMaxBytes it becomes a piece list");
+                        Check.Equal("tiny" + big, await ReadAllAsync(stack, container, "s", ct).ConfigureAwait(false), "inline bytes kept in a piece");
+
+                        ContentCommitResult cut = await stack.Writes.SetSizeAsync(container, "s", 6, null, ct).ConfigureAwait(false);
+                        Check.Equal(6L, cut.SizeBytes, "truncated");
+                        Check.Equal("tinyzz", await ReadAllAsync(stack, container, "s", ct).ConfigureAwait(false), "truncated content");
+                        await stack.Writes.SetSizeAsync(container, "s", 9, null, ct).ConfigureAwait(false);
+                        Check.Equal("tinyzz\0\0\0", await ReadAllAsync(stack, container, "s", ct).ConfigureAwait(false), "extended with a hole");
+                    }),
+
+                    DbTest.StackCase("UnifiedStorage", "VersionedRanges", "In a versioned container each content commit is a version and older versions still read", async (stack, ct) =>
+                    {
+                        string container = await NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await stack.Containers.SetVersioningAsync(container, ContainerVersioningStateEnum.Enabled, ct).ConfigureAwait(false);
+                        await WriteAsync(stack, container, "v", "0123456789", ct).ConfigureAwait(false);
+                        ObjectMetadata? original = await stack.Reads.ReadMetadataAsync(container, "v", ct).ConfigureAwait(false);
+                        await WriteRangeAsync(stack, container, "v", 0, "AB", null, ct).ConfigureAwait(false);
+                        Check.Equal("AB23456789", await ReadAllAsync(stack, container, "v", ct).ConfigureAwait(false), "current");
+                        await using (ObjectReadHandle? old = await stack.Reads.ReadVersionAsync(container, "v", original!.VersionId, null, null, ct).ConfigureAwait(false))
+                        {
+                            Check.NotNull(old, "the earlier version");
+                            Check.Equal("0123456789", await DrainAsync(old!.Payload, ct).ConfigureAwait(false), "the earlier version reads its own bytes");
+                        }
                     })
                 });
         }
@@ -182,6 +280,88 @@ namespace Test.Shared.Suites
         {
             MemoryStream ms = new MemoryStream(Encoding.UTF8.GetBytes(payload));
             return stack.Writes.WriteAsync(container, key, ms, "text/plain", null, null, null, false, ct);
+        }
+
+        /// <summary>
+        /// Require a key's current version to be the single-extent fast path.
+        /// </summary>
+        /// <param name="stack">Service stack.</param>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal static async Task RequireFastPathAsync(ServiceStack stack, string containerId, string key, CancellationToken ct)
+        {
+            Extent? extent = await stack.Db.Extents.ReadActiveAsync(containerId, key, ct).ConfigureAwait(false);
+            Check.NotNull(extent, key + " exists");
+            Check.Equal(ContentFormEnum.Extent, extent!.ContentForm, key + " is one extent");
+            Check.True(extent.InlineContent == null, key + " has no inline bytes");
+            Check.True(!String.IsNullOrEmpty(extent.StorageLocation), key + " has a file");
+            List<ContentPiece> pieces = await stack.Db.Extents.ReadPiecesAsync(extent.Id, ct).ConfigureAwait(false);
+            Check.Equal(0, pieces.Count, key + " has no piece rows");
+        }
+
+        /// <summary>
+        /// Write text at an offset.
+        /// </summary>
+        /// <param name="stack">Service stack.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="offset">Offset.</param>
+        /// <param name="text">Text.</param>
+        /// <param name="options">Options, or null.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        internal static Task<ContentCommitResult> WriteRangeAsync(ServiceStack stack, string container, string key, long offset, string text, ContentCommitOptions? options, CancellationToken ct)
+        {
+            return stack.Writes.WriteRangeAsync(container, key, offset, new MemoryStream(Encoding.UTF8.GetBytes(text)), options, ct);
+        }
+
+        /// <summary>
+        /// Read a whole object as text.
+        /// </summary>
+        /// <param name="stack">Service stack.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>Text.</returns>
+        internal static Task<string> ReadAllAsync(ServiceStack stack, string container, string key, CancellationToken ct)
+        {
+            return ReadRangeAsync(stack, container, key, null, null, ct);
+        }
+
+        /// <summary>
+        /// Read a range of an object as text.
+        /// </summary>
+        /// <param name="stack">Service stack.</param>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="offset">Offset, or null.</param>
+        /// <param name="count">Count, or null.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>Text.</returns>
+        internal static async Task<string> ReadRangeAsync(ServiceStack stack, string container, string key, long? offset, long? count, CancellationToken ct)
+        {
+            await using (ObjectReadHandle? handle = await stack.Reads.ReadAsync(container, key, offset, count, ct).ConfigureAwait(false))
+            {
+                if (handle == null) throw new InvalidOperationException("key " + key + " missing");
+                return await DrainAsync(handle.Payload, ct).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Read a stream to its end as text.
+        /// </summary>
+        /// <param name="payload">Stream.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>Text.</returns>
+        internal static async Task<string> DrainAsync(Stream payload, CancellationToken ct)
+        {
+            using (MemoryStream ms = new MemoryStream())
+            {
+                await payload.CopyToAsync(ms, ct).ConfigureAwait(false);
+                return Encoding.UTF8.GetString(ms.ToArray());
+            }
         }
 
         #endregion

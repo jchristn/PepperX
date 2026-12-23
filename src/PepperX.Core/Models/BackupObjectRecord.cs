@@ -221,6 +221,19 @@ namespace PepperX.Core.Models
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public ObjectAttributes? Attributes { get; set; } = null;
 
+        /// <summary>
+        /// The object's ID (FILE_PROTOCOLS_PLAN.md, "Identity"), or 0 (not written) in a record taken before 0.7.0.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public long ObjectId { get; set; } = 0;
+
+        /// <summary>
+        /// How the version's content is stored, or null (not written) for one whole extent, the form of every record taken
+        /// before 0.7.0. A version with another form has no file of its own: its bytes are read through its row.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ContentFormEnum? ContentForm { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -281,7 +294,9 @@ namespace PepperX.Core.Models
                 State = extent.State == ExtentStateEnum.Noncurrent || extent.State == ExtentStateEnum.DeleteMarker ? extent.State : ExtentStateEnum.Active,
                 IsDeleteMarker = extent.IsDeleteMarker,
                 NoncurrentSinceUtc = extent.NoncurrentSinceUtc,
-                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes)
+                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes),
+                ObjectId = extent.ObjectId,
+                ContentForm = extent.ContentForm == ContentFormEnum.Extent ? null : extent.ContentForm
             };
         }
 

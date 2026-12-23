@@ -34,6 +34,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private const string _IsLatest = "NOT EXISTS (SELECT 1 FROM extents n WHERE n.container_id = e.container_id AND n.object_key = e.object_key AND n.version_seq > e.version_seq AND n.state IN ('Active', 'Noncurrent', 'DeleteMarker'))";
         // Key locks one sweep statement takes: PostgreSQL's lock table holds about 6,400 at its default settings.
         private const int _SweepLocks = 500;
+        private static readonly Serialization.PepperXSerializer _Json = new Serialization.PepperXSerializer();
         private readonly NpgsqlDataSource _DataSource;
         private readonly NpgsqlDataSource _IntentSource;
 
@@ -1081,6 +1082,32 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<List<ContentPiece>> ReadPiecesAsync(string versionRowId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(versionRowId)) throw new ArgumentNullException(nameof(versionRowId));
+            List<ContentPiece> pieces = new List<ContentPiece>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ContentPieceQueries.ReadPieces))
+            {
+                cmd.Parameters.AddWithValue("id", versionRowId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) pieces.Add(Queries.ContentPieceQueries.Read(reader));
+                }
+            }
+            return pieces;
+        }
+
+        /// <inheritdoc />
+        public async Task<long> AllocateObjectIdAsync(CancellationToken token = default)
+        {
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT nextval('object_id_seq');"))
+            {
+                object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return Convert.ToInt64(value);
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<bool> RecordPendingAsync(Extent pending, CancellationToken token = default)
         {
             if (pending == null) throw new ArgumentNullException(nameof(pending));
@@ -1629,6 +1656,57 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             return Math.Max(requested, next);
         }
 
+        private static async Task<long> NextObjectIdAsync(NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT nextval('object_id_seq');", connection, tx))
+            {
+                return Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false));
+            }
+        }
+
+        /// <summary>
+        /// The rest of a content commit (FILE_PROTOCOLS_PLAN.md FP1.3), in the transaction that inserts the version row: the
+        /// data extents written for it become state Piece, its pieces are inserted, and its manifest record is queued. One
+        /// round trip; nothing for a whole-object write.
+        /// </summary>
+        private static async Task CommitContentAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, ExtentStateEnum state, CancellationToken token)
+        {
+            bool data = extent.CommitDataExtents != null && extent.CommitDataExtents.Count > 0;
+            bool pieces = extent.CommitPieces != null && extent.CommitPieces.Count > 0;
+            bool record = extent.Manifested && state == ExtentStateEnum.Active;
+            if (!data && !pieces && !record) return;
+
+            await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
+            {
+                NpgsqlBatchCommand? promote = null;
+                if (data)
+                {
+                    promote = new NpgsqlBatchCommand(Queries.ContentPieceQueries.PromoteData);
+                    Queries.ContentPieceQueries.AddDataParameters(promote, extent.CommitDataExtents!);
+                    batch.BatchCommands.Add(promote);
+                }
+                if (pieces)
+                {
+                    NpgsqlBatchCommand insert = new NpgsqlBatchCommand(Queries.ContentPieceQueries.InsertPieces);
+                    Queries.ContentPieceQueries.AddPieceParameters(insert, extent.Id, extent.CommitPieces!);
+                    batch.BatchCommands.Add(insert);
+                }
+                if (record)
+                {
+                    NpgsqlBatchCommand queue = new NpgsqlBatchCommand(Queries.ContentPieceQueries.QueueRecord);
+                    queue.Parameters.AddWithValue("cid", extent.ContainerId);
+                    queue.Parameters.AddWithValue("oid", extent.ObjectId);
+                    queue.Parameters.AddWithValue("rec", _Json.SerializeJson(Storage.Manifest.ManifestRecord.ForVersion(extent, extent.CommitPieces), false) ?? "{}");
+                    batch.BatchCommands.Add(queue);
+                }
+                await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+
+                // A data extent's intent the janitor reclaimed (with its file) cannot be committed.
+                if (promote != null && promote.RecordsAffected != extent.CommitDataExtents!.Count)
+                    throw new ConcurrentModificationException("A data extent of key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' was reclaimed before the write committed; retry the operation.");
+            }
+        }
+
         private static string PrefixColumns()
         {
             return "e.id, e.container_id, e.object_key, e.state, e.size_bytes, e.sha256, e.md5, e.etag, e.content_type, e.storage_driver, e.storage_location, e.has_metadata_object, e.created_utc, e.last_update_utc, e.expires_utc, e.value_type, e.version, e.member_count, e.member_bytes, e.snapshot_utc, e.encoding_hint, e.source_extent_id, e.file_extent_id, e.version_id, e.version_seq, e.is_delete_marker, e.noncurrent_since_utc, " +
@@ -1649,6 +1727,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 // consume above rolled back with it) consumes the intent again; the caller marks it Active once
                 // the write commits.
                 state = ExtentStateEnum.Active;
+            }
+
+            // A piece list has no whole-object digest: its entity tag is its object ID and change counter, so a new object
+            // takes its object ID first.
+            if (extent.ContentForm == ContentFormEnum.Pieces)
+            {
+                if (extent.ObjectId == 0) extent.ObjectId = await NextObjectIdAsync(connection, tx, token).ConfigureAwait(false);
+                extent.Etag = Helpers.ContentEtag.For(extent.ObjectId, extent.Version);
             }
 
             // One round trip: the intent row becomes the live row, or (a structured value) is consumed and a row inserted.
@@ -1725,6 +1811,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 // The version order (migration v8): the database sequence assigns it when the row is inserted.
                 extent.VersionSequence = Convert.ToInt64(sequence);
             }
+
+            await CommitContentAsync(connection, tx, extent, state, token).ConfigureAwait(false);
 
             foreach (string label in extent.Labels)
             {

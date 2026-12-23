@@ -450,6 +450,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 RequireCondition(old, newExtent.Key, condition);
                 result.Replaced = old != null;
                 AssignIdentity(container, newExtent, old);
+                ResolveMemoryPieces(newExtent);
 
                 // A new extent marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
                 // keeps the version ID): the old entry is replaced outright, nothing becomes noncurrent.
@@ -462,6 +463,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 {
                     MemoryEntry entry = Insert(container, newExtent, old, sameVersion);
                     CopyBack(entry, newExtent);
+                    ReleaseDataRecords(newExtent);
                     if (old != null) result.ReclaimedIds.Add(old.ExtentId);
                     return result;
                 }
@@ -477,6 +479,7 @@ namespace PepperX.Core.Database.Memory.Implementations
 
                 _Store.CommitEntry(container, prepared);
                 CopyBack(prepared, newExtent);
+                ReleaseDataRecords(newExtent);
                 return result;
             }
         }
@@ -935,7 +938,39 @@ namespace PepperX.Core.Database.Memory.Implementations
                 value = EmptyValue(extent.ValueType);
             }
 
-            return _Store.PrepareEntry(metadata, value, objectBytes, 0);
+            MemoryEntry entry = _Store.PrepareEntry(metadata, value, objectBytes, 0);
+
+            // A piece list has no whole-object digest: its entity tag is its object ID and change counter (FP1.3).
+            if (metadata.ContentForm == ContentFormEnum.Pieces) metadata.Etag = Helpers.ContentEtag.For(metadata.ObjectId, entry.Version);
+            return entry;
+        }
+
+        // FP1.8: in memory a piece holds the immutable payload it reads, so no file needs keeping for it. The payload of a
+        // data extent written for the commit, or of the version a piece reads from, is taken before that record can go.
+        private void ResolveMemoryPieces(Extent extent)
+        {
+            if (extent.ContentForm != ContentFormEnum.Pieces || extent.CommitPieces == null) return;
+            List<ContentPiece> pieces = new List<ContentPiece>(extent.CommitPieces.Count);
+            foreach (ContentPiece piece in extent.CommitPieces)
+            {
+                ContentPiece resolved = piece.Clone();
+                if (resolved.MemorySource == null)
+                {
+                    MemoryPayloadRecord record;
+                    if (!_Store.TryGetPayloadRecord(resolved.StorageLocation, out record))
+                        throw new ConcurrentModificationException("The bytes of a piece of key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' are gone; retry the operation.");
+                    resolved.MemorySource = record.Payload;
+                }
+                pieces.Add(resolved);
+            }
+            extent.StoredPieces = pieces;
+        }
+
+        // The data extents' bytes now belong to the version that holds them: their staged records go.
+        private void ReleaseDataRecords(Extent extent)
+        {
+            if (extent.CommitDataExtents == null) return;
+            foreach (Extent data in extent.CommitDataExtents) _Store.RemovePayloadRecord(data.StorageLocation);
         }
 
         // A new value of a key keeps the key's object ID and, unless its writer set them, the object's attributes and birth

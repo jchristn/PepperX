@@ -428,9 +428,14 @@ namespace PepperX.Core.Models
         internal System.Collections.Generic.List<Extent>? CommitDataExtents { get; set; } = null;
 
         /// <summary>
-        /// Manifest record to queue in the transaction that commits the row, or null.
+        /// A data extent being committed: the CRC32C of its bytes.
         /// </summary>
-        internal string? CommitManifestRecord { get; set; } = null;
+        internal uint? CommitCrc32c { get; set; } = null;
+
+        /// <summary>
+        /// A data extent being committed: where its bytes go in the object.
+        /// </summary>
+        internal long CommitObjectOffset { get; set; } = 0;
 
         /// <summary>
         /// Whether <see cref="Posix"/> was set by the caller. Otherwise a new version of an existing object takes the

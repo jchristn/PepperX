@@ -105,6 +105,12 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// Memory mode: the immutable payload that holds the bytes (the piece reads it at <see cref="ExtentOffset"/>). Null in
+        /// Durable mode. Copies of the piece share it.
+        /// </summary>
+        internal PepperX.Core.Memory.MemoryPayload? MemorySource { get; set; } = null;
+
+        /// <summary>
         /// One past the piece's last byte in the object.
         /// </summary>
         public long ObjectEnd
@@ -168,7 +174,8 @@ namespace PepperX.Core.Models
             return new ContentPiece(_ObjectOffset, _Length, _ExtentId, _ExtentOffset, Crc32c)
             {
                 StorageDriver = StorageDriver,
-                StorageLocation = _StorageLocation
+                StorageLocation = _StorageLocation,
+                MemorySource = MemorySource
             };
         }
 

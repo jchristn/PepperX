@@ -330,21 +330,29 @@ namespace PepperX.Core.Database.Postgresql
                 @"CREATE INDEX IF NOT EXISTS ix_manifest_queue_container ON manifest_queue (container_id, id);",
                 @"CREATE INDEX IF NOT EXISTS ix_manifest_queue_object ON manifest_queue (object_id, xid);",
 
-                // Which segments still hold records a rebuild needs: each object's last checkpoint and the records after it.
-                @"CREATE TABLE IF NOT EXISTS manifest_objects (
-                    object_id bigint PRIMARY KEY,
+                // The segments written for each container: deltas, and checkpoints (the full manifested state of the container),
+                // after which every earlier segment is retired.
+                @"CREATE SEQUENCE IF NOT EXISTS manifest_segment_seq;",
+                @"CREATE TABLE IF NOT EXISTS manifest_segments (
                     container_id varchar(64) NOT NULL,
-                    checkpoint_segment bigint NOT NULL,
-                    last_segment bigint NOT NULL,
-                    records_since_checkpoint integer NOT NULL DEFAULT 0,
-                    released boolean NOT NULL DEFAULT false
+                    segment bigint NOT NULL,
+                    checkpoint boolean NOT NULL DEFAULT false,
+                    records integer NOT NULL DEFAULT 0,
+                    created_utc timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (container_id, segment)
                 );",
-                @"CREATE INDEX IF NOT EXISTS ix_manifest_objects_container ON manifest_objects (container_id, checkpoint_segment);",
 
-                // When a manifested object's current row stops being current, and no manifested row replaced it in the same
+                // When a manifested object's current row stops being current and no manifested row replaced it in the same
                 // transaction, a release record says the object is gone (Deleted) or that its extent header describes it again.
+                // When a manifested version row is destroyed, a purge record says a rebuild must not bring it back.
                 @"CREATE OR REPLACE FUNCTION pepperx_manifest_release() RETURNS trigger LANGUAGE plpgsql AS $$
                 BEGIN
+                    IF TG_OP = 'DELETE' AND OLD.state <> 'Active' THEN
+                        INSERT INTO manifest_queue (container_id, object_id, record) VALUES (OLD.container_id, OLD.object_id,
+                            jsonb_build_object('Kind', 'Purge', 'ObjectId', OLD.object_id, 'ContainerId', OLD.container_id,
+                                'VersionRowId', OLD.id, 'ChangeCounter', OLD.version));
+                        RETURN NULL;
+                    END IF;
                     IF EXISTS (SELECT 1 FROM extents a WHERE a.object_id = OLD.object_id AND a.state = 'Active' AND a.manifested) THEN
                         RETURN NULL;
                     END IF;
@@ -354,9 +362,8 @@ namespace PepperX.Core.Database.Postgresql
                     END IF;
                     INSERT INTO manifest_queue (container_id, object_id, record) VALUES (OLD.container_id, OLD.object_id,
                         jsonb_build_object('Kind', 'Release', 'ObjectId', OLD.object_id, 'ContainerId', OLD.container_id,
-                            'KeyBase64', encode(OLD.object_key, 'base64'), 'ChangeCounter', OLD.version + 1,
-                            'Deleted', NOT EXISTS (SELECT 1 FROM extents a WHERE a.object_id = OLD.object_id AND a.state = 'Active'),
-                            'CommittedUtc', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD""T""HH24:MI:SS.US""Z""')));
+                            'VersionRowId', OLD.id, 'ChangeCounter', OLD.version,
+                            'Deleted', NOT EXISTS (SELECT 1 FROM extents a WHERE a.object_id = OLD.object_id AND a.state = 'Active')));
                     RETURN NULL;
                 END;
                 $$;",
@@ -365,7 +372,7 @@ namespace PepperX.Core.Database.Postgresql
                 @"CREATE CONSTRAINT TRIGGER trg_extents_manifest_release_update AFTER UPDATE OF state ON extents DEFERRABLE INITIALLY DEFERRED
                     FOR EACH ROW WHEN (OLD.manifested AND OLD.state = 'Active' AND NEW.state <> 'Active') EXECUTE FUNCTION pepperx_manifest_release();",
                 @"CREATE CONSTRAINT TRIGGER trg_extents_manifest_release_delete AFTER DELETE ON extents DEFERRABLE INITIALLY DEFERRED
-                    FOR EACH ROW WHEN (OLD.manifested AND OLD.state = 'Active') EXECUTE FUNCTION pepperx_manifest_release();"
+                    FOR EACH ROW WHEN (OLD.manifested AND OLD.state IN ('Active', 'Noncurrent', 'Deleting', 'Retained')) EXECUTE FUNCTION pepperx_manifest_release();"
             };
         }
 

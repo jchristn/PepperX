@@ -75,6 +75,7 @@ namespace PepperX.Core.Services
         private const int _MaxContainerNames = 1000;
         private readonly string _Header = "[BackupService] ";
         private readonly IMetadataDatabaseDriver _Db;
+        private readonly ContentResolver _Content;
         private readonly IExtentStorageDriver _Storage;
         private readonly FunctionBackupService? _Functions = null;
         private readonly BackupSettings _Settings;
@@ -112,6 +113,7 @@ namespace PepperX.Core.Services
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            _Content = new ContentResolver(db, storage);
             _Settings = settings.Backups;
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Deletes = deletes ?? throw new ArgumentNullException(nameof(deletes));
@@ -773,6 +775,12 @@ namespace PepperX.Core.Services
             foreach (BackupObjectRecord obj in export.Objects)
             {
                 if (obj.IsDeleteMarker || String.IsNullOrEmpty(obj.FileExtentId) || extents.ContainsKey(obj.FileExtentId)) continue;
+                if (obj.ContentForm.HasValue && obj.ContentForm.Value != ContentFormEnum.Extent)
+                {
+                    // A piece list or inline content has no file the export can name; a rebuild restores it from the manifests.
+                    Warn(result.Warnings, "Key '" + RedisKeyCodec.Display(obj.Key) + "' is stored as " + obj.ContentForm.Value + " and is restored from the object manifests, not from this export.");
+                    continue;
+                }
                 if (!await DriverOf(obj).ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
                 {
                     Warn(result.Warnings, "The file of key '" + RedisKeyCodec.Display(obj.Key) + "' (" + obj.StorageLocation + ") is missing from storage.");
@@ -848,14 +856,18 @@ namespace PepperX.Core.Services
 
             // Sharing the file costs nothing, but a rebuild from storage alone finds in a file only the key and container that its
             // header names. Anywhere else, or behind a newer version, the object gets a file of its own.
-            ExtentHeader source = await DriverOf(obj).ReadHeaderAsync(obj.StorageLocation, token).ConfigureAwait(false);
-            bool shares = String.Equals(source.ContainerId, target.Id, StringComparison.Ordinal) && String.Equals(source.Key, obj.Key, StringComparison.Ordinal)
+            // FP1.3: inline content and piece lists have no file to share; they are copied into a file of their own.
+            bool hasFile = !obj.ContentForm.HasValue || obj.ContentForm.Value == ContentFormEnum.Extent;
+            ExtentHeader source = hasFile
+                ? await DriverOf(obj).ReadHeaderAsync(obj.StorageLocation, token).ConfigureAwait(false)
+                : new ExtentHeader { ExtentId = obj.ExtentId, ContainerId = obj.ContainerId, Key = obj.Key };
+            bool shares = hasFile && String.Equals(source.ContainerId, target.Id, StringComparison.Ordinal) && String.Equals(source.Key, obj.Key, StringComparison.Ordinal)
                 && await backups.CanShareFileAsync(restored.FileExtentId, target.Id, obj.Key, target.IsVersioned, token).ConfigureAwait(false);
 
             _Cache.Get(target.Id)?.Remove(obj.Key);
             string? oldId = shares
                 ? await ReplaceSharingAsync(restored, source, token).ConfigureAwait(false)
-                : await ReplaceWithCopyAsync(restored, source, target, token).ConfigureAwait(false);
+                : await ReplaceWithCopyAsync(restored, source, target, obj, token).ConfigureAwait(false);
             _Cache.Get(target.Id)?.Remove(obj.Key);
 
             if (oldId != null)
@@ -909,7 +921,7 @@ namespace PepperX.Core.Services
         /// <summary>
         /// Make a restored string live on a copy of the file that the backup kept, with a header for its own container and version.
         /// </summary>
-        private async Task<string?> ReplaceWithCopyAsync(Extent restored, ExtentHeader source, Container target, CancellationToken token)
+        private async Task<string?> ReplaceWithCopyAsync(Extent restored, ExtentHeader source, Container target, BackupObjectRecord obj, CancellationToken token)
         {
             string from = restored.StorageLocation;
             IExtentStorageDriver fromDriver = _Storage.For(restored);
@@ -946,7 +958,10 @@ namespace PepperX.Core.Services
             await _Db.Extents.RecordPendingAsync(intent, token).ConfigureAwait(false);
             try
             {
-                await using (ExtentPayloadStream stream = await fromDriver.OpenReadAsync(from, true, token).ConfigureAwait(false))
+                bool hasFile = !obj.ContentForm.HasValue || obj.ContentForm.Value == ContentFormEnum.Extent;
+                await using (ExtentPayloadStream stream = hasFile
+                    ? await fromDriver.OpenReadAsync(from, true, token).ConfigureAwait(false)
+                    : await _Content.OpenRecordAsync(obj, null, null, true, token).ConfigureAwait(false))
                 {
                     await _Storage.WriteAsync(header, stream, token).ConfigureAwait(false);
                 }

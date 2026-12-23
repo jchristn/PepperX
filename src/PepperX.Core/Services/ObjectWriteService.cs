@@ -30,7 +30,7 @@ namespace PepperX.Core.Services
     /// replace that tombstones any prior extent (destroyed asynchronously). Metadata updates are performed as
     /// an extent rewrite because extents are immutable.
     /// </summary>
-    public sealed class ObjectWriteService
+    public sealed partial class ObjectWriteService
     {
         #region Public-Members
 
@@ -62,6 +62,7 @@ namespace PepperX.Core.Services
         private readonly LoggingModule? _Logging;
         private readonly ObjectEventBus? _Events;
         private readonly S3Settings _S3Settings;
+        private readonly FilesSettings _FilesSettings;
         private readonly string _Header = "[ObjectWriteService] ";
         // Writes that could not be abandoned because PostgreSQL did not answer.
         private readonly AbandonedWrites _Abandoned;
@@ -90,6 +91,7 @@ namespace PepperX.Core.Services
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _StorageSettings = settings.Storage;
             _S3Settings = settings.S3;
+            _FilesSettings = settings.Files;
             _ReadService = readService ?? throw new ArgumentNullException(nameof(readService));
             _DeleteService = deleteService ?? throw new ArgumentNullException(nameof(deleteService));
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
@@ -939,7 +941,8 @@ namespace PepperX.Core.Services
                         ExtentWriteResult result = await _Storage.WriteAsync(header, (Stream?)capture ?? handle.Payload, token).ConfigureAwait(false);
                         writtenLocation = result.Location;
                         newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
-                        newExtent.Etag = existing.Etag;
+                        // A piece list's entity tag names its object and change counter; the rewritten single extent has an MD5.
+                        newExtent.Etag = existing.ContentForm == ContentFormEnum.Pieces ? null : existing.Etag;
                         newExtent.ExpiresUtc = existing.ExpiresUtc;
                         // A metadata update rewrites the current version in place: it keeps its version ID and creates
                         // no new version (S3 tagging and metadata semantics).
