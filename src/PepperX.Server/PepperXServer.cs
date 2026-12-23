@@ -357,7 +357,7 @@ namespace PepperX.Server
             _ManifestWriter = ManifestWriterService.For(_Db, _Storage, _Settings, _Logging);
             if (_ManifestWriter != null)
             {
-                writes.ManifestFlush = _ManifestWriter.FlushContainerAsync;
+                writes.ManifestFlush = _ManifestWriter.FlushObjectAsync;
                 _ManifestWriter.Start();
             }
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);

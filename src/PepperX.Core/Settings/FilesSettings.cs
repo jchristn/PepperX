@@ -55,6 +55,11 @@ namespace PepperX.Core.Settings
         public const int ManifestMinimumIntervalSeconds = 1;
 
         /// <summary>
+        /// Milliseconds between checks while a commit waits for a manifest record another controller is writing (F21).
+        /// </summary>
+        public const int ManifestFlushPollMs = 10;
+
+        /// <summary>
         /// The logical piece size of content, in bytes, for containers created after a change: whole-object writes are
         /// described as pieces of this size and partial writes land in chunks of it (F3). 1 MiB to 64 MiB, default 4 MiB.
         /// A container keeps the size it was created with.

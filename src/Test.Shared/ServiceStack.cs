@@ -136,7 +136,7 @@ namespace Test.Shared
             Features = new ClusterFeatureService(db, settings, nodeId, storage is PepperX.Core.Storage.Distributed.DistributedExtentStorageDriver distributed ? () => distributed.Cluster.Topology : null);
             writes.MultiPieceGate = Features.RequireContentFormsAsync;
             ManifestWriter = ManifestWriterService.For(db, storage, settings);
-            if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushContainerAsync;
+            if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushObjectAsync;
         }
 
         #endregion

@@ -30,10 +30,12 @@ namespace PepperX.Core.Services
         public Func<CancellationToken, Task>? MultiPieceGate { get; set; } = null;
 
         /// <summary>
-        /// Writes a container's queued manifest records to the storage nodes now, for a commit with
-        /// <see cref="ContentCommitOptions.SyncManifest"/>, or null when nothing writes manifests (Memory mode).
+        /// Writes the queued manifest records of an object (container identifier, object ID) to the storage nodes and returns
+        /// once none is left queued, for a commit with <see cref="ContentCommitOptions.SyncManifest"/> or inline content
+        /// (F21), or null when nothing writes manifests (Memory mode). It runs after the database commit; see
+        /// <see cref="FlushManifestAsync"/> for why.
         /// </summary>
-        public Func<string, CancellationToken, Task>? ManifestFlush { get; set; } = null;
+        public Func<string, long, CancellationToken, Task>? ManifestFlush { get; set; } = null;
 
         #endregion
 
@@ -113,7 +115,7 @@ namespace PepperX.Core.Services
             ValidatePosix(posix, nameof(update));
             Extent? updated = await _Db.Extents.SetPosixAsync(container.Id, key, posix, token).ConfigureAwait(false);
             if (updated == null) throw new ObjectNotFoundException(containerName, key);
-            if (syncManifest && ManifestFlush != null) await ManifestFlush.Invoke(container.Id, token).ConfigureAwait(false);
+            if (syncManifest) await FlushManifestAsync(container.Id, updated.ObjectId, updated.Version, token).ConfigureAwait(false);
             return updated;
         }
 
@@ -215,7 +217,7 @@ namespace PepperX.Core.Services
                     _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, row.Id, row.SizeBytes, row.ExpiresUtc);
                     // F21: inline content lives only in the row and its manifest record, so the record is on the storage nodes
                     // before the write is acknowledged, and a small object is as rebuildable as it was in 0.6.0.
-                    if ((options.SyncManifest || row.ContentForm == ContentFormEnum.Inline) && ManifestFlush != null) await ManifestFlush.Invoke(container.Id, token).ConfigureAwait(false);
+                    if (options.SyncManifest || row.ContentForm == ContentFormEnum.Inline) await FlushManifestAsync(container.Id, row.ObjectId, row.Version, token).ConfigureAwait(false);
 
                     return new ContentCommitResult
                     {
@@ -290,6 +292,36 @@ namespace PepperX.Core.Services
                 Gid = container.DefaultGid ?? _FilesSettings.DefaultGid
             };
             return PosixAttributes.NullIfDefault(posix);
+        }
+
+        /// <summary>
+        /// F21: write a committed version's manifest record to the storage nodes before the write is acknowledged.
+        /// </summary>
+        /// <remarks>
+        /// The record is written after the database commit, not before, and this order is safe. The record is queued in the
+        /// commit's own transaction, so once the commit returns it is as durable as the row (the database is the source of
+        /// truth while it lives), and the background manifest writer writes it even if this flush fails. Writing it before the
+        /// commit is not harmless: the change counter and version row are assigned by the commit, and a record for a commit
+        /// that then fails (a lost condition, a conflict) would describe a version that never existed, which a rebuild could
+        /// restore over the real one by change counter. The flush only shortens the window in which losing the whole database
+        /// would lose the version. When it fails, the caller learns that the write is committed
+        /// (<see cref="ManifestPendingException"/>), so it does not repeat a write that already happened.
+        /// </remarks>
+        private async Task FlushManifestAsync(string containerId, long objectId, long changeCounter, CancellationToken token)
+        {
+            if (ManifestFlush == null) return;
+            try
+            {
+                await ManifestFlush.Invoke(containerId, objectId, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new ManifestPendingException(objectId, changeCounter, null);
+            }
+            catch (Exception ex)
+            {
+                throw new ManifestPendingException(objectId, changeCounter, ex);
+            }
         }
 
         /// <summary>

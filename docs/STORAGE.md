@@ -692,7 +692,12 @@ janitor reclaims a data extent once nothing does.
 A database row is not enough to rebuild a piece list or inline content from the storage nodes, so every change to either, and every
 attribute change, queues a **manifest record** in the same transaction. Each controller writes queued records to the storage nodes in
 segments (system extents of kind `ObjectManifest`, kept under the container's protection policy), at most
-`Storage.StructuredSnapshotDelaySeconds` after the change; inline content waits for its record before the write is acknowledged. After
+`Storage.StructuredSnapshotDelaySeconds` after the change; inline content waits for its record before the write is acknowledged. That
+record is written after the database commit, which is safe: it is queued in the commit's own transaction, so it is already as durable
+as the row, and a record written before the commit could describe a version whose commit then failed. The wait covers a record another
+controller is writing, up to `Storage.Distributed.WriteTimeoutMs`. If the record cannot be written in that time the write is still
+committed and readable, and the answer is `503 StorageUnavailable` with `"Committed": true`, the object ID, and the change counter in
+the error's `Context`: the record is written in the background, and a client must not repeat a write that is not idempotent. After
 `Files.ManifestCheckpointEvery` segments a container gets a checkpoint segment with its whole state, and earlier segments are deleted. A
 rebuild (`POST /v1.0/admin/rehydrate`) reads the segments after the extent headers and restores piece lists, inline content, attribute
 changes, and object IDs; for each object the newer of the record and the header (by change counter) wins. The report counts

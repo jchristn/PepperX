@@ -75,6 +75,10 @@ All notable changes to PepperX are documented here. The format follows
 - **Repair no longer brings back a deleted file-protocol version.** A `Repair` rehydration reads the manifest records still
   queued (not yet written to a segment) along with the segments, and checks again for a queued purge just before it puts a missing
   version back, so a piece-list or inline object deleted moments before is not resurrected.
+- **A write waiting for its manifest record says so when the record is late (F21).** Inline content (and any commit that asks for
+  its manifest record) still waits for the record after the database commit, now also when another controller is writing it, up to
+  `Storage.Distributed.WriteTimeoutMs`. When it cannot be written in time the answer is `503 StorageUnavailable` stating that the
+  write is committed, with `Committed`, `ObjectId`, and `ChangeCounter` in the error context, so clients do not repeat it.
 
 ## [0.6.0] - 2026-12-21
 
