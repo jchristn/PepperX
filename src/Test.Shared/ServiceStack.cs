@@ -142,7 +142,7 @@ namespace Test.Shared
             writes.MultiPieceGate = Features.RequireContentFormsAsync;
             ManifestWriter = ManifestWriterService.For(db, storage, settings);
             if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushObjectAsync;
-            FileData = new FileDataService(db, storage, writes, settings);
+            FileData = new FileDataService(db, storage, writes, settings, null, nodeId);
         }
 
         #endregion

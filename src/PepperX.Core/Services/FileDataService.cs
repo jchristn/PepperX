@@ -29,14 +29,26 @@ namespace PepperX.Core.Services
         #region Public-Members
 
         /// <summary>
-        /// This controller's write verifier (FP2.3): 16 hexadecimal digits from its boot instance ID. It changes when the
-        /// controller restarts, which tells an NFS client to resend its uncommitted writes.
+        /// This controller's write verifier (FP2.3): 16 hexadecimal digits derived from its node ID and boot instance ID. It
+        /// is the same in every answer while the controller runs and changes when it restarts, which tells an NFS client to
+        /// resend the writes it has not seen committed; another controller has another one.
         /// </summary>
         public string WriteVerifier
         {
             get
             {
                 return _WriteVerifier;
+            }
+        }
+
+        /// <summary>
+        /// The write verifier as the 8 bytes NFS carries (<c>writeverf3</c>, <c>verifier4</c>). A copy.
+        /// </summary>
+        public byte[] WriteVerifierBytes
+        {
+            get
+            {
+                return (byte[])_WriteVerifierBytes.Clone();
             }
         }
 
@@ -57,6 +69,7 @@ namespace PepperX.Core.Services
         private readonly PepperXSettings _Settings;
         private readonly LoggingModule? _Logging;
         private readonly string _WriteVerifier;
+        private readonly byte[] _WriteVerifierBytes;
         private readonly ConcurrentDictionary<long, FileDirtyObject> _Dirty = new ConcurrentDictionary<long, FileDirtyObject>();
         private readonly SemaphoreSlim _Pressure = new SemaphoreSlim(1, 1);
         private long _BufferedBytes = 0;
@@ -80,7 +93,9 @@ namespace PepperX.Core.Services
         /// <param name="writes">The object write service, which makes every commit.</param>
         /// <param name="settings">Settings; the Files section is read live.</param>
         /// <param name="logging">Logging, or null.</param>
-        public FileDataService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, ObjectWriteService writes, PepperXSettings settings, LoggingModule? logging = null)
+        /// <param name="nodeId">This controller's node ID, or null for <c>Cluster.NodeId</c>.</param>
+        /// <param name="bootInstanceId">This controller's boot instance ID, or null for the process's (<see cref="PepperX.Core.Helpers.BootInstance.Id"/>).</param>
+        public FileDataService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, ObjectWriteService writes, PepperXSettings settings, LoggingModule? logging = null, string? nodeId = null, string? bootInstanceId = null)
         {
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             if (storage == null) throw new ArgumentNullException(nameof(storage));
@@ -88,7 +103,12 @@ namespace PepperX.Core.Services
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging;
             _Content = new ContentResolver(db, storage);
-            _WriteVerifier = Guid.NewGuid().ToString("N").Substring(0, 16);
+            string node = nodeId ?? settings.Cluster.NodeId ?? String.Empty;
+            string boot = bootInstanceId ?? Helpers.BootInstance.Id;
+            byte[] digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(node + "/" + boot));
+            _WriteVerifierBytes = new byte[FilesSettings.WriteVerifierBytes];
+            Array.Copy(digest, _WriteVerifierBytes, _WriteVerifierBytes.Length);
+            _WriteVerifier = Convert.ToHexString(_WriteVerifierBytes).ToLowerInvariant();
         }
 
         #endregion
@@ -277,6 +297,33 @@ namespace PepperX.Core.Services
                 FlushedBytes = Interlocked.Read(ref _FlushedBytes),
                 ExtentBytesWritten = Interlocked.Read(ref _ExtentBytes)
             };
+        }
+
+        /// <summary>
+        /// Drop every buffered write without committing it: what a controller crash loses. For tests of the verifier and of
+        /// resent writes.
+        /// </summary>
+        /// <returns>Bytes dropped.</returns>
+        internal long DropBuffered()
+        {
+            long dropped = 0;
+            foreach (FileDirtyObject dirty in new List<FileDirtyObject>(_Dirty.Values))
+            {
+                dirty.Gate.Wait();
+                try
+                {
+                    dropped += dirty.Ranges.Bytes;
+                    Interlocked.Add(ref _BufferedBytes, -dirty.Ranges.Bytes);
+                    dirty.Ranges.Reset();
+                    dirty.OldestDirtyTimestamp = 0;
+                    Forget(dirty);
+                }
+                finally
+                {
+                    dirty.Gate.Release();
+                }
+            }
+            return dropped;
         }
 
         /// <summary>

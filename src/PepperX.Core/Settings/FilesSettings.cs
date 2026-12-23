@@ -81,6 +81,11 @@ namespace PepperX.Core.Settings
         public const int WriteBackChecksPerAge = 4;
 
         /// <summary>
+        /// Length of a write verifier in bytes, as NFS carries it.
+        /// </summary>
+        public const int WriteVerifierBytes = 8;
+
+        /// <summary>
         /// Most bytes one file read or write moves (FILE_PROTOCOLS_PLAN.md FP2): 64 MiB, above every NFS and SMB transfer size.
         /// </summary>
         public const int MaxRangeIoBytes = 67108864;

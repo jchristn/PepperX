@@ -39,6 +39,7 @@ namespace Test.Shared.Suites
             List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>();
             cases.AddRange(RangeCases());
             cases.AddRange(BufferCases());
+            cases.AddRange(VerifierCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "File data path (FP2)",
@@ -293,6 +294,47 @@ namespace Test.Shared.Suites
                 string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
                 long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
                 await TwoControllersAsync(stack, oid, 4096, 128, ct).ConfigureAwait(false);
+            });
+        }
+
+        private static IEnumerable<TestCaseDescriptor> VerifierCases()
+        {
+            yield return DbTest.StackCase(SuiteId, "WriteVerifier", "FP2.3: each controller has its own write verifier, stable while it runs and new after a restart, so a client resends what a crash lost", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "........", ct).ConfigureAwait(false);
+                string verifier = stack.FileData.WriteVerifier;
+                Check.Equal(16, verifier.Length, "16 hexadecimal digits");
+                Check.True(verifier.All(Uri.IsHexDigit), "hexadecimal");
+                Check.Equal(8, stack.FileData.WriteVerifierBytes.Length, "8 bytes for NFS");
+                Check.Equal(verifier, Convert.ToHexString(stack.FileData.WriteVerifierBytes).ToLowerInvariant(), "the same value");
+
+                using (FileDataService beforeCrash = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings, null, "nod_a", "boot-1"))
+                using (FileDataService sameBoot = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings, null, "nod_a", "boot-1"))
+                using (FileDataService otherNode = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings, null, "nod_b", "boot-1"))
+                using (FileDataService afterRestart = new FileDataService(stack.Db, stack.Storage, stack.Writes, stack.Settings, null, "nod_a", "boot-2"))
+                {
+                    Check.Equal(beforeCrash.WriteVerifier, sameBoot.WriteVerifier, "derived from node and boot only");
+                    Check.True(beforeCrash.WriteVerifier != otherNode.WriteVerifier, "another controller has another verifier");
+                    Check.True(beforeCrash.WriteVerifier != afterRestart.WriteVerifier, "a restart changes it");
+
+                    FileWriteResult committed = await beforeCrash.WriteAsync(oid, 0, Bytes("AA"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                    FileWriteResult buffered = await beforeCrash.WriteAsync(oid, 4, Bytes("BB"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                    FileCommitResult commitReply = await beforeCrash.CommitAsync(oid, ct).ConfigureAwait(false);
+                    Check.Equal(committed.WriteVerifier, buffered.WriteVerifier, "the same verifier in every write answer");
+                    Check.Equal(buffered.WriteVerifier, commitReply.WriteVerifier, "and in the commit answer");
+
+                    FileWriteResult lost = await beforeCrash.WriteAsync(oid, 6, Bytes("CC"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                    Check.Equal(2L, beforeCrash.DropBuffered(), "the crash loses the uncommitted write");
+                    Check.Equal("AA..BB..", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "committed writes survive the crash");
+
+                    // The client commits on the restarted controller, sees a new verifier, and resends what it had not seen committed.
+                    FileCommitResult after = await afterRestart.CommitAsync(oid, ct).ConfigureAwait(false);
+                    Check.True(after.WriteVerifier != lost.WriteVerifier, "the verifier tells the client to resend");
+                    await afterRestart.WriteAsync(oid, 6, Bytes("CC"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                    await afterRestart.CommitAsync(oid, ct).ConfigureAwait(false);
+                    Check.Equal("AA..BBCC", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "the resent write is committed");
+                }
             });
         }
 

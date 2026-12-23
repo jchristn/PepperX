@@ -729,6 +729,10 @@ client does not resend, so up to `Files.WriteBackMaxAgeMs` of acknowledged SMB w
 Server's cache (F22). The file data service can commit every write before answering (`WriteThroughAlways`); the per-share setting
 arrives with the SMB server.
 
+**Write verifier.** Each controller has its own write verifier, 8 bytes derived from its node ID and its boot instance ID (made once
+per process start). Every write and commit answer carries it. It stays the same while the controller runs and changes when it
+restarts, so an NFS client that sees a new verifier resends the writes it has not seen committed.
+
 **Two controllers, one object.** Their buffers are independent. Commits of one object serialize on its key lock, and each lays its
 ranges over the piece list committed before it, so where two controllers wrote the same range the later commit wins and no
 acknowledged byte of either is lost elsewhere.

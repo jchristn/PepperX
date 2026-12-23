@@ -66,6 +66,8 @@ All notable changes to PepperX are documented here. The format follows
   `Files.WriteBackMaxBytes` (default 256 MiB, 16 MiB to 16 GiB, `PEPPERX_FILES_WRITE_BACK_MAX_BYTES`) and `Files.WriteBackMaxAgeMs`
   (default 5000, 100 to 60000, `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS`), both live through `PUT /v1.0/admin/settings`
   (`FilesWriteBackMaxBytes`, `FilesWriteBackMaxAgeMs`).
+- **Write verifier per controller** (FP2.3): every file write and commit answer carries the controller's write verifier, derived from its
+  node ID and boot instance ID; it is stable while the controller runs and changes on restart, so an NFS client resends uncommitted writes.
 
 ### Fixed
 
