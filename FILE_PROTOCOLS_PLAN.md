@@ -90,8 +90,8 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS feat/l10-kerberos, 2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Not started |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
-| FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Not started |
-| FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Not started |
+| FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | In progress (2026-12-23) |
+| FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (2026-12-23) |
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Not started |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Not started |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Not started |
