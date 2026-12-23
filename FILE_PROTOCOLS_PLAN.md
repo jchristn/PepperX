@@ -103,7 +103,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
-| FP19 | Memory mode | FP0 (F6) | L | Not started |
+| FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Not started |
 | FP20 | UX design pass | FP0 | M | Not started |
 | FP21 | DX design pass | FP0 | M | Not started |
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
@@ -112,8 +112,8 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Not started |
 
-**Milestones.** M1: FP0, FP26 (design draft), FP1 to FP7, FP14 (NFSv4.1 on a node, Durable mode). M2: L4 to L7, FP8 (SMB on a
-node). M3: FP9, FP10 (Warden). M4: FP12, FP13, FP15 to FP19. Each milestone ships alone behind its own enable flag,
+**Milestones.** M1: FP0, FP26 (design draft), FP1 to FP7, FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L4 to L7, FP8 (SMB on a
+node). M3: FP9, FP10 (Warden). M4: FP12, FP13, FP15 to FP18. Each milestone ships alone behind its own enable flag,
 off by default.
 
 ## Product checklist
@@ -211,21 +211,21 @@ interactive questions on 2026-12-23.
 | F2 | Where file content lives | **Answered 2026-12-23: as piece lists over ordinary immutable extents**, for every object; metadata in the database (authoritative) and manifest records in the extent store (for rebuilds). ~~As extent rows with a new value type `FileChunk` and a reserved key namespace hidden from every key enumeration.~~ Struck with F1. | FP1, FP2 |
 | F3 | Chunk size | **Answered 2026-12-23: 4 MiB default**, chosen per container at creation (1 MiB to 64 MiB). | FP2 |
 | F4 | NFS versions | **Answered 2026-12-23: NFSv3, NFSv4.0, NFSv4.1, and NFSv4.2**, on nodes and through Warden. ~~NFSv4.1 primary, NFSv4.0 supported, NFSv3 on nodes only.~~ Open detail: NFSv3 through Warden needs MOUNT and NLM through Warden and an identity for AUTH_SYS-only clients (see F7). | L2, FP7, FP9 |
-| F5 | SMB dialects | Open. **3.0.2 and 3.1.1 through Warden, with signing and encryption required; 2.1 and up on nodes.** | FP8, FP10 |
-| F6 | Memory mode | Open. **Not in the first release.** NFS and SMB listeners do not start on a Memory node. FP19 adds it later if wanted. | FP19 |
+| F5 | SMB dialects | **Answered 2026-12-23: SMB 2.0.2 and later, on nodes and through Warden.** ~~3.0.2 and 3.1.1 through Warden; 2.1 and up on nodes.~~ Through Warden, signing is always required, and encryption is required on 3.0 and later; 2.x sessions are signed but not encrypted, which the docs and the Connect page say plainly. | FP8, FP10 |
+| F6 | Memory mode | **Answered 2026-12-23: yes, from the first release.** ~~Not in the first release.~~ Memory nodes hold piece lists, the entry tree, and attributes in memory under the container gate and key stripes, counted against the memory limit, and run the same suites. | FP1, FP19 |
 | F7 | NFS authentication through Warden | Open. **RPC-with-TLS (RFC 9289) with mutual TLS**: a client certificate registered to a Warden credential is the identity. RPCSEC_GSS Kerberos (OpenNFS 0.3.0 supports it server-side) is a later item. AUTH_SYS is never accepted as authentication by Warden. | L2, FP9 |
 | F8 | SMB authentication through Warden | Open. **NTLMv2 with access-key credentials** (user name = access key, password = secret key; Warden can derive the NT hash because secrets are reversible). User passwords cannot be used (PBKDF2). Kerberos later. | L6, FP10 |
 | F9 | SMB on a node, given Windows 11 24H2 blocks insecure guest logons and requires signing by default | Open. **Optional node-local share accounts plus guest access** (OpenCIFS 0.3.0 grants guests read-only by default), documented as network-level protection, not multi-tenant authentication. | FP8 |
-| F10 | POSIX permission checks | Open. **Node: enforced by PepperX from mode bits and AUTH_SYS ids, with squash options (neither library enforces AUTH_SYS permissions or ACLs itself). Warden: RBAC decides; mode bits are kept and shown, and enforced only when `Files.EnforceModeBits` is on.** | FP7, FP9, FP10 |
+| F10 | POSIX permission checks | **Answered 2026-12-23: nodes enforce mode bits from AUTH_SYS ids, with squash options; through Warden, RBAC decides, and mode bits are stored and shown, enforced only when `Files.EnforceModeBits` is on.** Neither library enforces them itself. | FP7, FP9, FP10 |
 | F11 | NFS client state across nodes | Open. **Locks and share reservations in PostgreSQL through OpenNFS `INfsStateStore` and OpenCIFS `IOpenCifsSharedStateStore` from day one; client records and opens per node with source-address affinity, reclaimed through the cluster-wide grace period after a node failure.** Delegations off until FP13. | L3, FP5, FP7 |
 | F12 | Structured values | **Answered 2026-12-23 by F1**: they stay as they are; the file view hides them; RESP string commands work on any object. ~~Refused in a filesystem container.~~ | FP4 |
 | F13 | Ports | Open. **NFS 2049 (every version, single port), MOUNT 20048 and NLM for v3, SMB 445**, each with an `Enabled` flag off by default. | L2, FP7, FP8 |
 | F14 | Name case | **Answered 2026-12-23: chosen per container at creation**, case-sensitive (default) or case-insensitive and case-preserving, and fixed afterwards. | FP1, FP3, FP8 |
-| F15 | Keys that are not valid paths | **Answered 2026-12-23: rejected at write, on every protocol and in every container** ([Namespace by reference](#namespace-by-reference)). ~~Hidden from the file view and counted.~~ Existing keys are handled by the upgrade check (F20). | FP3, FP4 |
+| F15 | Keys that are not valid paths | **Answered 2026-12-23: rejected at write, on every protocol and in every container** ([Namespace by reference](#namespace-by-reference)). ~~Hidden from the file view and counted.~~ Existing keys are renamed by the migration (F20). | FP3, FP4 |
 | F16 | When file-protocol writes become visible to the object protocols | **Answered 2026-12-23: at NFS `COMMIT` or close and SMB `FLUSH` or close**, as one new version. | FP2, FP4 |
 | F17 | Inline small files | **Answered 2026-12-23: inline up to 4 KiB** (`Files.InlineMaxBytes`). | FP1, FP2 |
 | F18 | Directory rename cost | **Answered 2026-12-23: names are references by ID and paths are built from them**, so any rename is one row. ~~Accept a rename that rewrites every key beneath it.~~ | FP3 |
-| F20 | Keys written before 0.7.0 that are not valid paths | Open. **Recommendation: the upgrade refuses to start the 0.7.0 schema migration while any exist; `pepperx check-keys` lists them per container, and the operator renames or deletes them under 0.6.x.** | FP1, Rollout |
+| F20 | Keys written before 0.7.0 that are not valid paths | **Answered 2026-12-23: renamed automatically by the migration.** ~~Refuse to migrate until they are fixed.~~ Each key is rewritten to a valid path by fixed rules (an empty segment becomes `_`; `.` and `..` become `%2E` and `%2E%2E`; NUL becomes `%00`; a component over 255 bytes is cut and given a short hash suffix; a file that clashes with a directory gets a `.file` suffix). Every rename is recorded in a `key_renames` table and the log, shown per container in the dashboard, and exported by `GET /v1.0/admin/key-renames`, so clients can be fixed. | FP1, Rollout |
 | F19 | Packing small writes from different objects into shared extents | **Deferred** (recommended 2026-12-23): inline content covers the smallest files; revisit if FP17 shows extent counts hurting. | FP2 |
 
 ## Library gates
@@ -373,7 +373,7 @@ from the root. The key is never stored, so:
 
 S3 returns `400 InvalidObjectName`; REST, RESP, WebSocket, and MCP return their own invalid-key errors. A key ending
 in `/` is a directory, and writing content to it is refused. Keys written before 0.7.0 that break these rules are
-handled by the upgrade check in [Rollout](#rollout).
+renamed by the migration and every rename is recorded (F20, [Rollout](#rollout)).
 
 **Name case (F14).**
 - Each container chooses at creation, permanently, between case-sensitive names (the default, POSIX) and
@@ -531,7 +531,7 @@ Node (`pepperx.json`), new sections. Each property validated and clamped, with l
 | `Nfs.ProxyProtocol` | off | | Restart |
 | `Smb.Enabled` | false | | Restart |
 | `Smb.Port` | 445 | 1 to 65535 | Restart |
-| `Smb.MinDialect` / `Smb.MaxDialect` | 2.1 / 3.1.1 | | Restart |
+| `Smb.MinDialect` / `Smb.MaxDialect` | 2.0.2 / 3.1.1 (F5) | | Restart |
 | `Smb.AllowGuest`, `Smb.GuestUid`, `Smb.GuestGid` | false, 65534, 65534 | | Live |
 | `Smb.Accounts` | `[]` | secrets via environment | Live |
 | `Files.DefaultChunkBytes` | 4194304 | 1 MiB to 64 MiB | Live (new containers) |
@@ -663,7 +663,7 @@ Log:
 
 - 2026-12-23: F1 to F4, F12, F14, and F17 answered; F19 deferred; the storage model rewritten as one model for every
   protocol (F1, F2). Later the same day F15, F16, and F18 were answered, and F18 changed the namespace to references by
-  ID. F5 to F11, F13, and F20 are open. FP0.4 superseded: the library work shipped in 0.3.0.
+  ID. F5, F6, F10, and F20 were then answered; F7, F8, F9, F11, and F13 are open. FP0.4 superseded: the library work shipped in 0.3.0.
 
 ### L1. OpenNFS: caller identity in every request
 
@@ -787,7 +787,7 @@ Status: Not started · Depends on: FP0 · Size: XL
       surfaces (REST, S3 headers, MCP).
 - [ ] FP1.7 Mixed-version safety: a cluster feature flag turns on multi-piece content only when every controller and
       storage node reports a version that understands it.
-- [ ] FP1.8 Memory mode (F6): single-extent and inline content only until FP19.
+- [ ] FP1.8 Memory mode (F6): the same model in memory (FP19 runs alongside FP1 to FP4).
 
 Acceptance: every existing suite passes unchanged on the migrated schema; S3, REST, RESP, WebSocket, and MCP whole-object
 throughput and latency are within 5% of 0.6.0 (FP17 harness); a database lost and rehydrated from storage nodes restores
@@ -824,7 +824,7 @@ Log:
 Status: Not started · Depends on: FP1 · Size: L
 
 - [ ] FP3.1 Entry table `(container_id, parent_id, name, object_id, kind)` with its unique index; directory objects; the
-      migration builds entries from existing keys (no data moves) after the F20 check passes, and drops the key as the
+      migration builds entries from existing keys (no data moves) after applying the F20 renames, and drops the key as the
       object's identity.
 - [ ] FP3.2 Path resolution (one recursive query) and the per-node entry cache invalidated by events.
 - [ ] FP3.3 Key validation at write on every protocol (F15), with each protocol's error.
@@ -960,7 +960,8 @@ Log:
 
 Status: Not started · Depends on: FP8 · Size: L
 
-- [ ] FP10.1 `DataPlane/Smb` hosting OpenCIFS with signing and encryption required, dialect floor 3.0.2.
+- [ ] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
+      on 3.0 and later.
 - [ ] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
 - [ ] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
 - [ ] FP10.4 Share names as tenant container names; node API client as in FP9.5.
@@ -1093,17 +1094,19 @@ Log:
 
 ### FP19. Memory mode
 
-Status: Not started · Depends on: FP0 (F6) · Size: L
+Status: Not started · Depends on: FP1 to FP4 (built alongside) · Size: L
 
-- [ ] FP19.1 [HUMAN] Confirm whether Memory mode should support NFS and SMB listeners (piece lists in memory).
-- [ ] FP19.2 If yes: in-memory piece lists and entry tree under the container gate and key stripes, counted
-      against the memory limit; same suites with the Memory target.
+- [x] FP19.1 [HUMAN] Memory mode supports NFS and SMB from the first release (F6, answered 2026-12-23).
+- [ ] FP19.2 In-memory piece lists, entry tree, attributes, and object IDs under the container gate and key stripes,
+      counted against the memory limit.
+- [ ] FP19.3 NFS and SMB listeners on Memory nodes; locks and opens in memory (one node, no cluster state).
+- [ ] FP19.4 Every file suite runs with the Memory target.
 
-Acceptance: as decided.
+Acceptance: the file suites pass on Memory nodes as on Durable ones.
 
 Log:
 
-- (none yet)
+- 2026-12-23: F6 answered; moved into M1 and M2.
 
 ### FP20. UX design pass
 
@@ -1172,7 +1175,7 @@ mode. Diagrams are Mermaid blocks in the document, so they render on GitHub and 
 of the three plans starts first creates the document; the others update it. Every diagram is kept true to the code:
 target diagrams live in the design folder until the code they describe ships.
 
-Deployment modes this plan draws or changes: every mode gains NFS and SMB listeners on the controller (Memory shows them refused until FP19 decides otherwise); behind Warden, NFS and SMB terminate at Warden, which calls the controller's filesystem API.
+Deployment modes this plan draws or changes: every mode gains NFS and SMB listeners on the controller (Memory included, F6); behind Warden, NFS and SMB terminate at Warden, which calls the controller's filesystem API.
 
 - [ ] FP24.1 If `docs/ARCHITECTURE.md` does not exist, create it from the product as it is today: components
       (controllers, PostgreSQL, extent storage, Switchboard, Warden, dashboards, telemetry), the protocols each exposes,
@@ -1259,9 +1262,9 @@ Log:
 1. **M1**: NFS on nodes, off by default, documented as preview.
 2. **M2**: SMB on nodes, preview.
 3. **M3**: Warden NFS and SMB, off by default; preview label removed from node NFS once FP16 is green.
-4. **Upgrade check (F20)**: before the 0.7.0 migration runs, every key is checked against the path rules; if any fail,
-   the node refuses to migrate and logs each one, and `pepperx check-keys` lists them under 0.6.x so they can be
-   renamed first.
+4. **Key renames (F20)**: the 0.7.0 migration rewrites keys that are not valid paths by fixed rules and records each
+   rename (container, old key, new key, time). The upgrade notes say to run `pepperx check-keys` under 0.6.x first to
+   see what would be renamed, and to fix client names before upgrading if they matter.
 5. **Mixed versions**: the schema change is additive. Multi-piece content stays off until every controller and storage
    node runs a version that understands it (FP1.7), so an older node never meets content it cannot read; the upgrade
    notes say to upgrade every node first.
