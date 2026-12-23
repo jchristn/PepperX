@@ -234,6 +234,13 @@ namespace PepperX.Core.Models
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public ContentFormEnum? ContentForm { get; set; } = null;
 
+        /// <summary>
+        /// The object's file attributes when the record was taken (FILE_PROTOCOLS_PLAN.md FP1.9), or null (not written) for
+        /// the defaults and in a record taken before 0.7.0. A restore or clone gives the object these attributes.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public PosixAttributes? Posix { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -296,7 +303,8 @@ namespace PepperX.Core.Models
                 NoncurrentSinceUtc = extent.NoncurrentSinceUtc,
                 Attributes = ObjectAttributes.CloneOrNull(extent.Attributes),
                 ObjectId = extent.ObjectId,
-                ContentForm = extent.ContentForm == ContentFormEnum.Extent ? null : extent.ContentForm
+                ContentForm = extent.ContentForm == ContentFormEnum.Extent ? null : extent.ContentForm,
+                Posix = extent.Posix?.Clone()
             };
         }
 

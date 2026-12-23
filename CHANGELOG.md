@@ -62,6 +62,9 @@ All notable changes to PepperX are documented here. The format follows
   REST multipart initiate) are kept with the upload and committed with its completion. `CopyObject` gives the copy the source's mode and
   Windows attributes, with the request's headers over them; owner and group come only from the headers (migration 23 adds
   `multipart_uploads.file_attributes`).
+- **Clones and backup restores keep file attributes.** Snapshot entries and backup records carry each object's mode, owner, group, times,
+  and Windows attributes (`Posix` in the record), and a clone (still a full, independent copy, F23) or a restore gives the object exactly
+  those, including a restore over a key whose attributes changed since. Records taken before this release restore with the defaults.
 
 ## [0.6.0] - 2026-12-21
 

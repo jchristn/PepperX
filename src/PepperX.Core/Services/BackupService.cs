@@ -844,7 +844,10 @@ namespace PepperX.Core.Services
                 ValueType = ValueTypeEnum.String,
                 FileExtentId = String.IsNullOrEmpty(obj.FileExtentId) ? obj.ExtentId : obj.FileExtentId,
                 // S06: a record from a backup taken before the attributes existed has none, so the object has none.
-                Attributes = ObjectAttributes.CloneOrNull(obj.Attributes)
+                Attributes = ObjectAttributes.CloneOrNull(obj.Attributes),
+                // FP1.9: the record's file attributes (the defaults for a record without them), not the target key's.
+                Posix = obj.Posix?.Clone() ?? PosixAttributes.Defaults,
+                PosixExplicit = true
             };
 
             // V5.2: in an enabled target a restored version keeps its version ID unless the key already has it.
@@ -940,6 +943,7 @@ namespace PepperX.Core.Services
                 CreatedUtc = restored.CreatedUtc,
                 ExpiresUtc = restored.ExpiresUtc,
                 Attributes = ObjectAttributes.CloneOrNull(restored.Attributes),
+                Posix = PosixAttributes.NullIfDefault(restored.Posix),
                 VersionId = target.VersioningState == ContainerVersioningStateEnum.Enabled ? restored.VersionId
                     : (target.VersioningState == ContainerVersioningStateEnum.Suspended ? Constants.NullVersionId : null)
             };
