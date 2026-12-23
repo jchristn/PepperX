@@ -453,6 +453,46 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Update an object's metadata (<c>ObjectUpdateMetadata</c>). The payload is preserved; a null collection in
+        /// <paramref name="update"/> leaves that field unchanged.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="update">Metadata changes: labels, tags, the metadata object, <see cref="UpdateMetadataRequest.ClearObject"/>, and file attributes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result for the rewritten object.</returns>
+        /// <exception cref="PepperXException">The object does not exist, or the change is invalid.</exception>
+        public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, string key, UpdateMetadataRequest update, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return UpdateObjectMetadataCoreAsync(container, key, null, update, null, token);
+        }
+
+        /// <summary>
+        /// Update an object's metadata (<c>ObjectUpdateMetadata</c>). The payload is preserved; a null collection in
+        /// <paramref name="update"/> leaves that field unchanged.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>. The empty array is the empty key, which the server refuses on object operations.</param>
+        /// <param name="update">Metadata changes: labels, tags, the metadata object, <see cref="UpdateMetadataRequest.ClearObject"/>, and file attributes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result for the rewritten object.</returns>
+        /// <exception cref="PepperXException">The object does not exist, or the change is invalid.</exception>
+        public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, byte[] key, UpdateMetadataRequest update, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return UpdateObjectMetadataCoreAsync(container, keyText, keyBase64, update, null, token);
+        }
+
+        private async Task<ObjectWriteResponse> UpdateObjectMetadataCoreAsync(string container, string? keyText, string? keyBase64, UpdateMetadataRequest update, string? versionId, CancellationToken token)
+        {
+            UpdateMetadataRequest body = update ?? new UpdateMetadataRequest();
+            WsResponseEnvelope response = await SendAsync(WsOperationEnum.ObjectUpdateMetadata, container, keyText, keyBase64, versionId, body, token).ConfigureAwait(false);
+            return Require<ObjectWriteResponse>(response);
+        }
+
+        /// <summary>
         /// Set, change, or clear an object's expiry. Leave both <see cref="UpdateExpiryRequest.ExpiresUtc"/>
         /// and <see cref="UpdateExpiryRequest.TtlSeconds"/> null to clear it.
         /// </summary>

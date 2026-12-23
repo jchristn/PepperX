@@ -109,8 +109,8 @@ import {
   toTopKeys,
   toWireQuery,
   toWireTime,
-  fileAttributesToWire,
   toWriteResult,
+  updateMetadataToWire,
 } from './mappers.js';
 import { PepperXStorageClient, type StorageRequest } from './storage.js';
 import type {
@@ -669,12 +669,7 @@ export class PepperXClient extends PepperXStorageClient {
     key: ObjectKey,
     options: UpdateMetadataOptions = {},
   ): Promise<ObjectWriteResult> {
-    const body: Record<string, unknown> = { ClearObject: options.clearObject ?? false };
-    if (options.labels !== undefined) body.Labels = options.labels;
-    if (options.tags !== undefined) body.Tags = options.tags;
-    if (options.metadataObject !== undefined) body.Object = options.metadataObject;
-    if (options.fileAttributes !== undefined) body.FileAttributes = fileAttributesToWire(options.fileAttributes);
-
+    const body = updateMetadataToWire(options);
     const response = await this.send('PUT', this.objectMetadataPath(container, key, options.versionId), { json: body });
     await this.throwIfError(response);
     return toWriteResult(await response.json());

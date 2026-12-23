@@ -172,7 +172,7 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `ObjectRead` | yes | yes | `{ Offset, Count }` for structured values; the envelope's `VersionId` reads one version | `GET .../object` |
 | `ObjectExists` | yes | yes | | `HEAD .../object` (the result is `{ Exists }`) |
 | `ObjectReadMetadata` | yes | yes | the envelope's `VersionId` describes one version | `GET .../object/metadata` |
-| `ObjectUpdateMetadata` | yes | yes | `{ Labels, Tags, Object, ClearObject }` | `PUT .../object/metadata` |
+| `ObjectUpdateMetadata` | yes | yes | `{ Labels, Tags, Object, ClearObject, FileAttributes }`; the envelope's `VersionId` updates one version (labels and tags only for a noncurrent one; `FileAttributes` are refused with it) | `PUT .../object/metadata` |
 | `ObjectDelete` | yes | yes | the envelope's `VersionId` removes one version permanently | `DELETE .../object` |
 | `ObjectUpdateExpiry` | yes | yes | `{ ExpiresUtc, TtlSeconds, Condition }` | `PUT .../object/expiry` |
 | `ObjectList` | yes | | enumeration query | `GET .../objects` |

@@ -270,6 +270,16 @@ The WebSocket client also offers `update_expiry`, `read_object_result` (payload 
 any value survives. WebSockets take no write conditions: `if_match` or `if_none_match` raises `ValueError` before
 anything is sent.
 
+`update_object_metadata` changes labels, tags, the metadata object (or clears it with `clear_object=True`), and file
+attributes through the `ObjectUpdateMetadata` operation, with the same arguments and `ObjectWriteResult` as the REST
+clients; the payload is kept. The key may be `str` or `bytes` (bytes that are not valid UTF-8 travel as
+`KeyBase64`), and `version_id` addresses one version: a noncurrent version takes labels and tags only, and
+`file_attributes` cannot be combined with `version_id`.
+
+```python
+updated = await ws.update_object_metadata("events", "e-1", labels=["processed"], tags={"stage": "done"})
+```
+
 ### Change notifications
 
 A WebSocket connection can subscribe to object events across the whole cluster: `Written`,

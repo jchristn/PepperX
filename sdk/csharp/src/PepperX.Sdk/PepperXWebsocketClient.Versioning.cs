@@ -284,6 +284,46 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Update the metadata of the current version, or of the version <paramref name="versionId"/> names
+        /// (<c>ObjectUpdateMetadata</c> with the envelope <c>VersionId</c>). A noncurrent version takes labels and tags
+        /// only, in place; changing its metadata object is a bad request (400). File attributes belong to the object and
+        /// are refused with a version ID.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Object key.</param>
+        /// <param name="update">Metadata changes.</param>
+        /// <param name="versionId">Version ID, <c>"null"</c> for the null version, or null for the current version.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result for the rewritten object.</returns>
+        /// <exception cref="NoSuchVersionException">The key has no such version (404).</exception>
+        /// <exception cref="MethodNotAllowedException">The version ID names a delete marker (405).</exception>
+        public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, string key, UpdateMetadataRequest update, string? versionId, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            return UpdateObjectMetadataCoreAsync(container, key, null, update, versionId, token);
+        }
+
+        /// <summary>
+        /// Update the metadata of the current version, or of the version <paramref name="versionId"/> names
+        /// (<c>ObjectUpdateMetadata</c> with the envelope <c>VersionId</c>). A noncurrent version takes labels and tags
+        /// only, in place. File attributes are refused with a version ID.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="key">Key bytes; bytes that are not valid UTF-8 travel as the envelope <c>KeyBase64</c>.</param>
+        /// <param name="update">Metadata changes.</param>
+        /// <param name="versionId">Version ID, <c>"null"</c> for the null version, or null for the current version.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The write result for the rewritten object.</returns>
+        /// <exception cref="NoSuchVersionException">The key has no such version (404).</exception>
+        /// <exception cref="MethodNotAllowedException">The version ID names a delete marker (405).</exception>
+        public Task<ObjectWriteResponse> UpdateObjectMetadataAsync(string container, byte[] key, UpdateMetadataRequest update, string? versionId, CancellationToken token = default)
+        {
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            PepperXKey.ToWire(key, out string? keyText, out string? keyBase64);
+            return UpdateObjectMetadataCoreAsync(container, keyText, keyBase64, update, versionId, token);
+        }
+
+        /// <summary>
         /// Delete an object, or one version of it, and report what the delete did (<c>ObjectDelete</c>).
         /// </summary>
         /// <param name="container">Container name.</param>

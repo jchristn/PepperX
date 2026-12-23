@@ -342,7 +342,17 @@ describe('WebSocket attributes', () => {
         const reply =
           request.Operation === 'ObjectRead'
             ? { ...fixture('ws-read-attributes.json'), RequestId: request.RequestId }
-            : { RequestId: request.RequestId, Type: 'Response', Success: true, StatusCode: 201, Result: WRITE_RESULT };
+            : request.Operation === 'ObjectUpdateMetadata' && request.Key === 'missing'
+              ? {
+                  RequestId: request.RequestId,
+                  Type: 'Response',
+                  Success: false,
+                  StatusCode: 404,
+                  Error: { Error: 'NoSuchVersion', Message: 'No such version.' },
+                }
+              : request.Operation === 'ObjectUpdateMetadata'
+                ? { ...fixture('ws-update-metadata.json'), RequestId: request.RequestId }
+                : { RequestId: request.RequestId, Type: 'Response', Success: true, StatusCode: 201, Result: WRITE_RESULT };
         socket.send(JSON.stringify(reply));
       });
     });
@@ -394,6 +404,51 @@ describe('WebSocket attributes', () => {
       await expect(ws.writeObject('c', 'k', new Uint8Array(), { ifNoneMatch: '*' })).rejects.toThrow(/no conditions/);
       await expect(ws.writeValue('c', 'k', { Type: 'Hash', Value: { a: '1' } }, { ifNoneMatch: '*' })).rejects.toThrow(TypeError);
       expect(received.length).toBe(count);
+    } finally {
+      await ws.close();
+    }
+  });
+
+  it('sends ObjectUpdateMetadata with the body, Key or KeyBase64, and VersionId, and maps ws-update-metadata.json', async () => {
+    const ws = new PepperXWebsocketClient(url, { WebSocketImpl: WebSocket as unknown as new (url: string) => WebSocketLike });
+    await ws.connect();
+    try {
+      const result = await ws.updateObjectMetadata('c', 'report.pdf', {
+        labels: ['final'],
+        tags: { owner: 'ops' },
+        metadataObject: { pages: 3 },
+        fileAttributes: { mode: '0640', gid: 2000, modifiedUtc: new Date('2026-12-22T08:00:00Z'), dosAttributes: ['ReadOnly'] },
+      });
+      let sent = received.at(-1);
+      expect(sent.Operation).toBe('ObjectUpdateMetadata');
+      expect(sent.Container).toBe('c');
+      expect(sent.Key).toBe('report.pdf');
+      expect(sent.VersionId).toBeUndefined();
+      expect(sent.Body.Labels).toEqual(['final']);
+      expect(sent.Body.Tags).toEqual({ owner: 'ops' });
+      expect(sent.Body.Object).toEqual({ pages: 3 });
+      expect(sent.Body.ClearObject).toBe(false);
+      expect(Object.keys(sent.Body.FileAttributes).sort()).toEqual(['DosAttributes', 'Gid', 'Mode', 'ModifiedUtc']);
+      expect(sent.Body.FileAttributes.Mode).toBe('0640');
+      expect(sent.Body.FileAttributes.Gid).toBe(2000);
+      expect(new Date(sent.Body.FileAttributes.ModifiedUtc).toISOString()).toBe('2026-12-22T08:00:00.000Z');
+      expect(result.key).toBe('report.pdf');
+      expect(result.extentId).toBe('ext_mxm1q2r3_9hTxuX7phRJ');
+      expect(result.replaced).toBe(true);
+      expect(result.version).toBe(9);
+      expect(result.versionId).toBe('null');
+
+      await ws.updateObjectMetadata('c', new Uint8Array([0xff, 0x00, 0x41]), { clearObject: true, tags: {}, versionId: 'v1' });
+      sent = received.at(-1);
+      expect(sent.Key).toBeUndefined();
+      expect(sent.KeyBase64).toBe('/wBB');
+      expect(sent.VersionId).toBe('v1');
+      expect(sent.Body).toEqual({ ClearObject: true, Tags: {} });
+
+      await expect(ws.updateObjectMetadata('c', 'missing', { labels: [], versionId: 'v9' })).rejects.toMatchObject({
+        errorType: 'NoSuchVersion',
+        statusCode: 404,
+      });
     } finally {
       await ws.close();
     }

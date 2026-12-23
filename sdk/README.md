@@ -86,6 +86,7 @@ Conditional writes, Conditional reads):
 | Create only, compare and swap | `IfNoneMatch = "*"`, `IfMatch = etag` | `if_none_match="*"`, `if_match=etag` | `{ ifNoneMatch: '*', ifMatch: etag }` |
 | Typed errors | `PreconditionFailedException` (412), `ConditionalWriteConflictException` (409) | `PreconditionFailedError`, `ConditionalWriteConflictError` | `PreconditionFailedError`, `ConditionalWriteConflictError` |
 | Conditional read, `304` as a result | `ObjectReadOptions`, `NotModified` | `if_none_match=`, `if_modified_since=`, `not_modified` | `{ ifNoneMatch, ifModifiedSince }`, `notModified` |
+| Update labels, tags, the metadata object, and file attributes (REST and WebSockets) | `UpdateObjectMetadataAsync` | `update_object_metadata` | `updateObjectMetadata` |
 
 - The REST clients send the fields as headers on the streaming `PUT` (`x-pepperx-user-<name>` for user
   metadata), and switch that one write to the JSON `POST` when a value is not printable US-ASCII, so

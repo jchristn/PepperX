@@ -31,6 +31,7 @@ from pepperx import (
     ChecksumType,
     ConditionalWriteConflictError,
     FileAttributes,
+    NoSuchVersionError,
     ObjectMetadata,
     PepperXClient,
     PepperXError,
@@ -515,6 +516,57 @@ async def test_websocket_attributes_and_no_conditions() -> None:
             with pytest.raises(ValueError):
                 await ws.write_object("c", "ws.txt", b"v", if_none_match="*")
             assert len(received) == sent, "a refused write sends nothing"
+
+
+async def test_websocket_update_object_metadata() -> None:
+    received: list[dict[str, Any]] = []
+
+    async def serve(socket: Any) -> None:
+        async for message in socket:
+            request = json.loads(message)
+            received.append(request)
+            if request.get("Key") == "missing":
+                reply = {
+                    "RequestId": request["RequestId"],
+                    "Success": False,
+                    "StatusCode": 404,
+                    "Error": {"Error": "NoSuchVersion", "Message": "No such version."},
+                }
+            else:
+                reply = dict(fixture("ws-update-metadata.json"), RequestId=request["RequestId"])
+            await socket.send(json.dumps(reply))
+
+    async with websockets.serve(serve, "127.0.0.1", 0) as server:
+        port = list(server.sockets)[0].getsockname()[1]
+        async with AsyncPepperXWebsocketClient(f"ws://127.0.0.1:{port}/") as ws:
+            result = await ws.update_object_metadata(
+                "c",
+                "report.pdf",
+                labels=["final"],
+                tags={"owner": "ops"},
+                metadata_object={"pages": 3},
+                file_attributes=FileAttributes(mode="0640", gid=2000, dos_attributes=["ReadOnly"]),
+            )
+            sent = received[-1]
+            assert sent["Operation"] == "ObjectUpdateMetadata" and sent["Container"] == "c"
+            assert sent["Key"] == "report.pdf" and "VersionId" not in sent and "KeyBase64" not in sent
+            assert sent["Body"] == {
+                "ClearObject": False,
+                "Labels": ["final"],
+                "Tags": {"owner": "ops"},
+                "Object": {"pages": 3},
+                "FileAttributes": {"Mode": "0640", "Gid": 2000, "DosAttributes": ["ReadOnly"]},
+            }
+            assert result.key == "report.pdf" and result.extent_id == "ext_mxm1q2r3_9hTxuX7phRJ"
+            assert result.replaced and result.version == 9 and result.version_id == "null"
+
+            await ws.update_object_metadata("c", b"\xff\x00A", tags={}, clear_object=True, version_id="v1")
+            sent = received[-1]
+            assert "Key" not in sent and sent["KeyBase64"] == "/wBB" and sent["VersionId"] == "v1"
+            assert sent["Body"] == {"ClearObject": True, "Tags": {}}
+
+            with pytest.raises(NoSuchVersionError):
+                await ws.update_object_metadata("c", "missing", labels=[], version_id="v9")
 
 
 # ------------------------------------------------------------------------------------------- live

@@ -52,6 +52,9 @@ All notable changes to PepperX are documented here. The format follows
   dialog of both dashboards (file browser, NFS exports, SMB shares and accounts, renamed keys, Connect commands per client, Warden
   file-protocol settings, Kerberos realms, client certificates, SMB passwords), copy, six-language notes, and accessibility notes.
 - **File protocols DX design** (`design/files/DX.md`, FP21): request and response examples for the node filesystem API, NFS exports, SMB shares and accounts, key renames, and the Warden file-protocol, Kerberos, certificate, and SMB password routes; file attributes on REST, S3, WebSockets, and MCP; settings and environment variables; error codes and messages; MCP tool schemas; the DX tasks in C#, Python, JavaScript, and curl; and a naming review.
+- SDK WebSocket clients can update object metadata (`ObjectUpdateMetadata`): C# `UpdateObjectMetadataAsync`, JavaScript
+  `updateObjectMetadata`, Python `update_object_metadata`. They take labels, tags, the metadata object, clear-object, file
+  attributes, an optional version ID, and binary keys, and return the same write result as REST.
 
 ### Fixed
 
