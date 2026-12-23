@@ -86,10 +86,10 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L6 | OpenCIFS: pluggable credential resolver and session identity | FP0, FP21 | M | Done (0.3.0) |
 | L7 | OpenCIFS: externalized share modes, byte-range locks, and lease breaks | L4 | L | Done (0.3.0) |
 | L8 | OpenNFS: delegations with external grant checks and recall | L3 | L | Not started |
-| L9 | OpenCIFS: directory leases with external breaks | L7 | M | Not started |
-| L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Not started |
+| L9 | OpenCIFS: directory leases with external breaks | L7 | M | In progress (2026-12-23) |
+| L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | In progress (2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Not started |
-| FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Not started |
+| FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | In progress (2026-12-23) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Not started |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Not started |
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Not started |
@@ -108,13 +108,13 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Not started |
-| FP20 | UX design pass | FP0 | M | Not started |
-| FP21 | DX design pass | FP0 | M | Not started |
+| FP20 | UX design pass | FP0 | M | In progress (2026-12-23, agent reviewer) |
+| FP21 | DX design pass | FP0 | M | In progress (2026-12-23, agent reviewer) |
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
 | FP24 | Architecture document and block diagrams | FP0 | M | Not started |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
-| FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Not started |
+| FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (2026-12-23) |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
 node). M3: L10, L11, FP9, FP10 (Warden). M4: FP15 to FP18. Each milestone ships alone behind its own enable flag,
