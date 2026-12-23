@@ -44,6 +44,7 @@ namespace Test.Shared.Suites
             cases.AddRange(CompactionCases());
             cases.AddRange(PieceListWriteCases());
             cases.AddRange(CopyCases());
+            cases.AddRange(SessionCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "File data path (FP2)",
@@ -789,6 +790,88 @@ namespace Test.Shared.Suites
                 FileReadResult back = await stack.FileData.ReadAsync(dst, 0, data.Length, ct).ConfigureAwait(false);
                 Check.True(back.Data.AsSpan().SequenceEqual(data), "the copy reads the source's bytes");
             });
+        }
+
+        private static IEnumerable<TestCaseDescriptor> SessionCases()
+        {
+            yield return DbTest.StackCase(SuiteId, "SessionOneVersionPerSave", "FP2.8: in a versioned container a write session adds one version however many commits it makes; the next session adds the next", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                await stack.Containers.SetVersioningAsync(c, ContainerVersioningStateEnum.Enabled, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                await UnifiedStorageSuite.WriteAsync(stack, c, "doc", "original", ct).ConfigureAwait(false);
+                long oid = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "doc", ct).ConfigureAwait(false);
+                Check.Equal(1, await VersionCountAsync(stack, cid, "doc", ct).ConfigureAwait(false), "one version to start");
+
+                // A save over NFSv4 or SMB: open, several writes and commits, close.
+                stack.FileData.Open(oid);
+                await stack.FileData.WriteAsync(oid, 0, Bytes("ONE"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+                FileCommitResult first = await stack.FileData.CommitAsync(oid, ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 3, Bytes("TWO"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                await stack.FileData.SetSizeAsync(oid, 7, ct).ConfigureAwait(false);
+                FileCommitResult closed = await stack.FileData.CloseAsync(oid, ct).ConfigureAwait(false);
+                Check.Equal(first.VersionId, closed.VersionId, "every commit of the session kept its version");
+                Check.Equal(2, await VersionCountAsync(stack, cid, "doc", ct).ConfigureAwait(false), "the save added one version");
+                Check.Equal("ONETWOa", await UnifiedStorageSuite.ReadAllAsync(stack, c, "doc", ct).ConfigureAwait(false), "current content");
+                Check.True(stack.FileData.SessionVersionId(oid) == null, "the session ended at close");
+
+                // The next save is the next version.
+                stack.FileData.Open(oid);
+                await stack.FileData.WriteAsync(oid, 0, Bytes("3"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                FileCommitResult next = await stack.FileData.CloseAsync(oid, ct).ConfigureAwait(false);
+                Check.True(next.VersionId != closed.VersionId, "a new version");
+                Check.Equal(3, await VersionCountAsync(stack, cid, "doc", ct).ConfigureAwait(false), "three versions");
+                await using (ObjectReadHandle? old = await stack.Reads.ReadVersionAsync(c, "doc", closed.VersionId, null, null, ct).ConfigureAwait(false))
+                {
+                    Check.Equal("ONETWOa", await UnifiedStorageSuite.DrainAsync(old!.Payload, ct).ConfigureAwait(false), "the previous save reads its own bytes");
+                }
+            });
+
+            yield return DbTest.StackCase(SuiteId, "SessionNfsv3Idle", "FP2.8: with no handle open (NFSv3) a session ends after Files.WriteBackMaxAgeMs without a write", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                await stack.Containers.SetVersioningAsync(c, ContainerVersioningStateEnum.Enabled, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                await UnifiedStorageSuite.WriteAsync(stack, c, "doc", "v1", ct).ConfigureAwait(false);
+                long oid = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "doc", ct).ConfigureAwait(false);
+                int age = stack.Settings.Files.WriteBackMaxAgeMs;
+                try
+                {
+                    stack.Settings.Files.WriteBackMaxAgeMs = PepperX.Core.Settings.FilesSettings.MinWriteBackAgeMs;
+                    await stack.FileData.WriteAsync(oid, 0, Bytes("a"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                    await stack.FileData.WriteAsync(oid, 1, Bytes("b"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                    Check.Equal(2, await VersionCountAsync(stack, cid, "doc", ct).ConfigureAwait(false), "two commits in a row are one session");
+                    await Task.Delay(stack.Settings.Files.WriteBackMaxAgeMs + 50, ct).ConfigureAwait(false);
+                    await stack.FileData.FlushAgedAsync(ct).ConfigureAwait(false);
+                    Check.True(stack.FileData.SessionVersionId(oid) == null, "the idle session ended");
+                    await stack.FileData.WriteAsync(oid, 0, Bytes("c"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                    Check.Equal(3, await VersionCountAsync(stack, cid, "doc", ct).ConfigureAwait(false), "the next write starts a new version");
+                }
+                finally
+                {
+                    stack.Settings.Files.WriteBackMaxAgeMs = age;
+                }
+            });
+
+            yield return DbTest.StackCase(SuiteId, "SessionUnversioned", "FP2.8: without versioning each commit replaces the object, sessions or not", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "abc", ct).ConfigureAwait(false);
+                stack.FileData.Open(oid);
+                FileWriteResult w1 = await stack.FileData.WriteAsync(oid, 0, Bytes("x"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                FileWriteResult w2 = await stack.FileData.WriteAsync(oid, 1, Bytes("y"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                await stack.FileData.CloseAsync(oid, ct).ConfigureAwait(false);
+                Check.True(w2.ChangeCounter > w1.ChangeCounter, "each commit moves the change counter");
+                Check.Equal(1, await VersionCountAsync(stack, cid, "f", ct).ConfigureAwait(false), "one row");
+                Check.Equal("xyc", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "content");
+            });
+        }
+
+        private static async Task<int> VersionCountAsync(ServiceStack stack, string containerId, string key, CancellationToken ct)
+        {
+            ObjectVersionEnumerationResult result = await stack.Db.Extents.EnumerateVersionsAsync(containerId, new ObjectVersionEnumerationQuery { Prefix = key }, ct).ConfigureAwait(false);
+            return result.Versions.Count(v => v.Key == key);
         }
 
         /// <summary>

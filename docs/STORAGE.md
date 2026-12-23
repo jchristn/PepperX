@@ -760,6 +760,13 @@ bytes and `CLONE` is refused (NFS `NFS4ERR_XDEV`). S3 `CopyObject` within a buck
 over the copied bytes and the source has an MD5: the copy keeps the source's MD5 and SHA-256, so its ETag is what a byte copy would
 report. A referenced extent stays until no version of any object names it. Container clones (F23) remain full copies.
 
+**Versions and write sessions.** In a versioned container one save adds one version (F16), not one per flush. A write session
+starts with an object's first commit on a controller; its later commits replace the version the first one made (the replaced row is
+reclaimed like any replaced version). It ends when the last NFSv4 open or SMB handle on the object closes (close commits first), or,
+with no handle open (NFSv3), after `Files.WriteBackMaxAgeMs` without a write or commit. A commit by another writer in between ends
+the session's claim on that version, so the next commit adds a new one. Compaction never adds a version. In a container without
+versions every commit replaces the object, as always.
+
 **Write verifier.** Each controller has its own write verifier, 8 bytes derived from its node ID and its boot instance ID (made once
 per process start). Every write and commit answer carries it. It stays the same while the controller runs and changes when it
 restarts, so an NFS client that sees a new verifier resends the writes it has not seen committed.

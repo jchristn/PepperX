@@ -82,6 +82,8 @@ All notable changes to PepperX are documented here. The format follows
 - **Server-side copy by reference** (FP2.7): the file data service copies and clones ranges within a container by naming the source's
   data extents (holes stay holes; across containers copy moves bytes and clone is refused), and S3 CopyObject within a bucket references
   the source's extent when no new checksum is needed, keeping the MD5 ETag.
+- **Write sessions** (FP2.8): in a versioned container a file save adds one version: the first commit of a session adds it and later
+  commits replace it; a session ends at the last close, or after `Files.WriteBackMaxAgeMs` idle with no handle open (NFSv3).
 
 ### Fixed
 

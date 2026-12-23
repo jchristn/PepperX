@@ -71,6 +71,7 @@ namespace PepperX.Core.Services
         private readonly string _WriteVerifier;
         private readonly byte[] _WriteVerifierBytes;
         private readonly ConcurrentDictionary<long, FileDirtyObject> _Dirty = new ConcurrentDictionary<long, FileDirtyObject>();
+        private readonly ConcurrentDictionary<long, FileWriteSession> _Sessions = new ConcurrentDictionary<long, FileWriteSession>();
         private readonly SemaphoreSlim _Pressure = new SemaphoreSlim(1, 1);
         private long _BufferedBytes = 0;
         private long _ClientBytes = 0;
@@ -208,6 +209,7 @@ namespace PepperX.Core.Services
                         Interlocked.Add(ref _BufferedBytes, dirty.Ranges.Put(offset, copy));
                         if (dirty.OldestDirtyTimestamp == 0) dirty.OldestDirtyTimestamp = Stopwatch.GetTimestamp();
                     }
+                    TouchSession(objectId);
 
                     if (commitNow)
                     {
@@ -436,15 +438,25 @@ namespace PepperX.Core.Services
             };
         }
 
-        // The options of a commit of this object's buffered writes; FP2.8 adds the write session's version.
+        // The options of a commit of this object: within a write session that already made a version, the commit replaces
+        // that version instead of adding one (FP2.8). A container without versions has nothing to replace.
         private ContentCommitOptions? CommitOptions(FileDirtyObject dirty)
         {
-            return null;
+            FileWriteSession? session;
+            if (!_Sessions.TryGetValue(dirty.ObjectId, out session) || session.VersionId == null) return null;
+            if (String.Equals(session.VersionId, Constants.NullVersionId, StringComparison.Ordinal)) return null;
+            return new ContentCommitOptions { RewriteVersionId = session.VersionId };
         }
 
-        // After a commit of this object; FP2.5 queues it for compaction and FP2.8 records the session's version.
+        // After a commit of this object: the write session records the version its first commit made (FP2.8).
         private void OnCommitted(FileDirtyObject dirty, ContentCommitResult committed)
         {
+            FileWriteSession session = _Sessions.GetOrAdd(dirty.ObjectId, _ => new FileWriteSession());
+            lock (session)
+            {
+                if (session.VersionId == null || !String.Equals(session.VersionId, committed.VersionId, StringComparison.Ordinal)) session.VersionId = committed.VersionId;
+                session.LastActivity = Stopwatch.GetTimestamp();
+            }
         }
 
         private static void Remember(FileDirtyObject dirty, long size, long counter, string versionId)
@@ -526,6 +538,7 @@ namespace PepperX.Core.Services
             int maxAge = _Settings.Files.WriteBackMaxAgeMs;
             int flushed = 0;
             long oldest = 0;
+            EndIdleSessions(maxAge);
             foreach (FileDirtyObject dirty in new List<FileDirtyObject>(_Dirty.Values))
             {
                 long age = dirty.AgeMs;
