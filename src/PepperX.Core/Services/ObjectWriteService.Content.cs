@@ -173,6 +173,48 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// RESP <c>APPEND</c> or <c>SETRANGE</c> on a large string as a range commit (FP2.6): only the new bytes are written, as
+        /// a new data extent, and the rest of the value keeps its pieces. Returns the new length, or null, committing nothing,
+        /// when the command should take the data-type engine's path: the key is missing, not a string, has an expiry, carries
+        /// a metadata object, is at most <c>Files.InlineMaxBytes</c>, would grow past <paramref name="maxBytes"/>, or an older
+        /// node cannot read piece lists.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="offset">Offset for <c>SETRANGE</c>, or -1 for <c>APPEND</c>.</param>
+        /// <param name="value">Bytes, 1 or more.</param>
+        /// <param name="maxBytes">Largest string the engine allows.</param>
+        /// <param name="command">Command name for the event (<c>append</c>, <c>setrange</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>New length, or null.</returns>
+        internal async Task<long?> RespRangeAsync(string containerId, string key, long offset, byte[] value, long maxBytes, string command, CancellationToken token)
+        {
+            if (value.Length == 0) return null;
+            Extent? current = await _Db.Extents.ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+            if (current == null || current.ValueType != ValueTypeEnum.String || current.ExpiresUtc != null || current.HasMetadataObject) return null;
+            if (current.SizeBytes <= Math.Min(_FilesSettings.InlineMaxBytes, Settings.FilesSettings.MaxInlineBytes)) return null;
+            long end = offset < 0 ? current.SizeBytes + value.Length : Math.Max(current.SizeBytes, offset + value.Length);
+            if (end > maxBytes || end > _StorageSettings.MaxObjectBytes) return null;
+            if (!await PieceListsAllowedAsync(token).ConfigureAwait(false)) return null;
+
+            Container container = await RequireContainerByIdAsync(containerId, token).ConfigureAwait(false);
+            RangeChange change = offset < 0
+                ? new RangeChange(0, new List<byte[]> { value }) { Append = true }
+                : new RangeChange(offset, new List<byte[]> { value });
+            ContentCommitOptions options = new ContentCommitOptions { EventCommand = command, ExpectedRowId = current.Id, FailOnConflict = true };
+            try
+            {
+                ContentCommitResult result = await CommitAsync(container, key, 0, options, change, token).ConfigureAwait(false);
+                return result.SizeBytes;
+            }
+            catch (Exception ex) when (ex is ConditionalWriteConflictException || ex is ConcurrentModificationException)
+            {
+                // The key changed since it was read (another write, an expiry set, a type change): the engine's path decides.
+                return null;
+            }
+        }
+
+        /// <summary>
         /// The current string row of an object, by its ID.
         /// </summary>
         /// <param name="objectId">Object ID.</param>
@@ -270,7 +312,27 @@ namespace PepperX.Core.Services
                     committed = true;
                     foreach (string oldId in result.ReclaimedIds) FinishOldExtent(oldId);
                     _Cache.Get(container.Id)?.Remove(key);
-                    _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, row.Id, row.SizeBytes, row.ExpiresUtc);
+                    if (options.EventCommand != null && _Events != null && _Events.Active)
+                    {
+                        _Events.Publish(new PepperX.Core.Events.ObjectEvent
+                        {
+                            EventType = ObjectEventTypeEnum.Written,
+                            ContainerId = container.Id,
+                            ContainerName = container.Name,
+                            Key = key,
+                            ExtentId = row.Id,
+                            SizeBytes = row.SizeBytes,
+                            ExpiresUtc = row.ExpiresUtc,
+                            ValueType = ValueTypeEnum.String,
+                            Command = options.EventCommand,
+                            Version = row.Version,
+                            TimestampUtc = DateTime.UtcNow
+                        });
+                    }
+                    else
+                    {
+                        _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, row.Id, row.SizeBytes, row.ExpiresUtc);
+                    }
                     if (row.ContentForm == ContentFormEnum.Pieces && !options.KeepIdentity) PieceListCommitted?.Invoke(row.ObjectId);
                     // F21: inline content lives only in the row and its manifest record, so the record is on the storage nodes
                     // before the write is acknowledged, and a small object is as rebuildable as it was in 0.6.0.

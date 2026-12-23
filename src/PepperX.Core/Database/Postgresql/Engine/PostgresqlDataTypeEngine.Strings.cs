@@ -187,9 +187,11 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
-        public Task<CountResult> StringAppendAsync(DataTypeContext context, StringAppendRequest request, CancellationToken token = default)
+        public async Task<CountResult> StringAppendAsync(DataTypeContext context, StringAppendRequest request, CancellationToken token = default)
         {
-            return RunAsync(context, request.GetKeys(), async s =>
+            long? ranged = await RangeCommitAsync(context, request.Key, -1, request.Value, "append", token).ConfigureAwait(false);
+            if (ranged.HasValue) return new CountResult { Count = ranged.Value };
+            return await RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent? e = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.String, token).ConfigureAwait(false);
                 byte[] current = e == null ? Array.Empty<byte>() : await s.ReadStringAsync(context.Container, e, token).ConfigureAwait(false);
@@ -200,7 +202,7 @@ namespace PepperX.Core.Database.Postgresql
                 Buffer.BlockCopy(request.Value, 0, next, current.Length, request.Value.Length);
                 await WriteInPlaceAsync(s, context, request.Key, e, next, e == null ? null : ValueEncodingHints.RawString, "append", token).ConfigureAwait(false);
                 return new CountResult { Count = next.LongLength };
-            }, token);
+            }, token).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
@@ -228,9 +230,14 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
-        public Task<CountResult> StringSetRangeAsync(DataTypeContext context, StringSetRangeRequest request, CancellationToken token = default)
+        public async Task<CountResult> StringSetRangeAsync(DataTypeContext context, StringSetRangeRequest request, CancellationToken token = default)
         {
-            return RunAsync(context, request.GetKeys(), async s =>
+            if (request.Offset >= 0)
+            {
+                long? ranged = await RangeCommitAsync(context, request.Key, request.Offset, request.Value, "setrange", token).ConfigureAwait(false);
+                if (ranged.HasValue) return new CountResult { Count = ranged.Value };
+            }
+            return await RunAsync(context, request.GetKeys(), async s =>
             {
                 Extent? e = await s.GetTypedAsync(context.Container, request.Key, ValueTypeEnum.String, token).ConfigureAwait(false);
                 if (e == null && request.Value.Length == 0) return new CountResult();
@@ -245,7 +252,7 @@ namespace PepperX.Core.Database.Postgresql
                 Buffer.BlockCopy(request.Value, 0, next, (int)request.Offset, request.Value.Length);
                 await WriteInPlaceAsync(s, context, request.Key, e, next, e == null ? null : ValueEncodingHints.RawString, "setrange", token).ConfigureAwait(false);
                 return new CountResult { Count = length };
-            }, token);
+            }, token).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
@@ -436,6 +443,18 @@ namespace PepperX.Core.Database.Postgresql
         #endregion
 
         #region Private-Methods-Strings
+
+        /// <summary>
+        /// FP2.6: <c>APPEND</c> and <c>SETRANGE</c> on a large string outside <c>MULTI</c> and scripts write only the new bytes,
+        /// as a range commit of the object write service, which takes the same key lock as this engine. Null when the command
+        /// takes the engine's path (see <c>ObjectWriteService.RespRangeAsync</c>); always null inside a transaction or a
+        /// script, or with a fixed command time.
+        /// </summary>
+        private Task<long?> RangeCommitAsync(DataTypeContext context, string key, long offset, byte[]? value, string command, CancellationToken token)
+        {
+            if (value == null || value.Length == 0 || AmbientSession != null || context.NowUtc.HasValue) return Task.FromResult<long?>(null);
+            return Writes.RespRangeAsync(context.Container.Id, key, offset, value, MaxStringBytes, command, token);
+        }
 
         /// <summary>
         /// Rewrite a string in place (APPEND, SETRANGE, INCR, SETBIT, ...): the expiry, content type, labels, tags,

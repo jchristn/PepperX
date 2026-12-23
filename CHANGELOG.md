@@ -75,6 +75,10 @@ All notable changes to PepperX are documented here. The format follows
   small pieces into new data extents without changing content, version, entity tag, times, or attributes; concurrent writes win and
   readers on the old piece list are unaffected. Paced by the new setting `Files.CompactionMaxBytesPerSecond` (default 64 MiB/s, 0 off
   to 4 GiB/s, `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND`, live as `FilesCompactionMaxBytesPerSecond`).
+- **RESP APPEND/SETRANGE and S3 multipart on piece lists** (FP2.6): in Durable mode, `APPEND` and `SETRANGE` on a large string
+  (outside `MULTI` and scripts, no expiry) write only the new bytes; S3 multipart parts are written once as data extents and completion
+  makes them the object's pieces without copying (a full-object checksum is computed by reading the parts once). Parts from
+  `UploadPartCopy` or earlier versions still assemble by copying.
 
 ### Fixed
 
@@ -101,6 +105,7 @@ All notable changes to PepperX are documented here. The format follows
   write is committed, with `Committed`, `ObjectId`, and `ChangeCounter` in the error context, so clients do not repeat it.
 - **Memory mode keeps file attributes across content commits.** A range write, resize, or inline write in Memory mode dropped a
   chmod or owner change and the birth time; the replaced version's attributes now carry over as they do in Durable mode.
+- RESP reads of a string stored inline or as a piece list (written by a range write or a file protocol) no longer fail in Durable mode.
 
 ## [0.6.0] - 2026-12-21
 

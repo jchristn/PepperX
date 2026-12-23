@@ -53,6 +53,12 @@ namespace PepperX.Core.Models
         internal string? ExpectedRowId { get; set; } = null;
 
         /// <summary>
+        /// FP2.6: the RESP command a commit carries out (<c>append</c>, <c>setrange</c>), named in its event as a data-type
+        /// write names it, so keyspace notifications report it. Null for a plain write.
+        /// </summary>
+        internal string? EventCommand { get; set; } = null;
+
+        /// <summary>
         /// Give up on the first conflict instead of placing the change again over the newer version (a compaction, whose
         /// change only holds for the version it read).
         /// </summary>

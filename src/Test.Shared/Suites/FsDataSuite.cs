@@ -42,6 +42,7 @@ namespace Test.Shared.Suites
             cases.AddRange(VerifierCases());
             cases.AddRange(SpaceCases());
             cases.AddRange(CompactionCases());
+            cases.AddRange(PieceListWriteCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "File data path (FP2)",
@@ -603,6 +604,89 @@ namespace Test.Shared.Suites
                 {
                     stack.Settings.Files.WriteBackMaxAgeMs = age;
                     stack.Settings.Files.CompactionMaxBytesPerSecond = rate;
+                }
+            });
+        }
+
+        private static IEnumerable<TestCaseDescriptor> PieceListWriteCases()
+        {
+            yield return DbTest.StackCase(SuiteId, "RespAppendSetRange", "FP2.6: RESP APPEND and SETRANGE on a large string write only the new bytes; small strings, MULTI, and keys with an expiry keep the engine's path", async (stack, ct) =>
+            {
+                if (!(stack.Db is PepperX.Core.Database.Postgresql.PostgresqlMetadataDatabaseDriver)) return;
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                byte[] large = Pattern(1024 * 1024, 7);
+                await stack.Writes.WriteAsync(c, "big", new MemoryStream(large), null, null, null, null, false, ct).ConfigureAwait(false);
+                await stack.Writes.WriteAsync(c, "small", new MemoryStream(Bytes("abc")), null, null, null, null, false, ct).ConfigureAwait(false);
+                using (PepperX.Core.Database.Postgresql.PostgresqlDataTypeEngine engine = stack.CreateEngine())
+                {
+                    PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(new PepperX.Core.DataTypes.Engine.DataTypeContainer(cid, c));
+                    using (PepperX.Core.Events.ObjectEventSubscription? events = stack.Events != null && stack.Events.Active ? stack.Events.Subscribe(null) : null)
+                    {
+                        PepperX.Core.DataTypes.Engine.CountResult appended = await engine.StringAppendAsync(context, new PepperX.Core.DataTypes.Strings.StringAppendRequest { Key = "big", Value = Bytes("tail") }, ct).ConfigureAwait(false);
+                        Check.Equal((long)large.Length + 4, appended.Count, "APPEND answers the new length");
+                    }
+                    Extent afterAppend = (await stack.Db.Extents.ReadActiveAsync(cid, "big", ct).ConfigureAwait(false))!;
+                    Check.Equal(ContentFormEnum.Pieces, afterAppend.ContentForm, "a piece list");
+                    List<ContentPiece> pieces = await PiecesAsync(stack, afterAppend, ct).ConfigureAwait(false);
+                    Check.Equal(4L, pieces[pieces.Count - 1].Length, "the new piece holds only the appended bytes");
+
+                    PepperX.Core.DataTypes.Engine.CountResult set = await engine.StringSetRangeAsync(context, new PepperX.Core.DataTypes.Strings.StringSetRangeRequest { Key = "big", Offset = 1000, Value = Bytes("XYZ") }, ct).ConfigureAwait(false);
+                    Check.Equal((long)large.Length + 4, set.Count, "SETRANGE answers the length");
+                    Extent afterSet = (await stack.Db.Extents.ReadActiveAsync(cid, "big", ct).ConfigureAwait(false))!;
+                    List<ContentPiece> setPieces = await PiecesAsync(stack, afterSet, ct).ConfigureAwait(false);
+                    ContentPiece patch = setPieces.Single(p => p.ObjectOffset == 1000);
+                    Check.Equal(3L, patch.Length, "the patch is its own 3-byte piece");
+
+                    byte[] expected = new byte[large.Length + 4];
+                    large.CopyTo(expected, 0);
+                    Bytes("tail").CopyTo(expected, large.Length);
+                    Bytes("XYZ").CopyTo(expected, 1000);
+                    PepperX.Core.DataTypes.Strings.StringValueResult got = await engine.StringGetAsync(context, new PepperX.Core.DataTypes.Engine.KeyRequest { Key = "big" }, ct).ConfigureAwait(false);
+                    Check.True(got.Value!.AsSpan().SequenceEqual(expected), "GET reads the result");
+
+                    PepperX.Core.DataTypes.Engine.CountResult small = await engine.StringAppendAsync(context, new PepperX.Core.DataTypes.Strings.StringAppendRequest { Key = "small", Value = Bytes("d") }, ct).ConfigureAwait(false);
+                    Check.Equal(4L, small.Count, "small string appended");
+                    Check.True((await stack.Db.Extents.ReadActiveAsync(cid, "small", ct).ConfigureAwait(false))!.ContentForm != ContentFormEnum.Pieces, "a small string keeps the engine's path");
+                    PepperX.Core.DataTypes.Engine.CountResult created = await engine.StringAppendAsync(context, new PepperX.Core.DataTypes.Strings.StringAppendRequest { Key = "new", Value = Bytes("n") }, ct).ConfigureAwait(false);
+                    Check.Equal(1L, created.Count, "APPEND to a missing key creates it");
+                }
+            });
+
+            yield return DbTest.StackCase(SuiteId, "MultipartPieceList", "FP2.6: S3 multipart completion makes the parts' data extents the object's pieces; no byte is copied", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                MultipartUpload upload = await stack.Multipart.InitiateAsync(c, "mp", "application/octet-stream", null, ct).ConfigureAwait(false);
+                byte[] p1 = Pattern(6 * 1024 * 1024, 1);
+                byte[] p2 = Pattern(1024 * 1024 + 5, 2);
+                MultipartPart r1 = await stack.Multipart.UploadPartAsync(c, upload.Id, 1, new MemoryStream(p1), ct).ConfigureAwait(false);
+                MultipartPart r2 = await stack.Multipart.UploadPartAsync(c, upload.Id, 2, new MemoryStream(p2), ct).ConfigureAwait(false);
+                PepperX.Core.Requests.CompleteMultipartUploadRequest request = new PepperX.Core.Requests.CompleteMultipartUploadRequest();
+                request.Parts.Add(new PepperX.Core.Requests.CompletedPart(1, r1.Md5));
+                request.Parts.Add(new PepperX.Core.Requests.CompletedPart(2, r2.Md5));
+                CompleteMultipartUploadResponse done = await stack.Multipart.CompleteAsync(c, upload.Id, request, ct).ConfigureAwait(false);
+                Check.True(done.ETag.EndsWith("-2", StringComparison.Ordinal), "the multipart entity tag (" + done.ETag + ")");
+
+                Extent row = (await stack.Db.Extents.ReadActiveAsync(cid, "mp", ct).ConfigureAwait(false))!;
+                Check.Equal(done.ETag, row.Etag, "the row keeps the multipart entity tag");
+                byte[] expected = new byte[p1.Length + p2.Length];
+                p1.CopyTo(expected, 0);
+                p2.CopyTo(expected, p1.Length);
+                long oid = row.ObjectId;
+                FileReadResult back = await stack.FileData.ReadAsync(oid, 0, expected.Length, ct).ConfigureAwait(false);
+                Check.True(back.Data.AsSpan().SequenceEqual(expected), "content");
+                if (stack.Db.MultipartUploads.StoresPartExtents)
+                {
+                    Check.Equal(ContentFormEnum.Pieces, row.ContentForm, "a piece list");
+                    List<ContentPiece> pieces = await PiecesAsync(stack, row, ct).ConfigureAwait(false);
+                    Check.Equal(r1.ExtentId, pieces[0].ExtentId, "part 1's extent is the first piece");
+                    Check.Equal(r2.ExtentId, pieces[pieces.Count - 1].ExtentId, "part 2's extent is the last piece");
+                    Check.Equal(2, pieces.Select(p => p.ExtentId).Distinct().Count(), "only the parts' extents: nothing was copied");
+                    long dataBytes = (long)(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT COALESCE(sum(size_bytes), 0)::bigint FROM extents WHERE id = ANY(@p0);", ct, (object)pieces.Select(p => p.ExtentId).Distinct().ToArray()).ConfigureAwait(false))!;
+                    Check.Equal((long)expected.Length, dataBytes, "the parts' bytes were written once");
+                    long pending = (long)(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM extents WHERE state = 'Pending' AND id = ANY(@p0);", ct, (object)pieces.Select(p => p.ExtentId).Distinct().ToArray()).ConfigureAwait(false))!;
+                    Check.Equal(0L, pending, "the parts' extents are data extents of the object");
                 }
             });
         }

@@ -1,6 +1,7 @@
 namespace PepperX.Core.Models
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Core.Helpers;
 
     /// <summary>
@@ -135,6 +136,19 @@ namespace PepperX.Core.Models
         /// UTC time the part was staged.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+
+        /// <summary>
+        /// FP2.6: the data extent (state <c>Piece</c>) that holds the part, or null for a part staged as a blob (a part copied
+        /// with <c>UploadPartCopy</c>, Memory mode, or a part uploaded before 0.7.0). Completion makes such parts pieces of the
+        /// object without copying them.
+        /// </summary>
+        public string? ExtentId { get; set; } = null;
+
+        /// <summary>
+        /// FP2.6: CRC-32C of each piece of the part's data extent, cut every container piece size from the part's start (a
+        /// container's piece size never changes), or null.
+        /// </summary>
+        public List<uint>? PieceCrc32c { get; set; } = null;
 
         #endregion
 

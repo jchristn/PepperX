@@ -96,7 +96,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<List<LegacyPart>> ListPartsAsync(CancellationToken token = default)
         {
             List<LegacyPart> parts = new List<LegacyPart>();
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT id, upload_id, part_number, storage_location, sha256 FROM multipart_parts WHERE storage_location NOT LIKE 'parts/%' ORDER BY upload_id, part_number;"))
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT id, upload_id, part_number, storage_location, sha256 FROM multipart_parts WHERE storage_location NOT LIKE 'parts/%' AND extent_id IS NULL ORDER BY upload_id, part_number;"))
             await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
             {
                 while (await reader.ReadAsync(token).ConfigureAwait(false))

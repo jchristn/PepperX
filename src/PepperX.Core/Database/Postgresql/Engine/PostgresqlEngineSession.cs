@@ -1869,6 +1869,14 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             CommandBudget.Hold(extent.SizeBytes);
+            if (extent.ContentForm != ContentFormEnum.Extent)
+            {
+                // A string a range write left inline or as a piece list (FP1, FP2.6) is read through its pieces.
+                await using (ExtentPayloadStream assembled = await Engine.Content.OpenAsync(extent, null, null, true, token).ConfigureAwait(false))
+                {
+                    return await DrainAsync(assembled, extent.SizeBytes, token).ConfigureAwait(false);
+                }
+            }
             await using (ExtentPayloadStream payload = await Engine.Storage.For(extent).OpenReadAsync(extent.StorageLocation, false, token).ConfigureAwait(false))
             {
                 return await DrainAsync(payload, extent.SizeBytes, token).ConfigureAwait(false);

@@ -744,6 +744,15 @@ while the row it read is still current, so a concurrent write always wins and th
 piece list keeps reading it; its extents are reclaimed with the old row like any replaced version. Rewrites are paced to
 `Files.CompactionMaxBytesPerSecond` per controller (64 MiB at most per commit); 0 turns compaction off.
 
+**RESP and S3 on piece lists.** RESP `APPEND` and `SETRANGE` on a string larger than `Files.InlineMaxBytes` write only the new
+bytes, as a range commit: the rest of the value keeps its pieces. They take the data-type engine's path (which rewrites the value)
+inside `MULTI` and scripts, for keys with an expiry or a metadata object, for small strings, and while an older node cannot read piece
+lists. In Durable mode an S3 multipart part is written once, as a data extent with a CRC-32C per piece, and completion commits the
+parts' pieces in order as the object's piece list, keeping the S3 multipart entity tag; nothing is copied. When the object gets a
+full-object checksum over its bytes (the node's default checksum, or a `FULL_OBJECT` checksum type), completion reads the parts once to
+compute it. A part copied with `UploadPartCopy`, a part uploaded before 0.7.0, and every part in Memory mode is a staged blob, and an
+upload with any such part is assembled by copying, as before.
+
 **Write verifier.** Each controller has its own write verifier, 8 bytes derived from its node ID and its boot instance ID (made once
 per process start). Every write and commit answer carries it. It stays the same while the controller runs and changes when it
 restarts, so an NFS client that sees a new verifier resends the writes it has not seen committed.
