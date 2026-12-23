@@ -999,6 +999,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     foreach (Extent extent in page)
                     {
                         BackupObjectRecord record = BackupObjectRecord.FromExtent(extent, NameOf(containerNames, extent.ContainerId));
+                        await AddContentAsync(connection, tx, extent, record, token).ConfigureAwait(false);
                         await sink.OnObjectAsync(record, token).ConfigureAwait(false);
                         result.ObjectCount++;
                         result.TotalBytes += extent.SizeBytes;
@@ -1263,6 +1264,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             cmd.Parameters.AddWithValue("size", written.SizeBytes);
             cmd.Parameters.AddWithValue("sha", written.Sha256 ?? String.Empty);
             cmd.Parameters.Add(new NpgsqlParameter("md5", NpgsqlDbType.Varchar) { Value = (object?)written.Md5 ?? DBNull.Value });
+        }
+
+        /// <summary>
+        /// FP1.9: put the content of an inline or piece-list version in its record (export format 2), so a database that has
+        /// never seen the version can restore it from the export.
+        /// </summary>
+        private static async Task AddContentAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Extent extent, BackupObjectRecord record, CancellationToken token)
+        {
+            if (extent.ContentForm == ContentFormEnum.Inline)
+            {
+                record.InlineContent = extent.InlineContent ?? Array.Empty<byte>();
+                return;
+            }
+            if (extent.ContentForm != ContentFormEnum.Pieces) return;
+            List<BackupPieceRecord> pieces = new List<BackupPieceRecord>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(Queries.ContentPieceQueries.ReadPieces, connection, tx))
+            {
+                cmd.Parameters.AddWithValue("id", extent.Id);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) pieces.Add(BackupPieceRecord.From(Queries.ContentPieceQueries.Read(reader)));
+                }
+            }
+            record.Pieces = pieces;
         }
 
         internal static string PrefixedColumns()

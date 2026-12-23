@@ -13,7 +13,14 @@ namespace PepperX.Core.Models
         #region Public-Members
 
         /// <summary>
-        /// Export format version. Currently 1.
+        /// The format version this release writes. Version 2 (0.7.0) adds the bytes of inline versions and the piece lists
+        /// of piece-list versions to their records; version 1 exports still restore.
+        /// </summary>
+        public const int CurrentFormatVersion = 2;
+
+        /// <summary>
+        /// Export format version: 1 or 2 (an export without the field reads as 1). A version 1 export has no content for
+        /// inline or piece-list versions, which then restore only into the database that took the backup.
         /// </summary>
         public int FormatVersion { get; set; } = 1;
 

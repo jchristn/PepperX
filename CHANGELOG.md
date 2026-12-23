@@ -65,6 +65,10 @@ All notable changes to PepperX are documented here. The format follows
 - **Clones and backup restores keep file attributes.** Snapshot entries and backup records carry each object's mode, owner, group, times,
   and Windows attributes (`Posix` in the record), and a clone (still a full, independent copy, F23) or a restore gives the object exactly
   those, including a restore over a key whose attributes changed since. Records taken before this release restore with the defaults.
+- **Backup exports hold inline and piece-list content (export format 2).** Each object record now carries the bytes of a
+  version stored inline (`InlineContent`) and the piece list of a piece-list version (`Pieces`), so a database that has never
+  seen them (`rehydrate --from-backup`, an older database) restores them; registration adds the pieces' data extents as
+  `Retained`. Format 1 exports still restore.
 
 ## [0.6.0] - 2026-12-21
 
