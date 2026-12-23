@@ -56,6 +56,24 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<List<ManifestRecord>> ReadQueuedAsync(long? objectId, CancellationToken token = default)
+        {
+            List<ManifestRecord> records = new List<ManifestRecord>();
+            string sql = objectId.HasValue
+                ? "SELECT record::text FROM manifest_queue WHERE object_id = @oid ORDER BY id;"
+                : "SELECT record::text FROM manifest_queue ORDER BY id;";
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
+            {
+                if (objectId.HasValue) cmd.Parameters.AddWithValue("oid", objectId.Value);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) records.Add(_Json.DeserializeJson<ManifestRecord>(reader.GetString(0)));
+                }
+            }
+            return records;
+        }
+
+        /// <inheritdoc />
         public async Task<int> DrainAsync(string containerId, int limit, Func<ManifestSegment, CancellationToken, Task> write, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));

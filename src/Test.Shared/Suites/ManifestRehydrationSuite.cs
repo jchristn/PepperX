@@ -141,6 +141,34 @@ namespace Test.Shared.Suites
                         }, ct).ConfigureAwait(false);
                     }),
 
+                    Case("RepairKeepsQueuedDeletes", "FP1.9: Repair does not bring back a version whose delete is committed but still queued", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "gone", 0, "pieces", null, ct).ConfigureAwait(false);
+                            await stack.Writes.WriteContentAsync(c, "inline-gone", new MemoryStream(Encoding.UTF8.GetBytes("inline")), new ContentCommitOptions { AllowInline = true }, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "kept", 0, "kept", null, ct).ConfigureAwait(false);
+                            Check.True(await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false) > 0, "the versions are in segments");
+
+                            // Deleted, with the release and purge records still waiting in the queue.
+                            Check.True(await stack.Deletes.DeleteAsync(c, "gone", ct).ConfigureAwait(false), "deleted");
+                            Check.True(await stack.Deletes.DeleteAsync(c, "inline-gone", ct).ConfigureAwait(false), "inline deleted");
+                            await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                            long queued = Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM manifest_queue WHERE record->>'Kind' = 'Purge';", ct).ConfigureAwait(false));
+                            Check.True(queued >= 2, "purge records are queued (" + queued + ")");
+
+                            RehydrationService rehydration = new RehydrationService(stack.Db, stack.Storage);
+                            RehydrationReport repair = await rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct).ConfigureAwait(false);
+                            Check.Equal(0L, repair.ManifestVersionsRestored, "no version restored: " + String.Join("; ", repair.Drift));
+                            Check.True(await stack.Db.Extents.ReadActiveAsync(cid, "gone", ct).ConfigureAwait(false) == null, "the deleted piece list stays deleted");
+                            Check.True(await stack.Db.Extents.ReadActiveAsync(cid, "inline-gone", ct).ConfigureAwait(false) == null, "the deleted inline object stays deleted");
+                            Check.NotNull(await stack.Db.Extents.ReadActiveAsync(cid, "kept", ct).ConfigureAwait(false), "the other object is there");
+                            Check.Equal(1L, (await stack.Db.Containers.ReadByIdAsync(cid, ct).ConfigureAwait(false))!.ObjectCount, "one object counted");
+                        }, ct).ConfigureAwait(false);
+                    }),
+
                     Case("MixedVersionGate", "FP1.7: inline and multi-piece content wait until every live controller reports the capability, then stay on", async ct =>
                     {
                         await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>

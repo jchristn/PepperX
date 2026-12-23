@@ -69,6 +69,9 @@ All notable changes to PepperX are documented here. The format follows
   version stored inline (`InlineContent`) and the piece list of a piece-list version (`Pieces`), so a database that has never
   seen them (`rehydrate --from-backup`, an older database) restores them; registration adds the pieces' data extents as
   `Retained`. Format 1 exports still restore.
+- **Repair no longer brings back a deleted file-protocol version.** A `Repair` rehydration reads the manifest records still
+  queued (not yet written to a segment) along with the segments, and checks again for a queued purge just before it puts a missing
+  version back, so a piece-list or inline object deleted moments before is not resurrected.
 
 ## [0.6.0] - 2026-12-21
 

@@ -696,7 +696,8 @@ segments (system extents of kind `ObjectManifest`, kept under the container's pr
 `Files.ManifestCheckpointEvery` segments a container gets a checkpoint segment with its whole state, and earlier segments are deleted. A
 rebuild (`POST /v1.0/admin/rehydrate`) reads the segments after the extent headers and restores piece lists, inline content, attribute
 changes, and object IDs; for each object the newer of the record and the header (by change counter) wins. The report counts
-`ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`.
+`ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`. A `Repair` over a live database also reads the records
+still waiting in the queue, which are newer than every segment, so a delete that is committed but not yet in a segment is not undone.
 
 Inline and multi-piece content is written only once every live controller and storage node runs a version that reads it (see the
 upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRequired`.

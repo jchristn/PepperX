@@ -26,6 +26,11 @@ namespace PepperX.Core.Services
             Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
         {
             HashSet<string> usedData = new HashSet<string>(StringComparer.Ordinal);
+            // FP1.9: records still queued are newer than every segment. They are read before the segments, so a record that a
+            // writer moves from the queue to a segment meanwhile is seen in one or the other (both is harmless).
+            List<ManifestRecord> queued = mutate && _Db.Manifests != null
+                ? await _Db.Manifests.ReadQueuedAsync(null, token).ConfigureAwait(false)
+                : new List<ManifestRecord>();
             IReadOnlyList<ManifestSegment> segments = await _Storage.ReadObjectManifestsAsync(report.Drift, token).ConfigureAwait(false);
             report.ManifestSegmentsRead += segments.Count;
 
@@ -36,24 +41,9 @@ namespace PepperX.Core.Services
             HashSet<string> purged = new HashSet<string>(StringComparer.Ordinal);
             foreach (ManifestSegment segment in ordered)
             {
-                foreach (ManifestRecord record in segment.Records)
-                {
-                    if (record.Kind == ManifestRecordKindEnum.Purge)
-                    {
-                        if (!String.IsNullOrEmpty(record.VersionRowId)) purged.Add(record.VersionRowId);
-                        continue;
-                    }
-                    if (record.Kind == ManifestRecordKindEnum.Release)
-                    {
-                        ManifestRecord? prior;
-                        if (!releases.TryGetValue(record.ObjectId, out prior) || prior.ChangeCounter <= record.ChangeCounter) releases[record.ObjectId] = record;
-                        continue;
-                    }
-                    if (String.IsNullOrEmpty(record.VersionRowId) || String.IsNullOrEmpty(record.KeyBase64)) continue;
-                    ManifestRecord? known;
-                    if (!versions.TryGetValue(record.VersionRowId, out known) || known.ChangeCounter <= record.ChangeCounter) versions[record.VersionRowId] = record;
-                }
+                foreach (ManifestRecord record in segment.Records) Absorb(record, versions, releases, purged);
             }
+            foreach (ManifestRecord record in queued) Absorb(record, versions, releases, purged);
 
             Dictionary<long, List<ManifestRecord>> byObject = new Dictionary<long, List<ManifestRecord>>();
             foreach (ManifestRecord record in versions.Values)
@@ -111,6 +101,7 @@ namespace PepperX.Core.Services
                         }
                         continue;
                     }
+                    if (mutate && await DeletedSinceAsync(record, token).ConfigureAwait(false)) continue;
                     Extent row = ToRow(record, key);
                     List<Extent> data = new List<Extent>();
                     if (!await CollectPiecesAsync(record, row, dataFiles, usedData, data, report, token).ConfigureAwait(false)) continue;
@@ -159,6 +150,43 @@ namespace PepperX.Core.Services
             {
                 if (!usedData.Contains(file.Key)) AddUnreferenced(report, file.Value.Location, file.Value.Header.SizeBytes);
             }
+        }
+
+        /// <summary>
+        /// Fold one manifest record into what a rebuild knows: a purge, the newest release of an object, or the newest record
+        /// of a version row.
+        /// </summary>
+        private static void Absorb(ManifestRecord record, Dictionary<string, ManifestRecord> versions, Dictionary<long, ManifestRecord> releases, HashSet<string> purged)
+        {
+            if (record.Kind == ManifestRecordKindEnum.Purge)
+            {
+                if (!String.IsNullOrEmpty(record.VersionRowId)) purged.Add(record.VersionRowId);
+                return;
+            }
+            if (record.Kind == ManifestRecordKindEnum.Release)
+            {
+                ManifestRecord? prior;
+                if (!releases.TryGetValue(record.ObjectId, out prior) || prior.ChangeCounter <= record.ChangeCounter) releases[record.ObjectId] = record;
+                return;
+            }
+            if (String.IsNullOrEmpty(record.VersionRowId) || String.IsNullOrEmpty(record.KeyBase64)) return;
+            ManifestRecord? known;
+            if (!versions.TryGetValue(record.VersionRowId, out known) || known.ChangeCounter <= record.ChangeCounter) versions[record.VersionRowId] = record;
+        }
+
+        /// <summary>
+        /// FP1.9: whether a purge of the version's row was queued after the repair read the queue. A row is missing from a
+        /// live database only once it is destroyed, and destroying a manifested row queues its purge in the same
+        /// transaction, so this check just before a missing version is put back closes the window.
+        /// </summary>
+        private async Task<bool> DeletedSinceAsync(ManifestRecord record, CancellationToken token)
+        {
+            if (_Db.Manifests == null) return false;
+            foreach (ManifestRecord later in await _Db.Manifests.ReadQueuedAsync(record.ObjectId, token).ConfigureAwait(false))
+            {
+                if (later.Kind == ManifestRecordKindEnum.Purge && String.Equals(later.VersionRowId, record.VersionRowId, StringComparison.Ordinal)) return true;
+            }
+            return false;
         }
 
         // The rows the pieces of a record name: data extents set aside by the scan, rows the database has, or an earlier
