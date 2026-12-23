@@ -215,6 +215,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<bool> ApplyAttributesAsync(string versionRowId, PosixAttributes? posix, long changeCounter, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(versionRowId)) throw new ArgumentNullException(nameof(versionRowId));
+            PosixAttributes effective = posix ?? PosixAttributes.Defaults;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE extents SET mode = @m, uid = @u, gid = @g, dos_attributes = @d, nlink = @n, ctime_utc = @c, birth_utc = COALESCE(@b, birth_utc), " +
+                "version = @v, manifested = true WHERE id = @id AND version < @v;"))
+            {
+                cmd.Parameters.AddWithValue("id", versionRowId);
+                cmd.Parameters.AddWithValue("m", effective.Mode);
+                cmd.Parameters.AddWithValue("u", effective.Uid);
+                cmd.Parameters.AddWithValue("g", effective.Gid);
+                cmd.Parameters.AddWithValue("d", effective.DosAttributes);
+                cmd.Parameters.AddWithValue("n", effective.LinkCount);
+                cmd.Parameters.Add(new NpgsqlParameter("c", NpgsqlDbType.TimestampTz) { Value = effective.ChangedUtc.HasValue ? DateTime.SpecifyKind(effective.ChangedUtc.Value, DateTimeKind.Utc) : DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("b", NpgsqlDbType.TimestampTz) { Value = effective.BirthUtc.HasValue ? DateTime.SpecifyKind(effective.BirthUtc.Value, DateTimeKind.Utc) : DBNull.Value });
+                cmd.Parameters.AddWithValue("v", changeCounter);
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<int> RepairObjectIdsAsync(IReadOnlyCollection<string> allocatedRowIds, CancellationToken token = default)
         {
             if (allocatedRowIds == null) throw new ArgumentNullException(nameof(allocatedRowIds));

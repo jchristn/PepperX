@@ -121,6 +121,51 @@ namespace Test.Shared.Suites
                             "a mode out of range is refused");
                     }),
 
+                    DbTest.StackCase("UnifiedStorage", "FileAttributes", "New objects take the container's default attributes; attributes change in place, belong to the object, and survive overwrites (FP1.6)", async (stack, ct) =>
+                    {
+                        string name = DbTest.NewContainerName();
+                        await stack.Containers.CreateAsync(new ContainerCreateRequest { Name = name, DefaultUid = 1000, DefaultGid = 100, DefaultFileMode = 384 }, ct).ConfigureAwait(false);
+                        await WriteAsync(stack, name, "f", "hello", ct).ConfigureAwait(false);
+                        ObjectMetadata first = (await stack.Reads.ReadMetadataAsync(name, "f", ct).ConfigureAwait(false))!;
+                        Check.NotNull(first.FileAttributes, "a string has file attributes");
+                        Check.Equal("0600", first.FileAttributes!.Mode, "the container's default mode");
+                        Check.Equal(1000L, first.FileAttributes.Uid ?? -1, "the container's default owner");
+                        Check.Equal(100L, first.FileAttributes.Gid ?? -1, "the container's default group");
+                        Check.Equal("File", first.FileAttributes.Kind, "kind");
+                        Check.True(first.FileAttributes.ObjectId > 0, "object ID");
+
+                        DateTime mtime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+                        ObjectWriteResponse changed = await stack.Writes.UpdateMetadataAsync(name, "f", new UpdateMetadataRequest
+                        {
+                            FileAttributes = new PepperX.Core.Models.FileAttributes { Mode = "0640", Gid = 2000, ModifiedUtc = mtime, DosAttributes = new List<string> { "ReadOnly", "Archive" } }
+                        }, ct).ConfigureAwait(false);
+                        ObjectMetadata after = (await stack.Reads.ReadMetadataAsync(name, "f", ct).ConfigureAwait(false))!;
+                        Check.Equal("0640", after.FileAttributes!.Mode, "mode changed");
+                        Check.Equal(2000L, after.FileAttributes.Gid ?? -1, "group changed");
+                        Check.Equal(1000L, after.FileAttributes.Uid ?? -1, "owner kept");
+                        Check.Equal(mtime, after.FileAttributes.ModifiedUtc ?? DateTime.MinValue, "modification time set");
+                        Check.Equal(2, after.FileAttributes.DosAttributes!.Count, "Windows attributes");
+                        Check.Equal(first.ExtentId, after.ExtentId, "nothing was rewritten");
+                        Check.Equal(first.VersionId, after.VersionId, "same version");
+                        Check.Equal(first.Etag ?? first.Md5, after.Etag ?? after.Md5, "same ETag");
+                        Check.Equal("hello", await ReadAllAsync(stack, name, "f", ct).ConfigureAwait(false), "content unchanged");
+
+                        await WriteAsync(stack, name, "f", "replaced", ct).ConfigureAwait(false);
+                        ObjectMetadata overwritten = (await stack.Reads.ReadMetadataAsync(name, "f", ct).ConfigureAwait(false))!;
+                        Check.Equal("0640", overwritten.FileAttributes!.Mode, "an overwrite keeps the object's mode");
+                        Check.Equal(2000L, overwritten.FileAttributes.Gid ?? -1, "and its group");
+                        Check.Equal(first.FileAttributes.ObjectId ?? 0, overwritten.FileAttributes.ObjectId ?? -1, "and its ID");
+
+                        await Check.ThrowsAsync<ArgumentException>(() => stack.Writes.UpdateMetadataAsync(name, "f", new UpdateMetadataRequest { FileAttributes = new PepperX.Core.Models.FileAttributes { LinkCount = 3 } }, ct), "a read-only field is refused");
+                        await Check.ThrowsAsync<ArgumentException>(() => stack.Writes.UpdateMetadataAsync(name, "f", new UpdateMetadataRequest { FileAttributes = new PepperX.Core.Models.FileAttributes { Mode = "9999" } }, ct), "a mode that is not octal is refused");
+                        await Check.ThrowsAsync<ArgumentException>(() => stack.Writes.UpdateMetadataAsync(name, "f", new UpdateMetadataRequest { FileAttributes = new PepperX.Core.Models.FileAttributes { Mode = "0644" } }, "null", ct), "attributes are not per version");
+
+                        string plain = await NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await WriteAsync(stack, plain, "g", "x", ct).ConfigureAwait(false);
+                        ObjectMetadata defaults = (await stack.Reads.ReadMetadataAsync(plain, "g", ct).ConfigureAwait(false))!;
+                        Check.Equal("0644", defaults.FileAttributes!.Mode, "Files.DefaultFileMode without container defaults");
+                    }),
+
                     DbTest.StackCase("UnifiedStorage", "FastPath", "Whole-object writes keep one extent and no pieces (FP1.2)", async (stack, ct) =>
                     {
                         string container = await NewContainerAsync(stack, null, ct).ConfigureAwait(false);

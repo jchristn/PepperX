@@ -90,6 +90,35 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Change an object's file attributes in place (FILE_PROTOCOLS_PLAN.md FP1.6): any of mode, owner, group, access and
+        /// modification times, and Windows attributes; the change time becomes now. The content, ETag, and version ID stay,
+        /// and a rebuild keeps the change.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="update">The attributes to change; a property left out keeps its value.</param>
+        /// <param name="syncManifest">Write the manifest record to the storage nodes before returning.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated object version.</returns>
+        /// <exception cref="ArgumentException">A read-only property is set, or a value is out of range.</exception>
+        /// <exception cref="ObjectNotFoundException">The key has no current string.</exception>
+        public async Task<Extent> SetAttributesAsync(string containerName, string key, PepperX.Core.Models.FileAttributes update, bool syncManifest, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(key)) throw new ArgumentNullException(nameof(key));
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+            Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
+            if (current == null || current.ValueType != ValueTypeEnum.String) throw new ObjectNotFoundException(containerName, key);
+            PosixAttributes posix = update.ApplyTo(current.Posix ?? PosixAttributes.Defaults);
+            if (posix.Uid < 0 || posix.Uid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Uid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", nameof(update));
+            if (posix.Gid < 0 || posix.Gid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Gid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", nameof(update));
+            Extent? updated = await _Db.Extents.SetPosixAsync(container.Id, key, posix, token).ConfigureAwait(false);
+            if (updated == null) throw new ObjectNotFoundException(containerName, key);
+            if (syncManifest && ManifestFlush != null) await ManifestFlush.Invoke(container.Id, token).ConfigureAwait(false);
+            return updated;
+        }
+
+        /// <summary>
         /// Replace an object's whole content through the file model: inline when it fits <c>Files.InlineMaxBytes</c> and
         /// <see cref="ContentCommitOptions.AllowInline"/> is set, otherwise a piece list of data extents.
         /// </summary>
@@ -184,7 +213,9 @@ namespace PepperX.Core.Services
                     foreach (string oldId in result.ReclaimedIds) FinishOldExtent(oldId);
                     _Cache.Get(container.Id)?.Remove(key);
                     _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, row.Id, row.SizeBytes, row.ExpiresUtc);
-                    if (options.SyncManifest && ManifestFlush != null) await ManifestFlush.Invoke(container.Id, token).ConfigureAwait(false);
+                    // F21: inline content lives only in the row and its manifest record, so the record is on the storage nodes
+                    // before the write is acknowledged, and a small object is as rebuildable as it was in 0.6.0.
+                    if ((options.SyncManifest || row.ContentForm == ContentFormEnum.Inline) && ManifestFlush != null) await ManifestFlush.Invoke(container.Id, token).ConfigureAwait(false);
 
                     return new ContentCommitResult
                     {
@@ -353,7 +384,7 @@ namespace PepperX.Core.Services
                 Role = ExtentRoleEnum.Piece,
                 ObjectId = objectId
             };
-            string? intentLocation = await RecordIntentAsync(container.Id, key, header, token).ConfigureAwait(false);
+            string? intentLocation = await RecordIntentAsync(container, key, header, token).ConfigureAwait(false);
             // A data extent is not the object: the intent's object lookup is for whole-object writes, so the header keeps the
             // object ID it was given and no attributes.
             header.ObjectId = objectId;

@@ -100,7 +100,17 @@ namespace PepperX.Core.Services
                 {
                     bool current = topCurrent && ReferenceEquals(record, top);
                     if (!current && !isVersioned) continue;
-                    if (await _Db.Extents.ReadByIdAsync(record.VersionRowId!, token).ConfigureAwait(false) != null) continue;
+                    Extent? present = await _Db.Extents.ReadByIdAsync(record.VersionRowId!, token).ConfigureAwait(false);
+                    if (present != null)
+                    {
+                        // An attribute change to a version its header restored: the record knows the newer attributes.
+                        if (record.ChangeCounter > present.Version)
+                        {
+                            if (!mutate) report.Drift.Add("Object version " + present.Id + " (" + RedisKeyCodec.Display(key) + ") has attributes a manifest record changed.");
+                            else if (await _Db.Manifests!.ApplyAttributesAsync(present.Id, record.Posix, record.ChangeCounter, token).ConfigureAwait(false)) report.ManifestVersionsRestored++;
+                        }
+                        continue;
+                    }
                     Extent row = ToRow(record, key);
                     List<Extent> data = new List<Extent>();
                     if (!await CollectPiecesAsync(record, row, dataFiles, usedData, data, report, token).ConfigureAwait(false)) continue;

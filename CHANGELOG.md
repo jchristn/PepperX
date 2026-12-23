@@ -31,7 +31,15 @@ All notable changes to PepperX are documented here. The format follows
   writes queued records to the storage nodes in segments (at most `Storage.StructuredSnapshotDelaySeconds` behind), with a checkpoint
   every `Files.ManifestCheckpointEvery` segments that retires the earlier ones. A rebuild from the storage nodes restores piece lists and
   inline content byte for byte, with object IDs, and moves the object ID sequence past them. Rebuild reports count
-  `ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`.
+  `ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`. Inline content is acknowledged only once its manifest record is on the
+  storage nodes, kept under the container's protection policy, so a small object is exactly as protected as in 0.6.0 (F21).
+- **File attributes on every object** (FP1.6). Object metadata, listings, and search results carry a `FileAttributes` block (`ObjectId`,
+  `Kind`, `Mode` in octal, `Uid`, `Gid`, `LinkCount`, access, modification, change, and birth times, `ChangeCounter`, `DosAttributes`).
+  `PUT .../object/metadata` (and WebSocket `ObjectUpdateMetadata`, MCP `pepperx_object_update_metadata` with `fileAttributes`) changes
+  `Mode`, `Uid`, `Gid`, `AccessedUtc`, `ModifiedUtc`, and `DosAttributes` in place, keeping the ETag and version ID. A raw PUT and an S3
+  PutObject take `x-pepperx-file-mode`, `-uid`, `-gid`, and `-mtime` request headers; REST and S3 GET and HEAD return them with
+  `x-pepperx-object-id` and `x-pepperx-change-counter`. A new object takes the container's default mode, owner, and group (else
+  `Files.Default*`); an overwrite keeps the object's attributes. A rebuild restores attribute changes.
 
 - **File protocols UX design** (`design/files/UX.md`, FP20): journeys, route inventory, wireframes and states for every new page and
   dialog of both dashboards (file browser, NFS exports, SMB shares and accounts, renamed keys, Connect commands per client, Warden

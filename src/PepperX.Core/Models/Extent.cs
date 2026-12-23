@@ -444,6 +444,11 @@ namespace PepperX.Core.Models
         internal bool PosixExplicit { get; set; } = false;
 
         /// <summary>
+        /// Set on an intent row when the key already had an object, whose ID and attributes the intent took.
+        /// </summary>
+        internal bool PriorFound { get; set; } = false;
+
+        /// <summary>
         /// UTC creation timestamp.
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;

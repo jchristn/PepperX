@@ -331,6 +331,34 @@ namespace PepperX.Core.Database.Memory.Implementations
             }
         }
 
+        /// <inheritdoc />
+        public async Task<Extent?> SetPosixAsync(string containerId, string key, PosixAttributes posix, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (posix == null) throw new ArgumentNullException(nameof(posix));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return null;
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
+            {
+                MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
+                if (entry == null || entry.Metadata.ValueType != ValueTypeEnum.String) return null;
+                DateTime now = _Store.Clock.UtcNow;
+                PosixAttributes updated = (entry.Metadata.Posix ?? PosixAttributes.Defaults).Clone();
+                updated.Mode = posix.Mode;
+                updated.Uid = posix.Uid;
+                updated.Gid = posix.Gid;
+                updated.DosAttributes = posix.DosAttributes;
+                if (posix.AccessedUtc.HasValue) updated.AccessedUtc = posix.AccessedUtc;
+                if (posix.ModifiedUtc.HasValue) updated.ModifiedUtc = posix.ModifiedUtc;
+                updated.ChangedUtc = now;
+                if (!updated.BirthUtc.HasValue) updated.BirthUtc = entry.Metadata.CreatedUtc;
+                entry.Metadata.Posix = PosixAttributes.NullIfDefault(updated);
+                entry.Metadata.LastUpdateUtc = now;
+                return entry.ToExtent();
+            }
+        }
+
         /// <summary>
         /// Claim up to <paramref name="limit"/> expired entries for reclamation, earliest expiry first: tombstone
         /// them and release their counters. An entry whose stripe is busy is skipped (the equivalent of

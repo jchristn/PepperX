@@ -177,6 +177,36 @@ namespace PepperX.Core
         public const string ExtentIdHeader = "x-pepperx-extent-id";
 
         /// <summary>
+        /// Response header carrying the object ID (FILE_PROTOCOLS_PLAN.md FP1.6, design/files/DX.md).
+        /// </summary>
+        public const string ObjectIdHeader = "x-pepperx-object-id";
+
+        /// <summary>
+        /// Request and response header carrying the object's permission bits, four octal digits (FP1.6).
+        /// </summary>
+        public const string FileModeHeader = "x-pepperx-file-mode";
+
+        /// <summary>
+        /// Request and response header carrying the object's owner (FP1.6).
+        /// </summary>
+        public const string FileUidHeader = "x-pepperx-file-uid";
+
+        /// <summary>
+        /// Request and response header carrying the object's group (FP1.6).
+        /// </summary>
+        public const string FileGidHeader = "x-pepperx-file-gid";
+
+        /// <summary>
+        /// Request and response header carrying the object's modification time, ISO 8601 UTC (FP1.6).
+        /// </summary>
+        public const string FileMtimeHeader = "x-pepperx-file-mtime";
+
+        /// <summary>
+        /// Response header carrying the object's change counter (FP1.6).
+        /// </summary>
+        public const string ChangeCounterHeader = "x-pepperx-change-counter";
+
+        /// <summary>
         /// Response header carrying the payload SHA-256 (hex).
         /// </summary>
         public const string Sha256Header = "x-pepperx-sha256";

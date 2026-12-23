@@ -445,6 +445,10 @@ namespace PepperX.Core.Services
                     // not the cached copy, is authoritative for it.
                     ObjectMetadata hit = CloneMetadata(entry.Metadata);
                     hit.ExpiresUtc = extent.ExpiresUtc;
+                    // So can the file attributes (FP1.6).
+                    hit.ObjectId = extent.ObjectId;
+                    hit.Posix = PosixAttributes.CloneOrNull(extent.Posix);
+                    hit.FileAttributes = PepperX.Core.Models.FileAttributes.From(extent);
                     return hit;
                 }
                 cache?.Remove(key);
@@ -672,7 +676,10 @@ namespace PepperX.Core.Services
                 IsLatest = source.IsLatest,
                 VersionSequence = source.VersionSequence,
                 NoncurrentSinceUtc = source.NoncurrentSinceUtc,
-                Attributes = ObjectAttributes.CloneOrNull(source.Attributes)
+                Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
+                ObjectId = source.ObjectId,
+                Posix = PosixAttributes.CloneOrNull(source.Posix),
+                FileAttributes = source.FileAttributes
             };
         }
 
@@ -966,7 +973,10 @@ namespace PepperX.Core.Services
                 IsLatest = extent.IsLatest || extent.State == ExtentStateEnum.Active,
                 VersionSequence = extent.VersionSequence,
                 NoncurrentSinceUtc = extent.NoncurrentSinceUtc,
-                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes)
+                Attributes = ObjectAttributes.CloneOrNull(extent.Attributes),
+                ObjectId = extent.ObjectId,
+                Posix = PosixAttributes.CloneOrNull(extent.Posix),
+                FileAttributes = PepperX.Core.Models.FileAttributes.From(extent)
             };
         }
 

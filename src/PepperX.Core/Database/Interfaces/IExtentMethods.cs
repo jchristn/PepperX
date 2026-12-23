@@ -332,6 +332,22 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// Change the POSIX attributes of a key's current string in place (FILE_PROTOCOLS_PLAN.md FP1.6): mode, owner, group,
+        /// and DOS attributes as given, the change time now; content, ETag, and version ID are unchanged. In Durable mode the
+        /// row becomes manifested and a manifest record is queued in the same transaction, so a rebuild keeps the change.
+        /// Added in 0.7.0 with a default implementation that refuses.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="posix">The new attributes (times other than the change time are kept from the row).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated row, or null when the key has no current string.</returns>
+        Task<Extent?> SetPosixAsync(string containerId, string key, PosixAttributes posix, CancellationToken token = default)
+        {
+            throw new NotSupportedException("This metadata driver cannot change object attributes.");
+        }
+
+        /// <summary>
         /// Drop the intent row of a write whose file has already been removed (a failed or abandoned write). Added
         /// in v0.2.0 with a default implementation.
         /// </summary>

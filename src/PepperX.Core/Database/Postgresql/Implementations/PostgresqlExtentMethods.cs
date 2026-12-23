@@ -1082,6 +1082,86 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<Extent?> SetPosixAsync(string containerId, string key, PosixAttributes posix, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (posix == null) throw new ArgumentNullException(nameof(posix));
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                Extent? row = null;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "UPDATE extents SET mode = @pmode, uid = @puid, gid = @pgid, dos_attributes = @pdos, atime_utc = COALESCE(@patime, atime_utc), " +
+                    "mtime_utc = COALESCE(@pmtime, mtime_utc), birth_utc = COALESCE(birth_utc, created_utc), ctime_utc = now(), version = version + 1, " +
+                    "last_update_utc = now(), manifested = true WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND value_type = 0 " +
+                    "RETURNING " + Columns + ";", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("cid", containerId);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                    cmd.Parameters.AddWithValue("pmode", posix.Mode);
+                    cmd.Parameters.AddWithValue("puid", posix.Uid);
+                    cmd.Parameters.AddWithValue("pgid", posix.Gid);
+                    cmd.Parameters.AddWithValue("pdos", posix.DosAttributes);
+                    cmd.Parameters.Add(new NpgsqlParameter("patime", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = posix.AccessedUtc.HasValue ? Converters.AsUtc(posix.AccessedUtc.Value) : DBNull.Value });
+                    cmd.Parameters.Add(new NpgsqlParameter("pmtime", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = posix.ModifiedUtc.HasValue ? Converters.AsUtc(posix.ModifiedUtc.Value) : DBNull.Value });
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        if (await reader.ReadAsync(token).ConfigureAwait(false)) row = Converters.ReadExtent(reader);
+                    }
+                }
+                if (row == null)
+                {
+                    await tx.RollbackAsync(token).ConfigureAwait(false);
+                    return null;
+                }
+
+                row.Labels = new List<string>();
+                row.Tags = new Dictionary<string, string>();
+                Dictionary<string, Extent> byId = new Dictionary<string, Extent> { { row.Id, row } };
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT label FROM extent_labels WHERE extent_id = @id;", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", row.Id);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) row.Labels.Add(reader.GetString(0));
+                    }
+                }
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT tag_key, tag_value FROM extent_tags WHERE extent_id = @id;", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", row.Id);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        while (await reader.ReadAsync(token).ConfigureAwait(false)) row.Tags[reader.GetString(0)] = reader.GetString(1);
+                    }
+                }
+                await PostgresqlObjectAttributes.HydrateAsync(sql => new NpgsqlCommand(sql, connection, tx), byId, false, token).ConfigureAwait(false);
+
+                List<ContentPiece> pieces = new List<ContentPiece>();
+                if (row.ContentForm == ContentFormEnum.Pieces)
+                {
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand(Queries.ContentPieceQueries.ReadPieces, connection, tx))
+                    {
+                        cmd.Parameters.AddWithValue("id", row.Id);
+                        await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                        {
+                            while (await reader.ReadAsync(token).ConfigureAwait(false)) pieces.Add(Queries.ContentPieceQueries.Read(reader));
+                        }
+                    }
+                }
+                await using (NpgsqlCommand queue = new NpgsqlCommand(Queries.ContentPieceQueries.QueueRecord, connection, tx))
+                {
+                    queue.Parameters.AddWithValue("cid", row.ContainerId);
+                    queue.Parameters.AddWithValue("oid", row.ObjectId);
+                    queue.Parameters.AddWithValue("rec", _Json.SerializeJson(Storage.Manifest.ManifestRecord.ForVersion(row, row.ContentForm == ContentFormEnum.Pieces ? pieces : null), false) ?? "{}");
+                    await queue.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return row;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<List<ContentPiece>> ReadPiecesAsync(string versionRowId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(versionRowId)) throw new ArgumentNullException(nameof(versionRowId));
@@ -1129,6 +1209,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     if (await reader.ReadAsync(token).ConfigureAwait(false) && !reader.IsDBNull(1))
                     {
                         pending.ObjectId = reader.GetInt64(1);
+                        pending.PriorFound = !reader.IsDBNull(7);
                         PosixAttributes prior = new PosixAttributes
                         {
                             Mode = reader.GetInt32(2),

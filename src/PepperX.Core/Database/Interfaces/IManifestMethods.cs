@@ -66,6 +66,17 @@ namespace PepperX.Core.Database.Interfaces
         Task<Extent?> RestoreVersionAsync(Extent row, IReadOnlyList<Extent> dataExtents, bool current, bool versioned, CancellationToken token = default);
 
         /// <summary>
+        /// Rebuild: apply the attributes of a manifest record to a version row the extent headers already restored, when the
+        /// record's change counter is higher than the row's.
+        /// </summary>
+        /// <param name="versionRowId">Version row.</param>
+        /// <param name="posix">The record's attributes, or null for the defaults.</param>
+        /// <param name="changeCounter">The record's change counter.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the row changed.</returns>
+        Task<bool> ApplyAttributesAsync(string versionRowId, PosixAttributes? posix, long changeCounter, CancellationToken token = default);
+
+        /// <summary>
         /// Rebuild: move the object ID sequence past every object ID in use, and give rows whose object ID was allocated
         /// during the rebuild (files written before 0.7.0) new ones when that ID is also another object's.
         /// </summary>

@@ -865,6 +865,8 @@ namespace PepperX.Server
             context.Response.Headers.Add("Access-Control-Expose-Headers", "Content-Range, Content-Length, ETag, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
                 + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader + ", "
                 + Constants.ValueTypeHeader + ", " + Constants.MemberCountHeader + ", " + Constants.VersionHeader + ", "
+                + Constants.ObjectIdHeader + ", " + Constants.FileModeHeader + ", " + Constants.FileUidHeader + ", " + Constants.FileGidHeader + ", "
+                + Constants.FileMtimeHeader + ", " + Constants.ChangeCounterHeader + ", "
                 + PepperX.Server.Api.ObjectVersions.VersionIdHeader + ", " + PepperX.Server.Api.ObjectVersions.DeleteMarkerHeader);
         }
 

@@ -50,6 +50,8 @@ namespace Test.Shared.Suites
                             await UnifiedStorageSuite.WriteRangeAsync(stack, c, "deleted", 0, "gone", null, ct).ConfigureAwait(false);
                             Check.True(await stack.Deletes.DeleteAsync(c, "deleted", ct).ConfigureAwait(false), "deleted");
                             await UnifiedStorageSuite.WriteAsync(stack, c, "plain", "unchanged", ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "chmod", "attrs", ct).ConfigureAwait(false);
+                            await stack.Writes.SetAttributesAsync(c, "chmod", new PepperX.Core.Models.FileAttributes { Mode = "0700", Uid = 42 }, false, ct).ConfigureAwait(false);
 
                             Dictionary<string, long> ids = new Dictionary<string, long>(StringComparer.Ordinal);
                             foreach (string key in new string[] { "whole-then-range", "sparse", "inline", "plain" })
@@ -75,6 +77,9 @@ namespace Test.Shared.Suites
                                 await using (PepperX.Core.Storage.ExtentPayloadStream s4 = await OpenAsync(target, storage, cid, "plain", ct).ConfigureAwait(false))
                                     Check.Equal("unchanged", await UnifiedStorageSuite.DrainAsync(s4, ct).ConfigureAwait(false), "a whole-object write from its header");
                                 Check.True(await target.Extents.ReadActiveAsync(cid, "deleted", ct).ConfigureAwait(false) == null, "a deleted object stays deleted");
+                                Extent chmod = (await target.Extents.ReadActiveAsync(cid, "chmod", ct).ConfigureAwait(false))!;
+                                Check.Equal(448, chmod.Posix?.Mode ?? -1, "an attribute change to a whole-object write is kept");
+                                Check.Equal(42L, chmod.Posix?.Uid ?? -1, "with its owner");
 
                                 foreach (KeyValuePair<string, long> pair in ids)
                                     Check.Equal(pair.Value, (await target.Extents.ReadActiveAsync(cid, pair.Key, ct).ConfigureAwait(false))!.ObjectId, pair.Key + " keeps its object ID");
