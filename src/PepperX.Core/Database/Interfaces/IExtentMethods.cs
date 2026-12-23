@@ -321,6 +321,19 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// Read the current live string version of an object by its object ID (FILE_PROTOCOLS_PLAN.md FP2.1), wherever its key
+        /// is, with its labels, tags, and attributes, or null when no live current version has the ID. Added in 0.7.0 with a
+        /// default implementation that returns null.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The current version, or null.</returns>
+        Task<Extent?> ReadCurrentByObjectIdAsync(long objectId, CancellationToken token = default)
+        {
+            return Task.FromResult<Extent?>(null);
+        }
+
+        /// <summary>
         /// Allocate an object ID from the cluster-wide sequence (FILE_PROTOCOLS_PLAN.md, "Identity"). Added in 0.7.0 with a
         /// default implementation that returns 0 (the row allocates one when it is inserted).
         /// </summary>

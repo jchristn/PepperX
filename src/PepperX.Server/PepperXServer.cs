@@ -263,6 +263,7 @@ namespace PepperX.Server
         private StructuredSnapshotWriter? _Snapshots;
         private ExpirySweeperService? _Sweeper;
         private ManifestWriterService? _ManifestWriter;
+        private FileDataService? _FileData;
         private VersionRetentionService? _Retention;
         private ObjectEventBus? _Events;
         private RequestHistoryCaptureService? _Capture;
@@ -360,6 +361,8 @@ namespace PepperX.Server
                 writes.ManifestFlush = _ManifestWriter.FlushObjectAsync;
                 _ManifestWriter.Start();
             }
+            // FP2: the file data path, one per controller (the NFS and SMB servers use it).
+            _FileData = new FileDataService(_Db, _Storage, writes, _Settings, _Logging);
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
             ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache) { Files = _Settings.Files };
             SearchService search = new SearchService(_Db);
@@ -599,6 +602,7 @@ namespace PepperX.Server
             }
 
             _Sweeper?.Dispose();
+            _FileData?.Dispose();
             _ManifestWriter?.Dispose();
             _Retention?.Dispose();
             _Janitor?.Dispose();

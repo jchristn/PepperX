@@ -370,6 +370,7 @@ namespace PepperX.Core.Memory
         private long _VersionCounter = 0;
         private long _VersionSequence = 0;
         private long _ObjectIdSequence = 0;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<long, MemoryObjectLocation> _ObjectLocations = new System.Collections.Concurrent.ConcurrentDictionary<long, MemoryObjectLocation>();
         private readonly ConcurrentDictionary<string, MemoryVersion> _VersionsById = new ConcurrentDictionary<string, MemoryVersion>(StringComparer.Ordinal);
         private readonly ConcurrentQueue<MemoryVersion> _EvictableVersions = new ConcurrentQueue<MemoryVersion>();
         private readonly object _EvictableCompactSync = new object();
@@ -1118,6 +1119,7 @@ namespace PepperX.Core.Memory
                     : "Key '" + entry.Key + "' already exists in container '" + container.Id + "'.");
             }
 
+            if (entry.Metadata.ObjectId > 0) _ObjectLocations[entry.Metadata.ObjectId] = new MemoryObjectLocation(container.Id, entry.Key);
             long accounted = entry.AccountedBytes;
             _Accountant.AddEntryBytes(entry.ValueType, accounted);
             container.AddAccountedBytes(accounted);
@@ -1981,6 +1983,17 @@ namespace PepperX.Core.Memory
         public long NextVersionSequence()
         {
             return Interlocked.Increment(ref _VersionSequence);
+        }
+
+        /// <summary>
+        /// Where an object ID was last committed (FILE_PROTOCOLS_PLAN.md FP2.1), or null. A hint: the caller checks the entry.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>The location, or null.</returns>
+        public MemoryObjectLocation? LocateObject(long objectId)
+        {
+            MemoryObjectLocation? location;
+            return _ObjectLocations.TryGetValue(objectId, out location) ? location : null;
         }
 
         /// <summary>

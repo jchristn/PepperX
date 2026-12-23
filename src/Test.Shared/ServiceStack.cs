@@ -83,6 +83,11 @@ namespace Test.Shared
         /// <summary>
         /// Manifest writer (Durable mode), or null. Not started: cases run its passes themselves.
         /// </summary>
+        /// <summary>
+        /// The file data path (FILE_PROTOCOLS_PLAN.md FP2) of this node.
+        /// </summary>
+        public FileDataService FileData { get; private set; }
+
         public ManifestWriterService? ManifestWriter { get; private set; } = null;
 
         /// <summary>
@@ -137,6 +142,7 @@ namespace Test.Shared
             writes.MultiPieceGate = Features.RequireContentFormsAsync;
             ManifestWriter = ManifestWriterService.For(db, storage, settings);
             if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushObjectAsync;
+            FileData = new FileDataService(db, storage, writes, settings);
         }
 
         #endregion
@@ -271,6 +277,7 @@ namespace Test.Shared
 
         public void Dispose()
         {
+            FileData.Dispose();
             Sweeper.Dispose();
             Events.Dispose();
             if (Storage is IAsyncDisposable storage) storage.DisposeAsync().AsTask().GetAwaiter().GetResult();

@@ -65,6 +65,59 @@ namespace PepperX.Core.Services
             return result;
         }
 
+        /// <summary>
+        /// Turn a range into a hole: pieces inside it go, and pieces across its edges are trimmed.
+        /// </summary>
+        /// <param name="existing">Pieces in object order.</param>
+        /// <param name="start">First byte of the hole.</param>
+        /// <param name="end">Byte just past the hole.</param>
+        /// <returns>The new list.</returns>
+        public static List<ContentPiece> Punch(IReadOnlyList<ContentPiece> existing, long start, long end)
+        {
+            if (existing == null) throw new ArgumentNullException(nameof(existing));
+            List<ContentPiece> result = new List<ContentPiece>(existing.Count + 1);
+            if (end <= start)
+            {
+                foreach (ContentPiece piece in existing) result.Add(piece.Clone());
+                return result;
+            }
+            foreach (ContentPiece piece in existing)
+            {
+                if (piece.ObjectEnd <= start || piece.ObjectOffset >= end)
+                {
+                    result.Add(piece.Clone());
+                    continue;
+                }
+                if (piece.ObjectOffset < start) result.Add(Slice(piece, piece.ObjectOffset, start));
+                if (piece.ObjectEnd > end) result.Add(Slice(piece, end, piece.ObjectEnd));
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// The pieces covering a range, trimmed to it, with object offsets moved by a delta (a server-side copy places a
+        /// source range at another offset).
+        /// </summary>
+        /// <param name="existing">Pieces in object order.</param>
+        /// <param name="start">First byte of the range.</param>
+        /// <param name="end">Byte just past the range.</param>
+        /// <param name="delta">Added to each object offset.</param>
+        /// <returns>The pieces; holes in the range stay holes.</returns>
+        public static List<ContentPiece> Range(IReadOnlyList<ContentPiece> existing, long start, long end, long delta)
+        {
+            if (existing == null) throw new ArgumentNullException(nameof(existing));
+            List<ContentPiece> result = new List<ContentPiece>();
+            foreach (ContentPiece piece in existing)
+            {
+                if (piece.ObjectEnd <= start || piece.ObjectOffset >= end) continue;
+                ContentPiece slice = Slice(piece, Math.Max(piece.ObjectOffset, start), Math.Min(piece.ObjectEnd, end));
+                if (slice.ObjectOffset == piece.ObjectOffset && slice.Length == piece.Length) slice.Crc32c = piece.Crc32c;
+                slice.ObjectOffset += delta;
+                result.Add(slice);
+            }
+            return result;
+        }
+
         #endregion
 
         #region Private-Methods

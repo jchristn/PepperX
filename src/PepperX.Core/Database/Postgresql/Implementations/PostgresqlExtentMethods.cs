@@ -116,6 +116,29 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<Extent?> ReadCurrentByObjectIdAsync(long objectId, CancellationToken token = default)
+        {
+            if (objectId <= 0) return null;
+            string? containerId = null;
+            string? key = null;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT container_id, object_key FROM extents WHERE object_id = @oid AND state = 'Active' LIMIT 1;"))
+            {
+                cmd.Parameters.AddWithValue("oid", objectId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        containerId = reader.GetString(0);
+                        key = PostgresqlKeys.Read(reader, 1);
+                    }
+                }
+            }
+            if (containerId == null || key == null) return null;
+            Extent? extent = await ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+            return extent != null && extent.ObjectId == objectId ? extent : null;
+        }
+
+        /// <inheritdoc />
         public async Task<Extent?> ReadActiveRowAsync(string containerId, string key, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
@@ -321,7 +344,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         }
                     }
 
-                    newExtent.Version = NextVersion(newExtent.Version, oldVersion);
+                    // FP2.5: a compaction keeps the change counter it read (its condition guarantees it is still current).
+                    if (!newExtent.KeepsChangeCounter) newExtent.Version = NextVersion(newExtent.Version, oldVersion);
                     await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
 
                     long countDelta = oldId == null ? 1 : 0;
@@ -1815,7 +1839,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (extent.ContentForm == ContentFormEnum.Pieces)
             {
                 if (extent.ObjectId == 0) extent.ObjectId = await NextObjectIdAsync(connection, tx, token).ConfigureAwait(false);
-                extent.Etag = Helpers.ContentEtag.For(extent.ObjectId, extent.Version);
+                // Unless its writer set one to keep (FP2.5, FP2.6, FP2.7).
+                if (!extent.ExplicitEtag) extent.Etag = Helpers.ContentEtag.For(extent.ObjectId, extent.Version);
             }
 
             // One round trip: the intent row becomes the live row, or (a structured value) is consumed and a row inserted.

@@ -50,6 +50,23 @@ namespace PepperX.Core.Models
         /// </summary>
         public string? Etag { get; set; } = null;
 
+        /// <summary>
+        /// Bytes this commit wrote to new data extents (FILE_PROTOCOLS_PLAN.md FP2): the new bytes, and any inline content it
+        /// had to move into an extent. 0 when nothing new was stored in an extent (inline content, a resize, a copy by
+        /// reference).
+        /// </summary>
+        public long DataBytesWritten { get; set; } = 0;
+
+        /// <summary>
+        /// The object's key when the commit was made.
+        /// </summary>
+        public string Key { get; set; } = String.Empty;
+
+        /// <summary>
+        /// The object's container name.
+        /// </summary>
+        public string ContainerName { get; set; } = String.Empty;
+
         #endregion
 
         #region Constructors-and-Factories

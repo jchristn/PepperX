@@ -55,6 +55,10 @@ All notable changes to PepperX are documented here. The format follows
 - SDK WebSocket clients can update object metadata (`ObjectUpdateMetadata`): C# `UpdateObjectMetadataAsync`, JavaScript
   `updateObjectMetadata`, Python `update_object_metadata`. They take labels, tags, the metadata object, clear-object, file
   attributes, an optional version ID, and binary keys, and return the same write result as REST.
+- **File data path** (internal, for the NFS and SMB servers; FP2.1): `FileDataService` reads and writes byte ranges of an object named
+  by its object ID. A read maps the range to pieces, holes read as zeros; a write's bytes become one new data extent, cut into pieces at
+  multiples of the container's piece size, each with its CRC-32C, committed with the size, times, and change counter in one transaction.
+  A 4 KiB write into a large single-extent object writes 4 KiB and references the rest of the old extent.
 
 ### Fixed
 
@@ -79,6 +83,8 @@ All notable changes to PepperX are documented here. The format follows
   its manifest record) still waits for the record after the database commit, now also when another controller is writing it, up to
   `Storage.Distributed.WriteTimeoutMs`. When it cannot be written in time the answer is `503 StorageUnavailable` stating that the
   write is committed, with `Committed`, `ObjectId`, and `ChangeCounter` in the error context, so clients do not repeat it.
+- **Memory mode keeps file attributes across content commits.** A range write, resize, or inline write in Memory mode dropped a
+  chmod or owner change and the birth time; the replaced version's attributes now carry over as they do in Durable mode.
 
 ## [0.6.0] - 2026-12-21
 

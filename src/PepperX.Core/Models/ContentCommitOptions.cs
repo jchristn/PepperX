@@ -33,6 +33,24 @@ namespace PepperX.Core.Models
         /// </summary>
         public PosixAttributes? Posix { get; set; } = null;
 
+        /// <summary>
+        /// FP2.8: the version a write session made. When it is still the object's current version, the commit replaces it
+        /// (same version ID) instead of adding a version. Null for a commit that always adds one.
+        /// </summary>
+        internal string? RewriteVersionId { get; set; } = null;
+
+        /// <summary>
+        /// FP2.5: the commit only changes how the bytes are stored (a compaction): it keeps the version, change counter, entity
+        /// tag, digests, times, and attributes.
+        /// </summary>
+        internal bool KeepIdentity { get; set; } = false;
+
+        /// <summary>
+        /// Give up on the first conflict instead of placing the change again over the newer version (a compaction, whose
+        /// change only holds for the version it read).
+        /// </summary>
+        internal bool FailOnConflict { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

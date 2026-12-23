@@ -155,6 +155,8 @@ namespace Test.Shared
                     ManifestRehydrationSuite.Build(),
                     UnifiedStorageFollowUpSuite.Build(),
                     TestTarget.Retarget(UnifiedStorageFollowUpSuite.Build(), TestTargetEnum.Memory),
+                    FsDataSuite.Build(),
+                    TestTarget.Retarget(FsDataSuite.Build(), TestTargetEnum.Memory),
                     MultipartUploadSuite.Build(),
                     TestTarget.Retarget(MultipartUploadSuite.Build(), TestTargetEnum.Memory),
                     MultipartConcurrencySuite.Build(),

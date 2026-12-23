@@ -55,6 +55,11 @@ namespace PepperX.Core.Settings
         public const int ManifestMinimumIntervalSeconds = 1;
 
         /// <summary>
+        /// Most bytes one file read or write moves (FILE_PROTOCOLS_PLAN.md FP2): 64 MiB, above every NFS and SMB transfer size.
+        /// </summary>
+        public const int MaxRangeIoBytes = 67108864;
+
+        /// <summary>
         /// Milliseconds between checks while a commit waits for a manifest record another controller is writing (F21).
         /// </summary>
         public const int ManifestFlushPollMs = 10;

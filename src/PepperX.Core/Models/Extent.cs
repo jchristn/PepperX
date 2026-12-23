@@ -451,6 +451,19 @@ namespace PepperX.Core.Models
         internal FileAttributes? PosixUpdate { get; set; } = null;
 
         /// <summary>
+        /// FP2.5: the new row keeps the replaced row's change counter (<see cref="Version"/>, set by the caller) instead of the
+        /// next one. Only a compaction, which changes nothing a reader can see, sets it.
+        /// </summary>
+        internal bool KeepsChangeCounter { get; set; } = false;
+
+        /// <summary>
+        /// The row's <see cref="Etag"/> is set by the writer and kept, even for a piece list (whose entity tag is otherwise its
+        /// object ID and change counter): a compaction keeps the tag, and S3 multipart completion and CopyObject give the
+        /// tag S3 clients expect.
+        /// </summary>
+        internal bool ExplicitEtag { get; set; } = false;
+
+        /// <summary>
         /// Set on an intent row when the key already had an object, whose ID and attributes the intent took.
         /// </summary>
         internal bool PriorFound { get; set; } = false;
