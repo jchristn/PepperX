@@ -4,6 +4,14 @@ All notable changes to PepperX are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **File protocols UX design** (`design/files/UX.md`, FP20): journeys, route inventory, wireframes and states for every new page and
+  dialog of both dashboards (file browser, NFS exports, SMB shares and accounts, renamed keys, Connect commands per client, Warden
+  file-protocol settings, Kerberos realms, client certificates, SMB passwords), copy, six-language notes, and accessibility notes.
+
 ## [0.6.0] - 2026-12-21
 
 Containers get **snapshots** and **clones**. A snapshot is a read-only view of a container at one instant: every object, noncurrent version,
