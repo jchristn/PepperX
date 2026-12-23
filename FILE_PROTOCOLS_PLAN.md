@@ -20,7 +20,7 @@ does not rewrite the payload. Hydra hit the same wall and chose to rewrite the w
 (`~/Code/Hydra/src/Hydra.Access/Services/FileSystemContentService.cs`), which makes sequential writes quadratic. This plan
 does not add a second layout for files. It extends the one storage model every protocol already uses
 ([Unified storage model](#unified-storage-model)): content becomes a list of pieces over immutable extents, every object
-gets a stable identity and POSIX attributes, and a directory index makes keys browsable as paths. There is one way to
+gets a stable identity and POSIX attributes, and names are a tree of references to object IDs, so keys are paths and a rename moves nothing. There is one way to
 store data, whatever protocol wrote it.
 
 Governing documents: this plan; `archive/WARDEN_PLAN.md` "Conventions for every item"; the product checklist in
@@ -39,7 +39,7 @@ Code is cited by file and symbol. Re-check each symbol before relying on it.
 - [Decisions](#decisions)
 - [Library gates](#library-gates)
 - [Unified storage model](#unified-storage-model)
-- [Namespace and directory index](#namespace-and-directory-index)
+- [Namespace by reference](#namespace-by-reference)
 - [File data path](#file-data-path)
 - [Every protocol on one model](#every-protocol-on-one-model)
 - [Locks, opens, and caching state](#locks-opens-and-caching-state)
@@ -87,7 +87,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L7 | OpenCIFS: externalized share modes, byte-range locks, and lease breaks | L4 | L | Done (0.3.0) |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Not started |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Not started |
-| FP3 | Directory index and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Not started |
+| FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Not started |
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Not started |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Not started |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Not started |
@@ -221,10 +221,11 @@ interactive questions on 2026-12-23.
 | F12 | Structured values | **Answered 2026-12-23 by F1**: they stay as they are; the file view hides them; RESP string commands work on any object. ~~Refused in a filesystem container.~~ | FP4 |
 | F13 | Ports | Open. **NFS 2049 (every version, single port), MOUNT 20048 and NLM for v3, SMB 445**, each with an `Enabled` flag off by default. | L2, FP7, FP8 |
 | F14 | Name case | **Answered 2026-12-23: chosen per container at creation**, case-sensitive (default) or case-insensitive and case-preserving, and fixed afterwards. | FP1, FP3, FP8 |
-| F15 | Keys that are not valid paths | Open (the 2026-12-23 answer, reject at write, assumed separate filesystem containers). **Recommendation: such objects stay fully usable over the object protocols, are hidden from the file view, and are counted in the dashboard and statistics.** | FP1, FP4 |
-| F16 | When file-protocol writes become visible to the object protocols | Open. **At NFS `COMMIT` or close and SMB `FLUSH` or close**, as one new version, matching NFS close-to-open consistency. | FP2, FP4 |
+| F15 | Keys that are not valid paths | **Answered 2026-12-23: rejected at write, on every protocol and in every container** ([Namespace by reference](#namespace-by-reference)). ~~Hidden from the file view and counted.~~ Existing keys are handled by the upgrade check (F20). | FP3, FP4 |
+| F16 | When file-protocol writes become visible to the object protocols | **Answered 2026-12-23: at NFS `COMMIT` or close and SMB `FLUSH` or close**, as one new version. | FP2, FP4 |
 | F17 | Inline small files | **Answered 2026-12-23: inline up to 4 KiB** (`Files.InlineMaxBytes`). | FP1, FP2 |
-| F18 | Directory rename cost | Open. **Recommendation: accept it**: a directory rename rewrites the keys and index rows beneath it in one transaction (metadata only, no data copied), with its cost documented and measured in FP17. | FP3 |
+| F18 | Directory rename cost | **Answered 2026-12-23: names are references by ID and paths are built from them**, so any rename is one row. ~~Accept a rename that rewrites every key beneath it.~~ | FP3 |
+| F20 | Keys written before 0.7.0 that are not valid paths | Open. **Recommendation: the upgrade refuses to start the 0.7.0 schema migration while any exist; `pepperx check-keys` lists them per container, and the operator renames or deletes them under 0.6.x.** | FP1, Rollout |
 | F19 | Packing small writes from different objects into shared extents | **Deferred** (recommended 2026-12-23): inline content covers the smallest files; revisit if FP17 shows extent counts hurting. | FP2 |
 
 ## Library gates
@@ -298,7 +299,7 @@ partly dead extents.
 **Metadata lives in both places, and the database is authoritative.** The database holds every object row, its
 attributes, and its piece list, and every read and write path resolves content from it. The extent store keeps enough
 to rebuild it: every extent keeps its self-describing `ExtentHeader`, and every committed piece-list change also writes
-a manifest record to the extent store (the object's metadata and the changed pieces, with a full checkpoint every
+a manifest record to the extent store (the object's metadata, its entries as `(parent_id, name)`, and the changed pieces, with a full checkpoint every
 `Files.ManifestCheckpointEvery` changes and on close), so rehydration from storage nodes restores objects whose content
 spans several extents, as it restores single-extent objects today. The bound on what a rebuild can lose is the bound
 for structured values, and is documented.
@@ -321,41 +322,84 @@ per save, as an S3 overwrite does.
 
 **What this costs, stated honestly.** The model is designed so that no protocol regresses, and FP17 holds it to that:
 whole-object reads and writes over S3, REST, RESP, WebSockets, and MCP stay within 5% of 0.6.0 throughput and latency.
-The new costs are elsewhere: creating or deleting a key also updates the directory index (one row), a partially written
-object reads from several extents until it is compacted, a piece-list change writes a small manifest record, and
-renaming a directory updates every key beneath it (F18).
+The new costs are elsewhere: resolving a key walks its path components (one query on a cache miss, memory on a hit),
+creating a key in a new directory creates its directory entries, a partially written object reads from several extents
+until it is compacted, and a piece-list change writes a small manifest record.
 
-## Namespace and directory index
+## Namespace by reference
 
-Keys stay flat, exactly as today: arbitrary bytes, up to `Storage.MaxKeyBytes`, ordered by byte value, with S3 prefix
-and delimiter listings unchanged. The file view reads keys as paths split on `/`.
+~~Keys stay flat, exactly as today, with a maintained directory index beside them, and a directory rename rewrites every
+key beneath it.~~ Replaced on 2026-12-23 (F18): the maintainer asked why names are not references by ID with paths
+built from them. They should be, and that design is below.
 
-**Directory index.** One row per parent path and child name, maintained in the same transaction as every key create,
-delete, and rename: `(container_id, parent bytea, name bytea, object_id, is_directory)`. NFS `READDIR`, SMB
-`QUERY_DIRECTORY`, S3 `ListObjectsV2` with a `/` delimiter, and the dashboard file browser read children from it with
-stable cookies (the name) and paging. A directory exists when it has an explicit directory object (key ending in `/`,
-the convention S3 consoles use) or any child; `mkdir` creates the directory object so empty directories survive.
+**Objects are identified by ID, never by name.** Content, attributes, versions, labels, tags, and locks hang off the
+object ID. No object row stores its full key.
 
-**Keys that are not paths (F15).** Some keys cannot be file paths: empty segments (`a//b`), `.` or `..` segments, a
-component over 255 bytes, a NUL byte, and a key that is both an object and a directory (`a` and `a/b`). Such objects
-stay fully readable and writable over the object protocols and are hidden from the file view; the container's
-dashboard page and REST statistics count them, so nothing disappears silently. A file-protocol create can never produce
-one.
+**The namespace is a tree of entries.** Each entry is one row, `(container_id, parent_id, name, object_id, kind)`:
+- `parent_id` is the object ID of the directory the entry is in; the container root has a fixed ID.
+- `name` is one path component.
+- `kind` is file, directory, symlink, or structured value.
 
-**Name case (F14).** Each container chooses at creation, permanently, between case-sensitive names (the default, POSIX)
-and case-insensitive, case-preserving names (for Windows-first shares). In a case-insensitive container two keys that
-differ only in case cannot coexist, on every protocol, and lookups fold case. SMB on a case-sensitive container says so
-in `FileFsAttributeInformation`.
+A directory is an object like any other, with attributes and an ID. A hard link is a second entry pointing at the same
+object; `nlink` counts the entries.
 
-**Structured values (F12).** Hashes, lists, sets, sorted sets, and streams stay where they are. The file view hides
-them like keys that are not paths; RESP string commands work on any object.
+**A key is a path built from references.** The S3 and REST key `a/b/c.txt` is the chain of entries `a`, `b`, `c.txt`
+from the root. The key is never stored, so:
+- Renaming a file or a directory of any size updates one entry row: O(1), whatever lies beneath it.
+- Moving a directory into another updates one row, plus a cycle check that walks the destination's ancestors
+  (bounded by depth).
+- Every protocol sees the new paths at once.
 
-**Namespace operations** run in one transaction each, under advisory locks taken on object IDs in ascending order:
-create, mkdir, remove, rmdir (empty only), rename with replace, hard link, symlink (a symlink is an object whose content
-is its target and whose mode marks it), and setattr. A directory rename checks the destination is not inside the source
-and rewrites the keys and index rows beneath it in one transaction (F18). An object unlinked while a file client holds
-it open keeps its content until the last open closes or its lease expires (NFS removed-while-open semantics, which the
-OpenNFS and OpenCIFS 0.3.0 seams support).
+**Resolving a key** walks its components:
+- On a cache miss, PostgreSQL resolves the whole path in one query (a recursive lookup over the unique
+  `(container_id, parent_id, name)` index), one indexed probe per component.
+- Each node keeps an entry cache keyed by `(parent_id, name)`, invalidated through `ObjectEventBus` when an entry
+  changes, so hot paths resolve in memory.
+- NFS and SMB resolve one component at a time already (`LOOKUP`, path walks), so they need nothing more.
+- This is the one new cost on the object read path, and FP17 measures it (H-F8) within the no-regression target.
+
+**Listing.**
+- NFS `READDIR`, SMB `QUERY_DIRECTORY`, and a delimiter `ListObjectsV2` read one directory's entries with stable
+  cookies (the name).
+- A listing without a delimiter, or with a prefix, walks the tree depth first in S3 byte order. Siblings sort by name,
+  except that a directory sorts as its name followed by `/`; that makes the walk yield exactly the byte order of the
+  full keys, including names that contain bytes below `/` (`a-b` before `a/c`).
+- Continuation tokens and `StartAfter` resolve to a position in the walk.
+- The S3 contract is unchanged.
+
+**Keys must be paths (F15).** Every container, on every protocol, refuses at write any key that cannot be a path:
+- an empty segment (`a//b`), a leading `/`, a `.` or `..` segment, a NUL byte, or a component over 255 bytes;
+- a key that would be both a file and a directory (`a` when `a/` has children, or the reverse).
+
+S3 returns `400 InvalidObjectName`; REST, RESP, WebSocket, and MCP return their own invalid-key errors. A key ending
+in `/` is a directory, and writing content to it is refused. Keys written before 0.7.0 that break these rules are
+handled by the upgrade check in [Rollout](#rollout).
+
+**Name case (F14).**
+- Each container chooses at creation, permanently, between case-sensitive names (the default, POSIX) and
+  case-insensitive, case-preserving names (for Windows-first shares).
+- A case-insensitive container adds a folded-name unique index on `(container_id, parent_id, folded name)`, so two
+  names that differ only in case cannot coexist, on any protocol.
+- SMB on a case-sensitive container says so in `FileFsAttributeInformation`.
+
+**Structured values (F12).** Hashes, lists, sets, sorted sets, and streams are entries of kind structured value. They
+are addressed by key like any object. The file view lists them as read-only files whose content is their serialized
+form, and RESP string commands work on files.
+
+**Versions follow the object.** In a versioned container, a version belongs to the object ID, so a file renamed over
+NFS keeps its history. Removing or renaming a key away leaves a delete-marker entry under the old name that points at
+the object, which keeps three things working:
+- S3 `ListObjectVersions` and `GetObject?versionId=` by the old key still work.
+- A later `PutObject` to that key continues the object's history, as S3 expects.
+- Lifecycle rules expire delete-marker entries as they expire delete markers today.
+
+**Snapshots and backups** record each entry's full key at capture. A capture is immutable, so the stored key stays
+correct, and restore rebuilds entries from it.
+
+**Namespace operations** run in one transaction each, under advisory locks on object IDs in ascending order: create,
+mkdir, remove, rmdir (empty only), rename (with replace and the cycle check), hard link, symlink, and setattr. An
+object that loses its last entry while a file client holds it open keeps its content until the last open closes or its
+lease expires; this is NFS removed-while-open behavior, which the OpenNFS and OpenCIFS 0.3.0 seams support.
 
 ## File data path
 
@@ -386,13 +430,13 @@ can never be stale.
 | Surface | Behavior |
 |---|---|
 | S3, REST, WebSocket, and MCP reads | Resolve the key and stream its pieces (or inline content); ranges supported; unchanged for single-piece objects. |
-| S3, REST, and WebSocket writes, multipart complete | Write one extent per upload (multipart: the parts' extents) and commit a piece list; create missing parent directory index rows. |
-| `DeleteObject` | Remove the key and its index row; a directory key (`dir/`) deletes an empty directory. |
-| `ListObjectsV2`, REST listing | Unchanged key-ordered listing; with a `/` delimiter, roll-ups come from the directory index. |
+| S3, REST, and WebSocket writes, multipart complete | Validate the key as a path (F15); write one extent per upload (multipart: the parts' extents) and commit a piece list; create missing parent directories. |
+| `DeleteObject` | Remove the entry (a delete-marker entry in a versioned container); a directory key (`dir/`) deletes an empty directory. |
+| `ListObjectsV2`, REST listing | Byte-ordered depth-first walk of the entry tree; with a `/` delimiter, one directory's entries. Contract unchanged. |
 | `CopyObject` | Copies piece references. |
 | Conditional requests | `If-Match` and `If-None-Match` against the ETag (content hash for single-piece objects, change counter otherwise). |
 | RESP | Strings on any key; `SETRANGE` and `APPEND` write only the new bytes. Structured types unchanged. |
-| NFS and SMB | Paths over the directory index; content through the file data path; attributes from the object. |
+| NFS and SMB | Paths over the entry tree; content through the file data path; attributes from the object. |
 | Labels, tags, user metadata | Unchanged, on every object, exposed over NFS and SMB later as extended attributes. |
 | Snapshots and clones | Made exactly as today (`SNAPSHOTS.md`): a snapshot entry records the object version's metadata and holds its content, which is now its piece list; a clone shares pieces. Capture stays metadata-only. |
 
@@ -551,7 +595,9 @@ Hypotheses for FP17, measured with `fio` and real workloads against a 2-node Dur
 | H-F2: sequential read | at least 80% of S3 `GetObject` |
 | H-F3: 4 KiB random write IOPS with UNSTABLE plus COMMIT every 1 MiB | at least 2,000 per client |
 | H-F4: metadata-heavy (`git clone` of a 50,000-file repository) | within 3x of a local ext4 export over Linux knfsd on the same host |
-| H-F5: rename of a directory with 100,000 descendants | ~~under 50 ms~~ under 5 s (F18 rewrites every key beneath it; the old target assumed an inode tree) |
+| H-F5: rename of a directory with 100,000 descendants | under 50 ms (one entry row, F18) |
+| H-F8: S3 `GetObject` and `HeadObject` latency on keys 1, 8, and 32 components deep, cold and warm entry cache | within the H-F0 budget warm; cold cost reported |
+| H-F9: `ListObjectsV2` without a delimiter over 1,000,000 keys | within 5% of 0.6.0 |
 | H-F6: SMB 3.1.1 encrypted sequential read | at least 60% of NFSv4.1 |
 | H-F7: Warden overhead on NFS metadata operations | p50 latency under 2x direct-to-node |
 
@@ -606,7 +652,7 @@ Status: In progress · Depends on: none · Size: S
 
 - [ ] FP0.1 [HUMAN] Answer F1 to F13.
 - [ ] FP0.2 Rewrite sections the answers change; strike out what they replace.
-- [ ] FP0.3 Review the storage model (schema, piece lists, manifests, reference accounting, directory index) and the
+- [ ] FP0.3 Review the storage model (schema, piece lists, manifests, reference accounting, the entry tree) and the
       write path, from the FP26 draft, with someone who did not write them; record it in the Log.
 - [ ] FP0.4 Open the improvement files `~/Code/OpenNFS/PEPPERX_REQUIREMENTS.md` and
       `~/Code/OpenCIFS/PEPPERX_REQUIREMENTS.md` listing L1 to L7 with acceptance criteria.
@@ -616,7 +662,8 @@ Acceptance: decisions answered; library work is written down in the libraries' r
 Log:
 
 - 2026-12-23: F1 to F4, F12, F14, and F17 answered; F19 deferred; the storage model rewritten as one model for every
-  protocol (F1, F2). F5 to F11, F13, F15, F16, and F18 open. FP0.4 superseded: the library work shipped in 0.3.0.
+  protocol (F1, F2). Later the same day F15, F16, and F18 were answered, and F18 changed the namespace to references by
+  ID. F5 to F11, F13, and F20 are open. FP0.4 superseded: the library work shipped in 0.3.0.
 
 ### L1. OpenNFS: caller identity in every request
 
@@ -772,20 +819,21 @@ Log:
 
 - (none yet)
 
-### FP3. Directory index and namespace operations
+### FP3. Namespace by reference and namespace operations
 
 Status: Not started · Depends on: FP1 · Size: L
 
-- [ ] FP3.1 Directory index table and its maintenance in every key create, delete, and rename on every protocol;
-      backfill for existing containers in the migration (index rows only).
-- [ ] FP3.2 Keys that are not paths (F15): classification, hiding from the file view, counting.
-- [ ] FP3.3 Case-insensitive containers (F14): uniqueness and lookup folding on every protocol.
-- [ ] FP3.4 Create, mkdir (directory objects), symlink, hard link, remove, rmdir (empty only).
-- [ ] FP3.5 Rename with replace, directory rename with cycle check (F18), lock order by object ID.
-- [ ] FP3.6 Readdir with stable cookies and `EnumerationResult<T>` paging.
-- [ ] FP3.7 Setattr: mode, uid, gid, times, size.
-- [ ] FP3.8 Unlink while open: content kept until the last open closes or its lease expires.
-- [ ] FP3.9 `FsNamespaceSuite`.
+- [ ] FP3.1 Entry table `(container_id, parent_id, name, object_id, kind)` with its unique index; directory objects; the
+      migration builds entries from existing keys (no data moves) after the F20 check passes, and drops the key as the
+      object's identity.
+- [ ] FP3.2 Path resolution (one recursive query) and the per-node entry cache invalidated by events.
+- [ ] FP3.3 Key validation at write on every protocol (F15), with each protocol's error.
+- [ ] FP3.4 Case-insensitive containers (F14): folded-name unique index and lookups.
+- [ ] FP3.5 Create, mkdir, symlink, hard link, remove, rmdir (empty only).
+- [ ] FP3.6 Rename as one entry update, with replace and the ancestor cycle check; lock order by object ID.
+- [ ] FP3.7 Readdir with stable cookies and `EnumerationResult<T>` paging; the byte-ordered depth-first walk for S3.
+- [ ] FP3.8 Setattr; unlink while open; delete-marker entries and version history by object ID.
+- [ ] FP3.9 `FsNamespaceSuite`; `ListingOrderSuite` (the walk equals a sort of full keys, for adversarial names).
 
 Acceptance: `pjdfstest` passes through the REST API harness for the operations it covers; an S3 bucket written with
 `aws s3 sync` lists as the same tree over the file view.
@@ -799,9 +847,11 @@ Log:
 Status: Not started · Depends on: FP2, FP3 · Size: L
 
 - [ ] FP4.1 S3, REST, WebSocket, and MCP reads and writes through the content abstraction, with attributes exposed.
-- [ ] FP4.2 Delimiter listings from the directory index; key-ordered listings unchanged.
+- [ ] FP4.2 S3 and REST listings over the entry tree (FP3.7) with the contract unchanged; S3 `InvalidObjectName` for
+      keys that are not paths.
 - [ ] FP4.3 ETags and conditional requests for multi-piece content.
-- [ ] FP4.4 Events: an object event for every committed change, whatever protocol made it.
+- [ ] FP4.4 Events: an object event for every committed change, whatever protocol made it, carrying the full key
+      built at commit (a directory rename emits one event for the directory, documented).
 - [ ] FP4.5 Snapshots and clones capture piece lists with no change to how they are made (`SNAPSHOTS.md`); the
       snapshot, clone, backup, and restore suites pass on multi-piece objects.
 - [ ] FP4.6 Backups and restores carry piece lists, attributes, and object IDs; the backup format version is raised and
@@ -1046,7 +1096,7 @@ Log:
 Status: Not started · Depends on: FP0 (F6) · Size: L
 
 - [ ] FP19.1 [HUMAN] Confirm whether Memory mode should support NFS and SMB listeners (piece lists in memory).
-- [ ] FP19.2 If yes: in-memory piece lists and directory index under the container gate and key stripes, counted
+- [ ] FP19.2 If yes: in-memory piece lists and entry tree under the container gate and key stripes, counted
       against the memory limit; same suites with the Memory target.
 
 Acceptance: as decided.
@@ -1130,7 +1180,7 @@ Deployment modes this plan draws or changes: every mode gains NFS and SMB listen
       today (Memory; Durable with the shared extent volume; either one behind Warden).
 - [ ] FP24.2 Draw the target block diagrams for every mode this plan changes in `design/files/ARCHITECTURE.md`, before
       the UX and DX design passes close, so both reviews work from them.
-- [ ] FP24.3 Add diagrams for the unified storage model (object rows, piece lists, and the directory index in PostgreSQL; extents and manifest records on storage nodes), a partial write through the write-back buffer to a committed piece list, lock state across controllers, and the Warden NFS and SMB path with identity, authorization, and tenant mapping.
+- [ ] FP24.3 Add diagrams for the unified storage model (object rows, piece lists, and the entry tree in PostgreSQL; extents and manifest records on storage nodes), a partial write through the write-back buffer to a committed piece list, lock state across controllers, and the Warden NFS and SMB path with identity, authorization, and tenant mapping.
 - [ ] FP24.4 At each milestone, move what shipped from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
       mode it changed, and remove what no longer exists. The document never describes something that is not built.
 - [ ] FP24.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
@@ -1174,7 +1224,7 @@ like `docs/ARCHITECTURE.md` (FP24): target text lives in `design/files/MULTIPROT
 it describes ships.
 
 - [ ] FP26.1 The model: object rows, object IDs, attributes, inline content, piece lists, extents and their headers,
-      manifest records and checkpoints, the directory index, reference accounting, and compaction, with a Mermaid
+      manifest records and checkpoints, the entry tree and path resolution, reference accounting, and compaction, with a Mermaid
       diagram of where each lives (PostgreSQL, controller memory, storage nodes).
 - [ ] FP26.2 Write walkthroughs, one per protocol and operation, each showing the bytes and rows produced step by step
       with a sequence diagram: S3 `PutObject`; S3 multipart upload and completion; REST and WebSocket writes; MCP
@@ -1209,10 +1259,13 @@ Log:
 1. **M1**: NFS on nodes, off by default, documented as preview.
 2. **M2**: SMB on nodes, preview.
 3. **M3**: Warden NFS and SMB, off by default; preview label removed from node NFS once FP16 is green.
-4. **Mixed versions**: the schema change is additive. Multi-piece content stays off until every controller and storage
+4. **Upgrade check (F20)**: before the 0.7.0 migration runs, every key is checked against the path rules; if any fail,
+   the node refuses to migrate and logs each one, and `pepperx check-keys` lists them under 0.6.x so they can be
+   renamed first.
+5. **Mixed versions**: the schema change is additive. Multi-piece content stays off until every controller and storage
    node runs a version that understands it (FP1.7), so an older node never meets content it cannot read; the upgrade
    notes say to upgrade every node first.
-5. **Turning it off**: disable the listeners; every container stays readable over the object protocols.
+6. **Turning it off**: disable the listeners; every container stays readable over the object protocols.
 
 ## Risks
 
