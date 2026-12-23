@@ -1,7 +1,7 @@
 # PepperX File Protocols Plan: NFS and SMB
 
 Status: **In progress** on `feature/v0.7.0` (drafted 2026-12-18; storage model rewritten 2026-12-23). The library gates
-L1 to L7 shipped in OpenNFS 0.3.0 and OpenCIFS 0.3.0 on 2026-12-23. [Decisions](#decisions) are partly answered.
+L1 to L7 shipped in OpenNFS 0.3.0 and OpenCIFS 0.3.0 on 2026-12-23. [Decisions](#decisions) F1 to F20 are answered; library gates L8 to L11 (OpenNFS and OpenCIFS 0.4.0) were added.
 
 This plan adds NFS and SMB (CIFS) as frontends to PepperX, on a node (the unauthenticated part of the system, where
 access is governed by the network, as it is for every other node protocol today) and through PepperX.Warden (the
@@ -85,6 +85,10 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L5 | OpenCIFS: per-session concurrency (no global packet lock around storage calls) | L4 | L | Done (0.3.0) |
 | L6 | OpenCIFS: pluggable credential resolver and session identity | FP0, FP21 | M | Done (0.3.0) |
 | L7 | OpenCIFS: externalized share modes, byte-range locks, and lease breaks | L4 | L | Done (0.3.0) |
+| L8 | OpenNFS: delegations with external grant checks and recall | L3 | L | Not started |
+| L9 | OpenCIFS: directory leases with external breaks | L7 | M | Not started |
+| L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Not started |
+| L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Not started |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Not started |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Not started |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Not started |
@@ -97,7 +101,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP10 | SMB through Warden | FP8 | L | Not started |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Not started |
-| FP13 | Delegations, oplocks, and leases | FP12, L3, L7 | L | Not started |
+| FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Not started |
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Not started |
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
@@ -112,8 +116,8 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Not started |
 
-**Milestones.** M1: FP0, FP26 (design draft), FP1 to FP7, FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L4 to L7, FP8 (SMB on a
-node). M3: FP9, FP10 (Warden). M4: FP12, FP13, FP15 to FP18. Each milestone ships alone behind its own enable flag,
+**Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
+node). M3: L10, L11, FP9, FP10 (Warden). M4: FP15 to FP18. Each milestone ships alone behind its own enable flag,
 off by default.
 
 ## Product checklist
@@ -210,16 +214,16 @@ interactive questions on 2026-12-23.
 | F1 | Model for files | **Answered 2026-12-23: one uniform storage model for every protocol** ([Unified storage model](#unified-storage-model)). ~~A native filesystem namespace (inodes, directory entries, chunked content) on containers created as filesystems, projected onto the object protocols.~~ Struck because the maintainer does not want a different layout or representation depending on the input protocol. | FP1 to FP4 |
 | F2 | Where file content lives | **Answered 2026-12-23: as piece lists over ordinary immutable extents**, for every object; metadata in the database (authoritative) and manifest records in the extent store (for rebuilds). ~~As extent rows with a new value type `FileChunk` and a reserved key namespace hidden from every key enumeration.~~ Struck with F1. | FP1, FP2 |
 | F3 | Chunk size | **Answered 2026-12-23: 4 MiB default**, chosen per container at creation (1 MiB to 64 MiB). | FP2 |
-| F4 | NFS versions | **Answered 2026-12-23: NFSv3, NFSv4.0, NFSv4.1, and NFSv4.2**, on nodes and through Warden. ~~NFSv4.1 primary, NFSv4.0 supported, NFSv3 on nodes only.~~ Open detail: NFSv3 through Warden needs MOUNT and NLM through Warden and an identity for AUTH_SYS-only clients (see F7). | L2, FP7, FP9 |
+| F4 | NFS versions | **Answered 2026-12-23: NFSv3, NFSv4.0, NFSv4.1, and NFSv4.2**, on nodes and through Warden. ~~NFSv4.1 primary, NFSv4.0 supported, NFSv3 on nodes only.~~ NFSv3 through Warden carries MOUNT and NLM, and authenticates with the tenant's NFS methods (TLS or Kerberos, F7), never AUTH_SYS alone. | L2, FP7, FP9 |
 | F5 | SMB dialects | **Answered 2026-12-23: SMB 2.0.2 and later, on nodes and through Warden.** ~~3.0.2 and 3.1.1 through Warden; 2.1 and up on nodes.~~ Through Warden, signing is always required, and encryption is required on 3.0 and later; 2.x sessions are signed but not encrypted, which the docs and the Connect page say plainly. | FP8, FP10 |
 | F6 | Memory mode | **Answered 2026-12-23: yes, from the first release.** ~~Not in the first release.~~ Memory nodes hold piece lists, the entry tree, and attributes in memory under the container gate and key stripes, counted against the memory limit, and run the same suites. | FP1, FP19 |
-| F7 | NFS authentication through Warden | Open. **RPC-with-TLS (RFC 9289) with mutual TLS**: a client certificate registered to a Warden credential is the identity. RPCSEC_GSS Kerberos (OpenNFS 0.3.0 supports it server-side) is a later item. AUTH_SYS is never accepted as authentication by Warden. | L2, FP9 |
-| F8 | SMB authentication through Warden | Open. **NTLMv2 with access-key credentials** (user name = access key, password = secret key; Warden can derive the NT hash because secrets are reversible). User passwords cannot be used (PBKDF2). Kerberos later. | L6, FP10 |
-| F9 | SMB on a node, given Windows 11 24H2 blocks insecure guest logons and requires signing by default | Open. **Optional node-local share accounts plus guest access** (OpenCIFS 0.3.0 grants guests read-only by default), documented as network-level protection, not multi-tenant authentication. | FP8 |
+| F7 | NFS authentication through Warden | **Answered 2026-12-23: mutual-TLS client certificates (RFC 9289) and RPCSEC_GSS Kerberos (krb5, krb5i, krb5p), both from the first release, each enabled or required per tenant by the tenant administrator**, who also decides whether the tenant offers NFS at all. AUTH_SYS is never accepted as authentication by Warden. ~~Mutual TLS first, Kerberos later.~~ See [File protocol authentication through Warden](#file-protocol-authentication-through-warden). | L2, L11, FP9 |
+| F8 | SMB authentication through Warden | **Answered 2026-12-23: all three, NTLMv2 with access keys, NTLMv2 with a per-user SMB password, and Kerberos, each enabled per tenant by the tenant administrator**, who also decides whether the tenant offers SMB at all. ~~NTLMv2 with access keys only; Kerberos later.~~ Kerberos needs OpenCIFS library work (L10). | L6, L10, FP10 |
+| F9 | SMB on a node, given Windows 11 24H2 blocks insecure guest logons and requires signing by default | **Answered 2026-12-23: node-local share accounts (secrets from the environment) so Windows works with its defaults, plus guest access, off unless enabled and read-only by default**, documented as network-level protection, not multi-tenant authentication. | FP8 |
 | F10 | POSIX permission checks | **Answered 2026-12-23: nodes enforce mode bits from AUTH_SYS ids, with squash options; through Warden, RBAC decides, and mode bits are stored and shown, enforced only when `Files.EnforceModeBits` is on.** Neither library enforces them itself. | FP7, FP9, FP10 |
-| F11 | NFS client state across nodes | Open. **Locks and share reservations in PostgreSQL through OpenNFS `INfsStateStore` and OpenCIFS `IOpenCifsSharedStateStore` from day one; client records and opens per node with source-address affinity, reclaimed through the cluster-wide grace period after a node failure.** Delegations off until FP13. | L3, FP5, FP7 |
+| F11 | NFS and SMB client state across nodes | **Answered 2026-12-23 (with F13): everything cluster-wide from the first release.** Locks, share reservations, opens, client records, NFS delegations, and SMB oplocks and leases (file and directory) are held in PostgreSQL through OpenNFS `INfsStateStore` and OpenCIFS `IOpenCifsSharedStateStore`; a grant is made only when no conflicting state exists on any node, and a conflicting access from any node or protocol recalls or breaks it first. ~~Locks cluster-wide; delegations off until FP13.~~ | L3, L7, L8, L9, FP5, FP13 |
 | F12 | Structured values | **Answered 2026-12-23 by F1**: they stay as they are; the file view hides them; RESP string commands work on any object. ~~Refused in a filesystem container.~~ | FP4 |
-| F13 | Ports | Open. **NFS 2049 (every version, single port), MOUNT 20048 and NLM for v3, SMB 445**, each with an `Enabled` flag off by default. | L2, FP7, FP8 |
+| F13 | Ports, and caching state | **Adopted 2026-12-23 as the standard default (every port configurable): NFS 2049 (every version, single port), MOUNT 20048 and NLM for v3, SMB 445**, each protocol with an `Enabled` flag off by default. Caching state answered with F11. | L2, FP7, FP8 |
 | F14 | Name case | **Answered 2026-12-23: chosen per container at creation**, case-sensitive (default) or case-insensitive and case-preserving, and fixed afterwards. | FP1, FP3, FP8 |
 | F15 | Keys that are not valid paths | **Answered 2026-12-23: rejected at write, on every protocol and in every container** ([Namespace by reference](#namespace-by-reference)). ~~Hidden from the file view and counted.~~ Existing keys are renamed by the migration (F20). | FP3, FP4 |
 | F16 | When file-protocol writes become visible to the object protocols | **Answered 2026-12-23: at NFS `COMMIT` or close and SMB `FLUSH` or close**, as one new version. | FP2, FP4 |
@@ -256,6 +260,23 @@ item finds something the other library or RedisRespServer would want, its Log sa
   that is explicit about signing.
 - **L7, OpenCIFS shared state.** Share modes, byte-range locks, and lease state behind an interface PepperX implements
   on PostgreSQL, plus an entry point to break a lease or oplock from outside (driven by PepperX events).
+
+Added 2026-12-23 after F7, F8, F11, and F13 were answered. These ship as OpenNFS 0.4.0 and OpenCIFS 0.4.0. **Publishing
+either release to NuGet waits for the maintainer's go-ahead.**
+
+- **L8, OpenNFS delegations.** Read and write delegations (NFSv4.0 `CB_RECALL` over the callback channel; NFSv4.1 and
+  NFSv4.2 over the backchannel), granted through the state store so a host can refuse a grant that conflicts with state
+  elsewhere, plus an entry point to recall a delegation from outside (driven by PepperX events), with recall timeouts and
+  revocation per RFC 8881 10.4 and RFC 7530 10.4. Tested with Linux clients and pynfs delegation tests.
+- **L9, OpenCIFS directory leases.** SMB 3 directory leases (read and handle caching on directories), broken on any
+  change to the directory's entries, with the same external break entry point as L7. Tested with Windows and
+  `smbtorture smb2.lease` and `smb2.dirlease`.
+- **L10, OpenCIFS Kerberos.** SPNEGO with Kerberos (`[MS-SMB2]` 3.3.5.5, `[MS-KILE]`) beside NTLMv2, with a pluggable
+  acceptor (`IOpenCifsKerberosAcceptor`) so the host supplies keys per share or per tenant realm and maps the client
+  principal to an identity. Tested against an MIT KDC and Samba AD in Docker.
+- **L11, OpenNFS per-realm Kerberos acceptor.** The RPCSEC_GSS acceptor takes service keys from a host callback chosen
+  by the connection (and, after `SECINFO`, the export), so one server can accept principals from several tenant realms,
+  with the principal and realm exposed in `NfsCallerContext`.
 
 ## Unified storage model
 
@@ -449,7 +470,7 @@ renewing; after `Files.LockLeaseSeconds` (90) plus the protocol grace period its
 reconnect elsewhere reclaim during the grace period.
 
 Delegations (NFSv4), oplocks, and leases (SMB) let clients cache aggressively and are the main performance lever for
-interactive use. They are off until FP13, which grants them only when PostgreSQL records the caching state cluster-wide
+interactive use. ~~They are off until FP13.~~ They ship in the first release (F11, FP13), granted only when PostgreSQL records the caching state cluster-wide
 and recalls them through `ObjectEventBus` when another node or another protocol (an S3 PUT, for example) touches the
 file.
 
@@ -475,8 +496,9 @@ Warden terminates both protocols itself, hosting OpenNFS and OpenCIFS in `Pepper
 can be relayed as bytes once those are needed. Behind it, Warden calls the node filesystem API (FP6) with the backend
 container name, the way it already terminates RESP and calls nodes.
 
-- **Identity.** NFS: a TLS client certificate registered to a Warden credential (F7). SMB: NTLMv2 with an access key and
-  secret (F8). Both resolve to a `RequestContext` through `AuthenticationService`, and each principal gets a POSIX uid
+- **Identity.** Per tenant, as the tenant administrator configures it ([below](#file-protocol-authentication-through-warden)):
+  NFS by TLS client certificate or Kerberos (F7); SMB by NTLMv2 with an access key, NTLMv2 with an SMB password, or
+  Kerberos (F8). Both resolve to a `RequestContext` through `AuthenticationService`, and each principal gets a POSIX uid
   and gid (new fields on users and credentials, allocated per tenant) so ownership is meaningful to clients.
 - **Namespace.** The export or share name is the tenant's container name; Warden maps it to the backend `wx-` name with
   `ContainerNamespaceService`.
@@ -488,6 +510,32 @@ container name, the way it already terminates RESP and calls nodes.
   `Protocol = Nfs` or `Smb`.
 - **Load balancing.** Warden's TCP endpoints for NFS and SMB use least connections, and FP18 also fixes the existing
   round-robin default on Warden's RESP and MCP over TCP endpoints.
+
+### File protocol authentication through Warden
+
+Whether a tenant offers NFS or SMB at all, and how its users authenticate, is the tenant administrator's decision,
+made in the Warden dashboard and the tenant management API (`PUT /v1.0/tenants/{tenant}/file-protocols`). Defaults
+are off: a new tenant offers neither protocol until its administrator turns one on. System administrators can cap what
+tenants may enable (`Files.AllowedNfsMethods`, `Files.AllowedSmbMethods` in `warden.json`).
+
+| Protocol | Method | Tenant setting | Identity resolved to |
+|---|---|---|---|
+| NFS | Mutual TLS (RPC-with-TLS) | Off, allowed, or required | The credential the client certificate is registered to |
+| NFS | Kerberos krb5, krb5i, krb5p | Off or allowed, each flavor separately, with a minimum flavor | The user mapped from the principal in the tenant's realm |
+| NFS | AUTH_SYS alone | Never | Refused |
+| SMB | NTLMv2 with access key and secret | Off or allowed | The credential |
+| SMB | NTLMv2 with an SMB password | Off or allowed | The user; the password is set separately from the login password and stored as an encrypted NT hash (the login password stays PBKDF2) |
+| SMB | Kerberos | Off or allowed | The user mapped from the principal |
+| SMB | Signing, encryption | Signing always required; encryption off, preferred, or required (3.0 and later) | |
+
+**Kerberos per tenant.** A tenant that allows Kerberos registers its realm: KDC addresses, a service keytab for
+`nfs/` and `cifs/` principals on the Warden host names (uploaded and encrypted at rest like other secrets), and a
+principal-to-user mapping (`alice@CORP.EXAMPLE` to a Warden user, by rule or explicitly). Warden accepts tickets only
+for the realm of the tenant the export or share belongs to. A Kerberos principal can be mapped to a user only within its
+own tenant.
+
+Every change to these settings is audited, and a tenant's Connect page shows only the methods it allows, with
+client instructions for each.
 
 ## Node filesystem API
 
@@ -543,6 +591,8 @@ Node (`pepperx.json`), new sections. Each property validated and clamped, with l
 | `Files.WriteBackMaxBytes` | 268435456 | 16 MiB to 16 GiB | Live |
 | `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | Live |
 | `Files.LockLeaseSeconds` | 90 | 15 to 600 | Live |
+| `Files.RecallTimeoutSeconds` | 15 | 1 to 90 | Live |
+| `Files.EnableDelegations`, `Files.EnableLeases` | true, true | | Live |
 | `Files.EnforceModeBits` | true on nodes | | Live |
 
 Warden (`warden.json`): `DataPlane.Nfs` and `DataPlane.Smb` listener settings, TLS certificates for NFS, required SMB
@@ -663,7 +713,8 @@ Log:
 
 - 2026-12-23: F1 to F4, F12, F14, and F17 answered; F19 deferred; the storage model rewritten as one model for every
   protocol (F1, F2). Later the same day F15, F16, and F18 were answered, and F18 changed the namespace to references by
-  ID. F5, F6, F10, and F20 were then answered; F7, F8, F9, F11, and F13 are open. FP0.4 superseded: the library work shipped in 0.3.0.
+  ID. F5, F6, F10, and F20 were then answered, and then F7, F8, F9, and F11 (with F13's caching part); that added
+  library gates L8 to L11. F13's ports were adopted as the standard defaults. Every decision is now answered. FP0.4 superseded: the library work shipped in 0.3.0.
 
 ### L1. OpenNFS: caller identity in every request
 
@@ -942,6 +993,10 @@ Status: Not started · Depends on: FP7 · Size: L
 - [ ] FP9.1 `DataPlane/Nfs` in Warden hosting OpenNFS with RPC-with-TLS required, for every NFS version (F4); NFSv3
       also needs MOUNT and NLM through Warden, identified by the same TLS client certificate.
 - [ ] FP9.2 Client certificate registration on credentials (management API, dashboard, audit).
+- [ ] FP9.2a Kerberos for NFS (L11): tenant realm registration, keytab storage, principal mapping, krb5, krb5i, and
+      krb5p, tested with a Linux client against an MIT KDC in Docker.
+- [ ] FP9.2b Tenant file-protocol settings (F7): enable NFS, allowed and required methods, minimum Kerberos flavor;
+      management API, Warden dashboard, SDKs, Postman, audit; system caps.
 - [ ] FP9.3 POSIX uid and gid on users and credentials, allocated per tenant (migration in all four providers).
 - [ ] FP9.4 `ClassifyNfs`, scope map rows, coverage evaluation.
 - [ ] FP9.5 Tenant export mapping to backend containers; node filesystem API client with connection reuse and an
@@ -963,6 +1018,11 @@ Status: Not started · Depends on: FP8 · Size: L
 - [ ] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
       on 3.0 and later.
 - [ ] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
+- [ ] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
+      NT hash, separate from the login password; migration in all four providers.
+- [ ] FP10.2b Kerberos for SMB (L10) over the tenant realm registration from FP9.2a; tested with Windows joined to Samba
+      AD in Docker and with an MIT KDC.
+- [ ] FP10.2c Tenant file-protocol settings for SMB (F8): enable SMB, allowed methods, encryption policy.
 - [ ] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
 - [ ] FP10.4 Share names as tenant container names; node API client as in FP9.5.
 - [ ] FP10.5 `WardenSmbSuite`; breach-suite rows.
@@ -998,19 +1058,28 @@ Log:
 
 - (none yet)
 
-### FP13. Delegations, oplocks, and leases
+### FP13. Delegations, oplocks, and leases, cluster-wide
 
-Status: Not started · Depends on: FP12, L3, L7 · Size: L
+Status: Not started · Depends on: FP5, FP12, L8, L9 · Size: L
 
-- [ ] FP13.1 Cluster-wide caching state in PostgreSQL; grant only when no conflicting state exists anywhere.
-- [ ] FP13.2 Recall and break through events, with timeouts and revocation.
-- [ ] FP13.3 Tests; benchmark the interactive workloads before and after.
+Answered 2026-12-23 (F11): in the first release, not later.
 
-Acceptance: a delegated file written by another client over any protocol is recalled before the write is applied.
+- [ ] FP13.1 Cluster-wide caching state in PostgreSQL: NFS read and write delegations, SMB oplocks and file and
+      directory leases, with owning node and lease expiry; grant only when no conflicting state exists on any node.
+- [ ] FP13.2 Recall and break from any node and any protocol before a conflicting access proceeds: an S3 or REST write,
+      a RESP write, a write or open from another node, a rename or delete. The conflicting request waits for the recall or
+      break (bounded by `Files.RecallTimeoutSeconds`), then the state is revoked.
+- [ ] FP13.3 Node failure: a dead node's grants expire with its lease; clients reclaim in the grace period.
+- [ ] FP13.4 Memory mode: the same grants in memory on the one node.
+- [ ] FP13.5 Tests across two nodes and every protocol; the interactive workloads in FP17 benchmarked with and without
+      caching grants.
+
+Acceptance: a delegated or leased file written by another client over any protocol, on any node, is recalled or broken
+before the write is applied, and no client ever reads stale data after the write completes.
 
 Log:
 
-- (none yet)
+- 2026-12-23: moved into M1 and M2 with F11.
 
 ### FP14. Telemetry, analytics, Grafana
 
