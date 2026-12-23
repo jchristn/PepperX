@@ -38,6 +38,8 @@ All notable changes to PepperX are documented here. The format follows
   inline content byte for byte, with object IDs, and moves the object ID sequence past them. Rebuild reports count
   `ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`. Inline content is acknowledged only once its manifest record is on the
   storage nodes, kept under the container's protection policy, so a small object is exactly as protected as in 0.6.0 (F21).
+- **Memory mode keeps the same model** (FP1.8, F6): object IDs, file attributes with container defaults, inline content, and piece lists
+  held as references to immutable payloads; it has no manifests, because nothing is rebuilt from storage.
 - **File attributes on every object** (FP1.6). Object metadata, listings, and search results carry a `FileAttributes` block (`ObjectId`,
   `Kind`, `Mode` in octal, `Uid`, `Gid`, `LinkCount`, access, modification, change, and birth times, `ChangeCounter`, `DosAttributes`).
   `PUT .../object/metadata` (and WebSocket `ObjectUpdateMetadata`, MCP `pepperx_object_update_metadata` with `fileAttributes`) changes

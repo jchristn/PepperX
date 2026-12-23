@@ -26,6 +26,7 @@ holds the metadata, the members of structured values, and the record of where ev
 - [Threat model](#threat-model)
 - [Rotating the cluster key](#rotating-the-cluster-key)
 - [Performance checks](#performance-checks)
+- [Object content and manifests](#object-content-and-manifests)
 - [Settings](#settings)
 - [Converting data of earlier versions](#converting-data-of-earlier-versions)
 - [See also](#see-also)
@@ -678,6 +679,39 @@ small shards go through a [journal](#journal-for-small-shards). Runs of 3 second
 The target for the slowest 1% of small writes is still missed on Linux: the old driver, with one copy, needed 2.8 ms in one run and 9.3 ms in the other.
 
 ---
+
+## Object content and manifests
+
+An object's content takes one of three forms. Every object written by a whole-object write (REST, S3, RESP) is one extent, exactly as
+in 0.6.0. A range write or a resize (the file protocols' writes) makes a **piece list**: the object's bytes are ranges of immutable data
+extents (state `Piece`), and ranges no piece covers read as zeros. Content up to `Files.InlineMaxBytes`, where the writer allows it, is
+**inline** in the object's row. Reads through every protocol return the same bytes whatever the form. A data extent is held by every
+version whose piece list names it (and by snapshots of them); the database refuses to remove an extent something references, and the
+janitor reclaims a data extent once nothing does.
+
+A database row is not enough to rebuild a piece list or inline content from the storage nodes, so every change to either, and every
+attribute change, queues a **manifest record** in the same transaction. Each controller writes queued records to the storage nodes in
+segments (system extents of kind `ObjectManifest`, kept under the container's protection policy), at most
+`Storage.StructuredSnapshotDelaySeconds` after the change; inline content waits for its record before the write is acknowledged. After
+`Files.ManifestCheckpointEvery` segments a container gets a checkpoint segment with its whole state, and earlier segments are deleted. A
+rebuild (`POST /v1.0/admin/rehydrate`) reads the segments after the extent headers and restores piece lists, inline content, attribute
+changes, and object IDs; for each object the newer of the record and the header (by change counter) wins. The report counts
+`ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`.
+
+Inline and multi-piece content is written only once every live controller and storage node runs a version that reads it (see the
+upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRequired`.
+
+### Files settings
+
+| Setting | Default | Range | Live | Variable |
+|---|---|---|:---:|---|
+| `Files.PieceBytes` | 4194304 | 1048576 to 67108864; a container's `PieceBytes` overrides it | yes | `PEPPERX_FILES_PIECE_BYTES` |
+| `Files.InlineMaxBytes` | 4096 | 0 to 65536 | yes | `PEPPERX_FILES_INLINE_MAX_BYTES` |
+| `Files.ManifestCheckpointEvery` | 64 | 1 to 4096 segments | yes | `PEPPERX_FILES_MANIFEST_CHECKPOINT_EVERY` |
+| `Files.DefaultFileMode` | 420 (0644) | 0 to 4095 | yes | `PEPPERX_FILES_DEFAULT_FILE_MODE` |
+| `Files.DefaultDirectoryMode` | 493 (0755) | 0 to 4095 | yes | `PEPPERX_FILES_DEFAULT_DIRECTORY_MODE` |
+| `Files.DefaultUid`, `Files.DefaultGid` | 0 | 0 to 4294967294 | yes | `PEPPERX_FILES_DEFAULT_UID`, `PEPPERX_FILES_DEFAULT_GID` |
+| `Files.FeatureCheckIntervalSeconds` | 30 | 1 to 3600 | yes | `PEPPERX_FILES_FEATURE_CHECK_INTERVAL_SECONDS` |
 
 ## Settings
 

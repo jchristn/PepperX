@@ -839,6 +839,9 @@ Response headers for a string:
 | `Content-Type` | As written |
 | `Content-Length` | Payload size in bytes |
 | `x-pepperx-extent-id` | The extent actually served |
+| `x-pepperx-object-id` | The object's ID, stable across overwrites and shared by every version. See [File attributes](#file-attributes) |
+| `x-pepperx-file-mode`, `x-pepperx-file-uid`, `x-pepperx-file-gid`, `x-pepperx-file-mtime` | The object's permission bits (four octal digits), owner, group, and modification time (ISO 8601 UTC) |
+| `x-pepperx-change-counter` | The object's change counter, which every change, attributes included, raises |
 | `ETag` | The object's ETag, quoted: the value S3 reports (the content MD5; the `digest-N` ETag of a multipart object; the SHA-256 of a legacy object with no MD5). See [Conditional reads](#conditional-reads) |
 | `Last-Modified` | Time of the object's last write, as an HTTP date (whole seconds); the value S3 reports |
 | `x-pepperx-sha256` | SHA-256 of the payload |
@@ -1045,12 +1048,40 @@ changes the value itself.
 | `Tags` | object or null | Same: replace, not merge |
 | `Object` | any or null | `null` leaves it unchanged |
 | `ClearObject` | bool | Set `true` to remove the metadata object; needed because `null` means "unchanged" |
+| `FileAttributes` | object or null | File attributes to change in place; see [File attributes](#file-attributes). Not with `versionId` |
 
 String extents are immutable, so for a string this is implemented as a rewrite: a new extent is
 written carrying the same payload and the new metadata, then the key is repointed. The extent ID
 therefore changes: if you store an extent ID, remember that it identifies a version, not a key. A
 metadata update keeps the object's expiry, user metadata, and content headers; it cannot change
 them (as in Amazon S3, they change only with a new write).
+
+### File attributes
+
+Every string object has file attributes (they belong to the object, not to one version), shown as a `FileAttributes` block
+in its metadata, in listings, and in search results. Structured values and delete markers have none.
+
+```json
+"FileAttributes": {
+  "ObjectId": 4182, "Kind": "File", "Mode": "0644", "Uid": 1000, "Gid": 1000, "LinkCount": 1,
+  "AccessedUtc": "2026-12-23T10:14:02.1183327Z", "ModifiedUtc": "2026-12-23T10:14:02.1183327Z",
+  "ChangedUtc": "2026-12-23T10:14:02.1183327Z", "BirthUtc": "2026-12-22T08:00:11.0000000Z",
+  "ChangeCounter": 43, "DosAttributes": ["Archive"]
+}
+```
+
+A new object takes its container's `DefaultFileMode`, `DefaultUid`, and `DefaultGid`, else the `Files` settings (0644, owner and group
+0). An overwrite keeps the object's attributes and its ID. To change them:
+
+- `PUT .../object/metadata` with `FileAttributes` holding any of `Mode` (octal text, `"0640"`), `Uid`, `Gid` (0 to 4294967294),
+  `AccessedUtc`, `ModifiedUtc`, and `DosAttributes` (`ReadOnly`, `Hidden`, `System`, `Archive`, `Temporary`, `Offline`,
+  `NotContentIndexed`). Nothing is rewritten: the extent ID, ETag, and version ID stay, and the change time becomes now. The
+  other fields are read-only, and `400` names the one sent. `FileAttributes` with `versionId` is `400`.
+- A raw `PUT .../object` (and an S3 `PutObject`) with the `x-pepperx-file-mode`, `x-pepperx-file-uid`, `x-pepperx-file-gid`, and
+  `x-pepperx-file-mtime` request headers. A bad value is `400` before the body is read.
+
+WebSocket `ObjectUpdateMetadata` takes `FileAttributes` in `Body`, and MCP `pepperx_object_update_metadata` takes `fileAttributes`.
+RESP does not show attributes.
 
 ### Object attributes: user metadata and content headers
 
