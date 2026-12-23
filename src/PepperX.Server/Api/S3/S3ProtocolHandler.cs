@@ -1726,7 +1726,17 @@ namespace PepperX.Server.Api.S3
                     // default (D6).
                     S3PayloadChecksum? checksum = TrackChecksum(ctx, () => CopyChecksum(copyAlgorithm, from.Attributes, attributes));
 
-                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes, null, checksum, destinationCondition, CopyFileAttributes(from, requestedFile)).ConfigureAwait(false);
+                    // FP2.7: within a bucket, a copy that needs no checksum computed over its bytes names the source's pieces (or
+                    // its one extent) instead of copying them; its ETag is still the source's MD5.
+                    ObjectWriteResponse? byReference = null;
+                    if (checksum == null && metadataObject == null && String.Equals(sourceBucket, bucket, StringComparison.Ordinal))
+                    {
+                        Container? target = await _Db.Containers.ReadByNameAsync(bucket, ctx.Http.Token).ConfigureAwait(false);
+                        if (target != null)
+                            byReference = await _Writes.CopyByReferenceAsync(target, key, from, contentType, new List<string>(from.Labels), tags, expiry, attributes, destinationCondition, CopyFileAttributes(from, requestedFile), ctx.Http.Token).ConfigureAwait(false);
+                    }
+                    ObjectWriteResponse written = byReference
+                        ?? await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes, null, checksum, destinationCondition, CopyFileAttributes(from, requestedFile)).ConfigureAwait(false);
                     S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
                     CopyObjectResult copied = await CopyResultAsync(ctx, ResolveEtag(null, written.Md5, written.Sha256)).ConfigureAwait(false);
                     PepperX.Core.Models.ObjectAttributes? stored = attributes;

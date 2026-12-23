@@ -79,6 +79,9 @@ All notable changes to PepperX are documented here. The format follows
   (outside `MULTI` and scripts, no expiry) write only the new bytes; S3 multipart parts are written once as data extents and completion
   makes them the object's pieces without copying (a full-object checksum is computed by reading the parts once). Parts from
   `UploadPartCopy` or earlier versions still assemble by copying.
+- **Server-side copy by reference** (FP2.7): the file data service copies and clones ranges within a container by naming the source's
+  data extents (holes stay holes; across containers copy moves bytes and clone is refused), and S3 CopyObject within a bucket references
+  the source's extent when no new checksum is needed, keeping the MD5 ETag.
 
 ### Fixed
 

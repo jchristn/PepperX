@@ -58,6 +58,11 @@ namespace PepperX.Core.Models
         public long DataBytesWritten { get; set; } = 0;
 
         /// <summary>
+        /// FP2.7: bytes a server-side copy placed in the object, by reference or (for an inline source) by copying.
+        /// </summary>
+        public long BytesCopied { get; set; } = 0;
+
+        /// <summary>
         /// The object's key when the commit was made.
         /// </summary>
         public string Key { get; set; } = String.Empty;

@@ -43,6 +43,7 @@ namespace Test.Shared.Suites
             cases.AddRange(SpaceCases());
             cases.AddRange(CompactionCases());
             cases.AddRange(PieceListWriteCases());
+            cases.AddRange(CopyCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "File data path (FP2)",
@@ -688,6 +689,105 @@ namespace Test.Shared.Suites
                     long pending = (long)(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM extents WHERE state = 'Pending' AND id = ANY(@p0);", ct, (object)pieces.Select(p => p.ExtentId).Distinct().ToArray()).ConfigureAwait(false))!;
                     Check.Equal(0L, pending, "the parts' extents are data extents of the object");
                 }
+            });
+        }
+
+        private static IEnumerable<TestCaseDescriptor> CopyCases()
+        {
+            yield return DbTest.StackCase(SuiteId, "CopyByReference", "FP2.7: NFS COPY and CLONE within a container name the source's extents; holes stay holes; nothing is copied", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                byte[] big = Pattern(2 * 1024 * 1024, 11);
+                await stack.Writes.WriteAsync(c, "src", new MemoryStream(big), null, null, null, null, false, ct).ConfigureAwait(false);
+                long src = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "src", ct).ConfigureAwait(false);
+                long dst = await NewFileAsync(stack, c, "dst", "", ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(dst, 0, Bytes("head"), FileWriteStabilityEnum.Unstable, ct).ConfigureAwait(false);
+
+                FileCopyResult copy = await stack.FileData.CopyAsync(src, 1000, dst, 4, 500000, ct).ConfigureAwait(false);
+                Check.True(copy.ByReference, "by reference");
+                Check.Equal(500000L, copy.BytesCopied, "bytes copied");
+                Check.Equal(0L, copy.DataBytesWritten, "no data extent written");
+                Extent row = (await stack.Db.Extents.ReadActiveAsync(cid, "dst", ct).ConfigureAwait(false))!;
+                Extent srcRow = (await stack.Db.Extents.ReadActiveAsync(cid, "src", ct).ConfigureAwait(false))!;
+                List<ContentPiece> pieces = await PiecesAsync(stack, row, ct).ConfigureAwait(false);
+                Check.True(pieces.Any(p => p.ExtentId == (srcRow.FileExtentId ?? srcRow.Id) && p.ExtentOffset == 1000 && p.ObjectOffset == 4), "the copy names the source's extent");
+                FileReadResult back = await stack.FileData.ReadAsync(dst, 0, 500004, ct).ConfigureAwait(false);
+                Check.Equal("head", Text(back.Data.AsSpan(0, 4).ToArray()), "the buffered write went first");
+                Check.True(back.Data.AsSpan(4).SequenceEqual(big.AsSpan(1000, 500000)), "the copied range");
+
+                // Count 0 copies to the source's end; a hole in the source stays a hole.
+                long sparse = await NewFileAsync(stack, c, "sparse", "", ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(sparse, 10, Bytes("x"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(sparse, 100, Bytes("y"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                long target = await NewFileAsync(stack, c, "target", "", ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(target, 0, Bytes(new string('z', 200)), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                FileCopyResult tail = await stack.FileData.CloneAsync(sparse, 0, target, 0, 0, ct).ConfigureAwait(false);
+                Check.Equal(101L, tail.BytesCopied, "to the source's end");
+                FileReadResult cloned = await stack.FileData.ReadAsync(target, 0, 200, ct).ConfigureAwait(false);
+                Check.Equal(0, cloned.Data[0], "the source's hole is a hole in the copy");
+                Check.Equal((byte)'x', cloned.Data[10], "data");
+                Check.Equal((byte)'z', cloned.Data[150], "past the copied range the destination is untouched");
+                FileSeekResult hole = await stack.FileData.SeekAsync(target, 0, FileSeekTargetEnum.Hole, ct).ConfigureAwait(false);
+                Check.Equal(0L, hole.Offset, "a real hole, not zeros");
+
+                // Across containers: COPY moves bytes; CLONE is refused.
+                string other = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long far = await NewFileAsync(stack, other, "far", "", ct).ConfigureAwait(false);
+                FileCopyResult moved = await stack.FileData.CopyAsync(src, 0, far, 0, 4096, ct).ConfigureAwait(false);
+                Check.False(moved.ByReference, "bytes moved across containers");
+                Check.Equal(4096L, moved.DataBytesWritten, "written once");
+                bool refused = false;
+                try
+                {
+                    await stack.FileData.CloneAsync(src, 0, far, 0, 10, ct).ConfigureAwait(false);
+                }
+                catch (PepperX.Core.Exceptions.PepperXException)
+                {
+                    refused = true;
+                }
+                Check.True(refused, "a clone across containers is refused");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "S3CopyByReference", "FP2.7: S3 CopyObject within a bucket names the source's extent and keeps its MD5 entity tag; another bucket copies bytes", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                byte[] data = Pattern(200000, 13);
+                await stack.Writes.WriteAsync(c, "src", new MemoryStream(data), null, null, null, null, false, ct).ConfigureAwait(false);
+                Extent src = (await stack.Db.Extents.ReadActiveAsync(cid, "src", ct).ConfigureAwait(false))!;
+                Container container = (await stack.Db.Containers.ReadByIdAsync(cid, ct).ConfigureAwait(false))!;
+                PepperX.Core.Responses.ObjectWriteResponse? copied = await stack.Writes.CopyByReferenceAsync(container, "copy", src, "text/plain", new List<string>(), new Dictionary<string, string> { { "t", "1" } },
+                    ObjectExpiry.Never, null, null, null, ct).ConfigureAwait(false);
+                Check.True(copied != null, "copied by reference");
+                Check.Equal(src.Md5, copied!.Md5, "the copy's MD5 is the source's");
+                Extent row = (await stack.Db.Extents.ReadActiveAsync(cid, "copy", ct).ConfigureAwait(false))!;
+                Check.Equal(ContentFormEnum.Pieces, row.ContentForm, "a piece list");
+                Check.True(row.Etag == null || row.Etag == src.Md5, "no piece-list entity tag: S3 reports the MD5");
+                List<ContentPiece> pieces = await PiecesAsync(stack, row, ct).ConfigureAwait(false);
+                Check.Equal(src.FileExtentId ?? src.Id, pieces.Single().ExtentId, "one piece over the source's extent");
+                Check.Equal("1", row.Tags["t"], "tags from the request");
+                FileReadResult back = await stack.FileData.ReadAsync(row.ObjectId, 0, data.Length, ct).ConfigureAwait(false);
+                Check.True(back.Data.AsSpan().SequenceEqual(data), "content");
+
+                string other = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                Container otherContainer = (await stack.Db.Containers.ReadByIdAsync(await UnifiedStorageSuite.ContainerIdAsync(stack, other, ct).ConfigureAwait(false), ct).ConfigureAwait(false))!;
+                Check.True(await stack.Writes.CopyByReferenceAsync(otherContainer, "copy", src, null, new List<string>(), new Dictionary<string, string>(), ObjectExpiry.Never, null, null, null, ct).ConfigureAwait(false) == null, "another bucket copies bytes");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "CopySurvivesSourceDelete", "FP2.7: a copy by reference keeps reading after the source is deleted and reclaimed", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                byte[] data = Pattern(300000, 12);
+                await stack.Writes.WriteAsync(c, "src", new MemoryStream(data), null, null, null, null, false, ct).ConfigureAwait(false);
+                long src = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "src", ct).ConfigureAwait(false);
+                long dst = await NewFileAsync(stack, c, "dst", "", ct).ConfigureAwait(false);
+                await stack.FileData.CopyAsync(src, 0, dst, 0, 0, ct).ConfigureAwait(false);
+                await stack.Deletes.DeleteAsync(c, "src", ct).ConfigureAwait(false);
+                await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                FileReadResult back = await stack.FileData.ReadAsync(dst, 0, data.Length, ct).ConfigureAwait(false);
+                Check.True(back.Data.AsSpan().SequenceEqual(data), "the copy reads the source's bytes");
             });
         }
 

@@ -753,6 +753,13 @@ full-object checksum over its bytes (the node's default checksum, or a `FULL_OBJ
 compute it. A part copied with `UploadPartCopy`, a part uploaded before 0.7.0, and every part in Memory mode is a staged blob, and an
 upload with any such part is assembled by copying, as before.
 
+**Server-side copy and clone.** NFS `COPY` and `CLONE` and SMB copychunk within a container commit pieces that name the source
+range's data extents (an object stored as one extent is referenced as one piece); holes in the source range stay holes, and nothing is
+copied except an inline source's few bytes. Both objects' buffered writes are committed first. Across containers `COPY` moves the
+bytes and `CLONE` is refused (NFS `NFS4ERR_XDEV`). S3 `CopyObject` within a bucket does the same when no checksum has to be computed
+over the copied bytes and the source has an MD5: the copy keeps the source's MD5 and SHA-256, so its ETag is what a byte copy would
+report. A referenced extent stays until no version of any object names it. Container clones (F23) remain full copies.
+
 **Write verifier.** Each controller has its own write verifier, 8 bytes derived from its node ID and its boot instance ID (made once
 per process start). Every write and commit answer carries it. It stays the same while the controller runs and changes when it
 restarts, so an NFS client that sees a new verifier resends the writes it has not seen committed.
