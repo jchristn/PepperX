@@ -4,7 +4,8 @@ namespace PepperX.Core.Database.Postgresql.Queries
     /// SQL for extent references (D37): intent rows written before a file, the reference check, reclaiming an
     /// extent under its row lock, retained extents, and one row per structured-value snapshot. An extent is
     /// referenced when a backup lists it (<c>backup_extents</c>), a container snapshot holds it (<c>snapshot_entries</c>), a
-    /// restored row shares its file (<c>extents.file_extent_id</c>), or a capture of its container is running; every check
+    /// restored row shares its file (<c>extents.file_extent_id</c>), a piece of an object version names a range of it
+    /// (<c>content_pieces</c>), a multipart part is it (<c>multipart_parts.extent_id</c>), or a capture of its container is running; every check
     /// is an indexed <c>EXISTS</c> query, never a stored count.
     /// Column lists are appended by the caller from <see cref="Implementations.PostgresqlExtentMethods.Columns"/>.
     /// </summary>
@@ -23,6 +24,9 @@ namespace PepperX.Core.Database.Postgresql.Queries
         {
             return "(EXISTS (SELECT 1 FROM backup_extents br WHERE br.extent_id = " + idExpression + ") OR EXISTS (SELECT 1 FROM extents fr WHERE fr.file_extent_id = " + idExpression + ")" +
                 " OR EXISTS (SELECT 1 FROM snapshot_entries sr WHERE sr.extent_id = " + idExpression + ")" +
+                // FP1.4: a range of the extent is a piece of an object version, or a multipart part a completion names (FP2.6).
+                " OR EXISTS (SELECT 1 FROM content_pieces pr WHERE pr.extent_id = " + idExpression + ")" +
+                " OR EXISTS (SELECT 1 FROM multipart_parts mr WHERE mr.extent_id = " + idExpression + ")" +
                 " OR EXISTS (SELECT 1 FROM extents cx WHERE cx.id = " + idExpression + " AND (EXISTS (SELECT 1 FROM snapshots cs WHERE cs.container_id = cx.container_id AND cs.state = 'Capturing')" +
                 " OR EXISTS (SELECT 1 FROM backups cb WHERE cb.state = 'Creating' AND (cb.container_id IS NULL OR cb.container_id = cx.container_id)))))";
         }
@@ -211,23 +215,23 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "AND COALESCE(o.file_extent_id, o.id) COLLATE \"C\" >= @id));";
 
         /// <summary>
-        /// Release a retained extent whose last reference went away; the column list is appended by the caller.
+        /// Release a retained extent or a data extent whose last reference went away; the column list is appended by the caller.
         /// </summary>
         internal static readonly string ReleaseRetainedReturning =
-            "UPDATE extents SET state = 'Deleting', last_update_utc = now() WHERE id = @id AND state = 'Retained' AND NOT " + Referenced("@id") + " RETURNING ";
+            "UPDATE extents SET state = 'Deleting', last_update_utc = now() WHERE id = @id AND state IN ('Retained', 'Piece') AND NOT " + Referenced("@id") + " RETURNING ";
 
         /// <summary>
-        /// Retained extents no longer referenced, up to <c>@limit</c>.
+        /// Retained extents and data extents (state Piece) no longer referenced, up to <c>@limit</c>.
         /// </summary>
         internal static readonly string ListUnreferencedRetained =
-            "SELECT e.id FROM extents e WHERE e.state = 'Retained' AND NOT " + Referenced("e.id") + " ORDER BY e.id LIMIT @limit;";
+            "SELECT e.id FROM extents e WHERE e.state IN ('Retained', 'Piece') AND NOT " + Referenced("e.id") + " ORDER BY e.id LIMIT @limit;";
 
         /// <summary>
         /// Counts for statistics and telemetry: retained extents and bytes, intent rows, snapshot extents.
         /// </summary>
         internal const string Summary =
-            "SELECT count(*) FILTER (WHERE state = 'Retained'), COALESCE(sum(size_bytes) FILTER (WHERE state = 'Retained'), 0), " +
-            "count(*) FILTER (WHERE state = 'Pending'), count(*) FILTER (WHERE state = 'Snapshot') FROM extents WHERE state IN ('Retained', 'Pending', 'Snapshot');";
+            "SELECT count(*) FILTER (WHERE state IN ('Retained', 'Piece')), COALESCE(sum(size_bytes) FILTER (WHERE state IN ('Retained', 'Piece')), 0), " +
+            "count(*) FILTER (WHERE state = 'Pending'), count(*) FILTER (WHERE state = 'Snapshot') FROM extents WHERE state IN ('Retained', 'Piece', 'Pending', 'Snapshot');";
 
         /// <summary>
         /// Rows of any state in a container. Parameter <c>@cid</c>.

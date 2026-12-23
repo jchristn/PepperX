@@ -80,7 +80,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// list is appended by the caller.
         /// </summary>
         internal static readonly string ReleaseRetainedManyReturning =
-            "UPDATE extents e SET state = 'Deleting', last_update_utc = now() WHERE e.id = ANY(@ids) AND e.state = 'Retained' AND NOT " +
+            "UPDATE extents e SET state = 'Deleting', last_update_utc = now() WHERE e.id = ANY(@ids) AND e.state IN ('Retained', 'Piece') AND NOT " +
             ExtentReferenceQueries.Referenced("e.id") + " RETURNING ";
 
         /// <summary>

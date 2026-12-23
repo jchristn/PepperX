@@ -291,6 +291,7 @@ namespace PepperX.Core.Database.Postgresql
                 );",
                 @"CREATE UNIQUE INDEX IF NOT EXISTS ux_content_pieces_offset ON content_pieces (version_row_id, object_offset);",
                 @"CREATE INDEX IF NOT EXISTS ix_content_pieces_extent ON content_pieces (extent_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_extents_piece ON extents (id) WHERE state = 'Piece';",
 
                 // 4.15, OQ17: a multipart part can be a data extent a completion references (FP2.6 fills these).
                 @"ALTER TABLE multipart_parts ADD COLUMN IF NOT EXISTS extent_id varchar(64) REFERENCES extents(id) ON DELETE RESTRICT;",
