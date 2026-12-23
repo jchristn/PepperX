@@ -262,6 +262,7 @@ namespace PepperX.Server
         private StorageMaintenance? _Maintenance;
         private StructuredSnapshotWriter? _Snapshots;
         private ExpirySweeperService? _Sweeper;
+        private ManifestWriterService? _ManifestWriter;
         private VersionRetentionService? _Retention;
         private ObjectEventBus? _Events;
         private RequestHistoryCaptureService? _Capture;
@@ -347,6 +348,14 @@ namespace PepperX.Server
             ObjectDeleteService deletes = new ObjectDeleteService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _Logging, _Events);
             ObjectReadService reads = new ObjectReadService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _NodeId, _Logging);
             ObjectWriteService writes = new ObjectWriteService(_Db, _Storage, _Settings, reads, deletes, _Cache, _Logging, _Events);
+
+            // FP1.5: queued manifest records go to the storage nodes from every controller (Durable mode only).
+            _ManifestWriter = ManifestWriterService.For(_Db, _Storage, _Settings, _Logging);
+            if (_ManifestWriter != null)
+            {
+                writes.ManifestFlush = _ManifestWriter.FlushContainerAsync;
+                _ManifestWriter.Start();
+            }
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
             ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache) { Files = _Settings.Files };
             SearchService search = new SearchService(_Db);
@@ -586,6 +595,7 @@ namespace PepperX.Server
             }
 
             _Sweeper?.Dispose();
+            _ManifestWriter?.Dispose();
             _Retention?.Dispose();
             _Janitor?.Dispose();
             if (StorageAdmin != null) await StorageAdmin.DisposeAsync().ConfigureAwait(false);

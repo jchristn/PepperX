@@ -438,6 +438,39 @@ namespace PepperX.Core.Storage.Distributed
         }
 
         /// <inheritdoc />
+        public Task<bool> WriteObjectManifestAsync(PepperX.Core.Storage.Manifest.ManifestSegment segment, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(segment);
+            return MeasureAsync("write_object_manifest", async () =>
+            {
+                byte[] json = System.Text.Encoding.UTF8.GetBytes(_Serializer.SerializeJson(segment, false) ?? "null");
+                using (MemoryStream payload = new MemoryStream(json, false))
+                {
+                    await WriteSystemAsync(SystemExtentKindEnum.ObjectManifest, segment.ContainerId, SegmentName(segment.Segment), payload, true, token).ConfigureAwait(false);
+                }
+                return true;
+            });
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<PepperX.Core.Storage.Manifest.ManifestSegment>> ReadObjectManifestsAsync(ICollection<string>? problems, CancellationToken token = default)
+        {
+            return await ReadAllSystemJsonAsync<PepperX.Core.Storage.Manifest.ManifestSegment>(SystemExtentKindEnum.ObjectManifest, problems, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public Task<bool> DeleteObjectManifestAsync(string containerId, long segment, CancellationToken token = default)
+        {
+            return DeleteSystemAsync(SystemExtentKindEnum.ObjectManifest, containerId, SegmentName(segment), token);
+        }
+
+        // Fixed width, so names sort as numbers.
+        private static string SegmentName(long segment)
+        {
+            return segment.ToString("D20", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <inheritdoc />
         public Task<StorageCapacity> GetCapacityAsync(CancellationToken token = default)
         {
             return Task.FromResult(Cluster.Topology.ReadCapacity());

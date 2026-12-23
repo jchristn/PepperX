@@ -152,6 +152,7 @@ namespace Test.Shared
                     TestTarget.Retarget(UnifiedStorageSuite.Build(), TestTargetEnum.Memory),
                     ContentReferenceSuite.Build(),
                     TestTarget.Retarget(ContentReferenceSuite.Build(), TestTargetEnum.Memory),
+                    ManifestRehydrationSuite.Build(),
                     MultipartUploadSuite.Build(),
                     TestTarget.Retarget(MultipartUploadSuite.Build(), TestTargetEnum.Memory),
                     MultipartConcurrencySuite.Build(),

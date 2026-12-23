@@ -81,6 +81,11 @@ namespace Test.Shared
         public ExpirySweeperService Sweeper { get; }
 
         /// <summary>
+        /// Manifest writer (Durable mode), or null. Not started: cases run its passes themselves.
+        /// </summary>
+        public ManifestWriterService? ManifestWriter { get; private set; } = null;
+
+        /// <summary>
         /// The target this stack runs on.
         /// </summary>
         public TestTargetEnum Target { get; private set; } = TestTargetEnum.Durable;
@@ -123,6 +128,8 @@ namespace Test.Shared
             Rehydration = rehydration;
             Janitor = janitor;
             Multipart = multipart;
+            ManifestWriter = ManifestWriterService.For(db, storage, settings);
+            if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushContainerAsync;
         }
 
         #endregion

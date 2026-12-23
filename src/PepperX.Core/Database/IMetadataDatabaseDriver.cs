@@ -87,6 +87,11 @@ namespace PepperX.Core.Database
         IExtentShardMethods? Shards => null;
 
         /// <summary>
+        /// The object manifest queue and segments (FP1.5), or null when nothing rebuilds from storage (Memory mode).
+        /// </summary>
+        IManifestMethods? Manifests => null;
+
+        /// <summary>
         /// Storage nodes, volumes, and protection policies, or null when extents are not kept on storage nodes.
         /// </summary>
         IStorageClusterMethods? StorageCluster => null;

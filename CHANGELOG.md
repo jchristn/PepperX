@@ -10,7 +10,7 @@ All notable changes to PepperX are documented here. The format follows
 
 - **Migration 22 (unified storage model) adds columns and tables and moves no data.** Every existing object version gets an object ID
   (one per key, shared by its versions) and the default POSIX attributes (0644, owner and group 0); every container gets a root object ID
-  and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_objects`,
+  and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_segments`,
   `cluster_features`. The `object_id` backfill rewrites `extents` once, so a large table takes time to migrate.
 
 ### Added
@@ -21,6 +21,17 @@ All notable changes to PepperX are documented here. The format follows
   `DefaultUid`, `DefaultGid`, `DefaultFileMode`, `DefaultDirectoryMode`; containers report them with `RootObjectId`.
 - **`Files` settings**: `PieceBytes`, `InlineMaxBytes`, `ManifestCheckpointEvery`, `DefaultFileMode`, `DefaultDirectoryMode`, `DefaultUid`,
   `DefaultGid`, `FeatureCheckIntervalSeconds`, with `PEPPERX_FILES_*` environment overrides and live updates through `PUT /v1/settings`.
+- **Piece lists and inline content** (internal; the file protocols are their first users). An object's content can be one extent (every
+  object written today, unchanged), a list of pieces in data extents (written by a range write or a resize, sparse ranges read as zeros),
+  or inline in its row (up to `Files.InlineMaxBytes`, only where a caller allows it). Reads through REST, S3, and RESP see the same bytes
+  whatever the form; snapshots and clones hold piece lists by reference, and a clone or backup restore copies them.
+- **Reference accounting for data extents.** A data extent is held by every version row whose piece list names it, and the database
+  refuses to remove an extent a piece list or multipart part names; the janitor reclaims a data extent once nothing holds it.
+- **Object manifests.** Each change to a piece list, inline content, or attributes queues a record in the same transaction; every controller
+  writes queued records to the storage nodes in segments (at most `Storage.StructuredSnapshotDelaySeconds` behind), with a checkpoint
+  every `Files.ManifestCheckpointEvery` segments that retires the earlier ones. A rebuild from the storage nodes restores piece lists and
+  inline content byte for byte, with object IDs, and moves the object ID sequence past them. Rebuild reports count
+  `ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`.
 
 ## [0.6.0] - 2026-12-21
 

@@ -40,6 +40,21 @@ namespace PepperX.Core.Settings
         public const long MaxPosixId = 4294967294L;
 
         /// <summary>
+        /// Most manifest records the writer puts in one segment.
+        /// </summary>
+        public const int ManifestSegmentRecords = 1000;
+
+        /// <summary>
+        /// Most containers the manifest writer drains in one pass.
+        /// </summary>
+        public const int ManifestContainersPerPass = 100;
+
+        /// <summary>
+        /// Seconds between manifest writer passes when <c>Storage.StructuredSnapshotDelaySeconds</c> is 0.
+        /// </summary>
+        public const int ManifestMinimumIntervalSeconds = 1;
+
+        /// <summary>
         /// The logical piece size of content, in bytes, for containers created after a change: whole-object writes are
         /// described as pieces of this size and partial writes land in chunks of it (F3). 1 MiB to 64 MiB, default 4 MiB.
         /// A container keeps the size it was created with.
