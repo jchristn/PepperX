@@ -33,6 +33,11 @@ All notable changes to PepperX are documented here. The format follows
   inline content byte for byte, with object IDs, and moves the object ID sequence past them. Rebuild reports count
   `ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`.
 
+- **File protocols UX design** (`design/files/UX.md`, FP20): journeys, route inventory, wireframes and states for every new page and
+  dialog of both dashboards (file browser, NFS exports, SMB shares and accounts, renamed keys, Connect commands per client, Warden
+  file-protocol settings, Kerberos realms, client certificates, SMB passwords), copy, six-language notes, and accessibility notes.
+- **File protocols DX design** (`design/files/DX.md`, FP21): request and response examples for the node filesystem API, NFS exports, SMB shares and accounts, key renames, and the Warden file-protocol, Kerberos, certificate, and SMB password routes; file attributes on REST, S3, WebSockets, and MCP; settings and environment variables; error codes and messages; MCP tool schemas; the DX tasks in C#, Python, JavaScript, and curl; and a naming review.
+
 ## [0.6.0] - 2026-12-21
 
 Containers get **snapshots** and **clones**. A snapshot is a read-only view of a container at one instant: every object, noncurrent version,

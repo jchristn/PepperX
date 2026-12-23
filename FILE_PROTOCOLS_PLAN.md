@@ -108,13 +108,13 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Not started |
-| FP20 | UX design pass | FP0 | M | In progress (2026-12-23, agent reviewer) |
-| FP21 | DX design pass | FP0 | M | In progress (2026-12-23, agent reviewer) |
+| FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
+| FP21 | DX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP21.3 and FP21.4 open) |
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
 | FP24 | Architecture document and block diagrams | FP0 | M | Not started |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
-| FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (2026-12-23) |
+| FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (draft merged 2026-12-23) |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
 node). M3: L10, L11, FP9, FP10 (Warden). M4: FP15 to FP18. Each milestone ships alone behind its own enable flag,
@@ -230,6 +230,10 @@ interactive questions on 2026-12-23.
 | F17 | Inline small files | **Answered 2026-12-23: inline up to 4 KiB** (`Files.InlineMaxBytes`). | FP1, FP2 |
 | F18 | Directory rename cost | **Answered 2026-12-23: names are references by ID and paths are built from them**, so any rename is one row. ~~Accept a rename that rewrites every key beneath it.~~ | FP3 |
 | F20 | Keys written before 0.7.0 that are not valid paths | **Answered 2026-12-23: renamed automatically by the migration.** ~~Refuse to migrate until they are fixed.~~ Each key is rewritten to a valid path by fixed rules (an empty segment becomes `_`; `.` and `..` become `%2E` and `%2E%2E`; NUL becomes `%00`; a component over 255 bytes is cut and given a short hash suffix; a file that clashes with a directory gets a `.file` suffix). Every rename is recorded in a `key_renames` table and the log, shown per container in the dashboard, and exported by `GET /v1.0/admin/key-renames`, so clients can be fixed. | FP1, Rollout |
+| F21 | Inline content and protection | **Answered 2026-12-23: inline rows, with the manifest record written to the extent store before the write is acknowledged**, so protection and rebuild guarantees are exactly those of 0.6.0. ~~Inline only, with the manifest delay as the rebuild bound.~~ | FP1, FP2 |
+| F22 | SMB write durability | **Answered 2026-12-23: like Windows Server.** Buffered, with WRITE_THROUGH, FLUSH, and close committed before replying; a per-share `WriteThroughAlways` setting. | FP2, FP8 |
+| F23 | Clones | **Answered 2026-12-23: full, independent copies, exactly as today.** ~~A clone shares pieces.~~ | FP4 |
+| F24 | Open design questions from the FP26 draft (OQ1 to OQ29) and the FP20 and FP21 design passes | Open for the FP0.3 review. Until then the drafts' choices are the working design, and items build to them. | FP0.3 |
 | F19 | Packing small writes from different objects into shared extents | **Deferred** (recommended 2026-12-23): inline content covers the smallest files; revisit if FP17 shows extent counts hurting. | FP2 |
 
 ## Library gates
@@ -298,7 +302,10 @@ place.
 
 **Inline content.** Content up to `Files.InlineMaxBytes` (4 KiB by default) is stored in the object's database row and has
 no piece list and no extent, which keeps directory trees of small files (source trees, configuration, home directories)
-to one row per file. Inline content moves to an extent when it grows past the limit.
+to one row per file. Inline content moves to an extent when it grows past the limit. **Protection is unchanged
+(F21, 2026-12-23):** the write is acknowledged only after its manifest record (which carries the inline bytes) is in
+the extent store under the container's protection policy, so a small object is exactly as protected and as rebuildable
+as it is in 0.6.0.
 
 **Existing data does not move.** An object written before this plan is an object whose piece list is one piece covering
 its existing extent. No migration rewrites data. The one-extent case is the fast path everywhere: an object whose
@@ -306,8 +313,9 @@ content is a single piece keeps today's row shape (`extents.storage_location` is
 so object-protocol workloads that never write partially pay nothing for the model.
 
 **Sharing.** Pieces of many object versions can point at one extent: versions that differ in a few ranges, snapshots,
-clones, `CopyObject`, and multipart completion (which concatenates the parts' piece lists and copies no bytes). An
-extent is reclaimed when no live piece, version, snapshot entry, backup, or clone references any of its ranges; the
+~~clones,~~ `CopyObject`, and multipart completion (which concatenates the parts' piece lists and copies no bytes). An
+extent is reclaimed when no live piece, version, snapshot entry, or backup references any of its ranges (clones stay
+full, independent copies, F23); the
 existing tombstone, drain, and reclaim sequence applies unchanged.
 
 **Compaction.** A file rewritten by many small writes accumulates small pieces over many extents. A background
@@ -431,6 +439,11 @@ new extent and commits, in one transaction, the new piece list, the size and tim
 writing different ranges of one object do not conflict; two writing the same object serialize on its advisory lock and
 the later commit lays its ranges over the earlier result, so no acknowledged byte is lost.
 
+**SMB durability (F22, 2026-12-23).** SMB has no COMMIT. PepperX buffers SMB writes the way Windows Server's cache does:
+a WRITE with `SMB2_WRITEFLAG_WRITE_THROUGH`, a FLUSH, and a close are committed before they reply, and other writes are
+committed within `Files.WriteBackMaxAgeMs`, so a controller crash can lose up to that much acknowledged SMB data. A share
+setting, `WriteThroughAlways`, commits every write before replying, for users who need it. The docs say this plainly.
+
 **Write verifier.** Each node has its own NFS write verifier (its boot instance ID). Clients are kept on one node by
 source-address affinity; after a node restart or a failover to another node, the client sees a different verifier and
 resends its uncommitted writes, which is how NFS is designed to survive a server crash. Committed data is in the
@@ -459,7 +472,7 @@ can never be stale.
 | RESP | Strings on any key; `SETRANGE` and `APPEND` write only the new bytes. Structured types unchanged. |
 | NFS and SMB | Paths over the entry tree; content through the file data path; attributes from the object. |
 | Labels, tags, user metadata | Unchanged, on every object, exposed over NFS and SMB later as extended attributes. |
-| Snapshots and clones | Made exactly as today (`SNAPSHOTS.md`): a snapshot entry records the object version's metadata and holds its content, which is now its piece list; a clone shares pieces. Capture stays metadata-only. |
+| Snapshots and clones | Made exactly as today (`SNAPSHOTS.md`): a snapshot entry records the object version's metadata and holds its content, which is now its piece list. ~~A clone shares pieces.~~ A clone stays a full, independent copy, as today (F23). Capture stays metadata-only. |
 
 ## Locks, opens, and caching state
 
@@ -711,6 +724,8 @@ Acceptance: decisions answered; library work is written down in the libraries' r
 
 Log:
 
+- 2026-12-23: FP26 draft (`design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md`), UX design (`design/files/UX.md`), and DX
+  design (`design/files/DX.md`) merged; their open questions are F24. F21 to F23 answered by the maintainer.
 - 2026-12-23: F1 to F4, F12, F14, and F17 answered; F19 deferred; the storage model rewritten as one model for every
   protocol (F1, F2). Later the same day F15, F16, and F18 were answered, and F18 changed the namespace to references by
   ID. F5, F6, F10, and F20 were then answered, and then F7, F8, F9, and F11 (with F13's caching part); that added
@@ -1181,9 +1196,9 @@ Log:
 
 Status: Not started · Depends on: FP0 · Size: M
 
-- [ ] FP20.1 [HUMAN] Assign the UX designer; record who in the Log.
-- [ ] FP20.2 Walk the journeys in [Design reviews](#design-reviews) against the current product and the plan.
-- [ ] FP20.3 Write `design/files/UX.md` with the contents listed in [Design reviews](#design-reviews).
+- [x] FP20.1 [HUMAN] Assign the UX designer; record who in the Log. (Agent reviewer, 2026-12-23.)
+- [x] FP20.2 Walk the journeys in [Design reviews](#design-reviews) against the current product and the plan.
+- [x] FP20.3 Write `design/files/UX.md` with the contents listed in [Design reviews](#design-reviews).
 - [ ] FP20.4 Review with the maintainer; fold changes into this plan, striking out what they replace.
 
 Acceptance: every journey has a design, every new page and dialog has a wireframe and all its states, and the plan agrees with the design.
@@ -1196,8 +1211,8 @@ Log:
 
 Status: Not started · Depends on: FP0 · Size: M
 
-- [ ] FP21.1 [HUMAN] Assign the DX reviewer; record who in the Log.
-- [ ] FP21.2 Write `design/files/DX.md` with the contents listed in [Design reviews](#design-reviews).
+- [x] FP21.1 [HUMAN] Assign the DX reviewer; record who in the Log. (Agent reviewer, 2026-12-23.)
+- [x] FP21.2 Write `design/files/DX.md` with the contents listed in [Design reviews](#design-reviews).
 - [ ] FP21.3 The reviewer writes each DX task against the design in all three SDKs and with curl, and records friction.
 - [ ] FP21.4 Fold changes into this plan, striking out what they replace.
 
