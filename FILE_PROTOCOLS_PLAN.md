@@ -110,8 +110,9 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
 | FP24 | Architecture document and block diagrams | FP0 | M | Not started |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
+| FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Not started |
 
-**Milestones.** M1: FP0, L1, L2, L3, FP1 to FP7, FP14 (NFSv4.1 on a node, Durable mode). M2: L4 to L7, FP8 (SMB on a
+**Milestones.** M1: FP0, FP26 (design draft), FP1 to FP7, FP14 (NFSv4.1 on a node, Durable mode). M2: L4 to L7, FP8 (SMB on a
 node). M3: FP9, FP10 (Warden). M4: FP12, FP13, FP15 to FP19. Each milestone ships alone behind its own enable flag,
 off by default.
 
@@ -134,7 +135,7 @@ controllers, never on storage nodes. Each row is checked against the merged code
 | Grafana | `pepperx-files.json`; NFS and SMB on the Warden protocol dashboards; Switchboard TCP dashboards cover the new listeners; alert rules for lock-table growth, write-back buffer saturation, and grace-period storms | FP14 |
 | Tests | Suites and harnesses in [Tests](#tests), enumeration tests, Playwright, SDK tests | per item, FP16 |
 | Postman | Node collection filesystem folder; Warden collection folders for certificate registration and export management | FP6, FP9 |
-| Docs | `docs/ARCHITECTURE.md` with a block diagram per deployment mode, linked and discussed in `README.md` (FP24); `docs/FILES.md`, `REST_API.md`, `MCP_API.md`, `TELEMETRY.md`, `WARDEN.md`, `HIGH_AVAILABILITY.md`, `docker/README.md`, `README.md`, both `DOCKERHUB_README.md` files | FP18, FP24 |
+| Docs | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` (FP26); `docs/ARCHITECTURE.md` with a block diagram per deployment mode, linked and discussed in `README.md` (FP24); `docs/FILES.md`, `REST_API.md`, `MCP_API.md`, `TELEMETRY.md`, `WARDEN.md`, `HIGH_AVAILABILITY.md`, `docker/README.md`, `README.md`, both `DOCKERHUB_README.md` files; `STORAGE.md`, `SNAPSHOTS.md`, `BACKUPS.md`, `S3_API.md`, `RESP_API.md`, `WEBSOCKETS_API.md` for the storage model and object attributes | FP4, FP18, FP24, FP26 |
 | CHANGELOG | One entry per milestone | FP18 |
 
 ## Current state
@@ -479,7 +480,8 @@ Node (`pepperx.json`), new sections. Each property validated and clamped, with l
 |---|---|---|---|
 | `Nfs.Enabled` | false | | Restart |
 | `Nfs.Port` / `Nfs.MountPort` | 2049 / 20048 | 1 to 65535 | Restart |
-| `Nfs.EnableV3`, `Nfs.EnableV40`, `Nfs.EnableV41` | false, true, true | | Restart |
+| `Nfs.EnableV3`, `Nfs.EnableV40`, `Nfs.EnableV41`, `Nfs.EnableV42` | true, true, true, true (F4) | | Restart |
+| `Nfs.FileHandleSecret` | generated and stored in cluster settings | 32 bytes, environment override | Restart |
 | `Nfs.Tls` (certificate, key, require) | off | | Restart |
 | `Nfs.GracePeriodSeconds` | 90 | 15 to 600 | Live |
 | `Nfs.ProxyProtocol` | off | | Restart |
@@ -507,8 +509,9 @@ pattern.
 
 - `AnalyticsProtocolEnum` gains `Nfs` and `Smb`; every operation is recorded through `AnalyticsOperationRegistry` and
   `AnalyticsRecorder`, so the dashboards' protocol breakdowns include files.
-- Metrics: operation duration and count by protocol, operation, and status; write-back buffer bytes and age; chunk
-  flushes and bytes; chunk rewrite amplification (bytes written to storage per byte written by clients); lock conflicts;
+- Metrics: operation duration and count by protocol, operation, and status; write-back buffer bytes and age; flushes
+  and bytes; write amplification (bytes written to storage per byte written by clients); pieces per object and
+  compaction bytes; manifest records written; lock conflicts;
   grace-period reclaims; delegation and lease recalls. Labels stay low-cardinality (no paths, object IDs, or clients).
 - Spans per protocol operation with child spans for namespace transactions and chunk I/O.
 - Grafana: `pepperx-files.json` in the PepperX folder; Warden's dashboards gain the two protocols.
@@ -522,17 +525,18 @@ scripts.
 | Suite or harness | Covers |
 |---|---|
 | `FsNamespaceSuite` | Create, lookup, remove, rename (file, directory, over existing, cycle refusal), hard links, symlinks, `nlink` and unlink-while-open, name bytes, limits |
-| `FsDataSuite` | Chunked writes and reads, partial chunk overlay, concurrent writers on one chunk and on different chunks across two nodes, truncate, holes, write-back flush triggers, verifier change after restart |
-| `FsObjectViewSuite` | S3, REST, RESP views; listing order equals S3 byte order for adversarial names; delimiter roll-ups; conditional writes; CopyObject shares chunks |
+| `FsDataSuite` | Range writes and reads over piece lists, inline content and its promotion to an extent, compaction, concurrent writers on one chunk and on different chunks across two nodes, truncate, holes, write-back flush triggers, verifier change after restart |
+| `FsObjectViewSuite` | S3, REST, RESP views; listing order equals S3 byte order for adversarial names; delimiter roll-ups; conditional writes; CopyObject, multipart completion, and server-side copy share pieces |
 | `ContentReferenceSuite` | Reference accounting: no extent is reclaimed while a piece, version, snapshot entry, backup, or clone references a range of it; shared ranges survive deleting any one referrer |
 | `ManifestRehydrationSuite` | A database rebuilt from storage nodes restores multi-piece objects, attributes, and object IDs byte for byte |
 | `ProtocolParitySuite` | The same object written over each protocol is stored identically and reads identically over every other protocol |
 | `FsLockSuite` | Conflicts across two nodes, lease expiry, grace-period reclaim, share modes |
 | `NfsNodeSuite`, `SmbNodeSuite` | Library clients (`OpenNFS.Client`, `OpenCIFS.Client`) against a node: exports, CIDR refusal, squash, read-only, guest |
 | `WardenNfsSuite`, `WardenSmbSuite` | Authentication, per-operation authorization, tenant isolation (breach-suite rows), audit of denials, coverage evaluation |
-| `tests/files/linux-nfs` | Linux kernel client in a privileged container: mount v4.1, v4.0, v3; `pjdfstest`; `fio` sequential and random; git clone and build of a real project |
-| `tests/files/pynfs` | pynfs NFSv4.0 and NFSv4.1 suites, with expected-failure lists checked in and explained |
+| `tests/files/linux-nfs` | Linux kernel client in a privileged container: mount v4.2, v4.1, v4.0, v3; `pjdfstest`; `fio` sequential and random; git clone and build of a real project |
+| `tests/files/pynfs` | pynfs NFSv4.0, NFSv4.1, and NFSv4.2 suites, with expected-failure lists checked in and explained |
 | `tests/files/smb` | `smbtorture` selected SMB2 tests, `mount.cifs`, Python `smbprotocol` |
+| `DataProtectionSuite` | Per-piece checksums verified on read and by the scrubber; a corrupted extent range is repaired from its protection policy; manifests rebuild after database loss; uncommitted NFS writes are resent after a node crash and committed ones survive |
 | Cross-protocol | Write over NFS, read over S3 and SMB; write over S3, read over NFS with cache invalidation; rename over SMB, list over S3 |
 | Manual matrix [HUMAN] | Windows 11 (24H2 defaults), macOS Finder, recorded in `docs/FILES.md` with dates |
 
@@ -542,11 +546,12 @@ Hypotheses for FP17, measured with `fio` and real workloads against a 2-node Dur
 
 | Hypothesis | Target |
 |---|---|
+| H-F0: whole-object S3, REST, RESP, WebSocket, and MCP reads and writes (no regression) | within 5% of 0.6.0 throughput and p50/p99 latency |
 | H-F1: sequential 1 GiB write over NFSv4.1 | at least 70% of S3 `PutObject` of the same size |
 | H-F2: sequential read | at least 80% of S3 `GetObject` |
 | H-F3: 4 KiB random write IOPS with UNSTABLE plus COMMIT every 1 MiB | at least 2,000 per client |
 | H-F4: metadata-heavy (`git clone` of a 50,000-file repository) | within 3x of a local ext4 export over Linux knfsd on the same host |
-| H-F5: rename of a directory with 100,000 descendants | under 50 ms |
+| H-F5: rename of a directory with 100,000 descendants | ~~under 50 ms~~ under 5 s (F18 rewrites every key beneath it; the old target assumed an inode tree) |
 | H-F6: SMB 3.1.1 encrypted sequential read | at least 60% of NFSv4.1 |
 | H-F7: Warden overhead on NFS metadata operations | p50 latency under 2x direct-to-node |
 
@@ -601,7 +606,8 @@ Status: In progress · Depends on: none · Size: S
 
 - [ ] FP0.1 [HUMAN] Answer F1 to F13.
 - [ ] FP0.2 Rewrite sections the answers change; strike out what they replace.
-- [ ] FP0.3 Review the namespace schema and write path with someone who did not write them; record it in the Log.
+- [ ] FP0.3 Review the storage model (schema, piece lists, manifests, reference accounting, directory index) and the
+      write path, from the FP26 draft, with someone who did not write them; record it in the Log.
 - [ ] FP0.4 Open the improvement files `~/Code/OpenNFS/PEPPERX_REQUIREMENTS.md` and
       `~/Code/OpenCIFS/PEPPERX_REQUIREMENTS.md` listing L1 to L7 with acceptance criteria.
 
@@ -798,7 +804,11 @@ Status: Not started · Depends on: FP2, FP3 · Size: L
 - [ ] FP4.4 Events: an object event for every committed change, whatever protocol made it.
 - [ ] FP4.5 Snapshots and clones capture piece lists with no change to how they are made (`SNAPSHOTS.md`); the
       snapshot, clone, backup, and restore suites pass on multi-piece objects.
-- [ ] FP4.6 `FsObjectViewSuite`; the S3 client matrix against a container written over NFS.
+- [ ] FP4.6 Backups and restores carry piece lists, attributes, and object IDs; the backup format version is raised and
+      older backups restore unchanged (`BACKUPS.md`).
+- [ ] FP4.7 Object attributes on every product surface: REST models and OpenAPI, S3 metadata headers, WebSocket and
+      MCP responses, SDK models in C#, JavaScript, and Python, the node dashboard's object view, Postman, and docs.
+- [ ] FP4.8 `FsObjectViewSuite`; `ProtocolParitySuite`; the S3 client matrix against a container written over NFS.
 
 Acceptance: the S3 client matrix passes unchanged; a file written over NFS (after FP7) is listed and read over S3 at
 once; a snapshot taken during NFS writes restores the committed content.
@@ -879,7 +889,8 @@ Log:
 
 Status: Not started · Depends on: FP7 · Size: L
 
-- [ ] FP9.1 `DataPlane/Nfs` in Warden hosting OpenNFS with RPC-with-TLS required.
+- [ ] FP9.1 `DataPlane/Nfs` in Warden hosting OpenNFS with RPC-with-TLS required, for every NFS version (F4); NFSv3
+      also needs MOUNT and NLM through Warden, identified by the same TLS client certificate.
 - [ ] FP9.2 Client certificate registration on credentials (management API, dashboard, audit).
 - [ ] FP9.3 POSIX uid and gid on users and credentials, allocated per tenant (migration in all four providers).
 - [ ] FP9.4 `ClassifyNfs`, scope map rows, coverage evaluation.
@@ -1020,7 +1031,8 @@ Status: Not started · Depends on: all others · Size: M
       default too).
 - [ ] FP18.3 `docs/FILES.md` (model, semantics, limits, clients, security); updates to `README.md`, both
       `DOCKERHUB_README.md` files, `WARDEN.md`, `HIGH_AVAILABILITY.md`, `REST_API.md`.
-- [ ] FP18.4 CHANGELOG entries; [HUMAN] version proposal.
+- [ ] FP18.4 CHANGELOG `[0.7.0]` entries; version 0.7.0 in `src/Directory.Build.props`, the SDKs, and the dashboards
+      (the branch is `feature/v0.7.0`), set when the release is cut.
 - [ ] FP18.5 Simulated user session (`SIMULATED_USER_TESTING.md`) covering file journeys before M3 ships.
 
 Acceptance: an operator enables NFS from the docs alone and mounts from a client.
@@ -1118,7 +1130,7 @@ Deployment modes this plan draws or changes: every mode gains NFS and SMB listen
       today (Memory; Durable with the shared extent volume; either one behind Warden).
 - [ ] FP24.2 Draw the target block diagrams for every mode this plan changes in `design/files/ARCHITECTURE.md`, before
       the UX and DX design passes close, so both reviews work from them.
-- [ ] FP24.3 Add diagrams for the filesystem namespace (PostgreSQL tables and chunk extents on storage nodes), a partial write through the write-back buffer to a committed chunk, lock state across controllers, and the Warden NFS and SMB path with identity, authorization, and tenant mapping.
+- [ ] FP24.3 Add diagrams for the unified storage model (object rows, piece lists, and the directory index in PostgreSQL; extents and manifest records on storage nodes), a partial write through the write-back buffer to a committed piece list, lock state across controllers, and the Warden NFS and SMB path with identity, authorization, and tenant mapping.
 - [ ] FP24.4 At each milestone, move what shipped from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
       mode it changed, and remove what no longer exists. The document never describes something that is not built.
 - [ ] FP24.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
@@ -1147,6 +1159,46 @@ rollback) are built by that plan; this item exposes them to file clients.
 - [ ] FP25.4 Tests with Linux and Windows clients.
 
 Acceptance: a Windows user restores a file from Previous Versions; a Linux user copies one out of `.snapshot`.
+
+Log:
+
+- (none yet)
+
+### FP26. Multiprotocol storage layout document
+
+Status: Not started · Depends on: FP0 · Size: L
+
+`docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` documents fully how PepperX stores data, for operators, developers, and
+reviewers. It is drafted before FP1 starts, as the design FP0.3 reviews, and kept true to the code at every milestone,
+like `docs/ARCHITECTURE.md` (FP24): target text lives in `design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md` until the code
+it describes ships.
+
+- [ ] FP26.1 The model: object rows, object IDs, attributes, inline content, piece lists, extents and their headers,
+      manifest records and checkpoints, the directory index, reference accounting, and compaction, with a Mermaid
+      diagram of where each lives (PostgreSQL, controller memory, storage nodes).
+- [ ] FP26.2 Write walkthroughs, one per protocol and operation, each showing the bytes and rows produced step by step
+      with a sequence diagram: S3 `PutObject`; S3 multipart upload and completion; REST and WebSocket writes; MCP
+      writes; RESP `SET`, `SETRANGE`, `APPEND`, and a structured value (hash); NFS `WRITE` (UNSTABLE), `COMMIT`, and
+      FILE_SYNC; SMB `WRITE`, `FLUSH`, and close; a small file stored inline and then grown; truncate and a hole;
+      rename of a file and of a directory; hard link; `CopyObject` and server-side copy.
+- [ ] FP26.3 Read walkthroughs: whole-object and ranged reads over S3 and REST; RESP `GET` and `GETRANGE`; NFS `READ`
+      and `READDIR`; SMB `READ` and `QUERY_DIRECTORY`; a read of a fragmented file before and after compaction; reads
+      during a concurrent write; reads of a snapshot and of an old version.
+- [ ] FP26.4 Data protection: checksums (per extent and per piece) and where they are verified; protection policies
+      (replication and erasure coding) applied to every extent a piece points at; scrubbing and repair; what is durable
+      when each protocol acknowledges a write (S3 and REST at response, NFS at `COMMIT` or FILE_SYNC, SMB at `FLUSH`,
+      write-through, or close) and what a node crash can lose before that; manifest records and rehydration after
+      database loss, with the documented bound; snapshots, clones, versions, and backups as shared references;
+      reclaim and why a shared extent is never freed early; failure scenarios (controller crash, storage node loss,
+      database loss, torn write) with what happens in each.
+- [ ] FP26.5 Worked example end to end: one file written over NFS, edited over SMB, read over S3, snapshotted,
+      partially overwritten, compacted, and restored, with every row and extent shown at each step.
+- [ ] FP26.6 Linked from `README.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/STORAGE.md`, and `docs/FILES.md`;
+      the DX validation reviewer (FP23) checks every walkthrough against the running product by inspecting rows and
+      extents.
+
+Acceptance: a reader can follow any write from any protocol to its rows and extents and back to a read, and can state
+what protects it at each step; every walkthrough matches the built product.
 
 Log:
 
