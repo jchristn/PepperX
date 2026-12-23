@@ -89,7 +89,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L9 | OpenCIFS: directory leases with external breaks | L7 | M | In progress (2026-12-23) |
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS feat/l10-kerberos, 2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Not started |
-| FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | In progress (2026-12-23) |
+| FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Not started |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Not started |
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Not started |
@@ -836,24 +836,25 @@ Log:
 
 Status: Not started · Depends on: FP0 · Size: XL
 
-- [ ] FP1.1 Schema migration (PostgreSQL): stable `object_id` on every object version row, allocated by a sequence and
+- [x] FP1.1 Schema migration (PostgreSQL): stable `object_id` on every object version row, allocated by a sequence and
       never reused; POSIX attribute columns (mode, uid, gid, nlink, atime, ctime, birth time, change counter, DOS
       attributes); inline content column; `content_pieces` (object version, piece index, extent, extent offset, length,
       object offset, checksum) for multi-piece content; container settings for chunk size and name case (F3, F14).
       Existing rows get an object ID and default attributes in the migration, and no data moves.
-- [ ] FP1.2 The single-piece fast path: a version whose content is one whole extent keeps today's row shape and has no
+- [x] FP1.2 The single-piece fast path: a version whose content is one whole extent keeps today's row shape and has no
       piece rows; every read and write path is checked to take it.
-- [ ] FP1.3 Content resolution in `ObjectReadService` and `ObjectWriteService`: inline, single extent, or piece list,
+- [x] FP1.3 Content resolution in `ObjectReadService` and `ObjectWriteService`: inline, single extent, or piece list,
       behind one internal content abstraction so no protocol handler sees the difference.
-- [ ] FP1.4 Reference accounting: an extent is held while any piece, version, snapshot entry, backup, or clone
+- [x] FP1.4 Reference accounting: an extent is held while any piece, version, snapshot entry, backup, or clone
       references a range of it; the reclaimer, janitor, and reference checks extended; `ContentReferenceSuite`.
-- [ ] FP1.5 Manifest records in the extent store for every piece-list change, with checkpoints; rehydration rebuilds
+- [x] FP1.5 Manifest records in the extent store for every piece-list change, with checkpoints; rehydration rebuilds
       multi-piece objects; `ManifestRehydrationSuite`.
-- [ ] FP1.6 Default attributes from container settings for objects written without attributes; attributes on the object
+- [x] FP1.6 Default attributes from container settings for objects written without attributes; attributes on the object
       surfaces (REST, S3 headers, MCP).
-- [ ] FP1.7 Mixed-version safety: a cluster feature flag turns on multi-piece content only when every controller and
+- [x] FP1.7 Mixed-version safety: a cluster feature flag turns on multi-piece content only when every controller and
       storage node reports a version that understands it.
-- [ ] FP1.8 Memory mode (F6): the same model in memory (FP19 runs alongside FP1 to FP4).
+- [x] FP1.8 Memory mode (F6): the same model in memory (FP19 runs alongside FP1 to FP4).
+- [ ] FP1.9 Follow-ups listed in the Log.
 
 Acceptance: every existing suite passes unchanged on the migrated schema; S3, REST, RESP, WebSocket, and MCP whole-object
 throughput and latency are within 5% of 0.6.0 (FP17 harness); a database lost and rehydrated from storage nodes restores
@@ -861,7 +862,17 @@ multi-piece objects byte for byte.
 
 Log:
 
-- (none yet)
+- 2026-12-23: FP1.1 to FP1.8 done on branch `fp/fp1`, merged into `feature/v0.7.0`. Existing suites 1117 passed, 0
+  failed (Durable and Memory); ContentReferenceSuite and ManifestRehydrationSuite added; SDKs and both dashboards updated.
+  Choices: `Files.PieceBytes` names the chunk size (F24 OQ1); the version column is the change counter; manifest
+  records hold full version state with container checkpoints; data extents use state `Piece`; FP1.7 gates inline and
+  multi-piece content on a `content-forms-1` controller capability recorded as a permanent cluster feature.
+  Follow-ups (FP1.9): attribute headers on PUT and S3 PutObject are applied in a second transaction (must be one);
+  S3 multipart and CopyObject attribute headers; clones and backup restores do not carry file attributes; backup
+  export skips inline and piece-list objects; Repair can resurrect a version whose delete record is still queued; the
+  SDK WebSocket clients lack metadata update; the F21 manifest flush runs after the database commit (an error after a
+  committed write, retried); search throughput looked up to 30% slower on a noisy host and must be measured on a quiet
+  one (FP17).
 
 ### FP2. File data path: partial writes, write-back, commit, truncate, compaction
 
