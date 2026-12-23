@@ -60,6 +60,7 @@ namespace Test.Shared.Suites
                     Case("WsWriteRead", "WebSocket ObjectWrite stores the fields; ObjectRead and ObjectReadMetadata return them; a structured write with them is 400", WsWriteReadAsync),
                     Case("McpWriteRead", "MCP pepperx_object_write stores the fields; read and read_metadata return them; a structured write with them is an error", McpWriteReadAsync),
                     Case("S3CopyAcrossSurfaces", "Written over REST, copied over S3 (CopyObject), read over REST, WebSockets, and MCP", S3CopyAcrossSurfacesAsync),
+                    Case("S3FileAttributes", "FP1.9: x-pepperx-file-* headers on PutObject, CreateMultipartUpload, and CopyObject; a copy keeps the source's mode", S3FileAttributesAsync),
                     Case("RestFileAttributes", "FP1.6: x-pepperx-file-* headers set file attributes on a raw PUT; GET, HEAD, and metadata return them; PUT metadata changes them in place", RestFileAttributesAsync),
                     Case("Schemas", "OpenAPI documents the headers and fields; the MCP write tool declares them", SchemasAsync),
                     Case("DefaultChecksum", "S10.6: REST (raw PUT and JSON POST), WebSocket, and MCP string writes store a full-object CRC64NVME, the value S3 HeadObject returns; structured writes store none (D9); S3.DefaultChecksumAlgorithm None turns it off on REST too", DefaultChecksumAsync)
@@ -542,6 +543,56 @@ namespace Test.Shared.Suites
                     CheckJson(meta.GetProperty("Result"), "WebSocket metadata of an S3 copy");
                 }
                 CheckJson(await ToolAsync("pepperx_object_read_metadata", "{\"container\":\"" + name + "\",\"key\":\"copied\"}", ct), "MCP metadata of an S3 copy");
+            }
+            finally
+            {
+                await DeleteContainerAsync(http, name, ct);
+            }
+        }
+
+        private static async Task S3FileAttributesAsync(CancellationToken ct)
+        {
+            HttpClient http = await HttpAsync(ct);
+            string name = await CreateContainerAsync(http, ct);
+            try
+            {
+                using (AmazonS3Client s3 = await S3ProtocolSuite.NewClientAsync(ct))
+                {
+                    PutObjectRequest put = new PutObjectRequest { BucketName = name, Key = "put", ContentBody = "hello" };
+                    put.Headers["x-pepperx-file-mode"] = "0600";
+                    put.Headers["x-pepperx-file-uid"] = "7";
+                    await s3.PutObjectAsync(put, ct);
+                    HttpResponseMessage putRead = await http.GetAsync("/v1.0/containers/" + name + "/object?key=put", ct);
+                    Check.Equal("0600", Header(putRead, "x-pepperx-file-mode"), "PutObject mode");
+                    Check.Equal("7", Header(putRead, "x-pepperx-file-uid"), "PutObject uid");
+
+                    InitiateMultipartUploadRequest initiate = new InitiateMultipartUploadRequest { BucketName = name, Key = "multi" };
+                    initiate.Headers["x-pepperx-file-mode"] = "0640";
+                    initiate.Headers["x-pepperx-file-gid"] = "33";
+                    InitiateMultipartUploadResponse started = await s3.InitiateMultipartUploadAsync(initiate, ct);
+                    UploadPartResponse part = await s3.UploadPartAsync(new UploadPartRequest { BucketName = name, Key = "multi", UploadId = started.UploadId, PartNumber = 1, InputStream = new System.IO.MemoryStream(Encoding.UTF8.GetBytes("multipart")) }, ct);
+                    CompleteMultipartUploadRequest complete = new CompleteMultipartUploadRequest { BucketName = name, Key = "multi", UploadId = started.UploadId };
+                    complete.AddPartETags(new PartETag(1, part.ETag));
+                    await s3.CompleteMultipartUploadAsync(complete, ct);
+                    HttpResponseMessage multiRead = await http.GetAsync("/v1.0/containers/" + name + "/object?key=multi", ct);
+                    Check.Equal("0640", Header(multiRead, "x-pepperx-file-mode"), "multipart mode from CreateMultipartUpload");
+                    Check.Equal("33", Header(multiRead, "x-pepperx-file-gid"), "multipart gid from CreateMultipartUpload");
+                    Check.Equal("multipart", await multiRead.Content.ReadAsStringAsync(ct), "multipart content");
+
+                    await s3.CopyObjectAsync(new CopyObjectRequest { SourceBucket = name, SourceKey = "put", DestinationBucket = name, DestinationKey = "copy" }, ct);
+                    HttpResponseMessage copyRead = await http.GetAsync("/v1.0/containers/" + name + "/object?key=copy", ct);
+                    Check.Equal("0600", Header(copyRead, "x-pepperx-file-mode"), "a copy keeps the source's mode");
+                    Check.Equal("0", Header(copyRead, "x-pepperx-file-uid"), "a copy to a new key takes the destination's default owner");
+                    Check.True(Header(copyRead, "x-pepperx-object-id") != Header(putRead, "x-pepperx-object-id"), "a copy is another object");
+
+                    CopyObjectRequest owned = new CopyObjectRequest { SourceBucket = name, SourceKey = "put", DestinationBucket = name, DestinationKey = "owned" };
+                    owned.Headers["x-pepperx-file-uid"] = "9";
+                    owned.Headers["x-pepperx-file-mode"] = "0700";
+                    await s3.CopyObjectAsync(owned, ct);
+                    HttpResponseMessage ownedRead = await http.GetAsync("/v1.0/containers/" + name + "/object?key=owned", ct);
+                    Check.Equal("0700", Header(ownedRead, "x-pepperx-file-mode"), "the request's mode over the source's");
+                    Check.Equal("9", Header(ownedRead, "x-pepperx-file-uid"), "the request's owner");
+                }
             }
             finally
             {

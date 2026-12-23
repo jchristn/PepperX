@@ -58,6 +58,10 @@ All notable changes to PepperX are documented here. The format follows
 - **File attributes are committed with the write.** The `x-pepperx-file-*` headers of a raw REST `PUT` and an S3 `PutObject`, and
   `FileAttributes` sent with labels, tags, or a metadata object to `PUT .../object/metadata`, are applied in the transaction that commits
   the write, so no reader sees the version with the defaults first and the change counter moves once (they were a second transaction).
+- **S3 multipart uploads and `CopyObject` take file attributes.** The `x-pepperx-file-*` headers of `CreateMultipartUpload` (and of the
+  REST multipart initiate) are kept with the upload and committed with its completion. `CopyObject` gives the copy the source's mode and
+  Windows attributes, with the request's headers over them; owner and group come only from the headers (migration 23 adds
+  `multipart_uploads.file_attributes`).
 
 ## [0.6.0] - 2026-12-21
 

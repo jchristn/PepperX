@@ -1078,7 +1078,13 @@ A new object takes its container's `DefaultFileMode`, `DefaultUid`, and `Default
   `NotContentIndexed`). Nothing is rewritten: the extent ID, ETag, and version ID stay, and the change time becomes now. The
   other fields are read-only, and `400` names the one sent. `FileAttributes` with `versionId` is `400`.
 - A raw `PUT .../object` (and an S3 `PutObject`) with the `x-pepperx-file-mode`, `x-pepperx-file-uid`, `x-pepperx-file-gid`, and
-  `x-pepperx-file-mtime` request headers. A bad value is `400` before the body is read.
+  `x-pepperx-file-mtime` request headers. A bad value is `400` before the body is read. They are applied in the transaction that
+  commits the write, so no reader ever sees the new version with other attributes, and the change counter moves once.
+- The same headers on a multipart initiate (`POST .../uploads`, and S3 `CreateMultipartUpload`) set the attributes of the object
+  the upload completes into.
+- S3 `CopyObject` makes the destination with the source's mode and Windows attributes. The headers override them; owner and group
+  come only from the headers, else a new key takes the destination container's defaults and an existing key keeps its own.
+- `FileAttributes` sent to `PUT .../object/metadata` together with labels, tags, or a metadata object change in the same rewrite.
 
 WebSocket `ObjectUpdateMetadata` takes `FileAttributes` in `Body`, and MCP `pepperx_object_update_metadata` takes `fileAttributes`.
 RESP does not show attributes.

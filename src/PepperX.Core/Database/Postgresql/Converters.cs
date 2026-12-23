@@ -474,6 +474,13 @@ namespace PepperX.Core.Database.Postgresql
                 upload.Attributes = ObjectAttributes.NullIfEmpty(attributes);
             }
 
+            // The completed object's file attributes (migration v23, FP1.9).
+            if (HasColumn(reader, "file_attributes"))
+            {
+                string? file = NullableString(reader, "file_attributes");
+                if (!String.IsNullOrEmpty(file)) upload.FileAttributes = _Serializer.DeserializeJson<FileAttributes>(file);
+            }
+
             return upload;
         }
 

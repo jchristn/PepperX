@@ -233,13 +233,24 @@ namespace PepperX.Core.Database.Postgresql
 
                 // FILE_PROTOCOLS_PLAN.md FP1.1. Additive: every existing row is the single-extent form with default attributes and
                 // gets an object ID (one per key), every existing container gets a root object ID, and no payload moves.
-                new SchemaMigration(22, "Unified storage model: object IDs, attributes, inline content, piece lists, manifests", UnifiedStorageModel())
+                new SchemaMigration(22, "Unified storage model: object IDs, attributes, inline content, piece lists, manifests", UnifiedStorageModel()),
+                new SchemaMigration(23, "File data path: multipart file attributes", FileDataPath())
             };
         }
 
         #endregion
 
         #region Private-Methods
+
+        // FILE_PROTOCOLS_PLAN.md FP1.9 and FP2. Every statement is idempotent.
+        private static List<string> FileDataPath()
+        {
+            return new List<string>
+            {
+                // The completed object's file attributes, named at CreateMultipartUpload.
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS file_attributes jsonb;"
+            };
+        }
 
         // FILE_PROTOCOLS_PLAN.md FP1.1 and design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.2 to 4.15. Every statement is idempotent.
         private static List<string> UnifiedStorageModel()

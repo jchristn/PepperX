@@ -1658,6 +1658,9 @@ namespace PepperX.Server.Api.S3
                 // malformed) before anything is written.
                 PepperX.Core.Models.ObjectExpiry? replacedExpiry = replaceMetadata ? ParseExpiry(ctx) : null;
                 PepperX.Core.Models.ObjectAttributes? replacedAttributes = replaceMetadata ? RequestAttributes(ctx) : null;
+                // FP1.9: x-pepperx-file-* headers name the copy's file attributes, whatever the metadata directive.
+                PepperX.Core.Models.FileAttributes? requestedFile = FileAttributeHeaders.Parse(ctx.Http.Request.Headers);
+                if (requestedFile != null) requestedFile.ApplyTo(PepperX.Core.Models.PosixAttributes.Defaults);
                 S3ChecksumAlgorithmEnum copyAlgorithm = S3FlexibleChecksum.CopyAlgorithm(ctx.Http.Request.Headers);
                 Dictionary<string, string>? replacedTags = replaceTags ? (ParseAmzTagging(ctx) ?? new Dictionary<string, string>()) : null;
 
@@ -1723,7 +1726,7 @@ namespace PepperX.Server.Api.S3
                     // default (D6).
                     S3PayloadChecksum? checksum = TrackChecksum(ctx, () => CopyChecksum(copyAlgorithm, from.Attributes, attributes));
 
-                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes, null, checksum, destinationCondition).ConfigureAwait(false);
+                    ObjectWriteResponse written = await _Writes.WriteAsync(bucket, key, handle.Payload, contentType, new List<string>(from.Labels), tags, metadataObject, false, ctx.Http.Token, null, expiry, attributes, null, checksum, destinationCondition, CopyFileAttributes(from, requestedFile)).ConfigureAwait(false);
                     S3VersioningHandler.AddVersionHeader(ctx, written.VersionId, false);
                     CopyObjectResult copied = await CopyResultAsync(ctx, ResolveEtag(null, written.Md5, written.Sha256)).ConfigureAwait(false);
                     PepperX.Core.Models.ObjectAttributes? stored = attributes;
@@ -1741,6 +1744,25 @@ namespace PepperX.Server.Api.S3
                 if (ex is PepperX.Core.Exceptions.ObjectNotFoundException) throw new S3Exception(new Error(ErrorCode.NoSuchKey, sourceKey));
                 throw S3ErrorMapper.Map(ex, key);
             }
+        }
+
+        /// <summary>
+        /// The file attributes of a copy (design/files/DX.md, "S3"): the source's mode and Windows attributes, with the
+        /// request's <c>x-pepperx-file-*</c> headers over them. Owner and group come only from the headers; otherwise a new
+        /// key takes the destination container's defaults and an existing key keeps its own.
+        /// </summary>
+        internal static PepperX.Core.Models.FileAttributes CopyFileAttributes(Extent source, PepperX.Core.Models.FileAttributes? requested)
+        {
+            PepperX.Core.Models.PosixAttributes posix = source.Posix ?? PepperX.Core.Models.PosixAttributes.Defaults;
+            return new PepperX.Core.Models.FileAttributes
+            {
+                Mode = requested?.Mode ?? PepperX.Core.Models.FileAttributes.FormatMode(posix.Mode),
+                DosAttributes = requested?.DosAttributes ?? PepperX.Core.Models.FileAttributes.DosNames(posix.DosAttributes),
+                Uid = requested?.Uid,
+                Gid = requested?.Gid,
+                ModifiedUtc = requested?.ModifiedUtc,
+                AccessedUtc = requested?.AccessedUtc
+            };
         }
 
         private async Task<CopyObjectResult> CopyStructuredAsync(S3Context ctx, string sourceBucket, string sourceKey, PepperX.Core.Models.ObjectMetadata source, bool self, PepperX.Core.Models.ObjectExpiry? replacedExpiry, bool replaceTags)
@@ -1972,7 +1994,9 @@ namespace PepperX.Server.Api.S3
                 PepperX.Core.Models.ObjectAttributes? attributes = RequestAttributes(ctx);
                 attributes = WithUploadChecksum(ctx, attributes);
 
-                PepperX.Core.Models.MultipartUpload upload = await _Multipart.InitiateAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Request.ContentType, tags, ctx.Http.Token, ttl, expiresUtc, noExpiry, attributes).ConfigureAwait(false);
+                // FP1.9: x-pepperx-file-mode, -uid, -gid, -mtime set the completed object's file attributes.
+                PepperX.Core.Models.FileAttributes? fileAttributes = FileAttributeHeaders.Parse(ctx.Http.Request.Headers);
+                PepperX.Core.Models.MultipartUpload upload = await _Multipart.InitiateAsync(ctx.Request.Bucket, ctx.Request.Key, ctx.Request.ContentType, tags, ctx.Http.Token, ttl, expiresUtc, noExpiry, attributes, fileAttributes).ConfigureAwait(false);
                 AddUploadChecksumHeaders(ctx, upload.Attributes);
                 return new InitiateMultipartUploadResult(ctx.Request.Bucket, ctx.Request.Key, upload.Id);
             }

@@ -120,13 +120,15 @@ namespace PepperX.Core.Services
         /// <param name="attributes">The completed object's user metadata and content headers, and the upload's checksum
         /// algorithm and type (S06; no checksum value and no part layout), or null for none. Checked as a write checks
         /// them, so a bad value fails here rather than at completion.</param>
+        /// <param name="fileAttributes">The completed object's file attributes (the <c>x-pepperx-file-*</c> headers,
+        /// FILE_PROTOCOLS_PLAN.md FP1.9), or null for none. Checked now; applied at completion as a write applies them.</param>
         /// <returns>The created upload.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ArgumentException">More than one expiry option is set, a value is out of range, or the
         /// attributes are malformed.</exception>
         /// <exception cref="UserMetadataTooLargeException">The user metadata exceeds <c>Storage.MaxUserMetadataBytes</c>.</exception>
         public async Task<MultipartUpload> InitiateAsync(string containerName, string key, string? contentType, Dictionary<string, string>? tags, CancellationToken token = default,
-            long? objectTtlSeconds = null, DateTime? objectExpiresUtc = null, bool objectNoExpiry = false, ObjectAttributes? attributes = null)
+            long? objectTtlSeconds = null, DateTime? objectExpiresUtc = null, bool objectNoExpiry = false, ObjectAttributes? attributes = null, PepperX.Core.Models.FileAttributes? fileAttributes = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("multipart.initiate", ActivityKind.Internal);
@@ -138,6 +140,7 @@ namespace PepperX.Core.Services
                 // Validate the expiry options now so a bad request fails at initiate, not at completion.
                 ObjectExpiry.FromRequest(objectTtlSeconds, objectExpiresUtc, objectNoExpiry);
                 ObjectAttributes? uploadAttributes = NormalizeUploadAttributes(attributes);
+                if (fileAttributes != null) ObjectWriteService.ValidatePosix(fileAttributes.ApplyTo(PosixAttributes.Defaults), nameof(fileAttributes));
 
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
 
@@ -158,7 +161,8 @@ namespace PepperX.Core.Services
                     ObjectTtlSeconds = objectTtlSeconds,
                     ObjectExpiresUtc = objectExpiresUtc.HasValue ? ObjectExpiry.ToUtc(objectExpiresUtc.Value) : (DateTime?)null,
                     ObjectNoExpiry = objectNoExpiry,
-                    Attributes = uploadAttributes
+                    Attributes = uploadAttributes,
+                    FileAttributes = fileAttributes != null && fileAttributes.Any() ? fileAttributes : null
                 };
 
                 await _Db.MultipartUploads.CreateUploadAsync(upload, token).ConfigureAwait(false);
@@ -454,7 +458,8 @@ namespace PepperX.Core.Services
                             objectAttributes,
                             null,
                             checksumPlan.Streamed,
-                            condition).ConfigureAwait(false);
+                            condition,
+                            upload.FileAttributes).ConfigureAwait(false);
                     }
                 }
                 catch (ConditionalWriteConflictException)

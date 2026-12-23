@@ -18,7 +18,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         #region Private-Members
 
         private const string _UploadColumns = "id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry, " +
-            "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type";
+            "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type, file_attributes";
+        private static readonly Serialization.PepperXSerializer _Json = new Serialization.PepperXSerializer();
         private const string _PartColumns = "id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc, checksum";
         private readonly NpgsqlDataSource _DataSource;
 
@@ -50,8 +51,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
                 "INSERT INTO multipart_uploads (id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry, " +
-                "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type) " +
-                "VALUES (@id, @cid, @key, @ct, @tags, @iu, @eu, @ottl, @oexp, @onoexp, @cdisp, @cenc, @clang, @cctl, @chexp, @ckalg, @cktype);", connection, tx))
+                "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type, file_attributes) " +
+                "VALUES (@id, @cid, @key, @ct, @tags, @iu, @eu, @ottl, @oexp, @onoexp, @cdisp, @cenc, @clang, @cctl, @chexp, @ckalg, @cktype, @fattr);", connection, tx))
             {
                 cmd.Parameters.AddWithValue("id", upload.Id);
                 cmd.Parameters.AddWithValue("cid", upload.ContainerId);
@@ -71,6 +72,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(Text("chexp", attributes?.ExpiresHeader));
                 cmd.Parameters.Add(Text("ckalg", attributes?.ChecksumAlgorithm.HasValue == true ? attributes.ChecksumAlgorithm.Value.ToString() : null));
                 cmd.Parameters.Add(Text("cktype", attributes?.ChecksumType.HasValue == true ? attributes.ChecksumType.Value.ToString() : null));
+                cmd.Parameters.Add(new NpgsqlParameter("fattr", NpgsqlTypes.NpgsqlDbType.Jsonb) { Value = upload.FileAttributes != null ? (object)(_Json.SerializeJson(upload.FileAttributes) ?? "{}") : DBNull.Value });
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
 

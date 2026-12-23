@@ -117,6 +117,13 @@ namespace PepperX.Core.Models
         /// </summary>
         public ObjectAttributes? Attributes { get; set; } = null;
 
+        /// <summary>
+        /// The completed object's file attributes given at initiate (the <c>x-pepperx-file-*</c> headers of S3
+        /// <c>CreateMultipartUpload</c>, FILE_PROTOCOLS_PLAN.md FP1.9), applied when the upload completes as a
+        /// <c>PutObject</c> applies them. Null when none was given.
+        /// </summary>
+        public FileAttributes? FileAttributes { get; set; } = null;
+
         #endregion
 
         #region Private-Members
