@@ -1476,6 +1476,9 @@ i18next; counts use `_one` and `_other` (plus the forms each language needs; see
     "LockConflict": "A file client holds a lock on this file. Try again when it is closed.",
     "TooManyLinks": "This file already has the most names it can have.",
     "StaleObject": "That file or folder no longer exists.",
+    "NotAFile": "That is a structured value or a link, which cannot be written as a file.",
+    "ShareModeConflict": "A file client has this open and does not allow that. Try again when it is closed.",
+    "WriteBufferFull": "The controller is busy writing to storage. Try again in a moment.",
     "ExportNotFound": "That export no longer exists.",
     "ShareNotFound": "That share no longer exists.",
     "AccountNotFound": "That account no longer exists."
