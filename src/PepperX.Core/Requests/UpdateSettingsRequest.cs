@@ -436,6 +436,11 @@ namespace PepperX.Core.Requests
         public int? FilesWriteBackMaxAgeMs { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.CompactionMaxBytesPerSecond</c>: 0 (off) to 4294967296. Live.
+        /// </summary>
+        public long? FilesCompactionMaxBytesPerSecond { get; set; } = null;
+
+        /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
         /// </summary>
         public List<string>? DistributedSeeds { get; set; } = null;
@@ -648,6 +653,7 @@ namespace PepperX.Core.Requests
             if (FilesFeatureCheckIntervalSeconds.HasValue) settings.Files.FeatureCheckIntervalSeconds = FilesFeatureCheckIntervalSeconds.Value;
             if (FilesWriteBackMaxBytes.HasValue) settings.Files.WriteBackMaxBytes = FilesWriteBackMaxBytes.Value;
             if (FilesWriteBackMaxAgeMs.HasValue) settings.Files.WriteBackMaxAgeMs = FilesWriteBackMaxAgeMs.Value;
+            if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());

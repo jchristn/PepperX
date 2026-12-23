@@ -71,6 +71,10 @@ All notable changes to PepperX are documented here. The format follows
 - **Truncate, extend, and holes over pieces** (FP2.4): the file data service sets sizes (truncate drops pieces past the end, extend adds a
   hole), punches holes (`DEALLOCATE`), grows with `ALLOCATE` (no space reservation), and answers `SEEK` for data and holes over the
   piece list and buffered writes.
+- **Background compaction** (FP2.5): once an object has been quiet for `Files.WriteBackMaxAgeMs`, each controller rewrites windows of
+  small pieces into new data extents without changing content, version, entity tag, times, or attributes; concurrent writes win and
+  readers on the old piece list are unaffected. Paced by the new setting `Files.CompactionMaxBytesPerSecond` (default 64 MiB/s, 0 off
+  to 4 GiB/s, `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND`, live as `FilesCompactionMaxBytesPerSecond`).
 
 ### Fixed
 

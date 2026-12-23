@@ -395,6 +395,7 @@ namespace PepperX.Core.Services
             if (u.FilesFeatureCheckIntervalSeconds.HasValue) Range("FilesFeatureCheckIntervalSeconds", u.FilesFeatureCheckIntervalSeconds.Value, 1, 3600);
             if (u.FilesWriteBackMaxBytes.HasValue) Range("FilesWriteBackMaxBytes", u.FilesWriteBackMaxBytes.Value, Settings.FilesSettings.MinWriteBackBytes, Settings.FilesSettings.MaxWriteBackBytes);
             if (u.FilesWriteBackMaxAgeMs.HasValue) Range("FilesWriteBackMaxAgeMs", u.FilesWriteBackMaxAgeMs.Value, Settings.FilesSettings.MinWriteBackAgeMs, Settings.FilesSettings.MaxWriteBackAgeMs);
+            if (u.FilesCompactionMaxBytesPerSecond.HasValue) Range("FilesCompactionMaxBytesPerSecond", u.FilesCompactionMaxBytesPerSecond.Value, 0L, Settings.FilesSettings.MaxCompactionBytesPerSecond);
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
             if (u.RespStreamNodeMaxEntries.HasValue) Range("RespStreamNodeMaxEntries", u.RespStreamNodeMaxEntries.Value, 0, 1000000);
@@ -603,6 +604,7 @@ namespace PepperX.Core.Services
             Add(u.FilesFeatureCheckIntervalSeconds.HasValue, "Files.FeatureCheckIntervalSeconds", true, live, restart);
             Add(u.FilesWriteBackMaxBytes.HasValue, "Files.WriteBackMaxBytes", true, live, restart);
             Add(u.FilesWriteBackMaxAgeMs.HasValue, "Files.WriteBackMaxAgeMs", true, live, restart);
+            Add(u.FilesCompactionMaxBytesPerSecond.HasValue, "Files.CompactionMaxBytesPerSecond", true, live, restart);
 
             // Between an empty list and one with entries lies a different shape of cluster, which only a start can build.
             Add(u.DistributedSeeds != null, "Storage.Distributed.Seeds", durable && u.DistributedSeeds?.Count > 0 && _RunningWithSeeds, live, restart);

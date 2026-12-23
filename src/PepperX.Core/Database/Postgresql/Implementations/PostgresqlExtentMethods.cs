@@ -344,8 +344,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         }
                     }
 
-                    // FP2.5: a compaction keeps the change counter it read (its condition guarantees it is still current).
-                    if (!newExtent.KeepsChangeCounter) newExtent.Version = NextVersion(newExtent.Version, oldVersion);
+                    newExtent.Version = NextVersion(newExtent.Version, oldVersion);
                     await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
 
                     long countDelta = oldId == null ? 1 : 0;

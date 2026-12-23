@@ -81,6 +81,22 @@ namespace PepperX.Core.Settings
         public const int WriteBackChecksPerAge = 4;
 
         /// <summary>
+        /// Largest value <see cref="CompactionMaxBytesPerSecond"/> accepts, in bytes per second (4 GiB).
+        /// </summary>
+        public const long MaxCompactionBytesPerSecond = 4294967296L;
+
+        /// <summary>
+        /// The compactor rewrites a window of the piece size whose pieces average fewer bytes than this (1 MiB), when it has
+        /// two or more. Larger pieces read well enough that rewriting them costs more than it saves.
+        /// </summary>
+        public const int CompactionMinAveragePieceBytes = 1048576;
+
+        /// <summary>
+        /// Most bytes one compaction commit rewrites (64 MiB); a larger object is compacted in several commits.
+        /// </summary>
+        public const int CompactionBatchBytes = 67108864;
+
+        /// <summary>
         /// Length of a write verifier in bytes, as NFS carries it.
         /// </summary>
         public const int WriteVerifierBytes = 8;
@@ -260,10 +276,28 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Most bytes per second this controller's compactor rewrites (FP2.5): it merges an object's small pieces into new data
+        /// extents once nothing has written the object for <see cref="WriteBackMaxAgeMs"/>. 0 turns compaction off. 0 to
+        /// 4294967296, default 67108864 (64 MiB/s).
+        /// </summary>
+        public long CompactionMaxBytesPerSecond
+        {
+            get
+            {
+                return _CompactionMaxBytesPerSecond;
+            }
+            set
+            {
+                _CompactionMaxBytesPerSecond = Math.Clamp(value, 0L, MaxCompactionBytesPerSecond);
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private long _CompactionMaxBytesPerSecond = 67108864L;
         private long _WriteBackMaxBytes = 268435456L;
         private int _WriteBackMaxAgeMs = 5000;
         private int _PieceBytes = 4194304;
@@ -318,7 +352,8 @@ namespace PepperX.Core.Settings
                 DefaultGid = _DefaultGid,
                 FeatureCheckIntervalSeconds = _FeatureCheckIntervalSeconds,
                 WriteBackMaxBytes = _WriteBackMaxBytes,
-                WriteBackMaxAgeMs = _WriteBackMaxAgeMs
+                WriteBackMaxAgeMs = _WriteBackMaxAgeMs,
+                CompactionMaxBytesPerSecond = _CompactionMaxBytesPerSecond
             };
         }
 

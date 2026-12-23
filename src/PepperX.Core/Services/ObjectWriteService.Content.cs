@@ -38,6 +38,12 @@ namespace PepperX.Core.Services
         /// </summary>
         public Func<string, long, CancellationToken, Task>? ManifestFlush { get; set; } = null;
 
+        /// <summary>
+        /// Called with the object ID after a range commit leaves an object as a piece list (FP2.5): the compactor queues it.
+        /// Not called for a compaction's own commits. Null when nothing compacts.
+        /// </summary>
+        public Action<long>? PieceListCommitted { get; set; } = null;
+
         #endregion
 
         #region Public-Methods
@@ -209,6 +215,8 @@ namespace PepperX.Core.Services
                     {
                         current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
                     }
+                    if (options.ExpectedRowId != null && !String.Equals(current?.Id, options.ExpectedRowId, StringComparison.Ordinal))
+                        throw new ConditionalWriteConflictException(key);
                     if (current != null && current.ValueType != ValueTypeEnum.String)
                         throw new PepperXException(ApiErrorEnum.Conflict, 409, "Key '" + DataTypes.RedisKeyCodec.Display(key) + "' holds a " + current.ValueType + ", not bytes.");
                     long oldSize = current?.SizeBytes ?? 0;
@@ -263,6 +271,7 @@ namespace PepperX.Core.Services
                     foreach (string oldId in result.ReclaimedIds) FinishOldExtent(oldId);
                     _Cache.Get(container.Id)?.Remove(key);
                     _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, row.Id, row.SizeBytes, row.ExpiresUtc);
+                    if (row.ContentForm == ContentFormEnum.Pieces && !options.KeepIdentity) PieceListCommitted?.Invoke(row.ObjectId);
                     // F21: inline content lives only in the row and its manifest record, so the record is on the storage nodes
                     // before the write is acknowledged, and a small object is as rebuildable as it was in 0.6.0.
                     if (options.SyncManifest || row.ContentForm == ContentFormEnum.Inline) await FlushManifestAsync(container.Id, row.ObjectId, row.Version, token).ConfigureAwait(false);
@@ -361,12 +370,10 @@ namespace PepperX.Core.Services
             }
             if (options.KeepIdentity)
             {
-                // FP2.5: a compaction changes how the bytes are stored, nothing else: the same version, change counter, entity
-                // tag, digests, times, and attributes.
+                // FP2.5: a compaction changes how the bytes are stored, nothing else a client sees: the same version, entity
+                // tag, digests, times, and attributes. Only the change counter moves.
                 row.VersionId = current.VersionId;
                 row.RewritesCurrentVersion = true;
-                row.Version = current.Version;
-                row.KeepsChangeCounter = true;
                 row.Etag = current.Etag;
                 row.ExplicitEtag = true;
                 row.Sha256 = current.Sha256;

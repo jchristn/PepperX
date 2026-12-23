@@ -40,10 +40,17 @@ namespace PepperX.Core.Models
         internal string? RewriteVersionId { get; set; } = null;
 
         /// <summary>
-        /// FP2.5: the commit only changes how the bytes are stored (a compaction): it keeps the version, change counter, entity
-        /// tag, digests, times, and attributes.
+        /// FP2.5: the commit only changes how the bytes are stored (a compaction): it keeps the version, entity tag, digests,
+        /// times, and attributes. The change counter still moves, so every record of the object in the manifests has its own
+        /// counter and a rebuild orders them without ties.
         /// </summary>
         internal bool KeepIdentity { get; set; } = false;
+
+        /// <summary>
+        /// FP2.5: the commit only applies while this row is the object's current one (a compaction, whose new bytes are a copy
+        /// of that row's content). Null for no such check.
+        /// </summary>
+        internal string? ExpectedRowId { get; set; } = null;
 
         /// <summary>
         /// Give up on the first conflict instead of placing the change again over the newer version (a compaction, whose

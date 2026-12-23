@@ -41,6 +41,7 @@ namespace Test.Shared.Suites
             cases.AddRange(BufferCases());
             cases.AddRange(VerifierCases());
             cases.AddRange(SpaceCases());
+            cases.AddRange(CompactionCases());
             return new TestSuiteDescriptor(
                 suiteId: SuiteId,
                 displayName: "File data path (FP2)",
@@ -421,6 +422,188 @@ namespace Test.Shared.Suites
                 long whole = await UnifiedStorageSuite.ObjectIdAsync(stack, await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false), "whole", ct).ConfigureAwait(false);
                 FileSeekResult wh = await stack.FileData.SeekAsync(whole, 3, FileSeekTargetEnum.Hole, ct).ConfigureAwait(false);
                 Check.True(wh.Found && wh.Offset == 10 && wh.Eof, "the only hole is the end");
+            });
+        }
+
+        private static IEnumerable<TestCaseDescriptor> CompactionCases()
+        {
+            yield return DbTest.StackCase(SuiteId, "CompactKeepsIdentity", "FP2.5: compaction merges small pieces into one extent per window and changes nothing a client sees but the change counter", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
+                int block = 4096;
+                int blocks = 64;
+                byte[] expected = new byte[block * blocks + 2 * block];
+                for (int i = 0; i < blocks; i++)
+                {
+                    byte[] data = Pattern(block, i);
+                    long at = (long)i * block + (i >= 32 ? 2 * block : 0);
+                    await stack.FileData.WriteAsync(oid, at, data, FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                    data.CopyTo(expected, at);
+                }
+                await stack.Writes.SetAttributesAsync(c, "f", new FileAttributes { Mode = "0600", Uid = 77 }, false, ct).ConfigureAwait(false);
+                Extent before = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!;
+                Check.Equal(blocks, (await PiecesAsync(stack, before, ct).ConfigureAwait(false)).Count, "one piece per 4 KiB commit");
+
+                FileCompactionResult result = await stack.Compactor.CompactAsync(oid, ct).ConfigureAwait(false);
+                Check.Equal(FileCompactionStatusEnum.Compacted, result.Status, "compacted");
+                Check.Equal(1, result.WindowsRewritten, "one window");
+                Check.Equal((long)block * blocks, result.BytesWritten, "rewrote the data, not the hole");
+
+                Extent after = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!;
+                List<ContentPiece> pieces = await PiecesAsync(stack, after, ct).ConfigureAwait(false);
+                Check.Equal(2, pieces.Count, "two pieces around the hole, both in one new extent");
+                Check.Equal(1, pieces.Select(p => p.ExtentId).Distinct().Count(), "one extent");
+                FileReadResult back = await stack.FileData.ReadAsync(oid, 0, expected.Length, ct).ConfigureAwait(false);
+                Check.True(back.Data.AsSpan().SequenceEqual(expected), "content unchanged, hole included");
+                Check.Equal(before.SizeBytes, after.SizeBytes, "size");
+                Check.Equal(before.VersionId, after.VersionId, "version");
+                Check.Equal(before.Etag, after.Etag, "entity tag");
+                Check.Equal(before.CreatedUtc, after.CreatedUtc, "times");
+                Check.Equal(before.Posix?.Mode, after.Posix?.Mode, "attributes");
+                Check.Equal(before.Posix?.ModifiedUtc, after.Posix?.ModifiedUtc, "modification time");
+                Check.Equal(before.Posix?.ChangedUtc, after.Posix?.ChangedUtc, "change time");
+                Check.True(after.Version > before.Version, "the change counter moves, so manifest records never tie");
+                Check.Equal(FileCompactionStatusEnum.NotNeeded, (await stack.Compactor.CompactAsync(oid, ct).ConfigureAwait(false)).Status, "a second pass finds nothing to do");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "CompactLeavesLargePieces", "FP2.5: windows of large pieces are not rewritten, so a small write into a large object costs one window at most", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
+                int mib = 1024 * 1024;
+                for (int i = 0; i < 4; i++) await stack.FileData.WriteAsync(oid, (long)i * 2 * mib, Pattern(2 * mib, i), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                Check.Equal(FileCompactionStatusEnum.NotNeeded, (await stack.Compactor.CompactAsync(oid, ct).ConfigureAwait(false)).Status, "2 MiB pieces are left alone");
+                await stack.FileData.WriteAsync(oid, 5 * mib + 100, Bytes("tiny"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                Check.Equal(FileCompactionStatusEnum.NotNeeded, (await stack.Compactor.CompactAsync(oid, ct).ConfigureAwait(false)).Status, "one small piece among large ones still reads well");
+                for (int i = 0; i < 16; i++) await stack.FileData.WriteAsync(oid, 4 * mib + (long)i * 200000, Bytes("small"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                FileCompactionResult small = await stack.Compactor.CompactAsync(oid, ct).ConfigureAwait(false);
+                Check.Equal(FileCompactionStatusEnum.Compacted, small.Status, "the window with many small pieces is rewritten");
+                Check.Equal(1, small.WindowsRewritten, "only that window");
+                Check.True(small.BytesWritten <= stack.Settings.Files.PieceBytes, "at most one piece size of bytes (" + small.BytesWritten + ")");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "CompactReadersUnaffected", "FP2.5: a reader that opened the old piece list reads it to the end after compaction", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
+                int block = 4096;
+                byte[] expected = new byte[block * 32];
+                for (int i = 0; i < 32; i++)
+                {
+                    byte[] data = Pattern(block, 100 + i);
+                    await stack.FileData.WriteAsync(oid, (long)i * block, data, FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                    data.CopyTo(expected, i * block);
+                }
+                Extent old = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!;
+                ContentResolver resolver = new ContentResolver(stack.Db, stack.Storage);
+                byte[] seen = new byte[expected.Length];
+                await using (PepperX.Core.Storage.ExtentPayloadStream stream = await resolver.OpenAsync(old, null, null, true, ct).ConfigureAwait(false))
+                {
+                    int at = 0;
+                    while (at < block * 4)
+                    {
+                        int n = await stream.ReadAsync(seen.AsMemory(at, block * 4 - at), ct).ConfigureAwait(false);
+                        if (n == 0) break;
+                        at += n;
+                    }
+                    Check.Equal(FileCompactionStatusEnum.Compacted, (await stack.Compactor.CompactAsync(oid, ct).ConfigureAwait(false)).Status, "compacted under the reader");
+                    while (at < seen.Length)
+                    {
+                        int n = await stream.ReadAsync(seen.AsMemory(at), ct).ConfigureAwait(false);
+                        if (n == 0) break;
+                        at += n;
+                    }
+                    Check.Equal(seen.Length, at, "read to the end");
+                }
+                Check.True(seen.AsSpan().SequenceEqual(expected), "the old piece list read the same bytes");
+                FileReadResult now = await stack.FileData.ReadAsync(oid, 0, expected.Length, ct).ConfigureAwait(false);
+                Check.True(now.Data.AsSpan().SequenceEqual(expected), "the new piece list too");
+            });
+
+            yield return DbTest.StackCase(SuiteId, "CompactYieldsToWriters", "FP2.5: a compaction of a row that is no longer current commits nothing; compaction racing writers on two controllers loses no byte", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
+                await stack.FileData.WriteAsync(oid, 0, Bytes("aaaa"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                Extent read = (await stack.Db.Extents.ReadActiveAsync(cid, "f", ct).ConfigureAwait(false))!;
+                await stack.FileData.WriteAsync(oid, 1, Bytes("B"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                RangeChange stale = new RangeChange(0, new List<byte[]> { Bytes("aaaa") });
+                bool refused = false;
+                try
+                {
+                    await stack.Writes.CommitObjectAsync(oid, stale, new ContentCommitOptions { KeepIdentity = true, FailOnConflict = true, ExpectedRowId = read.Id }, ct).ConfigureAwait(false);
+                }
+                catch (PepperX.Core.Exceptions.ConditionalWriteConflictException)
+                {
+                    refused = true;
+                }
+                Check.True(refused, "a compaction of a replaced row is refused");
+                Check.Equal("aBaa", await UnifiedStorageSuite.ReadAllAsync(stack, c, "f", ct).ConfigureAwait(false), "the write stands");
+
+                long race = await NewFileAsync(stack, c, "race", "", ct).ConfigureAwait(false);
+                using (CancellationTokenSource stop = new CancellationTokenSource())
+                {
+                    Task compacting = Task.Run(async () =>
+                    {
+                        while (!stop.IsCancellationRequested)
+                        {
+                            await stack.Compactor.CompactAsync(race, CancellationToken.None).ConfigureAwait(false);
+                            await Task.Delay(5).ConfigureAwait(false);
+                        }
+                    });
+                    try
+                    {
+                        await TwoControllersAsync(stack, race, 4096, 128, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        stop.Cancel();
+                        await compacting.ConfigureAwait(false);
+                    }
+                }
+                await stack.Compactor.CompactAsync(race, ct).ConfigureAwait(false);
+                for (int i = 0; i < 128; i++)
+                {
+                    FileReadResult back = await stack.FileData.ReadAsync(race, (long)i * 4096, 4096, ct).ConfigureAwait(false);
+                    Check.True(back.Data.AsSpan().SequenceEqual(Pattern(4096, i)), "block " + i + " after the race and a final compaction");
+                }
+            });
+
+            yield return DbTest.StackCase(SuiteId, "CompactQueueAndPace", "FP2.5: range commits queue the object, which is compacted once quiet; rewrites are paced to Files.CompactionMaxBytesPerSecond, and 0 turns compaction off", async (stack, ct) =>
+            {
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                long oid = await NewFileAsync(stack, c, "f", "", ct).ConfigureAwait(false);
+                int age = stack.Settings.Files.WriteBackMaxAgeMs;
+                long rate = stack.Settings.Files.CompactionMaxBytesPerSecond;
+                try
+                {
+                    stack.Settings.Files.WriteBackMaxAgeMs = PepperX.Core.Settings.FilesSettings.MinWriteBackAgeMs;
+                    int block = 4096;
+                    for (int i = 0; i < 128; i++) await stack.FileData.WriteAsync(oid, (long)i * block, Pattern(block, i), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                    Check.True(stack.Compactor.PendingCount >= 1, "queued by its commits");
+                    Check.Equal(0, await stack.Compactor.CompactDueAsync(ct).ConfigureAwait(false), "not while it is being written");
+
+                    stack.Settings.Files.CompactionMaxBytesPerSecond = 0;
+                    await Task.Delay(stack.Settings.Files.WriteBackMaxAgeMs + 50, ct).ConfigureAwait(false);
+                    Check.Equal(0, await stack.Compactor.CompactDueAsync(ct).ConfigureAwait(false), "off");
+                    Check.Equal(FileCompactionStatusEnum.Disabled, (await stack.Compactor.CompactAsync(oid, ct).ConfigureAwait(false)).Status, "off for a direct call too");
+
+                    // 512 KiB at 1 MiB/s takes at least half a second.
+                    stack.Settings.Files.CompactionMaxBytesPerSecond = 1024 * 1024;
+                    System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+                    Check.Equal(1, await stack.Compactor.CompactDueAsync(ct).ConfigureAwait(false), "compacted once quiet");
+                    Check.True(clock.ElapsedMilliseconds >= 450, "paced (" + clock.ElapsedMilliseconds + " ms)");
+                    Check.Equal(0, stack.Compactor.PendingCount, "queue drained; the compaction did not queue itself");
+                }
+                finally
+                {
+                    stack.Settings.Files.WriteBackMaxAgeMs = age;
+                    stack.Settings.Files.CompactionMaxBytesPerSecond = rate;
+                }
             });
         }
 

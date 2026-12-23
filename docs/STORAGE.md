@@ -735,6 +735,15 @@ without changing the size. `ALLOCATE` grows the size to the end of the range wit
 writes, so a later write can still fail for lack of space. `SEEK` finds data and holes in the piece list and the controller's buffered
 writes; an object stored as one extent or inline is all data, and the end of an object is a hole.
 
+**Compaction.** Small range writes leave an object with many small pieces. Each controller's compactor queues an object when a
+range commit leaves it as a piece list, waits until nothing has written it for `Files.WriteBackMaxAgeMs`, then rewrites each window of
+the piece size that has more pieces than runs of data and whose pieces average under 1 MiB: it reads the window's bytes, writes them
+as new pieces of one new data extent (holes stay holes), and commits the new piece list. The commit keeps the version, entity tag,
+digests, times, attributes, and content; only the change counter moves, so manifest records of the object never tie. It applies only
+while the row it read is still current, so a concurrent write always wins and the object is queued again. A reader that opened the old
+piece list keeps reading it; its extents are reclaimed with the old row like any replaced version. Rewrites are paced to
+`Files.CompactionMaxBytesPerSecond` per controller (64 MiB at most per commit); 0 turns compaction off.
+
 **Write verifier.** Each controller has its own write verifier, 8 bytes derived from its node ID and its boot instance ID (made once
 per process start). Every write and commit answer carries it. It stays the same while the controller runs and changes when it
 restarts, so an NFS client that sees a new verifier resends the writes it has not seen committed.
@@ -756,6 +765,7 @@ acknowledged byte of either is lost elsewhere.
 | `Files.FeatureCheckIntervalSeconds` | 30 | 1 to 3600 | yes | `PEPPERX_FILES_FEATURE_CHECK_INTERVAL_SECONDS` |
 | `Files.WriteBackMaxBytes` | 268435456 (256 MiB) | 16777216 to 17179869184 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_BYTES` |
 | `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS` |
+| `Files.CompactionMaxBytesPerSecond` | 67108864 (64 MiB/s) | 0 (off) to 4294967296 | yes | `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND` |
 
 ## Settings
 

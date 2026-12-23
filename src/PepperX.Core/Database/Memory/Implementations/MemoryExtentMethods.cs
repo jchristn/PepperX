@@ -990,8 +990,6 @@ namespace PepperX.Core.Database.Memory.Implementations
             }
 
             MemoryEntry entry = _Store.PrepareEntry(metadata, value, objectBytes, 0);
-            // FP2.5: a compaction keeps the change counter of the version it replaces.
-            if (extent.KeepsChangeCounter && extent.Version > 0) entry.SetVersion(extent.Version);
 
             // A piece list has no whole-object digest: its entity tag is its object ID and change counter (FP1.3), unless its
             // writer set one to keep (FP2.5, FP2.6, FP2.7).

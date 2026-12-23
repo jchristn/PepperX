@@ -235,6 +235,7 @@ namespace PepperX.Core.Settings
             settings.Files.FeatureCheckIntervalSeconds = OverrideInt("PEPPERX_FILES_FEATURE_CHECK_INTERVAL_SECONDS", settings.Files.FeatureCheckIntervalSeconds);
             settings.Files.WriteBackMaxBytes = OverrideLong("PEPPERX_FILES_WRITE_BACK_MAX_BYTES", settings.Files.WriteBackMaxBytes);
             settings.Files.WriteBackMaxAgeMs = OverrideInt("PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS", settings.Files.WriteBackMaxAgeMs);
+            settings.Files.CompactionMaxBytesPerSecond = OverrideLong("PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND", settings.Files.CompactionMaxBytesPerSecond);
             settings.Storage.PendingExtentTimeoutSeconds = OverrideInt("PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS", settings.Storage.PendingExtentTimeoutSeconds);
             settings.Storage.VersionRetentionSweepIntervalSeconds = OverrideInt("PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS", settings.Storage.VersionRetentionSweepIntervalSeconds);
             settings.Storage.MaxUserMetadataBytes = OverrideInt("PEPPERX_MAX_USER_METADATA_BYTES", settings.Storage.MaxUserMetadataBytes);
