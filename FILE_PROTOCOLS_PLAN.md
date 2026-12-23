@@ -1324,7 +1324,7 @@ what protects it at each step; every walkthrough matches the built product.
 
 Log:
 
-- (none yet)
+- 2026-12-23: first draft in design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md
 
 ## Rollout
 
