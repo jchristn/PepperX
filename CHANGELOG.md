@@ -86,6 +86,17 @@ All notable changes to PepperX are documented here. The format follows
   content type `inode/symlink`); hard link (Durable mode; the object's `nlink` counts its names); remove (a name of an object with other
   names goes alone, the last deletes the object); and rmdir of an empty folder. Errors: `AlreadyExists`, `NotFound`, `NotADirectory`,
   `IsADirectory`, `NotAFile`, `NotEmpty`. Memory mode offers all but hard links.
+- **Rename and readdir** (FP3.6, FP3.7, internal for the file protocols): a rename moves one entry (a folder takes everything under it,
+  the objects keep their IDs), refuses a move into the moved folder (`RenameCycle`) and a taken name unless replacing (a file over a
+  file, a folder over an empty folder), and locks the folders involved in object ID order. The current rows of the moved objects take
+  the new keys in the same transaction, so every reader by key and the search change log see the new names at once. Readdir pages a
+  folder by entry ID, a cookie a rename or a new name never moves. Memory mode renames key by key.
+- **Listings and SCAN over the entry tree** (FP3.7): a key-ordered listing of one container (S3 `ListObjectsV2` and `ListObjects`
+  with or without a delimiter, `StartAfter`, continuation tokens, and the REST key-ordered listing) walks the entry tree in byte order
+  of the full key, a folder sorting as its name and `/`; an explicit folder is its own key before its children. S3 listings no longer
+  count the matching keys on every page. RESP `SCAN` in Durable mode walks names in entry ID order: its cursor is an entry ID, which a
+  rename does not change, so a key that exists for the whole scan is returned even if it is renamed meanwhile (cursor values are no
+  longer below 2^32).
 - **Key renames list**: `GET /v1.0/admin/key-renames` and `POST /v1.0/admin/key-renames/enumerate` (filters by container, rule, and
   time; continuation tokens; `Accept: text/csv`), in the C#, Python, and JavaScript SDKs and the Postman collection.
 

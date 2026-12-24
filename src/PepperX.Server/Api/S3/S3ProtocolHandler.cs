@@ -850,7 +850,8 @@ namespace PepperX.Server.Api.S3
                         Prefix = prefix.Length == 0 ? null : prefix,
                         Ordering = EnumerationOrderEnum.KeyAscending,
                         KeyAfter = lowerExclusive,
-                        KeyAtOrAfter = lowerInclusive
+                        KeyAtOrAfter = lowerInclusive,
+                        IncludeTotals = false
                     };
 
                     (List<PepperX.Core.Models.ObjectMetadata> pageObjects, bool endOfResults) = await ListingPageAsync(ctx, snapshot, query).ConfigureAwait(false);

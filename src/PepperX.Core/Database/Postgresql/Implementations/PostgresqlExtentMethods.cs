@@ -942,6 +942,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             AppendLabelFilter(where, parameters, query);
             AppendTagFilter(where, parameters, query);
 
+            if (CanWalk(containerId, query)) return await WalkAsync(containerId!, query, includeExpired, where.ToString(), parameters, token).ConfigureAwait(false);
+
             long total = await CountAsync(where.ToString(), parameters, token).ConfigureAwait(false);
 
             // A keyset page starts after the token, so the rows still ahead of it are the rows in that
@@ -2125,6 +2127,88 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 default:
                     return " ORDER BY e.id DESC";
             }
+        }
+
+        // FP3.7: a key-ordered listing of one container with no filter but a prefix and a start key reads the entry tree.
+        private static bool CanWalk(string? containerId, EnumerationQuery query)
+        {
+            return !String.IsNullOrEmpty(containerId)
+                && query.Ordering == EnumerationOrderEnum.KeyAscending
+                && String.IsNullOrEmpty(query.Suffix)
+                && !query.CreatedAfterUtc.HasValue
+                && !query.CreatedBeforeUtc.HasValue
+                && (query.ValueTypes == null || query.ValueTypes.Count == 0)
+                && (query.Labels == null || query.Labels.Count == 0)
+                && (query.Tags == null || query.Tags.Count == 0)
+                && (query.Names == null || query.Names.Count == 0)
+                && query.Skip == 0;
+        }
+
+        // The byte-ordered walk of the entry tree (pepperx_walk) joined to each key's current row, with the keys the tree
+        // gives (layout 4.9 and 7.5). A walked key whose row is expired is passed over, so the walk goes on until the page is full.
+        private async Task<EnumerationResult<Extent>> WalkAsync(string containerId, EnumerationQuery query, bool includeExpired, string where, List<NpgsqlParameter> countParameters, CancellationToken token)
+        {
+            int want = query.MaxResults + 1;
+            // An inclusive start (KeyAtOrAfter) holds for the first query only; later ones resume after the last key walked.
+            bool inclusive = query.KeyAfter == null && query.KeyAtOrAfter != null;
+            string? after = inclusive ? query.KeyAtOrAfter : query.KeyAfter;
+            if (query.KeyAfter != null && query.KeyAtOrAfter != null && PepperX.Core.DataTypes.RedisKeyComparer.Instance.Compare(query.KeyAtOrAfter, query.KeyAfter) > 0)
+            {
+                after = query.KeyAtOrAfter;
+                inclusive = true;
+            }
+            List<Extent> results = new List<Extent>();
+            string sql = "SELECT " + PrefixColumns().Replace("e.object_key,", "w.k AS object_key,", StringComparison.Ordinal) +
+                ", w.k AS walked_key FROM pepperx_walk(@cid, @pfx, @after, @n, @incl) WITH ORDINALITY w(oid, k, ord) " +
+                "LEFT JOIN extents e ON e.object_id = w.oid AND e.container_id = @cid AND e.state = 'Active'" +
+                (includeExpired ? String.Empty : " AND (e.expires_utc IS NULL OR e.expires_utc > now())") +
+                " ORDER BY w.ord;";
+            while (results.Count < want)
+            {
+                int n = want - results.Count;
+                int walked = 0;
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
+                {
+                    cmd.Parameters.AddWithValue("cid", containerId);
+                    cmd.Parameters.Add(PostgresqlKeys.ParamOrNull("pfx", String.IsNullOrEmpty(query.Prefix) ? null : query.Prefix));
+                    cmd.Parameters.Add(PostgresqlKeys.ParamOrNull("after", after));
+                    cmd.Parameters.AddWithValue("n", n);
+                    cmd.Parameters.AddWithValue("incl", inclusive);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        int idOrdinal = reader.GetOrdinal("id");
+                        int walkedOrdinal = reader.GetOrdinal("walked_key");
+                        while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            walked++;
+                            after = PostgresqlKeys.Read(reader, walkedOrdinal);
+                            inclusive = false;
+                            if (reader.IsDBNull(idOrdinal)) continue;
+                            results.Add(Converters.ReadExtent(reader));
+                        }
+                    }
+                }
+                if (walked < n) break;
+            }
+
+            bool more = results.Count > query.MaxResults;
+            if (more) results.RemoveAt(results.Count - 1);
+            await HydrateAsync(results, false, token).ConfigureAwait(false);
+            if (query.IncludeTotals)
+            {
+                long total = await CountAsync(where, countParameters, token).ConfigureAwait(false);
+                return BuildResult(query, total, total, results);
+            }
+            EnumerationResult<Extent> result = new EnumerationResult<Extent>
+            {
+                MaxResults = query.MaxResults,
+                TotalRecords = results.Count,
+                Objects = results,
+                RecordsRemaining = more ? 1 : 0,
+                EndOfResults = !more
+            };
+            result.EndUtc = DateTime.UtcNow;
+            return result;
         }
 
         private static EnumerationResult<Extent> BuildResult(EnumerationQuery query, long total, long available, List<Extent> results)

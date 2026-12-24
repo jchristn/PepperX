@@ -1,10 +1,13 @@
 namespace PepperX.Core.Database.Postgresql.Implementations
 {
     using System;
+    using System.Collections.Generic;
+    using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
     using PepperX.Core.DataTypes;
+    using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
 
@@ -128,6 +131,94 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(PostgresqlKeys.Param("target", target));
                 return (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
             }
+        }
+
+        /// <inheritdoc />
+        public bool RenamesInPlace => true;
+
+        /// <inheritdoc />
+        public async Task<long> RenameAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (sourcePath == null) throw new ArgumentNullException(nameof(sourcePath));
+            if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
+            try
+            {
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_rename(@cid, @src, @dst);"))
+                {
+                    cmd.Parameters.AddWithValue("cid", containerId);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
+                    cmd.Parameters.Add(PostgresqlKeys.Param("dst", targetPath));
+                    return Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false), CultureInfo.InvariantCulture);
+                }
+            }
+            catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+            {
+                throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<EnumerationResult<FsEntry>> ReadDirectoryAsync(string containerId, string path, string? continuationToken, int maxResults, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            if (maxResults < 1) throw new ArgumentOutOfRangeException(nameof(maxResults));
+            long after = 0;
+            if (!String.IsNullOrEmpty(continuationToken) && !Int64.TryParse(continuationToken, NumberStyles.None, CultureInfo.InvariantCulture, out after))
+                throw new ArgumentException("The continuation token is not one this listing returned.");
+            string folder = path.Length == 0
+                ? "(SELECT root_object_id FROM containers WHERE id = @cid)"
+                : "(SELECT f.object_id FROM entries f WHERE f.entry_id = pepperx_entry_at(@cid, @key || '\\x2f'::bytea))";
+            EnumerationResult<FsEntry> result = new EnumerationResult<FsEntry> { MaxResults = maxResults };
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT " + _EntryColumns + " FROM entries e WHERE e.parent_id = " + folder + " AND NOT e.is_marker AND e.entry_id > @after " +
+                "ORDER BY e.parent_id, e.entry_id LIMIT @limit;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
+                cmd.Parameters.AddWithValue("after", after);
+                cmd.Parameters.AddWithValue("limit", maxResults + 1);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        string name = RedisKeyCodec.Decode(reader.GetFieldValue<byte[]>(2));
+                        result.Objects.Add(ReadEntry(reader, path.Length == 0 ? name : path + "/" + name));
+                    }
+                }
+            }
+            result.EndOfResults = result.Objects.Count <= maxResults;
+            if (!result.EndOfResults)
+            {
+                result.Objects.RemoveAt(result.Objects.Count - 1);
+                result.ContinuationToken = result.Objects[result.Objects.Count - 1].EntryId.ToString(CultureInfo.InvariantCulture);
+            }
+            result.TotalRecords = result.Objects.Count;
+            result.RecordsRemaining = result.EndOfResults ? 0 : 1;
+            result.EndUtc = DateTime.UtcNow;
+            return result;
+        }
+
+        /// <inheritdoc />
+        public async Task<List<string>> KeysUnderAsync(string containerId, string folderPrefix, string? afterKey, int limit, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (folderPrefix == null) throw new ArgumentNullException(nameof(folderPrefix));
+            List<string> keys = new List<string>();
+            if (limit < 1) return keys;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT w.k FROM pepperx_walk(@cid, @pfx, @after, @n, false) WITH ORDINALITY w(oid, k, ord) ORDER BY w.ord;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.ParamOrNull("pfx", folderPrefix.Length == 0 ? null : folderPrefix));
+                cmd.Parameters.Add(PostgresqlKeys.ParamOrNull("after", afterKey));
+                cmd.Parameters.AddWithValue("n", limit);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) keys.Add(PostgresqlKeys.Read(reader, 0));
+                }
+            }
+            return keys;
         }
 
         #endregion

@@ -285,6 +285,7 @@ namespace Test.Shared
             stack.Target = TestTargetEnum.Memory;
             stack.MemoryStore = resolvedStore;
             stack.DataTypes = new MemoryDataTypeEngine(resolvedStore, events) { MaxJsonDocumentBytes = settings.Storage.MaxJsonDocumentBytes, RespSettings = settings.Resp };
+            stack.Namespace.KeyEngine = stack.DataTypes;
             return stack;
         }
 

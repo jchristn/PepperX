@@ -234,6 +234,17 @@ namespace Test.Shared.Suites
                         Check.Equal(moving, await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "r/t", ct).ConfigureAwait(false), "the new name finds it");
                     }),
 
+                    DbTest.StackCase(SuiteId, "SiblingIsNotFolder", "A key whose name plus '0' exists is not taken for a folder ('w0/1' beside 'w0/10')", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "w0/10", "ten", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "w0/1", "one", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "k20", "x", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "k2", "y", ct).ConfigureAwait(false);
+                        Check.Equal("one", await ReadTextAsync(stack, c, "w0/1", ct).ConfigureAwait(false), "w0/1 written");
+                        await RefusedAsync(stack, c, "w0", InvalidKeyReasonEnum.IsFolder, ct).ConfigureAwait(false);
+                    }),
+
                     DbTest.StackCase(SuiteId, "CreateKinds", "Create makes a file, a folder, and a symbolic link that every protocol sees (FP3.5)", async (stack, ct) =>
                     {
                         string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
@@ -303,6 +314,103 @@ namespace Test.Shared.Suites
                         Check.Equal("shared", await ReadTextAsync(stack, c, "d/b", ct).ConfigureAwait(false), "the other name keeps the object");
                         await stack.Namespace.RemoveAsync(c, "d/b", ct).ConfigureAwait(false);
                         Check.True(await stack.Namespace.LookupAsync(c, "d/b", ct).ConfigureAwait(false) == null, "the last name deletes the object");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "RenameFile", "Rename moves a file's name; the object, its content, and its ID stay (FP3.6)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "a/x", "one", ct).ConfigureAwait(false);
+                        FsEntry before = (await stack.Namespace.LookupAsync(c, "a/x", ct).ConfigureAwait(false))!;
+                        FsEntry after = await stack.Namespace.RenameAsync(c, "a/x", "y", false, ct).ConfigureAwait(false);
+                        Check.Equal(before.ObjectId, after.ObjectId, "same object");
+                        Check.Equal(before.EntryId, after.EntryId, "same entry");
+                        Check.Equal("one", await ReadTextAsync(stack, c, "y", ct).ConfigureAwait(false), "content under the new name");
+                        Check.True(await stack.Namespace.LookupAsync(c, "a/x", ct).ConfigureAwait(false) == null, "the old name is gone");
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "y", "two", ct).ConfigureAwait(false);
+                        Check.Equal(before.ObjectId, (await stack.Namespace.LookupAsync(c, "y", ct).ConfigureAwait(false))!.ObjectId, "a write to the new name continues the object");
+                        Check.Equal("two", await ReadTextAsync(stack, c, "y", ct).ConfigureAwait(false), "rewritten");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "RenameDirectory", "Renaming a folder moves everything under it, and listings show the new keys at once (FP3.6, FP3.7)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/1", "1", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/2", "2", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/sub/3", "3", ct).ConfigureAwait(false);
+                        await stack.Namespace.CreateAsync(c, "e", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+                        await stack.Namespace.RenameAsync(c, "d", "e/d2", false, ct).ConfigureAwait(false);
+                        Check.Equal("3", await ReadTextAsync(stack, c, "e/d2/sub/3", ct).ConfigureAwait(false), "a deep name moved");
+                        Check.True(await stack.Namespace.LookupAsync(c, "d", ct).ConfigureAwait(false) == null, "the old folder is gone");
+                        Check.Equal("e/,e/d2/1,e/d2/2,e/d2/sub/3", String.Join(",", await ListAllAsync(stack, c, "e/", ct).ConfigureAwait(false)), "listing under the new folder");
+                        Check.Equal(String.Empty, String.Join(",", await ListAllAsync(stack, c, "d/", ct).ConfigureAwait(false)), "nothing under the old folder");
+                        Check.Equal("e/,e/d2/1,e/d2/2,e/d2/sub/3", String.Join(",", await ListAllAsync(stack, c, null, ct).ConfigureAwait(false)), "whole container");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "RenameRefusals", "Rename refuses a cycle, a taken name, a missing folder; replace takes a file or an empty folder (FP3.6)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/sub/f", "x", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "g", "g", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "h", "h", ct).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.RenameCycle, () => stack.Namespace.RenameAsync(c, "d", "d/sub/x", false, ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.AlreadyExists, () => stack.Namespace.RenameAsync(c, "g", "h", false, ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.NotFound, () => stack.Namespace.RenameAsync(c, "g", "none/g", false, ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.NotADirectory, () => stack.Namespace.RenameAsync(c, "g", "h/g", false, ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.NotFound, () => stack.Namespace.RenameAsync(c, "none", "z", false, ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.IsADirectory, () => stack.Namespace.RenameAsync(c, "g", "d", true, ct)).ConfigureAwait(false);
+                        await stack.Namespace.RenameAsync(c, "g", "h", true, ct).ConfigureAwait(false);
+                        Check.Equal("g", await ReadTextAsync(stack, c, "h", ct).ConfigureAwait(false), "replace took the target's name");
+                        await stack.Namespace.CreateAsync(c, "empty", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.NotEmpty, () => stack.Namespace.RenameAsync(c, "empty", "d", true, ct)).ConfigureAwait(false);
+                        await stack.Namespace.RenameAsync(c, "d", "empty", true, ct).ConfigureAwait(false);
+                        Check.Equal("x", await ReadTextAsync(stack, c, "empty/sub/f", ct).ConfigureAwait(false), "a folder replaced an empty folder");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "ReadDirectoryPages", "Readdir pages with stable cookies while the folder changes (FP3.7)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        foreach (string n in new[] { "p/a", "p/b", "p/c/x", "p/d", "p/e" }) await UnifiedStorageSuite.WriteAsync(stack, c, n, n, ct).ConfigureAwait(false);
+                        EnumerationResult<FsEntry> first = await stack.Namespace.ReadDirectoryAsync(c, "p", null, 2, ct).ConfigureAwait(false);
+                        Check.Equal(2, first.Objects.Count, "first page");
+                        Check.False(first.EndOfResults, "more to come");
+                        List<string> names = new List<string>();
+                        foreach (FsEntry e in first.Objects) names.Add(e.Name);
+                        // A name added and one renamed meanwhile never moves the others.
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "p/f", "f", ct).ConfigureAwait(false);
+                        string? next = first.ContinuationToken;
+                        while (next != null)
+                        {
+                            EnumerationResult<FsEntry> page = await stack.Namespace.ReadDirectoryAsync(c, "p", next, 2, ct).ConfigureAwait(false);
+                            foreach (FsEntry e in page.Objects) names.Add(e.Name);
+                            next = page.EndOfResults ? null : page.ContinuationToken;
+                        }
+                        names.Sort(StringComparer.Ordinal);
+                        Check.Equal("a,b,c,d,e,f", String.Join(",", names), "every name once");
+                        EnumerationResult<FsEntry> root = await stack.Namespace.ReadDirectoryAsync(c, String.Empty, null, 10, ct).ConfigureAwait(false);
+                        Check.Equal(1, root.Objects.Count, "the root holds p");
+                        Check.Equal(FsEntryKindEnum.Directory, root.Objects[0].Kind, "p is a folder");
+                        await RefusedWithAsync(ApiErrorEnum.NotADirectory, () => stack.Namespace.ReadDirectoryAsync(c, "p/a", null, 10, ct)).ConfigureAwait(false);
+                    }),
+
+                    DbTest.StackCase(SuiteId, "ScanAfterRename", "SCAN over the entry tree returns the keys a rename gave (FP3.7)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        for (int i = 0; i < 25; i++) await UnifiedStorageSuite.WriteAsync(stack, c, "s/k" + i.ToString("D2", System.Globalization.CultureInfo.InvariantCulture), "v", ct).ConfigureAwait(false);
+                        await stack.Namespace.RenameAsync(c, "s", "t", false, ct).ConfigureAwait(false);
+                        PepperX.Core.DataTypes.IDataTypeEngine engine = stack.DataTypes ?? stack.CreateEngine();
+                        PepperX.Core.Models.Container container = (await stack.Db.Containers.ReadByNameAsync(c, ct).ConfigureAwait(false))!;
+                        PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(new PepperX.Core.DataTypes.Engine.DataTypeContainer(container.Id, container.Name));
+                        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                        ulong cursor = 0;
+                        do
+                        {
+                            PepperX.Core.DataTypes.KeySpace.KeyScanResult page = await engine.KeyScanAsync(context, new PepperX.Core.DataTypes.KeySpace.KeyScanRequest { Cursor = cursor, Count = 7 }, ct).ConfigureAwait(false);
+                            foreach (string k in page.Keys) seen.Add(k);
+                            cursor = page.NextCursor;
+                        }
+                        while (cursor != 0);
+                        Check.Equal(25, seen.Count, "every key once");
+                        foreach (string k in seen) Check.True(k.StartsWith("t/", StringComparison.Ordinal), "new key: " + k);
                     }),
 
                     Http("RestInvalidKey", "REST refuses a key that cannot be a path with 400 InvalidKey and its context", async (server, ct) =>
@@ -382,6 +490,25 @@ namespace Test.Shared.Suites
                 Check.Equal(ApiErrorEnum.InvalidKey, ex.ErrorType, "error type");
                 Check.Equal(400, ex.StatusCode, "status");
             }
+        }
+
+        // Every key of a container (or under a prefix) through the S3 listing path, in pages of three.
+        private static async Task<List<string>> ListAllAsync(ServiceStack stack, string container, string? prefix, CancellationToken ct)
+        {
+            List<string> keys = new List<string>();
+            string? after = null;
+            while (true)
+            {
+                EnumerationQuery query = new EnumerationQuery { MaxResults = 3, Prefix = prefix, KeyAfter = after, Ordering = EnumerationOrderEnum.KeyAscending, IncludeTotals = false };
+                EnumerationResult<ObjectMetadata> page = await stack.Search.EnumerateContainerAsync(container, query, ct).ConfigureAwait(false);
+                foreach (ObjectMetadata m in page.Objects)
+                {
+                    keys.Add(m.Key);
+                    after = m.Key;
+                }
+                if (page.EndOfResults || page.Objects.Count == 0) break;
+            }
+            return keys;
         }
 
         private static async Task RefusedWithAsync(ApiErrorEnum expected, Func<Task> action)

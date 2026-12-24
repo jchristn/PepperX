@@ -4,6 +4,8 @@ namespace PepperX.Core.Database.Memory
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Memory;
@@ -28,6 +30,7 @@ namespace PepperX.Core.Database.Memory
 
         #region Private-Members
 
+        private const int _KeyBatch = 1000;
         private readonly MemoryStore _Store;
 
         #endregion
@@ -95,6 +98,74 @@ namespace PepperX.Core.Database.Memory
         {
             // The content type written with the link marks it.
             return Task.FromResult(true);
+        }
+
+        /// <inheritdoc />
+        public bool RenamesInPlace => false;
+
+        /// <inheritdoc />
+        public Task<long> RenameAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default)
+        {
+            throw new NotSupportedInModeException(ServerModeEnum.Memory, "Memory mode renames key by key.");
+        }
+
+        /// <inheritdoc />
+        public Task<EnumerationResult<FsEntry>> ReadDirectoryAsync(string containerId, string path, string? continuationToken, int maxResults, CancellationToken token = default)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            if (maxResults < 1) throw new ArgumentOutOfRangeException(nameof(maxResults));
+            EnumerationResult<FsEntry> result = new EnumerationResult<FsEntry> { MaxResults = maxResults };
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return Task.FromResult(result);
+            string prefix = path.Length == 0 ? String.Empty : path + "/";
+            // The names are the next part of each key under the folder, in byte order; the cookie is the last name returned.
+            string? after = continuationToken != null ? prefix + continuationToken : (prefix.Length == 0 ? null : prefix);
+            string? last = null;
+            while (result.Objects.Count <= maxResults)
+            {
+                List<string> keys = container.KeysUnder(prefix, after, _KeyBatch);
+                if (keys.Count == 0) break;
+                foreach (string key in keys)
+                {
+                    after = key;
+                    if (key.Length == prefix.Length) continue;
+                    int slash = key.IndexOf('/', prefix.Length);
+                    string name = slash < 0 ? key.Substring(prefix.Length) : key.Substring(prefix.Length, slash - prefix.Length);
+                    if (last != null && String.Equals(name, last, StringComparison.Ordinal)) continue;
+                    if (continuationToken != null && RedisKeyComparer.Instance.Compare(name, continuationToken) <= 0) continue;
+                    last = name;
+                    string childPath = prefix + name;
+                    MemoryEntry? entry = slash < 0 ? _Store.GetEntryForWrite(container, key) : _Store.GetEntryForWrite(container, childPath + "/");
+                    result.Objects.Add(new FsEntry
+                    {
+                        ObjectId = entry?.Metadata.ObjectId ?? 0,
+                        Name = name,
+                        Path = childPath,
+                        Kind = slash < 0 && entry != null ? KindOf(entry) : FsEntryKindEnum.Directory
+                    });
+                    if (result.Objects.Count > maxResults) break;
+                }
+                if (keys.Count < _KeyBatch) break;
+            }
+            result.EndOfResults = result.Objects.Count <= maxResults;
+            if (!result.EndOfResults)
+            {
+                result.Objects.RemoveAt(result.Objects.Count - 1);
+                result.ContinuationToken = result.Objects[result.Objects.Count - 1].Name;
+            }
+            result.TotalRecords = result.Objects.Count;
+            result.RecordsRemaining = result.EndOfResults ? 0 : 1;
+            result.EndUtc = DateTime.UtcNow;
+            return Task.FromResult(result);
+        }
+
+        /// <inheritdoc />
+        public Task<List<string>> KeysUnderAsync(string containerId, string folderPrefix, string? afterKey, int limit, CancellationToken token = default)
+        {
+            if (folderPrefix == null) throw new ArgumentNullException(nameof(folderPrefix));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return Task.FromResult(new List<string>());
+            return Task.FromResult(container.KeysUnder(folderPrefix, afterKey, limit));
         }
 
         #endregion

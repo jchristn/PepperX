@@ -211,11 +211,12 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, Array.Empty<string>(), async s =>
             {
                 KeyScanResult result = new KeyScanResult();
-                if (request.Cursor > UInt32.MaxValue) return result;
+                if (request.Cursor > Int64.MaxValue) return result;
 
+                // FP3.7: the cursor is an entry ID, which a rename does not change.
                 int count = (int)Math.Clamp(request.Count, 1, 100000);
                 List<ScannedKey> page = new List<ScannedKey>();
-                await using (NpgsqlCommand cmd = s.Command(EngineQueries.ScanKeys))
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.ScanEntries))
                 {
                     cmd.Parameters.AddWithValue("cid", context.Container.Id);
                     cmd.Parameters.AddWithValue("from", (long)request.Cursor);
@@ -223,34 +224,18 @@ namespace PepperX.Core.Database.Postgresql
                     s.AddNow(cmd);
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
-                        while (await reader.ReadAsync(token).ConfigureAwait(false)) page.Add(new ScannedKey(PostgresqlKeys.Read(reader, 0), (ValueTypeEnum)reader.GetInt16(1), reader.GetInt64(2)));
+                        while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            if (reader.IsDBNull(0)) continue;
+                            page.Add(new ScannedKey(PostgresqlKeys.Read(reader, 0), (ValueTypeEnum)reader.GetInt16(1), reader.GetInt64(2)));
+                        }
                     }
                 }
 
                 if (page.Count >= count)
                 {
-                    // Finish the last hash bucket so a cursor never splits keys that share a hash.
                     long last = page[page.Count - 1].Hash;
-                    HashSet<string> have = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (ScannedKey k in page)
-                    {
-                        if (k.Hash == last) have.Add(k.Key);
-                    }
-                    await using (NpgsqlCommand cmd = s.Command(EngineQueries.ScanKeysAtHash))
-                    {
-                        cmd.Parameters.AddWithValue("cid", context.Container.Id);
-                        cmd.Parameters.AddWithValue("h", last);
-                        s.AddNow(cmd);
-                        await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                        {
-                            while (await reader.ReadAsync(token).ConfigureAwait(false))
-                            {
-                                string k = PostgresqlKeys.Read(reader, 0);
-                                if (have.Add(k)) page.Add(new ScannedKey(k, (ValueTypeEnum)reader.GetInt16(1), last));
-                            }
-                        }
-                    }
-                    result.NextCursor = last >= UInt32.MaxValue ? 0 : (ulong)(last + 1);
+                    result.NextCursor = last >= Int64.MaxValue ? 0 : (ulong)(last + 1);
                 }
 
                 foreach (ScannedKey k in page)

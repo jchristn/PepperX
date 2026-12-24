@@ -684,8 +684,11 @@ inputs, and an HLL string copied between PepperX and Redis with `GET` and `SET` 
 - `OBJECT FREQ` and `OBJECT IDLETIME`: in Memory mode they report the real LFU counter and LRU clock.
   In Durable mode there is no access clock: `OBJECT FREQ` is refused with Redis's "An LFU maxmemory
   policy is not selected" error, and `OBJECT IDLETIME` reports the time since the last change.
-- `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN` follow Redis's guarantees. In Durable mode the cursor is
-  based on a hash of the key, not Redis's table position, so cursor values differ from Redis's.
+- `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN` follow Redis's guarantees. In Durable mode the `SCAN` cursor is
+  the ID of the next name in the container's namespace, not Redis's table position, so cursor values differ
+  from Redis's (and can exceed 2^32). A name keeps its ID when it is renamed, so a key that exists for the
+  whole scan is returned under the name it has when the scan reaches it. A hard-linked file is returned once
+  per name.
 - `DUMP` and `RESTORE` are described [below](#dump-and-restore).
 
 ### Expiry

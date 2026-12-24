@@ -1,6 +1,7 @@
 namespace PepperX.Core.Services
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
     using System.Text;
@@ -9,6 +10,9 @@ namespace PepperX.Core.Services
     using PepperX.Core.Database;
     using PepperX.Core.Database.Memory;
     using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.KeySpace;
+    using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
@@ -27,10 +31,22 @@ namespace PepperX.Core.Services
 
         private const int _OctalBase = 8;
         private const int _ModeDigits = 4;
+        private const int _DefaultPage = 1000;
+        private const int _MaxPage = 1000;
         private readonly IMetadataDatabaseDriver _Db;
         private readonly ObjectWriteService _Writes;
         private readonly ObjectDeleteService _Deletes;
         private readonly PepperXSettings _Settings;
+
+        #endregion
+
+        #region Public-Members
+
+        /// <summary>
+        /// The data type engine, which renames key by key where the namespace cannot rename in place (Memory mode). Null where
+        /// renames are in place.
+        /// </summary>
+        public IDataTypeEngine? KeyEngine { get; set; } = null;
 
         #endregion
 
@@ -173,9 +189,101 @@ namespace PepperX.Core.Services
             await _Deletes.DeleteAsync(containerName, path + "/", token).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Move a name to a new path (FP3.6): a file, link, structured value, or a folder with everything under it. The target's
+        /// folder must exist. An existing target fails with AlreadyExists unless <paramref name="replace"/> is set; then a file
+        /// replaces a file and a folder replaces an empty folder (the target is removed first, so a reader can see neither name
+        /// for that moment in Memory mode and between the two statements in Durable mode).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="sourcePath">Path of the name.</param>
+        /// <param name="targetPath">New path.</param>
+        /// <param name="replace">Replace an existing target.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The moved entry at its new path.</returns>
+        public async Task<FsEntry> RenameAsync(string containerName, string sourcePath, string targetPath, bool replace = false, CancellationToken token = default)
+        {
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            sourcePath = Trim(sourcePath);
+            targetPath = Trim(targetPath);
+            if (sourcePath.Length == 0 || targetPath.Length == 0) throw new ArgumentException("The root folder cannot be renamed, and nothing can be renamed to it.");
+            KeyRules.Validate(targetPath, false);
+            FsEntry source = await Names.LookupAsync(container.Id, sourcePath, token).ConfigureAwait(false) ?? throw NotFound(sourcePath);
+            if (String.Equals(sourcePath, targetPath, StringComparison.Ordinal)) return source;
+            if (source.Kind == FsEntryKindEnum.Directory && targetPath.StartsWith(sourcePath + "/", StringComparison.Ordinal))
+                throw new PepperXException(ApiErrorEnum.RenameCycle, 409, "Cannot move '" + RedisKeyCodec.Display(sourcePath) + "' into '" + RedisKeyCodec.Display(targetPath) + "', which is inside it.");
+            await RequireFolderAsync(container.Id, ParentOf(targetPath), token).ConfigureAwait(false);
+
+            FsEntry? target = await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false);
+            if (target != null)
+            {
+                if (!replace) throw AlreadyExists(targetPath);
+                // Two names of one object: POSIX leaves both.
+                if (target.ObjectId != 0 && target.ObjectId == source.ObjectId && target.Kind == source.Kind) return source;
+                if (source.Kind == FsEntryKindEnum.Directory)
+                {
+                    if (target.Kind != FsEntryKindEnum.Directory) throw NotADirectory(targetPath);
+                    await RemoveDirectoryAsync(containerName, targetPath, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    if (target.Kind == FsEntryKindEnum.Directory) throw IsADirectory(targetPath);
+                    await RemoveAsync(containerName, targetPath, token).ConfigureAwait(false);
+                }
+            }
+
+            if (Names.RenamesInPlace)
+            {
+                await Names.RenameAsync(container.Id, sourcePath, targetPath, token).ConfigureAwait(false);
+            }
+            else
+            {
+                await RenameByKeyAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+            }
+            return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
+        }
+
+        /// <summary>
+        /// One page of a folder's names (FP3.7), resumable with the continuation token while the folder changes.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="path">Folder path; empty for the root.</param>
+        /// <param name="continuationToken">Token from the previous page, or null.</param>
+        /// <param name="maxResults">Most names, 1 to 1000.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The page.</returns>
+        public async Task<EnumerationResult<FsEntry>> ReadDirectoryAsync(string containerName, string path, string? continuationToken = null, int maxResults = _DefaultPage, CancellationToken token = default)
+        {
+            if (maxResults < 1 || maxResults > _MaxPage) throw new ArgumentOutOfRangeException(nameof(maxResults), "MaxResults must be from 1 to " + _MaxPage + ".");
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            path = Trim(path);
+            await RequireFolderAsync(container.Id, path, token).ConfigureAwait(false);
+            return await Names.ReadDirectoryAsync(container.Id, path, continuationToken, maxResults, token).ConfigureAwait(false);
+        }
+
         #endregion
 
         #region Private-Methods
+
+        // Memory mode: each key moves through the data type engine (RENAME), the folder's own key with the rest.
+        private async Task RenameByKeyAsync(Container container, FsEntry source, string sourcePath, string targetPath, CancellationToken token)
+        {
+            IDataTypeEngine engine = KeyEngine ?? throw new NotSupportedInModeException(ServerModeEnum.Memory, "This node cannot rename: it has no data type engine.");
+            DataTypeContainer target = new DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex);
+            DataTypeContext context = new DataTypeContext(target) { Source = CommandSourceEnum.Rest };
+            if (source.Kind != FsEntryKindEnum.Directory)
+            {
+                await engine.KeyRenameAsync(context, new KeyRenameRequest { Source = sourcePath, Destination = targetPath, OnlyIfDestinationMissing = true }, token).ConfigureAwait(false);
+                return;
+            }
+            string prefix = sourcePath + "/";
+            List<string> keys = await Names.KeysUnderAsync(container.Id, prefix, null, Int32.MaxValue, token).ConfigureAwait(false);
+            foreach (string key in keys)
+            {
+                string moved = targetPath + key.Substring(sourcePath.Length);
+                await engine.KeyRenameAsync(context, new KeyRenameRequest { Source = key, Destination = moved, OnlyIfDestinationMissing = true }, token).ConfigureAwait(false);
+            }
+        }
 
         private INamespaceMethods Names
         {
