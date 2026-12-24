@@ -90,10 +90,10 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Not started |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
-| FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | In progress (2026-12-23) |
-| FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (2026-12-23) |
+| FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
+| FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (FP3.1, FP3.3, FP3.4 merged 2026-12-23) |
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Not started |
-| FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Not started |
+| FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Not started |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Not started |
 | FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Not started |
@@ -225,7 +225,7 @@ interactive questions on 2026-12-23.
 | F12 | Structured values | **Answered 2026-12-23 by F1**: they stay as they are; the file view hides them; RESP string commands work on any object. ~~Refused in a filesystem container.~~ | FP4 |
 | F13 | Ports, and caching state | **Adopted 2026-12-23 as the standard default (every port configurable): NFS 2049 (every version, single port), MOUNT 20048 and NLM for v3, SMB 445**, each protocol with an `Enabled` flag off by default. Caching state answered with F11. | L2, FP7, FP8 |
 | F14 | Name case | **Answered 2026-12-23: chosen per container at creation**, case-sensitive (default) or case-insensitive and case-preserving, and fixed afterwards. | FP1, FP3, FP8 |
-| F15 | Keys that are not valid paths | **Answered 2026-12-23: rejected at write, on every protocol and in every container** ([Namespace by reference](#namespace-by-reference)). ~~Hidden from the file view and counted.~~ Existing keys are renamed by the migration (F20). | FP3, FP4 |
+| F15 | Keys that are not valid paths | **Answered 2026-12-23: rejected at write, on every protocol and in every container** ([Namespace by reference](#namespace-by-reference)). ~~Hidden from the file view and counted.~~ Existing keys are renamed by the migration (F20). | FP3, FP4 **Confirmed 2026-12-23 for RESP too**: the empty key, NUL bytes, empty, `.` and `..` segments, and components over 255 bytes are refused over RESP, a documented Redis incompatibility. |
 | F16 | When file-protocol writes become visible to the object protocols | **Answered 2026-12-23: at NFS `COMMIT` or close and SMB `FLUSH` or close**, as one new version. | FP2, FP4 |
 | F17 | Inline small files | **Answered 2026-12-23: inline up to 4 KiB** (`Files.InlineMaxBytes`). | FP1, FP2 |
 | F18 | Directory rename cost | **Answered 2026-12-23: names are references by ID and paths are built from them**, so any rename is one row. ~~Accept a rename that rewrites every key beneath it.~~ | FP3 |
