@@ -1,0 +1,355 @@
+namespace PepperX.Core.FileState
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Npgsql;
+    using OpenNFS.Server.Delegations;
+    using OpenNFS.Server.State;
+    using PepperX.Core.Enums;
+
+    /// <summary>
+    /// Opens, share reservations, and delegations.
+    /// </summary>
+    public sealed partial class PostgresqlNfsStateStore
+    {
+        #region Public-Methods
+
+        /// <inheritdoc />
+        public async Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(open);
+            string match = FileStateSql.Match(open.FileKey);
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
+            {
+                await FileStateSql.LockFileAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
+                NfsStateOpenResult result = await CheckOpenCoreAsync(connection, tx, open, match, scope, now, true, cancellationToken).ConfigureAwait(false);
+                if (result.Succeeded) await WriteOpenAsync(connection, tx, open, match, cancellationToken).ConfigureAwait(false);
+                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return result;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(open);
+            string match = FileStateSql.Match(open.FileKey);
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return await CheckOpenCoreAsync(connection, null, open, match, scope, now, false, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, CancellationToken cancellationToken)
+        {
+            if (String.IsNullOrWhiteSpace(openKey)) throw new ArgumentException("The open key must contain a non-empty value.", nameof(openKey));
+            if (shareAccess < 1U || shareAccess > 3U) throw new ArgumentOutOfRangeException(nameof(shareAccess), shareAccess, "The share access must be 1 (read), 2 (write), or 3 (both).");
+            if (shareDeny > 3U) throw new ArgumentOutOfRangeException(nameof(shareDeny), shareDeny, "The share deny must be between 0 (none) and 3 (both).");
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE fs_share_reservations s SET share_access = @a, share_deny = @d, access_read = @ar, access_write = @aw, deny_read = @dr, deny_write = @dw " +
+                "FROM fs_opens o WHERE s.open_id = o.id AND o.protocol = @p AND o.open_key = @k;"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "k", openKey);
+                AddShareBits(cmd, shareAccess, shareDeny);
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken)
+        {
+            if (String.IsNullOrWhiteSpace(openKey)) throw new ArgumentException("The open key must contain a non-empty value.", nameof(openKey));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("DELETE FROM fs_opens WHERE protocol = @p AND open_key = @k;"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "k", openKey);
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> TryAddDelegationAsync(NfsStateDelegation delegation, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(delegation);
+            string match = FileStateSql.Match(delegation.FileKey);
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
+            {
+                await FileStateSql.LockFileAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
+                List<NfsStateOpen> opens = await ReadOpensAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
+                List<NfsStateLock> locks = await ReadLocksAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
+                List<NfsStateDelegation> delegations = await ReadDelegationsAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
+                HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (NfsStateOpen o in opens) keys.Add(o.ClientKey);
+                foreach (NfsStateLock l in locks) keys.Add(l.ClientKey);
+                foreach (NfsStateDelegation d in delegations) keys.Add(d.ClientKey);
+                HashSet<string> dead = await ReadDeadClientsAsync(connection, tx, keys, now, cancellationToken).ConfigureAwait(false);
+
+                bool write = delegation.Kind == NfsDelegationKind.Write;
+                bool conflict = false;
+                foreach (NfsStateOpen o in opens)
+                {
+                    if (IsForeign(o.InstanceId, o.ClientKey, delegation, dead) && (write || (o.ShareAccess & 2U) != 0U || (o.ShareDeny & 1U) != 0U)) conflict = true;
+                }
+                foreach (NfsStateLock l in locks)
+                {
+                    if (IsForeign(l.InstanceId, l.ClientKey, delegation, dead) && (write || l.Exclusive)) conflict = true;
+                }
+                foreach (NfsStateDelegation d in delegations)
+                {
+                    if (IsForeign(d.InstanceId, d.ClientKey, delegation, dead) && (write || d.Kind == NfsDelegationKind.Write)) conflict = true;
+                }
+                if (conflict)
+                {
+                    await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                    return false;
+                }
+
+                FileStateObjectReference? target = Resolve(delegation.FileKey);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "INSERT INTO fs_caching_grants (protocol, grant_key, kind, file_key, file_match, container_id, object_id, client_key, instance_id, node_id, granted_utc) " +
+                    "VALUES (@p, @k, @kind, @f, @m, @cid, @oid, @c, @i, @n, @now) " +
+                    "ON CONFLICT (protocol, grant_key) WHERE open_id IS NULL DO UPDATE SET kind = EXCLUDED.kind, file_key = EXCLUDED.file_key, file_match = EXCLUDED.file_match, " +
+                    "container_id = EXCLUDED.container_id, object_id = EXCLUDED.object_id, client_key = EXCLUDED.client_key, instance_id = EXCLUDED.instance_id, " +
+                    "node_id = EXCLUDED.node_id, granted_utc = EXCLUDED.granted_utc, recall_requested_utc = NULL;", connection, tx))
+                {
+                    FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                    FileStateSql.AddText(cmd, "k", delegation.DelegationKey);
+                    FileStateSql.AddText(cmd, "kind", (write ? FileCachingGrantKindEnum.WriteDelegation : FileCachingGrantKindEnum.ReadDelegation).ToString());
+                    FileStateSql.AddText(cmd, "f", delegation.FileKey);
+                    FileStateSql.AddText(cmd, "m", match);
+                    FileStateSql.AddText(cmd, "cid", target?.ContainerId);
+                    FileStateSql.AddLong(cmd, "oid", target?.ObjectId);
+                    FileStateSql.AddText(cmd, "c", delegation.ClientKey);
+                    FileStateSql.AddText(cmd, "i", delegation.InstanceId);
+                    FileStateSql.AddText(cmd, "n", NodeId);
+                    FileStateSql.AddTime(cmd, "now", now);
+                    await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task RemoveDelegationAsync(string delegationKey, CancellationToken cancellationToken)
+        {
+            if (String.IsNullOrWhiteSpace(delegationKey)) throw new ArgumentException("The delegation key must contain a non-empty value.", nameof(delegationKey));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("DELETE FROM fs_caching_grants WHERE protocol = @p AND open_id IS NULL AND grant_key = @k;"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "k", delegationKey);
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<NfsStateDelegation>> GetRecallRequestsAsync(string instanceId, CancellationToken cancellationToken)
+        {
+            if (String.IsNullOrWhiteSpace(instanceId)) throw new ArgumentException("The instance ID must contain a non-empty value.", nameof(instanceId));
+            List<NfsStateDelegation> result = new List<NfsStateDelegation>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT " + _DelegationColumns + " FROM fs_caching_grants g WHERE g.protocol = @p AND g.open_id IS NULL AND g.instance_id = @i AND g.recall_requested_utc IS NOT NULL ORDER BY g.id;"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "i", instanceId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) result.Add(ReadDelegation(reader));
+                }
+            }
+            return result;
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken token)
+        {
+            if (String.IsNullOrWhiteSpace(fileKey)) throw new ArgumentException("The file key must contain a non-empty value.", nameof(fileKey));
+            if (String.IsNullOrWhiteSpace(instanceId)) throw new ArgumentException("The instance ID must contain a non-empty value.", nameof(instanceId));
+            string match = FileStateSql.Match(fileKey);
+            List<NfsStateDelegation> conflicting = new List<NfsStateDelegation>();
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await FileStateSql.LockFileAsync(connection, tx, match, token).ConfigureAwait(false);
+                List<NfsStateDelegation> delegations = await ReadDelegationsAsync(connection, tx, match, token).ConfigureAwait(false);
+                HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (NfsStateDelegation d in delegations) keys.Add(d.ClientKey);
+                HashSet<string> dead = await ReadDeadClientsAsync(connection, tx, keys, now, token).ConfigureAwait(false);
+                foreach (NfsStateDelegation d in delegations)
+                {
+                    if (String.Equals(d.InstanceId, instanceId, StringComparison.Ordinal) || dead.Contains(d.ClientKey)) continue;
+                    if (kind == NfsStateIoKind.Read && d.Kind != NfsDelegationKind.Write) continue;
+                    conflicting.Add(d);
+                }
+                foreach (NfsStateDelegation d in conflicting) await MarkRecallAsync(connection, tx, d.DelegationKey, now, token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+            return conflicting;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private async Task<NfsStateOpenResult> CheckOpenCoreAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, NfsStateOpen open, string match, NfsStateConflictScope scope, DateTimeOffset now, bool markRecall, CancellationToken token)
+        {
+            List<NfsStateDelegation> delegations = await ReadDelegationsAsync(connection, tx, match, token).ConfigureAwait(false);
+            List<NfsStateOpen> opens = await ReadOpensAsync(connection, tx, match, token).ConfigureAwait(false);
+            HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (NfsStateDelegation d in delegations) keys.Add(d.ClientKey);
+            foreach (NfsStateOpen o in opens) keys.Add(o.ClientKey);
+            HashSet<string> dead = await ReadDeadClientsAsync(connection, tx, keys, now, token).ConfigureAwait(false);
+
+            foreach (NfsStateDelegation delegation in delegations)
+            {
+                if (String.Equals(delegation.ClientKey, open.ClientKey, StringComparison.Ordinal)
+                    || !InScope(delegation.InstanceId, open.InstanceId, scope)
+                    || dead.Contains(delegation.ClientKey)
+                    || !delegation.ConflictsWithOpen(open.ShareAccess, open.ShareDeny))
+                {
+                    continue;
+                }
+
+                if (markRecall && tx != null) await MarkRecallAsync(connection, tx, delegation.DelegationKey, now, token).ConfigureAwait(false);
+                return NfsStateOpenResult.DelegationConflict(delegation);
+            }
+
+            foreach (NfsStateOpen existing in opens)
+            {
+                if ((String.Equals(existing.ClientKey, open.ClientKey, StringComparison.Ordinal) && String.Equals(existing.OwnerKey, open.OwnerKey, StringComparison.Ordinal))
+                    || !InScope(existing.InstanceId, open.InstanceId, scope)
+                    || dead.Contains(existing.ClientKey))
+                {
+                    continue;
+                }
+
+                if (existing.ConflictsWith(open.ShareAccess, open.ShareDeny)) return NfsStateOpenResult.ShareConflict(existing);
+            }
+
+            return NfsStateOpenResult.Allowed;
+        }
+
+        private async Task WriteOpenAsync(NpgsqlConnection connection, NpgsqlTransaction tx, NfsStateOpen open, string match, CancellationToken token)
+        {
+            FileStateObjectReference? target = Resolve(open.FileKey);
+            long openId;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "INSERT INTO fs_opens (protocol, open_key, file_key, file_match, container_id, object_id, client_key, owner_key, instance_id, node_id, created_utc) " +
+                "VALUES (@p, @k, @f, @m, @cid, @oid, @c, @o, @i, @n, @now) " +
+                "ON CONFLICT (open_key) WHERE protocol = 'Nfs' DO UPDATE SET file_key = EXCLUDED.file_key, file_match = EXCLUDED.file_match, container_id = EXCLUDED.container_id, " +
+                "object_id = EXCLUDED.object_id, client_key = EXCLUDED.client_key, owner_key = EXCLUDED.owner_key, instance_id = EXCLUDED.instance_id, node_id = EXCLUDED.node_id " +
+                "RETURNING id;", connection, tx))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "k", open.OpenKey);
+                FileStateSql.AddText(cmd, "f", open.FileKey);
+                FileStateSql.AddText(cmd, "m", match);
+                FileStateSql.AddText(cmd, "cid", target?.ContainerId);
+                FileStateSql.AddLong(cmd, "oid", target?.ObjectId);
+                FileStateSql.AddText(cmd, "c", open.ClientKey);
+                FileStateSql.AddText(cmd, "o", open.OwnerKey);
+                FileStateSql.AddText(cmd, "i", open.InstanceId);
+                FileStateSql.AddText(cmd, "n", NodeId);
+                FileStateSql.AddTime(cmd, "now", _Clock.GetUtcNow());
+                openId = Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false));
+            }
+
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "INSERT INTO fs_share_reservations (open_id, protocol, file_match, container_id, object_id, instance_id, node_id, " +
+                "access_read, access_write, access_delete, deny_read, deny_write, deny_delete, share_access, share_deny) " +
+                "VALUES (@id, @p, @m, @cid, @oid, @i, @n, @ar, @aw, false, @dr, @dw, false, @a, @d) " +
+                "ON CONFLICT (open_id) DO UPDATE SET file_match = EXCLUDED.file_match, container_id = EXCLUDED.container_id, object_id = EXCLUDED.object_id, " +
+                "instance_id = EXCLUDED.instance_id, node_id = EXCLUDED.node_id, access_read = EXCLUDED.access_read, access_write = EXCLUDED.access_write, " +
+                "deny_read = EXCLUDED.deny_read, deny_write = EXCLUDED.deny_write, share_access = EXCLUDED.share_access, share_deny = EXCLUDED.share_deny;", connection, tx))
+            {
+                FileStateSql.AddLong(cmd, "id", openId);
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "m", match);
+                FileStateSql.AddText(cmd, "cid", target?.ContainerId);
+                FileStateSql.AddLong(cmd, "oid", target?.ObjectId);
+                FileStateSql.AddText(cmd, "i", open.InstanceId);
+                FileStateSql.AddText(cmd, "n", NodeId);
+                AddShareBits(cmd, open.ShareAccess, open.ShareDeny);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private static void AddShareBits(NpgsqlCommand cmd, uint shareAccess, uint shareDeny)
+        {
+            cmd.Parameters.AddWithValue("a", (int)shareAccess);
+            cmd.Parameters.AddWithValue("d", (int)shareDeny);
+            cmd.Parameters.AddWithValue("ar", (shareAccess & 1U) != 0U);
+            cmd.Parameters.AddWithValue("aw", (shareAccess & 2U) != 0U);
+            cmd.Parameters.AddWithValue("dr", (shareDeny & 1U) != 0U);
+            cmd.Parameters.AddWithValue("dw", (shareDeny & 2U) != 0U);
+        }
+
+        private static async Task MarkRecallAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string delegationKey, DateTimeOffset now, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "UPDATE fs_caching_grants SET recall_requested_utc = COALESCE(recall_requested_utc, @now) WHERE protocol = @p AND open_id IS NULL AND grant_key = @k;", connection, tx))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "k", delegationKey);
+                FileStateSql.AddTime(cmd, "now", now);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private static bool IsForeign(string instanceId, string clientKey, NfsStateDelegation delegation, HashSet<string> dead)
+        {
+            return !String.Equals(instanceId, delegation.InstanceId, StringComparison.Ordinal)
+                && !String.Equals(clientKey, delegation.ClientKey, StringComparison.Ordinal)
+                && !dead.Contains(clientKey);
+        }
+
+        private static async Task<List<NfsStateOpen>> ReadOpensAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string match, CancellationToken token)
+        {
+            List<NfsStateOpen> result = new List<NfsStateOpen>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT " + _OpenColumns + " FROM fs_opens o JOIN fs_share_reservations s ON s.open_id = o.id WHERE o.protocol = @p AND o.file_match = @m ORDER BY o.id;", connection, tx))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "m", match);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        result.Add(new NfsStateOpen(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), (uint)reader.GetInt32(5), (uint)reader.GetInt32(6)));
+                    }
+                }
+            }
+            return result;
+        }
+
+        private static async Task<List<NfsStateDelegation>> ReadDelegationsAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string match, CancellationToken token)
+        {
+            List<NfsStateDelegation> result = new List<NfsStateDelegation>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT " + _DelegationColumns + " FROM fs_caching_grants g WHERE g.protocol = @p AND g.open_id IS NULL AND g.file_match = @m ORDER BY g.id;", connection, tx))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "m", match);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) result.Add(ReadDelegation(reader));
+                }
+            }
+            return result;
+        }
+
+        private static NfsStateDelegation ReadDelegation(NpgsqlDataReader reader)
+        {
+            NfsDelegationKind kind = String.Equals(reader.GetString(4), FileCachingGrantKindEnum.WriteDelegation.ToString(), StringComparison.Ordinal) ? NfsDelegationKind.Write : NfsDelegationKind.Read;
+            return new NfsStateDelegation(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), kind);
+        }
+
+        #endregion
+    }
+}
