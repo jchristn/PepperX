@@ -54,6 +54,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static readonly Serialization.PepperXSerializer _Json = new Serialization.PepperXSerializer();
         private readonly NpgsqlDataSource _DataSource;
         private readonly NpgsqlDataSource _IntentSource;
+        private readonly EntryCache? _EntryCache;
 
         #endregion
 
@@ -67,10 +68,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// A separate pool keeps a caller that already holds a connection (the data-type engine, inside its
         /// key-locked transaction) from starving the main pool when it records an intent before a file write.</param>
         /// <exception cref="ArgumentNullException"><paramref name="dataSource"/> is null.</exception>
-        public PostgresqlExtentMethods(NpgsqlDataSource dataSource, NpgsqlDataSource? intentSource = null)
+        /// <param name="entryCache">The controller's entry cache (FP3.2), or null for none.</param>
+        public PostgresqlExtentMethods(NpgsqlDataSource dataSource, NpgsqlDataSource? intentSource = null, EntryCache? entryCache = null)
         {
             _DataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
             _IntentSource = intentSource ?? dataSource;
+            _EntryCache = entryCache;
         }
 
         #endregion
@@ -168,20 +171,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             Extent? extent = null;
             bool expired = false;
+            // FP3.2: a cached resolution is used while the namespace generation is unchanged and the object current; the
+            // statement reads the generation in the same snapshot as the resolution it caches.
+            EntryCacheItem? cached = _EntryCache?.Get(containerId, key);
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + KeyedColumns + ", " + _ExpiredFlag + " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' LIMIT 1;"))
+                "SELECT " + KeyedColumns + ", " + _ExpiredFlag + ", " + NamespaceSql.Generation + " AS ns_gen FROM extents WHERE container_id = @cid AND object_id = " +
+                NamespaceSql.LiveObjectCached + " AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                cmd.Parameters.AddWithValue("coid", cached?.ObjectId ?? 0L);
+                cmd.Parameters.AddWithValue("cgen", cached?.Generation ?? -1L);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
                         extent = Converters.ReadExtent(reader);
                         expired = reader.GetBoolean(reader.GetOrdinal("expired"));
+                        int gen = reader.GetOrdinal("ns_gen");
+                        if (_EntryCache != null && !reader.IsDBNull(gen) && (cached == null || cached.ObjectId != extent.ObjectId))
+                            _EntryCache.Put(containerId, key, extent.ObjectId, reader.GetInt64(gen));
                     }
                 }
             }
+            if (extent == null && cached != null) _EntryCache!.Forget(containerId, key);
 
             // Expiry is evaluated against the database clock so every node agrees on the instant an object
             // stops being visible, independent of node clock skew.
@@ -928,6 +941,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             AppendLabelFilter(where, parameters, query);
             AppendTagFilter(where, parameters, query);
+
+            if (CanWalk(containerId, query)) return await WalkAsync(containerId!, query, includeExpired, where.ToString(), parameters, token).ConfigureAwait(false);
 
             long total = await CountAsync(where.ToString(), parameters, token).ConfigureAwait(false);
 
@@ -2112,6 +2127,88 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 default:
                     return " ORDER BY e.id DESC";
             }
+        }
+
+        // FP3.7: a key-ordered listing of one container with no filter but a prefix and a start key reads the entry tree.
+        private static bool CanWalk(string? containerId, EnumerationQuery query)
+        {
+            return !String.IsNullOrEmpty(containerId)
+                && query.Ordering == EnumerationOrderEnum.KeyAscending
+                && String.IsNullOrEmpty(query.Suffix)
+                && !query.CreatedAfterUtc.HasValue
+                && !query.CreatedBeforeUtc.HasValue
+                && (query.ValueTypes == null || query.ValueTypes.Count == 0)
+                && (query.Labels == null || query.Labels.Count == 0)
+                && (query.Tags == null || query.Tags.Count == 0)
+                && (query.Names == null || query.Names.Count == 0)
+                && query.Skip == 0;
+        }
+
+        // The byte-ordered walk of the entry tree (pepperx_walk) joined to each key's current row, with the keys the tree
+        // gives (layout 4.9 and 7.5). A walked key whose row is expired is passed over, so the walk goes on until the page is full.
+        private async Task<EnumerationResult<Extent>> WalkAsync(string containerId, EnumerationQuery query, bool includeExpired, string where, List<NpgsqlParameter> countParameters, CancellationToken token)
+        {
+            int want = query.MaxResults + 1;
+            // An inclusive start (KeyAtOrAfter) holds for the first query only; later ones resume after the last key walked.
+            bool inclusive = query.KeyAfter == null && query.KeyAtOrAfter != null;
+            string? after = inclusive ? query.KeyAtOrAfter : query.KeyAfter;
+            if (query.KeyAfter != null && query.KeyAtOrAfter != null && PepperX.Core.DataTypes.RedisKeyComparer.Instance.Compare(query.KeyAtOrAfter, query.KeyAfter) > 0)
+            {
+                after = query.KeyAtOrAfter;
+                inclusive = true;
+            }
+            List<Extent> results = new List<Extent>();
+            string sql = "SELECT " + PrefixColumns().Replace("e.object_key,", "w.k AS object_key,", StringComparison.Ordinal) +
+                ", w.k AS walked_key FROM pepperx_walk(@cid, @pfx, @after, @n, @incl) WITH ORDINALITY w(oid, k, ord) " +
+                "LEFT JOIN extents e ON e.object_id = w.oid AND e.container_id = @cid AND e.state = 'Active'" +
+                (includeExpired ? String.Empty : " AND (e.expires_utc IS NULL OR e.expires_utc > now())") +
+                " ORDER BY w.ord;";
+            while (results.Count < want)
+            {
+                int n = want - results.Count;
+                int walked = 0;
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
+                {
+                    cmd.Parameters.AddWithValue("cid", containerId);
+                    cmd.Parameters.Add(PostgresqlKeys.ParamOrNull("pfx", String.IsNullOrEmpty(query.Prefix) ? null : query.Prefix));
+                    cmd.Parameters.Add(PostgresqlKeys.ParamOrNull("after", after));
+                    cmd.Parameters.AddWithValue("n", n);
+                    cmd.Parameters.AddWithValue("incl", inclusive);
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        int idOrdinal = reader.GetOrdinal("id");
+                        int walkedOrdinal = reader.GetOrdinal("walked_key");
+                        while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        {
+                            walked++;
+                            after = PostgresqlKeys.Read(reader, walkedOrdinal);
+                            inclusive = false;
+                            if (reader.IsDBNull(idOrdinal)) continue;
+                            results.Add(Converters.ReadExtent(reader));
+                        }
+                    }
+                }
+                if (walked < n) break;
+            }
+
+            bool more = results.Count > query.MaxResults;
+            if (more) results.RemoveAt(results.Count - 1);
+            await HydrateAsync(results, false, token).ConfigureAwait(false);
+            if (query.IncludeTotals)
+            {
+                long total = await CountAsync(where, countParameters, token).ConfigureAwait(false);
+                return BuildResult(query, total, total, results);
+            }
+            EnumerationResult<Extent> result = new EnumerationResult<Extent>
+            {
+                MaxResults = query.MaxResults,
+                TotalRecords = results.Count,
+                Objects = results,
+                RecordsRemaining = more ? 1 : 0,
+                EndOfResults = !more
+            };
+            result.EndUtc = DateTime.UtcNow;
+            return result;
         }
 
         private static EnumerationResult<Extent> BuildResult(EnumerationQuery query, long total, long available, List<Extent> results)

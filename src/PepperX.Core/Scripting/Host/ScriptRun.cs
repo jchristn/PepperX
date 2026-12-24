@@ -299,6 +299,10 @@ namespace PepperX.Core.Scripting.Host
             {
                 return CommandReply.Error(e.Message);
             }
+            catch (Exception e) when (KeyCommandErrors.IsKeyError(e))
+            {
+                return CommandReply.Error(KeyCommandErrors.TextOf(e)!);
+            }
             catch (InsufficientStorageException)
             {
                 return CommandReply.Error(RedisErrors.OutOfMemory);

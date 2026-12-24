@@ -1,0 +1,383 @@
+namespace PepperX.Core.Services
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.IO;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Database;
+    using PepperX.Core.Database.Memory;
+    using PepperX.Core.DataTypes;
+    using PepperX.Core.DataTypes.Engine;
+    using PepperX.Core.DataTypes.KeySpace;
+    using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
+    using PepperX.Core.Models;
+    using PepperX.Core.Settings;
+
+    /// <summary>
+    /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8) in both modes: create a file, folder, or symbolic link,
+    /// hard link, remove, and remove an empty folder. A created object is an ordinary object (a folder is the zero-byte key
+    /// <c>path/</c>, a link a string holding its target with content type <c>inode/symlink</c>), so every object protocol sees
+    /// it. Paths are keys without a trailing '/'. This type is thread-safe.
+    /// </summary>
+    public sealed class FsNamespaceService
+    {
+        #region Private-Members
+
+        private const int _OctalBase = 8;
+        private const int _ModeDigits = 4;
+        private const int _DefaultPage = 1000;
+        private const int _MaxPage = 1000;
+        private readonly IMetadataDatabaseDriver _Db;
+        private readonly ObjectWriteService _Writes;
+        private readonly ObjectDeleteService _Deletes;
+        private readonly PepperXSettings _Settings;
+
+        #endregion
+
+        #region Public-Members
+
+        /// <summary>
+        /// The data type engine, which renames key by key where the namespace cannot rename in place (Memory mode). Null where
+        /// renames are in place.
+        /// </summary>
+        public IDataTypeEngine? KeyEngine { get; set; } = null;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="db">Metadata driver; must offer <see cref="IMetadataDatabaseDriver.Namespace"/>.</param>
+        /// <param name="writes">Write service.</param>
+        /// <param name="deletes">Delete service.</param>
+        /// <param name="settings">Settings.</param>
+        public FsNamespaceService(IMetadataDatabaseDriver db, ObjectWriteService writes, ObjectDeleteService deletes, PepperXSettings settings)
+        {
+            _Db = db ?? throw new ArgumentNullException(nameof(db));
+            _Writes = writes ?? throw new ArgumentNullException(nameof(writes));
+            _Deletes = deletes ?? throw new ArgumentNullException(nameof(deletes));
+            _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// The live name at a path, or null.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="path">Path; empty for the root.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The entry, or null.</returns>
+        public async Task<FsEntry?> LookupAsync(string containerName, string path, CancellationToken token = default)
+        {
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            return await Names.LookupAsync(container.Id, Trim(path), token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Create a file, folder, or symbolic link (FP3.5).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="path">Path of the new name.</param>
+        /// <param name="request">What to create.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The new entry, or the existing one when the request is not exclusive and the kind matches.</returns>
+        /// <exception cref="InvalidKeyException">The path cannot be a key.</exception>
+        /// <exception cref="PepperXException">NotFound or NotADirectory for the folder, AlreadyExists for the name.</exception>
+        public async Task<FsEntry> CreateAsync(string containerName, string path, FsCreateRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            if (request.Kind != FsEntryKindEnum.File && request.Kind != FsEntryKindEnum.Directory && request.Kind != FsEntryKindEnum.Symlink)
+                throw new ArgumentException("Kind must be File, Directory, or Symlink.");
+            if (request.Kind == FsEntryKindEnum.Symlink && String.IsNullOrEmpty(request.SymlinkTarget))
+                throw new ArgumentException("A symbolic link needs SymlinkTarget.");
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            path = Trim(path);
+            KeyRules.Validate(path, request.Kind != FsEntryKindEnum.Directory);
+            await RequireFolderAsync(container.Id, ParentOf(path), token).ConfigureAwait(false);
+
+            FsEntry? existing = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false);
+            if (existing != null)
+            {
+                if (request.Exclusive || existing.Kind != request.Kind) throw AlreadyExists(path);
+                return existing;
+            }
+
+            string key = request.Kind == FsEntryKindEnum.Directory ? path + "/" : path;
+            byte[] content = request.Kind == FsEntryKindEnum.Symlink ? Encoding.UTF8.GetBytes(request.SymlinkTarget!) : Array.Empty<byte>();
+            PepperX.Core.Models.FileAttributes attributes = new PepperX.Core.Models.FileAttributes { Mode = request.Mode, Uid = request.Uid, Gid = request.Gid };
+            if (attributes.Mode == null && request.Kind == FsEntryKindEnum.Directory)
+                attributes.Mode = Octal(container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode);
+            string? contentType = request.Kind == FsEntryKindEnum.Symlink ? MemoryNamespaceMethods.SymlinkContentType : null;
+            using (MemoryStream stream = new MemoryStream(content))
+            {
+                await _Writes.WriteAsync(containerName, key, stream, contentType, null, null, null, true, token, fileAttributes: attributes).ConfigureAwait(false);
+            }
+            if (request.Kind == FsEntryKindEnum.Symlink) await Names.MarkSymlinkAsync(container.Id, path, request.SymlinkTarget!, token).ConfigureAwait(false);
+            return await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false)
+                ?? throw new PepperXException(ApiErrorEnum.NotFound, 404, "'" + RedisKeyCodec.Display(path) + "' was removed while it was created.");
+        }
+
+        /// <summary>
+        /// Give a file one more name (FP3.5). Durable mode only.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="sourcePath">Path of the file.</param>
+        /// <param name="targetPath">New name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The new entry.</returns>
+        public async Task<FsEntry> LinkAsync(string containerName, string sourcePath, string targetPath, CancellationToken token = default)
+        {
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            sourcePath = Trim(sourcePath);
+            targetPath = Trim(targetPath);
+            KeyRules.Validate(targetPath, true);
+            await RequireFolderAsync(container.Id, ParentOf(targetPath), token).ConfigureAwait(false);
+            FsEntry source = await Names.LookupAsync(container.Id, sourcePath, token).ConfigureAwait(false) ?? throw NotFound(sourcePath);
+            if (source.Kind == FsEntryKindEnum.Directory) throw IsADirectory(sourcePath);
+            if (source.Kind != FsEntryKindEnum.File) throw new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' is not a file, so it cannot have another name.");
+            if (await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) != null) throw AlreadyExists(targetPath);
+            await Names.LinkAsync(container.Id, sourcePath, targetPath, token).ConfigureAwait(false);
+            return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
+        }
+
+        /// <summary>
+        /// Remove a file, symbolic link, or structured value (FP3.5). A name of an object with other names goes alone; the last
+        /// name deletes the object, as a delete of its key does (a versioned container keeps its versions).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="path">Path.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task RemoveAsync(string containerName, string path, CancellationToken token = default)
+        {
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            path = Trim(path);
+            FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
+            if (entry.Kind == FsEntryKindEnum.Directory) throw IsADirectory(path);
+            if (await Names.UnlinkNameAsync(container.Id, path, token).ConfigureAwait(false)) return;
+            if (!await _Deletes.DeleteAsync(containerName, path, token).ConfigureAwait(false)) throw NotFound(path);
+        }
+
+        /// <summary>
+        /// Remove an empty folder (FP3.5).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="path">Folder path.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task RemoveDirectoryAsync(string containerName, string path, CancellationToken token = default)
+        {
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            path = Trim(path);
+            if (path.Length == 0) throw new ArgumentException("The root folder cannot be removed.");
+            FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
+            if (entry.Kind != FsEntryKindEnum.Directory) throw NotADirectory(path);
+            if (await Names.HasChildrenAsync(container.Id, path, token).ConfigureAwait(false))
+                throw new PepperXException(ApiErrorEnum.NotEmpty, 409, "Folder '" + RedisKeyCodec.Display(path) + "' is not empty. Remove its entries first.");
+            // An explicit folder is its zero-byte key; an implicit one with no names left is already gone.
+            await _Deletes.DeleteAsync(containerName, path + "/", token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Move a name to a new path (FP3.6): a file, link, structured value, or a folder with everything under it. The target's
+        /// folder must exist. An existing target fails with AlreadyExists unless <paramref name="replace"/> is set; then a file
+        /// replaces a file and a folder replaces an empty folder (the target is removed first, so a reader can see neither name
+        /// for that moment in Memory mode and between the two statements in Durable mode).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="sourcePath">Path of the name.</param>
+        /// <param name="targetPath">New path.</param>
+        /// <param name="replace">Replace an existing target.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The moved entry at its new path.</returns>
+        public async Task<FsEntry> RenameAsync(string containerName, string sourcePath, string targetPath, bool replace = false, CancellationToken token = default)
+        {
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            sourcePath = Trim(sourcePath);
+            targetPath = Trim(targetPath);
+            if (sourcePath.Length == 0 || targetPath.Length == 0) throw new ArgumentException("The root folder cannot be renamed, and nothing can be renamed to it.");
+            KeyRules.Validate(targetPath, false);
+            FsEntry source = await Names.LookupAsync(container.Id, sourcePath, token).ConfigureAwait(false) ?? throw NotFound(sourcePath);
+            if (String.Equals(sourcePath, targetPath, StringComparison.Ordinal)) return source;
+            if (source.Kind == FsEntryKindEnum.Directory && targetPath.StartsWith(sourcePath + "/", StringComparison.Ordinal))
+                throw new PepperXException(ApiErrorEnum.RenameCycle, 409, "Cannot move '" + RedisKeyCodec.Display(sourcePath) + "' into '" + RedisKeyCodec.Display(targetPath) + "', which is inside it.");
+            await RequireFolderAsync(container.Id, ParentOf(targetPath), token).ConfigureAwait(false);
+
+            FsEntry? target = await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false);
+            if (target != null)
+            {
+                if (!replace) throw AlreadyExists(targetPath);
+                // Two names of one object: POSIX leaves both.
+                if (target.ObjectId != 0 && target.ObjectId == source.ObjectId && target.Kind == source.Kind) return source;
+                if (source.Kind == FsEntryKindEnum.Directory)
+                {
+                    if (target.Kind != FsEntryKindEnum.Directory) throw NotADirectory(targetPath);
+                    await RemoveDirectoryAsync(containerName, targetPath, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    if (target.Kind == FsEntryKindEnum.Directory) throw IsADirectory(targetPath);
+                    await RemoveAsync(containerName, targetPath, token).ConfigureAwait(false);
+                }
+            }
+
+            if (Names.RenamesInPlace)
+            {
+                await Names.RenameAsync(container.Id, sourcePath, targetPath, token).ConfigureAwait(false);
+            }
+            else
+            {
+                await RenameByKeyAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+            }
+            return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
+        }
+
+        /// <summary>
+        /// Change the attributes of a name's object (FP3.8, setattr): mode, owner, group, times, Windows attributes. A folder's
+        /// attributes live on its own key (<c>path/</c>), which an implicit folder gets first (it becomes explicit).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="path">Path.</param>
+        /// <param name="update">Attributes to change; a property left out keeps its value.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated object version.</returns>
+        public async Task<Extent> SetAttributesAsync(string containerName, string path, PepperX.Core.Models.FileAttributes update, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            path = Trim(path);
+            FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
+            if (entry.Kind != FsEntryKindEnum.Directory) return await _Writes.SetAttributesAsync(containerName, path, update, false, token).ConfigureAwait(false);
+            if (path.Length == 0) throw new ArgumentException("The root folder has no attributes of its own.");
+            string key = path + "/";
+            try
+            {
+                return await _Writes.SetAttributesAsync(containerName, key, update, false, token).ConfigureAwait(false);
+            }
+            catch (ObjectNotFoundException)
+            {
+                // An implicit folder: its key is written (zero bytes, the default folder mode) and then changed.
+                PepperX.Core.Models.FileAttributes initial = new PepperX.Core.Models.FileAttributes { Mode = Octal(container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode) };
+                using (MemoryStream empty = new MemoryStream(Array.Empty<byte>()))
+                {
+                    await _Writes.WriteAsync(containerName, key, empty, null, null, null, null, false, token, fileAttributes: initial).ConfigureAwait(false);
+                }
+                return await _Writes.SetAttributesAsync(containerName, key, update, false, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// One page of a folder's names (FP3.7), resumable with the continuation token while the folder changes.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="path">Folder path; empty for the root.</param>
+        /// <param name="continuationToken">Token from the previous page, or null.</param>
+        /// <param name="maxResults">Most names, 1 to 1000.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The page.</returns>
+        public async Task<EnumerationResult<FsEntry>> ReadDirectoryAsync(string containerName, string path, string? continuationToken = null, int maxResults = _DefaultPage, CancellationToken token = default)
+        {
+            if (maxResults < 1 || maxResults > _MaxPage) throw new ArgumentOutOfRangeException(nameof(maxResults), "MaxResults must be from 1 to " + _MaxPage + ".");
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            path = Trim(path);
+            await RequireFolderAsync(container.Id, path, token).ConfigureAwait(false);
+            return await Names.ReadDirectoryAsync(container.Id, path, continuationToken, maxResults, token).ConfigureAwait(false);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        // Memory mode: each key moves through the data type engine (RENAME), the folder's own key with the rest.
+        private async Task RenameByKeyAsync(Container container, FsEntry source, string sourcePath, string targetPath, CancellationToken token)
+        {
+            IDataTypeEngine engine = KeyEngine ?? throw new NotSupportedInModeException(ServerModeEnum.Memory, "This node cannot rename: it has no data type engine.");
+            DataTypeContainer target = new DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex);
+            DataTypeContext context = new DataTypeContext(target) { Source = CommandSourceEnum.Rest };
+            if (source.Kind != FsEntryKindEnum.Directory)
+            {
+                await engine.KeyRenameAsync(context, new KeyRenameRequest { Source = sourcePath, Destination = targetPath, OnlyIfDestinationMissing = true }, token).ConfigureAwait(false);
+                return;
+            }
+            string prefix = sourcePath + "/";
+            List<string> keys = await Names.KeysUnderAsync(container.Id, prefix, null, Int32.MaxValue, token).ConfigureAwait(false);
+            foreach (string key in keys)
+            {
+                string moved = targetPath + key.Substring(sourcePath.Length);
+                await engine.KeyRenameAsync(context, new KeyRenameRequest { Source = key, Destination = moved, OnlyIfDestinationMissing = true }, token).ConfigureAwait(false);
+            }
+        }
+
+        private INamespaceMethods Names
+        {
+            get
+            {
+                return _Db.Namespace ?? throw new NotSupportedInModeException(ServerModeEnum.Durable, "This node has no namespace.");
+            }
+        }
+
+        private async Task<Container> ContainerAsync(string containerName, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(containerName)) throw new ArgumentNullException(nameof(containerName));
+            return await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false)
+                ?? throw new ContainerNotFoundException(containerName);
+        }
+
+        private async Task RequireFolderAsync(string containerId, string folder, CancellationToken token)
+        {
+            if (folder.Length == 0) return;
+            FsEntry entry = await Names.LookupAsync(containerId, folder, token).ConfigureAwait(false) ?? throw NotFound(folder);
+            if (entry.Kind != FsEntryKindEnum.Directory) throw NotADirectory(folder);
+        }
+
+        private static string Trim(string path)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            return path.EndsWith('/') ? path.Substring(0, path.Length - 1) : path;
+        }
+
+        private static string ParentOf(string path)
+        {
+            int slash = path.LastIndexOf('/');
+            return slash < 0 ? String.Empty : path.Substring(0, slash);
+        }
+
+        private static string Octal(int mode)
+        {
+            return Convert.ToString(mode, _OctalBase).PadLeft(_ModeDigits, '0');
+        }
+
+        private static PepperXException NotFound(string path)
+        {
+            return new PepperXException(ApiErrorEnum.NotFound, 404, "'" + RedisKeyCodec.Display(path) + "' was not found.");
+        }
+
+        private static PepperXException AlreadyExists(string path)
+        {
+            return new PepperXException(ApiErrorEnum.AlreadyExists, 409, "'" + RedisKeyCodec.Display(path) + "' already exists. Choose another name.");
+        }
+
+        private static PepperXException NotADirectory(string path)
+        {
+            return new PepperXException(ApiErrorEnum.NotADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is a file, so nothing can be inside it.");
+        }
+
+        private static PepperXException IsADirectory(string path)
+        {
+            return new PepperXException(ApiErrorEnum.IsADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is a folder. Remove it with rmdir once it is empty.");
+        }
+
+        #endregion
+    }
+}

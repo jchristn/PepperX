@@ -1,0 +1,100 @@
+namespace PepperX.Core.Database
+{
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using PepperX.Core.Enumeration;
+    using PepperX.Core.Models;
+
+    /// <summary>
+    /// Namespace methods (FILE_PROTOCOLS_PLAN.md FP3) a metadata driver offers beyond keys: names, links, and folders. Paths are
+    /// keys without a trailing '/'; the empty path is the root. Implementations must be thread-safe.
+    /// </summary>
+    public interface INamespaceMethods
+    {
+        /// <summary>
+        /// The live name at a path (a file, link, structured value, or folder), or null.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">Path.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The entry, or null.</returns>
+        Task<FsEntry?> LookupAsync(string containerId, string path, CancellationToken token = default);
+
+        /// <summary>
+        /// Whether a folder holds any live name.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">Folder path.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when it has children.</returns>
+        Task<bool> HasChildrenAsync(string containerId, string path, CancellationToken token = default);
+
+        /// <summary>
+        /// Give a file's object one more name (a hard link).
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="sourcePath">Path of the file.</param>
+        /// <param name="targetPath">New name; its folder must exist.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The object ID.</returns>
+        Task<long> LinkAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default);
+
+        /// <summary>
+        /// Remove one name of an object that has other names.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">Path.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the name was removed; false when it is the object's last name (delete the object instead).</returns>
+        Task<bool> UnlinkNameAsync(string containerId, string path, CancellationToken token = default);
+
+        /// <summary>
+        /// Record that the file at a path is a symbolic link to a target.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">Path.</param>
+        /// <param name="target">Link target.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when marked.</returns>
+        Task<bool> MarkSymlinkAsync(string containerId, string path, string target, CancellationToken token = default);
+        /// <summary>
+        /// Whether <see cref="RenameAsync"/> moves a name in place (Durable mode). When false the caller renames key by key.
+        /// </summary>
+        bool RenamesInPlace { get; }
+
+        /// <summary>
+        /// Move a name (a file, link, structured value, or folder with everything under it) to a new path whose folder exists and
+        /// which is free (FP3.6). One entry update; the moved objects keep their IDs.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="sourcePath">Path of the name.</param>
+        /// <param name="targetPath">New path.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The entry ID.</returns>
+        Task<long> RenameAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default);
+
+        /// <summary>
+        /// One page of a folder's names (FP3.7), in an order that is stable while the folder changes: the continuation token is
+        /// the cookie of the last name returned, and a name added or removed meanwhile never moves the others.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">Folder path; empty for the root.</param>
+        /// <param name="continuationToken">Token from the previous page, or null.</param>
+        /// <param name="maxResults">Most names.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The page.</returns>
+        Task<EnumerationResult<FsEntry>> ReadDirectoryAsync(string containerId, string path, string? continuationToken, int maxResults, CancellationToken token = default);
+
+        /// <summary>
+        /// Live keys under a folder in byte order, after a key (exclusive), at most <paramref name="limit"/>.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="folderPrefix">Folder prefix ending in '/', or empty for the container.</param>
+        /// <param name="afterKey">Exclusive starting key, or null.</param>
+        /// <param name="limit">Most keys.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Keys.</returns>
+        Task<List<string>> KeysUnderAsync(string containerId, string folderPrefix, string? afterKey, int limit, CancellationToken token = default);
+    }
+}

@@ -25,6 +25,7 @@ import ContainerLineageView from '@views/ContainerLineageView.jsx';
 import ContainerSnapshotsView from '@views/ContainerSnapshotsView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
 import HomeView from '@views/HomeView.jsx';
+import KeyRenamesView from '@views/KeyRenamesView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
 import PoliciesView from '@views/PoliciesView.jsx';
 import QueryView from '@views/QueryView.jsx';
@@ -82,6 +83,7 @@ export default function App() {
             <Route path="containers/:container/snapshots" element={<ContainerSnapshotsView />} />
             <Route path="containers/:container/snapshots/:snapshot" element={<SnapshotDetailView />} />
             <Route path="containers/:container/lineage" element={<ContainerLineageView />} />
+            <Route path="containers/:container/key-renames" element={<KeyRenamesView />} />
             <Route path="objects" element={<ObjectsView />} />
             <Route path="uploads" element={<UploadsView />} />
             <Route path="search" element={<SearchView />} />
@@ -101,6 +103,11 @@ export default function App() {
             <Route path="rebalance" element={<RebalanceView />} />
             <Route path="rebalance/:id" element={<RebalancePlanView />} />
             <Route path="*" element={<Navigate to={tabPath('storage', 'overview')} replace />} />
+          </Route>
+          <Route path="files" element={<SectionLayout section={SECTIONS.files} />}>
+            <Route index element={<RedirectKeepingSearch to={tabPath('files', SECTIONS.files.tabs[0].id)} />} />
+            <Route path="key-renames" element={<KeyRenamesView />} />
+            <Route path="*" element={<Navigate to={tabPath('files', SECTIONS.files.tabs[0].id)} replace />} />
           </Route>
           <Route path="node" element={<SectionLayout section={SECTIONS.node} />}>
             <Route index element={<Navigate to={tabPath('node', 'capacity')} replace />} />

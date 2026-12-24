@@ -101,6 +101,17 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "ORDER BY h, object_key LIMIT @limit;";
 
         /// <summary>
+        /// One page of SCAN over the entry tree (FILE_PROTOCOLS_PLAN.md FP3.7): the live names of a container whose object has a
+        /// current row, in entry ID order from <c>@from</c>, with the full key each name spells now. An entry ID never changes
+        /// while its name exists, renames included, so a cursor never skips a key that exists for the whole scan. Parameters
+        /// <c>@from</c> bigint, <c>@limit</c> int. Returns key, value type, and entry ID.
+        /// </summary>
+        internal const string ScanEntries =
+            "SELECT pepperx_entry_path(n.entry_id) AS object_key, x.value_type, n.entry_id FROM entries n " +
+            "JOIN extents x ON x.object_id = n.object_id AND x.state = 'Active' AND (x.expires_utc IS NULL OR x.expires_utc > @now) " +
+            "WHERE n.container_id = @cid AND NOT n.is_marker AND n.entry_id >= @from ORDER BY n.container_id, n.entry_id LIMIT @limit;";
+
+        /// <summary>
         /// Every key of a container sharing one scan hash. Parameter <c>@h</c> bigint.
         /// </summary>
         internal const string ScanKeysAtHash =

@@ -393,6 +393,49 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Keys inside a folder in key order, at most <paramref name="limit"/> (FILE_PROTOCOLS_PLAN.md FP3): every key that starts
+        /// with <paramref name="folderPrefix"/>, which ends in '/' (empty for the whole container), after
+        /// <paramref name="afterKey"/> when given.
+        /// </summary>
+        /// <param name="folderPrefix">Folder prefix ending in '/', or empty.</param>
+        /// <param name="afterKey">Exclusive starting key, or null.</param>
+        /// <param name="limit">Most keys.</param>
+        /// <returns>Keys, ascending in byte order.</returns>
+        public List<string> KeysUnder(string folderPrefix, string? afterKey, int limit)
+        {
+            if (folderPrefix == null) throw new ArgumentNullException(nameof(folderPrefix));
+            List<string> result = new List<string>();
+            if (limit <= 0) return result;
+            lock (_Sync)
+            {
+                if (_KeyIndex.Count == 0) return result;
+                IEnumerable<string> source = _KeyIndex;
+                if (folderPrefix.Length > 0)
+                {
+                    // '0' follows '/', so the range holds exactly the keys under the folder (and the folder key itself).
+                    string high = folderPrefix.Substring(0, folderPrefix.Length - 1) + "0";
+                    string low = afterKey != null && RedisKeyComparer.Instance.Compare(afterKey, folderPrefix) > 0 ? afterKey : folderPrefix;
+                    if (RedisKeyComparer.Instance.Compare(low, high) >= 0) return result;
+                    source = _KeyIndex.GetViewBetween(low, high);
+                }
+                else if (afterKey != null)
+                {
+                    string max = _KeyIndex.Max!;
+                    if (RedisKeyComparer.Instance.Compare(afterKey, max) >= 0) return result;
+                    source = _KeyIndex.GetViewBetween(afterKey, max);
+                }
+                foreach (string key in source)
+                {
+                    if (afterKey != null && RedisKeyComparer.Instance.Compare(key, afterKey) <= 0) continue;
+                    if (folderPrefix.Length > 0 && !key.StartsWith(folderPrefix, StringComparison.Ordinal)) continue;
+                    result.Add(key);
+                    if (result.Count >= limit) break;
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
         /// Snapshot keys after a cursor key in key order (for <c>SCAN</c>-style paging).
         /// </summary>
         /// <param name="afterKey">Exclusive starting key, or null for the beginning.</param>
@@ -527,7 +570,7 @@ namespace PepperX.Core.Memory
             {
                 if (_Entries.ContainsKey(path)) return new InvalidKeyException(key, InvalidKeyReasonEnum.IsFile, path);
             }
-            else if (_KeyIndex.GetViewBetween(key + "/", key + "0").Count > 0)
+            else if (HasKeysUnderLocked(key + "/"))
             {
                 return new InvalidKeyException(key, InvalidKeyReasonEnum.IsFolder, key);
             }
@@ -540,6 +583,17 @@ namespace PepperX.Core.Memory
                 }
             }
             return null;
+        }
+
+        // Whether any key starts with the folder prefix (which ends in '/'). The view's upper bound ('0', the byte after '/') is
+        // inclusive, so the key equal to it (a sibling such as "w0/10" for "w0/1/") is in the view: only its first key decides.
+        private bool HasKeysUnderLocked(string folderPrefix)
+        {
+            if (_KeyIndex.Count == 0) return false;
+            string high = folderPrefix.Substring(0, folderPrefix.Length - 1) + "0";
+            SortedSet<string> view = _KeyIndex.GetViewBetween(folderPrefix, high);
+            string? first = view.Min;
+            return first != null && first.StartsWith(folderPrefix, StringComparison.Ordinal);
         }
 
         internal bool AddEntryLocked(MemoryEntry entry)

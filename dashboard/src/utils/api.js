@@ -164,6 +164,9 @@ function toBackupPage(payload) {
   };
 }
 
+/** The rules by which the 0.7.0 upgrade renamed a key (F20), in the order the server applies them. */
+export const KEY_RENAME_RULES = ['LeadingSlash', 'EmptySegment', 'DotSegment', 'NulByte', 'LongComponent', 'FileDirectoryClash', 'TargetTaken'];
+
 /** Versioning states a container can be in (S3_VERSIONING_PLAN.md D5). */
 export const VERSIONING_STATES = ['Unversioned', 'Enabled', 'Suspended'];
 
@@ -1191,6 +1194,26 @@ export default class ApiClient {
 
   deleteSnapshotSchedule(container, name) {
     return this._request('DELETE', `/v1.0/containers/${encodeURIComponent(container)}/snapshot-schedules/${encodeURIComponent(name)}`);
+  }
+
+  // ----------------------------------------------------------- key renames
+
+  /**
+   * One page of the keys the 0.7.0 upgrade renamed so every key is a valid file path (F20):
+   * `GET /v1.0/admin/key-renames`. `container` is a name; `rule` one of {@link KEY_RENAME_RULES}. A record whose old key
+   * was not text (not UTF-8, or with a NUL byte) has `OldKey` null and `OldKeyBase64` set.
+   */
+  async listKeyRenames({ container, rule, maxResults = 100, continuationToken } = {}) {
+    return toBackupPage(await this._request('GET', `/v1.0/admin/key-renames${buildQuery({ container, rule, maxResults, continuationToken })}`));
+  }
+
+  /** Every rename that matches the filters as CSV text, unpaged (`Accept: text/csv`). */
+  async exportKeyRenamesCsv({ container, rule } = {}) {
+    const response = await this._request('GET', `/v1.0/admin/key-renames${buildQuery({ container, rule })}`, {
+      headers: { Accept: 'text/csv' },
+      raw: true,
+    });
+    return response.text();
   }
 
   // ----------------------------------------------------------------- admin

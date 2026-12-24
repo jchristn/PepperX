@@ -79,12 +79,13 @@ namespace Test.Shared
         private readonly bool _BinaryKeys;
 
         // The binary key alphabet (M24-13, PEPPERX_FUZZ_KEYS=binary). Each char stands for one byte (0x00 to 0xFF):
-        // NUL, lone and invalid bytes, an overlong form, an encoded surrogate, a truncated sequence, valid two- and
-        // three-byte characters, and CR LF TAB. A pool slot always maps to the same suffix, so the pool keeps its size
-        // and commands still meet each other's keys.
+        // a control byte, lone and invalid bytes, an overlong form, an encoded surrogate, a truncated sequence, valid two-
+        // and three-byte characters, and CR LF TAB. A pool slot always maps to the same suffix, so the pool keeps its size
+        // and commands still meet each other's keys. The control byte is 0x1F, not NUL: since 0.7.0 a key is a file path
+        // and PepperX refuses a key holding NUL (FILE_PROTOCOLS_PLAN.md F15), a known incompatibility with Redis.
         private static readonly string[] _BinarySlots = new string[]
         {
-            "\u0000", "\u00ff\u0080", "\u00c3\u00a9\u00ed\u00a0\u0080"
+            "\u001f", "\u00ff\u0080", "\u00c3\u00a9\u00ed\u00a0\u0080"
         };
 
         private static readonly string[] _BinaryMissing = new string[]
@@ -107,7 +108,7 @@ namespace Test.Shared
         public double ArityShare { get; set; } = 0.04;
 
         /// <summary>
-        /// True when keys use the binary alphabet. Every key then holds bytes that are not valid UTF-8 (or NUL, CR, LF),
+        /// True when keys use the binary alphabet. Every key then holds bytes that are not valid UTF-8 (or 0x1F, CR, LF),
         /// each char of a key standing for one byte: send the arguments with <see cref="Encode"/>.
         /// </summary>
         public bool BinaryKeys => _BinaryKeys;

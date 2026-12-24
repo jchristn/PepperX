@@ -281,10 +281,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>The command error, or null.</returns>
         internal static CommandException? AsCommandError(Exception error)
         {
-            PepperXException? translated = PostgresqlNamespaceErrors.Translate(error, null);
-            if (translated is InvalidKeyException invalid) return new CommandException("ERR invalid key '" + RedisKeyCodec.Display(invalid.Key) + "': " + invalid.ReasonText);
-            if (translated != null) return new CommandException("ERR " + translated.Message);
-            return null;
+            return KeyCommandErrors.From(error) ?? KeyCommandErrors.From(PostgresqlNamespaceErrors.Translate(error, null));
         }
 
         /// <summary>

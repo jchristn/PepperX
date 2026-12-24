@@ -31,6 +31,7 @@ const ROUTES = [
   ['snapshots', '/data/snapshots'],
   ['container-snapshots', '/data/containers/telemetry/snapshots'],
   ['container-lineage', '/data/containers/telemetry/lineage'],
+  ['key-renames', '/files/key-renames'],
   ['uploads-selected', '/data/uploads?container=telemetry'],
   ['clients', '/node/clients'],
   ['settings', '/node/settings'],

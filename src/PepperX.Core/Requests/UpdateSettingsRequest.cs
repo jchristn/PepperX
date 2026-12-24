@@ -426,6 +426,11 @@ namespace PepperX.Core.Requests
         public int? FilesFeatureCheckIntervalSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.EntryCacheEntries</c>: 0 to 10,000,000. Live.
+        /// </summary>
+        public int? FilesEntryCacheEntries { get; set; } = null;
+
+        /// <summary>
         /// <c>Files.WriteBackMaxBytes</c>: 16777216 to 17179869184. Live.
         /// </summary>
         public long? FilesWriteBackMaxBytes { get; set; } = null;
@@ -661,6 +666,7 @@ namespace PepperX.Core.Requests
             if (FilesDefaultUid.HasValue) settings.Files.DefaultUid = FilesDefaultUid.Value;
             if (FilesDefaultGid.HasValue) settings.Files.DefaultGid = FilesDefaultGid.Value;
             if (FilesFeatureCheckIntervalSeconds.HasValue) settings.Files.FeatureCheckIntervalSeconds = FilesFeatureCheckIntervalSeconds.Value;
+            if (FilesEntryCacheEntries.HasValue) settings.Files.EntryCacheEntries = FilesEntryCacheEntries.Value;
             if (FilesWriteBackMaxBytes.HasValue) settings.Files.WriteBackMaxBytes = FilesWriteBackMaxBytes.Value;
             if (FilesWriteBackMaxAgeMs.HasValue) settings.Files.WriteBackMaxAgeMs = FilesWriteBackMaxAgeMs.Value;
             if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;

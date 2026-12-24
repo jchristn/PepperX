@@ -167,6 +167,10 @@ namespace PepperX.Core.Memory.Engine
                 {
                     reply = CommandReply.Error(e.Message);
                 }
+                catch (Exception e) when (KeyCommandErrors.IsKeyError(e))
+                {
+                    reply = CommandReply.Error(KeyCommandErrors.TextOf(e)!);
+                }
                 catch (InsufficientStorageException)
                 {
                     reply = CommandReply.Error(RedisErrors.OutOfMemory);

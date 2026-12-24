@@ -28,6 +28,8 @@ namespace PepperX.Core.Database.Postgresql
             if (pg == null) return null;
             string key = KeyOf(pg);
             if (pg.SqlState == PostgresqlNamespaceSchema.NameCaseConflictState) return new NameCaseConflictException(container ?? "this container", key, pg);
+            PepperXException? operation = OperationError(pg.SqlState, key, pg);
+            if (operation != null) return operation;
             string code = pg.MessageText ?? String.Empty;
             string? part = null;
             int colon = code.IndexOf(':');
@@ -63,9 +65,35 @@ namespace PepperX.Core.Database.Postgresql
         {
             for (Exception? e = error; e != null; e = e.InnerException)
             {
-                if (e is PostgresException pg && (pg.SqlState == PostgresqlNamespaceSchema.InvalidKeyState || pg.SqlState == PostgresqlNamespaceSchema.NameCaseConflictState)) return pg;
+                if (e is PostgresException pg && (pg.SqlState == PostgresqlNamespaceSchema.InvalidKeyState || pg.SqlState == PostgresqlNamespaceSchema.NameCaseConflictState
+                    || OperationError(pg.SqlState, String.Empty, null) != null)) return pg;
             }
             return null;
+        }
+
+        // FP3.5 to FP3.8: the namespace operations' refusals (DX.md Errors).
+        private static PepperXException? OperationError(string state, string key, Exception? inner)
+        {
+            string shown = RedisKeyCodec.Display(key);
+            switch (state)
+            {
+                case "PX016":
+                    return new PepperXException(ApiErrorEnum.NotADirectory, 409, "'" + shown + "' is a file, so nothing can be inside it.", inner);
+                case "PX017":
+                    return new PepperXException(ApiErrorEnum.IsADirectory, 409, "'" + shown + "' is a folder. Read and write files; list a folder's entries.", inner);
+                case "PX018":
+                    return new PepperXException(ApiErrorEnum.AlreadyExists, 409, "'" + shown + "' already exists. Choose another name, or pass Replace: true to rename over it.", inner);
+                case "PX019":
+                    return new PepperXException(ApiErrorEnum.NotEmpty, 409, "Folder '" + shown + "' is not empty. Remove its entries first.", inner);
+                case "PX020":
+                    return new PepperXException(ApiErrorEnum.NotFound, 404, "'" + shown + "' was not found.", inner);
+                case "PX021":
+                    return new PepperXException(ApiErrorEnum.RenameCycle, 409, "Cannot move a folder into '" + shown + "', which is inside it.", inner);
+                case "PX022":
+                    return new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + shown + "' is not a file.", inner);
+                default:
+                    return null;
+            }
         }
 
         private static string KeyOf(PostgresException pg)

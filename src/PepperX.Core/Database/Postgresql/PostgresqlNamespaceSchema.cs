@@ -351,8 +351,12 @@ namespace PepperX.Core.Database.Postgresql
         // statistics of entries are stale, and the planner can otherwise choose to scan the table once per row.
         // 4.8: one recursive statement walks the directories, then the leaf is probed. Writes pass take_locks, which share-locks
         // every directory walked until the transaction ends, so a directory rename (which locks the directory exclusively) cannot
-        // move a key out from under a write between the write's statements.
-        private const string ResolveFunction =
+        // move a key out from under a write between the write's statements. A symbolic link resolves as the string holding its
+        // target (migration 26 added that).
+        /// <summary>
+        /// pepperx_resolve: the object a key names.
+        /// </summary>
+        internal const string ResolveFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_resolve(cid varchar, k bytea, mode smallint, take_locks boolean) RETURNS bigint LANGUAGE plpgsql STABLE SET enable_seqscan = off AS $$
             DECLARE
                 parts bytea[] := pepperx_key_parts(k);
@@ -394,7 +398,7 @@ namespace PepperX.Core.Database.Postgresql
                 END IF;
                 SELECT e.object_id, e.kind INTO leaf_oid, leaf_kind FROM entries e
                     WHERE e.container_id = cid AND e.parent_id = parent AND e.name = parts[n] AND NOT e.is_marker;
-                IF leaf_oid IS NOT NULL AND ((is_dir AND leaf_kind = 2) OR (NOT is_dir AND leaf_kind IN (1, 4))) THEN
+                IF leaf_oid IS NOT NULL AND ((is_dir AND leaf_kind = 2) OR (NOT is_dir AND leaf_kind IN (1, 3, 4))) THEN
                     RETURN leaf_oid;
                 END IF;
                 IF mode = 0 THEN
@@ -465,7 +469,11 @@ namespace PepperX.Core.Database.Postgresql
             END;
             $$;";
 
-        private const string EntryCreateFunction =
+        /// <summary>
+        /// pepperx_entry_create: the entry of a key, with its folders. An object that has a live name keeps it, unless
+        /// pepperx.ns_link is on (a hard link, migration 26).
+        /// </summary>
+        internal const string EntryCreateFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_entry_create(cid varchar, k bytea, oid bigint, new_kind smallint, as_marker boolean) RETURNS bigint LANGUAGE plpgsql SET enable_seqscan = off AS $$
             DECLARE
                 parts bytea[] := pepperx_key_parts(k);
@@ -493,7 +501,8 @@ namespace PepperX.Core.Database.Postgresql
                 IF is_dir AND new_kind <> 2 THEN
                     RAISE EXCEPTION 'FolderContent' USING ERRCODE = 'PX015', HINT = encode(k, 'hex');
                 END IF;
-                IF NOT as_marker AND EXISTS (SELECT 1 FROM entries e WHERE e.object_id = oid AND NOT e.is_marker) THEN
+                IF NOT as_marker AND current_setting('pepperx.ns_link', true) IS DISTINCT FROM 'on'
+                    AND EXISTS (SELECT 1 FROM entries e WHERE e.object_id = oid AND NOT e.is_marker) THEN
                     RETURN oid;
                 END IF;
                 SELECT c.root_object_id, c.name_case = 'Insensitive' INTO root, insensitive FROM containers c WHERE c.id = cid;
@@ -632,10 +641,12 @@ namespace PepperX.Core.Database.Postgresql
             END;
             $$;";
 
-        // At commit, after an object's rows changed state: an object with a current row keeps its names; an object with only a
-        // history keeps them as delete markers (OQ15); an object with nothing left loses them. A directory with children keeps
-        // its live entry (it becomes implicit).
-        private const string ReconcileFunction =
+        /// <summary>
+        /// At commit, after an object's rows changed state: an object with a current row keeps its names; an object with only a
+        /// history keeps them as delete markers (OQ15); an object with nothing left loses them. A directory with children keeps
+        /// its live entry (it becomes implicit). Migration 26 replaces the migration 23 version, which kept link entries.
+        /// </summary>
+        internal const string ReconcileFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_entry_reconcile(cid varchar, oid bigint, key_hint bytea, vt smallint) RETURNS void LANGUAGE plpgsql SET enable_seqscan = off AS $$
             DECLARE
                 has_hist boolean;
@@ -654,9 +665,6 @@ namespace PepperX.Core.Database.Postgresql
                         CONTINUE;
                     END IF;
                     IF e.kind = 2 AND EXISTS (SELECT 1 FROM entries c WHERE c.container_id = e.container_id AND c.parent_id = oid) THEN
-                        CONTINUE;
-                    END IF;
-                    IF e.kind = 3 THEN
                         CONTINUE;
                     END IF;
                     IF has_hist THEN
@@ -682,21 +690,26 @@ namespace PepperX.Core.Database.Postgresql
             END;
             $$;";
 
-        // FLUSHDB: the names of objects with no current row go, then folders with no row and no children, deepest first.
-        private const string SweepFunction =
-            @"CREATE OR REPLACE FUNCTION pepperx_entries_sweep(cid varchar) RETURNS bigint LANGUAGE plpgsql AS $$
+        /// <summary>
+        /// FLUSHDB: the names of objects with no current row go, then folders with no row and no children, deepest first. Sequential
+        /// scans are off, each NOT EXISTS ends in OFFSET 0 and the state is compared as an expression, so each name is one lookup by
+        /// object ID (migration 26): in the flushing transaction the statistics do not know the rows just tombstoned, and a join over
+        /// extents, or a read of ix_extents_state for each name, took over a minute for 50,000 names.
+        /// </summary>
+        internal const string SweepFunction =
+            @"CREATE OR REPLACE FUNCTION pepperx_entries_sweep(cid varchar) RETURNS bigint LANGUAGE plpgsql SET enable_seqscan = off AS $$
             DECLARE
                 total bigint := 0;
                 gone bigint;
             BEGIN
                 PERFORM set_config('pepperx.ns_sweep', 'on', true);
                 DELETE FROM entries e WHERE e.container_id = cid AND e.kind <> 2
-                    AND NOT EXISTS (SELECT 1 FROM extents x WHERE x.object_id = e.object_id AND x.state IN ('Active', 'Noncurrent', 'DeleteMarker'));
+                    AND NOT EXISTS (SELECT 1 FROM extents x WHERE x.object_id = e.object_id AND (x.state || '') IN ('Active', 'Noncurrent', 'DeleteMarker') OFFSET 0);
                 GET DIAGNOSTICS total = ROW_COUNT;
                 LOOP
                     DELETE FROM entries e WHERE e.container_id = cid AND e.kind = 2
-                        AND NOT EXISTS (SELECT 1 FROM extents x WHERE x.object_id = e.object_id AND x.state IN ('Active', 'Noncurrent', 'DeleteMarker'))
-                        AND NOT EXISTS (SELECT 1 FROM entries c WHERE c.container_id = cid AND c.parent_id = e.object_id);
+                        AND NOT EXISTS (SELECT 1 FROM extents x WHERE x.object_id = e.object_id AND (x.state || '') IN ('Active', 'Noncurrent', 'DeleteMarker') OFFSET 0)
+                        AND NOT EXISTS (SELECT 1 FROM entries c WHERE c.container_id = cid AND c.parent_id = e.object_id OFFSET 0);
                     GET DIAGNOSTICS gone = ROW_COUNT;
                     total := total + gone;
                     EXIT WHEN gone = 0;
@@ -763,7 +776,14 @@ namespace PepperX.Core.Database.Postgresql
         // row gets its object's live entry: flat keys of case-sensitive containers with no delete marker of their name go in one
         // pass (a name another object holds is left to the next step); the rest one by one through pepperx_entry_create, which
         // checks and reports what is wrong with a key.
-        private const string InsertedFunction =
+        /// <summary>
+        /// The names of inserted rows, set by set. Each NOT EXISTS ends in OFFSET 0, which keeps it a lookup per row: right after a
+        /// large insert the statistics know of almost no entries, and as a join PostgreSQL read all of them for each inserted row
+        /// (50,000 rows took over a minute). For the same reason "is_marker IS NOT TRUE" (the column is NOT NULL) stands for "NOT
+        /// is_marker": the partial indexes of live names would otherwise look smaller than ix_entries_object and be read whole for
+        /// each row. Re-created by migration 26.
+        /// </summary>
+        internal const string InsertedFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_entries_inserted() RETURNS trigger LANGUAGE plpgsql SET enable_seqscan = off AS $$
             DECLARE
                 r record;
@@ -773,7 +793,7 @@ namespace PepperX.Core.Database.Postgresql
                     RETURN NULL;
                 END IF;
                 FOR r IN SELECT n.container_id, n.object_key, n.object_id, n.value_type FROM ins n
-                    WHERE n.state IN ('Noncurrent', 'DeleteMarker') AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.object_id = n.object_id)
+                    WHERE n.state IN ('Noncurrent', 'DeleteMarker') AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.object_id = n.object_id OFFSET 0)
                     ORDER BY n.version_seq
                 LOOP
                     IF NOT EXISTS (SELECT 1 FROM entries e WHERE e.object_id = r.object_id) THEN
@@ -791,11 +811,11 @@ namespace PepperX.Core.Database.Postgresql
                 WHERE n.state = 'Active' AND c.root_object_id IS NOT NULL AND c.name_case IS DISTINCT FROM 'Insensitive'
                     AND length(n.object_key) BETWEEN 1 AND 255 AND position('\x2f'::bytea IN n.object_key) = 0
                     AND position('\x00'::bytea IN n.object_key) = 0 AND n.object_key <> '\x2e'::bytea AND n.object_key <> '\x2e2e'::bytea
-                    AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.object_id = n.object_id AND NOT e.is_marker)
-                    AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.container_id = n.container_id AND e.parent_id = c.root_object_id AND e.name = n.object_key AND e.is_marker)
+                    AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.object_id = n.object_id AND e.is_marker IS NOT TRUE OFFSET 0)
+                    AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.container_id = n.container_id AND e.parent_id = c.root_object_id AND e.name = n.object_key AND e.is_marker OFFSET 0)
                 ON CONFLICT (container_id, parent_id, name) WHERE NOT is_marker DO NOTHING;
                 FOR r IN SELECT n.container_id, n.object_key, n.object_id, n.value_type FROM ins n
-                    WHERE n.state = 'Active' AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.object_id = n.object_id AND NOT e.is_marker)
+                    WHERE n.state = 'Active' AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.object_id = n.object_id AND e.is_marker IS NOT TRUE OFFSET 0)
                     ORDER BY n.version_seq
                 LOOP
                     PERFORM pepperx_entry_create(r.container_id, r.object_key, r.object_id,

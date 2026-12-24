@@ -296,6 +296,11 @@ namespace PepperX.Core.Memory.Engine
                 reply = CommandReply.Error(e.Message);
                 raised = true;
             }
+            catch (Exception e) when (KeyCommandErrors.IsKeyError(e))
+            {
+                reply = CommandReply.Error(KeyCommandErrors.TextOf(e)!);
+                raised = true;
+            }
             catch (ScriptAbortedException e)
             {
                 session.Abort(e);

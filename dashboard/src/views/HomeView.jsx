@@ -11,6 +11,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
+import useFocusRequest from '@hooks/useFocusRequest.js';
 import useFormatters from '@hooks/useFormatters.js';
 import { MISSING_VALUE } from '../i18n/formatters.js';
 import ActivityChart, { getTimeRange, rangeWindow } from '@components/ActivityChart.jsx';
@@ -21,17 +22,22 @@ import { AlertIcon } from '@components/Icons.jsx';
 import { MemoryGauge, TypeCountGrid } from '@components/DataTypePanels.jsx';
 import { ClusterMetric, StorageBanner, loadStorageGlance, storageAttention } from '@components/storage/HomeStorage.jsx';
 import { hitRate, memoryLevel } from '@utils/valueTypes.js';
+import { dismissKeyRenames, dismissedCount, keyRenamesPath, loadKeyRenameSummary } from '@utils/keyRenames.js';
 
 export default function HomeView() {
   const { t } = useTranslation();
-  const { client, mode } = useApp();
+  const { client, mode, endpoint, serverInfo } = useApp();
   const formatters = useFormatters();
   const navigate = useNavigate();
+  const focusAttention = useFocusRequest('home-attention');
 
   const [rangeId, setRangeId] = useState('day');
   const [stats, setStats] = useState(null);
   const [summary, setSummary] = useState(null);
   const [glance, setGlance] = useState(null);
+  // Keys the 0.7.0 upgrade renamed (F20): a line here until dismissed, remembered per controller.
+  const [renames, setRenames] = useState(null);
+  const [renamesDismissedAt, setRenamesDismissedAt] = useState(() => dismissedCount(endpoint));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -64,6 +70,26 @@ export default function HomeView() {
     void load(rangeId);
   }, [load, rangeId]);
 
+  useEffect(() => {
+    setRenamesDismissedAt(dismissedCount(endpoint));
+  }, [endpoint]);
+
+  // Read once the mode is known: a Memory controller starts empty and has nothing to rename. A failure leaves the line out.
+  const modeKnown = Boolean(serverInfo);
+  useEffect(() => {
+    let isCurrent = true;
+    setRenames(null);
+    if (!client || !modeKnown || mode === 'Memory') return undefined;
+    loadKeyRenameSummary(client)
+      .then((value) => {
+        if (isCurrent) setRenames(value);
+      })
+      .catch(() => {});
+    return () => {
+      isCurrent = false;
+    };
+  }, [client, modeKnown, mode]);
+
   const nodes = stats?.Nodes ?? [];
   const successRate = summary?.TotalCount > 0 ? summary.TotalSuccess / summary.TotalCount : null;
 
@@ -82,6 +108,26 @@ export default function HomeView() {
     }
   }
   attention.push(...storageLines);
+  if (renames && (renamesDismissedAt === null || renames.count > renamesDismissedAt)) {
+    attention.push({
+      key: 'key-renames',
+      message:
+        renames.containers === null
+          ? t('keyRenames.homeLineKeys', { count: renames.count })
+          : t('keyRenames.homeLine', {
+              count: renames.count,
+              containers: t('keyRenames.homeContainers', { count: renames.containers }),
+            }),
+      to: keyRenamesPath(),
+      linkLabel: t('keyRenames.review'),
+      onDismiss: () => {
+        dismissKeyRenames(endpoint, renames.count);
+        setRenamesDismissedAt(renames.count);
+        focusAttention();
+      },
+      dismissLabel: t('keyRenames.dismissLabel'),
+    });
+  }
   if (summary?.TotalFailure > 0) {
     attention.push({
       key: 'failures',
@@ -208,7 +254,7 @@ export default function HomeView() {
       </Card>
 
       <div className="split-grid">
-        <Card title={t('home.attention')}>
+        <Card title={t('home.attention')} titleId="home-attention">
           {attention.length === 0 ? (
             <p className="muted card-padded">{t('home.attentionNone')}</p>
           ) : (
@@ -217,7 +263,12 @@ export default function HomeView() {
                 <li key={item.key}>
                   <AlertIcon size={16} />
                   <span>{item.message}</span>
-                  <Link to={item.to}>{t('common.view')}</Link>
+                  <Link to={item.to}>{item.linkLabel ?? t('common.view')}</Link>
+                  {item.onDismiss ? (
+                    <button type="button" className="link-button" onClick={item.onDismiss} aria-label={item.dismissLabel}>
+                      {t('keyRenames.dismiss')}
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>

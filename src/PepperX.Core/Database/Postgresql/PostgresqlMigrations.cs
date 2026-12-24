@@ -244,7 +244,8 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(24, "File data path: multipart file attributes", FileDataPath()),
 
                 // FILE_PROTOCOLS_PLAN.md FP5.1 and FP13.1. New tables only: file protocol state (NFS and SMB) held cluster-wide (F11).
-                new SchemaMigration(25, "File protocol state: instances, clients, opens, share reservations, locks, caching grants, grace", FileProtocolState())
+                new SchemaMigration(25, "File protocol state: instances, clients, opens, share reservations, locks, caching grants, grace", FileProtocolState()),
+                new SchemaMigration(PostgresqlNamespaceOpsSchema.MigrationVersion, "Namespace operations: entry cache, file operations, rename, listing walk", PostgresqlNamespaceOpsSchema.Migration())
             };
         }
 

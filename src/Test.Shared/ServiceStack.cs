@@ -86,6 +86,11 @@ namespace Test.Shared
         public FileDataService FileData { get; private set; }
 
         /// <summary>
+        /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8).
+        /// </summary>
+        public FsNamespaceService Namespace { get; private set; }
+
+        /// <summary>
         /// The compactor (FP2.5). Not started: tests compact explicitly.
         /// </summary>
         public FileCompactionService Compactor { get; private set; }
@@ -148,6 +153,7 @@ namespace Test.Shared
             ManifestWriter = ManifestWriterService.For(db, storage, settings);
             if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushObjectAsync;
             FileData = new FileDataService(db, storage, writes, settings, null, nodeId);
+            Namespace = new FsNamespaceService(db, writes, deletes, settings);
             Compactor = new FileCompactionService(db, storage, writes, settings);
             writes.PieceListCommitted = Compactor.Enqueue;
         }
@@ -279,6 +285,7 @@ namespace Test.Shared
             stack.Target = TestTargetEnum.Memory;
             stack.MemoryStore = resolvedStore;
             stack.DataTypes = new MemoryDataTypeEngine(resolvedStore, events) { MaxJsonDocumentBytes = settings.Storage.MaxJsonDocumentBytes, RespSettings = settings.Resp };
+            stack.Namespace.KeyEngine = stack.DataTypes;
             return stack;
         }
 

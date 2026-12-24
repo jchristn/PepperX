@@ -108,8 +108,8 @@ namespace Test.Shared.Suites
             // "KeyBase64": "" and ?keyBase64= (empty) name the empty key on the command interface, which since 0.7.0 cannot be
             // written (F15) and reads as missing.
             string emptySet = (await PostAsync(path, "{\"KeyBase64\":\"\",\"Command\":\"SET\",\"Arguments\":[\"e\"]}", 400, ct)).GetRawText();
-            // Durable answers with the command error, Memory with the InvalidKey error; both refuse.
-            Check.True(emptySet.Contains("ERR invalid key ''", StringComparison.Ordinal) || emptySet.Contains("\"InvalidKey\"", StringComparison.Ordinal), "SET at the empty key through KeyBase64 \"\": " + emptySet);
+            // The same command error in both modes.
+            Check.True(emptySet.Contains("\"CommandError\"", StringComparison.Ordinal) && emptySet.Contains("ERR invalid key ''", StringComparison.Ordinal), "SET at the empty key through KeyBase64 \"\": " + emptySet);
             Same("{\"Reply\":null}", await PostAsync(path + "?keyBase64=", "{\"Command\":\"GET\"}", 200, ct), "an empty ?keyBase64= is the empty key");
             Same("{\"Reply\":null}", await PostAsync(path, "{\"Key\":\"\",\"KeyBase64\":\"\",\"Command\":\"GET\"}", 200, ct), "Key \"\" and KeyBase64 \"\" agree");
             Same("{\"Reply\":2}", await PostAsync(path, "{\"Command\":\"DBSIZE\"}", 200, ct), "two keys (the empty key was refused)");

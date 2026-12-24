@@ -104,6 +104,9 @@ namespace PepperX.Core.Database.Memory
         /// </summary>
         public ISnapshotMethods? Snapshots => _Snapshots;
 
+        /// <inheritdoc />
+        public INamespaceMethods? Namespace => _Namespace;
+
         /// <summary>
         /// The store this driver adapts.
         /// </summary>
@@ -120,6 +123,7 @@ namespace PepperX.Core.Database.Memory
         #region Private-Members
 
         private readonly MemoryStore _Store;
+        private readonly MemoryNamespaceMethods _Namespace;
         private readonly bool _OwnsStore;
         private readonly MemoryContainerMethods _Containers;
         private readonly MemoryExtentMethods _Extents;
@@ -146,6 +150,7 @@ namespace PepperX.Core.Database.Memory
             _OwnsStore = ownsStore;
             _Containers = new MemoryContainerMethods(store);
             _Extents = new MemoryExtentMethods(store);
+            _Namespace = new MemoryNamespaceMethods(store);
             _ReadLeases = new MemoryReadLeaseMethods(store);
             _Nodes = new MemoryNodeMethods(store);
             _RequestHistory = new MemoryRequestHistoryMethods(store);

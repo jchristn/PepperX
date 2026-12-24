@@ -62,6 +62,8 @@ const ROUTES = [
   ['snapshots', '/data/snapshots'],
   ['container-snapshots', '/data/containers/telemetry/snapshots'],
   ['container-lineage', '/data/containers/telemetry/lineage'],
+  ['container-key-renames', '/data/containers/telemetry/key-renames'],
+  ['key-renames', '/files/key-renames'],
   ['node', '/node'],
   ['capacity', '/node/capacity'],
   ['clients', '/node/clients'],

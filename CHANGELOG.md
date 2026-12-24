@@ -12,7 +12,7 @@ All notable changes to PepperX are documented here. The format follows
   (one per key, shared by its versions) and the default POSIX attributes (0644, owner and group 0); every container gets a root object ID
   and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_segments`,
   `cluster_features`. The `object_id` backfill rewrites `extents` once, so a large table takes time to migrate.
-- **Migration 23 (file protocol state) adds tables and moves no data**: `fs_state_instances`, `fs_clients`, `fs_opens`,
+- **Migration 25 (file protocol state) adds tables and moves no data**: `fs_state_instances`, `fs_clients`, `fs_opens`,
   `fs_share_reservations`, `fs_locks`, `fs_lock_owners`, `fs_caching_grants`, `fs_smb_files`, `fs_break_requests`, `fs_grace`,
   `fs_reclaims`, and two sequences.
 - **Inline and multi-piece content waits for the whole cluster.** Until every live controller reports the `content-forms-1` capability in
@@ -29,7 +29,11 @@ All notable changes to PepperX are documented here. The format follows
 - **Writes refuse keys that cannot be file paths** (F15): an empty key or part (`a//b`), a leading `/`, a `.` or `..` part, NUL, a part
   over 255 bytes, a key inside a file (`a/b` when `a` is a file), a file where a folder is (`a` when `a/b` exists), and content under a
   key ending in `/`. REST answers `400 InvalidKey` with `Context.Reason`, S3 `400 InvalidObjectName`, RESP
-  `ERR invalid key '<key>': <reason>`. Clients that stored such keys in 0.6.x must change them.
+  `ERR invalid key '<key>': <reason>` (REST `/command` answers `400 CommandError` with the same text in Durable and Memory mode). Clients
+  that stored such keys in 0.6.x must change them. This is a deliberate difference from Redis, listed in
+  [RESP_COMPATIBILITY.md](docs/RESP_COMPATIBILITY.md); the Redis comparison suites report those cases as known incompatibilities.
+- **Migration 26 (namespace operations) adds functions and moves no data.** It also lets a symbolic link's name resolve as the string
+  holding its target, and lets a link's entry follow its object like a file's.
 
 ### Added
 
@@ -73,6 +77,32 @@ All notable changes to PepperX are documented here. The format follows
   one query. Every existing listing, versioning, snapshot, backup, and RESP behavior is unchanged.
 - **Case-insensitive containers** (F14): a container created with `NameCase: Insensitive` refuses a name that differs only in case from
   one in the same folder (`409 NameCaseConflict`, S3 `OperationAborted`, RESP `ERR`), and keeps the spelling it was written with.
+- **Per-node entry cache** (FP3.2): a read by key checks the object ID this controller last resolved for the key against the
+  container's namespace generation, which every rename or removal of a live name bumps, instead of walking the folders again.
+  Deletes, expiries, snapshot rollbacks, and backup restores clear the affected entries through the object event bus.
+  `Files.EntryCacheEntries` (default 100000, 0 turns the cache off, live; `PEPPERX_FILES_ENTRY_CACHE_ENTRIES`).
+- **Namespace operations by path** (FP3.5, internal; the NFS and SMB frontends and the node filesystem API are their users): create a
+  file, a folder (the zero-byte key `path/`, mode `Files.DefaultDirectoryMode`), or a symbolic link (a string holding its target,
+  content type `inode/symlink`); hard link (Durable mode; the object's `nlink` counts its names); remove (a name of an object with other
+  names goes alone, the last deletes the object); and rmdir of an empty folder. Errors: `AlreadyExists`, `NotFound`, `NotADirectory`,
+  `IsADirectory`, `NotAFile`, `NotEmpty`. Memory mode offers all but hard links.
+- **Rename and readdir** (FP3.6, FP3.7, internal for the file protocols): a rename moves one entry (a folder takes everything under it,
+  the objects keep their IDs), refuses a move into the moved folder (`RenameCycle`) and a taken name unless replacing (a file over a
+  file, a folder over an empty folder), and locks the folders involved in object ID order. The current rows of the moved objects take
+  the new keys in the same transaction, so every reader by key and the search change log see the new names at once. Readdir pages a
+  folder by entry ID, a cookie a rename or a new name never moves. Memory mode renames key by key.
+- **Setattr and history by object** (FP3.8, internal): change a name's mode, owner, group, times, and Windows attributes (an implicit
+  folder gets its own key `path/` first). A rename moves the object's versions and delete markers with its name, so
+  `ListObjectVersions` shows an object's whole history under its current name, and a write to a deleted name continues the object.
+- **Listings and SCAN over the entry tree** (FP3.7): a key-ordered listing of one container (S3 `ListObjectsV2` and `ListObjects`
+  with or without a delimiter, `StartAfter`, continuation tokens, and the REST key-ordered listing) walks the entry tree in byte order
+  of the full key, a folder sorting as its name and `/`; an explicit folder is its own key before its children. S3 listings no longer
+  count the matching keys on every page. RESP `SCAN` in Durable mode walks names in entry ID order: its cursor is an entry ID, which a
+  rename does not change, so a key that exists for the whole scan is returned even if it is renamed meanwhile (cursor values are no
+  longer below 2^32).
+- **`ListingOrderSuite`** (FP3.9): the listing over the entry tree equals a byte-order sort of the full keys for names that sort around
+  `/` (`!`, `-`, `.`, `0`, `~`, 0x01, multi-byte UTF-8), explicit and implicit folders, every page size, prefix, and start key, after
+  folder renames, and through S3 `ListObjectsV2` with a delimiter, `StartAfter`, and continuation tokens, in Durable and Memory mode.
 - **Key renames list**: `GET /v1.0/admin/key-renames` and `POST /v1.0/admin/key-renames/enumerate` (filters by container, rule, and
   time; continuation tokens; `Accept: text/csv`), in the C#, Python, and JavaScript SDKs and the Postman collection.
 
@@ -117,6 +147,20 @@ All notable changes to PepperX are documented here. The format follows
   can be raised for one-off runs with `PEPPERX_FSDATA_SEQUENTIAL_BYTES`, `PEPPERX_FSDATA_LARGE_OBJECT_BYTES`, and `PEPPERX_FSDATA_SYNC_BYTES`.
 
 ### Fixed
+
+- **Writes inside a long transaction (a script, MULTI) slowed down with every key they wrote** (regression in this release): a
+  statement that finds a key's object compared each candidate row with the namespace lookup. The lookup now runs once per statement.
+  A script that sets 1,000 strings and 1,000 hashes took about 31 s and now takes about 12 s (T-SRAC-15).
+- **A large insert, FLUSHDB or FLUSHALL could take minutes in a new database** (regression in this release): the name triggers and the
+  FLUSHDB sweep of names joined against tables whose statistics did not yet know the new rows, and read a whole index for each row.
+  They now look each name up by object ID. Migration 26 re-creates both functions. FLUSHDB and FLUSHALL of 50,000 keys in MULTI now
+  reply in about 1 s again (T-FLSH-01, T-SRAC-14).
+
+- **Memory mode took a key for a folder when a sibling named key plus `0` existed** (`w0/1` refused beside `w0/10`, F15 regression in
+  this release): the folder check counted the upper bound of its range. It now looks only at the first key under `key/`, which also
+  makes the check constant time instead of counting the folder.
+- **Warden had no scope row for the key renames routes** (`GET /v1.0/admin/key-renames`, `POST /v1.0/admin/key-renames/enumerate`), so
+  it denied them; both are system-administrator reads.
 
 - **File attributes are committed with the write.** The `x-pepperx-file-*` headers of a raw REST `PUT` and an S3 `PutObject`, and
   `FileAttributes` sent with labels, tags, or a metadata object to `PUT .../object/metadata`, are applied in the transaction that commits
