@@ -131,6 +131,12 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **Memory mode took a key for a folder when a sibling named key plus `0` existed** (`w0/1` refused beside `w0/10`, F15 regression in
+  this release): the folder check counted the upper bound of its range. It now looks only at the first key under `key/`, which also
+  makes the check constant time instead of counting the folder.
+- **Warden had no scope row for the key renames routes** (`GET /v1.0/admin/key-renames`, `POST /v1.0/admin/key-renames/enumerate`), so
+  it denied them; both are system-administrator reads.
+
 - **File attributes are committed with the write.** The `x-pepperx-file-*` headers of a raw REST `PUT` and an S3 `PutObject`, and
   `FileAttributes` sent with labels, tags, or a metadata object to `PUT .../object/metadata`, are applied in the transaction that commits
   the write, so no reader sees the version with the defaults first and the change counter moves once (they were a second transaction).

@@ -570,7 +570,7 @@ namespace PepperX.Core.Memory
             {
                 if (_Entries.ContainsKey(path)) return new InvalidKeyException(key, InvalidKeyReasonEnum.IsFile, path);
             }
-            else if (_KeyIndex.GetViewBetween(key + "/", key + "0").Count > 0)
+            else if (HasKeysUnderLocked(key + "/"))
             {
                 return new InvalidKeyException(key, InvalidKeyReasonEnum.IsFolder, key);
             }
@@ -583,6 +583,17 @@ namespace PepperX.Core.Memory
                 }
             }
             return null;
+        }
+
+        // Whether any key starts with the folder prefix (which ends in '/'). The view's upper bound ('0', the byte after '/') is
+        // inclusive, so the key equal to it (a sibling such as "w0/10" for "w0/1/") is in the view: only its first key decides.
+        private bool HasKeysUnderLocked(string folderPrefix)
+        {
+            if (_KeyIndex.Count == 0) return false;
+            string high = folderPrefix.Substring(0, folderPrefix.Length - 1) + "0";
+            SortedSet<string> view = _KeyIndex.GetViewBetween(folderPrefix, high);
+            string? first = view.Min;
+            return first != null && first.StartsWith(folderPrefix, StringComparison.Ordinal);
         }
 
         internal bool AddEntryLocked(MemoryEntry entry)

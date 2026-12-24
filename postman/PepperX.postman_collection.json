@@ -27671,15 +27671,16 @@
               "id": "0af5b97a-2fca-5850-bf07-eb089a3a2d0e"
             },
             {
-              "name": "SET the empty key (\"Key\": \"\")",
+              "name": "SET the empty key (\"Key\": \"\") is refused (400)",
               "event": [
                 {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                      "pm.test(\"Reply is 'OK'\", function () { pm.expect(pm.response.json().Reply).to.eql(\"OK\"); });"
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is CommandError\", function () { pm.expect(pm.response.json().Error).to.eql(\"CommandError\"); });",
+                      "pm.test(\"Message names the key rule\", function () { pm.expect(pm.response.json().Message).to.include(\"ERR invalid key ''\"); });"
                     ]
                   }
                 }
@@ -27704,7 +27705,10 @@
                     "command"
                   ]
                 },
-                "description": "`\"Key\": \"\"` is the empty key, a valid key as in Redis. An absent or null `Key` means a keyless command.",
+                "description": {
+                  "content": "`\"Key\": \"\"` is the empty key, which is not a file path, so it is refused on every interface (F15), as RESP refuses it with `ERR invalid key '': ...`. An absent or null `Key` means a keyless command.",
+                  "type": "text/plain"
+                },
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"Key\": \"\",\n  \"Command\": \"SET\",\n  \"Arguments\": [\n    \"empty-key-value\"\n  ]\n}",
@@ -27763,7 +27767,7 @@
               "id": "6dc8c521-dba5-576e-b747-2430c517fdca"
             },
             {
-              "name": "GET the empty key",
+              "name": "GET the empty key (no such key)",
               "event": [
                 {
                   "listen": "test",
@@ -27771,7 +27775,7 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                      "pm.test(\"Reply is the value\", function () { pm.expect(pm.response.json().Reply).to.eql(\"empty-key-value\"); });"
+                      "pm.test(\"Reply is null\", function () { pm.expect(pm.response.json().Reply).to.eql(null); });"
                     ]
                   }
                 }
@@ -27863,7 +27867,7 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                      "pm.test(\"Counts keys\", function () { pm.expect(pm.response.json().Reply).to.be.at.least(2); });"
+                      "pm.test(\"Counts keys\", function () { pm.expect(pm.response.json().Reply).to.be.at.least(1); });"
                     ]
                   }
                 }
@@ -29143,7 +29147,7 @@
               "id": "3fff629d-3af0-52cc-99a5-b02c186c273a"
             },
             {
-              "name": "List objects (binary and empty keys)",
+              "name": "List objects (binary keys)",
               "event": [
                 {
                   "listen": "test",
@@ -29153,7 +29157,7 @@
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const objs = pm.response.json().Objects;",
                       "pm.test(\"Binary key listed with Key null and KeyBase64\", function () { const o = objs.find(function (x) { return x.KeyBase64 === \"Ym8v/w==\"; }); pm.expect(o).to.be.an(\"object\"); pm.expect(o.Key).to.eql(null); });",
-                      "pm.test(\"Empty key listed as Key \\\"\\\"\", function () { const e = objs.find(function (x) { return x.Key === \"\"; }); pm.expect(e).to.be.an(\"object\"); pm.expect(e).to.not.have.property(\"KeyBase64\"); });",
+                      "pm.test(\"No empty key\", function () { pm.expect(objs.find(function (x) { return x.Key === \"\"; })).to.eql(undefined); });",
                       "pm.test(\"Text keys have no KeyBase64\", function () { objs.filter(function (x) { return typeof x.Key === \"string\"; }).forEach(function (x) { pm.expect(x.KeyBase64 === undefined || x.KeyBase64 === null).to.eql(true); }); });"
                     ]
                   }
@@ -29316,7 +29320,7 @@
               "id": "889d124c-ee13-5c71-800f-e3bd4cbc45a6"
             },
             {
-              "name": "Delete the empty key (DEL)",
+              "name": "Delete the empty key (DEL, nothing to delete)",
               "event": [
                 {
                   "listen": "test",
@@ -29324,7 +29328,7 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
-                      "pm.test(\"Deleted one key\", function () { pm.expect(pm.response.json().Reply).to.eql(1); });"
+                      "pm.test(\"Deleted no key\", function () { pm.expect(pm.response.json().Reply).to.eql(0); });"
                     ]
                   }
                 }
