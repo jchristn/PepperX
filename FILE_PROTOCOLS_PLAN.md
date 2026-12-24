@@ -1,6 +1,6 @@
 # PepperX File Protocols Plan: NFS and SMB
 
-Status: **In progress** on `feature/v0.7.0` (drafted 2026-12-18; storage model rewritten 2026-12-23). The library gates
+Status: **In progress** on `feature/v0.7.0` (OpenNFS 0.3.1 and OpenCIFS 0.3.1 released 2026-12-23) (drafted 2026-12-18; storage model rewritten 2026-12-23). The library gates
 L1 to L7 shipped in OpenNFS 0.3.0 and OpenCIFS 0.3.0 on 2026-12-23. [Decisions](#decisions) F1 to F20 are answered; library gates L8 to L11 (OpenNFS and OpenCIFS 0.4.0) were added.
 
 This plan adds NFS and SMB (CIFS) as frontends to PepperX, on a node (the unauthenticated part of the system, where
@@ -88,7 +88,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L8 | OpenNFS: delegations with external grant checks and recall | L3 | L | In progress (2026-12-23) |
 | L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
-| L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Not started |
+| L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | In progress (2026-12-23) |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (FP3.1, FP3.3, FP3.4 merged 2026-12-23) |
