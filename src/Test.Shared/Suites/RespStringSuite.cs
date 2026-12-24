@@ -577,7 +577,8 @@ MSET {p}a """" {p}b """"
 MGET {p}a {p}b
 GETSET {p}a x
 "));
-            // The empty key (D40, M24-03): database 13 under the parity runner's cross-run lock.
+            // The empty key (D40, M24-03): database 13 under the parity runner's cross-run lock. Since 0.7.0 PepperX refuses
+            // the empty key (F15), so the script carries a known incompatibility and the case is listed as skipped.
             cases.Add(RedisParityRunner.Case(SuiteId, "T-STR-51", "T-STR-51: The empty key", EmptyKeySuite.StringScript("T-STR-51")));
 
             cases.Add(P("T-STR-52", "Size boundary: offsets and lengths beyond proto-max-bulk-len are refused", @"

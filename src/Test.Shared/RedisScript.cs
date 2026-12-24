@@ -52,6 +52,15 @@ namespace Test.Shared
         public bool MemoryOnly { get; set; } = false;
 
         /// <summary>
+        /// Why the script is a known incompatibility with Redis, or null when it is compared. A script that names a key
+        /// PepperX refuses on purpose (since 0.7.0 every key is a file path, FILE_PROTOCOLS_PLAN.md F15) gets the reason
+        /// from <see cref="RedisParityRunner.KnownIncompatibilityReason"/>; <see cref="RedisParityRunner.Case(string, string, string, RedisScript[])"/>
+        /// then reports its case as skipped with that reason instead of failing it, and
+        /// <see cref="RedisParityRunner.CheckAsync"/> refuses to compare it.
+        /// </summary>
+        public string? KnownIncompatibility { get; set; } = null;
+
+        /// <summary>
         /// Every script created in this process, in creation order: the parity fixtures the generic key-position test
         /// (T-BIN-93) reads its commands from.
         /// </summary>

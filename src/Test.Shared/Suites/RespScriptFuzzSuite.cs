@@ -191,12 +191,15 @@ namespace Test.Shared.Suites
 
         #region Private-Methods
 
+        // Since 0.7.0 a key cannot hold NUL (F15): PepperX refuses such a key, a known incompatibility with Redis. So only
+        // the elements without NUL get a weight key; an element holding NUL finds no weight on either server. The weights
+        // live under sfz:v, not sfz:w, so the NUL-holding weight keys earlier runs left on Redis are never read.
         private static string[] Sorts()
         {
             List<string> scripts = new List<string>();
-            foreach (string options in new string[] { "", ", 'DESC'", ", 'LIMIT', 0, 6", ", 'LIMIT', 1, 2", ", 'BY', 'sfz:w*'", ", 'BY', 'sfz:w*', 'DESC'", ", 'STORE', 'sfz:d'", ", 'BY', 'sfz:w*', 'STORE', 'sfz:d'" })
+            foreach (string options in new string[] { "", ", 'DESC'", ", 'LIMIT', 0, 6", ", 'LIMIT', 1, 2", ", 'BY', 'sfz:v*'", ", 'BY', 'sfz:v*', 'DESC'", ", 'STORE', 'sfz:d'", ", 'BY', 'sfz:v*', 'STORE', 'sfz:d'" })
             {
-                scripts.Add("redis.call('del', 'sfz:l', 'sfz:d') for _, k in ipairs({'a\\0z', 'a\\0b', 'a', 'a\\0c', 'B', 'b'}) do redis.call('rpush', 'sfz:l', k) redis.call('set', 'sfz:w' .. k, 'x\\0' .. k) end "
+                scripts.Add("redis.call('del', 'sfz:l', 'sfz:d') for _, k in ipairs({'a\\0z', 'a\\0b', 'a', 'a\\0c', 'B', 'b'}) do redis.call('rpush', 'sfz:l', k) if not string.find(k, '\\0', 1, true) then redis.call('set', 'sfz:v' .. k, 'x\\0' .. k) end end "
                     + "local v = redis.call('sort', 'sfz:l', 'ALPHA'" + options + ") if type(v) == 'number' then v = redis.call('lrange', 'sfz:d', 0, -1) end return v");
             }
             return scripts.ToArray();

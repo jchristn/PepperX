@@ -25,6 +25,7 @@ redis-cli -p 6379 COMMAND DOCS PEPPERX.SNAPSHOT.SELECT
 - [Subcommands not implemented](#subcommands-not-implemented)
 - [Commands not supported](#commands-not-supported)
 - [Behavior that differs from Redis](#behavior-that-differs-from-redis)
+- [Keys that are not file paths](#keys-that-are-not-file-paths)
 - [Commands beyond Redis](#commands-beyond-redis)
   - [`PEPPERX.SELECT`](#pepperxselect)
   - [`PEPPERX.SNAPSHOT.SELECT`](#pepperxsnapshotselect)
@@ -73,7 +74,7 @@ Support levels used below:
 | Inline commands, pipelining | Complete | |
 | PROXY protocol v2 | Addition | For a TCP load balancer in front of the listener. See [Behind a TCP load balancer](RESP_API.md#behind-a-tcp-load-balancer-proxy-protocol-v2) |
 | TLS | None on a controller | Terminate TLS at Warden or a load balancer |
-| Keys | Complete | Byte strings, the empty key included, in both modes. Durable mode caps a key at `Storage.MaxKeyBytes` (1024 bytes by default). See [Keys and values](RESP_API.md#keys-and-values) |
+| Keys | Complete, with refusals | Byte strings, compared byte for byte, in both modes. Since 0.7.0 a key must also be a file path, so the empty key, NUL, and the other forms in [Keys that are not file paths](#keys-that-are-not-file-paths) are refused, unlike Redis. Durable mode caps a key at `Storage.MaxKeyBytes` (1024 bytes by default). See [Keys and values](RESP_API.md#keys-and-values) |
 | Bulk argument size | Complete | `Resp.MaxValueBytes` (64 MiB by default), reported as `proto-max-bulk-len` |
 
 ---
@@ -163,6 +164,7 @@ The differences, by area:
 
 | Area | Difference | Details |
 |---|---|---|
+| Keys | Since 0.7.0 every key is a file path: the empty key, NUL, `a//b`, a leading `/`, a `.` or `..` part, a part over 255 bytes, and file/folder clashes are refused | [Keys that are not file paths](#keys-that-are-not-file-paths) |
 | Numbers | `INCRBYFLOAT` and `HINCRBYFLOAT` add in decimal (28 digits), so `0.1` plus `0.2` is `0.3`; beyond about 7.9e28 as 64-bit doubles | [Strings](RESP_API.md#strings) |
 | Expiry | The latest expiry is the end of the year 9999; a later one is stored as that moment | [Expiry](RESP_API.md#expiry) |
 | Encodings | `SADD` and `ZADD` do not use the argument count as a size hint, and a list is modelled as one quicklist node; both only affect `OBJECT ENCODING` | [Sets](RESP_API.md#sets) |
@@ -185,6 +187,7 @@ Errors that only PepperX sends, beyond Redis's own:
 
 | Error | When |
 |---|---|
+| `ERR invalid key '<key>': <reason>` | A command that writes or renames to a key that cannot be a file path. See [Keys that are not file paths](#keys-that-are-not-file-paths) |
 | `ERR key exceeds Storage.MaxKeyBytes (1024 bytes) in Durable mode` | A command that creates or renames a key longer than the limit (the configured value is quoted) |
 | `ERR Cannot write: policy '...' needs ...` / `ERR Cannot read object '...'` | Durable mode, too few storage nodes reachable. Nothing was stored; retry later |
 | `ERR message exceeds 7900 bytes in Durable mode` | `PUBLISH` or `SPUBLISH` of a larger message |
@@ -193,6 +196,56 @@ Errors that only PepperX sends, beyond Redis's own:
 | `ERR PepperX has no script debugger` | `SCRIPT DEBUG YES` or `SYNC` |
 | `ERR invalid container name: ...` | [`PEPPERX.SELECT`](#pepperxselect) with a name that breaks the naming rules |
 | `READONLY You can't write against a read only snapshot. ...` | A write in a [snapshot session](#pepperxsnapshotselect) |
+
+---
+
+## Keys that are not file paths
+
+Since 0.7.0 every key is also a file path, on every protocol, RESP included (`FILE_PROTOCOLS_PLAN.md` F15): the same
+object is reachable as `a/b/c.txt` over REST, S3, NFS, and SMB, so a key has to be a name those protocols can hold.
+Redis accepts any byte string as a key. PepperX refuses the forms below on purpose. This is a deliberate incompatibility
+with Redis, not a gap that a later release will close.
+
+| Refused key | Example | Reason in the reply |
+|---|---|---|
+| The empty key | `SET "" v` | `it is empty; name the object` |
+| A NUL byte anywhere | `SET "a\x00b" v` | `it contains a NUL byte` |
+| An empty part between two slashes | `SET a//b v` | `it has an empty part between two slashes; write 'a/b' or name the part` |
+| A leading `/` | `SET /a v` | `it starts with '/'; keys are relative, write 'a/b'` |
+| A `.` or `..` part | `SET a/./b v`, `SET a/.. v`, `SET . v` | `a part is '.' or '..'` |
+| A part over 255 bytes (UTF-8) | `SET <300 bytes> v` | `part '<part>' is 300 bytes, over the 255-byte limit` |
+| A key inside a key that holds a value | `SET a/b v` when `a` exists | `'a' is a file, so nothing can be inside it` |
+| A key that is already a folder of other keys | `SET a v` when `a/b` exists | `'a' is a folder, so it cannot also be a file` |
+| Content under a key ending in `/` | `SET a/ v` | `a key ending in '/' is a folder and cannot hold content` |
+
+The reply is one error, `ERR invalid key '<key>': <reason>`, with the key shown printable (a NUL byte appears as
+`\x00`, a long key is cut short with `...`). For example:
+
+```
+127.0.0.1:6379> SET logs//a.txt v
+(error) ERR invalid key 'logs//a.txt': it has an empty part between two slashes; write 'a/b' or name the part
+127.0.0.1:6379> SET "" v
+(error) ERR invalid key '': it is empty; name the object
+```
+
+What it means for commands:
+
+- **Writes and renames** to such a key (`SET`, `HSET`, `RPUSH`, `RENAME`, `COPY`, `RESTORE`, the `STORE` forms, and
+  every other command that creates a key) fail with the error and change nothing.
+- **Reads** of such a key (`GET`, `EXISTS`, `TYPE`, `TTL`, and the rest) find nothing, as for a missing key, because
+  no such key can exist.
+- Keys made only of other bytes keep working as in Redis: invalid UTF-8, control bytes other than NUL, spaces, `:`,
+  and any other character, as long as each `/`-separated part is a valid name.
+- Keys stored by 0.6.x that broke these rules were renamed by the upgrade and are listed by
+  `GET /v1.0/admin/key-renames`; see [Binary keys and the empty key](REST_API.md#binary-keys-and-the-empty-key).
+
+Clients that store keys PepperX refuses (an empty key, a NUL byte, or a separator scheme with `//`) need their key
+names changed before they move to PepperX. Clients that use `:` or single `/` separators are unaffected, except
+for file/folder clashes such as `user` and `user/1` both holding values.
+
+The [parity suites](RESP_API.md#how-parity-is-tested) list the Redis comparison cases that use these key forms as
+skipped with the reason `Known incompatibility (F15): <form> is not a valid key in PepperX` instead of running them;
+the refusals themselves are tested against PepperX alone.
 
 ---
 
