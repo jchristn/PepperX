@@ -62,6 +62,10 @@ All notable changes to PepperX are documented here. The format follows
   protocols change (NFS and SMB listeners on controllers in Memory, single-node, and scale-out Durable stacks; Switchboard source-hash
   and least-connections balancing; Warden terminating NFS and SMB and calling the controllers' filesystem API; Memory behind Warden).
   Target diagrams stay in `design/` until the code ships.
+- **File protocols model and flow diagrams** (`design/files/ARCHITECTURE.md`, FP24.3): the unified storage model (object rows, piece
+  lists, the entry tree, manifests, and extents), a partial write through the write-back buffer to a committed piece list, lock, open,
+  and caching-grant state across controllers in PostgreSQL with a recall, and the Warden NFS and SMB path (identity, authorization,
+  tenant mapping) with one write end to end.
 
 ## [0.6.0] - 2026-12-21
 
