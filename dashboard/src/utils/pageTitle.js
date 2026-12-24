@@ -33,7 +33,12 @@ export function pageLabelKey(pathname) {
 }
 
 /** The title of each page of one container (`/data/containers/<name>[/<page>]`). */
-const CONTAINER_PAGES = { '': 'objects.title', snapshots: 'snapshots.containerTitle', lineage: 'snapshots.lineageTitle' };
+const CONTAINER_PAGES = {
+  '': 'objects.title',
+  snapshots: 'snapshots.containerTitle',
+  lineage: 'snapshots.lineageTitle',
+  'key-renames': 'keyRenames.containerTitle',
+};
 
 /** What the page at `pathname` is called, or null. */
 export function pageLabel(t, pathname) {

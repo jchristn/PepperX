@@ -3,7 +3,8 @@
  *
  * Short and grouped: related pages sit under one entry as tabs (`utils/navigation.js`), so Data holds containers,
  * objects, uploads, search, query, and backups, Storage holds the pages about how safe the data is, and Node holds
- * capacity, clients, and settings. Cluster lists controllers and storage nodes on one page. An entry stays
+ * capacity, clients, and settings. File sharing holds the keys the 0.7.0 upgrade renamed (and, later, the
+ * NFS exports, SMB shares, and SMB accounts). Cluster lists controllers and storage nodes on one page. An entry stays
  * active on every tab and detail page under it.
  */
 
@@ -18,6 +19,7 @@ import {
   ChevronRightIcon,
   ContainerIcon,
   ExplorerIcon,
+  FolderIcon,
   HomeIcon,
   NodeIcon,
   SettingsIcon,
@@ -44,6 +46,7 @@ const GROUPS = [
     items: [
       { to: '/cluster', labelKey: 'nav.cluster', Icon: NodeIcon },
       { to: '/storage', labelKey: 'nav.storage', Icon: CapacityIcon },
+      { to: '/files', labelKey: 'nav.files', Icon: FolderIcon },
       { to: '/node', labelKey: 'nav.node', Icon: SettingsIcon },
     ],
   },

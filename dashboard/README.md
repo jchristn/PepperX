@@ -35,9 +35,10 @@ src/
   utils/
     api.js            ApiClient, the single point of backend access.
     snapshots.js      Snapshot helpers, and the route inventory of the Snapshots pages.
+    keyRenames.js     Renamed keys: links, the Home line and its dismissal, whether a container has any.
     analytics.js      Analytics tab keys, protocol colors, URL parsing, window arithmetic.
     analyticsMock.js  Dev-only mock of /v1.0/admin/analytics, also used by the tests.
-    navigation.js     Sections (Data, Node), their tabs, and the old URLs that redirect to them.
+    navigation.js     Sections (Data, Storage, File sharing, Node), their tabs, and the old URLs that redirect to them.
     valueTypes.js     Value types, envelopes, notification flags, geohashes, command replies.
     search.js         FT.SEARCH and FT.AGGREGATE builders.
     snippets.js       Client snippets for the Connect page.
@@ -84,9 +85,10 @@ history) have a checkbox column with a select-all for the page, a bar with the c
 and "Clear selection", a confirmation that names the count, and a list of the rows that could not be
 deleted and why (they stay selected).
 
-**Related pages are tabs, not sidebar entries.** The sidebar has seven entries: Home, Data, Analytics,
-API Explorer, Cluster, Storage, and Controller. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
-Query, Backups, and Snapshots; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; Controller
+**Related pages are tabs, not sidebar entries.** The sidebar has eight entries: Home, Data, Analytics,
+API Explorer, Cluster, Storage, File sharing, and Controller. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
+Query, Backups, and Snapshots; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; File sharing
+(`/files/<tab>`) holds Renamed keys (NFS exports, SMB shares, and SMB accounts join it when they are built); Controller
 (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own URL
 (`SectionTabs.jsx`), so back, forward, and bookmarks land on it; the section URL opens the first tab. The
 old top-level URLs (`/containers`, `/containers/:container`, `/capacity`, `/settings#analytics-settings`,
@@ -359,11 +361,29 @@ Undelete, which deletes the marker by its version ID. Delete markers offer no do
 its version ID answers 405. Capacity shows each container's noncurrent figures, and the backup form has
 "Include all versions". Strings live under `versioning.*`.
 
+## Renamed keys
+
+The keys the 0.7.0 upgrade renamed so every key is also a valid file path (F20, `design/files/UX.md` U13), from
+`GET /v1.0/admin/key-renames`. They show in three places:
+
+- **File sharing > Renamed keys** (`KeyRenamesView`, `/files/key-renames`): container, old key, new key, rule, and when,
+  filtered by container and rule (`?container=` and `?rule=`, so other pages can link to a filtered list), paged by
+  continuation token. **Download CSV** asks the same route with `Accept: text/csv` for every matching row. An old key that
+  was not text (not UTF-8, or with a NUL byte) is shown in its quoted form with a (Binary) badge. Row menu: Copy old key,
+  Copy new key, Open object (the Objects view at the new key), View JSON.
+- **A container's Renamed keys tab** (`/data/containers/:c/key-renames`, the same view with the container fixed), shown in
+  `ContainerTabs` only when that container has renames. A Memory controller is not asked: it has nothing to rename.
+- **Home**: a "Needs attention" line with the count of keys and containers and a link to the list, until dismissed. The
+  dismissal is kept per controller in local storage, with the count it was dismissed at, so more renames bring it back.
+
+Strings live under `keyRenames.*`.
+
 ## Snapshots, clones, and lineage
 
 Container snapshots (`archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN12). Which page calls which route is listed at the top of
 `utils/snapshots.js`. A container's pages have their own tabs under the header (`components/snapshots/ContainerTabs.jsx`):
-Objects (`/data/containers/:c`), Snapshots (`.../snapshots`), and Lineage (`.../lineage`); the Containers row menu opens
+Objects (`/data/containers/:c`), Snapshots (`.../snapshots`), Lineage (`.../lineage`), and, when there are any, Renamed keys
+(`.../key-renames`, see [Renamed keys](#renamed-keys)); the Containers row menu opens
 the last two, and its Create snapshot and Create clone open the dialogs of the Snapshots tab where it is.
 
 - **Snapshots tab** (`ContainerSnapshotsView`): the space split from `snapshot-space` (live, held only by snapshots,
