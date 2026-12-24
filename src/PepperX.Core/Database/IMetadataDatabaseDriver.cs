@@ -132,6 +132,11 @@ namespace PepperX.Core.Database
         EntryCache? EntryCache => null;
 
         /// <summary>
+        /// Namespace methods (FP3): names, links, and folders.
+        /// </summary>
+        INamespaceMethods? Namespace => null;
+
+        /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

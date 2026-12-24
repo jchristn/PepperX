@@ -12,7 +12,7 @@ All notable changes to PepperX are documented here. The format follows
   (one per key, shared by its versions) and the default POSIX attributes (0644, owner and group 0); every container gets a root object ID
   and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_segments`,
   `cluster_features`. The `object_id` backfill rewrites `extents` once, so a large table takes time to migrate.
-- **Migration 23 (file protocol state) adds tables and moves no data**: `fs_state_instances`, `fs_clients`, `fs_opens`,
+- **Migration 25 (file protocol state) adds tables and moves no data**: `fs_state_instances`, `fs_clients`, `fs_opens`,
   `fs_share_reservations`, `fs_locks`, `fs_lock_owners`, `fs_caching_grants`, `fs_smb_files`, `fs_break_requests`, `fs_grace`,
   `fs_reclaims`, and two sequences.
 - **Inline and multi-piece content waits for the whole cluster.** Until every live controller reports the `content-forms-1` capability in
@@ -29,7 +29,11 @@ All notable changes to PepperX are documented here. The format follows
 - **Writes refuse keys that cannot be file paths** (F15): an empty key or part (`a//b`), a leading `/`, a `.` or `..` part, NUL, a part
   over 255 bytes, a key inside a file (`a/b` when `a` is a file), a file where a folder is (`a` when `a/b` exists), and content under a
   key ending in `/`. REST answers `400 InvalidKey` with `Context.Reason`, S3 `400 InvalidObjectName`, RESP
-  `ERR invalid key '<key>': <reason>`. Clients that stored such keys in 0.6.x must change them.
+  `ERR invalid key '<key>': <reason>` (REST `/command` answers `400 CommandError` with the same text in Durable and Memory mode). Clients
+  that stored such keys in 0.6.x must change them. This is a deliberate difference from Redis, listed in
+  [RESP_COMPATIBILITY.md](docs/RESP_COMPATIBILITY.md); the Redis comparison suites report those cases as known incompatibilities.
+- **Migration 26 (namespace operations) adds functions and moves no data.** It also lets a symbolic link's name resolve as the string
+  holding its target, and lets a link's entry follow its object like a file's.
 
 ### Added
 
@@ -73,6 +77,15 @@ All notable changes to PepperX are documented here. The format follows
   one query. Every existing listing, versioning, snapshot, backup, and RESP behavior is unchanged.
 - **Case-insensitive containers** (F14): a container created with `NameCase: Insensitive` refuses a name that differs only in case from
   one in the same folder (`409 NameCaseConflict`, S3 `OperationAborted`, RESP `ERR`), and keeps the spelling it was written with.
+- **Per-node entry cache** (FP3.2): a read by key checks the object ID this controller last resolved for the key against the
+  container's namespace generation, which every rename or removal of a live name bumps, instead of walking the folders again.
+  Deletes, expiries, snapshot rollbacks, and backup restores clear the affected entries through the object event bus.
+  `Files.EntryCacheEntries` (default 100000, 0 turns the cache off, live; `PEPPERX_FILES_ENTRY_CACHE_ENTRIES`).
+- **Namespace operations by path** (FP3.5, internal; the NFS and SMB frontends and the node filesystem API are their users): create a
+  file, a folder (the zero-byte key `path/`, mode `Files.DefaultDirectoryMode`), or a symbolic link (a string holding its target,
+  content type `inode/symlink`); hard link (Durable mode; the object's `nlink` counts its names); remove (a name of an object with other
+  names goes alone, the last deletes the object); and rmdir of an empty folder. Errors: `AlreadyExists`, `NotFound`, `NotADirectory`,
+  `IsADirectory`, `NotAFile`, `NotEmpty`. Memory mode offers all but hard links.
 - **Key renames list**: `GET /v1.0/admin/key-renames` and `POST /v1.0/admin/key-renames/enumerate` (filters by container, rule, and
   time; continuation tokens; `Accept: text/csv`), in the C#, Python, and JavaScript SDKs and the Postman collection.
 

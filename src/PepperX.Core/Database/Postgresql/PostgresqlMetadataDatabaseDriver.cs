@@ -157,6 +157,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         public EntryCache? EntryCache => _EntryCache;
 
+        /// <inheritdoc />
+        public INamespaceMethods? Namespace => _Namespace;
+
         #endregion
 
         #region Private-Members
@@ -195,6 +198,7 @@ namespace PepperX.Core.Database.Postgresql
         private PostgresqlStorageConversionMethods? _StorageConversion;
         private PostgresqlKeyRenameMethods? _KeyRenames;
         private readonly EntryCache _EntryCache = new EntryCache();
+        private PostgresqlNamespaceMethods? _Namespace;
         private bool _Disposed;
 
         #endregion
@@ -271,6 +275,7 @@ namespace PepperX.Core.Database.Postgresql
             _StorageAudit = new PostgresqlStorageAuditMethods(_DataSource, _ShardSource);
             _StorageConversion = new PostgresqlStorageConversionMethods(_DataSource);
             _KeyRenames = new PostgresqlKeyRenameMethods(_DataSource);
+            _Namespace = new PostgresqlNamespaceMethods(_DataSource);
 
             _Logging?.Info(_Header + "initialized");
         }

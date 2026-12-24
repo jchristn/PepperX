@@ -40,7 +40,8 @@ namespace Test.Shared.Suites
             { "KeyRenamePlan", "Memory mode keeps nothing to migrate" },
             { "KeyRenameApply", "Memory mode keeps nothing to migrate" },
             { "EntryCacheHits", "Memory mode has no entry cache: its key index is the namespace" },
-            { "EntryCacheStale", "Memory mode has no entry cache: its key index is the namespace" }
+            { "EntryCacheStale", "Memory mode has no entry cache: its key index is the namespace" },
+            { "HardLinks", "Memory mode keeps one name per object, so it refuses hard links" }
         };
 
         #endregion
@@ -233,6 +234,77 @@ namespace Test.Shared.Suites
                         Check.Equal(moving, await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "r/t", ct).ConfigureAwait(false), "the new name finds it");
                     }),
 
+                    DbTest.StackCase(SuiteId, "CreateKinds", "Create makes a file, a folder, and a symbolic link that every protocol sees (FP3.5)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        FsEntry dir = await stack.Namespace.CreateAsync(c, "docs", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+                        Check.Equal(FsEntryKindEnum.Directory, dir.Kind, "folder kind");
+                        FsEntry file = await stack.Namespace.CreateAsync(c, "docs/a.txt", new FsCreateRequest { Kind = FsEntryKindEnum.File, Mode = "0600" }, ct).ConfigureAwait(false);
+                        Check.Equal(FsEntryKindEnum.File, file.Kind, "file kind");
+                        Check.Equal("a.txt", file.Name, "file name");
+                        Check.Equal(String.Empty, await ReadTextAsync(stack, c, "docs/a.txt", ct).ConfigureAwait(false), "a new file is empty");
+                        FsEntry link = await stack.Namespace.CreateAsync(c, "docs/l", new FsCreateRequest { Kind = FsEntryKindEnum.Symlink, SymlinkTarget = "a.txt" }, ct).ConfigureAwait(false);
+                        Check.Equal(FsEntryKindEnum.Symlink, link.Kind, "link kind");
+                        Check.Equal("a.txt", await ReadTextAsync(stack, c, "docs/l", ct).ConfigureAwait(false), "a link's content is its target");
+                        FsEntry? again = await stack.Namespace.LookupAsync(c, "docs/l", ct).ConfigureAwait(false);
+                        Check.Equal(FsEntryKindEnum.Symlink, again!.Kind, "lookup sees the link");
+                        Check.Equal(FsEntryKindEnum.Directory, (await stack.Namespace.LookupAsync(c, "docs", ct).ConfigureAwait(false))!.Kind, "lookup sees the folder");
+                        Check.True(await stack.Namespace.LookupAsync(c, "docs/missing", ct).ConfigureAwait(false) == null, "a missing name is null");
+                        FsEntry same = await stack.Namespace.CreateAsync(c, "docs", new FsCreateRequest { Kind = FsEntryKindEnum.Directory, Exclusive = false }, ct).ConfigureAwait(false);
+                        Check.Equal(FsEntryKindEnum.Directory, same.Kind, "a non-exclusive mkdir of an existing folder returns it");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "CreateRefusals", "Create refuses an existing name, a missing folder, and a file as a folder (FP3.5)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "f", "x", ct).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.AlreadyExists, () => stack.Namespace.CreateAsync(c, "f", new FsCreateRequest(), ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.AlreadyExists, () => stack.Namespace.CreateAsync(c, "f", new FsCreateRequest { Kind = FsEntryKindEnum.Directory, Exclusive = false }, ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.NotFound, () => stack.Namespace.CreateAsync(c, "none/x", new FsCreateRequest(), ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.NotADirectory, () => stack.Namespace.CreateAsync(c, "f/x", new FsCreateRequest(), ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.InvalidKey, () => stack.Namespace.CreateAsync(c, "a//b", new FsCreateRequest(), ct)).ConfigureAwait(false);
+                    }),
+
+                    DbTest.StackCase(SuiteId, "RemoveAndRmdir", "Remove takes files and links, rmdir only empty folders (FP3.5)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await stack.Namespace.CreateAsync(c, "d", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/f", "x", ct).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.IsADirectory, () => stack.Namespace.RemoveAsync(c, "d", ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.NotEmpty, () => stack.Namespace.RemoveDirectoryAsync(c, "d", ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.NotADirectory, () => stack.Namespace.RemoveDirectoryAsync(c, "d/f", ct)).ConfigureAwait(false);
+                        await stack.Namespace.RemoveAsync(c, "d/f", ct).ConfigureAwait(false);
+                        Check.True(await stack.Namespace.LookupAsync(c, "d/f", ct).ConfigureAwait(false) == null, "the file is gone");
+                        await RefusedWithAsync(ApiErrorEnum.NotFound, () => stack.Namespace.RemoveAsync(c, "d/f", ct)).ConfigureAwait(false);
+                        await stack.Namespace.RemoveDirectoryAsync(c, "d", ct).ConfigureAwait(false);
+                        Check.True(await stack.Namespace.LookupAsync(c, "d", ct).ConfigureAwait(false) == null, "the folder is gone");
+                        await RefusedWithAsync(ApiErrorEnum.NotFound, () => stack.Namespace.RemoveDirectoryAsync(c, "d", ct)).ConfigureAwait(false);
+
+                        // An implicit folder (only names under it) is removed with its last name.
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "i/j", "x", ct).ConfigureAwait(false);
+                        Check.Equal(FsEntryKindEnum.Directory, (await stack.Namespace.LookupAsync(c, "i", ct).ConfigureAwait(false))!.Kind, "an implicit folder is a folder");
+                        await stack.Namespace.RemoveAsync(c, "i/j", ct).ConfigureAwait(false);
+                        Check.True(await stack.Namespace.LookupAsync(c, "i", ct).ConfigureAwait(false) == null, "the implicit folder went with its last name");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "HardLinks", "A hard link is one more name of the same object; removing one name keeps the other (FP3.5)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "a", "shared", ct).ConfigureAwait(false);
+                        await stack.Namespace.CreateAsync(c, "d", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+                        FsEntry first = (await stack.Namespace.LookupAsync(c, "a", ct).ConfigureAwait(false))!;
+                        FsEntry second = await stack.Namespace.LinkAsync(c, "a", "d/b", ct).ConfigureAwait(false);
+                        Check.Equal(first.ObjectId, second.ObjectId, "both names refer to one object");
+                        Check.Equal("shared", await ReadTextAsync(stack, c, "d/b", ct).ConfigureAwait(false), "the new name reads the content");
+                        await RefusedWithAsync(ApiErrorEnum.AlreadyExists, () => stack.Namespace.LinkAsync(c, "a", "d/b", ct)).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.IsADirectory, () => stack.Namespace.LinkAsync(c, "d", "e", ct)).ConfigureAwait(false);
+                        await stack.Namespace.RemoveAsync(c, "a", ct).ConfigureAwait(false);
+                        Check.True(await stack.Namespace.LookupAsync(c, "a", ct).ConfigureAwait(false) == null, "the first name is gone");
+                        Check.Equal("shared", await ReadTextAsync(stack, c, "d/b", ct).ConfigureAwait(false), "the other name keeps the object");
+                        await stack.Namespace.RemoveAsync(c, "d/b", ct).ConfigureAwait(false);
+                        Check.True(await stack.Namespace.LookupAsync(c, "d/b", ct).ConfigureAwait(false) == null, "the last name deletes the object");
+                    }),
+
                     Http("RestInvalidKey", "REST refuses a key that cannot be a path with 400 InvalidKey and its context", async (server, ct) =>
                     {
                         await CreateContainerAsync(server, "nsrest", ct).ConfigureAwait(false);
@@ -309,6 +381,19 @@ namespace Test.Shared.Suites
                 Check.Equal(reason, ex.Reason, "reason for '" + key + "'");
                 Check.Equal(ApiErrorEnum.InvalidKey, ex.ErrorType, "error type");
                 Check.Equal(400, ex.StatusCode, "status");
+            }
+        }
+
+        private static async Task RefusedWithAsync(ApiErrorEnum expected, Func<Task> action)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+                Check.True(false, "expected " + expected + ", but the operation succeeded");
+            }
+            catch (PepperXException ex)
+            {
+                Check.Equal(expected, ex.ErrorType, "error type: " + ex.Message);
             }
         }
 
