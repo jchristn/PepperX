@@ -170,7 +170,7 @@ namespace PepperX.Core.Database.Postgresql
             List<Extent> current = new List<Extent>();
             await using (NpgsqlCommand select = new NpgsqlCommand(
                 "SELECT " + PostgresqlExtentMethods.Columns + ", (expires_utc IS NOT NULL AND expires_utc <= now()) AS lazy_expired FROM extents " +
-                "WHERE container_id = @cid AND object_key = @key AND state = 'Active'" + filter + " FOR UPDATE;",
+                "WHERE " + NamespaceSql.WriteKey + " AND state = 'Active'" + filter + " FOR UPDATE;",
                 connection, tx))
             {
                 select.Parameters.AddWithValue("cid", containerId);
@@ -274,7 +274,7 @@ namespace PepperX.Core.Database.Postgresql
         internal static async Task ReplaceNullVersionsAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, VersionRetireOutcome outcome, CancellationToken token)
         {
             await using (NpgsqlCommand nulls = new NpgsqlCommand(
-                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key " +
+                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.WriteKey + " " +
                 "AND state = 'Noncurrent' AND version_id = 'null' RETURNING " + PostgresqlExtentMethods.Columns + ";", connection, tx))
             {
                 nulls.Parameters.AddWithValue("cid", containerId);
@@ -286,7 +286,7 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             await using (NpgsqlCommand markers = new NpgsqlCommand(
-                "DELETE FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'DeleteMarker' AND version_id = 'null';", connection, tx))
+                "DELETE FROM extents WHERE " + NamespaceSql.WriteKey + " AND state = 'DeleteMarker' AND version_id = 'null';", connection, tx))
             {
                 markers.Parameters.AddWithValue("cid", containerId);
                 markers.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -370,7 +370,7 @@ namespace PepperX.Core.Database.Postgresql
         internal static async Task<long> ReadLatestVersionAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT COALESCE(MAX(version), -1) FROM extents WHERE container_id = @cid AND object_key = @key AND state IN ('Active', 'Noncurrent', 'DeleteMarker');",
+                "SELECT COALESCE(MAX(version), -1) FROM extents WHERE " + NamespaceSql.HistoryKey + " AND state IN ('Active', 'Noncurrent', 'DeleteMarker');",
                 connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -395,7 +395,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             Extent? newest = null;
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT " + PostgresqlExtentMethods.Columns + " FROM extents WHERE container_id = @cid AND object_key = @key AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
+                "SELECT " + PostgresqlExtentMethods.Columns + " FROM extents WHERE " + NamespaceSql.HistoryKey + " AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
                 "ORDER BY version_seq DESC LIMIT 1 FOR UPDATE;", connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);

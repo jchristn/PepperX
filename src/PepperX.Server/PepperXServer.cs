@@ -787,6 +787,7 @@ namespace PepperX.Server
             if (ContainerSnapshots != null) new SnapshotRoutes(ContainerSnapshots).Register(_RestServer);
             if (StorageAdmin != null) new StorageRoutes(StorageAdmin).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
+            new KeyRenameRoutes(_Db!).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);
 
             _RestServer.Start();

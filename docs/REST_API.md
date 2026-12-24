@@ -35,6 +35,7 @@ and so on) looks like when you read or write it is described once, in
 - [Backups](#backups)
 - [Snapshots and clones](#snapshots-and-clones)
 - [Admin](#admin)
+- [Key renames](#key-renames)
 - [Storage](#storage)
 - [Memory (Memory mode)](#memory-memory-mode)
 - [Request history](#request-history)
@@ -68,6 +69,12 @@ Container names, which are constrained to a safe character set, do travel in the
 
 A key is a byte string, as in Redis. Nearly every key is valid UTF-8 text and travels as text
 everywhere; the rules below matter only for keys that are not, and for the empty key `""`.
+
+Since 0.7.0 every key must also be a file path (F15): a write to the empty key, a key with an empty, `.`, or
+`..` part, a leading `/`, NUL, or a part over 255 bytes is refused with `400 InvalidKey` (see
+[File-path errors](#file-path-errors)). Keys stored by 0.6.x that broke these rules were renamed by the
+upgrade and are listed by `GET /v1.0/admin/key-renames`. The encoding rules below still apply to reads and
+listings of every key.
 
 **In JSON, `Key` or `KeyBase64`.** Every object that carries a key (metadata, listings, search
 results, write and expiry responses, top keys, backups, events) has a `Key` string. For a text key,
@@ -2704,6 +2711,110 @@ database to rebuild from.
 
 ---
 
+## Key renames
+
+From 0.7.0 every key must also be a file path, so that NFS and SMB can show it. The 0.7.0 migration renames the keys that
+cannot be, and records each rename. These routes list the records, ordered by container then old key. Before upgrading,
+`check-keys` prints what the migration would rename and changes nothing
+([Upgrading to 0.7.0](OPERATIONS.md#upgrading-to-070-keys-that-cannot-be-file-paths)).
+
+| Rule | Key before | Key after |
+|---|---|---|
+| `EmptySegment` | an empty part between two slashes: `logs//2026/a.txt` | `logs/_/2026/a.txt` |
+| `LeadingSlash` | a leading `/`: `/a` | `_/a` |
+| `DotSegment` | a `.` or `..` part: `a/../b` | `a/%2E%2E/b` |
+| `NulByte` | a NUL byte | the byte as `%00`: `cfg%00/x` |
+| `LongComponent` | a part over 255 bytes | the part cut, with a hash of the whole part added |
+| `FileDirectoryClash` | a key that other keys use as a folder: `a` beside `a/b` | `a.file` |
+| `TargetTaken` | the renamed key already existed | `~` and the first 8 hex digits of the old key's SHA-256 before the extension: `a/_~3f2a9c1b/b` |
+
+The rule recorded is the first that applied. A key whose only fault is a trailing `/` with no content becomes a folder and is
+not recorded.
+
+### `GET /v1.0/admin/key-renames`
+
+| Parameter | Meaning |
+|---|---|
+| `container` | Only renames in this container (name) |
+| `rule` | Only renames by this rule (see the table above) |
+| `createdAfterUtc`, `createdBeforeUtc` | Only renames made in that time |
+| `maxResults`, `skip`, `continuationToken` | Paging, as in [Listing and paging](#listing-and-paging) |
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/key-renames?container=shop&maxResults=100'
+```
+
+```json
+{
+  "Success": true,
+  "MaxResults": 100,
+  "EndOfResults": true,
+  "TotalRecords": 2,
+  "RecordsRemaining": 0,
+  "Objects": [
+    {
+      "Id": "kre_mz8a0b1c_Pw3Er5Ty7Ui",
+      "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+      "ContainerName": "shop",
+      "ObjectId": 5120,
+      "OldKey": "logs//2026/a.txt",
+      "OldKeyBase64": null,
+      "NewKey": "logs/_/2026/a.txt",
+      "Rule": "EmptySegment",
+      "RenamedUtc": "2026-12-21T04:00:12.0000000Z"
+    },
+    {
+      "Id": "kre_mz8a0b1d_Qx4Fr6Uy8Vi",
+      "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+      "ContainerName": "shop",
+      "ObjectId": 5121,
+      "OldKey": null,
+      "OldKeyBase64": "Y2ZnAC94",
+      "NewKey": "cfg%00/x",
+      "Rule": "NulByte",
+      "RenamedUtc": "2026-12-21T04:00:12.0000000Z"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id` | Identifier, prefixed `kre_` |
+| `ContainerId`, `ContainerName` | The container; `ContainerName` is empty when the container is gone |
+| `ObjectId` | The object the key named, or null when it was not known |
+| `OldKey`, `OldKeyBase64` | The old key. `OldKey` is null and `OldKeyBase64` has its bytes when it is not valid UTF-8 or holds a NUL byte |
+| `NewKey` | The key the object has now |
+| `Rule` | The rule that renamed it |
+| `RenamedUtc` | When the migration renamed it |
+
+With `Accept: text/csv` the same route answers every matching rename as CSV, unpaged, header row first. Fields with a comma, a
+quote, or a line break are quoted. The filters apply; `maxResults`, `skip`, and `continuationToken` do not.
+
+```bash
+curl -H 'Accept: text/csv' 'http://127.0.0.1:8000/v1.0/admin/key-renames?container=shop'
+```
+
+```text
+container,old_key,old_key_base64,new_key,rule,renamed_utc
+shop,logs//2026/a.txt,,logs/_/2026/a.txt,EmptySegment,2026-12-21T04:00:12.0000000Z
+shop,,Y2ZnAC94,cfg%00/x,NulByte,2026-12-21T04:00:12.0000000Z
+```
+
+### `POST /v1.0/admin/key-renames/enumerate`
+
+The same list with the query in the body: `Container`, `Rule`, `CreatedAfterUtc`, `CreatedBeforeUtc`, `MaxResults`, `Skip`,
+`ContinuationToken`. Every field is optional; a field the query does not have is `400`.
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1.0/admin/key-renames/enumerate \
+  -H 'Content-Type: application/json' -d '{"Container":"shop","Rule":"NulByte","MaxResults":100}'
+```
+
+A malformed filter is `400 BadRequest`. A Memory-mode controller has nothing to migrate and answers an empty page.
+
+---
+
 ## Storage
 
 These routes answer whether stored data is safe, and manage where it lives: the controllers and storage nodes of the
@@ -3495,12 +3606,19 @@ Some errors also have `Context`, an object with the values behind the message.
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
 | `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, or transaction control, or scripting that the controller does not allow) |
 | `InvalidVersioningTransition` | 400 | A container that has been versioned was asked to return to `Unversioned` |
+| `InvalidKey` | 400 | The key cannot be a file path: an empty part between two slashes, a leading `/`, a `.` or `..` part, a NUL byte, a part over 255 bytes, a folder that is a file (or the reverse), or content under a key ending in `/`. Every protocol refuses such a key at write. `Context` has `Key`, `Reason`, and `Part`; see [File-path errors](#file-path-errors) |
 | `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
 | `SnapshotNotFound` | 404 | No such [snapshot](#snapshots-and-clones) of the container, or no snapshot with that identifier |
 | `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
 | `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed) |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
+| `AlreadyExists` | 409 | The name already exists in its folder. Choose another name, or rename with `Replace` |
+| `NotADirectory` | 409 | A path goes through a file as if it were a folder |
+| `IsADirectory` | 409 | The path is a folder where a file was expected |
+| `NotAFile` | 409 | The path is a structured value or a link where a file was expected |
+| `RenameCycle` | 409 | A folder cannot move into itself or one of its descendants |
+| `NameCaseConflict` | 409 | A case-insensitive container already holds a name that differs only in case |
 | `NotSupportedInMode` | 409 | Not available in this server mode: rehydrate, backups, and every [storage](#storage) change in Memory mode, `PUT /v1.0/admin/memory` in Durable mode |
 | `DataLossConfirmationRequired` | 409 | Restarting a Memory-mode controller, or retiring a storage node or volume whose shards are not rebuilt, without `?confirmDataLoss=true`; or purging [orphan shards](#orphan-shards) without `Confirm`. For storage, `Context` has the numbers |
 | `SnapshotNotReady`, `SnapshotLimitReached`, `SnapshotsDisabled`, `CloneInProgress`, `CloneFailed`, `ClusterUpgradeRequired` | 409 | See [Snapshot errors](#snapshot-errors) |
@@ -3520,8 +3638,50 @@ take, such as `POST /v1.0/containers`) is `404` with
 client while it is being handled is recorded with status `499`.
 
 Clients should branch on `Error` rather than the status code where the two are not one-to-one.
-`Conflict`, `NotEmpty`, `NotSupportedInMode`, `DataLossConfirmationRequired`, and `PolicyUnsatisfiable` all
-return 409 but call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
+`Conflict`, `NotEmpty`, `NotSupportedInMode`, `DataLossConfirmationRequired`, `PolicyUnsatisfiable`, and the file-path
+errors all return 409 but call for different handling, and `Deleting` (410) is retryable in a way `NotFound` (404) is not.
+
+### File-path errors
+
+`InvalidKey`, `AlreadyExists`, `NotADirectory`, `IsADirectory`, `NotAFile`, `RenameCycle`, and `NameCaseConflict` come with
+0.7.0, when every key must also be a file path. Every protocol refuses a key that cannot be one at write, with `InvalidKey`, and
+a name that differs only in case from one in the same folder of a case-insensitive container, with `NameCaseConflict`. The other
+five are for the file operations (create, rename, link, and reading a path as a file or a folder). Messages say what to do:
+
+| `Error` | HTTP | Message |
+|---|---|---|
+| `InvalidKey` | 400 | `Key '{key}' cannot be a file path: {reason}.` `{reason}` is one of: `it is empty; name the object`; `it has an empty part between two slashes; write 'a/b' or name the part`; `it starts with '/'; keys are relative, write 'a/b'`; `a part is '.' or '..'`; `it contains a NUL byte`; `part '{part}' is {n} bytes, over the 255-byte limit`; `'{path}' is a file, so nothing can be inside it`; `'{path}' is a folder, so it cannot also be a file` (or the reverse); `'{path}' is a link; write the file it points to`; `a key ending in '/' is a folder and cannot hold content` |
+| `NameCaseConflict` | 409 | `'{key}' differs only in case from a name that exists in its folder. Container '{container}' treats them as the same name.` |
+| `AlreadyExists` | 409 | The name exists in its folder; choose another name, or rename with `Replace` |
+| `NotADirectory` | 409 | A path goes through a file |
+| `IsADirectory` | 409 | The path is a folder where a file was expected |
+| `NotAFile` | 409 | The path is a structured value or a link where a file was expected |
+| `RenameCycle` | 409 | A folder would move into itself or one of its descendants |
+
+The `Context` of `InvalidKey` names the key, why it was refused, and the part at fault (empty for an empty part):
+
+```json
+{
+  "Error": "InvalidKey",
+  "Message": "Key 'logs//a.txt' cannot be a file path: it has an empty part between two slashes; write 'a/b' or name the part.",
+  "StatusCode": 400,
+  "Context": { "Key": "logs//a.txt", "Reason": "EmptyPart", "Part": "" }
+}
+```
+
+`Reason` is one of `EmptyPart`, `LeadingSlash`, `DotPart`, `NulByte`, `LongPart`, `ParentIsFile`, `IsFolder`, `IsFile`,
+`IsLink`, and `FolderContent`.
+
+The same errors on the other protocols:
+
+| Error | S3 | RESP | WebSockets, MCP |
+|---|---|---|---|
+| `InvalidKey` | `400 InvalidObjectName`, with the same message | `ERR invalid key '{key}': {reason}` | The same `Error` and message; MCP returns it as the tool error text |
+| `NameCaseConflict` | `409 OperationAborted`, with the message | `ERR {message}` | The same `Error` and message |
+
+The SDKs throw a type of their own for each: `InvalidKeyException` (with `Key`, `Reason`, and `Part`),
+`AlreadyExistsException`, `NotADirectoryException`, `IsADirectoryException`, `NotAFileException`, `RenameCycleException`, and
+`NameCaseConflictException` in C#, and the same names ending in `Error` in Python and JavaScript.
 
 ---
 

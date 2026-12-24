@@ -304,6 +304,8 @@ namespace PepperX.Core.Database.Postgresql
                         if (script && ex is PostgresException { SqlState: _OutOfSharedMemory }) throw new CommandException(_ScriptTooManyKeys);
                         ScriptLocksException? locks = ex as ScriptLocksException ?? ex.InnerException as ScriptLocksException;
                         if (locks != null) throw new CommandException(locks.Message);
+                        CommandException? named = AsCommandError(ex);
+                        if (named != null) throw named;
                         throw;
                     }
                     finally

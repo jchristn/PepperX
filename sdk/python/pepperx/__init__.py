@@ -77,6 +77,7 @@ from .auth import (
 from .datatypes import DataTypeCommands, script_sha1
 from .errors import (
     WARDEN_ERROR_TYPES,
+    AlreadyExistsError,
     CloneFailedError,
     CloneWaitTimeoutError,
     CommandError,
@@ -84,20 +85,28 @@ from .errors import (
     ConditionalWriteConflictError,
     DataLossConfirmationRequiredError,
     InsufficientStorageError,
+    InvalidKeyError,
     InvalidValueEnvelopeError,
     InvalidVersioningTransitionError,
+    IsADirectoryError,
     MethodNotAllowedError,
+    NameCaseConflictError,
     NoSuchVersionError,
+    NotADirectoryError,
+    NotAFileError,
     NotSupportedInModeError,
     PepperXError,
     PolicyUnsatisfiableError,
     PreconditionFailedError,
+    RenameCycleError,
     StorageUnavailableError,
     WardenError,
     classify_error,
     create_error,
     error_type_for_status,
 )
+from .key_renames import CSV_HEADER as KEY_RENAMES_CSV_HEADER
+from .key_renames import AsyncKeyRenameMethods, KeyRenameMethods
 from .keys import (
     EMPTY_KEY_MESSAGE,
     KeyLike,
@@ -144,6 +153,10 @@ from .models import (
     FailureDomainLevel,
     FileAttributes,
     HealthInfo,
+    InvalidKeyReason,
+    KeyRename,
+    KeyRenameQuery,
+    KeyRenameRule,
     MemoryContainerUsage,
     MemorySettings,
     MemoryStatistics,
@@ -540,6 +553,24 @@ __all__ = [
 __all__ += [
     "CloneFailedError",
     "CloneWaitTimeoutError",
+]
+
+# File protocols: key renames and the file-path errors
+__all__ += [
+    "KEY_RENAMES_CSV_HEADER",
+    "AsyncKeyRenameMethods",
+    "KeyRenameMethods",
+    "KeyRename",
+    "KeyRenameQuery",
+    "KeyRenameRule",
+    "InvalidKeyReason",
+    "InvalidKeyError",
+    "AlreadyExistsError",
+    "NotADirectoryError",
+    "IsADirectoryError",
+    "NotAFileError",
+    "RenameCycleError",
+    "NameCaseConflictError",
 ]
 
 # Analytics (M25)

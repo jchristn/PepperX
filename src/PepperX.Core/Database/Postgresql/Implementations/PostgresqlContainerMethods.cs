@@ -411,7 +411,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             // One statement, so that every node hears of the delete when, and only when, it commits.
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "WITH deleted AS (DELETE FROM containers WHERE id = @id RETURNING id) SELECT id, pg_notify(@channel, E'\\n' || id)::text FROM deleted;"))
+                "WITH deleted AS (DELETE FROM containers WHERE id = @id RETURNING id), names AS (DELETE FROM entries WHERE container_id = @id) " +
+                "SELECT id, pg_notify(@channel, E'\\n' || id)::text FROM deleted;"))
             {
                 cmd.Parameters.AddWithValue("id", id);
                 cmd.Parameters.AddWithValue("channel", BlockingRegistry.DefaultWakeupChannel);

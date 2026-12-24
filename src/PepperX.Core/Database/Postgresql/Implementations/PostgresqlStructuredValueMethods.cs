@@ -103,7 +103,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <returns>The row (without labels and tags), or null when the key is absent or expired.</returns>
         public async Task<Extent?> ReadActiveForUpdateAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string containerId, string key, CancellationToken token = default)
         {
-            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PostgresqlExtentMethods.Columns + StructuredValueQueries.ReadActiveForUpdateWhere, connection, transaction))
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PostgresqlExtentMethods.KeyedColumns + StructuredValueQueries.ReadActiveForUpdateWhere, connection, transaction))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -475,7 +475,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     else
                     {
                         extent.VersionId = Constants.NullVersionId;
-                        await using (NpgsqlCommand tomb = new NpgsqlCommand(Queries.ExtentReferenceQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";", connection, tx))
+                        await using (NpgsqlCommand tomb = new NpgsqlCommand(Queries.ExtentReferenceQueries.TombstoneKeyReturning + PostgresqlExtentMethods.KeyedColumns + ";", connection, tx))
                         {
                             tomb.Parameters.AddWithValue("cid", extent.ContainerId);
                             tomb.Parameters.Add(PostgresqlKeys.Param("key", extent.Key));

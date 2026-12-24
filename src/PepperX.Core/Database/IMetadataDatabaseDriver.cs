@@ -122,6 +122,11 @@ namespace PepperX.Core.Database
         IStorageConversionMethods? StorageConversion => null;
 
         /// <summary>
+        /// The keys the 0.7.0 migration renamed (F20). Null in Memory mode, which has nothing to migrate.
+        /// </summary>
+        IKeyRenameMethods? KeyRenames => null;
+
+        /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

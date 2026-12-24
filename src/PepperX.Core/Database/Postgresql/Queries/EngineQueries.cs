@@ -29,19 +29,20 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// Where clause (appended to a column list) for the live active row of a key.
         /// </summary>
-        internal const string ReadLiveWhere = " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + Live + " LIMIT 1;";
+        internal const string ReadLiveWhere = " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND " + Live + " LIMIT 1;";
 
         /// <summary>
-        /// Where clause for the live active rows of several keys. Parameter <c>@keys</c> bytea[].
+        /// The live active rows of several keys, each reporting the key it was read by. Parameter <c>@keys</c> bytea[].
         /// </summary>
-        internal const string ReadLiveManyWhere = " FROM extents WHERE container_id = @cid AND object_key = ANY(@keys) AND state = 'Active' AND " + Live + ";";
+        internal const string ReadLiveMany = "SELECT " + Implementations.PostgresqlExtentMethods.ManyKeyedColumns + " FROM unnest(@keys::bytea[]) u(k) JOIN extents x ON x.container_id = @cid " +
+            "AND x.object_id = pepperx_resolve(@cid, u.k, 0::smallint, false) AND x.state = 'Active' AND (x.expires_utc IS NULL OR x.expires_utc > @now);";
 
         /// <summary>
         /// Tombstone every active row of a key (live or expired) and bump its version; the column list is appended
         /// by the caller after <c>RETURNING</c>.
         /// </summary>
         internal const string TombstoneKeyReturning =
-            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active' RETURNING ";
+            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' RETURNING ";
 
         /// <summary>
         /// Tombstone one active row by id; the column list is appended after <c>RETURNING</c>.
@@ -136,6 +137,23 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// an index each row would be read from another page.
         /// </summary>
         internal const string InStoredOrder = "SET LOCAL enable_indexscan = off;";
+
+        /// <summary>
+        /// Before a statement that moves many rows out of the namespace at once: the per-row entry triggers skip them, and
+        /// <see cref="SweepEntries"/> removes their names in one pass afterwards (FILE_PROTOCOLS_PLAN.md FP3.1).
+        /// </summary>
+        internal const string EntriesBulkOn = "SELECT set_config('pepperx.ns_bulk', 'on', true);";
+
+        /// <summary>
+        /// End <see cref="EntriesBulkOn"/>.
+        /// </summary>
+        internal const string EntriesBulkOff = "SELECT set_config('pepperx.ns_bulk', 'off', true);";
+
+        /// <summary>
+        /// Remove the names of a container's objects that have no current row, then the folders left empty that have no row of
+        /// their own. Parameter <c>@cid</c>.
+        /// </summary>
+        internal const string SweepEntries = "SELECT pepperx_entries_sweep(@cid);";
 
         /// <summary>
         /// End <see cref="InStoredOrder"/> and <see cref="InKeyOrder"/>.

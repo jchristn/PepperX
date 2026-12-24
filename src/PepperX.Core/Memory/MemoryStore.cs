@@ -7,6 +7,7 @@ namespace PepperX.Core.Memory
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Memory.Engine;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
@@ -1105,11 +1106,19 @@ namespace PepperX.Core.Memory
             entry.Metadata.IsDeleteMarker = false;
 
             bool added;
+            PepperXException? refused = null;
             lock (container.SyncRoot)
             {
-                added = !container.Removed && !entry.Removed && container.AddEntryLocked(entry);
+                // F14, F15: the key must be a path that does not clash with a file or folder the container holds.
+                if (!container.Removed && !entry.Removed) refused = container.CheckNameLocked(entry.Key, entry.ValueType != ValueTypeEnum.String || entry.Metadata.SizeBytes > 0);
+                added = refused == null && !container.Removed && !entry.Removed && container.AddEntryLocked(entry);
             }
 
+            if (refused != null)
+            {
+                AbandonEntry(entry);
+                throw refused;
+            }
             if (!added)
             {
                 AbandonEntry(entry);
@@ -1130,6 +1139,34 @@ namespace PepperX.Core.Memory
             MemoryTimeSeriesValue? series = entry.Value as MemoryTimeSeriesValue;
             if (series != null && series.Meta != null) container.TimeSeriesIndex.Set(entry.Key, series.Meta.Labels);
             if (container.HasSearchIndexes) SearchIndexer?.Invoke(container, entry, false);
+        }
+
+        /// <summary>
+        /// Refuse a key the container cannot take (F14, F15) before anything changes, as a rename checks its destination.
+        /// A key in the moved entry's own path (a parent or child of the source) gets only the form check, since the source
+        /// leaves when the entry moves.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key the entry will have.</param>
+        /// <param name="hasContent">True when the entry is not a zero-byte string.</param>
+        /// <param name="leaving">Key that leaves the container in the same step, or null.</param>
+        /// <exception cref="InvalidKeyException">The key cannot be a path, or clashes with a file or folder.</exception>
+        /// <exception cref="NameCaseConflictException">The container folds case and holds the name in another spelling.</exception>
+        public void CheckName(MemoryContainer container, string key, bool hasContent, string? leaving)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            if (leaving != null && (key.StartsWith(leaving + "/", StringComparison.Ordinal) || leaving.StartsWith(key + "/", StringComparison.Ordinal)))
+            {
+                KeyRules.Validate(key, hasContent);
+                return;
+            }
+            PepperXException? refused;
+            lock (container.SyncRoot)
+            {
+                refused = container.Removed ? null : container.CheckNameLocked(key, hasContent);
+            }
+            if (refused != null) throw refused;
         }
 
         /// <summary>

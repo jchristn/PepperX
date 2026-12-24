@@ -263,9 +263,24 @@ namespace PepperX.Core.Database.Postgresql
                 catch (Exception ex)
                 {
                     PepperXTelemetry.RecordException(activity, ex);
+                    CommandException? named = AsCommandError(ex);
+                    if (named != null) throw named;
                     throw;
                 }
             }
+        }
+
+        /// <summary>
+        /// The RESP error for a key the entry triggers refused (FILE_PROTOCOLS_PLAN.md F14, F15), or null for any other error.
+        /// </summary>
+        /// <param name="error">The error.</param>
+        /// <returns>The command error, or null.</returns>
+        internal static CommandException? AsCommandError(Exception error)
+        {
+            PepperXException? translated = PostgresqlNamespaceErrors.Translate(error, null);
+            if (translated is InvalidKeyException invalid) return new CommandException("ERR invalid key '" + RedisKeyCodec.Display(invalid.Key) + "': " + invalid.ReasonText);
+            if (translated != null) return new CommandException("ERR " + translated.Message);
+            return null;
         }
 
         /// <summary>

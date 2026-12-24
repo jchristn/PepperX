@@ -43,6 +43,7 @@ from .errors import (
     create_error,
     error_type_for_status,
 )
+from .key_renames import AsyncKeyRenameMethods, KeyRenameMethods
 from .keys import KeyLike, key_query, key_text, key_to_bytes
 from .models import (
     _SETTINGS_UPDATE_FIELDS,
@@ -656,7 +657,7 @@ def _top_keys_params(
     return params
 
 
-class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, SnapshotMethods):
+class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, SnapshotMethods, KeyRenameMethods):
     """Synchronous client for the PepperX native REST API.
 
     Use as a context manager, or call :meth:`close` when finished.
@@ -759,6 +760,11 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
             return None
         _raise_for_status(response)
         return response.json() if response.content else {}
+
+    def _get_text(self, path: str, accept: str) -> str:
+        response = self._http.get(path, headers={"Accept": accept})
+        _raise_for_status(response)
+        return response.text
 
     def create_container(
         self,
@@ -1461,7 +1467,9 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
         return _read_result(response, data)
 
 
-class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStorageMethods, AsyncSnapshotMethods):
+class AsyncPepperXClient(
+    DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStorageMethods, AsyncSnapshotMethods, AsyncKeyRenameMethods
+):
     """Asynchronous client for the PepperX native REST API.
 
     Mirrors :class:`PepperXClient`. Use as an async context manager, or await :meth:`close`.
@@ -1553,6 +1561,11 @@ class AsyncPepperXClient(DataTypeCommands, AsyncAnalyticsRestMethods, AsyncStora
             return None
         _raise_for_status(response)
         return response.json() if response.content else {}
+
+    async def _get_text(self, path: str, accept: str) -> str:
+        response = await self._http.get(path, headers={"Accept": accept})
+        _raise_for_status(response)
+        return response.text
 
     async def create_container(
         self,

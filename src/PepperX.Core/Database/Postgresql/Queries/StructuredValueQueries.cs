@@ -55,7 +55,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <c>@key</c>; the column list is appended by the caller.
         /// </summary>
         internal const string ReadActiveForUpdateWhere =
-            " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1 FOR UPDATE;";
+            " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1 FOR UPDATE;";
 
         /// <summary>
         /// Read an active structured row by id (no lock); the column list is appended by the caller.

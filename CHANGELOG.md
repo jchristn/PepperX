@@ -17,6 +17,16 @@ All notable changes to PepperX are documented here. The format follows
   `409 ClusterUpgradeRequired` naming the older node (whole-object writes are unaffected). Once they all do, the cluster records the
   `content-forms` feature in `cluster_features` and never checks again, so **never start an older node once it is recorded**. The answer
   is cached for `Files.FeatureCheckIntervalSeconds`.
+- **Migration 23 (namespace by reference) renames keys that cannot be file paths, then builds the entry tree from the keys.** No payload
+  moves. Run `dotnet PepperX.Server.dll check-keys` against the 0.6.x database first: it lists, read-only, every key the migration would
+  rename, with the rule (`LeadingSlash`, `EmptySegment`, `DotSegment`, `NulByte`, `LongComponent`, `FileDirectoryClash`, `TargetTaken`),
+  exit code 3 when there is any. A zero-byte key ending in `/` becomes a folder and is not renamed. After the upgrade
+  `GET /v1.0/admin/key-renames` (JSON or CSV) lists what was renamed; the server logs a warning at start when the migration renamed
+  any. The migration reads every version row once, so a large table takes time.
+- **Writes refuse keys that cannot be file paths** (F15): an empty key or part (`a//b`), a leading `/`, a `.` or `..` part, NUL, a part
+  over 255 bytes, a key inside a file (`a/b` when `a` is a file), a file where a folder is (`a` when `a/b` exists), and content under a
+  key ending in `/`. REST answers `400 InvalidKey` with `Context.Reason`, S3 `400 InvalidObjectName`, RESP
+  `ERR invalid key '<key>': <reason>`. Clients that stored such keys in 0.6.x must change them.
 
 ### Added
 
@@ -47,6 +57,14 @@ All notable changes to PepperX are documented here. The format follows
   PutObject take `x-pepperx-file-mode`, `-uid`, `-gid`, and `-mtime` request headers; REST and S3 GET and HEAD return them with
   `x-pepperx-object-id` and `x-pepperx-change-counter`. A new object takes the container's default mode, owner, and group (else
   `Files.Default*`); an overwrite keeps the object's attributes. A rebuild restores attribute changes.
+
+- **Namespace by reference** (FP3.1). Objects are named by entries (container, parent folder, name) that point at object IDs, so
+  folders exist as objects (explicit for a zero-byte `name/` key, implicit while they hold a key) and a key resolves to its object in
+  one query. Every existing listing, versioning, snapshot, backup, and RESP behavior is unchanged.
+- **Case-insensitive containers** (F14): a container created with `NameCase: Insensitive` refuses a name that differs only in case from
+  one in the same folder (`409 NameCaseConflict`, S3 `OperationAborted`, RESP `ERR`), and keeps the spelling it was written with.
+- **Key renames list**: `GET /v1.0/admin/key-renames` and `POST /v1.0/admin/key-renames/enumerate` (filters by container, rule, and
+  time; continuation tokens; `Accept: text/csv`), in the C#, Python, and JavaScript SDKs and the Postman collection.
 
 - **File protocols UX design** (`design/files/UX.md`, FP20): journeys, route inventory, wireframes and states for every new page and
   dialog of both dashboards (file browser, NFS exports, SMB shares and accounts, renamed keys, Connect commands per client, Warden

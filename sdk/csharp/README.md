@@ -848,6 +848,27 @@ on them were not rebuilt elsewhere, and `PurgeOrphanShardsAsync` (`Confirm = tru
 
 `Read...Async` methods return null and `DeleteProtectionPolicyAsync` returns false for an ID that does not exist; the others throw.
 
+## Key renames and file-path errors
+
+From 0.7.0 every key must also be a file path. The 0.7.0 migration renames the keys that cannot be (an empty part, a leading `/`, a
+`.` or `..` part, a NUL byte, a part over 255 bytes, a file and folder clash, or a taken target) and records each rename. The REST
+client lists the records ([Key renames](../../docs/REST_API.md#key-renames)); a Memory-mode node lists none:
+
+```csharp
+EnumerationResult<KeyRename> page = await client.EnumerateKeyRenamesAsync(new KeyRenameQuery { Container = "shop", Rule = KeyRenameRuleEnum.NulByte });
+await foreach (KeyRename rename in client.AllKeyRenamesAsync(new KeyRenameQuery { Container = "shop" }))
+{
+    Console.WriteLine((rename.OldKey ?? "base64:" + rename.OldKeyBase64) + " -> " + rename.NewKey + " (" + rename.Rule + ")");
+}
+string csv = await client.ExportKeyRenamesCsvAsync(new KeyRenameQuery { Container = "shop" }); // header row first, unpaged
+```
+
+`ExportKeyRenamesCsvAsync` applies `Container`, `Rule`, `CreatedAfterUtc`, and `CreatedBeforeUtc` and ignores paging.
+
+The file-path errors have exceptions of their own, all `PepperXException`: `InvalidKeyException` (400; `Key`, `Reason` as
+`InvalidKeyReasonEnum`, `ReasonText`, and `Part` from the error's `Context`), `AlreadyExistsException`, `NotADirectoryException`,
+`IsADirectoryException`, `NotAFileException`, `RenameCycleException`, and `NameCaseConflictException` (409 each).
+
 ## Server mode and memory
 
 A controller runs in Durable mode (PostgreSQL and disk) or Memory mode (RAM only, nothing survives a

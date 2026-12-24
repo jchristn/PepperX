@@ -54,7 +54,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // for update) either sees the lease and drains it or has already moved the row out of these states.
             string sql =
                 "WITH target AS (" +
-                "  SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND version_id = @vid " +
+                "  SELECT id FROM extents WHERE " + NamespaceSql.HistoryKey + " AND version_id = @vid " +
                 "  AND ((state = 'Active' AND (expires_utc IS NULL OR expires_utc > now())) OR state = 'Noncurrent') " +
                 "  ORDER BY version_seq DESC LIMIT 1 FOR SHARE" +
                 "), ins AS (" +
@@ -92,7 +92,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             string sql =
                 "WITH target AS (" +
-                "  SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1" +
+                "  SELECT id FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1" +
                 "), ins AS (" +
                 "  INSERT INTO extent_read_leases (id, extent_id, node_id, acquired_utc, expires_utc) " +
                 "  SELECT @lid, id, @nid, now(), now() + make_interval(secs => @ttl) FROM target RETURNING extent_id" +

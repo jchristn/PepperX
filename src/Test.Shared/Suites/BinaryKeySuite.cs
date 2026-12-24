@@ -85,7 +85,7 @@ EXISTS ""{p}\xff"" ""{p}\x80"" ""{p}\xef\xbf\xbd"" ""{p}\xfe""
 "));
             cases.Add(Combined("T-BIN-12", "Each key of the nasty set round-trips through SET, GET, KEYS, and SCAN", NastyRoundTrip(), ScanNastyAsync));
             cases.Add(target == TestTargetEnum.Durable
-                ? new TestCaseDescriptor(_BaseId, "T-BIN-13", "T-BIN-13: NUL keys in Durable, including the extents row bytes", NulKeysDurableAsync)
+                ? new TestCaseDescriptor(_BaseId, "T-BIN-13", "T-BIN-13: NUL keys are refused (F15); the rest of the nasty set keeps its exact bytes in the extents rows", NulKeysDurableAsync)
                 : Skip("T-BIN-13", "NUL keys in Durable, including the extents row bytes", "Durable only"));
             cases.Add(P("T-BIN-14", "Keys differing in one invalid byte", @"
 SET ""{p}a\x80b"" one
@@ -957,6 +957,11 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
             }
         }
 
+        private static bool HasNul(byte[] bytes)
+        {
+            return Array.IndexOf(bytes, (byte)0) >= 0;
+        }
+
         private static byte[] Concat(byte[] a, byte[] b)
         {
             byte[] all = new byte[a.Length + b.Length];
@@ -965,8 +970,8 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
             return all;
         }
 
-        // T-BIN-13: keys holding NUL at the start, middle, and end (and the rest of the nasty set) are stored in
-        // extents.object_key with their exact bytes, and each reads back by those bytes.
+        // T-BIN-13: keys holding NUL at the start, middle, and end are refused, since 0.7.0 a key must be a file path (F15);
+        // the rest of the nasty set is stored in extents.object_key with its exact bytes, and each reads back by those bytes.
         private static async Task NulKeysDurableAsync(CancellationToken token)
         {
             RestTestServer server = await SharedServer.GetAsync(TestTargetEnum.Durable, token).ConfigureAwait(false);
@@ -979,10 +984,12 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
                     for (int i = 0; i < _NastyBytes.Length; i++)
                     {
                         string reply = await client.CommandAsync(new byte[][] { B("SET"), Key(prefix, _NastyBytes[i]), B("v" + i.ToString(CultureInfo.InvariantCulture)) }).ConfigureAwait(false);
-                        Check.Equal("+OK\r\n", reply, "SET nasty key " + i.ToString(CultureInfo.InvariantCulture));
+                        if (HasNul(_NastyBytes[i])) Check.True(reply.StartsWith("-ERR invalid key ", StringComparison.Ordinal), "SET NUL key " + i.ToString(CultureInfo.InvariantCulture) + ": " + reply);
+                        else Check.Equal("+OK\r\n", reply, "SET nasty key " + i.ToString(CultureInfo.InvariantCulture));
                     }
                     for (int i = 0; i < _NastyBytes.Length; i++)
                     {
+                        if (HasNul(_NastyBytes[i])) continue;
                         string reply = await client.CommandAsync(new byte[][] { B("GET"), Key(prefix, _NastyBytes[i]) }).ConfigureAwait(false);
                         string expected = "v" + i.ToString(CultureInfo.InvariantCulture);
                         Check.Equal("$" + expected.Length.ToString(CultureInfo.InvariantCulture) + "\r\n" + expected + "\r\n", reply, "GET nasty key " + i.ToString(CultureInfo.InvariantCulture));
@@ -1008,7 +1015,10 @@ COMMAND GETKEYSANDFLAGS LMOVE ""{p}\xc3"" ""{p}\xc3\xa9"" LEFT RIGHT
                 }
 
                 List<string> expectedRows = new List<string>();
-                foreach (byte[] tail in _NastyBytes) expectedRows.Add(Convert.ToHexString(Key(prefix, tail)));
+                foreach (byte[] tail in _NastyBytes)
+                {
+                    if (!HasNul(tail)) expectedRows.Add(Convert.ToHexString(Key(prefix, tail)));
+                }
                 expectedRows.Sort(StringComparer.Ordinal);
                 Check.Equal(String.Join(",", expectedRows), String.Join(",", stored), "extents.object_key bytes (byte order)");
             }

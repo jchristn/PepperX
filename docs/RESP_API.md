@@ -507,16 +507,16 @@ subscriptions; clients reconnect to another replica.
 
 ## Keys and values
 
-- **Keys are byte strings**, as in Redis. A key is stored and compared exactly as the bytes the
-  client sent, in both modes: `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three different keys, and a
-  key may contain NUL. `KEYS` and `SCAN` return the same bytes, `MATCH` patterns match bytes (`?`
-  matches one byte, so `caf?` does not match `café` but `caf??` does), and every output ordered by key
-  (`KEYS` in Durable mode, `TS.MRANGE`, `TS.MGET`, `TS.QUERYINDEX`) is in unsigned byte order.
-  Keyspace notification channels and blocking wake-ups carry the exact key bytes.
-- **The empty key is a valid key**, as in Redis: `SET "" v`, `GET ""`, `HSET "" f v`, `RENAME "" k`,
-  and every other command accept it in both modes. Its keyspace channel is `__keyspace@0__:`. The REST,
-  S3, WebSocket, and MCP object operations cannot address it (their key slot cannot be empty); over
-  HTTP, use the command interface with `"Key": ""`.
+- **Keys are byte strings that must be file paths.** A key is stored and compared exactly as the bytes the
+  client sent, in both modes: `"\xff"`, `"\x80"`, and `"\xef\xbf\xbd"` are three different keys. `KEYS` and `SCAN`
+  return the same bytes, `MATCH` patterns match bytes (`?` matches one byte, so `caf?` does not match `café` but
+  `caf??` does), and every output ordered by key (`KEYS` in Durable mode, `TS.MRANGE`, `TS.MGET`,
+  `TS.QUERYINDEX`) is in unsigned byte order. Keyspace notification channels and blocking wake-ups carry the
+  exact key bytes.
+- **Keys that cannot be file paths are refused** (0.7.0, F15), unlike Redis: the empty key, an empty part
+  (`a//b`), a leading `/`, a `.` or `..` part, NUL, a part over 255 bytes, a key inside a key that holds a value
+  (`a/b` when `a` exists), and a key that is a folder of other keys (`a` when `a/b` exists). A write or rename to
+  such a key fails with `ERR invalid key '<key>': <reason>` and changes nothing; reads of such a key find nothing.
 - **Key length.** Memory mode has no key limit beyond `Resp.MaxValueBytes`, as in Redis. Durable mode
   caps a key at `Storage.MaxKeyBytes` bytes (default 1024, clamped to 1..2048), counted in bytes, on
   every command that creates or renames a key (`SET`, `HSET`, `RENAME`, `COPY`, and the rest). A longer
@@ -528,6 +528,12 @@ subscriptions; clients reconnect to another replica.
 - **On the text protocols.** REST, WebSockets, MCP, and events carry a key that is not valid UTF-8 as
   `Key` null plus `KeyBase64`; see [`REST_API.md`](REST_API.md#binary-keys-and-the-empty-key). S3
   cannot address such keys and leaves them out of listings.
+- **Keys that cannot be file paths.** From 0.7.0 a write that would create a key that cannot be a file path (PepperX `InvalidKey`;
+  see [File-path errors](REST_API.md#file-path-errors)) is refused with `ERR invalid key '{key}': {reason}`, for example
+  `ERR invalid key 'logs//a.txt': it has an empty part between two slashes; write 'a/b' or name the part`. A key that differs
+  only in case from a name in the same folder of a case-insensitive container (`NameCaseConflict`) is refused with `ERR` and
+  the message: `ERR 'docs/Readme.md' differs only in case from a name that exists in its folder. Container 'shop' treats them
+  as the same name.` Nothing is written.
 - **Values, fields, and members are binary-safe** in both modes.
 - **Size.** A single string or bulk argument is capped by `Resp.MaxValueBytes` (64 MiB by default,
   `CONFIG GET proto-max-bulk-len`). A longer string fails with

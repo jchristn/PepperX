@@ -31,12 +31,17 @@ namespace PepperX.Core.Database.Postgresql
         internal const string PrefixedColumns = "e.object_id, e.content_form, e.inline_content, e.mode, e.uid, e.gid, e.nlink, e.atime_utc, e.mtime_utc, e.ctime_utc, e.birth_utc, e.dos_attributes, e.manifested";
 
         /// <summary>
-        /// The object ID a new row of a key takes when its caller names none: the newest version, marker, or intent of the key,
-        /// or a new one from the sequence. Uses <c>ix_extents_versions</c>. Parameters <c>@cid</c>, <c>@key</c>.
+        /// The object ID a new row of a key takes (FILE_PROTOCOLS_PLAN.md FP3.1). A current row takes the object the key names
+        /// through the entry tree (an overwrite, or a write to a deleted key that continues its history), else the caller's
+        /// <c>@oid</c> when no entry and no other current row has it (an intent's, a restore's), else a new one. Any
+        /// other row takes the caller's, else the object of the key's history, else a new one. Parameters <c>@cid</c>,
+        /// <c>@key</c>, <c>@oid</c>, <c>@state</c>, <c>@id</c>.
         /// </summary>
-        internal const string PriorObjectId =
-            "(SELECT o.object_id FROM extents o WHERE o.container_id = @cid AND o.object_key = @key AND o.state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
-            "ORDER BY o.version_seq DESC LIMIT 1)";
+        internal const string ObjectIdForRow =
+            "CASE WHEN @state::text = 'Active' THEN COALESCE(" + NamespaceSql.WriteObjectLocked + ", CASE WHEN @oid::bigint IS NOT NULL " +
+            "AND NOT EXISTS (SELECT 1 FROM entries ue WHERE ue.object_id = @oid::bigint) AND NOT EXISTS (SELECT 1 FROM extents ux WHERE ux.object_id = @oid::bigint AND ux.id <> @id AND ux.state = 'Active') " +
+            "AND NOT EXISTS (SELECT 1 FROM containers uc WHERE uc.root_object_id = @oid::bigint) THEN pepperx_object_id_claim(@oid::bigint) END, nextval('object_id_seq')) " +
+            "ELSE COALESCE(pepperx_object_id_claim(@oid::bigint), " + NamespaceSql.HistoryObject + ", nextval('object_id_seq')) END";
 
         #endregion
 

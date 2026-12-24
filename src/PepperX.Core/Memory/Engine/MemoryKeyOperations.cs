@@ -774,6 +774,8 @@ namespace PepperX.Core.Memory.Engine
         private MemoryEntry Rekey(MemoryContainer from, MemoryEntry source, MemoryContainer to, string newKey)
         {
             MemoryStore store = _Core.Store;
+            // F14, F15: the destination is checked while the source is still in place, so a refusal changes nothing.
+            store.CheckName(to, newKey, source.ValueType != ValueTypeEnum.String || source.Metadata.SizeBytes > 0, ReferenceEquals(from, to) ? source.Key : null);
             if (from.IsVersioned() || to.IsVersioned()) return RekeyVersioned(from, source, to, newKey);
             Extent metadata = MemoryStore.CopyExtent(source.Metadata);
             metadata.Key = newKey;

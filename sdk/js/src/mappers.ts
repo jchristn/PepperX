@@ -32,6 +32,8 @@ import type {
   EnumerationResult,
   FileAttributes,
   FileAttributesUpdate,
+  KeyRename,
+  KeyRenameQuery,
   MemoryContainerUsage,
   MemoryStatistics,
   MemoryUpdateRequest,
@@ -1204,4 +1206,42 @@ export function snapshotScheduleToWire(request: SnapshotScheduleRequest): Record
   if (request.keepWeekly != null) body.KeepWeekly = request.keepWeekly;
   if (request.createOnly) body.CreateOnly = true;
   return body;
+}
+
+// --------------------------------------------------------------- key renames
+
+/** Map a {@link KeyRename}. */
+export function toKeyRename(data: Record<string, any>): KeyRename {
+  return {
+    id: data.Id ?? '',
+    containerId: data.ContainerId ?? '',
+    containerName: data.ContainerName ?? '',
+    objectId: data.ObjectId ?? null,
+    oldKey: data.OldKey ?? null,
+    oldKeyBase64: data.OldKeyBase64 ?? null,
+    newKey: data.NewKey ?? '',
+    rule: data.Rule ?? 'EmptySegment',
+    renamedUtc: toDate(data.RenamedUtc),
+  };
+}
+
+/** Wire form of a {@link KeyRenameQuery}: the body of `POST /v1.0/admin/key-renames/enumerate`. */
+export function keyRenameQueryToWire(query: KeyRenameQuery = {}): Record<string, unknown> {
+  const body = toWireQuery(query);
+  if (query.container != null) body.Container = query.container;
+  if (query.rule != null) body.Rule = query.rule;
+  return body;
+}
+
+/**
+ * The filters of a {@link KeyRenameQuery} as the query string of `GET /v1.0/admin/key-renames`, without paging: empty, or
+ * starting with `?`.
+ */
+export function keyRenameQueryToString(query: KeyRenameQuery = {}): string {
+  const parts: string[] = [];
+  if (query.container) parts.push(`container=${encodeURIComponent(query.container)}`);
+  if (query.rule != null) parts.push(`rule=${encodeURIComponent(query.rule)}`);
+  if (query.createdAfterUtc) parts.push(`createdAfterUtc=${encodeURIComponent(query.createdAfterUtc.toISOString())}`);
+  if (query.createdBeforeUtc) parts.push(`createdBeforeUtc=${encodeURIComponent(query.createdBeforeUtc.toISOString())}`);
+  return parts.length ? `?${parts.join('&')}` : '';
 }

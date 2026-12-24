@@ -43,7 +43,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, is_delete_marker, noncurrent_since_utc, " +
             PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns + ") " +
             "SELECT @id, @cid, @key, @state, @size, @sha, @md5, @etag, @ct, @driver, @loc, @hasobj, @cu, @lu, @exp, @vt, @ver, @mc, @mb, @snap, @hint, @src, @file, @vid, @dm, @ncs, " +
-            PostgresqlObjectAttributes.Parameters + ", COALESCE(@oid, " + PostgresqlContentColumns.PriorObjectId + ", nextval('object_id_seq')), " +
+            PostgresqlObjectAttributes.Parameters + ", " + PostgresqlContentColumns.ObjectIdForRow + ", " +
             "@cform, @inline, @pmode, @puid, @pgid, @pnlink, @patime, @pmtime, @pctime, @pbirth, @pdos, @manifested " +
             "WHERE @state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE) RETURNING version_seq, object_id;";
 
@@ -62,7 +62,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "COALESCE(o.mode, 420), COALESCE(o.uid, 0), COALESCE(o.gid, 0), COALESCE(o.nlink, 1), COALESCE(o.dos_attributes, 32), " +
             "CASE WHEN o.object_id IS NULL THEN NULL ELSE COALESCE(o.birth_utc, o.created_utc) END " +
             "FROM (SELECT 1) one LEFT JOIN LATERAL (SELECT p.object_id, p.mode, p.uid, p.gid, p.nlink, p.dos_attributes, p.birth_utc, p.created_utc FROM extents p " +
-            "WHERE p.container_id = @cid AND p.object_key = @key AND p.state IN ('Active', 'Noncurrent', 'DeleteMarker') ORDER BY p.version_seq DESC LIMIT 1) o ON true " +
+            "WHERE p.object_id = " + NamespaceSql.WriteObject + " AND p.state IN ('Active', 'Noncurrent', 'DeleteMarker') ORDER BY p.version_seq DESC LIMIT 1) o ON true " +
             "RETURNING set_config('synchronous_commit', 'off', true), object_id, mode, uid, gid, nlink, dos_attributes, birth_utc;";
 
         /// <summary>
@@ -76,7 +76,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "storage_location = @loc, has_metadata_object = @hasobj, created_utc = @cu, last_update_utc = @lu, expires_utc = @exp, value_type = @vt, version = @ver, member_count = @mc, " +
             "member_bytes = @mb, snapshot_utc = @snap, encoding_hint = @hint, source_extent_id = @src, file_extent_id = @file, version_id = @vid, is_delete_marker = @dm, " +
             "noncurrent_since_utc = @ncs, version_seq = nextval('extents_version_seq'), (" + PostgresqlObjectAttributes.Columns + ") = (" + PostgresqlObjectAttributes.Parameters + "), " +
-            "object_id = COALESCE(@oid, object_id), content_form = @cform, inline_content = @inline, mode = @pmode, uid = @puid, gid = @pgid, nlink = @pnlink, " +
+            "object_id = " + PostgresqlContentColumns.ObjectIdForRow + ", content_form = @cform, inline_content = @inline, mode = @pmode, uid = @puid, gid = @pgid, nlink = @pnlink, " +
             "atime_utc = @patime, mtime_utc = @pmtime, ctime_utc = @pctime, birth_utc = @pbirth, dos_attributes = @pdos, manifested = @manifested " +
             "WHERE id = @id AND state = 'Pending' AND (@state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE)) RETURNING version_seq, object_id;";
 
@@ -211,7 +211,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string CanShareFile =
             "SELECT EXISTS (SELECT 1 FROM extents f WHERE f.id = @id AND f.container_id = @cid AND f.object_key = @key AND (f.state = 'Retained' OR (NOT @versioned AND f.state IN ('Active', 'Deleting')))) " +
             "AND NOT EXISTS (SELECT 1 FROM extents o WHERE o.file_extent_id = @id AND (o.container_id <> @cid OR o.object_key <> @key)) " +
-            "AND NOT (@versioned AND EXISTS (SELECT 1 FROM extents o WHERE o.container_id = @cid AND o.object_key = @key AND o.state IN ('Active', 'Noncurrent') AND NOT o.is_delete_marker " +
+            "AND NOT (@versioned AND EXISTS (SELECT 1 FROM extents o WHERE o.container_id = @cid AND o.object_id = " + NamespaceSql.HistoryObject + " AND o.state IN ('Active', 'Noncurrent') AND NOT o.is_delete_marker " +
             "AND COALESCE(o.file_extent_id, o.id) COLLATE \"C\" >= @id));";
 
         /// <summary>
@@ -280,7 +280,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Parameters <c>@cid</c>, <c>@key</c>.
         /// </summary>
         internal const string TombstoneKeyReturning =
-            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active' RETURNING ";
+            "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' RETURNING ";
 
         /// <summary>
         /// Reference an extent from a backup. Parameters <c>@bid</c>, <c>@eid</c>.
