@@ -100,6 +100,9 @@ All notable changes to PepperX are documented here. The format follows
   count the matching keys on every page. RESP `SCAN` in Durable mode walks names in entry ID order: its cursor is an entry ID, which a
   rename does not change, so a key that exists for the whole scan is returned even if it is renamed meanwhile (cursor values are no
   longer below 2^32).
+- **`ListingOrderSuite`** (FP3.9): the listing over the entry tree equals a byte-order sort of the full keys for names that sort around
+  `/` (`!`, `-`, `.`, `0`, `~`, 0x01, multi-byte UTF-8), explicit and implicit folders, every page size, prefix, and start key, after
+  folder renames, and through S3 `ListObjectsV2` with a delimiter, `StartAfter`, and continuation tokens, in Durable and Memory mode.
 - **Key renames list**: `GET /v1.0/admin/key-renames` and `POST /v1.0/admin/key-renames/enumerate` (filters by container, rule, and
   time; continuation tokens; `Accept: text/csv`), in the C#, Python, and JavaScript SDKs and the Postman collection.
 
