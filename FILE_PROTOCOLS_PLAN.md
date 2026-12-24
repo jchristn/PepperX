@@ -85,7 +85,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L5 | OpenCIFS: per-session concurrency (no global packet lock around storage calls) | L4 | L | Done (0.3.0) |
 | L6 | OpenCIFS: pluggable credential resolver and session identity | FP0, FP21 | M | Done (0.3.0) |
 | L7 | OpenCIFS: externalized share modes, byte-range locks, and lease breaks | L4 | L | Done (0.3.0) |
-| L8 | OpenNFS: delegations with external grant checks and recall | L3 | L | In progress (2026-12-23) |
+| L8 | OpenNFS: delegations with external grant checks and recall | L3 | L | Done on branch `feat/l8-delegations` (2026-12-23); ships in OpenNFS 0.4.0 |
 | L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | In progress (2026-12-23) |
