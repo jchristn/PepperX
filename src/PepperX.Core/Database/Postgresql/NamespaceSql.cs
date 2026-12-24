@@ -12,7 +12,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// The live object named by <c>@key</c> in <c>@cid</c>: a file or structured value, or a folder for a key ending in '/'.
         /// </summary>
-        internal const string LiveObject = "pepperx_resolve(@cid, @key, 0::smallint, false)";
+        internal const string LiveObject = "(SELECT pepperx_resolve(@cid, @key, 0::smallint, false))";
 
         /// <summary>
         /// The object whose version history <c>@key</c> names in <c>@cid</c>: its live entry, else its delete-marker entry.
@@ -21,26 +21,26 @@ namespace PepperX.Core.Database.Postgresql
         /// <see cref="LiveObject"/> through the entry cache (FP3.2): <c>@coid</c> while the container's namespace generation is still
         /// <c>@cgen</c> and that object is current, else a full resolution.
         /// </summary>
-        internal const string LiveObjectCached = "COALESCE(pepperx_cached_object(@cid, @coid, @cgen), pepperx_resolve(@cid, @key, 0::smallint, false))";
+        internal const string LiveObjectCached = "(SELECT COALESCE(pepperx_cached_object(@cid, @coid, @cgen), pepperx_resolve(@cid, @key, 0::smallint, false)))";
 
         /// <summary>
         /// The container's namespace generation, read in the statement's snapshot.
         /// </summary>
         internal const string Generation = "(SELECT g.ns_generation FROM containers g WHERE g.id = @cid)";
 
-        internal const string HistoryObject = "pepperx_resolve(@cid, @key, 1::smallint, false)";
+        internal const string HistoryObject = "(SELECT pepperx_resolve(@cid, @key, 1::smallint, false))";
 
         /// <summary>
         /// The object a write to <c>@key</c> in <c>@cid</c> continues, or null for a new object. Share-locks the key's folders
         /// until the transaction ends, so no folder rename moves the key between the write's statements.
         /// </summary>
-        internal const string WriteObjectLocked = "pepperx_resolve(@cid, @key, 2::smallint, true)";
+        internal const string WriteObjectLocked = "(SELECT pepperx_resolve(@cid, @key, 2::smallint, true))";
 
         /// <summary>
         /// The object a write to <c>@key</c> in <c>@cid</c> continues, or null for a new object (no locks; the write took them
         /// with <see cref="WriteObjectLocked"/>).
         /// </summary>
-        internal const string WriteObject = "pepperx_resolve(@cid, @key, 2::smallint, false)";
+        internal const string WriteObject = "(SELECT pepperx_resolve(@cid, @key, 2::smallint, false))";
 
         /// <summary>
         /// Predicate on <c>extents</c> (no alias): the rows of the live object <c>@key</c> names in <c>@cid</c>.

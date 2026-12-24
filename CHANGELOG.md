@@ -148,6 +148,10 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **Writes inside a long transaction (a script, MULTI) slowed down with every key they wrote** (regression in this release): a
+  statement that finds a key's object compared each candidate row with the namespace lookup. The lookup now runs once per statement.
+  A script that sets 1,000 strings and 1,000 hashes took about 31 s and now takes about 12 s (T-SRAC-15).
+
 - **Memory mode took a key for a folder when a sibling named key plus `0` existed** (`w0/1` refused beside `w0/10`, F15 regression in
   this release): the folder check counted the upper bound of its range. It now looks only at the first key under `key/`, which also
   makes the check constant time instead of counting the folder.
