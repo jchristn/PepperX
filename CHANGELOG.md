@@ -53,6 +53,12 @@ All notable changes to PepperX are documented here. The format follows
   file-protocol settings, Kerberos realms, client certificates, SMB passwords), copy, six-language notes, and accessibility notes.
 - **File protocols DX design** (`design/files/DX.md`, FP21): request and response examples for the node filesystem API, NFS exports, SMB shares and accounts, key renames, and the Warden file-protocol, Kerberos, certificate, and SMB password routes; file attributes on REST, S3, WebSockets, and MCP; settings and environment variables; error codes and messages; MCP tool schemas; the DX tasks in C#, Python, JavaScript, and curl; and a naming review.
 
+### Documentation
+
+- **`docs/ARCHITECTURE.md` checked against the compose files, settings, and code (FP24.1).** It now describes object IDs, file
+  attributes, the three content forms (single extent, piece list, inline), `content_pieces`, the manifest queue and `ObjectManifest`
+  segments, the manifest writer, the cluster feature gate, and the rebuild step that restores piece lists from manifest segments.
+
 ## [0.6.0] - 2026-12-21
 
 Containers get **snapshots** and **clones**. A snapshot is a read-only view of a container at one instant: every object, noncurrent version,

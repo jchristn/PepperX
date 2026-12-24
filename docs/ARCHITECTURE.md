@@ -49,7 +49,7 @@ flowchart TB
         handlers["Protocol handlers: REST, S3, WebSockets, MCP, RESP"]
         services["Object services: write, read, delete, expiry, multipart, search, backup, snapshot"]
         engine["Data-type engine"]
-        workers["Background work: janitor (with snapshot schedules and expiry), sweepers, snapshot writer, retention, heartbeat"]
+        workers["Background work: janitor (with snapshot schedules and expiry), sweepers, snapshot writer, manifest writer, retention, heartbeat"]
         meta["IMetadataDatabaseDriver"]
         storage["IExtentStorageDriver"]
         handlers --> services
@@ -77,9 +77,26 @@ Strings and objects are stored differently from structured values. A string has 
 list, set, sorted set, stream, JSON document, or other structured value lives in PostgreSQL rows, and its extent is
 only a snapshot, written a little later so that the value can be rebuilt if the database is lost.
 
+Every object has an object ID, allocated from one sequence and never reused, and file attributes (mode, owner, group,
+times, DOS attributes). Its content takes one of three forms, and every protocol reads the same bytes whatever the form
+([STORAGE.md](STORAGE.md#object-content-and-manifests)):
+
+| Form | Used for | The bytes are in |
+|---|---|---|
+| Single extent | Every whole-object write (REST, S3, RESP, WebSockets, MCP), and every object written before 0.7.0 | One extent, named by the object's row, as in 0.6.0 |
+| Piece list | A range write or a resize | Ranges of several immutable data extents (state `Piece`), named by rows of `content_pieces`. A range no piece covers reads as zeros |
+| Inline | Content up to `Files.InlineMaxBytes` (4096), where the writer allows it | The object's row |
+
+No protocol writes a piece list or inline content yet: the file data path that does (range writes from NFS, SMB, and
+RESP `SETRANGE`) is still being built.
+
 | Data | Durable mode | Memory mode |
 |---|---|---|
 | Containers, keys, labels, tags, sizes, digests, versions | PostgreSQL | Process memory |
+| Object IDs, file attributes, and each container's piece size, name case, and default attributes | PostgreSQL | Process memory |
+| Inline content | The object's row in PostgreSQL | Process memory |
+| Piece lists | `content_pieces` in PostgreSQL; the data extents they name are shards on storage nodes | Process memory |
+| Manifest records (piece lists, inline content, and attribute changes, for a rebuild) | Queued in `manifest_queue` in the transaction of the change, then written in segments as system extents of kind `ObjectManifest`, under the container's protection policy | None; nothing is rebuilt |
 | String and object payloads | Shard files on storage nodes, as copies or erasure coded. PostgreSQL records where each one is | Process memory |
 | The freeform metadata object | The header of the extent, in every shard. PostgreSQL records only that there is one | Process memory |
 | Structured values | PostgreSQL member tables, with a snapshot extent | Process memory |
@@ -91,11 +108,13 @@ only a snapshot, written a little later so that the value can be rebuilt if the 
 | Payloads a container snapshot holds | The container's own extents, kept as `Retained` once no live row uses them; structured values in snapshot files (extents) | Strings share the live payload; structured values are deep copies, counted against the memory limit |
 | Container snapshot manifests | System extents in the `_system` namespace on storage nodes, written through the storage driver | None; lost on restart |
 | Protection policies, storage nodes, repair and drain jobs | PostgreSQL | None |
-| Read leases, heartbeats, pub/sub between controllers | PostgreSQL | Not needed with one controller |
+| Read leases, heartbeats, pub/sub between controllers, and the features every controller supports (`nodes.capabilities`, `cluster_features`) | PostgreSQL | Not needed with one controller |
 | Object cache | Memory of each controller, checked against PostgreSQL before every hit | Not used |
 
-An extent is immutable. Replacing an object, or changing its labels, writes a new extent and retires the old one. Each
-shard carries the container, key, metadata, and digests of its extent, so `rehydrate` can rebuild the database from the storage nodes.
+An extent is immutable. Replacing an object, or changing its labels, writes a new extent and retires the old one. A
+change of file attributes alone is made in the row, in place, and recorded in a manifest record. Each
+shard carries the container, key, metadata, and digests of its extent, and the manifest records carry what a header
+cannot describe (piece lists, inline content, attribute changes, object IDs), so `rehydrate` can rebuild the database from the storage nodes.
 The reverse does not work: what is on no storage node any more is lost. How many may fail before that, and what PepperX repairs, is in
 [STORAGE.md](STORAGE.md).
 
@@ -267,7 +286,7 @@ flowchart TB
         n1["controller 1"]
         n2["controller N"]
         pg[("postgres :5432<br/>databases pepperx, warden, edge<br/>volume postgres-data")]
-        sns["storage-1, storage-2, storage-3 :8010<br/>a volume each"]
+        sns["storage-1, storage-2, storage-3 :8010<br/>zones a, b, c, a volume each"]
         wdash["warden-dashboard :80"]
         eui["edge-ui :80"]
         subgraph tel["telemetry profile"]
@@ -372,6 +391,12 @@ and flushed together just before the commit. Structured writes change member row
 snapshot writer saves the value to a new extent afterward, and records it as the current snapshot only if the value has
 not changed since it was read.
 
+A write that queues a manifest record (inline content, a piece list, or an attribute change) adds it to
+`manifest_queue` in the same transaction. The manifest writer puts queued records into segments on the storage nodes
+within `Storage.StructuredSnapshotDelaySeconds`; inline content is acknowledged only once its record is there (decision
+F21 of the file protocols plan). Inline and multi-piece content is written only once every live controller and storage
+node supports it; until then such a write is `409 ClusterUpgradeRequired`.
+
 Multipart parts are staged on the storage nodes, where any controller can read them. Completing the upload concatenates them
 into a new extent through the same write path.
 
@@ -380,7 +405,9 @@ the entry under the key's lock.
 
 ## Reads
 
-Every read starts in PostgreSQL, which says which extent is current. The controller then takes one of four paths:
+Every read starts in PostgreSQL, which says which row is current and in which form its content is. Inline content is
+answered from the row. A piece list is read piece by piece, each a range of its extent, on the paths below. For a
+single extent the controller takes one of four paths:
 
 | Case | Path |
 |---|---|
@@ -404,7 +431,9 @@ Each Durable controller runs the same background work, and no controller is a le
 in PostgreSQL decide. The janitor finishes deletes, reclaims abandoned writes and uploads, purges expired leases and
 dead controllers, and reports extents that no row names. It does not delete those. It also runs container snapshot
 maintenance: due schedules and their keep rules, expired snapshots, and exclusive bytes. The other loops sweep expired keys, write
-structured snapshots, apply version retention, and send heartbeats. A Memory controller expires keys on access and with a
+structured snapshots, write queued manifest records to the storage nodes (with a checkpoint segment of the whole
+container every `Files.ManifestCheckpointEvery` segments, after which earlier segments are deleted), apply version
+retention, and send heartbeats. A Memory controller expires keys on access and with a
 sampling loop.
 
 Storage has background work of its own, which any controller with `Storage.Distributed.RunBackgroundJobs` may do: deleting old shards, repairing and
@@ -548,40 +577,48 @@ In Memory mode both passes write through the ordinary write service and the data
 
 ### What a rebuild restores
 
-`rehydrate --mode Rebuild` (and `Repair`) rebuilds the database from the storage nodes. Snapshots come back from their
-manifests, after the live objects and before files that no row names are reported.
+`rehydrate --mode Rebuild` (and `Repair`) rebuilds the database from the storage nodes. Piece lists, inline content,
+attribute changes, and object IDs come back from the object manifest segments after the extent headers, and for each
+object the newer of the record and the header (by change counter) wins. Snapshots come back from their manifests, after
+the live objects and before files that no row names are reported.
 
 ```mermaid
 flowchart TB
     subgraph sn["Storage nodes"]
         cm["Container and function manifests"]
         ext["Extent shards, each header naming container, key, and version"]
+        om["Object manifest segments: system extents of kind ObjectManifest"]
         sm["Snapshot manifests: system extents in _system"]
     end
     subgraph rh["RehydrationService"]
-        r1["1. Containers from their manifests"]
+        r1["1. Containers and function libraries from their manifests"]
         r2["2. Live objects and versions from extent headers"]
-        r3["3. SnapshotService.RegisterFromManifestsAsync:<br/>each manifest whose snapshot the database does not know"]
-        r4["4. Report files that no row names"]
+        r2b["3. Piece lists, inline content, attributes, and object IDs<br/>from object manifest segments"]
+        r3["4. SnapshotService.RegisterFromManifestsAsync:<br/>each manifest whose snapshot the database does not know"]
+        r4["5. Report files that no row names"]
     end
     subgraph pg["PostgreSQL"]
         live["containers, extents: Active and Noncurrent"]
+        pieces["content_pieces, extents: Piece"]
         snaps["snapshots, Ready, and snapshot_entries"]
         ret["extents: Retained, for files only snapshots hold"]
         gone["Not rebuilt: snapshot_schedules, clones"]
     end
     cm --> r1 --> live
     ext --> r2 --> live
+    om --> r2b --> pieces
+    r2b --> live
     sm --> r3
     r3 --> snaps
     r3 -->|"a file a live row already has: shared"| live
     r3 -->|"a file only snapshots hold"| ret
-    r1 --> r2 --> r3 --> r4
+    r1 --> r2 --> r2b --> r3 --> r4
 ```
 
 A clone needs no step of its own: its files name it in their headers, so step 2 rebuilds it as an ordinary container.
 An entry whose file is missing from storage is left out with a warning, and the report counts registered snapshots in
-`SnapshotsRestored`.
+`SnapshotsRestored`; manifest segments are counted in `ManifestSegmentsRead`, `ManifestVersionsRestored`, and
+`ObjectIdsRepaired`.
 
 ## Telemetry
 
