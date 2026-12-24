@@ -28,6 +28,8 @@ namespace Test.Shared
                     VersioningSuite.Build(),
                     TestTarget.Retarget(VersioningSuite.Build(TestTargetEnum.Memory), TestTargetEnum.Memory, VersioningSuite.MemorySkips),
                     VersioningStructuredMemorySuite.Build(),
+                    FsLockSuite.Build(),
+                    TestTarget.Retarget(FsLockSuite.Build(), TestTargetEnum.Memory, FsLockSuite.MemorySkips),
                     ModelValidationSuite.Build(),
                     EnumerationQuerySuite.Build(),
                     SerializationSuite.Build(),

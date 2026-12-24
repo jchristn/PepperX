@@ -441,6 +441,16 @@ namespace PepperX.Core.Requests
         public long? FilesCompactionMaxBytesPerSecond { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.LockLeaseSeconds</c>: 15 to 600. Live (renewals afterwards).
+        /// </summary>
+        public int? FilesLockLeaseSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.GracePeriodSeconds</c>: 15 to 600. Live (grace periods begun afterwards).
+        /// </summary>
+        public int? NfsGracePeriodSeconds { get; set; } = null;
+
+        /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
         /// </summary>
         public List<string>? DistributedSeeds { get; set; } = null;
@@ -654,6 +664,8 @@ namespace PepperX.Core.Requests
             if (FilesWriteBackMaxBytes.HasValue) settings.Files.WriteBackMaxBytes = FilesWriteBackMaxBytes.Value;
             if (FilesWriteBackMaxAgeMs.HasValue) settings.Files.WriteBackMaxAgeMs = FilesWriteBackMaxAgeMs.Value;
             if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;
+            if (FilesLockLeaseSeconds.HasValue) settings.Files.LockLeaseSeconds = FilesLockLeaseSeconds.Value;
+            if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());

@@ -12,6 +12,9 @@ All notable changes to PepperX are documented here. The format follows
   (one per key, shared by its versions) and the default POSIX attributes (0644, owner and group 0); every container gets a root object ID
   and the default piece size (4 MiB) and name case (sensitive). New tables: `content_pieces`, `manifest_queue`, `manifest_segments`,
   `cluster_features`. The `object_id` backfill rewrites `extents` once, so a large table takes time to migrate.
+- **Migration 23 (file protocol state) adds tables and moves no data**: `fs_state_instances`, `fs_clients`, `fs_opens`,
+  `fs_share_reservations`, `fs_locks`, `fs_lock_owners`, `fs_caching_grants`, `fs_smb_files`, `fs_break_requests`, `fs_grace`,
+  `fs_reclaims`, and two sequences.
 - **Inline and multi-piece content waits for the whole cluster.** Until every live controller reports the `content-forms-1` capability in
   its heartbeat and every storage node runs this version or later, a write that would store inline or multi-piece content is refused with
   `409 ClusterUpgradeRequired` naming the older node (whole-object writes are unaffected). Once they all do, the cluster records the
@@ -30,6 +33,13 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **Cluster-wide file protocol state** (internal; the NFS and SMB frontends are its users). Byte-range locks, opens and share
+  reservations, NFS clients and delegations, SMB oplocks and file and directory leases are stored for the whole cluster in Durable mode
+  (in process memory in Memory mode), keyed by object ID with the owning controller and a lease. A controller that stops renewing loses
+  its SMB state when its lease lapses; its NFS state is held until the janitor starts a grace period for reclaim, and released when that
+  ends. SMB break requests reach the controller that owns the open. See [STORAGE.md](docs/STORAGE.md#file-protocol-state).
+- **`Files.LockLeaseSeconds`** (default 90, 15 to 600) and **`Nfs.GracePeriodSeconds`** (default 90, 15 to 600), with
+  `PEPPERX_FILES_LOCK_LEASE_SECONDS` and `PEPPERX_NFS_GRACE_PERIOD_SECONDS` and live updates through `PUT /v1/settings`.
 - **Object IDs.** Every object has a stable ID from one cluster-wide sequence, kept across overwrites and by every version and delete
   marker, never reused. Version listings report it (`ObjectId`), and the extent header records it so a rebuild keeps it.
 - **Container file settings** on create: `PieceBytes` (1 MiB to 64 MiB, default `Files.PieceBytes`) and `NameCase` (fixed at creation),

@@ -137,6 +137,21 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// NFS on a controller: the grace period after a controller holding NFS state fails. Never null.
+        /// </summary>
+        public NfsSettings Nfs
+        {
+            get
+            {
+                return _Nfs;
+            }
+            set
+            {
+                _Nfs = value ?? new NfsSettings();
+            }
+        }
+
+        /// <summary>
         /// Object change notification settings. Never null.
         /// </summary>
         public NotificationSettings Notifications
@@ -285,6 +300,7 @@ namespace PepperX.Core.Settings
         private BackupSettings _Backups = new BackupSettings();
         private SnapshotSettings _Snapshots = new SnapshotSettings();
         private FilesSettings _Files = new FilesSettings();
+        private NfsSettings _Nfs = new NfsSettings();
         private NotificationSettings _Notifications = new NotificationSettings();
         private RestSettings _Rest = new RestSettings();
         private S3Settings _S3 = new S3Settings();
@@ -385,6 +401,7 @@ namespace PepperX.Core.Settings
             if (!_Backups.Validate(out error)) return false;
             if (!_Snapshots.Validate(out error)) return false;
             if (!_Files.Validate(out error)) return false;
+            if (!_Nfs.Validate(out error)) return false;
             if (!_Analytics.Validate(out error)) return false;
             error = null;
             return true;

@@ -14,6 +14,7 @@ namespace PepperX.Server
     using PepperX.Core.Enums;
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Events;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory;
     using PepperX.Core.Services;
@@ -171,6 +172,12 @@ namespace PepperX.Server
         /// The backup service (D37), available after start. In Memory mode it refuses every operation.
         /// </summary>
         public BackupService? Backups { get; private set; }
+
+        /// <summary>
+        /// File protocol state (FILE_PROTOCOLS_PLAN.md FP5): the NFS and SMB state stores, shared by every controller in Durable
+        /// mode. Null until started.
+        /// </summary>
+        public FileStateService? FileState { get; private set; }
 
         /// <summary>
         /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
@@ -382,6 +389,10 @@ namespace PepperX.Server
             await _Heartbeat.StartAsync(token).ConfigureAwait(false);
 
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
+            FileState = FileStateService.Create(_Db, _Settings, _NodeId, null, _Logging);
+            FileState.Start();
+            FileStateService fileStateForJanitor = FileState;
+            _Janitor.FileStateMaintenance = async ct => (await fileStateForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false)).Total;
             _Janitor.Start();
 
             if (_Storage is DistributedExtentStorageDriver distributed)
@@ -612,6 +623,11 @@ namespace PepperX.Server
             _ManifestWriter?.Dispose();
             _Retention?.Dispose();
             _Janitor?.Dispose();
+            if (FileState != null)
+            {
+                await FileState.DisposeAsync().ConfigureAwait(false);
+                FileState = null;
+            }
             if (StorageAdmin != null) await StorageAdmin.DisposeAsync().ConfigureAwait(false);
             if (_Maintenance != null)
             {

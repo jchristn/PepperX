@@ -112,6 +112,16 @@ namespace PepperX.Core.Settings
         public const int ManifestFlushPollMs = 10;
 
         /// <summary>
+        /// Smallest <see cref="LockLeaseSeconds"/>, in seconds.
+        /// </summary>
+        public const int MinLockLeaseSeconds = 15;
+
+        /// <summary>
+        /// Largest <see cref="LockLeaseSeconds"/>, in seconds.
+        /// </summary>
+        public const int MaxLockLeaseSeconds = 600;
+
+        /// <summary>
         /// The logical piece size of content, in bytes, for containers created after a change: whole-object writes are
         /// described as pieces of this size and partial writes land in chunks of it (F3). 1 MiB to 64 MiB, default 4 MiB.
         /// A container keeps the size it was created with.
@@ -293,6 +303,25 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// How long the file protocol state a controller holds (NFS and SMB opens, share reservations, byte-range locks, client
+        /// records, delegations, oplocks, and leases) outlives the controller's last renewal, in seconds. The controller renews
+        /// every third of this. A controller that stops renewing has failed: after this lease its SMB state is released, and its
+        /// NFS state is handed to a grace period of <c>Nfs.GracePeriodSeconds</c> in which its clients reclaim it on other
+        /// controllers, after which whatever was not reclaimed is released. 15 to 600, default 90. Live.
+        /// </summary>
+        public int LockLeaseSeconds
+        {
+            get
+            {
+                return _LockLeaseSeconds;
+            }
+            set
+            {
+                _LockLeaseSeconds = Math.Clamp(value, MinLockLeaseSeconds, MaxLockLeaseSeconds);
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -308,6 +337,7 @@ namespace PepperX.Core.Settings
         private long _DefaultUid = 0;
         private long _DefaultGid = 0;
         private int _FeatureCheckIntervalSeconds = 30;
+        private int _LockLeaseSeconds = 90;
 
         #endregion
 
@@ -353,7 +383,8 @@ namespace PepperX.Core.Settings
                 FeatureCheckIntervalSeconds = _FeatureCheckIntervalSeconds,
                 WriteBackMaxBytes = _WriteBackMaxBytes,
                 WriteBackMaxAgeMs = _WriteBackMaxAgeMs,
-                CompactionMaxBytesPerSecond = _CompactionMaxBytesPerSecond
+                CompactionMaxBytesPerSecond = _CompactionMaxBytesPerSecond,
+                LockLeaseSeconds = _LockLeaseSeconds
             };
         }
 

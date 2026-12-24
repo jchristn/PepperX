@@ -1,0 +1,259 @@
+namespace PepperX.Core.FileState
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using OpenNFS.Server.State;
+    using PepperX.Core.Database;
+    using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.Settings;
+    using SyslogLogging;
+
+    /// <summary>
+    /// The file protocol state of one controller (FILE_PROTOCOLS_PLAN.md F11, FP5): the NFS state store and the SMB shared state
+    /// store the protocol frontends use, a timer that renews this controller's instance leases, and the janitor pass that
+    /// expires what failed controllers held.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// In Durable mode both stores keep their state in PostgreSQL, so every controller sees every lock, open, share reservation,
+    /// client, delegation, oplock, and lease. In Memory mode they keep it in process memory (F6).
+    /// </para>
+    /// <para>
+    /// A controller that stops renewing loses its instance leases after <c>Files.LockLeaseSeconds</c>. Its SMB state is
+    /// released then (the OpenCIFS contract). Its NFS state is held, still conflicting, until the next janitor pass turns it into
+    /// reclaim records and starts a grace period of <c>Nfs.GracePeriodSeconds</c>, in which only the clients that held it may
+    /// reclaim it; when the grace period ends, the janitor ends it and the records go.
+    /// </para>
+    /// </remarks>
+    public sealed class FileStateService : IAsyncDisposable
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// The NFS state store.
+        /// </summary>
+        public IClusterNfsStateStore Nfs { get; }
+
+        /// <summary>
+        /// The SMB shared state store.
+        /// </summary>
+        public IClusterCifsStateStore Smb { get; }
+
+        /// <summary>
+        /// This controller's node ID.
+        /// </summary>
+        public string NodeId { get; }
+
+        /// <summary>
+        /// True when the state is in PostgreSQL and shared by every controller.
+        /// </summary>
+        public bool IsClusterWide { get; }
+
+        /// <summary>
+        /// The instance lease length, from <c>Files.LockLeaseSeconds</c>.
+        /// </summary>
+        public TimeSpan InstanceLease
+        {
+            get
+            {
+                return TimeSpan.FromSeconds(_Settings.Files.LockLeaseSeconds);
+            }
+        }
+
+        /// <summary>
+        /// The NFS grace period length, from <c>Nfs.GracePeriodSeconds</c>.
+        /// </summary>
+        public TimeSpan GracePeriod
+        {
+            get
+            {
+                return TimeSpan.FromSeconds(_Settings.Nfs.GracePeriodSeconds);
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private readonly string _Header = "[FileStateService] ";
+        private readonly PepperXSettings _Settings;
+        private readonly TimeProvider _Clock;
+        private readonly LoggingModule? _Logging;
+        private const int _RenewalsPerLease = 3;
+        private const int _BreakRequestRetentionLeases = 2;
+        private Timer? _RenewalTimer;
+        private int _Renewing;
+        private int _Disposed;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate over existing stores.
+        /// </summary>
+        /// <param name="nfs">NFS state store.</param>
+        /// <param name="smb">SMB shared state store.</param>
+        /// <param name="settings">Settings; <c>Files.LockLeaseSeconds</c> and <c>Nfs.GracePeriodSeconds</c> are read live.</param>
+        /// <param name="isClusterWide">True when the stores are shared by every controller.</param>
+        /// <param name="clock">Clock; null for the system clock.</param>
+        /// <param name="logging">Logging module, or null.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public FileStateService(IClusterNfsStateStore nfs, IClusterCifsStateStore smb, PepperXSettings settings, bool isClusterWide, TimeProvider? clock = null, LoggingModule? logging = null)
+        {
+            Nfs = nfs ?? throw new ArgumentNullException(nameof(nfs));
+            Smb = smb ?? throw new ArgumentNullException(nameof(smb));
+            _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            NodeId = nfs.NodeId;
+            IsClusterWide = isClusterWide;
+            _Clock = clock ?? TimeProvider.System;
+            _Logging = logging;
+        }
+
+        /// <summary>
+        /// Create the stores for the database's mode: PostgreSQL when the metadata driver is PostgreSQL, process memory otherwise.
+        /// </summary>
+        /// <param name="db">Initialized metadata database driver.</param>
+        /// <param name="settings">Settings.</param>
+        /// <param name="nodeId">This controller's node ID.</param>
+        /// <param name="clock">Clock; null for the system clock.</param>
+        /// <param name="logging">Logging module, or null.</param>
+        /// <returns>Service, not yet started.</returns>
+        /// <exception cref="ArgumentNullException">A required argument is null or empty.</exception>
+        public static FileStateService Create(IMetadataDatabaseDriver db, PepperXSettings settings, string nodeId, TimeProvider? clock = null, LoggingModule? logging = null)
+        {
+            ArgumentNullException.ThrowIfNull(db);
+            ArgumentNullException.ThrowIfNull(settings);
+            if (String.IsNullOrEmpty(nodeId)) throw new ArgumentNullException(nameof(nodeId));
+            PostgresqlMetadataDatabaseDriver? postgres = db as PostgresqlMetadataDatabaseDriver;
+            if (postgres != null)
+            {
+                PostgresqlNfsStateStore nfs = new PostgresqlNfsStateStore(postgres.DataSource, nodeId, clock);
+                PostgresqlCifsSharedStateStore smb = new PostgresqlCifsSharedStateStore(postgres.DataSource, postgres.Events, nodeId, clock, logging);
+                return new FileStateService(nfs, smb, settings, true, clock, logging);
+            }
+            return new FileStateService(new MemoryNfsStateStore(nodeId, clock), new MemoryCifsSharedStateStore(nodeId, clock), settings, false, clock, logging);
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Start renewing this controller's instance leases every third of <c>Files.LockLeaseSeconds</c>.
+        /// </summary>
+        public void Start()
+        {
+            TimeSpan interval = RenewalInterval();
+            _RenewalTimer = new Timer(_ => RenewTick(), null, interval, interval);
+        }
+
+        /// <summary>
+        /// Register an NFS server instance owned by this controller with the configured lease.
+        /// </summary>
+        /// <param name="instanceId">Instance ID, normally the node ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public Task RegisterNfsInstanceAsync(string instanceId, CancellationToken token = default)
+        {
+            return Nfs.RegisterInstanceAsync(instanceId, InstanceLease, token);
+        }
+
+        /// <summary>
+        /// Renew every instance lease this controller owns, once.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Instance leases renewed.</returns>
+        public async Task<int> RenewAsync(CancellationToken token = default)
+        {
+            int nfs = await Nfs.RenewNodeAsync(token).ConfigureAwait(false);
+            int smb = await Smb.RenewNodeAsync(token).ConfigureAwait(false);
+            return nfs + smb;
+        }
+
+        /// <summary>
+        /// The janitor pass: start a grace period for NFS instances whose lease lapsed (capturing their state as reclaim
+        /// records), end a grace period that is over, remove NFS clients whose lease ended, release SMB instances whose lease
+        /// lapsed, and purge break requests nobody answered.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What the pass did.</returns>
+        public async Task<FileStateMaintenanceResult> RunMaintenanceAsync(CancellationToken token = default)
+        {
+            FileStateMaintenanceResult result = new FileStateMaintenanceResult();
+            DateTimeOffset now = _Clock.GetUtcNow();
+
+            IReadOnlyList<string> lapsed = await Nfs.ListLapsedInstancesAsync(now, token).ConfigureAwait(false);
+            if (lapsed.Count > 0)
+            {
+                NfsGracePeriod grace = await Nfs.BeginGraceAsync(new NfsGraceRequest(NfsGraceReason.InstanceFailed, lapsed, now, GracePeriod), token).ConfigureAwait(false);
+                result.NfsInstancesFailed = lapsed.Count;
+                _Logging?.Warn(_Header + "NFS instance lease lapsed for " + String.Join(", ", lapsed) + "; state held for reclaim until " + grace.EndsUtc.UtcDateTime.ToString("o"));
+            }
+            else
+            {
+                NfsGracePeriod? grace = await Nfs.GetGracePeriodAsync(token).ConfigureAwait(false);
+                if (grace != null && !grace.IsActive(now))
+                {
+                    result.GraceEnded = await Nfs.EndGraceAsync(grace.Generation, token).ConfigureAwait(false);
+                    if (result.GraceEnded) _Logging?.Info(_Header + "NFS grace period " + grace.Generation + " ended");
+                }
+            }
+
+            IReadOnlyList<NfsStateClient> expired = await Nfs.RemoveExpiredClientsAsync(now, token).ConfigureAwait(false);
+            result.NfsClientsExpired = expired.Count;
+
+            IReadOnlyList<string> smbExpired = await Smb.ExpireInstancesAsync(token).ConfigureAwait(false);
+            result.SmbInstancesExpired = smbExpired.Count;
+            if (smbExpired.Count > 0) _Logging?.Warn(_Header + "SMB instance lease lapsed for " + String.Join(", ", smbExpired) + "; its opens, locks, oplocks, and leases were released");
+
+            result.BreakRequestsPurged = await Smb.PurgeBreakRequestsAsync(TimeSpan.FromSeconds(_Settings.Files.LockLeaseSeconds * _BreakRequestRetentionLeases), token).ConfigureAwait(false);
+            return result;
+        }
+
+        /// <inheritdoc />
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _Disposed, 1) != 0) return;
+            _RenewalTimer?.Dispose();
+            _RenewalTimer = null;
+            await Nfs.DisposeAsync().ConfigureAwait(false);
+            await Smb.DisposeAsync().ConfigureAwait(false);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private TimeSpan RenewalInterval()
+        {
+            return TimeSpan.FromSeconds((double)_Settings.Files.LockLeaseSeconds / _RenewalsPerLease);
+        }
+
+        private void RenewTick()
+        {
+            if (Volatile.Read(ref _Disposed) != 0) return;
+            if (Interlocked.Exchange(ref _Renewing, 1) != 0) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await RenewAsync(CancellationToken.None).ConfigureAwait(false);
+                    _RenewalTimer?.Change(RenewalInterval(), RenewalInterval());
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _Logging?.Warn(_Header + "instance lease renewal failed: " + ex.Message);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _Renewing, 0);
+                }
+            });
+        }
+
+        #endregion
+    }
+}

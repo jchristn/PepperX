@@ -241,7 +241,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlNamespaceSchema.MigrationVersion, "Namespace by reference: the entry tree, key renames, and object identity by ID", PostgresqlNamespaceSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP1.9 and FP2.
-                new SchemaMigration(24, "File data path: multipart file attributes", FileDataPath())
+                new SchemaMigration(24, "File data path: multipart file attributes", FileDataPath()),
+
+                // FILE_PROTOCOLS_PLAN.md FP5.1 and FP13.1. New tables only: file protocol state (NFS and SMB) held cluster-wide (F11).
+                new SchemaMigration(25, "File protocol state: instances, clients, opens, share reservations, locks, caching grants, grace", FileProtocolState())
             };
         }
 
@@ -256,6 +259,224 @@ namespace PepperX.Core.Database.Postgresql
             {
                 // The completed object's file attributes, named at CreateMultipartUpload.
                 @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS file_attributes jsonb;"
+            };
+        }
+
+        // FILE_PROTOCOLS_PLAN.md "Locks, opens, and caching state", FP5.1, and the caching-grant schema FP13 uses. Every row names the
+        // object it is about (container_id, object_id) when the protocol key can be resolved to one, the instance that owns it, and
+        // the controller (node_id) that instance runs on. Leases are per instance (fs_state_instances) and, for NFS, per client
+        // (fs_clients), so a renewal updates one row, not every lock. Byte offsets are unsigned 64-bit and kept as numeric(20, 0).
+        // Every statement is idempotent.
+        private static List<string> FileProtocolState()
+        {
+            return new List<string>
+            {
+                // One row per protocol server instance (an OpenNFS server or an OpenCIFS host) with its lease. The owning controller
+                // renews every instance it runs; an instance whose lease lapsed has failed, and the janitor releases its state.
+                @"CREATE TABLE IF NOT EXISTS fs_state_instances (
+                    protocol varchar(8) NOT NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    lease_ms bigint NOT NULL,
+                    registered_utc timestamptz NOT NULL,
+                    expires_utc timestamptz NOT NULL,
+                    PRIMARY KEY (protocol, instance_id)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_state_instances_node ON fs_state_instances (node_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_state_instances_expires ON fs_state_instances (protocol, expires_utc);",
+
+                // NFSv4 client records (RFC 7530 9.1, RFC 8881 2.4) with their own lease (null: never expires).
+                @"CREATE TABLE IF NOT EXISTS fs_clients (
+                    client_key text PRIMARY KEY,
+                    identity text NOT NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    client_protocol varchar(32) NOT NULL,
+                    expires_utc timestamptz NULL,
+                    updated_utc timestamptz NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_clients_identity ON fs_clients (identity);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_clients_instance ON fs_clients (instance_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_clients_expires ON fs_clients (expires_utc) WHERE expires_utc IS NOT NULL;",
+
+                // Opens of both protocols. file_key is the protocol's key as given; file_match is the form keys are compared in
+                // (NFS path keys compare case-insensitively). client_key is the NFS client key or the SMB client GUID.
+                @"CREATE TABLE IF NOT EXISTS fs_opens (
+                    id bigserial PRIMARY KEY,
+                    protocol varchar(8) NOT NULL,
+                    open_key text NOT NULL,
+                    file_key text NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    client_key text NULL,
+                    owner_key text NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    desired_access bigint NOT NULL DEFAULT 0,
+                    is_directory boolean NOT NULL DEFAULT false,
+                    is_detached boolean NOT NULL DEFAULT false,
+                    ordinal integer NOT NULL DEFAULT 0,
+                    created_utc timestamptz NOT NULL
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_fs_opens_key ON fs_opens (protocol, file_match, open_key);",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_fs_opens_nfs_key ON fs_opens (open_key) WHERE protocol = 'Nfs';",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_opens_client ON fs_opens (client_key) WHERE client_key IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_opens_instance ON fs_opens (protocol, instance_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_opens_object ON fs_opens (container_id, object_id) WHERE object_id IS NOT NULL;",
+
+                // The share reservation of an open (NFSv4 OPEN share_access and share_deny, SMB DesiredAccess and ShareAccess),
+                // in protocol-neutral bits beside the protocol's own, so a check on one object can see both protocols.
+                @"CREATE TABLE IF NOT EXISTS fs_share_reservations (
+                    open_id bigint PRIMARY KEY REFERENCES fs_opens(id) ON DELETE CASCADE,
+                    protocol varchar(8) NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    access_read boolean NOT NULL,
+                    access_write boolean NOT NULL,
+                    access_delete boolean NOT NULL,
+                    deny_read boolean NOT NULL,
+                    deny_write boolean NOT NULL,
+                    deny_delete boolean NOT NULL,
+                    share_access integer NOT NULL,
+                    share_deny integer NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_share_reservations_file ON fs_share_reservations (file_match);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_share_reservations_object ON fs_share_reservations (container_id, object_id) WHERE object_id IS NOT NULL;",
+
+                // Byte-range locks (NFSv4 LOCK, NLM, SMB LOCK). first_byte and last_byte are inclusive; range_offset and range_length
+                // are the protocol's own form (length 0 means to the end of the file in NFS and an empty range in SMB).
+                @"CREATE TABLE IF NOT EXISTS fs_locks (
+                    id bigserial PRIMARY KEY,
+                    protocol varchar(8) NOT NULL,
+                    file_key text NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    client_key text NULL,
+                    owner_key text NOT NULL,
+                    owner_caller text NULL,
+                    owner_pid integer NULL,
+                    owner_handle bytea NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    first_byte numeric(20, 0) NOT NULL,
+                    last_byte numeric(20, 0) NOT NULL,
+                    range_offset numeric(20, 0) NOT NULL,
+                    range_length numeric(20, 0) NOT NULL,
+                    exclusive boolean NOT NULL,
+                    ordinal integer NOT NULL DEFAULT 0,
+                    created_utc timestamptz NOT NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_locks_file ON fs_locks (protocol, file_match, first_byte);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_locks_client ON fs_locks (client_key) WHERE client_key IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_locks_instance ON fs_locks (protocol, instance_id);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_locks_object ON fs_locks (container_id, object_id) WHERE object_id IS NOT NULL;",
+
+                // NFSv4 lock owners that hold locks on a file, for reclaim checks after a failure.
+                @"CREATE TABLE IF NOT EXISTS fs_lock_owners (
+                    client_key text NOT NULL,
+                    owner_key text NOT NULL,
+                    file_match text NOT NULL,
+                    file_key text NOT NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    PRIMARY KEY (client_key, owner_key, file_match)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_lock_owners_instance ON fs_lock_owners (instance_id);",
+
+                // Caching grants (FP13): NFS read and write delegations, SMB oplocks, and SMB file and directory leases. An SMB grant
+                // belongs to its open (open_id) and goes with it; an NFS delegation is keyed by its delegation key. recall_requested_utc
+                // marks a grant another instance or protocol asked to be recalled or broken.
+                @"CREATE TABLE IF NOT EXISTS fs_caching_grants (
+                    id bigserial PRIMARY KEY,
+                    protocol varchar(8) NOT NULL,
+                    grant_key text NOT NULL,
+                    kind varchar(24) NOT NULL,
+                    file_key text NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    open_id bigint NULL REFERENCES fs_opens(id) ON DELETE CASCADE,
+                    client_key text NULL,
+                    instance_id varchar(256) NOT NULL,
+                    node_id varchar(64) NOT NULL,
+                    oplock_level smallint NOT NULL DEFAULT 0,
+                    lease_key uuid NULL,
+                    lease_state integer NOT NULL DEFAULT 0,
+                    is_breaking boolean NOT NULL DEFAULT false,
+                    recall_requested_utc timestamptz NULL,
+                    granted_utc timestamptz NOT NULL
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_fs_caching_grants_key ON fs_caching_grants (protocol, grant_key) WHERE open_id IS NULL;",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_fs_caching_grants_open ON fs_caching_grants (open_id) WHERE open_id IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_caching_grants_file ON fs_caching_grants (protocol, file_match);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_caching_grants_object ON fs_caching_grants (container_id, object_id) WHERE object_id IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_caching_grants_recall ON fs_caching_grants (instance_id) WHERE recall_requested_utc IS NOT NULL;",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_caching_grants_client ON fs_caching_grants (client_key) WHERE client_key IS NOT NULL;",
+
+                // The versioned record per SMB file the OpenCIFS store compares and swaps on, and its delete-pending flag.
+                @"CREATE SEQUENCE IF NOT EXISTS fs_smb_version_seq;",
+                @"CREATE TABLE IF NOT EXISTS fs_smb_files (
+                    volume_id varchar(256) NOT NULL,
+                    file_id bigint NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    version bigint NOT NULL,
+                    is_delete_pending boolean NOT NULL DEFAULT false,
+                    updated_utc timestamptz NOT NULL,
+                    PRIMARY KEY (volume_id, file_id)
+                );",
+
+                // SMB break requests on their way from one instance to the instance that owns the open, and the answer back.
+                @"CREATE TABLE IF NOT EXISTS fs_break_requests (
+                    id bigserial PRIMARY KEY,
+                    target_instance_id varchar(256) NOT NULL,
+                    target_open_id varchar(256) NOT NULL,
+                    volume_id varchar(256) NOT NULL,
+                    file_id bigint NOT NULL,
+                    break_caching integer NOT NULL,
+                    requester_instance_id varchar(256) NULL,
+                    created_utc timestamptz NOT NULL,
+                    claimed_utc timestamptz NULL,
+                    completed_utc timestamptz NULL,
+                    outcome integer NULL,
+                    remaining_caching integer NULL
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_break_requests_target ON fs_break_requests (target_instance_id) WHERE claimed_utc IS NULL;",
+
+                // The NFS grace period (one per cluster) and what each client may reclaim in it (RFC 7530 9.6.2, RFC 8881 8.4.2).
+                @"CREATE SEQUENCE IF NOT EXISTS fs_grace_generation_seq;",
+                @"CREATE TABLE IF NOT EXISTS fs_grace (
+                    protocol varchar(8) PRIMARY KEY,
+                    generation bigint NOT NULL,
+                    starts_utc timestamptz NOT NULL,
+                    ends_utc timestamptz NOT NULL,
+                    reason integer NOT NULL,
+                    instance_ids text[] NOT NULL
+                );",
+                @"CREATE TABLE IF NOT EXISTS fs_reclaims (
+                    id bigserial PRIMARY KEY,
+                    protocol varchar(8) NOT NULL,
+                    kind varchar(16) NOT NULL,
+                    identity text NOT NULL,
+                    owner_key text NULL,
+                    file_key text NOT NULL,
+                    file_match text NOT NULL,
+                    container_id varchar(64) NULL,
+                    object_id bigint NULL,
+                    share_access integer NOT NULL DEFAULT 0,
+                    share_deny integer NOT NULL DEFAULT 0,
+                    first_byte numeric(20, 0) NOT NULL DEFAULT 0,
+                    last_byte numeric(20, 0) NOT NULL DEFAULT 0,
+                    exclusive boolean NOT NULL DEFAULT false
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_reclaims_identity ON fs_reclaims (protocol, identity, kind);",
+                @"CREATE INDEX IF NOT EXISTS ix_fs_reclaims_file ON fs_reclaims (protocol, file_match);"
             };
         }
 

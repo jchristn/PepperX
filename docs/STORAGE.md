@@ -795,6 +795,29 @@ acknowledged byte of either is lost elsewhere.
 | `Files.WriteBackMaxBytes` | 268435456 (256 MiB) | 16777216 to 17179869184 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_BYTES` |
 | `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS` |
 | `Files.CompactionMaxBytesPerSecond` | 67108864 (64 MiB/s) | 0 (off) to 4294967296 | yes | `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND` |
+| `Files.LockLeaseSeconds` | 90 | 15 to 600 | yes, for instances registered after the change | `PEPPERX_FILES_LOCK_LEASE_SECONDS` |
+| `Nfs.GracePeriodSeconds` | 90 | 15 to 600 | yes | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` |
+
+### File protocol state
+
+The state NFS and SMB clients build up on a controller (byte-range locks, opens and their share reservations, NFS client records, NFS
+delegations, SMB oplocks and file and directory leases, SMB delete-pending flags) is kept for the whole cluster. In Durable mode it is in
+PostgreSQL (`fs_state_instances`, `fs_clients`, `fs_opens`, `fs_share_reservations`, `fs_locks`, `fs_lock_owners`, `fs_caching_grants`,
+`fs_smb_files`, `fs_break_requests`, `fs_grace`, `fs_reclaims`), so a client that moves to another controller, or two clients on two
+controllers, see the same locks and share modes. Every row names the object it is about (container and object ID), the controller that
+wrote it, and the protocol server instance that owns it. In Memory mode the state is in process memory and goes with the process.
+
+Each controller holds a lease for its protocol server instances and renews it every third of `Files.LockLeaseSeconds`. When a
+controller stops renewing (it died, or lost the database):
+
+- **SMB**: its opens, locks, oplocks, and leases stop counting as soon as its lease lapses, and the janitor removes them. A controller
+  whose lease lapsed is fenced: it must register again, with no state, before it can record anything.
+- **NFS**: its state is held, still conflicting, until the next janitor pass. The janitor then turns it into reclaim records and starts
+  a grace period of `Nfs.GracePeriodSeconds`, during which the clients that held it may reclaim it through any controller, and
+  conflicting I/O from other clients is refused. When the grace period ends the janitor ends it and the records go. A dead controller's
+  NFS state is therefore released after the lock lease plus the grace period (plus at most one janitor interval).
+
+An NFS client whose own lease ends stops conflicting at once, and the janitor removes its state.
 
 ## Settings
 

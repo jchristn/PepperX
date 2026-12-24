@@ -1,0 +1,53 @@
+namespace PepperX.Core.FileState
+{
+    using System;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using OpenCIFS.Server;
+
+    /// <summary>
+    /// The OpenCIFS shared state store a PepperX controller gives its SMB servers (FILE_PROTOCOLS_PLAN.md F11, FP5): share modes,
+    /// delete-pending state, byte-range locks, oplocks, and file and directory leases, compared and swapped per file, with
+    /// instance leases and break delivery between instances. In Durable mode the state is in PostgreSQL and breaks travel
+    /// between controllers over PostgreSQL notifications; in Memory mode both are in process memory on the one node.
+    /// </summary>
+    /// <remarks>
+    /// Thread safety: every member may be called concurrently from many threads and, in Durable mode, many controllers.
+    /// </remarks>
+    public interface IClusterCifsStateStore : IOpenCifsSharedStateStore, IAsyncDisposable
+    {
+        /// <summary>
+        /// The controller this store object writes for. Instances registered through it name this node as their owner.
+        /// </summary>
+        string NodeId { get; }
+
+        /// <summary>
+        /// Resolves an SMB file key to the object it names, so state rows carry the container and object ID. The default
+        /// treats the volume identifier as the container ID and the file ID as the object ID, which is how the SMB frontend
+        /// (FP8) builds keys. Null, or a resolver that returns null, leaves them unset.
+        /// </summary>
+        Func<OpenCifsSharedFileKey, FileStateObjectReference?>? FileKeyResolver { get; set; }
+
+        /// <summary>
+        /// Renew the lease of every live instance <see cref="NodeId"/> owns. A lapsed instance is not revived.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Instances renewed.</returns>
+        Task<int> RenewNodeAsync(CancellationToken token);
+
+        /// <summary>
+        /// Remove break requests older than <paramref name="olderThan"/> that no instance answered (their requester gave up).
+        /// </summary>
+        /// <param name="olderThan">Age.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Requests removed.</returns>
+        Task<int> PurgeBreakRequestsAsync(TimeSpan olderThan, CancellationToken token);
+
+        /// <summary>
+        /// Count the state held.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Counts.</returns>
+        Task<FileStateStatistics> ReadStatisticsAsync(CancellationToken token);
+    }
+}
