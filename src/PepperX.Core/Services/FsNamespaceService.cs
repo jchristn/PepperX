@@ -244,6 +244,40 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Change the attributes of a name's object (FP3.8, setattr): mode, owner, group, times, Windows attributes. A folder's
+        /// attributes live on its own key (<c>path/</c>), which an implicit folder gets first (it becomes explicit).
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="path">Path.</param>
+        /// <param name="update">Attributes to change; a property left out keeps its value.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated object version.</returns>
+        public async Task<Extent> SetAttributesAsync(string containerName, string path, PepperX.Core.Models.FileAttributes update, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            path = Trim(path);
+            FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
+            if (entry.Kind != FsEntryKindEnum.Directory) return await _Writes.SetAttributesAsync(containerName, path, update, false, token).ConfigureAwait(false);
+            if (path.Length == 0) throw new ArgumentException("The root folder has no attributes of its own.");
+            string key = path + "/";
+            try
+            {
+                return await _Writes.SetAttributesAsync(containerName, key, update, false, token).ConfigureAwait(false);
+            }
+            catch (ObjectNotFoundException)
+            {
+                // An implicit folder: its key is written (zero bytes, the default folder mode) and then changed.
+                PepperX.Core.Models.FileAttributes initial = new PepperX.Core.Models.FileAttributes { Mode = Octal(container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode) };
+                using (MemoryStream empty = new MemoryStream(Array.Empty<byte>()))
+                {
+                    await _Writes.WriteAsync(containerName, key, empty, null, null, null, null, false, token, fileAttributes: initial).ConfigureAwait(false);
+                }
+                return await _Writes.SetAttributesAsync(containerName, key, update, false, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// One page of a folder's names (FP3.7), resumable with the continuation token while the folder changes.
         /// </summary>
         /// <param name="containerName">Container name.</param>

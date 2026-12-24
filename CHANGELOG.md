@@ -91,6 +91,9 @@ All notable changes to PepperX are documented here. The format follows
   file, a folder over an empty folder), and locks the folders involved in object ID order. The current rows of the moved objects take
   the new keys in the same transaction, so every reader by key and the search change log see the new names at once. Readdir pages a
   folder by entry ID, a cookie a rename or a new name never moves. Memory mode renames key by key.
+- **Setattr and history by object** (FP3.8, internal): change a name's mode, owner, group, times, and Windows attributes (an implicit
+  folder gets its own key `path/` first). A rename moves the object's versions and delete markers with its name, so
+  `ListObjectVersions` shows an object's whole history under its current name, and a write to a deleted name continues the object.
 - **Listings and SCAN over the entry tree** (FP3.7): a key-ordered listing of one container (S3 `ListObjectsV2` and `ListObjects`
   with or without a delimiter, `StartAfter`, continuation tokens, and the REST key-ordered listing) walks the entry tree in byte order
   of the full key, a folder sorting as its name and `/`; an explicit folder is its own key before its children. S3 listings no longer

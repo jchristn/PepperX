@@ -41,6 +41,8 @@ namespace PepperX.Core.Database.Postgresql
                 PostgresqlNamespaceSchema.EntryCreateFunction,
                 // FP3.7: a folder's entries in entry ID order, the cookie a listing resumes after.
                 @"CREATE INDEX IF NOT EXISTS ix_entries_dir ON entries (parent_id, entry_id) WHERE NOT is_marker;",
+                // FP3.8: a folder rename moves the versions and delete markers under it by key range.
+                @"CREATE INDEX IF NOT EXISTS ix_extents_history_key ON extents (container_id, object_key) WHERE state IN ('Noncurrent', 'DeleteMarker');",
                 // FP3.7: SCAN walks a container's names in entry ID order.
                 @"CREATE INDEX IF NOT EXISTS ix_entries_scan ON entries (container_id, entry_id) WHERE NOT is_marker;",
                 EntryPathFunction,
@@ -194,8 +196,8 @@ namespace PepperX.Core.Database.Postgresql
 
         // FP3.6 rename: one entry update (the name moves, its object and every name under a folder stay). Locks the folders involved
         // and the object in object ID order; refuses a move into the moved folder itself (RenameCycle) and an existing target
-        // (AlreadyExists: the caller removes a target it replaces first). The current rows of the moved objects take the new keys,
-        // without the per-row entry triggers (pepperx.ns_bulk), so every reader by key sees the new names.
+        // (AlreadyExists: the caller removes a target it replaces first). The rows of the moved objects (current, versions, delete
+        // markers) take the new keys, without the per-row entry triggers (pepperx.ns_bulk), so every reader by key sees the new names.
         private const string RenameFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_fs_rename(cid varchar, src bytea, dst bytea) RETURNS bigint LANGUAGE plpgsql SET enable_seqscan = off AS $$
             DECLARE
@@ -279,12 +281,16 @@ namespace PepperX.Core.Database.Postgresql
                 oldp := src || CASE WHEN is_dir THEN '\x2f'::bytea ELSE ''::bytea END;
                 newp := dst || CASE WHEN is_dir THEN '\x2f'::bytea ELSE ''::bytea END;
                 PERFORM set_config('pepperx.ns_bulk', 'on', true);
+                -- FP3.8: the versions and delete markers go with the name too, so an object's history is listed under its name.
                 IF is_dir THEN
                     UPDATE extents SET object_key = newp || substring(object_key FROM length(oldp) + 1)
                         WHERE container_id = cid AND state = 'Active' AND object_key >= oldp
                         AND object_key < substring(oldp FROM 1 FOR length(oldp) - 1) || '\x30'::bytea;
+                    UPDATE extents SET object_key = newp || substring(object_key FROM length(oldp) + 1)
+                        WHERE container_id = cid AND state IN ('Noncurrent', 'DeleteMarker') AND object_key >= oldp
+                        AND object_key < substring(oldp FROM 1 FOR length(oldp) - 1) || '\x30'::bytea;
                 ELSE
-                    UPDATE extents SET object_key = newp WHERE object_id = s.object_id AND state = 'Active' AND object_key = oldp;
+                    UPDATE extents SET object_key = newp WHERE object_id = s.object_id AND state IN ('Active', 'Noncurrent', 'DeleteMarker') AND object_key = oldp;
                 END IF;
                 PERFORM set_config('pepperx.ns_bulk', COALESCE(bulk, 'off'), true);
                 RETURN sid;

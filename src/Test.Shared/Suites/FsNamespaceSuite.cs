@@ -41,7 +41,8 @@ namespace Test.Shared.Suites
             { "KeyRenameApply", "Memory mode keeps nothing to migrate" },
             { "EntryCacheHits", "Memory mode has no entry cache: its key index is the namespace" },
             { "EntryCacheStale", "Memory mode has no entry cache: its key index is the namespace" },
-            { "HardLinks", "Memory mode keeps one name per object, so it refuses hard links" }
+            { "HardLinks", "Memory mode keeps one name per object, so it refuses hard links" },
+            { "HistoryFollowsRename", "Memory mode renames key by key: a versioned rename keeps the old name's history under it (V11)" }
         };
 
         #endregion
@@ -411,6 +412,42 @@ namespace Test.Shared.Suites
                         while (cursor != 0);
                         Check.Equal(25, seen.Count, "every key once");
                         foreach (string k in seen) Check.True(k.StartsWith("t/", StringComparison.Ordinal), "new key: " + k);
+                    }),
+
+                    DbTest.StackCase(SuiteId, "SetAttributes", "Setattr changes a file's mode and owner, and gives an implicit folder its own key (FP3.8)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/f", "x", ct).ConfigureAwait(false);
+                        Extent file = await stack.Namespace.SetAttributesAsync(c, "d/f", new PepperX.Core.Models.FileAttributes { Mode = "0600", Uid = 1000 }, ct).ConfigureAwait(false);
+                        Check.Equal(Convert.ToInt32("600", 8), file.Posix!.Mode, "file mode");
+                        Check.Equal(1000L, file.Posix!.Uid, "file owner");
+                        Check.Equal("x", await ReadTextAsync(stack, c, "d/f", ct).ConfigureAwait(false), "content unchanged");
+                        Extent folder = await stack.Namespace.SetAttributesAsync(c, "d", new PepperX.Core.Models.FileAttributes { Mode = "0700" }, ct).ConfigureAwait(false);
+                        Check.Equal(Convert.ToInt32("700", 8), folder.Posix!.Mode, "folder mode");
+                        Check.Equal("d/", folder.Key, "the folder's own key");
+                        Check.Equal("x", await ReadTextAsync(stack, c, "d/f", ct).ConfigureAwait(false), "the folder's file is still there");
+                        await RefusedWithAsync(ApiErrorEnum.NotFound, () => stack.Namespace.SetAttributesAsync(c, "none", new PepperX.Core.Models.FileAttributes { Mode = "0600" }, ct)).ConfigureAwait(false);
+                    }),
+
+                    DbTest.StackCase(SuiteId, "HistoryFollowsRename", "A renamed object's versions and delete markers list under its new name (FP3.8)", async (stack, ct) =>
+                    {
+                        string c = DbTest.NewContainerName();
+                        await stack.Containers.CreateAsync(new ContainerCreateRequest { Name = c }, ct).ConfigureAwait(false);
+                        await stack.Containers.SetVersioningAsync(c, ContainerVersioningStateEnum.Enabled, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/v", "one", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/v", "two", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/gone", "g", ct).ConfigureAwait(false);
+                        await stack.Deletes.DeleteAsync(c, "d/gone", ct).ConfigureAwait(false);
+                        await stack.Namespace.RenameAsync(c, "d", "e", false, ct).ConfigureAwait(false);
+                        ObjectVersionEnumerationResult versions = await stack.Reads.EnumerateVersionsAsync(c, new ObjectVersionEnumerationQuery(), ct).ConfigureAwait(false);
+                        List<string> keys = new List<string>();
+                        foreach (ObjectVersion v in versions.Versions) keys.Add(v.Key + (v.IsDeleteMarker ? "(marker)" : String.Empty));
+                        Check.Equal("e/gone(marker),e/gone,e/v,e/v", String.Join(",", keys), "every version under the new names");
+                        // A write to the deleted name continues its history: the same object.
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "e/gone", "back", ct).ConfigureAwait(false);
+                        Check.Equal("back", await ReadTextAsync(stack, c, "e/gone", ct).ConfigureAwait(false), "written again");
+                        ObjectVersionEnumerationResult after = await stack.Reads.EnumerateVersionsAsync(c, new ObjectVersionEnumerationQuery { Prefix = "e/gone" }, ct).ConfigureAwait(false);
+                        Check.Equal(3, after.Versions.Count, "the history continues (two versions and the marker)");
                     }),
 
                     Http("RestInvalidKey", "REST refuses a key that cannot be a path with 400 InvalidKey and its context", async (server, ct) =>
