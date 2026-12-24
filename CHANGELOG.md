@@ -58,6 +58,10 @@ All notable changes to PepperX are documented here. The format follows
 - **`docs/ARCHITECTURE.md` checked against the compose files, settings, and code (FP24.1).** It now describes object IDs, file
   attributes, the three content forms (single extent, piece list, inline), `content_pieces`, the manifest queue and `ObjectManifest`
   segments, the manifest writer, the cluster feature gate, and the rebuild step that restores piece lists from manifest segments.
+- **File protocols target architecture** (`design/files/ARCHITECTURE.md`, FP24.2): block diagrams for every deployment mode the file
+  protocols change (NFS and SMB listeners on controllers in Memory, single-node, and scale-out Durable stacks; Switchboard source-hash
+  and least-connections balancing; Warden terminating NFS and SMB and calling the controllers' filesystem API; Memory behind Warden).
+  Target diagrams stay in `design/` until the code ships.
 
 ## [0.6.0] - 2026-12-21
 
