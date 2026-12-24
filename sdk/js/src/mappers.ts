@@ -58,6 +58,7 @@ import type {
   TopKeysResponse,
   VersionListQuery,
   VersioningState,
+  UpdateMetadataOptions,
 } from './types.js';
 import type { ValueType } from './values.js';
 
@@ -456,6 +457,19 @@ export function fileAttributesToWire(update: FileAttributesUpdate): Record<strin
   if (update.accessedUtc !== undefined) body.AccessedUtc = toWireTime(update.accessedUtc);
   if (update.modifiedUtc !== undefined) body.ModifiedUtc = toWireTime(update.modifiedUtc);
   if (update.dosAttributes !== undefined) body.DosAttributes = update.dosAttributes;
+  return body;
+}
+
+/**
+ * The wire (PascalCase) body of a metadata update, shared by the REST `PUT .../object/metadata` and the WebSocket
+ * `ObjectUpdateMetadata` operation. Omitted fields are left unchanged; `versionId` is addressed outside the body.
+ */
+export function updateMetadataToWire(options: UpdateMetadataOptions): Record<string, unknown> {
+  const body: Record<string, unknown> = { ClearObject: options.clearObject ?? false };
+  if (options.labels !== undefined) body.Labels = options.labels;
+  if (options.tags !== undefined) body.Tags = options.tags;
+  if (options.metadataObject !== undefined) body.Object = options.metadataObject;
+  if (options.fileAttributes !== undefined) body.FileAttributes = fileAttributesToWire(options.fileAttributes);
   return body;
 }
 

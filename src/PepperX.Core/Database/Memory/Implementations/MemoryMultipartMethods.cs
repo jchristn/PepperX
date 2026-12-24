@@ -336,7 +336,22 @@ namespace PepperX.Core.Database.Memory.Implementations
                 ObjectTtlSeconds = source.ObjectTtlSeconds,
                 ObjectExpiresUtc = source.ObjectExpiresUtc,
                 ObjectNoExpiry = source.ObjectNoExpiry,
-                Attributes = ObjectAttributes.CloneOrNull(source.Attributes)
+                Attributes = ObjectAttributes.CloneOrNull(source.Attributes),
+                FileAttributes = CopyFileAttributes(source.FileAttributes)
+            };
+        }
+
+        private static FileAttributes? CopyFileAttributes(FileAttributes? source)
+        {
+            if (source == null) return null;
+            return new FileAttributes
+            {
+                Mode = source.Mode,
+                Uid = source.Uid,
+                Gid = source.Gid,
+                AccessedUtc = source.AccessedUtc,
+                ModifiedUtc = source.ModifiedUtc,
+                DosAttributes = source.DosAttributes != null ? new List<string>(source.DosAttributes) : null
             };
         }
 

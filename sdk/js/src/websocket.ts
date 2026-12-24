@@ -76,6 +76,7 @@ import {
   toWireQuery,
   toWireTime,
   toWriteResult,
+  updateMetadataToWire,
 } from './mappers.js';
 import { PepperXStorageClient, type StorageRequest } from './storage.js';
 import type {
@@ -113,6 +114,7 @@ import type {
   Statistics,
   TopKeysResponse,
   UpdateExpiryOptions,
+  UpdateMetadataOptions,
   VersionListQuery,
   VersioningState,
   WriteObjectOptions,
@@ -426,6 +428,23 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
     const response = await this.send('ObjectReadMetadata', { container, key, versionId: options.versionId });
     if (this.isMissing(response, options.versionId)) return null;
     return toObjectMetadata(this.require(response));
+  }
+
+  /**
+   * Update an object's metadata, preserving its payload (`ObjectUpdateMetadata`). Omitted fields are left unchanged.
+   * With `versionId`, that version: a noncurrent version takes `labels` and `tags` only, and `fileAttributes` are
+   * refused with a version ID.
+   * @throws {NoSuchVersionError} When the key has no version with `versionId`.
+   * @throws {PepperXError} When the object does not exist (404) or the change is not allowed.
+   */
+  async updateObjectMetadata(
+    container: string,
+    key: ObjectKey,
+    options: UpdateMetadataOptions = {},
+  ): Promise<ObjectWriteResult> {
+    const body = updateMetadataToWire(options);
+    const response = await this.send('ObjectUpdateMetadata', { container, key, versionId: options.versionId, body });
+    return toWriteResult(this.require(response));
   }
 
   /**

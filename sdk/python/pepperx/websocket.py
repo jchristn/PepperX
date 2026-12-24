@@ -35,6 +35,7 @@ from .models import (
     EnumerationQuery,
     EnumerationResult,
     ExpiryCondition,
+    FileAttributes,
     HealthInfo,
     MemoryStatistics,
     MemoryUpdateRequest,
@@ -65,6 +66,7 @@ from .models import (
     VersioningState,
     _parse_optional_datetime,
     format_expiry,
+    update_metadata_to_wire,
 )
 from .storage import AsyncStorageMethods, _page, _StorageRequest
 from .values import (
@@ -387,6 +389,28 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, A
         if _absent(response):
             return None
         return ObjectMetadata.from_wire(self._require(response))
+
+    async def update_object_metadata(
+        self,
+        container: str,
+        key: KeyLike,
+        labels: list[str] | None = None,
+        tags: dict[str, str] | None = None,
+        metadata_object: Any | None = None,
+        clear_object: bool = False,
+        version_id: str | None = None,
+        file_attributes: FileAttributes | dict[str, Any] | None = None,
+    ) -> ObjectWriteResult:
+        """Update an object's metadata, preserving its payload (``ObjectUpdateMetadata``). Behaves as
+        :meth:`PepperXClient.update_object_metadata`: None leaves a field unchanged, ``version_id`` addresses
+        one version (a noncurrent version takes labels and tags only), and ``file_attributes`` cannot be
+        combined with ``version_id``. A missing object raises :class:`~pepperx.PepperXError` (404), an
+        unknown version :class:`~pepperx.NoSuchVersionError`."""
+        body = update_metadata_to_wire(labels, tags, metadata_object, clear_object, file_attributes)
+        response = await self._send(
+            "ObjectUpdateMetadata", container=container, key=key, body=body, version_id=version_id
+        )
+        return ObjectWriteResult.from_wire(self._require(response))
 
     async def update_expiry(
         self,

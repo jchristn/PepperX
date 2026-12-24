@@ -3,6 +3,7 @@ namespace Test.Shared.Suites
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.Linq;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -181,7 +182,18 @@ namespace Test.Shared.Suites
                         CompleteMultipartUploadRequest complete = new CompleteMultipartUploadRequest();
                         complete.Parts.Add(new CompletedPart(1, part.Md5));
                         await stack.Multipart.CompleteAsync(container, upload.Id, complete, ct).ConfigureAwait(false);
-                        await RequireFastPathAsync(stack, containerId, "multi", ct).ConfigureAwait(false);
+                        // FP2.6: where parts are data extents (Durable), completion makes them the object's pieces instead of
+                        // copying them into one extent; elsewhere the object is assembled into one extent.
+                        if (stack.Db.MultipartUploads.StoresPartExtents)
+                        {
+                            Extent? multi = await stack.Db.Extents.ReadActiveAsync(containerId, "multi", ct).ConfigureAwait(false);
+                            Check.Equal(ContentFormEnum.Pieces, multi!.ContentForm, "multi is its parts' pieces");
+                            Check.Equal(part.ExtentId, (await stack.Db.Extents.ReadPiecesAsync(multi.Id, ct).ConfigureAwait(false)).Single().ExtentId, "the part's extent, not a copy");
+                        }
+                        else
+                        {
+                            await RequireFastPathAsync(stack, containerId, "multi", ct).ConfigureAwait(false);
+                        }
                     }),
 
                     DbTest.StackCase("UnifiedStorage", "RangeWrites", "Range writes make a piece list, holes read as zeros, and ranges read back (FP1.3)", async (stack, ct) =>

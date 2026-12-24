@@ -93,6 +93,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>String writes.</summary>
         internal ObjectWriteService Writes { get; }
 
+        /// <summary>Reads of a string stored inline or as a piece list (FP1, FP2.6).</summary>
+        internal ContentResolver Content { get; }
+
         /// <summary>String reads.</summary>
         internal ObjectReadService Reads { get; }
 
@@ -170,6 +173,7 @@ namespace PepperX.Core.Database.Postgresql
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             Pg = db ?? throw new ArgumentNullException(nameof(db));
             Storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            Content = new ContentResolver(db, storage);
             Writes = writes ?? throw new ArgumentNullException(nameof(writes));
             Reads = reads ?? throw new ArgumentNullException(nameof(reads));
             Deletes = deletes ?? throw new ArgumentNullException(nameof(deletes));

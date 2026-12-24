@@ -34,6 +34,15 @@ namespace PepperX.Core.Database.Interfaces
         Task<int> DrainAsync(string containerId, int limit, Func<ManifestSegment, CancellationToken, Task> write, CancellationToken token = default);
 
         /// <summary>
+        /// Records still waiting in the queue (not yet in a segment), oldest first: all of them, or those of one object. A
+        /// repair reads them with the segments, so a delete committed but not yet written to a segment is not undone.
+        /// </summary>
+        /// <param name="objectId">Object ID, or null for every queued record.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Records.</returns>
+        Task<List<ManifestRecord>> ReadQueuedAsync(long? objectId, CancellationToken token = default);
+
+        /// <summary>
         /// Segments of a container written since its last checkpoint.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>

@@ -33,6 +33,37 @@ namespace PepperX.Core.Models
         /// </summary>
         public PosixAttributes? Posix { get; set; } = null;
 
+        /// <summary>
+        /// FP2.8: the version a write session made. When it is still the object's current version, the commit replaces it
+        /// (same version ID) instead of adding a version. Null for a commit that always adds one.
+        /// </summary>
+        internal string? RewriteVersionId { get; set; } = null;
+
+        /// <summary>
+        /// FP2.5: the commit only changes how the bytes are stored (a compaction): it keeps the version, entity tag, digests,
+        /// times, and attributes. The change counter still moves, so every record of the object in the manifests has its own
+        /// counter and a rebuild orders them without ties.
+        /// </summary>
+        internal bool KeepIdentity { get; set; } = false;
+
+        /// <summary>
+        /// FP2.5: the commit only applies while this row is the object's current one (a compaction, whose new bytes are a copy
+        /// of that row's content). Null for no such check.
+        /// </summary>
+        internal string? ExpectedRowId { get; set; } = null;
+
+        /// <summary>
+        /// FP2.6: the RESP command a commit carries out (<c>append</c>, <c>setrange</c>), named in its event as a data-type
+        /// write names it, so keyspace notifications report it. Null for a plain write.
+        /// </summary>
+        internal string? EventCommand { get; set; } = null;
+
+        /// <summary>
+        /// Give up on the first conflict instead of placing the change again over the newer version (a compaction, whose
+        /// change only holds for the version it read).
+        /// </summary>
+        internal bool FailOnConflict { get; set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories

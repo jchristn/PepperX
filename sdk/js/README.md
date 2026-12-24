@@ -847,6 +847,16 @@ await client.close();
 The WebSocket client supports the same expiry options on `writeObject` and `createContainer`, plus
 `updateExpiry`. `readObjectResult` returns the payload together with its expiry.
 
+`updateObjectMetadata` changes labels, tags, the metadata object (or clears it with `clearObject`), and file
+attributes through the `ObjectUpdateMetadata` operation, with the same `UpdateMetadataOptions` and
+`ObjectWriteResult` as the REST client; the payload is kept. The key may be a string or a `Uint8Array` (sent as
+`KeyBase64`), and `versionId` addresses one version: a noncurrent version takes labels and tags only, and
+`fileAttributes` are refused with a version ID.
+
+```js
+const updated = await client.updateObjectMetadata('events', 'e-1', { labels: ['processed'], tags: { stage: 'done' } });
+```
+
 [User metadata and content headers](#user-metadata-and-content-headers) travel in the `ObjectWrite` body
 (`UserMetadata`, `ContentDisposition`, `ContentEncoding`, `ContentLanguage`, `CacheControl`, `ExpiresHeader`), so any
 text survives, non-ASCII too, and `readObjectResult` and `readObjectMetadata` return them exactly. `readObject` and

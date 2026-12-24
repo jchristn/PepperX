@@ -692,14 +692,94 @@ janitor reclaims a data extent once nothing does.
 A database row is not enough to rebuild a piece list or inline content from the storage nodes, so every change to either, and every
 attribute change, queues a **manifest record** in the same transaction. Each controller writes queued records to the storage nodes in
 segments (system extents of kind `ObjectManifest`, kept under the container's protection policy), at most
-`Storage.StructuredSnapshotDelaySeconds` after the change; inline content waits for its record before the write is acknowledged. After
+`Storage.StructuredSnapshotDelaySeconds` after the change; inline content waits for its record before the write is acknowledged. That
+record is written after the database commit, which is safe: it is queued in the commit's own transaction, so it is already as durable
+as the row, and a record written before the commit could describe a version whose commit then failed. The wait covers a record another
+controller is writing, up to `Storage.Distributed.WriteTimeoutMs`. If the record cannot be written in that time the write is still
+committed and readable, and the answer is `503 StorageUnavailable` with `"Committed": true`, the object ID, and the change counter in
+the error's `Context`: the record is written in the background, and a client must not repeat a write that is not idempotent. After
 `Files.ManifestCheckpointEvery` segments a container gets a checkpoint segment with its whole state, and earlier segments are deleted. A
 rebuild (`POST /v1.0/admin/rehydrate`) reads the segments after the extent headers and restores piece lists, inline content, attribute
 changes, and object IDs; for each object the newer of the record and the header (by change counter) wins. The report counts
-`ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`.
+`ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`. A `Repair` over a live database also reads the records
+still waiting in the queue, which are newer than every segment, so a delete that is committed but not yet in a segment is not undone.
 
 Inline and multi-piece content is written only once every live controller and storage node runs a version that reads it (see the
 upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRequired`.
+
+### File data path
+
+The file protocols (NFS and SMB, from FP4 and FP8) read and write byte ranges of an object named by its object ID, through one file
+data service per controller. A read maps the range to pieces; holes read as zeros. A write's bytes become one new data extent, cut into
+pieces at multiples of the container's piece size (each with its CRC-32C), and a commit replaces the object's piece list, size, times,
+and change counter in one transaction. Untouched ranges keep pointing at the extents they were in, so a 4 KiB write into a 5 GiB file
+writes 4 KiB.
+
+**Write-back buffer.** An unstable write (NFS `UNSTABLE`, SMB without write-through) waits in the controller's write-back buffer, keyed
+by object ID and offset; overlapping buffered writes replace each other in memory. The buffer is flushed for an object on NFS `COMMIT`,
+a `FILE_SYNC` or `DATA_SYNC` write, SMB `FLUSH`, write-through, or close (each waits for the commit before it answers), and on its own
+when its oldest dirty byte is older than `Files.WriteBackMaxAgeMs` or the buffer is over `Files.WriteBackMaxBytes` (a write then first
+flushes the objects with the oldest dirty bytes, which slows writers until the buffer drains). Every flush is one commit, so a write
+becomes visible to S3, REST, and RESP at the latest at a commit or close, and earlier when age or pressure flushes it. A read on the
+controller that holds buffered writes sees them; every other controller and every object protocol sees committed content only.
+
+**What a crash can lose.** Committed data is in the database and on the storage nodes before `COMMIT`, `FLUSH`, or close answers. A
+controller crash loses its buffered writes: an NFS client sees a new write verifier and resends them, as NFS is designed to do; an SMB
+client does not resend, so up to `Files.WriteBackMaxAgeMs` of acknowledged SMB writes without write-through can be lost, as with Windows
+Server's cache (F22). The file data service can commit every write before answering (`WriteThroughAlways`); the per-share setting
+arrives with the SMB server.
+
+**Size and holes.** Setting a smaller size drops the pieces past it and trims the last one (buffered writes past it are dropped
+too); a larger size adds a hole that reads as zeros, never old bytes. NFSv4.2 `DEALLOCATE` (SMB `FSCTL_SET_ZERO_DATA`) punches a hole
+without changing the size. `ALLOCATE` grows the size to the end of the range with a hole; PepperX does not reserve storage ahead of
+writes, so a later write can still fail for lack of space. `SEEK` finds data and holes in the piece list and the controller's buffered
+writes; an object stored as one extent or inline is all data, and the end of an object is a hole.
+
+**Compaction.** Small range writes leave an object with many small pieces. Each controller's compactor queues an object when a
+range commit leaves it as a piece list, waits until nothing has written it for `Files.WriteBackMaxAgeMs`, then rewrites each window of
+the piece size that has more pieces than runs of data and whose pieces average under 1 MiB: it reads the window's bytes, writes them
+as new pieces of one new data extent (holes stay holes), and commits the new piece list. The commit keeps the version, entity tag,
+digests, times, attributes, and content; only the change counter moves, so manifest records of the object never tie. It applies only
+while the row it read is still current, so a concurrent write always wins and the object is queued again. A reader that opened the old
+piece list keeps reading it; its extents are reclaimed with the old row like any replaced version. Rewrites are paced to
+`Files.CompactionMaxBytesPerSecond` per controller (64 MiB at most per commit); 0 turns compaction off.
+
+**RESP and S3 on piece lists.** RESP `APPEND` and `SETRANGE` on a string larger than `Files.InlineMaxBytes` write only the new
+bytes, as a range commit: the rest of the value keeps its pieces. They take the data-type engine's path (which rewrites the value)
+inside `MULTI` and scripts, for keys with an expiry or a metadata object, for small strings, and while an older node cannot read piece
+lists. In Durable mode an S3 multipart part is written once, as a data extent with a CRC-32C per piece, and completion commits the
+parts' pieces in order as the object's piece list, keeping the S3 multipart entity tag; nothing is copied. When the object gets a
+full-object checksum over its bytes (the node's default checksum, or a `FULL_OBJECT` checksum type), completion reads the parts once to
+compute it. A part copied with `UploadPartCopy`, a part uploaded before 0.7.0, and every part in Memory mode is a staged blob, and an
+upload with any such part is assembled by copying, as before.
+
+**Server-side copy and clone.** NFS `COPY` and `CLONE` and SMB copychunk within a container commit pieces that name the source
+range's data extents (an object stored as one extent is referenced as one piece); holes in the source range stay holes, and nothing is
+copied except an inline source's few bytes. Both objects' buffered writes are committed first. Across containers `COPY` moves the
+bytes and `CLONE` is refused (NFS `NFS4ERR_XDEV`). S3 `CopyObject` within a bucket does the same when no checksum has to be computed
+over the copied bytes and the source has an MD5: the copy keeps the source's MD5 and SHA-256, so its ETag is what a byte copy would
+report. A referenced extent stays until no version of any object names it. Container clones (F23) remain full copies.
+
+**Versions and write sessions.** In a versioned container one save adds one version (F16), not one per flush. A write session
+starts with an object's first commit on a controller; its later commits replace the version the first one made (the replaced row is
+reclaimed like any replaced version). It ends when the last NFSv4 open or SMB handle on the object closes (close commits first), or,
+with no handle open (NFSv3), after `Files.WriteBackMaxAgeMs` without a write or commit. A commit by another writer in between ends
+the session's claim on that version, so the next commit adds a new one. Compaction never adds a version. In a container without
+versions every commit replaces the object, as always.
+
+**Costs.** Sequential small writes that reach the buffer unstable are coalesced and written once: 1 GiB in 4 KiB writes with
+`COMMIT` at the end or every 1 MiB writes 1 GiB of extents and compaction finds nothing to do. A client that makes every 4 KiB write
+`FILE_SYNC` (or SMB write-through) commits one 4 KiB piece per write, and compaction later rewrites those bytes once, so it writes
+about twice its bytes. Each commit also rewrites the object's whole piece list in the database, so many small commits to one large
+object cost more per commit as its piece list grows, until compaction merges it.
+
+**Write verifier.** Each controller has its own write verifier, 8 bytes derived from its node ID and its boot instance ID (made once
+per process start). Every write and commit answer carries it. It stays the same while the controller runs and changes when it
+restarts, so an NFS client that sees a new verifier resends the writes it has not seen committed.
+
+**Two controllers, one object.** Their buffers are independent. Commits of one object serialize on its key lock, and each lays its
+ranges over the piece list committed before it, so where two controllers wrote the same range the later commit wins and no
+acknowledged byte of either is lost elsewhere.
 
 ### Files settings
 
@@ -712,6 +792,9 @@ upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRe
 | `Files.DefaultDirectoryMode` | 493 (0755) | 0 to 4095 | yes | `PEPPERX_FILES_DEFAULT_DIRECTORY_MODE` |
 | `Files.DefaultUid`, `Files.DefaultGid` | 0 | 0 to 4294967294 | yes | `PEPPERX_FILES_DEFAULT_UID`, `PEPPERX_FILES_DEFAULT_GID` |
 | `Files.FeatureCheckIntervalSeconds` | 30 | 1 to 3600 | yes | `PEPPERX_FILES_FEATURE_CHECK_INTERVAL_SECONDS` |
+| `Files.WriteBackMaxBytes` | 268435456 (256 MiB) | 16777216 to 17179869184 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_BYTES` |
+| `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS` |
+| `Files.CompactionMaxBytesPerSecond` | 67108864 (64 MiB/s) | 0 (off) to 4294967296 | yes | `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND` |
 
 ## Settings
 

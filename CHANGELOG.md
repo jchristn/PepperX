@@ -70,6 +70,68 @@ All notable changes to PepperX are documented here. The format follows
   dialog of both dashboards (file browser, NFS exports, SMB shares and accounts, renamed keys, Connect commands per client, Warden
   file-protocol settings, Kerberos realms, client certificates, SMB passwords), copy, six-language notes, and accessibility notes.
 - **File protocols DX design** (`design/files/DX.md`, FP21): request and response examples for the node filesystem API, NFS exports, SMB shares and accounts, key renames, and the Warden file-protocol, Kerberos, certificate, and SMB password routes; file attributes on REST, S3, WebSockets, and MCP; settings and environment variables; error codes and messages; MCP tool schemas; the DX tasks in C#, Python, JavaScript, and curl; and a naming review.
+- SDK WebSocket clients can update object metadata (`ObjectUpdateMetadata`): C# `UpdateObjectMetadataAsync`, JavaScript
+  `updateObjectMetadata`, Python `update_object_metadata`. They take labels, tags, the metadata object, clear-object, file
+  attributes, an optional version ID, and binary keys, and return the same write result as REST.
+- **File data path** (internal, for the NFS and SMB servers; FP2.1): `FileDataService` reads and writes byte ranges of an object named
+  by its object ID. A read maps the range to pieces, holes read as zeros; a write's bytes become one new data extent, cut into pieces at
+  multiples of the container's piece size, each with its CRC-32C, committed with the size, times, and change counter in one transaction.
+  A 4 KiB write into a large single-extent object writes 4 KiB and references the rest of the old extent.
+- **Write-back buffer** (FP2.2): unstable file writes wait in a per-controller buffer keyed by object ID and offset, overlapping writes
+  replace each other in memory, and a flush writes an object's dirty ranges as one data extent and one commit. Flushes happen on commit,
+  a sync or write-through write, close, after `Files.WriteBackMaxAgeMs`, or when the buffer is over `Files.WriteBackMaxBytes` (writers
+  are slowed until it drains). Reads on the same controller see buffered writes; everything else sees committed content. New settings
+  `Files.WriteBackMaxBytes` (default 256 MiB, 16 MiB to 16 GiB, `PEPPERX_FILES_WRITE_BACK_MAX_BYTES`) and `Files.WriteBackMaxAgeMs`
+  (default 5000, 100 to 60000, `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS`), both live through `PUT /v1.0/admin/settings`
+  (`FilesWriteBackMaxBytes`, `FilesWriteBackMaxAgeMs`).
+- **Write verifier per controller** (FP2.3): every file write and commit answer carries the controller's write verifier, derived from its
+  node ID and boot instance ID; it is stable while the controller runs and changes on restart, so an NFS client resends uncommitted writes.
+- **Truncate, extend, and holes over pieces** (FP2.4): the file data service sets sizes (truncate drops pieces past the end, extend adds a
+  hole), punches holes (`DEALLOCATE`), grows with `ALLOCATE` (no space reservation), and answers `SEEK` for data and holes over the
+  piece list and buffered writes.
+- **Background compaction** (FP2.5): once an object has been quiet for `Files.WriteBackMaxAgeMs`, each controller rewrites windows of
+  small pieces into new data extents without changing content, version, entity tag, times, or attributes; concurrent writes win and
+  readers on the old piece list are unaffected. Paced by the new setting `Files.CompactionMaxBytesPerSecond` (default 64 MiB/s, 0 off
+  to 4 GiB/s, `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND`, live as `FilesCompactionMaxBytesPerSecond`).
+- **RESP APPEND/SETRANGE and S3 multipart on piece lists** (FP2.6): in Durable mode, `APPEND` and `SETRANGE` on a large string
+  (outside `MULTI` and scripts, no expiry) write only the new bytes; S3 multipart parts are written once as data extents and completion
+  makes them the object's pieces without copying (a full-object checksum is computed by reading the parts once). Parts from
+  `UploadPartCopy` or earlier versions still assemble by copying.
+- **Server-side copy by reference** (FP2.7): the file data service copies and clones ranges within a container by naming the source's
+  data extents (holes stay holes; across containers copy moves bytes and clone is refused), and S3 CopyObject within a bucket references
+  the source's extent when no new checksum is needed, keeping the MD5 ETag.
+- **Write sessions** (FP2.8): in a versioned container a file save adds one version: the first commit of a session adds it and later
+  commits replace it; a session ends at the last close, or after `Files.WriteBackMaxAgeMs` idle with no handle open (NFSv3).
+- **FsDataSuite** (FP2.9): file data path tests on Durable and Memory, including the FP2 acceptance measurements (write amplification
+  of sequential 4 KiB writes, a 4 KiB write into a large object, two controllers writing one object with the compactor running). Sizes
+  can be raised for one-off runs with `PEPPERX_FSDATA_SEQUENTIAL_BYTES`, `PEPPERX_FSDATA_LARGE_OBJECT_BYTES`, and `PEPPERX_FSDATA_SYNC_BYTES`.
+
+### Fixed
+
+- **File attributes are committed with the write.** The `x-pepperx-file-*` headers of a raw REST `PUT` and an S3 `PutObject`, and
+  `FileAttributes` sent with labels, tags, or a metadata object to `PUT .../object/metadata`, are applied in the transaction that commits
+  the write, so no reader sees the version with the defaults first and the change counter moves once (they were a second transaction).
+- **S3 multipart uploads and `CopyObject` take file attributes.** The `x-pepperx-file-*` headers of `CreateMultipartUpload` (and of the
+  REST multipart initiate) are kept with the upload and committed with its completion. `CopyObject` gives the copy the source's mode and
+  Windows attributes, with the request's headers over them; owner and group come only from the headers (migration 23 adds
+  `multipart_uploads.file_attributes`).
+- **Clones and backup restores keep file attributes.** Snapshot entries and backup records carry each object's mode, owner, group, times,
+  and Windows attributes (`Posix` in the record), and a clone (still a full, independent copy, F23) or a restore gives the object exactly
+  those, including a restore over a key whose attributes changed since. Records taken before this release restore with the defaults.
+- **Backup exports hold inline and piece-list content (export format 2).** Each object record now carries the bytes of a
+  version stored inline (`InlineContent`) and the piece list of a piece-list version (`Pieces`), so a database that has never
+  seen them (`rehydrate --from-backup`, an older database) restores them; registration adds the pieces' data extents as
+  `Retained`. Format 1 exports still restore.
+- **Repair no longer brings back a deleted file-protocol version.** A `Repair` rehydration reads the manifest records still
+  queued (not yet written to a segment) along with the segments, and checks again for a queued purge just before it puts a missing
+  version back, so a piece-list or inline object deleted moments before is not resurrected.
+- **A write waiting for its manifest record says so when the record is late (F21).** Inline content (and any commit that asks for
+  its manifest record) still waits for the record after the database commit, now also when another controller is writing it, up to
+  `Storage.Distributed.WriteTimeoutMs`. When it cannot be written in time the answer is `503 StorageUnavailable` stating that the
+  write is committed, with `Committed`, `ObjectId`, and `ChangeCounter` in the error context, so clients do not repeat it.
+- **Memory mode keeps file attributes across content commits.** A range write, resize, or inline write in Memory mode dropped a
+  chmod or owner change and the birth time; the replaced version's attributes now carry over as they do in Durable mode.
+- RESP reads of a string stored inline or as a piece list (written by a range write or a file protocol) no longer fail in Durable mode.
 
 ### Documentation
 

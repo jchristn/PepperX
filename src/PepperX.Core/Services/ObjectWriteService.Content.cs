@@ -12,6 +12,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Format;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Content commits through the unified storage model (FILE_PROTOCOLS_PLAN.md FP1.3): a write of a byte range, a change
@@ -30,10 +31,18 @@ namespace PepperX.Core.Services
         public Func<CancellationToken, Task>? MultiPieceGate { get; set; } = null;
 
         /// <summary>
-        /// Writes a container's queued manifest records to the storage nodes now, for a commit with
-        /// <see cref="ContentCommitOptions.SyncManifest"/>, or null when nothing writes manifests (Memory mode).
+        /// Writes the queued manifest records of an object (container identifier, object ID) to the storage nodes and returns
+        /// once none is left queued, for a commit with <see cref="ContentCommitOptions.SyncManifest"/> or inline content
+        /// (F21), or null when nothing writes manifests (Memory mode). It runs after the database commit; see
+        /// <see cref="FlushManifestAsync"/> for why.
         /// </summary>
-        public Func<string, CancellationToken, Task>? ManifestFlush { get; set; } = null;
+        public Func<string, long, CancellationToken, Task>? ManifestFlush { get; set; } = null;
+
+        /// <summary>
+        /// Called with the object ID after a range commit leaves an object as a piece list (FP2.5): the compactor queues it.
+        /// Not called for a compaction's own commits. Null when nothing compacts.
+        /// </summary>
+        public Action<long>? PieceListCommitted { get; set; } = null;
 
         #endregion
 
@@ -67,7 +76,7 @@ namespace PepperX.Core.Services
             if (offset + length > _StorageSettings.MaxObjectBytes)
                 throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
 
-            return await CommitAsync(container, key, opts, new RangeChange(offset, length, chunks), token).ConfigureAwait(false);
+            return await CommitAsync(container, key, 0, opts, new RangeChange(offset, chunks), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -86,7 +95,7 @@ namespace PepperX.Core.Services
             if (size < 0) throw new ArgumentOutOfRangeException(nameof(size));
             if (size > _StorageSettings.MaxObjectBytes) throw new ObjectTooLargeException("Size exceeds the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
             Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
-            return await CommitAsync(container, key, options ?? new ContentCommitOptions(), new RangeChange(size), token).ConfigureAwait(false);
+            return await CommitAsync(container, key, 0, options ?? new ContentCommitOptions(), new RangeChange(size), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -110,11 +119,10 @@ namespace PepperX.Core.Services
             Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
             if (current == null || current.ValueType != ValueTypeEnum.String) throw new ObjectNotFoundException(containerName, key);
             PosixAttributes posix = update.ApplyTo(current.Posix ?? PosixAttributes.Defaults);
-            if (posix.Uid < 0 || posix.Uid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Uid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", nameof(update));
-            if (posix.Gid < 0 || posix.Gid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Gid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", nameof(update));
+            ValidatePosix(posix, nameof(update));
             Extent? updated = await _Db.Extents.SetPosixAsync(container.Id, key, posix, token).ConfigureAwait(false);
             if (updated == null) throw new ObjectNotFoundException(containerName, key);
-            if (syncManifest && ManifestFlush != null) await ManifestFlush.Invoke(container.Id, token).ConfigureAwait(false);
+            if (syncManifest) await FlushManifestAsync(container.Id, updated.ObjectId, updated.Version, token).ConfigureAwait(false);
             return updated;
         }
 
@@ -137,18 +145,100 @@ namespace PepperX.Core.Services
             long length = 0;
             foreach (byte[] chunk in chunks) length += chunk.LongLength;
             if (length > _StorageSettings.MaxObjectBytes) throw new ObjectTooLargeException("Payload exceeds the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
-            RangeChange change = new RangeChange(0, length, chunks) { Replace = true };
-            return await CommitAsync(container, key, options ?? new ContentCommitOptions(), change, token).ConfigureAwait(false);
+            RangeChange change = new RangeChange(0, chunks) { Replace = true };
+            return await CommitAsync(container, key, 0, options ?? new ContentCommitOptions(), change, token).ConfigureAwait(false);
         }
 
         #endregion
 
         #region Private-Methods
 
-        private async Task<ContentCommitResult> CommitAsync(Container container, string key, ContentCommitOptions options, RangeChange change, CancellationToken token)
+        /// <summary>
+        /// Commit a change to an object named by its ID (FILE_PROTOCOLS_PLAN.md FP2.1): the file data path's entry point. The
+        /// object's current row is found by its ID on each attempt, so the change lands on the object wherever its key is.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="change">The change.</param>
+        /// <param name="options">Options, or null for the defaults.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What was committed.</returns>
+        /// <exception cref="ObjectNotFoundException">No current string has the object ID.</exception>
+        internal async Task<ContentCommitResult> CommitObjectAsync(long objectId, RangeChange change, ContentCommitOptions? options, CancellationToken token)
+        {
+            if (objectId <= 0) throw new ArgumentOutOfRangeException(nameof(objectId));
+            if (change == null) throw new ArgumentNullException(nameof(change));
+            Extent current = await RequireObjectAsync(objectId, token).ConfigureAwait(false);
+            Container container = await RequireContainerByIdAsync(current.ContainerId, token).ConfigureAwait(false);
+            return await CommitAsync(container, current.Key, objectId, options ?? new ContentCommitOptions(), change, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// RESP <c>APPEND</c> or <c>SETRANGE</c> on a large string as a range commit (FP2.6): only the new bytes are written, as
+        /// a new data extent, and the rest of the value keeps its pieces. Returns the new length, or null, committing nothing,
+        /// when the command should take the data-type engine's path: the key is missing, not a string, has an expiry, carries
+        /// a metadata object, is at most <c>Files.InlineMaxBytes</c>, would grow past <paramref name="maxBytes"/>, or an older
+        /// node cannot read piece lists.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="offset">Offset for <c>SETRANGE</c>, or -1 for <c>APPEND</c>.</param>
+        /// <param name="value">Bytes, 1 or more.</param>
+        /// <param name="maxBytes">Largest string the engine allows.</param>
+        /// <param name="command">Command name for the event (<c>append</c>, <c>setrange</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>New length, or null.</returns>
+        internal async Task<long?> RespRangeAsync(string containerId, string key, long offset, byte[] value, long maxBytes, string command, CancellationToken token)
+        {
+            if (value.Length == 0) return null;
+            Extent? current = await _Db.Extents.ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+            if (current == null || current.ValueType != ValueTypeEnum.String || current.ExpiresUtc != null || current.HasMetadataObject) return null;
+            if (current.SizeBytes <= Math.Min(_FilesSettings.InlineMaxBytes, Settings.FilesSettings.MaxInlineBytes)) return null;
+            long end = offset < 0 ? current.SizeBytes + value.Length : Math.Max(current.SizeBytes, offset + value.Length);
+            if (end > maxBytes || end > _StorageSettings.MaxObjectBytes) return null;
+            if (!await PieceListsAllowedAsync(token).ConfigureAwait(false)) return null;
+
+            Container container = await RequireContainerByIdAsync(containerId, token).ConfigureAwait(false);
+            RangeChange change = offset < 0
+                ? new RangeChange(0, new List<byte[]> { value }) { Append = true }
+                : new RangeChange(offset, new List<byte[]> { value });
+            ContentCommitOptions options = new ContentCommitOptions { EventCommand = command, ExpectedRowId = current.Id, FailOnConflict = true };
+            try
+            {
+                ContentCommitResult result = await CommitAsync(container, key, 0, options, change, token).ConfigureAwait(false);
+                return result.SizeBytes;
+            }
+            catch (Exception ex) when (ex is ConditionalWriteConflictException || ex is ConcurrentModificationException)
+            {
+                // The key changed since it was read (another write, an expiry set, a type change): the engine's path decides.
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The current string row of an object, by its ID.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The row.</returns>
+        /// <exception cref="ObjectNotFoundException">No current string has the object ID.</exception>
+        internal async Task<Extent> RequireObjectAsync(long objectId, CancellationToken token)
+        {
+            Extent? current = await _Db.Extents.ReadCurrentByObjectIdAsync(objectId, token).ConfigureAwait(false);
+            if (current == null || current.ValueType != ValueTypeEnum.String) throw new ObjectNotFoundException(String.Empty, "object " + objectId);
+            return current;
+        }
+
+        private async Task<Container> RequireContainerByIdAsync(string containerId, CancellationToken token)
+        {
+            Container? container = await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false);
+            if (container == null) throw new ContainerNotFoundException(containerId);
+            return container;
+        }
+
+        private async Task<ContentCommitResult> CommitAsync(Container container, string key, long objectId, ContentCommitOptions options, RangeChange change, CancellationToken token)
         {
             long inlineMax = Math.Min(_FilesSettings.InlineMaxBytes, Settings.FilesSettings.MaxInlineBytes);
-            List<Extent> written = new List<Extent>();
+            WrittenSpans? written = null;
             Dictionary<string, Extent> materialized = new Dictionary<string, Extent>(StringComparer.Ordinal);
             bool committed = false;
             try
@@ -156,11 +246,26 @@ namespace PepperX.Core.Services
                 int attempts = _StorageSettings.ReplaceRetryCount + 1;
                 for (int attempt = 0; ; attempt++)
                 {
-                    Extent? current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
+                    Extent? current;
+                    if (objectId > 0)
+                    {
+                        // The file data path names the object, not the key: each attempt finds it again by its ID.
+                        current = await RequireObjectAsync(objectId, token).ConfigureAwait(false);
+                        key = current.Key;
+                    }
+                    else
+                    {
+                        current = await _Db.Extents.ReadActiveAsync(container.Id, key, token).ConfigureAwait(false);
+                    }
+                    if (options.ExpectedRowId != null && !String.Equals(current?.Id, options.ExpectedRowId, StringComparison.Ordinal))
+                        throw new ConditionalWriteConflictException(key);
                     if (current != null && current.ValueType != ValueTypeEnum.String)
                         throw new PepperXException(ApiErrorEnum.Conflict, 409, "Key '" + DataTypes.RedisKeyCodec.Display(key) + "' holds a " + current.ValueType + ", not bytes.");
                     long oldSize = current?.SizeBytes ?? 0;
-                    long newSize = change.Replace ? change.Length : (change.IsResize ? change.NewSize : Math.Max(oldSize, change.Offset + change.Length));
+                    long appendBase = change.Append ? oldSize : 0;
+                    long newSize = SizeAfter(change, oldSize, appendBase);
+                    if (newSize > _StorageSettings.MaxObjectBytes)
+                        throw new ObjectTooLargeException("The object would exceed the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
 
                     Extent row = NewContentRow(container, key, current, options, newSize);
                     // FP1.7: an older node cannot read inline or multi-piece content, so neither is written until every node can.
@@ -168,33 +273,27 @@ namespace PepperX.Core.Services
                     if (options.AllowInline && newSize <= inlineMax)
                     {
                         row.ContentForm = ContentFormEnum.Inline;
-                        row.InlineContent = await ComposeInlineAsync(current, change, newSize, token).ConfigureAwait(false);
+                        row.InlineContent = await ComposeInlineAsync(current, change, newSize, appendBase, token).ConfigureAwait(false);
                         row.Sha256 = Convert.ToHexString(SHA256.HashData(row.InlineContent)).ToLowerInvariant();
                         row.Md5 = Convert.ToHexString(MD5.HashData(row.InlineContent)).ToLowerInvariant();
                     }
                     else
                     {
-                        if (written.Count == 0 && change.Chunks.Count > 0)
-                        {
-                            long at = change.Offset;
-                            foreach (byte[] chunk in change.Chunks)
-                            {
-                                written.Add(await WriteDataExtentAsync(container, key, current?.ObjectId ?? 0, at, chunk, token).ConfigureAwait(false));
-                                at += chunk.LongLength;
-                            }
-                        }
-                        List<ContentPiece> basePieces = change.Replace
+                        // FP2.1: all of a commit's new bytes go to one data extent, cut into pieces of at most the piece size.
+                        if (written == null && change.Spans.Count > 0)
+                            written = await WriteSpansAsync(container, key, current?.ObjectId ?? 0, change, container.PieceBytes, token).ConfigureAwait(false);
+                        List<ContentPiece> pieces = change.Replace
                             ? new List<ContentPiece>()
                             : await BasePiecesAsync(container, current, materialized, token).ConfigureAwait(false);
-                        List<ContentPiece> pieces = change.IsResize
-                            ? PieceList.Truncate(basePieces, newSize)
-                            : PieceList.Overlay(PieceList.Truncate(basePieces, newSize), PiecesOf(written, change.Offset));
+                        pieces = ApplyChange(pieces, change, newSize, appendBase, written);
                         row.ContentForm = ContentFormEnum.Pieces;
                         row.CommitPieces = pieces;
-                        List<Extent> data = new List<Extent>(written);
+                        List<Extent> data = new List<Extent>();
+                        if (written != null) data.Add(written.Data);
                         foreach (Extent m in materialized.Values) data.Add(m);
                         row.CommitDataExtents = data.Count > 0 ? data : null;
                     }
+                    ApplyCommitOptions(row, current, options);
 
                     ObjectWriteCondition condition = current != null ? ObjectWriteCondition.Current(current.Id, current.Version) : ObjectWriteCondition.Absent();
                     ExtentReplaceResult result;
@@ -202,10 +301,10 @@ namespace PepperX.Core.Services
                     {
                         result = await _Db.Extents.ReplaceWithResultAsync(row, condition, token).ConfigureAwait(false);
                     }
-                    catch (Exception ex) when ((ex is ConditionalWriteConflictException || ex is ConcurrentModificationException) && attempt < attempts - 1)
+                    catch (Exception ex) when ((ex is ConditionalWriteConflictException || ex is ConcurrentModificationException) && attempt < attempts - 1 && !options.FailOnConflict)
                     {
-                        // Another write committed first: the change is placed again over what it made. Data extents already
-                        // written are kept; a materialized copy of an inline version that is no longer current is not.
+                        // Another write committed first: the change is placed again over what it made. The data extent already
+                        // written is kept; a materialized copy of an inline version that is no longer current is not.
                         await AbandonMaterializedAsync(materialized, current).ConfigureAwait(false);
                         continue;
                     }
@@ -213,10 +312,31 @@ namespace PepperX.Core.Services
                     committed = true;
                     foreach (string oldId in result.ReclaimedIds) FinishOldExtent(oldId);
                     _Cache.Get(container.Id)?.Remove(key);
-                    _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, row.Id, row.SizeBytes, row.ExpiresUtc);
+                    if (options.EventCommand != null && _Events != null && _Events.Active)
+                    {
+                        _Events.Publish(new PepperX.Core.Events.ObjectEvent
+                        {
+                            EventType = ObjectEventTypeEnum.Written,
+                            ContainerId = container.Id,
+                            ContainerName = container.Name,
+                            Key = key,
+                            ExtentId = row.Id,
+                            SizeBytes = row.SizeBytes,
+                            ExpiresUtc = row.ExpiresUtc,
+                            ValueType = ValueTypeEnum.String,
+                            Command = options.EventCommand,
+                            Version = row.Version,
+                            TimestampUtc = DateTime.UtcNow
+                        });
+                    }
+                    else
+                    {
+                        _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, row.Id, row.SizeBytes, row.ExpiresUtc);
+                    }
+                    if (row.ContentForm == ContentFormEnum.Pieces && !options.KeepIdentity) PieceListCommitted?.Invoke(row.ObjectId);
                     // F21: inline content lives only in the row and its manifest record, so the record is on the storage nodes
                     // before the write is acknowledged, and a small object is as rebuildable as it was in 0.6.0.
-                    if ((options.SyncManifest || row.ContentForm == ContentFormEnum.Inline) && ManifestFlush != null) await ManifestFlush.Invoke(container.Id, token).ConfigureAwait(false);
+                    if (options.SyncManifest || row.ContentForm == ContentFormEnum.Inline) await FlushManifestAsync(container.Id, row.ObjectId, row.Version, token).ConfigureAwait(false);
 
                     return new ContentCommitResult
                     {
@@ -227,7 +347,10 @@ namespace PepperX.Core.Services
                         SizeBytes = row.SizeBytes,
                         ContentForm = row.ContentForm,
                         PieceCount = row.CommitPieces?.Count ?? 0,
-                        Etag = row.Etag ?? row.Md5
+                        Etag = row.Etag ?? row.Md5,
+                        DataBytesWritten = (written?.Data.SizeBytes ?? 0) + SumSizes(materialized.Values),
+                        Key = key,
+                        ContainerName = container.Name
                     };
                 }
             }
@@ -235,9 +358,94 @@ namespace PepperX.Core.Services
             {
                 if (!committed)
                 {
-                    foreach (Extent data in written) await AbandonWriteAsync(data.State == ExtentStateEnum.Pending, data.Id, data.StorageLocation).ConfigureAwait(false);
+                    if (written != null) await AbandonWriteAsync(written.Data.State == ExtentStateEnum.Pending, written.Data.Id, written.Data.StorageLocation).ConfigureAwait(false);
                     foreach (Extent data in materialized.Values) await AbandonWriteAsync(data.State == ExtentStateEnum.Pending, data.Id, data.StorageLocation).ConfigureAwait(false);
                 }
+            }
+        }
+
+        private static long SumSizes(IEnumerable<Extent> extents)
+        {
+            long total = 0;
+            foreach (Extent e in extents) total += e.SizeBytes;
+            return total;
+        }
+
+        /// <summary>
+        /// The object's size after a change: the set size (or the current one), grown to the end of every span and placed
+        /// range. Punching a hole does not change it.
+        /// </summary>
+        internal static long SizeAfter(RangeChange change, long oldSize, long appendBase)
+        {
+            long size = change.Replace ? 0 : oldSize;
+            if (change.NewSize.HasValue) size = change.NewSize.Value;
+            size = Math.Max(size, change.NewSizeAtLeast);
+            foreach (RangeSpan span in change.Spans) size = Math.Max(size, appendBase + span.End);
+            foreach (List<ContentPiece> group in change.Placed)
+            {
+                if (group.Count > 0) size = Math.Max(size, group[group.Count - 1].ObjectEnd);
+            }
+            return size;
+        }
+
+        /// <summary>
+        /// Lay a change over a piece list: the new size, the holes, the placed pieces, then the spans' pieces.
+        /// </summary>
+        private static List<ContentPiece> ApplyChange(List<ContentPiece> pieces, RangeChange change, long newSize, long appendBase, WrittenSpans? written)
+        {
+            List<ContentPiece> result = PieceList.Truncate(pieces, newSize);
+            foreach (long[] hole in change.Holes) result = PieceList.Punch(result, hole[0], Math.Min(hole[1], newSize));
+            foreach (List<ContentPiece> group in change.Placed)
+            {
+                if (group.Count > 0) result = PieceList.Overlay(result, group);
+            }
+            if (written != null)
+            {
+                for (int i = 0; i < change.Spans.Count; i++)
+                {
+                    long start = appendBase + change.Spans[i].Offset;
+                    List<ContentPiece> placed = new List<ContentPiece>(written.PerSpan[i].Count);
+                    foreach (ContentPiece relative in written.PerSpan[i])
+                    {
+                        ContentPiece piece = relative.Clone();
+                        piece.ObjectOffset = start + relative.ObjectOffset;
+                        placed.Add(piece);
+                    }
+                    if (placed.Count > 0) result = PieceList.Overlay(result, placed);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// What the options ask of a row beyond its content: a write session's version (F16), a compaction's kept change
+        /// counter, entity tag, and times.
+        /// </summary>
+        private static void ApplyCommitOptions(Extent row, Extent? current, ContentCommitOptions options)
+        {
+            if (current == null) return;
+            if (!String.IsNullOrEmpty(options.RewriteVersionId) && String.Equals(current.VersionId, options.RewriteVersionId, StringComparison.Ordinal))
+            {
+                // FP2.8: a later commit of a write session replaces the session's version instead of adding one.
+                row.VersionId = options.RewriteVersionId;
+                row.RewritesCurrentVersion = true;
+            }
+            if (options.KeepIdentity)
+            {
+                // FP2.5: a compaction changes how the bytes are stored, nothing else a client sees: the same version, entity
+                // tag, digests, times, and attributes. Only the change counter moves.
+                row.VersionId = current.VersionId;
+                row.RewritesCurrentVersion = true;
+                row.Etag = current.Etag;
+                row.ExplicitEtag = true;
+                row.Sha256 = current.Sha256;
+                row.Md5 = current.Md5;
+                row.CreatedUtc = current.CreatedUtc;
+                row.LastUpdateUtc = current.LastUpdateUtc;
+                row.Posix = current.Posix?.Clone();
+                row.PosixExplicit = true;
+                row.Attributes = ObjectAttributes.CloneOrNull(current.Attributes);
+                row.ContentType = current.ContentType;
             }
         }
 
@@ -293,6 +501,45 @@ namespace PepperX.Core.Services
             return PosixAttributes.NullIfDefault(posix);
         }
 
+        /// <summary>
+        /// F21: write a committed version's manifest record to the storage nodes before the write is acknowledged.
+        /// </summary>
+        /// <remarks>
+        /// The record is written after the database commit, not before, and this order is safe. The record is queued in the
+        /// commit's own transaction, so once the commit returns it is as durable as the row (the database is the source of
+        /// truth while it lives), and the background manifest writer writes it even if this flush fails. Writing it before the
+        /// commit is not harmless: the change counter and version row are assigned by the commit, and a record for a commit
+        /// that then fails (a lost condition, a conflict) would describe a version that never existed, which a rebuild could
+        /// restore over the real one by change counter. The flush only shortens the window in which losing the whole database
+        /// would lose the version. When it fails, the caller learns that the write is committed
+        /// (<see cref="ManifestPendingException"/>), so it does not repeat a write that already happened.
+        /// </remarks>
+        private async Task FlushManifestAsync(string containerId, long objectId, long changeCounter, CancellationToken token)
+        {
+            if (ManifestFlush == null) return;
+            try
+            {
+                await ManifestFlush.Invoke(containerId, objectId, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new ManifestPendingException(objectId, changeCounter, null);
+            }
+            catch (Exception ex)
+            {
+                throw new ManifestPendingException(objectId, changeCounter, ex);
+            }
+        }
+
+        /// <summary>
+        /// Refuse attributes whose owner or group is out of range.
+        /// </summary>
+        internal static void ValidatePosix(PosixAttributes posix, string parameter)
+        {
+            if (posix.Uid < 0 || posix.Uid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Uid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", parameter);
+            if (posix.Gid < 0 || posix.Gid > PepperX.Core.Settings.FilesSettings.MaxPosixId) throw new ArgumentException("FileAttributes.Gid must be 0 to " + PepperX.Core.Settings.FilesSettings.MaxPosixId + ".", parameter);
+        }
+
         // The user metadata and content headers describe the object; the checksum and part layout describe bytes that changed.
         private static ObjectAttributes? KeepDescriptiveAttributes(ObjectAttributes? attributes)
         {
@@ -306,29 +553,53 @@ namespace PepperX.Core.Services
             return kept;
         }
 
-        private async Task<byte[]> ComposeInlineAsync(Extent? current, RangeChange change, long newSize, CancellationToken token)
+        private async Task<byte[]> ComposeInlineAsync(Extent? current, RangeChange change, long newSize, long appendBase, CancellationToken token)
         {
             byte[] content = new byte[newSize];
             if (current != null && !change.Replace && current.SizeBytes > 0)
             {
                 await using (ExtentPayloadStream stream = await _ReadService.Content.OpenAsync(current, 0, Math.Min(current.SizeBytes, newSize), true, token).ConfigureAwait(false))
                 {
-                    int at = 0;
-                    while (at < content.Length)
+                    await FillAsync(stream, content, 0, content.Length, token).ConfigureAwait(false);
+                }
+            }
+            foreach (long[] hole in change.Holes)
+            {
+                long from = Math.Min(hole[0], newSize);
+                long to = Math.Min(hole[1], newSize);
+                if (to > from) Array.Clear(content, (int)from, (int)(to - from));
+            }
+            foreach (List<ContentPiece> group in change.Placed)
+            {
+                foreach (ContentPiece piece in group)
+                {
+                    Extent source = new Extent { Id = piece.ExtentId, ContentForm = ContentFormEnum.Pieces, SizeBytes = piece.Length, StoredPieces = new List<ContentPiece> { Rebased(piece) } };
+                    await using (ExtentPayloadStream stream = await _ReadService.Content.OpenAsync(source, 0, piece.Length, true, token).ConfigureAwait(false))
                     {
-                        int read = await stream.ReadAsync(content.AsMemory(at), token).ConfigureAwait(false);
-                        if (read == 0) break;
-                        at += read;
+                        await FillAsync(stream, content, (int)piece.ObjectOffset, (int)piece.Length, token).ConfigureAwait(false);
                     }
                 }
             }
-            long position = change.Offset;
-            foreach (byte[] chunk in change.Chunks)
-            {
-                Buffer.BlockCopy(chunk, 0, content, (int)position, chunk.Length);
-                position += chunk.LongLength;
-            }
+            foreach (RangeSpan span in change.Spans) span.CopyTo(content, appendBase + span.Offset);
             return content;
+        }
+
+        private static ContentPiece Rebased(ContentPiece piece)
+        {
+            ContentPiece copy = piece.Clone();
+            copy.ObjectOffset = 0;
+            return copy;
+        }
+
+        private static async Task FillAsync(Stream stream, byte[] target, int offset, int count, CancellationToken token)
+        {
+            int at = 0;
+            while (at < count)
+            {
+                int read = await stream.ReadAsync(target.AsMemory(offset + at, count - at), token).ConfigureAwait(false);
+                if (read == 0) break;
+                at += read;
+            }
         }
 
         private async Task<List<ContentPiece>> BasePiecesAsync(Container container, Extent? current, Dictionary<string, Extent> materialized, CancellationToken token)
@@ -373,11 +644,71 @@ namespace PepperX.Core.Services
             await AbandonWriteAsync(data.State == ExtentStateEnum.Pending, data.Id, data.StorageLocation).ConfigureAwait(false);
         }
 
-        private async Task<Extent> WriteDataExtentAsync(Container container, string key, long objectId, long objectOffset, byte[] bytes, CancellationToken token)
+        private Task<Extent> WriteDataExtentAsync(Container container, string key, long objectId, long objectOffset, byte[] bytes, CancellationToken token)
+        {
+            uint crc = PepperX.Core.S3.Crc32c.HashToUInt32(bytes);
+            return WriteDataStreamAsync(container, key, objectId, objectOffset, () => new MemoryStream(bytes, false), crc, IdGenerator.GenerateExtentId(), token);
+        }
+
+        /// <summary>
+        /// Write a change's spans as one data extent (FP2.1), each span cut into pieces of at most the piece size. Cuts fall
+        /// on multiples of the piece size in the object (the compactor's windows), except in an append, whose offsets are not
+        /// known until the commit.
+        /// </summary>
+        private async Task<WrittenSpans> WriteSpansAsync(Container container, string key, long objectId, RangeChange change, int pieceBytes, CancellationToken token)
+        {
+            string extentId = IdGenerator.GenerateExtentId();
+            List<List<ContentPiece>> perSpan = new List<List<ContentPiece>>(change.Spans.Count);
+            List<ReadOnlyMemory<byte>> parts = new List<ReadOnlyMemory<byte>>();
+            long extentOffset = 0;
+            foreach (RangeSpan span in change.Spans)
+            {
+                List<ContentPiece> pieces = new List<ContentPiece>();
+                long within = 0;
+                PepperX.Core.S3.Crc32c crc = new PepperX.Core.S3.Crc32c();
+                long pieceStart = 0;
+                foreach (ReadOnlyMemory<byte> part in span.Parts)
+                {
+                    parts.Add(part);
+                    int consumed = 0;
+                    while (consumed < part.Length)
+                    {
+                        long absolute = change.Append ? within : span.Offset + within;
+                        long toBoundary = pieceBytes - (absolute % pieceBytes);
+                        int take = (int)Math.Min(part.Length - consumed, toBoundary);
+                        crc.Append(part.Span.Slice(consumed, take));
+                        consumed += take;
+                        within += take;
+                        if (take == toBoundary)
+                        {
+                            pieces.Add(new ContentPiece(pieceStart, within - pieceStart, extentId, extentOffset + pieceStart, crc.GetCurrentHashAsUInt32()));
+                            crc.Reset();
+                            pieceStart = within;
+                        }
+                    }
+                }
+                if (within > pieceStart) pieces.Add(new ContentPiece(pieceStart, within - pieceStart, extentId, extentOffset + pieceStart, crc.GetCurrentHashAsUInt32()));
+                perSpan.Add(pieces);
+                extentOffset += span.Length;
+            }
+
+            Extent data = await WriteDataStreamAsync(container, key, objectId, change.Append ? 0 : change.Spans[0].Offset, () => new MemoryPartsStream(parts), null, extentId, token).ConfigureAwait(false);
+            foreach (List<ContentPiece> pieces in perSpan)
+            {
+                foreach (ContentPiece piece in pieces)
+                {
+                    piece.StorageDriver = data.StorageDriver;
+                    piece.StorageLocation = data.StorageLocation;
+                }
+            }
+            return new WrittenSpans(data, perSpan);
+        }
+
+        private async Task<Extent> WriteDataStreamAsync(Container container, string key, long objectId, long objectOffset, Func<Stream> open, uint? crc, string extentId, CancellationToken token)
         {
             ExtentHeader header = new ExtentHeader
             {
-                ExtentId = IdGenerator.GenerateExtentId(),
+                ExtentId = extentId,
                 ContainerId = container.Id,
                 ContainerName = container.Name,
                 Key = key,
@@ -394,7 +725,7 @@ namespace PepperX.Core.Services
             try
             {
                 ExtentWriteResult result;
-                using (MemoryStream source = new MemoryStream(bytes, false))
+                using (Stream source = open())
                 {
                     result = await _Storage.WriteAsync(header, source, token).ConfigureAwait(false);
                 }
@@ -414,8 +745,9 @@ namespace PepperX.Core.Services
                     CreatedUtc = header.CreatedUtc,
                     LastUpdateUtc = header.CreatedUtc
                 };
-                data.CommitCrc32c = PepperX.Core.S3.Crc32c.HashToUInt32(bytes);
+                data.CommitCrc32c = crc;
                 data.CommitObjectOffset = objectOffset;
+                FileDataTelemetry.RecordExtentWrite(result.SizeBytes);
                 return data;
             }
             catch (Exception)
@@ -423,13 +755,6 @@ namespace PepperX.Core.Services
                 await AbandonWriteAsync(intentLocation != null, header.ExtentId, location).ConfigureAwait(false);
                 throw;
             }
-        }
-
-        private static List<ContentPiece> PiecesOf(List<Extent> written, long offset)
-        {
-            List<ContentPiece> pieces = new List<ContentPiece>(written.Count);
-            foreach (Extent data in written) pieces.Add(PieceOf(data, data.CommitObjectOffset));
-            return pieces;
         }
 
         private static ContentPiece PieceOf(Extent data, long objectOffset)

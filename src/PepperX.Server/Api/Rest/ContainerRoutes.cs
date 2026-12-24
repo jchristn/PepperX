@@ -413,7 +413,9 @@ namespace PepperX.Server.Api.Rest
                 DateTime? expiresUtc = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.At ? parsed.ExpiresUtc : null;
                 bool noExpiry = parsed.Mode == PepperX.Core.Enums.ExpiryModeEnum.None;
 
-                MultipartUpload upload = await _Multipart.InitiateAsync(name, key, contentType, tags, request.CancellationToken, ttl, expiresUtc, noExpiry).ConfigureAwait(false);
+                // FP1.9: the completed object's file attributes, from x-pepperx-file-mode, -uid, -gid, -mtime.
+                PepperX.Core.Models.FileAttributes? fileAttributes = FileAttributeHeaders.Parse(request.Http.Request.Headers);
+                MultipartUpload upload = await _Multipart.InitiateAsync(name, key, contentType, tags, request.CancellationToken, ttl, expiresUtc, noExpiry, null, fileAttributes).ConfigureAwait(false);
                 request.Http.Response.StatusCode = 201;
                 return new MultipartInitiateResponse { UploadId = upload.Id, Key = upload.Key };
             });

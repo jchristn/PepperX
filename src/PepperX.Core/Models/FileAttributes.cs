@@ -140,6 +140,26 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// The settable attributes of a stored set (mode, owner, group, access and modification times, Windows
+        /// attributes), so a write can give a new version exactly those attributes (a clone or restore of a record).
+        /// </summary>
+        /// <param name="posix">Attributes, or null for the defaults.</param>
+        /// <returns>The settable attributes.</returns>
+        public static FileAttributes Settable(PosixAttributes? posix)
+        {
+            PosixAttributes source = posix ?? PosixAttributes.Defaults;
+            return new FileAttributes
+            {
+                Mode = FormatMode(source.Mode),
+                Uid = source.Uid,
+                Gid = source.Gid,
+                AccessedUtc = source.AccessedUtc,
+                ModifiedUtc = source.ModifiedUtc,
+                DosAttributes = DosNames(source.DosAttributes)
+            };
+        }
+
+        /// <summary>
         /// Apply the writable properties of a request to attributes.
         /// </summary>
         /// <param name="current">The object's attributes now.</param>

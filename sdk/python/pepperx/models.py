@@ -471,6 +471,28 @@ def file_attributes_to_wire(value: FileAttributes | dict[str, Any]) -> dict[str,
     return body
 
 
+def update_metadata_to_wire(
+    labels: list[str] | None = None,
+    tags: dict[str, str] | None = None,
+    metadata_object: Any | None = None,
+    clear_object: bool = False,
+    file_attributes: FileAttributes | dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the body of a metadata update, shared by REST ``PUT .../object/metadata`` and the WebSocket
+    ``ObjectUpdateMetadata`` operation. None leaves a field unchanged; the version ID is addressed outside
+    the body."""
+    body: dict[str, Any] = {"ClearObject": clear_object}
+    if labels is not None:
+        body["Labels"] = labels
+    if tags is not None:
+        body["Tags"] = tags
+    if metadata_object is not None:
+        body["Object"] = metadata_object
+    if file_attributes is not None:
+        body["FileAttributes"] = file_attributes_to_wire(file_attributes)
+    return body
+
+
 @dataclass
 class ObjectMetadata:
     """Metadata for a stored object.

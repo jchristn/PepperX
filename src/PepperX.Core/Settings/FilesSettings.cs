@@ -55,6 +55,63 @@ namespace PepperX.Core.Settings
         public const int ManifestMinimumIntervalSeconds = 1;
 
         /// <summary>
+        /// Smallest value <see cref="WriteBackMaxBytes"/> accepts, in bytes (16 MiB).
+        /// </summary>
+        public const long MinWriteBackBytes = 16777216L;
+
+        /// <summary>
+        /// Largest value <see cref="WriteBackMaxBytes"/> accepts, in bytes (16 GiB).
+        /// </summary>
+        public const long MaxWriteBackBytes = 17179869184L;
+
+        /// <summary>
+        /// Smallest value <see cref="WriteBackMaxAgeMs"/> accepts.
+        /// </summary>
+        public const int MinWriteBackAgeMs = 100;
+
+        /// <summary>
+        /// Largest value <see cref="WriteBackMaxAgeMs"/> accepts.
+        /// </summary>
+        public const int MaxWriteBackAgeMs = 60000;
+
+        /// <summary>
+        /// The write-back flusher looks for dirty data older than <see cref="WriteBackMaxAgeMs"/> this many times per
+        /// <see cref="WriteBackMaxAgeMs"/>.
+        /// </summary>
+        public const int WriteBackChecksPerAge = 4;
+
+        /// <summary>
+        /// Largest value <see cref="CompactionMaxBytesPerSecond"/> accepts, in bytes per second (4 GiB).
+        /// </summary>
+        public const long MaxCompactionBytesPerSecond = 4294967296L;
+
+        /// <summary>
+        /// The compactor rewrites a window of the piece size whose pieces average fewer bytes than this (1 MiB), when it has
+        /// two or more. Larger pieces read well enough that rewriting them costs more than it saves.
+        /// </summary>
+        public const int CompactionMinAveragePieceBytes = 1048576;
+
+        /// <summary>
+        /// Most bytes one compaction commit rewrites (64 MiB); a larger object is compacted in several commits.
+        /// </summary>
+        public const int CompactionBatchBytes = 67108864;
+
+        /// <summary>
+        /// Length of a write verifier in bytes, as NFS carries it.
+        /// </summary>
+        public const int WriteVerifierBytes = 8;
+
+        /// <summary>
+        /// Most bytes one file read or write moves (FILE_PROTOCOLS_PLAN.md FP2): 64 MiB, above every NFS and SMB transfer size.
+        /// </summary>
+        public const int MaxRangeIoBytes = 67108864;
+
+        /// <summary>
+        /// Milliseconds between checks while a commit waits for a manifest record another controller is writing (F21).
+        /// </summary>
+        public const int ManifestFlushPollMs = 10;
+
+        /// <summary>
         /// The logical piece size of content, in bytes, for containers created after a change: whole-object writes are
         /// described as pieces of this size and partial writes land in chunks of it (F3). 1 MiB to 64 MiB, default 4 MiB.
         /// A container keeps the size it was created with.
@@ -185,10 +242,64 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Most dirty bytes this controller's write-back buffer holds (FILE_PROTOCOLS_PLAN.md FP2.2). Unstable NFS writes and SMB
+        /// writes without write-through wait here until a commit, a close, or <see cref="WriteBackMaxAgeMs"/>; over this limit,
+        /// a write first flushes the oldest objects, which slows writers until the buffer drains. 16777216 (16 MiB) to
+        /// 17179869184 (16 GiB), default 268435456 (256 MiB).
+        /// </summary>
+        public long WriteBackMaxBytes
+        {
+            get
+            {
+                return _WriteBackMaxBytes;
+            }
+            set
+            {
+                _WriteBackMaxBytes = Math.Clamp(value, MinWriteBackBytes, MaxWriteBackBytes);
+            }
+        }
+
+        /// <summary>
+        /// Most time a buffered write waits before it is committed, in milliseconds (FP2.2). It bounds how much acknowledged SMB
+        /// data a controller crash can lose (F22). 100 to 60000, default 5000.
+        /// </summary>
+        public int WriteBackMaxAgeMs
+        {
+            get
+            {
+                return _WriteBackMaxAgeMs;
+            }
+            set
+            {
+                _WriteBackMaxAgeMs = Math.Clamp(value, MinWriteBackAgeMs, MaxWriteBackAgeMs);
+            }
+        }
+
+        /// <summary>
+        /// Most bytes per second this controller's compactor rewrites (FP2.5): it merges an object's small pieces into new data
+        /// extents once nothing has written the object for <see cref="WriteBackMaxAgeMs"/>. 0 turns compaction off. 0 to
+        /// 4294967296, default 67108864 (64 MiB/s).
+        /// </summary>
+        public long CompactionMaxBytesPerSecond
+        {
+            get
+            {
+                return _CompactionMaxBytesPerSecond;
+            }
+            set
+            {
+                _CompactionMaxBytesPerSecond = Math.Clamp(value, 0L, MaxCompactionBytesPerSecond);
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private long _CompactionMaxBytesPerSecond = 67108864L;
+        private long _WriteBackMaxBytes = 268435456L;
+        private int _WriteBackMaxAgeMs = 5000;
         private int _PieceBytes = 4194304;
         private int _InlineMaxBytes = 4096;
         private int _ManifestCheckpointEvery = 64;
@@ -239,7 +350,10 @@ namespace PepperX.Core.Settings
                 DefaultDirectoryMode = _DefaultDirectoryMode,
                 DefaultUid = _DefaultUid,
                 DefaultGid = _DefaultGid,
-                FeatureCheckIntervalSeconds = _FeatureCheckIntervalSeconds
+                FeatureCheckIntervalSeconds = _FeatureCheckIntervalSeconds,
+                WriteBackMaxBytes = _WriteBackMaxBytes,
+                WriteBackMaxAgeMs = _WriteBackMaxAgeMs,
+                CompactionMaxBytesPerSecond = _CompactionMaxBytesPerSecond
             };
         }
 

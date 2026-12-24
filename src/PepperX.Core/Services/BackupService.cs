@@ -777,8 +777,15 @@ namespace PepperX.Core.Services
                 if (obj.IsDeleteMarker || String.IsNullOrEmpty(obj.FileExtentId) || extents.ContainsKey(obj.FileExtentId)) continue;
                 if (obj.ContentForm.HasValue && obj.ContentForm.Value != ContentFormEnum.Extent)
                 {
-                    // A piece list or inline content has no file the export can name; a rebuild restores it from the manifests.
-                    Warn(result.Warnings, "Key '" + RedisKeyCodec.Display(obj.Key) + "' is stored as " + obj.ContentForm.Value + " and is restored from the object manifests, not from this export.");
+                    if (!obj.IsSelfContained)
+                    {
+                        // A format 1 export has no content for these; a rebuild restores them from the object manifests.
+                        Warn(result.Warnings, "Key '" + RedisKeyCodec.Display(obj.Key) + "' is stored as " + obj.ContentForm.Value + " and this export (format " + export.FormatVersion + ") does not hold its content; it is restored from the object manifests, not from this export.");
+                        continue;
+                    }
+                    // FP1.9: inline content is in the record; a piece list's data extents go in as Retained, like a file
+                    // the backup kept, so the backup references them and a restore reads through the list.
+                    if (obj.Pieces != null) await RegisterPiecesAsync(obj, extents, result, token).ConfigureAwait(false);
                     continue;
                 }
                 if (!await DriverOf(obj).ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
@@ -815,6 +822,36 @@ namespace PepperX.Core.Services
             _Logging?.Info(_Header + "registered backup " + record.Id + " from its export (" + inserted + " extent row(s) added)");
         }
 
+        private async Task RegisterPiecesAsync(BackupObjectRecord obj, Dictionary<string, Extent> extents, BackupRestoreResult result, CancellationToken token)
+        {
+            foreach (BackupPieceRecord piece in obj.Pieces!)
+            {
+                long end = piece.ExtentOffset + piece.Length;
+                if (extents.TryGetValue(piece.ExtentId, out Extent? known))
+                {
+                    if (end > known.SizeBytes) known.SizeBytes = end;
+                    continue;
+                }
+                if (!await _Storage.For(piece.StorageDriver).ExistsAsync(piece.StorageLocation, token).ConfigureAwait(false))
+                {
+                    Warn(result.Warnings, "A data extent of key '" + RedisKeyCodec.Display(obj.Key) + "' (" + piece.StorageLocation + ") is missing from storage.");
+                    continue;
+                }
+                extents[piece.ExtentId] = new Extent
+                {
+                    Id = piece.ExtentId,
+                    ContainerId = obj.ContainerId,
+                    Key = obj.Key,
+                    State = ExtentStateEnum.Retained,
+                    SizeBytes = end,
+                    StorageDriver = piece.StorageDriver,
+                    StorageLocation = piece.StorageLocation,
+                    CreatedUtc = obj.CreatedUtc,
+                    ValueType = ValueTypeEnum.String
+                };
+            }
+        }
+
         private IExtentStorageDriver DriverOf(BackupObjectRecord obj)
         {
             return obj.StorageDriver.HasValue ? _Storage.For(obj.StorageDriver.Value) : _Storage;
@@ -844,7 +881,10 @@ namespace PepperX.Core.Services
                 ValueType = ValueTypeEnum.String,
                 FileExtentId = String.IsNullOrEmpty(obj.FileExtentId) ? obj.ExtentId : obj.FileExtentId,
                 // S06: a record from a backup taken before the attributes existed has none, so the object has none.
-                Attributes = ObjectAttributes.CloneOrNull(obj.Attributes)
+                Attributes = ObjectAttributes.CloneOrNull(obj.Attributes),
+                // FP1.9: the record's file attributes (the defaults for a record without them), not the target key's.
+                Posix = obj.Posix?.Clone() ?? PosixAttributes.Defaults,
+                PosixExplicit = true
             };
 
             // V5.2: in an enabled target a restored version keeps its version ID unless the key already has it.
@@ -940,6 +980,7 @@ namespace PepperX.Core.Services
                 CreatedUtc = restored.CreatedUtc,
                 ExpiresUtc = restored.ExpiresUtc,
                 Attributes = ObjectAttributes.CloneOrNull(restored.Attributes),
+                Posix = PosixAttributes.NullIfDefault(restored.Posix),
                 VersionId = target.VersioningState == ContainerVersioningStateEnum.Enabled ? restored.VersionId
                     : (target.VersioningState == ContainerVersioningStateEnum.Suspended ? Constants.NullVersionId : null)
             };
@@ -1212,7 +1253,7 @@ namespace PepperX.Core.Services
         {
             internal HashSet<string> ContainerIds { get; } = new HashSet<string>(StringComparer.Ordinal);
 
-            private const string _Prefix = "{\"FormatVersion\":1,\"Objects\":[";
+            private static readonly string _Prefix = "{\"FormatVersion\":" + BackupExport.CurrentFormatVersion + ",\"Objects\":[";
             private readonly BackupService _Owner;
             private readonly Backup _Backup;
             private readonly string _Path;

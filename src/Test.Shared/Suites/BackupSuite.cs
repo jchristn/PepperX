@@ -431,6 +431,64 @@ namespace Test.Shared.Suites
                 Check.True(verify.UnreferencedLocations.Exists(location => rig.Stack.Storage.ExtentIdOf(location) == e.Id), "Verify lists it");
             });
 
+            yield return Fresh("T-BKP-52", "FP1.9: a backup export (format 2) holds inline content and piece lists, so a database that never saw them restores them; a format 1 export still restores where it was taken", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                ContentCommitOptions inline = new ContentCommitOptions { AllowInline = true };
+                ContentCommitResult small = await rig.Stack.Writes.WriteContentAsync(c.Name, "inline", new MemoryStream(Encoding.UTF8.GetBytes("tiny")), inline, ct);
+                Check.Equal(ContentFormEnum.Inline, small.ContentForm, "inline version");
+                await rig.Stack.Writes.WriteRangeAsync(c.Name, "pieces", 0, new MemoryStream(Encoding.UTF8.GetBytes("hello")), null, ct);
+                ContentCommitResult ranged = await rig.Stack.Writes.WriteRangeAsync(c.Name, "pieces", 10, new MemoryStream(Encoding.UTF8.GetBytes("world")), null, ct);
+                Check.Equal(ContentFormEnum.Pieces, ranged.ContentForm, "piece-list version");
+                await WriteAsync(rig, c.Name, "whole", "whole object", ct);
+
+                Backup backup = await rig.Backups.CreateAsync(new BackupCreateRequest { Container = c.Name }, ct);
+                BackupExport export = (await rig.Backups.ReadExportAsync(backup.Id, ct))!;
+                Check.Equal(BackupExport.CurrentFormatVersion, export.FormatVersion, "format 2");
+                BackupObjectRecord inlineRecord = export.Objects.Single(o => o.Key == "inline");
+                Check.Equal("tiny", Encoding.UTF8.GetString(inlineRecord.InlineContent!), "inline bytes in the export");
+                BackupObjectRecord piecesRecord = export.Objects.Single(o => o.Key == "pieces");
+                Check.Equal(2, piecesRecord.Pieces!.Count, "piece list in the export");
+                Check.True(piecesRecord.Pieces.All(p => !String.IsNullOrEmpty(p.StorageLocation)), "each piece names its file");
+
+                // Changed after the backup, so a restore has to bring the backed-up content back.
+                await rig.Stack.Writes.WriteRangeAsync(c.Name, "pieces", 0, new MemoryStream(Encoding.UTF8.GetBytes("HELLO")), null, ct);
+                await rig.Stack.Writes.WriteContentAsync(c.Name, "inline", new MemoryStream(Encoding.UTF8.GetBytes("TINY")), inline, ct);
+
+                await WithOlderDatabaseAsync(rig, async older =>
+                {
+                    BackupRestoreResult restored = await older.Backups.RestoreAsync(backup.Id, null, ct);
+                    Check.True(restored.Registered, "registered from its export");
+                    Check.Equal(0L, restored.Failed, "nothing failed: " + String.Join(" | ", restored.Warnings));
+                    Check.Equal(3L, restored.ObjectsRestored, "three restored");
+                    Check.Equal("tiny", await ReadTextAsync(older.Stack, c.Name, "inline", ct), "inline content as of the backup");
+                    Check.Equal("hello\0\0\0\0\0world", await ReadTextAsync(older.Stack, c.Name, "pieces", ct), "piece list as of the backup, hole included");
+                    Check.Equal("whole object", await ReadTextAsync(older.Stack, c.Name, "whole", ct), "whole object");
+                    // The registered data extents are the backup's: the janitor keeps them.
+                    older.Stack.Janitor.OrphanMinimumAge = TimeSpan.Zero;
+                    await older.Stack.Janitor.RunOnceAsync(ct);
+                    foreach (BackupPieceRecord piece in piecesRecord.Pieces) Check.True(await older.Stack.Storage.ExistsAsync(piece.StorageLocation, ct), "data extent kept");
+                }, ct);
+
+                // A format 1 export (no content for these versions) restores in the database that took it, through the rows.
+                foreach (BackupObjectRecord o in export.Objects)
+                {
+                    o.InlineContent = null;
+                    o.Pieces = null;
+                }
+                export.FormatVersion = 1;
+                PepperXSerializer serializer = new PepperXSerializer();
+                using (MemoryStream json = new MemoryStream(Encoding.UTF8.GetBytes(serializer.SerializeJson(export, false) ?? "{}"), false))
+                {
+                    await rig.Stack.Storage.WriteBackupExportAsync(backup.Id, json, ct);
+                }
+                Check.Equal(1, (await rig.Backups.ReadExportAsync(backup.Id, ct))!.FormatVersion, "format 1 export in place");
+                BackupRestoreResult inPlace = await rig.Backups.RestoreAsync(backup.Id, null, ct);
+                Check.Equal(0L, inPlace.Failed, "format 1 restores: " + String.Join(" | ", inPlace.Warnings));
+                Check.Equal("tiny", await ReadTextAsync(rig.Stack, c.Name, "inline", ct), "inline from its row");
+                Check.Equal("hello\0\0\0\0\0world", await ReadTextAsync(rig.Stack, c.Name, "pieces", ct), "piece list from its row");
+            });
+
             yield return Fresh("T-BKP-21", "Restoring an older database over newer storage reports the newer files, deletes none, and restores the backup", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);

@@ -234,6 +234,44 @@ namespace PepperX.Core.Models
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public ContentFormEnum? ContentForm { get; set; } = null;
 
+        /// <summary>
+        /// The object's file attributes when the record was taken (FILE_PROTOCOLS_PLAN.md FP1.9), or null (not written) for
+        /// the defaults and in a record taken before 0.7.0. A restore or clone gives the object these attributes.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public PosixAttributes? Posix { get; set; } = null;
+
+        /// <summary>
+        /// The bytes of an inline version (<see cref="ContentForm"/> Inline), in an export of format version 2 or later, or
+        /// null (not written) otherwise. A restore into a database that has no row for the version reads them from here.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public byte[]? InlineContent { get; set; } = null;
+
+        /// <summary>
+        /// The piece list of a piece-list version (<see cref="ContentForm"/> Pieces), in an export of format version 2 or
+        /// later, or null (not written) otherwise. The backup references every data extent named here, and a restore into a
+        /// database that has no row for the version reads the bytes through this list.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<BackupPieceRecord>? Pieces { get; set; } = null;
+
+        /// <summary>
+        /// True when the record carries what a restore needs without the version's row: always for a whole-extent or
+        /// structured record, and for an inline or piece-list record only with its content in the export.
+        /// </summary>
+        [JsonIgnore]
+        public bool IsSelfContained
+        {
+            get
+            {
+                if (!ContentForm.HasValue || ContentForm.Value == ContentFormEnum.Extent) return true;
+                if (ContentForm.Value == ContentFormEnum.Inline) return InlineContent != null;
+                if (ContentForm.Value == ContentFormEnum.Pieces) return Pieces != null;
+                return true;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -296,7 +334,8 @@ namespace PepperX.Core.Models
                 NoncurrentSinceUtc = extent.NoncurrentSinceUtc,
                 Attributes = ObjectAttributes.CloneOrNull(extent.Attributes),
                 ObjectId = extent.ObjectId,
-                ContentForm = extent.ContentForm == ContentFormEnum.Extent ? null : extent.ContentForm
+                ContentForm = extent.ContentForm == ContentFormEnum.Extent ? null : extent.ContentForm,
+                Posix = extent.Posix?.Clone()
             };
         }
 

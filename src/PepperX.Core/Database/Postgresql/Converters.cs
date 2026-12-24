@@ -474,7 +474,23 @@ namespace PepperX.Core.Database.Postgresql
                 upload.Attributes = ObjectAttributes.NullIfEmpty(attributes);
             }
 
+            // The completed object's file attributes (migration v23, FP1.9).
+            if (HasColumn(reader, "file_attributes"))
+            {
+                string? file = NullableString(reader, "file_attributes");
+                if (!String.IsNullOrEmpty(file)) upload.FileAttributes = _Serializer.DeserializeJson<FileAttributes>(file);
+            }
+
             return upload;
+        }
+
+        private static List<uint>? PieceCrcs(NpgsqlDataReader reader, int ordinal)
+        {
+            if (reader.IsDBNull(ordinal)) return null;
+            int[] values = reader.GetFieldValue<int[]>(ordinal);
+            List<uint> crcs = new List<uint>(values.Length);
+            foreach (int value in values) crcs.Add(unchecked((uint)value));
+            return crcs;
         }
 
         /// <summary>
@@ -497,7 +513,10 @@ namespace PepperX.Core.Database.Postgresql
                 StorageLocation = reader.GetString(reader.GetOrdinal("storage_location")),
                 CreatedUtc = reader.GetDateTime(reader.GetOrdinal("created_utc")),
                 // Migration v9 (S06); null for a part staged without a checksum.
-                Checksum = HasColumn(reader, "checksum") ? NullableString(reader, "checksum") : null
+                Checksum = HasColumn(reader, "checksum") ? NullableString(reader, "checksum") : null,
+                // Migration 22 (FP1.1), used from FP2.6: the part's data extent and its piece checksums.
+                ExtentId = HasColumn(reader, "extent_id") ? NullableString(reader, "extent_id") : null,
+                PieceCrc32c = HasColumn(reader, "piece_crc32c") ? PieceCrcs(reader, reader.GetOrdinal("piece_crc32c")) : null
             };
         }
 

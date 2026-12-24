@@ -187,6 +187,8 @@ namespace Test.Shared.Suites
                         texts["k601"] = "changed after the backup";
                         // Data of that time names the driver of that time.
                         await DurableTestHelper.ExecAsync(db, "UPDATE extents SET storage_driver = 'Disk';", ct).ConfigureAwait(false);
+                        // A node of that time stored parts as files of their own, never as data extents (FP2.6).
+                        old.Writes.MultiPieceGate = _ => throw new PepperX.Core.Exceptions.PepperXException(ApiErrorEnum.Conflict, 409, "the old driver stores parts as files");
                         uploadId = (await old.Multipart.InitiateAsync(plain, "assembled", null, null, ct).ConfigureAwait(false)).Id;
                         for (int i = 1; i <= 2; i++) await old.Multipart.UploadPartAsync(plain, uploadId, i, new MemoryStream(Encoding.UTF8.GetBytes(new string((char)('0' + i), 5242880))), ct).ConfigureAwait(false);
                     }

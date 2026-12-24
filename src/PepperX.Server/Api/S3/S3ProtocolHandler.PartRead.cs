@@ -110,7 +110,9 @@ namespace PepperX.Server.Api.S3
 
                     AddValueTypeHeader(ctx, ValueTypeEnum.String);
                     S3Object streamed = StreamedObject(ctx, handle, key, part.TotalSize, reportChecksum: false);
-                    AddPartChecksum(ctx, handle.Extent.Attributes, part);
+                    // The handle opened the version the metadata named (checked above). The metadata carries the part layout the
+                    // part was resolved from; a piece list's row from the read path may not.
+                    AddPartChecksum(ctx, meta.Attributes ?? handle.Extent.Attributes, part);
                     return PartObject(key, part, etag, meta.CreatedUtc, contentType, streamed.Data);
                 }
             }

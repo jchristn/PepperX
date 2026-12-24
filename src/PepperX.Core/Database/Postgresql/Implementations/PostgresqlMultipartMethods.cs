@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using System.Threading.Tasks;
     using Npgsql;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
 
@@ -18,8 +19,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         #region Private-Members
 
         private const string _UploadColumns = "id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry, " +
-            "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type";
-        private const string _PartColumns = "id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc, checksum";
+            "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type, file_attributes";
+        private static readonly Serialization.PepperXSerializer _Json = new Serialization.PepperXSerializer();
+        private const string _PartColumns = "id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc, checksum, extent_id, piece_crc32c";
         private readonly NpgsqlDataSource _DataSource;
 
         #endregion
@@ -50,8 +52,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
                 "INSERT INTO multipart_uploads (id, container_id, object_key, content_type, tags, initiated_utc, expires_utc, object_ttl_seconds, object_expires_utc, object_no_expiry, " +
-                "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type) " +
-                "VALUES (@id, @cid, @key, @ct, @tags, @iu, @eu, @ottl, @oexp, @onoexp, @cdisp, @cenc, @clang, @cctl, @chexp, @ckalg, @cktype);", connection, tx))
+                "content_disposition, content_encoding, content_language, cache_control, expires_header, checksum_algorithm, checksum_type, file_attributes) " +
+                "VALUES (@id, @cid, @key, @ct, @tags, @iu, @eu, @ottl, @oexp, @onoexp, @cdisp, @cenc, @clang, @cctl, @chexp, @ckalg, @cktype, @fattr);", connection, tx))
             {
                 cmd.Parameters.AddWithValue("id", upload.Id);
                 cmd.Parameters.AddWithValue("cid", upload.ContainerId);
@@ -71,6 +73,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(Text("chexp", attributes?.ExpiresHeader));
                 cmd.Parameters.Add(Text("ckalg", attributes?.ChecksumAlgorithm.HasValue == true ? attributes.ChecksumAlgorithm.Value.ToString() : null));
                 cmd.Parameters.Add(Text("cktype", attributes?.ChecksumType.HasValue == true ? attributes.ChecksumType.Value.ToString() : null));
+                cmd.Parameters.Add(new NpgsqlParameter("fattr", NpgsqlTypes.NpgsqlDbType.Jsonb) { Value = upload.FileAttributes != null ? (object)(_Json.SerializeJson(upload.FileAttributes) ?? "{}") : DBNull.Value });
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
 
@@ -193,6 +196,41 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public bool StoresPartExtents
+        {
+            get
+            {
+                return true;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> ClaimUploadAsync(string uploadId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(uploadId)) throw new ArgumentNullException(nameof(uploadId));
+
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlCommand pend = new NpgsqlCommand(
+                    "UPDATE extents SET state = 'Pending', last_update_utc = now() WHERE state = 'Piece' AND id IN " +
+                    "(SELECT extent_id FROM multipart_parts WHERE upload_id = @id AND extent_id IS NOT NULL);", connection, tx))
+                {
+                    pend.Parameters.AddWithValue("id", uploadId);
+                    await pend.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                int rows;
+                await using (NpgsqlCommand delete = new NpgsqlCommand("DELETE FROM multipart_uploads WHERE id = @id;", connection, tx))
+                {
+                    delete.Parameters.AddWithValue("id", uploadId);
+                    rows = await delete.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                return rows > 0;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<string?> UpsertPartAsync(MultipartPart part, CancellationToken token = default)
         {
             if (part == null) throw new ArgumentNullException(nameof(part));
@@ -202,7 +240,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 string? priorLocation = null;
                 await using (NpgsqlCommand read = new NpgsqlCommand(
-                    "SELECT storage_location FROM multipart_parts WHERE upload_id = @uid AND part_number = @pn FOR UPDATE;", connection, tx))
+                    "SELECT CASE WHEN extent_id IS NULL THEN storage_location END FROM multipart_parts WHERE upload_id = @uid AND part_number = @pn FOR UPDATE;", connection, tx))
                 {
                     read.Parameters.AddWithValue("uid", part.UploadId);
                     read.Parameters.AddWithValue("pn", part.PartNumber);
@@ -211,11 +249,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await using (NpgsqlCommand upsert = new NpgsqlCommand(
-                    "INSERT INTO multipart_parts (id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc, checksum) " +
-                    "VALUES (@id, @uid, @pn, @size, @md5, @sha, @loc, @cu, @ck) " +
+                    "INSERT INTO multipart_parts (id, upload_id, part_number, size_bytes, md5, sha256, storage_location, created_utc, checksum, extent_id, piece_crc32c) " +
+                    "VALUES (@id, @uid, @pn, @size, @md5, @sha, @loc, @cu, @ck, @eid, @crcs) " +
                     "ON CONFLICT (upload_id, part_number) DO UPDATE SET " +
                     "id = EXCLUDED.id, size_bytes = EXCLUDED.size_bytes, md5 = EXCLUDED.md5, sha256 = EXCLUDED.sha256, " +
-                    "storage_location = EXCLUDED.storage_location, created_utc = EXCLUDED.created_utc, checksum = EXCLUDED.checksum;", connection, tx))
+                    "storage_location = EXCLUDED.storage_location, created_utc = EXCLUDED.created_utc, checksum = EXCLUDED.checksum, " +
+                    "extent_id = EXCLUDED.extent_id, piece_crc32c = EXCLUDED.piece_crc32c;", connection, tx))
                 {
                     upsert.Parameters.AddWithValue("id", part.Id);
                     upsert.Parameters.AddWithValue("uid", part.UploadId);
@@ -226,7 +265,31 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     upsert.Parameters.AddWithValue("loc", part.StorageLocation);
                     upsert.Parameters.AddWithValue("cu", Converters.AsUtc(part.CreatedUtc));
                     upsert.Parameters.Add(new NpgsqlParameter("ck", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)part.Checksum ?? DBNull.Value });
+                    upsert.Parameters.Add(new NpgsqlParameter("eid", NpgsqlTypes.NpgsqlDbType.Varchar) { Value = (object?)part.ExtentId ?? DBNull.Value });
+                    object crcs = DBNull.Value;
+                    if (part.PieceCrc32c != null)
+                    {
+                        int[] values = new int[part.PieceCrc32c.Count];
+                        for (int i = 0; i < values.Length; i++) values[i] = unchecked((int)part.PieceCrc32c[i]);
+                        crcs = values;
+                    }
+                    upsert.Parameters.Add(new NpgsqlParameter("crcs", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Integer) { Value = crcs });
                     await upsert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+
+                if (part.ExtentId != null)
+                {
+                    // FP2.6: the part's data extent was an intent until now; the part row and the extent commit together.
+                    await using (NpgsqlCommand promote = new NpgsqlCommand(
+                        "UPDATE extents SET state = 'Piece', size_bytes = @size, sha256 = @sha, md5 = @md5, last_update_utc = now() WHERE id = @eid AND state = 'Pending';", connection, tx))
+                    {
+                        promote.Parameters.AddWithValue("size", part.SizeBytes);
+                        promote.Parameters.AddWithValue("sha", part.Sha256);
+                        promote.Parameters.AddWithValue("md5", part.Md5);
+                        promote.Parameters.AddWithValue("eid", part.ExtentId);
+                        int promoted = await promote.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                        if (promoted != 1) throw new ConcurrentModificationException("The data extent of part " + part.PartNumber + " was reclaimed before the part was recorded; upload the part again.");
+                    }
                 }
 
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -281,7 +344,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (String.IsNullOrEmpty(uploadId)) throw new ArgumentNullException(nameof(uploadId));
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "DELETE FROM multipart_parts WHERE upload_id = @uid AND part_number = @pn RETURNING storage_location;"))
+                "DELETE FROM multipart_parts WHERE upload_id = @uid AND part_number = @pn RETURNING CASE WHEN extent_id IS NULL THEN storage_location ELSE '' END;"))
             {
                 cmd.Parameters.AddWithValue("uid", uploadId);
                 cmd.Parameters.AddWithValue("pn", partNumber);

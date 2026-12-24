@@ -1523,7 +1523,9 @@ namespace PepperX.Core.Services
                 ObjectExpiry expiry = ObjectExpiry.FromRequest(null, record.ExpiresUtc, !record.ExpiresUtc.HasValue);
                 await using (ExtentPayloadStream stream = await _Content.OpenRecordAsync(record, null, null, true, token).ConfigureAwait(false))
                 {
-                    await writes.WriteAsync(target.Name, record.Key, stream, record.ContentType, labels, tags, metadataObject, false, token, null, expiry, ObjectAttributes.CloneOrNull(record.Attributes)).ConfigureAwait(false);
+                    // FP1.9: the clone or restored object takes the record's file attributes.
+                    await writes.WriteAsync(target.Name, record.Key, stream, record.ContentType, labels, tags, metadataObject, false, token, null, expiry, ObjectAttributes.CloneOrNull(record.Attributes),
+                        null, null, null, PepperX.Core.Models.FileAttributes.Settable(record.Posix)).ConfigureAwait(false);
                 }
                 return;
             }

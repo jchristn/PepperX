@@ -112,6 +112,28 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Write a container's queued records now and return once no record of the object is left queued (F21). A record
+        /// another controller has taken is on its way to a segment; this waits for it rather than returning early, up to
+        /// <c>Storage.Distributed.WriteTimeoutMs</c>.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <exception cref="TimeoutException">A record of the object is still queued after the timeout.</exception>
+        public async Task FlushObjectAsync(string containerId, long objectId, CancellationToken token)
+        {
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(_Settings.Storage.Distributed.WriteTimeoutMs);
+            while (true)
+            {
+                await DrainContainerAsync(containerId, token).ConfigureAwait(false);
+                if ((await _Manifests.ReadQueuedAsync(objectId, token).ConfigureAwait(false)).Count == 0) return;
+                if (DateTime.UtcNow >= deadline)
+                    throw new TimeoutException("A manifest record of object " + objectId + " is still queued after " + _Settings.Storage.Distributed.WriteTimeoutMs + " ms.");
+                await Task.Delay(FilesSettings.ManifestFlushPollMs, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Write a checkpoint of a container now and retire its earlier segments.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>

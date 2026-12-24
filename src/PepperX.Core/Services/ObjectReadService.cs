@@ -722,7 +722,7 @@ namespace PepperX.Core.Services
                     try
                     {
                         ExtentPayloadStream payload = await OpenPayloadAsync(acquisition.Extent, offset, count, token).ConfigureAwait(false);
-                        TakeHeaderAttributes(acquisition.Extent, payload);
+                        await TakeAttributesAsync(acquisition.Extent, payload, token).ConfigureAwait(false);
                         int renewMs = Math.Max(1, _Cluster.ReadLeaseTtlSeconds / 2) * 1000;
                         Timer timer = new Timer(_ => RenewSafe(leaseId), null, renewMs, renewMs);
                         return new ObjectReadHandle(acquisition.Extent, payload, async () =>
@@ -756,7 +756,7 @@ namespace PepperX.Core.Services
                 if (FitsWithoutLease(row, offset, count))
                 {
                     ExtentPayloadStream buffered = await OpenBufferedAsync(row, offset, count, token).ConfigureAwait(false);
-                    TakeHeaderAttributes(row, buffered);
+                    await TakeAttributesAsync(row, buffered, token).ConfigureAwait(false);
                     PepperXTelemetry.ObjectReadLease(false);
                     return new ObjectReadHandle(row, buffered, static () => ValueTask.CompletedTask);
                 }
@@ -779,7 +779,7 @@ namespace PepperX.Core.Services
             try
             {
                 ExtentPayloadStream payload = await OpenPayloadAsync(extent, offset, count, token).ConfigureAwait(false);
-                TakeHeaderAttributes(extent, payload);
+                await TakeAttributesAsync(extent, payload, token).ConfigureAwait(false);
 
                 int renewMs = Math.Max(1, _Cluster.ReadLeaseTtlSeconds / 2) * 1000;
                 Timer timer = new Timer(_ => RenewSafe(leaseId), null, renewMs, renewMs);
@@ -916,6 +916,27 @@ namespace PepperX.Core.Services
         /// A leased row carries no labels, tags, or user metadata (the lease query does not join them); a string's file
         /// header has its complete attributes (S06), written with the same bytes, so the handle's extent takes those.
         /// </summary>
+        private async Task TakeAttributesAsync(Extent extent, ExtentPayloadStream payload, CancellationToken token)
+        {
+            if (extent.ValueType != ValueTypeEnum.String) return;
+            if (extent.ContentForm == ContentFormEnum.Extent)
+            {
+                TakeHeaderAttributes(extent, payload);
+                return;
+            }
+
+            // FP2.6: a piece list or an inline value has no file header of its own; its attributes (user metadata, part
+            // layout), labels, and tags are on its row.
+            Extent? full = await _Db.Extents.ReadByIdAsync(extent.Id, token).ConfigureAwait(false);
+            if (full == null) return;
+            extent.Attributes = full.Attributes;
+            extent.Labels = full.Labels;
+            extent.Tags = full.Tags;
+            payload.Header.Attributes = full.Attributes;
+            payload.Header.Labels = full.Labels;
+            payload.Header.Tags = full.Tags;
+        }
+
         private static void TakeHeaderAttributes(Extent extent, ExtentPayloadStream payload)
         {
             if (extent.ValueType != ValueTypeEnum.String) return;

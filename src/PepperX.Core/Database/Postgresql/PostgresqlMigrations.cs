@@ -238,13 +238,26 @@ namespace PepperX.Core.Database.Postgresql
                 // FILE_PROTOCOLS_PLAN.md FP3.1. Keys that are not paths are renamed by the F20 rules (each recorded in key_renames),
                 // then the entry tree is built from the keys (no payload moves) and an object's current row is unique by object ID
                 // instead of by key. The key stays on each row as the key it was written under (OQ3).
-                new SchemaMigration(PostgresqlNamespaceSchema.MigrationVersion, "Namespace by reference: the entry tree, key renames, and object identity by ID", PostgresqlNamespaceSchema.Migration())
+                new SchemaMigration(PostgresqlNamespaceSchema.MigrationVersion, "Namespace by reference: the entry tree, key renames, and object identity by ID", PostgresqlNamespaceSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP1.9 and FP2.
+                new SchemaMigration(24, "File data path: multipart file attributes", FileDataPath())
             };
         }
 
         #endregion
 
         #region Private-Methods
+
+        // FILE_PROTOCOLS_PLAN.md FP1.9 and FP2. Every statement is idempotent.
+        private static List<string> FileDataPath()
+        {
+            return new List<string>
+            {
+                // The completed object's file attributes, named at CreateMultipartUpload.
+                @"ALTER TABLE multipart_uploads ADD COLUMN IF NOT EXISTS file_attributes jsonb;"
+            };
+        }
 
         // FILE_PROTOCOLS_PLAN.md FP1.1 and design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.2 to 4.15. Every statement is idempotent.
         private static List<string> UnifiedStorageModel()

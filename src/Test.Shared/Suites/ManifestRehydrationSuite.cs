@@ -6,6 +6,7 @@ namespace Test.Shared.Suites
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using Npgsql;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
@@ -141,6 +142,34 @@ namespace Test.Shared.Suites
                         }, ct).ConfigureAwait(false);
                     }),
 
+                    Case("RepairKeepsQueuedDeletes", "FP1.9: Repair does not bring back a version whose delete is committed but still queued", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "gone", 0, "pieces", null, ct).ConfigureAwait(false);
+                            await stack.Writes.WriteContentAsync(c, "inline-gone", new MemoryStream(Encoding.UTF8.GetBytes("inline")), new ContentCommitOptions { AllowInline = true }, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "kept", 0, "kept", null, ct).ConfigureAwait(false);
+                            Check.True(await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false) > 0, "the versions are in segments");
+
+                            // Deleted, with the release and purge records still waiting in the queue.
+                            Check.True(await stack.Deletes.DeleteAsync(c, "gone", ct).ConfigureAwait(false), "deleted");
+                            Check.True(await stack.Deletes.DeleteAsync(c, "inline-gone", ct).ConfigureAwait(false), "inline deleted");
+                            await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                            long queued = Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM manifest_queue WHERE record->>'Kind' = 'Purge';", ct).ConfigureAwait(false));
+                            Check.True(queued >= 2, "purge records are queued (" + queued + ")");
+
+                            RehydrationService rehydration = new RehydrationService(stack.Db, stack.Storage);
+                            RehydrationReport repair = await rehydration.RehydrateAsync(RehydrationModeEnum.Repair, ct).ConfigureAwait(false);
+                            Check.Equal(0L, repair.ManifestVersionsRestored, "no version restored: " + String.Join("; ", repair.Drift));
+                            Check.True(await stack.Db.Extents.ReadActiveAsync(cid, "gone", ct).ConfigureAwait(false) == null, "the deleted piece list stays deleted");
+                            Check.True(await stack.Db.Extents.ReadActiveAsync(cid, "inline-gone", ct).ConfigureAwait(false) == null, "the deleted inline object stays deleted");
+                            Check.NotNull(await stack.Db.Extents.ReadActiveAsync(cid, "kept", ct).ConfigureAwait(false), "the other object is there");
+                            Check.Equal(1L, (await stack.Db.Containers.ReadByIdAsync(cid, ct).ConfigureAwait(false))!.ObjectCount, "one object counted");
+                        }, ct).ConfigureAwait(false);
+                    }),
+
                     Case("MixedVersionGate", "FP1.7: inline and multi-piece content wait until every live controller reports the capability, then stay on", async ct =>
                     {
                         await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
@@ -189,6 +218,69 @@ namespace Test.Shared.Suites
                             foreach (ManifestRecord record in segment.Records) found |= record.VersionRowId == result.ExtentId;
                         }
                         Check.True(found, "the record is in a segment");
+                    }),
+
+                    DbTest.StackCase("ManifestRehydration", "FlushAfterCommit", "FP1.9 F21: a manifest flush that fails says the write is committed, and a flush waits for a record another writer holds", async (stack, ct) =>
+                    {
+                        if (stack.Target != TestTargetEnum.Durable) return;
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+
+                        // A failing flush: the inline write is committed and readable, the caller is told so, and the record stays queued.
+                        Func<string, long, CancellationToken, Task>? flush = stack.Writes.ManifestFlush;
+                        stack.Writes.ManifestFlush = (container, objectId, token) => throw new IOException("storage nodes unreachable");
+                        PepperX.Core.Exceptions.ManifestPendingException? pending = null;
+                        try
+                        {
+                            await stack.Writes.WriteContentAsync(c, "i", new MemoryStream(Encoding.UTF8.GetBytes("small")), new ContentCommitOptions { AllowInline = true }, ct).ConfigureAwait(false);
+                        }
+                        catch (PepperX.Core.Exceptions.ManifestPendingException ex)
+                        {
+                            pending = ex;
+                        }
+                        finally
+                        {
+                            stack.Writes.ManifestFlush = flush;
+                        }
+                        Check.NotNull(pending, "the caller learns the flush failed");
+                        Check.Equal(503, pending!.StatusCode, "503");
+                        Check.True(pending.Message.Contains("committed", StringComparison.Ordinal), "the error says the write is committed: " + pending.Message);
+                        Check.True(Equals(true, pending.Context!["Committed"]), "context says committed");
+                        Extent row = (await stack.Db.Extents.ReadActiveAsync(cid, "i", ct).ConfigureAwait(false))!;
+                        Check.Equal(pending.ObjectId, row.ObjectId, "the error names the object");
+                        Check.Equal(pending.ChangeCounter, row.Version, "and the committed change counter");
+                        Check.Equal("small", await UnifiedStorageSuite.ReadAllAsync(stack, c, "i", ct).ConfigureAwait(false), "the write reads back");
+                        Check.True(Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM manifest_queue WHERE object_id = @p0;", ct, row.ObjectId).ConfigureAwait(false)) > 0, "the record is still queued");
+                        await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                        Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM manifest_queue WHERE object_id = @p0;", ct, row.ObjectId).ConfigureAwait(false)), "the background writer wrote it");
+
+                        // A record another writer has taken (row locked): the flush waits for it instead of returning early.
+                        ContentCommitResult queued = await stack.Writes.WriteRangeAsync(c, "p", 0, new MemoryStream(Encoding.UTF8.GetBytes("piece")), null, ct).ConfigureAwait(false);
+                        int timeout = stack.Settings.Storage.Distributed.WriteTimeoutMs;
+                        stack.Settings.Storage.Distributed.WriteTimeoutMs = 1000;
+                        try
+                        {
+                            await using (NpgsqlConnection other = await DurableTestHelper.Pg(stack.Db).DataSource.OpenConnectionAsync(ct).ConfigureAwait(false))
+                            await using (NpgsqlTransaction tx = await other.BeginTransactionAsync(ct).ConfigureAwait(false))
+                            {
+                                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT id FROM manifest_queue WHERE object_id = @oid FOR UPDATE;", other, tx))
+                                {
+                                    cmd.Parameters.AddWithValue("oid", queued.ObjectId);
+                                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false))
+                                    {
+                                        while (await reader.ReadAsync(ct).ConfigureAwait(false)) { }
+                                    }
+                                }
+                                await Check.ThrowsAsync<TimeoutException>(() => stack.ManifestWriter!.FlushObjectAsync(cid, queued.ObjectId, ct), "the flush does not return while the record is held");
+                                await tx.RollbackAsync(ct).ConfigureAwait(false);
+                            }
+                            await stack.ManifestWriter!.FlushObjectAsync(cid, queued.ObjectId, ct).ConfigureAwait(false);
+                            Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM manifest_queue WHERE object_id = @p0;", ct, queued.ObjectId).ConfigureAwait(false)), "written once released");
+                        }
+                        finally
+                        {
+                            stack.Settings.Storage.Distributed.WriteTimeoutMs = timeout;
+                        }
                     })
                 });
         }

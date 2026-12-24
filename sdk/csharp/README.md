@@ -333,6 +333,20 @@ and `ReadObjectMetadataAsync`, exactly, non-ASCII included. Conditional writes a
 `WriteObjectRequest` with `IfMatch` or `IfNoneMatch` throws `NotSupportedException` before anything is sent, and
 `WriteValueAsync` refuses the attributes with `ArgumentException`, as over REST.
 
+`UpdateObjectMetadataAsync` changes labels, tags, the metadata object (or clears it with `ClearObject`), and file
+attributes through the `ObjectUpdateMetadata` operation, with the same `UpdateMetadataRequest` and
+`ObjectWriteResponse` as the REST client; the payload is kept. It takes a `string` or `byte[]` key (bytes that are
+not valid UTF-8 travel as `KeyBase64`) and an optional `versionId`: a noncurrent version takes labels and tags only,
+and file attributes are refused with a version ID.
+
+```csharp
+ObjectWriteResponse updated = await client.UpdateObjectMetadataAsync("events", "e-1", new UpdateMetadataRequest
+{
+    Labels = new List<string> { "processed" },
+    Tags = new Dictionary<string, string> { { "stage", "done" } }
+});
+```
+
 ### Change notifications
 
 Subscribe to object events on a connected `PepperXWebsocketClient` and handle them through

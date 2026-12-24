@@ -81,8 +81,8 @@ from .models import (
     ValueType,
     VersioningState,
     _parse_optional_datetime,
-    file_attributes_to_wire,
     format_expiry,
+    update_metadata_to_wire,
 )
 from .snapshots import AsyncSnapshotMethods, SnapshotMethods, snapshot_object_path
 from .storage import AsyncStorageMethods, StorageMethods, _StorageRequest
@@ -1042,15 +1042,7 @@ class PepperXClient(DataTypeCommands, AnalyticsRestMethods, StorageMethods, Snap
         accessed and modified times, and Windows attributes, in place: the ETag and version ID stay the
         same. The other attributes are read-only (400), and it cannot be combined with ``version_id``.
         """
-        body: dict[str, Any] = {"ClearObject": clear_object}
-        if labels is not None:
-            body["Labels"] = labels
-        if tags is not None:
-            body["Tags"] = tags
-        if metadata_object is not None:
-            body["Object"] = metadata_object
-        if file_attributes is not None:
-            body["FileAttributes"] = file_attributes_to_wire(file_attributes)
+        body = update_metadata_to_wire(labels, tags, metadata_object, clear_object, file_attributes)
         response = self._http.put(_object_metadata_path(container, key, version_id), json=body)
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())
@@ -1730,15 +1722,7 @@ class AsyncPepperXClient(
     ) -> ObjectWriteResult:
         """Update an object's metadata, preserving its payload. Behaves as
         :meth:`PepperXClient.update_object_metadata`."""
-        body: dict[str, Any] = {"ClearObject": clear_object}
-        if labels is not None:
-            body["Labels"] = labels
-        if tags is not None:
-            body["Tags"] = tags
-        if metadata_object is not None:
-            body["Object"] = metadata_object
-        if file_attributes is not None:
-            body["FileAttributes"] = file_attributes_to_wire(file_attributes)
+        body = update_metadata_to_wire(labels, tags, metadata_object, clear_object, file_attributes)
         response = await self._http.put(_object_metadata_path(container, key, version_id), json=body)
         _raise_for_status(response)
         return ObjectWriteResult.from_wire(response.json())

@@ -85,6 +85,29 @@ namespace PepperX.Core.Database.Memory.Implementations
             return await _Store.ReadLiveExtentAsync(container, key, true, token).ConfigureAwait(false);
         }
 
+        /// <inheritdoc />
+        public async Task<Extent?> ReadCurrentByObjectIdAsync(long objectId, CancellationToken token = default)
+        {
+            if (objectId <= 0) return null;
+            MemoryObjectLocation? hint = _Store.LocateObject(objectId);
+            if (hint != null)
+            {
+                Extent? hinted = await ReadActiveAsync(hint.ContainerId, hint.Key, token).ConfigureAwait(false);
+                if (hinted != null && hinted.ObjectId == objectId) return hinted;
+            }
+            // The hint is stale (a rename moved the object without a commit under its ID): look through the entries.
+            foreach (MemoryContainer container in _Store.GetContainers())
+            {
+                foreach (MemoryEntry entry in container.SnapshotEntries())
+                {
+                    if (entry.Metadata.ObjectId != objectId || entry.Removed) continue;
+                    Extent? found = await ReadActiveAsync(container.Id, entry.Key, token).ConfigureAwait(false);
+                    if (found != null && found.ObjectId == objectId) return found;
+                }
+            }
+            return null;
+        }
+
         /// <summary>
         /// Read an extent by identifier regardless of state.
         /// </summary>
@@ -968,8 +991,9 @@ namespace PepperX.Core.Database.Memory.Implementations
 
             MemoryEntry entry = _Store.PrepareEntry(metadata, value, objectBytes, 0);
 
-            // A piece list has no whole-object digest: its entity tag is its object ID and change counter (FP1.3).
-            if (metadata.ContentForm == ContentFormEnum.Pieces) metadata.Etag = Helpers.ContentEtag.For(metadata.ObjectId, entry.Version);
+            // A piece list has no whole-object digest: its entity tag is its object ID and change counter (FP1.3), unless its
+            // writer set one to keep (FP2.5, FP2.6, FP2.7).
+            if (metadata.ContentForm == ContentFormEnum.Pieces && !extent.ExplicitEtag) metadata.Etag = Helpers.ContentEtag.For(metadata.ObjectId, entry.Version);
             return entry;
         }
 
@@ -1005,12 +1029,10 @@ namespace PepperX.Core.Database.Memory.Implementations
         // time (FILE_PROTOCOLS_PLAN.md, "Identity", "Attributes"). Caller holds the key's stripe.
         private void AssignIdentity(MemoryContainer container, Extent extent, MemoryEntry? old)
         {
+            // As in Durable mode, the replaced value's attributes and birth time carry over even when the writer already knows the
+            // object ID (a content commit names it), so a range write keeps a chmod and the birth time.
+            if (old != null) extent.InheritFrom(old.Metadata);
             if (extent.ObjectId > 0) return;
-            if (old != null)
-            {
-                extent.InheritFrom(old.Metadata);
-                if (extent.ObjectId > 0) return;
-            }
             extent.ObjectId = _Store.ResolveObjectId(container, extent.Key);
         }
 

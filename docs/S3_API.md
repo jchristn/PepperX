@@ -598,6 +598,20 @@ aws --endpoint-url http://127.0.0.1:8001 s3api head-object --bucket telemetry --
   `RENAME`, backups, and rehydrate keep them. REST, WebSockets, and MCP read and set them too (on a raw REST
   `PUT`, user metadata is sent as `x-pepperx-user-<name>` headers; see [`REST_API.md`](REST_API.md)).
 
+### File attributes
+
+Every object has file attributes (permission bits, owner, group, times, Windows attributes; see
+[REST_API.md](REST_API.md#file-attributes)), because the same object is a file over NFS and SMB.
+
+- `PutObject` and `CreateMultipartUpload` take `x-pepperx-file-mode` (four octal digits), `x-pepperx-file-uid`,
+  `x-pepperx-file-gid`, and `x-pepperx-file-mtime` (ISO 8601 UTC). They are committed with the write (for a multipart upload,
+  with its completion), and a bad value is `400 InvalidArgument` before the body is read. Without them a new key takes the
+  bucket's default attributes and an overwrite keeps the object's own.
+- `CopyObject` makes the copy with the source's mode and Windows attributes; the same headers override them. Owner and group come
+  only from the headers, else a new key takes the destination bucket's defaults and an existing key keeps its own. The metadata
+  directive does not affect them.
+- `GetObject` and `HeadObject` return `x-pepperx-object-id`, the four `x-pepperx-file-*` headers, and `x-pepperx-change-counter`.
+
 ### `response-*` overrides
 
 `GetObject` and `HeadObject` take the query parameters `response-content-type`, `response-content-language`,

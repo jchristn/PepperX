@@ -1,0 +1,21 @@
+{
+  "RequestId": "r1",
+  "Type": "Response",
+  "Success": true,
+  "StatusCode": 200,
+  "Result": {
+    "ExtentId": "ext_mxm1q2r3_9hTxuX7phRJ",
+    "Key": "report.pdf",
+    "ContainerId": "ctr_mxl84z8g_2bQvsV5nfPH",
+    "SizeBytes": 9,
+    "Sha256": "53a5f9d9ffe82ed6a53b1c072f338c81e446d0e700e8266c835f1cb5ea6db7b5",
+    "Md5": "ccddd5b3b30a96131e643da414673113",
+    "ContentType": "application/pdf",
+    "Replaced": true,
+    "ValueType": "String",
+    "Version": 9,
+    "MemberCount": 0,
+    "Deleted": false,
+    "VersionId": "null"
+  }
+}

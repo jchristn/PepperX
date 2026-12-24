@@ -62,7 +62,8 @@ with periodic snapshot extents. A backup:
    current snapshot extent if that snapshot holds the version the transaction sees, or writes a new snapshot of
    that version first and references it once the transaction ends;
 4. writes a metadata export (each object's key, labels, tags, metadata object, content type, expiry,
-   and extent, and for a string its user metadata, content headers, checksum, and part layout)
+   and extent, and for a string its user metadata, content headers, checksum, part layout, and file attributes; for a
+   version stored inline, its bytes, and for a piece-list version, its piece list with each data extent's file)
    to an extent of its own on the storage nodes, under the default protection policy. The backup's `ExportLocation` is
    `backups/<backup id>`. A key
    that is valid UTF-8 is written as `Key`; any other key as `"Key": null` plus `KeyBase64`, its bytes
@@ -304,6 +305,15 @@ export first.
 
 Each restored object publishes a `Written` event, and the restore publishes one `BackupRestored`
 event.
+
+**Export format versions.** The export starts with `FormatVersion`. Version 2 (0.7.0) adds the
+`InlineContent` (base64) of a version stored inline, the `Pieces` of a piece-list version (each
+piece's object offset, length, data extent, extent offset, CRC-32C, and file location), and `Posix`
+(file attributes) to the object records; the backup references the data extents through the version
+rows, and a registration from the export adds them as `Retained`. A version 1 export, from an earlier
+build, still restores: whole-object versions as before, and inline or piece-list versions through
+their rows in the database that took the backup. Into a database that never saw them, those are
+skipped with a warning and come back from the object manifests (see [`STORAGE.md`](STORAGE.md#object-content-and-manifests)).
 
 ---
 

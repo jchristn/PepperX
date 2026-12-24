@@ -106,6 +106,21 @@ namespace PepperX.Core.Services
                 if (offset.HasValue) return await driver.OpenReadRangeAsync(record.StorageLocation, offset.Value, count ?? Math.Max(0, record.SizeBytes - offset.Value), token).ConfigureAwait(false);
                 return await driver.OpenReadAsync(record.StorageLocation, verify, token).ConfigureAwait(false);
             }
+            if (record.IsSelfContained)
+            {
+                // FP1.9: an export of format 2 carries the content, so the version's row is not needed.
+                Extent carried = new Extent
+                {
+                    Id = record.ExtentId,
+                    ContainerId = record.ContainerId,
+                    Key = record.Key,
+                    SizeBytes = record.SizeBytes,
+                    ContentForm = record.ContentForm.Value,
+                    InlineContent = record.InlineContent,
+                    StoredPieces = record.Pieces?.ConvertAll(p => p.ToContentPiece())
+                };
+                return await OpenAsync(carried, offset, count, verify, token).ConfigureAwait(false);
+            }
             Extent? row = await _Db.Extents.ReadByIdAsync(record.ExtentId, token).ConfigureAwait(false);
             if (row == null) throw new FileNotFoundException("The version row " + record.ExtentId + " of key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(record.Key) + "' is gone.", record.ExtentId);
             return await OpenAsync(row, offset, count, verify, token).ConfigureAwait(false);

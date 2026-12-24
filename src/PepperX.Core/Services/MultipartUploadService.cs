@@ -120,13 +120,15 @@ namespace PepperX.Core.Services
         /// <param name="attributes">The completed object's user metadata and content headers, and the upload's checksum
         /// algorithm and type (S06; no checksum value and no part layout), or null for none. Checked as a write checks
         /// them, so a bad value fails here rather than at completion.</param>
+        /// <param name="fileAttributes">The completed object's file attributes (the <c>x-pepperx-file-*</c> headers,
+        /// FILE_PROTOCOLS_PLAN.md FP1.9), or null for none. Checked now; applied at completion as a write applies them.</param>
         /// <returns>The created upload.</returns>
         /// <exception cref="ContainerNotFoundException">The container does not exist.</exception>
         /// <exception cref="ArgumentException">More than one expiry option is set, a value is out of range, or the
         /// attributes are malformed.</exception>
         /// <exception cref="UserMetadataTooLargeException">The user metadata exceeds <c>Storage.MaxUserMetadataBytes</c>.</exception>
         public async Task<MultipartUpload> InitiateAsync(string containerName, string key, string? contentType, Dictionary<string, string>? tags, CancellationToken token = default,
-            long? objectTtlSeconds = null, DateTime? objectExpiresUtc = null, bool objectNoExpiry = false, ObjectAttributes? attributes = null)
+            long? objectTtlSeconds = null, DateTime? objectExpiresUtc = null, bool objectNoExpiry = false, ObjectAttributes? attributes = null, PepperX.Core.Models.FileAttributes? fileAttributes = null)
         {
             long __ts = Stopwatch.GetTimestamp();
             using Activity? __act = PepperXTelemetry.StartActivity("multipart.initiate", ActivityKind.Internal);
@@ -138,6 +140,7 @@ namespace PepperX.Core.Services
                 // Validate the expiry options now so a bad request fails at initiate, not at completion.
                 ObjectExpiry.FromRequest(objectTtlSeconds, objectExpiresUtc, objectNoExpiry);
                 ObjectAttributes? uploadAttributes = NormalizeUploadAttributes(attributes);
+                if (fileAttributes != null) ObjectWriteService.ValidatePosix(fileAttributes.ApplyTo(PosixAttributes.Defaults), nameof(fileAttributes));
 
                 Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
 
@@ -158,7 +161,8 @@ namespace PepperX.Core.Services
                     ObjectTtlSeconds = objectTtlSeconds,
                     ObjectExpiresUtc = objectExpiresUtc.HasValue ? ObjectExpiry.ToUtc(objectExpiresUtc.Value) : (DateTime?)null,
                     ObjectNoExpiry = objectNoExpiry,
-                    Attributes = uploadAttributes
+                    Attributes = uploadAttributes,
+                    FileAttributes = fileAttributes != null && fileAttributes.Any() ? fileAttributes : null
                 };
 
                 await _Db.MultipartUploads.CreateUploadAsync(upload, token).ConfigureAwait(false);
@@ -222,6 +226,15 @@ namespace PepperX.Core.Services
                 // S09: the driver reads the part to its end into a private temporary before publishing it under the part's
                 // location, so a mismatch thrown by that last read publishes nothing and the staged part (if any) stays.
                 // S11's checksum is checked by the same last read.
+                // FP2.6: where the database records part extents and every node reads piece lists, the part is written once, as
+                // a data extent; completion then makes it pieces of the object without copying it.
+                if (_Db.MultipartUploads.StoresPartExtents && await _Writes.PieceListsAllowedAsync(token).ConfigureAwait(false))
+                {
+                    MultipartPart extentPart = await UploadPartExtentAsync(upload, partNumber, payload, expectedMd5, partChecksum, token).ConfigureAwait(false);
+                    PepperXTelemetry.AddMultipartBytes(extentPart.SizeBytes);
+                    return extentPart;
+                }
+
                 MultipartStageResult stage;
                 Stream? checksumming = partChecksum?.Wrap(payload);
                 try
@@ -419,7 +432,9 @@ namespace PepperX.Core.Services
                 // Deleting the row cascades the part rows, but the staged blobs on disk survive until we remove
                 // them below (their locations are captured in 'ordered'); a crash after the claim leaves orphaned
                 // staged blobs that the janitor reclaims.
-                bool claimed = await _Db.MultipartUploads.DeleteUploadAsync(uploadId, token).ConfigureAwait(false);
+                // FP2.6: the claim hands the parts' data extents to this completion as intents, so nothing reclaims them before
+                // the object's piece list commits, and a crash leaves them to the stale-intent sweep.
+                bool claimed = await _Db.MultipartUploads.ClaimUploadAsync(uploadId, token).ConfigureAwait(false);
                 if (!claimed) throw new NoSuchUploadException(uploadId);
 
                 string etag = ComputeMultipartEtag(ordered);
@@ -429,48 +444,79 @@ namespace PepperX.Core.Services
                 long totalLength = 0;
                 foreach (MultipartPart part in ordered)
                 {
-                    string location = part.StorageLocation;
-                    openers.Add(ct => _Storage.OpenPartAsync(location, ct));
+                    openers.Add(OpenerFor(upload, part));
                     totalLength += part.SizeBytes;
                 }
 
-                ObjectWriteResponse write;
-                try
+                // FP2.6: parts held in data extents become the object's pieces, in order: no byte is copied. A full-object
+                // checksum over the assembled bytes (checksumPlan.Streamed, the node's default checksum when the upload named
+                // none) is computed by reading the parts once. A part staged as a blob needs the copy.
+                ObjectWriteResponse? write = null;
+                if (AllPartsInExtents(ordered))
                 {
-                    using (ConcatReadStream concat = new ConcatReadStream(openers, totalLength))
+                    Container target = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
+                    try
                     {
-                        write = await _Writes.WriteAsync(
-                            containerName,
-                            upload.Key,
-                            concat,
-                            upload.ContentType,
-                            null,
-                            upload.Tags,
-                            null,
-                            false,
-                            token,
-                            etag,
+                        if (checksumPlan.Streamed != null)
+                            objectAttributes = await ChecksumPartsAsync(openers, totalLength, checksumPlan.Streamed, objectAttributes, token).ConfigureAwait(false);
+                        write = await _Writes.CommitPartsAsync(target, upload.Key, ordered, upload.ContentType, upload.Tags, etag,
                             ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry),
-                            objectAttributes,
-                            null,
-                            checksumPlan.Streamed,
-                            condition).ConfigureAwait(false);
+                            objectAttributes, condition, upload.FileAttributes, token).ConfigureAwait(false);
+                    }
+                    catch (ConditionalWriteConflictException)
+                    {
+                        // S13.2: a completion that loses a race consumes the upload; its part extents are intents again and go
+                        // with the stale-intent sweep.
+                        await _Storage.DeletePartsAsync(uploadId, CancellationToken.None).ConfigureAwait(false);
+                        throw;
+                    }
+                    catch (Exception ex) when (ex is InsufficientStorageException || ex is ChecksumMismatchException)
+                    {
+                        await RestoreUploadAsync(upload, staged).ConfigureAwait(false);
+                        throw;
                     }
                 }
-                catch (ConditionalWriteConflictException)
+
+                if (write == null)
                 {
-                    // S13.2: a completion that loses a race consumes the upload, as Amazon S3's does (the client starts a
-                    // new one); its staged parts go now rather than waiting for the janitor.
-                    await _Storage.DeletePartsAsync(uploadId, CancellationToken.None).ConfigureAwait(false);
-                    throw;
-                }
-                catch (Exception ex) when (ex is InsufficientStorageException || ex is ChecksumMismatchException)
-                {
-                    // Memory mode (M14-01): the assembled object did not fit. As in S3, a refused completion leaves
-                    // the upload open with its parts so the client can retry once memory is freed (503 SlowDown). S11: the
-                    // same for assembled bytes whose checksum is not the one expected (400 BadDigest).
-                    await RestoreUploadAsync(upload, staged).ConfigureAwait(false);
-                    throw;
+                    try
+                    {
+                        using (ConcatReadStream concat = new ConcatReadStream(openers, totalLength))
+                        {
+                            write = await _Writes.WriteAsync(
+                                containerName,
+                                upload.Key,
+                                concat,
+                                upload.ContentType,
+                                null,
+                                upload.Tags,
+                                null,
+                                false,
+                                token,
+                                etag,
+                                ObjectExpiry.FromRequest(upload.ObjectTtlSeconds, upload.ObjectExpiresUtc, upload.ObjectNoExpiry),
+                                objectAttributes,
+                                null,
+                                checksumPlan.Streamed,
+                                condition,
+                                upload.FileAttributes).ConfigureAwait(false);
+                        }
+                    }
+                    catch (ConditionalWriteConflictException)
+                    {
+                        // S13.2: a completion that loses a race consumes the upload, as Amazon S3's does (the client starts a
+                        // new one); its staged parts go now rather than waiting for the janitor.
+                        await _Storage.DeletePartsAsync(uploadId, CancellationToken.None).ConfigureAwait(false);
+                        throw;
+                    }
+                    catch (Exception ex) when (ex is InsufficientStorageException || ex is ChecksumMismatchException)
+                    {
+                        // Memory mode (M14-01): the assembled object did not fit. As in S3, a refused completion leaves
+                        // the upload open with its parts so the client can retry once memory is freed (503 SlowDown). S11: the
+                        // same for assembled bytes whose checksum is not the one expected (400 BadDigest).
+                        await RestoreUploadAsync(upload, staged).ConfigureAwait(false);
+                        throw;
+                    }
                 }
 
                 await _Storage.DeletePartsAsync(uploadId, token).ConfigureAwait(false);
@@ -481,7 +527,7 @@ namespace PepperX.Core.Services
                     ContainerName = containerName,
                     Key = upload.Key,
                     ETag = etag,
-                    ExtentId = write.ExtentId,
+                    ExtentId = write!.ExtentId,
                     SizeBytes = write.SizeBytes,
                     VersionId = String.IsNullOrEmpty(write.VersionId) ? Constants.NullVersionId : write.VersionId
                 };
@@ -643,6 +689,8 @@ namespace PepperX.Core.Services
                 await RequireUploadAsync(containerName, uploadId, token).ConfigureAwait(false);
                 string? location = await _Db.MultipartUploads.DeletePartAsync(uploadId, partNumber, token).ConfigureAwait(false);
                 if (location == null) return false;
+                // FP2.6: a part held in a data extent has no blob; the extent goes with the sweep of unreferenced data extents.
+                if (location.Length == 0) return true;
 
                 try
                 {
@@ -764,6 +812,107 @@ namespace PepperX.Core.Services
             {
                 _Logging?.Warn(_Header + "could not reopen upload " + upload.Id + " after a refused completion; its staged parts are reclaimed by the janitor: " + e.Message);
             }
+        }
+
+        // FP2.6: a part written once, as a data extent of the upload's container, with its piece checksums. The part row and
+        // the extent are recorded in one transaction; a failure before abandons the extent.
+        private async Task<MultipartPart> UploadPartExtentAsync(MultipartUpload upload, int partNumber, Stream payload, byte[]? expectedMd5, S3PayloadChecksum? partChecksum, CancellationToken token)
+        {
+            Container container = await _Db.Containers.ReadByIdAsync(upload.ContainerId, token).ConfigureAwait(false)
+                ?? throw new ContainerNotFoundException(upload.ContainerId);
+            Stream? checksumming = partChecksum?.Wrap(payload);
+            ContentMd5Stream? verifying = null;
+            PartExtentWrite written;
+            try
+            {
+                Stream source = checksumming ?? payload;
+                if (expectedMd5 != null)
+                {
+                    verifying = new ContentMd5Stream(source, expectedMd5);
+                    source = verifying;
+                }
+                written = await _Writes.WritePartExtentAsync(container, upload.Key, source, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                verifying?.Dispose();
+                checksumming?.Dispose();
+            }
+
+            try
+            {
+                if (expectedMd5 != null) ContentMd5.VerifyHex(expectedMd5, written.Data.Md5 ?? String.Empty);
+                if (partChecksum != null && partChecksum.Value == null)
+                    throw new InvalidChecksumException("The part ended before its checksum could be verified.");
+                string? stored = UploadAlgorithm(upload) != S3ChecksumAlgorithmEnum.None ? partChecksum?.Value : null;
+                MultipartPart part = new MultipartPart
+                {
+                    UploadId = upload.Id,
+                    PartNumber = partNumber,
+                    SizeBytes = written.Data.SizeBytes,
+                    Md5 = written.Data.Md5 ?? String.Empty,
+                    Sha256 = written.Data.Sha256,
+                    StorageLocation = written.Data.StorageLocation,
+                    Checksum = stored,
+                    ExtentId = written.Data.Id,
+                    PieceCrc32c = written.Crcs
+                };
+                string? superseded = await _Db.MultipartUploads.UpsertPartAsync(part, token).ConfigureAwait(false);
+                if (superseded != null) await DeleteStagedQuietlyAsync(superseded).ConfigureAwait(false);
+                return part;
+            }
+            catch (Exception)
+            {
+                await _Writes.AbandonPartExtentAsync(written.Data).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        // The full-object checksum of the assembled parts, read once (nothing is written), stamped on the object's attributes as
+        // a whole-object write stamps it. A verified checksum that does not match throws ChecksumMismatchException.
+        private static async Task<ObjectAttributes> ChecksumPartsAsync(List<Func<CancellationToken, Task<Stream>>> openers, long totalLength, S3PayloadChecksum checksum, ObjectAttributes? attributes, CancellationToken token)
+        {
+            string? value = null;
+            using (ConcatReadStream concat = new ConcatReadStream(openers, totalLength))
+            using (Stream wrapped = checksum.Wrap(concat, v => value = v))
+            {
+                await wrapped.CopyToAsync(Stream.Null, token).ConfigureAwait(false);
+            }
+            ObjectAttributes stamped = attributes ?? new ObjectAttributes();
+            stamped.ChecksumAlgorithm = checksum.StoredAlgorithm();
+            stamped.ChecksumValue = value ?? checksum.Value;
+            stamped.ChecksumType = ChecksumTypeEnum.FullObject;
+            return stamped;
+        }
+
+        private static bool AllPartsInExtents(List<MultipartPart> parts)
+        {
+            foreach (MultipartPart part in parts)
+            {
+                if (part.SizeBytes > 0 && (part.ExtentId == null || part.PieceCrc32c == null)) return false;
+            }
+            return true;
+        }
+
+        // A part's bytes for assembly by copying: its staged blob, or its data extent.
+        private Func<CancellationToken, Task<Stream>> OpenerFor(MultipartUpload upload, MultipartPart part)
+        {
+            string location = part.StorageLocation;
+            if (part.ExtentId == null) return ct => _Storage.OpenPartAsync(location, ct);
+            Extent data = new Extent
+            {
+                Id = part.ExtentId,
+                ContainerId = upload.ContainerId,
+                Key = upload.Key,
+                State = ExtentStateEnum.Pending,
+                SizeBytes = part.SizeBytes,
+                Sha256 = part.Sha256,
+                StorageDriver = _Storage.Type,
+                StorageLocation = location,
+                ContentForm = ContentFormEnum.Extent
+            };
+            ContentResolver resolver = new ContentResolver(_Db, _Storage);
+            return async ct => await resolver.OpenAsync(data, null, null, false, ct).ConfigureAwait(false);
         }
 
         private async Task<MultipartPart> UpsertStagedPartAsync(string uploadId, int partNumber, MultipartStageResult stage, string? checksum, CancellationToken token)
