@@ -38,7 +38,9 @@ namespace Test.Shared.Suites
         {
             { "EntriesFollowKeys", "Memory mode has no entry table: its key index is the namespace" },
             { "KeyRenamePlan", "Memory mode keeps nothing to migrate" },
-            { "KeyRenameApply", "Memory mode keeps nothing to migrate" }
+            { "KeyRenameApply", "Memory mode keeps nothing to migrate" },
+            { "EntryCacheHits", "Memory mode has no entry cache: its key index is the namespace" },
+            { "EntryCacheStale", "Memory mode has no entry cache: its key index is the namespace" }
         };
 
         #endregion
@@ -193,6 +195,43 @@ namespace Test.Shared.Suites
                         Check.Equal(1L, byRule.TotalRecords, "filtered by rule");
                         Check.Equal("_/lead", Convert.ToString(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT convert_from(object_key, 'UTF8') FROM extents WHERE id = 'f20_" + cid + "_2';", ct).ConfigureAwait(false)), "the row has its new key");
                     }, ct)),
+
+                    DbTest.StackCase(SuiteId, "EntryCacheHits", "A read of a deep key fills the entry cache and the next read uses it (FP3.2)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                        string key = "a/b/c/d/e/f/g/h";
+                        await UnifiedStorageSuite.WriteAsync(stack, c, key, "deep", ct).ConfigureAwait(false);
+                        PepperX.Core.Database.EntryCache cache = stack.Db.EntryCache!;
+                        long oid = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, key, ct).ConfigureAwait(false);
+                        PepperX.Core.Database.EntryCacheItem? item = cache.Get(cid, key);
+                        Check.True(item != null && item.ObjectId == oid, "the read cached the object");
+                        long hits = cache.Hits;
+                        Check.Equal(oid, await UnifiedStorageSuite.ObjectIdAsync(stack, cid, key, ct).ConfigureAwait(false), "a cached read");
+                        Check.True(cache.Hits > hits, "the cache answered");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "EntryCacheStale", "A cached name never answers wrong: after delete and re-create, and after a rename on another controller (FP3.2)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                        PepperX.Core.Database.EntryCache cache = stack.Db.EntryCache!;
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "p/q", "one", ct).ConfigureAwait(false);
+                        long first = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "p/q", ct).ConfigureAwait(false);
+                        Check.True(await stack.Deletes.DeleteAsync(c, "p/q", ct).ConfigureAwait(false), "deleted");
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "p/q", "two", ct).ConfigureAwait(false);
+                        long second = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "p/q", ct).ConfigureAwait(false);
+                        Check.True(second != first, "a re-created key is a new object, found past the cached one");
+                        Check.Equal("two", await UnifiedStorageSuite.ReadAllAsync(stack, c, "p/q", ct).ConfigureAwait(false), "its content");
+
+                        // Another controller renames the object: this one's cache does not hear of it, the generation does.
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "r/s", "moving", ct).ConfigureAwait(false);
+                        long moving = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "r/s", ct).ConfigureAwait(false);
+                        Check.True(cache.Get(cid, "r/s") != null, "cached");
+                        await DurableTestHelper.ExecAsync(stack.Db, "UPDATE extents SET object_key = convert_to('r/t', 'UTF8') WHERE object_id = @p0 AND state = 'Active';", ct, moving).ConfigureAwait(false);
+                        Check.True(await stack.Db.Extents.ReadActiveAsync(cid, "r/s", ct).ConfigureAwait(false) == null, "the old name misses although its object is current");
+                        Check.Equal(moving, await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "r/t", ct).ConfigureAwait(false), "the new name finds it");
+                    }),
 
                     Http("RestInvalidKey", "REST refuses a key that cannot be a path with 400 InvalidKey and its context", async (server, ct) =>
                     {

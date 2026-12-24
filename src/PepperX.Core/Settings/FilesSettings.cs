@@ -253,6 +253,24 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// How many resolved paths each controller keeps in its entry cache (FP3.2), so a read of a deep key resolves in two index
+        /// probes. An entry is trusted while its container's namespace generation is unchanged and its object is still current;
+        /// renames raise the generation, and object events drop entries early. 0 turns the cache off. 0 to 10,000,000, default
+        /// 100,000.
+        /// </summary>
+        public int EntryCacheEntries
+        {
+            get
+            {
+                return _EntryCacheEntries;
+            }
+            set
+            {
+                _EntryCacheEntries = Math.Clamp(value, 0, 10000000);
+            }
+        }
+
+        /// <summary>
         /// Most dirty bytes this controller's write-back buffer holds (FILE_PROTOCOLS_PLAN.md FP2.2). Unstable NFS writes and SMB
         /// writes without write-through wait here until a commit, a close, or <see cref="WriteBackMaxAgeMs"/>; over this limit,
         /// a write first flushes the oldest objects, which slows writers until the buffer drains. 16777216 (16 MiB) to
@@ -336,6 +354,7 @@ namespace PepperX.Core.Settings
         private int _DefaultDirectoryMode = 493;
         private long _DefaultUid = 0;
         private long _DefaultGid = 0;
+        private int _EntryCacheEntries = 100000;
         private int _FeatureCheckIntervalSeconds = 30;
         private int _LockLeaseSeconds = 90;
 

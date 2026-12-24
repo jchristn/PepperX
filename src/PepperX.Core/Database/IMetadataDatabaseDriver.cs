@@ -127,6 +127,11 @@ namespace PepperX.Core.Database
         IKeyRenameMethods? KeyRenames => null;
 
         /// <summary>
+        /// The per-controller entry cache (FP3.2), or null where paths are not resolved through an entry tree.
+        /// </summary>
+        EntryCache? EntryCache => null;
+
+        /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

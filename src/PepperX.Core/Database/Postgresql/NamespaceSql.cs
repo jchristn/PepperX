@@ -17,6 +17,17 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// The object whose version history <c>@key</c> names in <c>@cid</c>: its live entry, else its delete-marker entry.
         /// </summary>
+        /// <summary>
+        /// <see cref="LiveObject"/> through the entry cache (FP3.2): <c>@coid</c> while the container's namespace generation is still
+        /// <c>@cgen</c> and that object is current, else a full resolution.
+        /// </summary>
+        internal const string LiveObjectCached = "COALESCE(pepperx_cached_object(@cid, @coid, @cgen), pepperx_resolve(@cid, @key, 0::smallint, false))";
+
+        /// <summary>
+        /// The container's namespace generation, read in the statement's snapshot.
+        /// </summary>
+        internal const string Generation = "(SELECT g.ns_generation FROM containers g WHERE g.id = @cid)";
+
         internal const string HistoryObject = "pepperx_resolve(@cid, @key, 1::smallint, false)";
 
         /// <summary>

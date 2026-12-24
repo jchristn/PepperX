@@ -352,6 +352,14 @@ namespace PepperX.Server
             _Events = new ObjectEventBus(_Settings.Notifications, _NodeId, _Db, _Logging);
             await _Events.StartAsync(null, token).ConfigureAwait(false);
 
+            // FP3.2: the entry cache follows the live setting, and object events from every controller drop entries early.
+            EntryCache? entryCache = _Db.EntryCache;
+            if (entryCache != null)
+            {
+                entryCache.Capacity = () => _Settings.Files.EntryCacheEntries;
+                _Events.AddObserver(entryCache.Observe);
+            }
+
             if (_MemoryStore != null) _DataTypes = new MemoryDataTypeEngine(_MemoryStore, _Events) { MaxJsonDocumentBytes = _Settings.Storage.MaxJsonDocumentBytes, RespSettings = _Settings.Resp };
 
             ObjectDeleteService deletes = new ObjectDeleteService(_Db, _Storage, _Settings, _LocalLocks, _Cache, _Logging, _Events);

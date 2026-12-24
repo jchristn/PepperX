@@ -154,6 +154,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         public IKeyRenameMethods? KeyRenames => _KeyRenames;
 
+        /// <inheritdoc />
+        public EntryCache? EntryCache => _EntryCache;
+
         #endregion
 
         #region Private-Members
@@ -191,6 +194,7 @@ namespace PepperX.Core.Database.Postgresql
         private PostgresqlStorageAuditMethods? _StorageAudit;
         private PostgresqlStorageConversionMethods? _StorageConversion;
         private PostgresqlKeyRenameMethods? _KeyRenames;
+        private readonly EntryCache _EntryCache = new EntryCache();
         private bool _Disposed;
 
         #endregion
@@ -232,7 +236,7 @@ namespace PepperX.Core.Database.Postgresql
             // Held for one statement and never while waiting for anything else, so a fraction of the main pool is enough.
             intent.MaxPoolSize = Math.Max(1, _Settings.MaxPoolSize / 4);
             _IntentSource = NpgsqlDataSource.Create(intent.ConnectionString);
-            _Extents = new PostgresqlExtentMethods(_DataSource, _IntentSource);
+            _Extents = new PostgresqlExtentMethods(_DataSource, _IntentSource, _EntryCache);
             _ReadLeases = new PostgresqlReadLeaseMethods(_DataSource);
             _Nodes = new PostgresqlNodeMethods(_DataSource);
             _RequestHistory = new PostgresqlRequestHistoryMethods(_DataSource);

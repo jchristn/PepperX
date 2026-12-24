@@ -54,6 +54,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static readonly Serialization.PepperXSerializer _Json = new Serialization.PepperXSerializer();
         private readonly NpgsqlDataSource _DataSource;
         private readonly NpgsqlDataSource _IntentSource;
+        private readonly EntryCache? _EntryCache;
 
         #endregion
 
@@ -67,10 +68,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// A separate pool keeps a caller that already holds a connection (the data-type engine, inside its
         /// key-locked transaction) from starving the main pool when it records an intent before a file write.</param>
         /// <exception cref="ArgumentNullException"><paramref name="dataSource"/> is null.</exception>
-        public PostgresqlExtentMethods(NpgsqlDataSource dataSource, NpgsqlDataSource? intentSource = null)
+        /// <param name="entryCache">The controller's entry cache (FP3.2), or null for none.</param>
+        public PostgresqlExtentMethods(NpgsqlDataSource dataSource, NpgsqlDataSource? intentSource = null, EntryCache? entryCache = null)
         {
             _DataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
             _IntentSource = intentSource ?? dataSource;
+            _EntryCache = entryCache;
         }
 
         #endregion
@@ -168,20 +171,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             Extent? extent = null;
             bool expired = false;
+            // FP3.2: a cached resolution is used while the namespace generation is unchanged and the object current; the
+            // statement reads the generation in the same snapshot as the resolution it caches.
+            EntryCacheItem? cached = _EntryCache?.Get(containerId, key);
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + KeyedColumns + ", " + _ExpiredFlag + " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' LIMIT 1;"))
+                "SELECT " + KeyedColumns + ", " + _ExpiredFlag + ", " + NamespaceSql.Generation + " AS ns_gen FROM extents WHERE container_id = @cid AND object_id = " +
+                NamespaceSql.LiveObjectCached + " AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                cmd.Parameters.AddWithValue("coid", cached?.ObjectId ?? 0L);
+                cmd.Parameters.AddWithValue("cgen", cached?.Generation ?? -1L);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
                         extent = Converters.ReadExtent(reader);
                         expired = reader.GetBoolean(reader.GetOrdinal("expired"));
+                        int gen = reader.GetOrdinal("ns_gen");
+                        if (_EntryCache != null && !reader.IsDBNull(gen) && (cached == null || cached.ObjectId != extent.ObjectId))
+                            _EntryCache.Put(containerId, key, extent.ObjectId, reader.GetInt64(gen));
                     }
                 }
             }
+            if (extent == null && cached != null) _EntryCache!.Forget(containerId, key);
 
             // Expiry is evaluated against the database clock so every node agrees on the instant an object
             // stops being visible, independent of node clock skew.
