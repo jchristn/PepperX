@@ -151,6 +151,10 @@ All notable changes to PepperX are documented here. The format follows
 - **Writes inside a long transaction (a script, MULTI) slowed down with every key they wrote** (regression in this release): a
   statement that finds a key's object compared each candidate row with the namespace lookup. The lookup now runs once per statement.
   A script that sets 1,000 strings and 1,000 hashes took about 31 s and now takes about 12 s (T-SRAC-15).
+- **A large insert, FLUSHDB or FLUSHALL could take minutes in a new database** (regression in this release): the name triggers and the
+  FLUSHDB sweep of names joined against tables whose statistics did not yet know the new rows, and read a whole index for each row.
+  They now look each name up by object ID. Migration 26 re-creates both functions. FLUSHDB and FLUSHALL of 50,000 keys in MULTI now
+  reply in about 1 s again (T-FLSH-01, T-SRAC-14).
 
 - **Memory mode took a key for a folder when a sibling named key plus `0` existed** (`w0/1` refused beside `w0/10`, F15 regression in
   this release): the folder check counted the upper bound of its range. It now looks only at the first key under `key/`, which also

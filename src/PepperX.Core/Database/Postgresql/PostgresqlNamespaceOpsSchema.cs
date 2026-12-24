@@ -39,6 +39,10 @@ namespace PepperX.Core.Database.Postgresql
                 PostgresqlNamespaceSchema.ResolveFunction,
                 // A hard link adds a name to an object that has one.
                 PostgresqlNamespaceSchema.EntryCreateFunction,
+                // FLUSHDB's sweep of names, with sequential scans off.
+                PostgresqlNamespaceSchema.SweepFunction,
+                // Names of inserted rows, looked up per row.
+                PostgresqlNamespaceSchema.InsertedFunction,
                 // FP3.7: a folder's entries in entry ID order, the cookie a listing resumes after.
                 @"CREATE INDEX IF NOT EXISTS ix_entries_dir ON entries (parent_id, entry_id) WHERE NOT is_marker;",
                 // FP3.8: a folder rename moves the versions and delete markers under it by key range.
