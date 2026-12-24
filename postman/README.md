@@ -116,7 +116,9 @@ later folders depend on.
   whole cluster: one set with `?scope=cluster` to the value that it has, the settings of the cluster and the state of each
   controller, the same setting refused on one controller (`409 Conflict`), its release, and a second release (`404`). If you
   stop it halfway, run **Release a setting of the cluster**. A setting that the cluster had before stays set. On a Memory
-  controller the first two are `409 NotSupportedInMode` and the others are skipped.
+  controller the first two are `409 NotSupportedInMode` and the others are skipped. Last, the keys the 0.7.0 migration
+  renamed because they could not be file paths ([REST_API.md](../docs/REST_API.md#key-renames)): the GET list, the same
+  list as CSV (`Accept: text/csv`), and the POST enumerate form. A Memory controller lists none.
 - **Storage**: storage administration ([REST_API.md](../docs/REST_API.md#storage)): health and cluster members, storage nodes, volumes,
   protection policies, the protection of a container, jobs, unreadable objects, orphan shards, and rebalance plans. Every list has a request for the first page, one
   for the next page (with the captured `ContinuationToken`, skipped when there is none), and the `POST .../enumerate` form;

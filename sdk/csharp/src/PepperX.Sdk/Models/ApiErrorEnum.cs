@@ -104,6 +104,31 @@ namespace PepperX.Sdk.Models
 
         /// <summary>An older node in the cluster refuses the operation; upgrade every node first (409). Retrying does
         /// not help until the cluster is upgraded.</summary>
-        ClusterUpgradeRequired
+        ClusterUpgradeRequired,
+
+        /// <summary>The key cannot be a file path (400): an empty part, a leading '/', a '.' or '..' part, a NUL byte,
+        /// a part over 255 bytes, a folder that is a file, or content under a key ending in '/'. The error's
+        /// <c>Context</c> holds <c>Key</c>, <c>Reason</c>, and <c>Part</c>; the SDK throws
+        /// <see cref="PepperX.Sdk.InvalidKeyException"/>, which carries them.</summary>
+        InvalidKey,
+
+        /// <summary>The name already exists in its folder (409). Choose another name, or rename with
+        /// <c>Replace</c>.</summary>
+        AlreadyExists,
+
+        /// <summary>A path goes through a file as if it were a folder (409).</summary>
+        NotADirectory,
+
+        /// <summary>The path is a folder where a file was expected (409).</summary>
+        IsADirectory,
+
+        /// <summary>The path is a structured value or a link where a file was expected (409).</summary>
+        NotAFile,
+
+        /// <summary>A folder cannot move into itself or one of its descendants (409).</summary>
+        RenameCycle,
+
+        /// <summary>A case-insensitive container already holds a name that differs only in case (409).</summary>
+        NameCaseConflict
     }
 }

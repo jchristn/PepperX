@@ -897,6 +897,8 @@ A failed operation returns a response envelope, not a closed connection:
 | `InvalidVersioningTransition` | 400 | `ContainerVersioningUpdate` asked a versioned container to return to `Unversioned` |
 | `NoSuchVersion` | 404 | The key has no version with the `VersionId` given |
 | `MethodNotAllowed` | 405 | `VersionId` names a delete marker, which has no content |
+| `InvalidKey` | 400 | The key cannot be a file path; the message says why, and `Error.Context` has `Key`, `Reason`, and `Part`. See [File-path errors](REST_API.md#file-path-errors) |
+| `NameCaseConflict` | 409 | A case-insensitive container already holds a name that differs only in case |
 
 An object operation on the empty key, key sources that name different keys, and invalid `KeyBase64` are
 `400 BadRequest`.

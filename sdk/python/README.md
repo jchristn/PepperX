@@ -777,6 +777,29 @@ shards on them were not rebuilt elsewhere, and `purge_orphan_shards(OrphanPurgeR
 
 `read_...` methods return `None` and `delete_protection_policy` returns `False` for an ID that does not exist; the others raise.
 
+## Key renames and file-path errors
+
+From 0.7.0 every key must also be a file path. The 0.7.0 migration renames the keys that cannot be (an empty part, a leading `/`, a
+`.` or `..` part, a NUL byte, a part over 255 bytes, a file and folder clash, or a taken target) and records each rename. The REST
+clients list the records ([Key renames](../../docs/REST_API.md#key-renames)); a Memory-mode node lists none:
+
+```python
+from pepperx import KeyRenameQuery, KeyRenameRule
+
+page = client.enumerate_key_renames(KeyRenameQuery(container="shop", rule=KeyRenameRule.NUL_BYTE))
+for rename in client.iterate_key_renames(KeyRenameQuery(container="shop")):
+    print(rename.old_key or "base64:" + rename.old_key_base64, "->", rename.new_key, rename.rule)
+csv = client.export_key_renames_csv(KeyRenameQuery(container="shop"))  # header row first (KEY_RENAMES_CSV_HEADER), unpaged
+```
+
+`export_key_renames_csv` applies `container`, `rule`, `created_after_utc`, and `created_before_utc` and ignores paging.
+`AsyncPepperXClient` has the same three methods.
+
+The file-path errors raise subclasses of `PepperXError`: `InvalidKeyError` (400; `key`, `reason` as `InvalidKeyReason`, and
+`part` from the error's `Context`), `AlreadyExistsError`, `NotADirectoryError`, `IsADirectoryError`, `NotAFileError`,
+`RenameCycleError`, and `NameCaseConflictError` (409 each). `IsADirectoryError` and `NotADirectoryError` also subclass the
+built-in exceptions of the same names, so `except IsADirectoryError` catches them either way.
+
 ## Server mode and memory
 
 A controller runs in Durable mode (PostgreSQL and storage nodes) or Memory mode (process memory only; data

@@ -40,7 +40,22 @@ export type ApiError =
   /** Writers did not pause within `Snapshots.MaxCaptureStallMs` (503, with `Retry-After`); retry. */
   | 'CaptureTimeout'
   /** An older node in the cluster refuses the operation (409); upgrade every node first. */
-  | 'ClusterUpgradeRequired';
+  | 'ClusterUpgradeRequired'
+  /** The key cannot be a file path (400); thrown as `InvalidKeyError`, whose `key`, `reason`, and `part` come from the
+   * error's `Context`. */
+  | 'InvalidKey'
+  /** The name already exists in its folder (409); choose another name, or rename with `replace`. */
+  | 'AlreadyExists'
+  /** A path goes through a file as if it were a folder (409). */
+  | 'NotADirectory'
+  /** The path is a folder where a file was expected (409). */
+  | 'IsADirectory'
+  /** The path is a structured value or a link where a file was expected (409). */
+  | 'NotAFile'
+  /** A folder cannot move into itself or one of its descendants (409). */
+  | 'RenameCycle'
+  /** A case-insensitive container already holds a name that differs only in case (409). */
+  | 'NameCaseConflict';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';
@@ -1886,4 +1901,86 @@ export interface SnapshotScheduleRequest {
   enabled?: boolean;
   /** Refuse (409) when a schedule of this name exists, instead of replacing it. Default false. */
   createOnly?: boolean;
+}
+
+// --------------------------------------------------------------- key renames
+
+/**
+ * Why the 0.7.0 migration renamed a key. The rule reported is the first that applied.
+ *
+ * - `EmptySegment`: An empty part between two slashes became `_`.
+ * - `LeadingSlash`: A leading `/` became `_/`.
+ * - `DotSegment`: A `.` or `..` part became `%2E` or `%2E%2E`.
+ * - `NulByte`: A NUL byte became `%00`.
+ * - `LongComponent`: A part over 255 bytes was cut and given a hash of the whole part.
+ * - `FileDirectoryClash`: A key that other keys use as a folder became `name.file`.
+ * - `TargetTaken`: The renamed key already existed, so `~` and the first 8 hex digits of the old key's SHA-256 went
+ *   before the extension.
+ */
+export type KeyRenameRule =
+  | 'EmptySegment'
+  | 'LeadingSlash'
+  | 'DotSegment'
+  | 'NulByte'
+  | 'LongComponent'
+  | 'FileDirectoryClash'
+  | 'TargetTaken';
+
+/**
+ * Why a key cannot be a file path, as `InvalidKeyError.reason` reports it.
+ *
+ * - `EmptyPart`: The key is empty, or has an empty part between two slashes.
+ * - `LeadingSlash`: The key starts with a slash.
+ * - `DotPart`: A part is `.` or `..`.
+ * - `NulByte`: The key contains a NUL byte.
+ * - `LongPart`: A part is longer than 255 bytes.
+ * - `ParentIsFile`: A folder of the key is a file.
+ * - `IsFolder`: The key names a folder, so it cannot also be a file.
+ * - `IsFile`: The key ending in `/` names a file, so it cannot also be a folder.
+ * - `IsLink`: The key names a symbolic link, which object protocols do not write through.
+ * - `FolderContent`: A key ending in `/` is a folder and cannot hold content.
+ */
+export type InvalidKeyReason =
+  | 'EmptyPart'
+  | 'LeadingSlash'
+  | 'DotPart'
+  | 'NulByte'
+  | 'LongPart'
+  | 'ParentIsFile'
+  | 'IsFolder'
+  | 'IsFile'
+  | 'IsLink'
+  | 'FolderContent';
+
+/** A key the 0.7.0 migration renamed because it could not be a file path. */
+export interface KeyRename {
+  /** Identifier, prefixed `kre_`. */
+  id: string;
+  /** Container identifier. */
+  containerId: string;
+  /** Container name, or empty when the container is gone. */
+  containerName: string;
+  /** The object the key named, or null when it was not known. */
+  objectId: number | null;
+  /** The old key as text, or null when it is not valid UTF-8 or holds a NUL byte; see {@link oldKeyBase64}. */
+  oldKey: string | null;
+  /** The old key's bytes in base64, set when {@link oldKey} is null. */
+  oldKeyBase64: string | null;
+  /** The key the object has now. */
+  newKey: string;
+  /** The rule that renamed it. */
+  rule: KeyRenameRule;
+  /** When the migration renamed it, UTC. */
+  renamedUtc: Date;
+}
+
+/**
+ * Which key renames to list, ordered by container then old key. Absent filters match everything; `createdAfterUtc` and
+ * `createdBeforeUtc` filter on the time of the rename.
+ */
+export interface KeyRenameQuery extends EnumerationQuery {
+  /** Container name. */
+  container?: string;
+  /** Rule that renamed the key. */
+  rule?: KeyRenameRule;
 }

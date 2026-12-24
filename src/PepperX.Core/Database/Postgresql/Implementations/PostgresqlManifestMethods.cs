@@ -191,7 +191,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await using (NpgsqlCommand retire = new NpgsqlCommand(
                         "UPDATE extents SET state = CASE WHEN @versioned THEN 'Noncurrent' ELSE 'Deleting' END, " +
                         "noncurrent_since_utc = CASE WHEN @versioned THEN now() ELSE noncurrent_since_utc END, last_update_utc = now() " +
-                        "WHERE container_id = @cid AND object_key = @key AND state = 'Active' RETURNING " + PostgresqlExtentMethods.Columns + ";", connection, tx))
+                        "WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' RETURNING " + PostgresqlExtentMethods.KeyedColumns + ";", connection, tx))
                     {
                         retire.Parameters.AddWithValue("versioned", versioned);
                         retire.Parameters.AddWithValue("cid", row.ContainerId);

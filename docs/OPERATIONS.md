@@ -368,6 +368,53 @@ older controller does not know the newer data, and would serve it incorrectly.
      -c 'SELECT version, description FROM schema_migrations ORDER BY version'
    ```
 
+### Upgrading to 0.7.0: keys that cannot be file paths
+
+From 0.7.0 every key must also be a file path, so that NFS and SMB can show it. The 0.7.0 migration renames the keys that cannot be,
+and records each rename:
+
+| Rule | What it renames | Example |
+|---|---|---|
+| `EmptySegment` | An empty part between two slashes | `logs//2026/a.txt` becomes `logs/_/2026/a.txt` |
+| `LeadingSlash` | A leading `/` | `/a` becomes `_/a` |
+| `DotSegment` | A `.` or `..` part | `a/../b` becomes `a/%2E%2E/b` |
+| `NulByte` | A NUL byte | the byte becomes `%00` |
+| `LongComponent` | A part over 255 bytes | the part is cut and given a hash of the whole part |
+| `FileDirectoryClash` | A key that other keys use as a folder | `a` beside `a/b` becomes `a.file` |
+| `TargetTaken` | A renamed key that already existed | `~` and the first 8 hex digits of the old key's SHA-256 go before the extension |
+
+Applications that use one of these keys have to use the new one afterwards. Find out before upgrading with `check-keys`, which prints
+what the migration would rename and changes nothing. It reads the database without migrating it, a 0.6.x database as well as a
+migrated one, so run it with the 0.7.0 binary and the controllers' settings before step 4 below:
+
+```bash
+dotnet PepperX.Server.dll check-keys [--container NAME] [--format text|csv] [--settings FILE]
+```
+
+| Option | Meaning |
+|---|---|
+| `--container NAME` | Only this container |
+| `--format text` | One line per key, then a count (the default) |
+| `--format csv` | `container,old_key,old_key_base64,new_key,rule`, header row first. A key that is not text has `old_key` empty and its bytes in `old_key_base64` |
+| `--settings FILE` | The settings file to read; otherwise the one the server reads, and the same environment variables |
+
+```text
+shop: 'logs//2026/a.txt' -> 'logs/_/2026/a.txt' (EmptySegment)
+shop: 'base64:Y2ZnAC94' -> 'cfg%00/x' (NulByte)
+2 key(s) would be renamed. The upgrade records each rename; GET /v1.0/admin/key-renames lists them afterwards.
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No key would be renamed |
+| 3 | Some keys would be renamed; the output lists them |
+| 1 | Refused: an unknown option, a `--format` other than `text` or `csv`, or settings with no PostgreSQL database (a Memory-mode controller keeps nothing to check) |
+
+After the upgrade, `GET /v1.0/admin/key-renames` lists each rename, with `Accept: text/csv` as CSV
+([Key renames](REST_API.md#key-renames)). The SDKs read them with `EnumerateKeyRenamesAsync` and `ExportKeyRenamesCsvAsync`
+(C#), `enumerate_key_renames` and `export_key_renames_csv` (Python), and `enumerateKeyRenames` and `exportKeyRenamesCsv`
+(JavaScript).
+
 ### Upgrading to 0.4.0
 
 0.4.0 brings Lua scripts and seven schema migrations: 11 ("Lua scripts"), 12 ("Function libraries"), 13 ("Function

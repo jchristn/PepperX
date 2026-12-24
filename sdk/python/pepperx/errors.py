@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import re
 from collections.abc import Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from .models import ApiError, CloneRecord, FailureDomainLevel
+from .models import ApiError, CloneRecord, FailureDomainLevel, InvalidKeyReason, _parse_lenient
 
 if TYPE_CHECKING:
     from .warden_models import WardenTenantNukeResult
@@ -203,6 +204,75 @@ class CloneFailedError(PepperXError):
         return CloneFailedError(ApiError.CLONE_FAILED, 409, message, None, clone)
 
 
+class InvalidKeyError(PepperXError):
+    """The key cannot be a file path (400 ``InvalidKey``): an empty part, a leading ``/``, a ``.`` or ``..`` part, a NUL
+    byte, a part over 255 bytes, a folder that is a file, or content under a key ending in ``/``. Every protocol refuses
+    such a key at write. ``key``, ``reason``, and ``part`` come from the ``Context`` of the error and are None when the
+    server sent none; a reason this SDK does not know stays its string."""
+
+    def __init__(
+        self,
+        error_type: ApiError,
+        status_code: int,
+        message: str,
+        body: str | None = None,
+    ) -> None:
+        super().__init__(error_type, status_code, message, body)
+        try:
+            payload = json.loads(body) if body else None
+        except ValueError:
+            payload = None
+        found = _get_ignoring_case(payload, "Context") if isinstance(payload, dict) else None
+        context: dict[str, Any] = found if isinstance(found, dict) else {}
+        key = _get_ignoring_case(context, "Key")
+        part = _get_ignoring_case(context, "Part")
+        self.key: str | None = key if isinstance(key, str) else None
+        self.reason: InvalidKeyReason | str | None = _parse_lenient(
+            InvalidKeyReason, _get_ignoring_case(context, "Reason")
+        )
+        self.part: str | None = part if isinstance(part, str) else None
+
+
+class AlreadyExistsError(PepperXError):
+    """The name already exists in its folder (409 ``AlreadyExists``). Choose another name, or rename with ``replace``
+    to rename over it."""
+
+
+class NotADirectoryError(PepperXError, builtins.NotADirectoryError):
+    """A path goes through a file as if it were a folder (409 ``NotADirectory``). It is also the built-in
+    :class:`NotADirectoryError`, so ``except NotADirectoryError`` catches it either way."""
+
+
+class IsADirectoryError(PepperXError, builtins.IsADirectoryError):
+    """The path is a folder where a file was expected (409 ``IsADirectory``). It is also the built-in
+    :class:`IsADirectoryError`, so ``except IsADirectoryError`` catches it either way."""
+
+
+class NotAFileError(PepperXError):
+    """The path is a structured value or a link where a file was expected (409 ``NotAFile``). Change a structured value
+    over RESP or the value routes; resolve a link first."""
+
+
+class RenameCycleError(PepperXError):
+    """A folder cannot move into itself or one of its descendants (409 ``RenameCycle``)."""
+
+
+class NameCaseConflictError(PepperXError):
+    """A case-insensitive container already holds a name that differs only in case (409 ``NameCaseConflict``). The
+    container treats both as the same name; choose another."""
+
+
+def _get_ignoring_case(data: dict[str, Any], name: str) -> Any:
+    """The value of ``name`` in ``data``, matching the name in any case; None when absent."""
+    if name in data:
+        return data[name]
+    lowered = name.lower()
+    for found, value in data.items():
+        if isinstance(found, str) and found.lower() == lowered:
+            return value
+    return None
+
+
 class CloneWaitTimeoutError(TimeoutError):
     """``wait_for_clone`` gave up: the clone was still copying when the timeout passed. Only the wait ended; the copy
     keeps running on the server. Wait again, or read progress with ``read_clone``. ``container`` is the clone,
@@ -233,6 +303,13 @@ _ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.STORAGE_UNAVAILABLE: StorageUnavailableError,
     ApiError.POLICY_UNSATISFIABLE: PolicyUnsatisfiableError,
     ApiError.CLONE_FAILED: CloneFailedError,
+    ApiError.INVALID_KEY: InvalidKeyError,
+    ApiError.ALREADY_EXISTS: AlreadyExistsError,
+    ApiError.NOT_A_DIRECTORY: NotADirectoryError,
+    ApiError.IS_A_DIRECTORY: IsADirectoryError,
+    ApiError.NOT_A_FILE: NotAFileError,
+    ApiError.RENAME_CYCLE: RenameCycleError,
+    ApiError.NAME_CASE_CONFLICT: NameCaseConflictError,
 }
 
 

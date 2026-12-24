@@ -233,7 +233,12 @@ namespace PepperX.Core.Database.Postgresql
 
                 // FILE_PROTOCOLS_PLAN.md FP1.1. Additive: every existing row is the single-extent form with default attributes and
                 // gets an object ID (one per key), every existing container gets a root object ID, and no payload moves.
-                new SchemaMigration(22, "Unified storage model: object IDs, attributes, inline content, piece lists, manifests", UnifiedStorageModel())
+                new SchemaMigration(22, "Unified storage model: object IDs, attributes, inline content, piece lists, manifests", UnifiedStorageModel()),
+
+                // FILE_PROTOCOLS_PLAN.md FP3.1. Keys that are not paths are renamed by the F20 rules (each recorded in key_renames),
+                // then the entry tree is built from the keys (no payload moves) and an object's current row is unique by object ID
+                // instead of by key. The key stays on each row as the key it was written under (OQ3).
+                new SchemaMigration(PostgresqlNamespaceSchema.MigrationVersion, "Namespace by reference: the entry tree, key renames, and object identity by ID", PostgresqlNamespaceSchema.Migration())
             };
         }
 

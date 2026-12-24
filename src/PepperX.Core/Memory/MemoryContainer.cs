@@ -7,6 +7,8 @@ namespace PepperX.Core.Memory
     using PepperX.Core.DataTypes;
     using PepperX.Core.DataTypes.TimeSeries;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -196,6 +198,9 @@ namespace PepperX.Core.Memory
         // that have any, in key order. Guarded by _Sync.
         private readonly Dictionary<string, List<MemoryVersion>> _Versions = new Dictionary<string, List<MemoryVersion>>(StringComparer.Ordinal);
         private readonly SortedSet<string> _VersionKeys = new SortedSet<string>(RedisKeyComparer.Instance);
+        // F14: the folded names (keys and their folders) of a case-insensitive container and the spelling of each. Null in a
+        // case-sensitive one. Guarded by _Sync.
+        private Dictionary<string, MemoryFoldedName>? _Folded = null;
 
         #endregion
 
@@ -498,10 +503,50 @@ namespace PepperX.Core.Memory
             }
         }
 
+        /// <summary>
+        /// Whether a key can be written into this container (FILE_PROTOCOLS_PLAN.md F14, F15): it can be a file path, a folder
+        /// of it is not a file, it is not a folder (or, ending in '/', a file) already, and in a case-insensitive container no
+        /// part of it differs only in case from one in use. Call with the container lock held.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <param name="hasContent">Whether the write stores content.</param>
+        /// <returns>The refusal, or null.</returns>
+        internal PepperXException? CheckNameLocked(string key, bool hasContent)
+        {
+            InvalidKeyReasonEnum? form = KeyRules.Check(key, out string? part);
+            if (form.HasValue) return new InvalidKeyException(key, form.Value, part);
+            bool isFolder = KeyRules.IsFolderKey(key);
+            if (isFolder && hasContent) return new InvalidKeyException(key, InvalidKeyReasonEnum.FolderContent, null);
+            string path = isFolder ? key.Substring(0, key.Length - 1) : key;
+            for (int slash = path.IndexOf('/'); slash > 0; slash = path.IndexOf('/', slash + 1))
+            {
+                string folder = path.Substring(0, slash);
+                if (_Entries.ContainsKey(folder)) return new InvalidKeyException(key, InvalidKeyReasonEnum.ParentIsFile, folder);
+            }
+            if (isFolder)
+            {
+                if (_Entries.ContainsKey(path)) return new InvalidKeyException(key, InvalidKeyReasonEnum.IsFile, path);
+            }
+            else if (_KeyIndex.GetViewBetween(key + "/", key + "0").Count > 0)
+            {
+                return new InvalidKeyException(key, InvalidKeyReasonEnum.IsFolder, key);
+            }
+            if (_Folded != null)
+            {
+                foreach (string name in FoldedNamesOf(path))
+                {
+                    if (_Folded.TryGetValue(KeyRules.Fold(name), out MemoryFoldedName? used) && !String.Equals(used.Actual, name, StringComparison.Ordinal))
+                        return new NameCaseConflictException(_Model.Name, key);
+                }
+            }
+            return null;
+        }
+
         internal bool AddEntryLocked(MemoryEntry entry)
         {
             if (!_Entries.TryAdd(entry.Key, entry)) return false;
             _KeyIndex.Add(entry.Key);
+            TrackFoldedLocked(entry.Key, 1);
             List<string>? labels = entry.Metadata.LabelsIfAny;
             Dictionary<string, string>? tags = entry.Metadata.TagsIfAny;
             if (labels != null) foreach (string label in labels) AddToIndex(_LabelIndex, label, entry);
@@ -514,12 +559,39 @@ namespace PepperX.Core.Memory
         {
             if (!((ICollection<KeyValuePair<string, MemoryEntry>>)_Entries).Remove(new KeyValuePair<string, MemoryEntry>(entry.Key, entry))) return false;
             _KeyIndex.Remove(entry.Key);
+            TrackFoldedLocked(entry.Key, -1);
             List<string>? labels = entry.Metadata.LabelsIfAny;
             Dictionary<string, string>? tags = entry.Metadata.TagsIfAny;
             if (labels != null) foreach (string label in labels) RemoveFromIndex(_LabelIndex, label, entry);
             if (tags != null) foreach (string tagKey in tags.Keys) RemoveFromIndex(_TagIndex, tagKey, entry);
             AdjustTypeCount(entry.ValueType, -1);
             return true;
+        }
+
+        private void TrackFoldedLocked(string key, int delta)
+        {
+            if (_Model.NameCase != NameCaseEnum.Insensitive) return;
+            _Folded ??= new Dictionary<string, MemoryFoldedName>(StringComparer.Ordinal);
+            string path = KeyRules.IsFolderKey(key) ? key.Substring(0, key.Length - 1) : key;
+            foreach (string name in FoldedNamesOf(path))
+            {
+                string folded = KeyRules.Fold(name);
+                if (!_Folded.TryGetValue(folded, out MemoryFoldedName? used))
+                {
+                    if (delta < 0) continue;
+                    used = new MemoryFoldedName(name);
+                    _Folded[folded] = used;
+                }
+                used.Count += delta;
+                if (used.Count <= 0) _Folded.Remove(folded);
+            }
+        }
+
+        // The key and each of its folders: 'a/b/c' gives 'a', 'a/b', 'a/b/c'.
+        private static IEnumerable<string> FoldedNamesOf(string path)
+        {
+            for (int slash = path.IndexOf('/'); slash > 0; slash = path.IndexOf('/', slash + 1)) yield return path.Substring(0, slash);
+            yield return path;
         }
 
         internal List<MemoryEntry> SnapshotAllLocked()

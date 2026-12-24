@@ -48,15 +48,16 @@ namespace Test.Shared.Suites
 
         private static readonly string _SuiteId = "BinaryKeyStorage";
         private static readonly string _NoPostgres = "PostgreSQL test database unavailable";
+        private const int _PartBytes = 200;
         private static readonly string _UpgradeRespKey = "r\u00e9sum\u00e9:\u4e2d\U0001F600";
 
         // Keys whose UTF-16 ordinal order differs from their byte order (U+FF21 and U+E000 sort after the
-        // surrogate pair of U+1F600 in UTF-16, before it in UTF-8), plus invalid bytes and NUL.
+        // surrogate pair of U+1F600 in UTF-16, before it in UTF-8), plus invalid bytes and a C0 control (NUL cannot be in a key since 0.7.0, F15).
         private static readonly byte[][] _OrderKeys = new byte[][]
         {
             new byte[] { 0x61 },
-            new byte[] { 0x61, 0x00 },
-            new byte[] { 0x61, 0x00, 0x62 },
+            new byte[] { 0x61, 0x01 },
+            new byte[] { 0x61, 0x01, 0x62 },
             new byte[] { 0xC3, 0xA9 },
             new byte[] { 0xEE, 0x80, 0x80 },
             new byte[] { 0xEF, 0xBC, 0xA1 },
@@ -64,9 +65,9 @@ namespace Test.Shared.Suites
             new byte[] { 0x80 },
             new byte[] { 0xFE },
             new byte[] { 0xFF },
-            new byte[] { 0xFF, 0x00 },
+            new byte[] { 0xFF, 0x01 },
             new byte[] { 0xFF, 0xFF },
-            new byte[] { 0xFF, 0xFF, 0x00 },
+            new byte[] { 0xFF, 0xFF, 0x01 },
             new byte[] { 0xFF, 0xFF, 0xFF }
         };
 
@@ -268,7 +269,9 @@ namespace Test.Shared.Suites
                     {
                         byte[] tail = new byte[1 + random.Next(6)];
                         random.NextBytes(tail);
-                        tail[0] = (byte)(i % 3 == 0 ? 0x00 : i % 3 == 1 ? 0xFF : 0x80);
+                        // NUL and '/' would make a key that is not a file path (F15).
+                        for (int j = 0; j < tail.Length; j++) if (tail[j] == 0x00 || tail[j] == 0x2F) tail[j] = 0x7F;
+                        tail[0] = (byte)(i % 3 == 0 ? 0x01 : i % 3 == 1 ? 0xFF : 0x80);
                         byte[] suffix = Encoding.ASCII.GetBytes(i.ToString(CultureInfo.InvariantCulture));
                         byte[] key = Cat(Cat(B(prefix), tail), suffix);
                         if (!expected.Add(Encoding.Latin1.GetString(key))) continue;
@@ -308,10 +311,10 @@ namespace Test.Shared.Suites
             Container c = await DbTest.NewContainerAsync(driver, ct).ConfigureAwait(false);
             foreach (byte[] k in _OrderKeys) await driver.Extents.CreateAsync(DbTest.MakeExtent(c.Id, RedisKeyCodec.Decode(k), 1), ct).ConfigureAwait(false);
 
-            await ExpectPrefixAsync(driver, c.Id, new byte[] { 0xFF, 0xFF }, "FFFF,FFFF00,FFFFFF", ct).ConfigureAwait(false);
-            await ExpectPrefixAsync(driver, c.Id, new byte[] { 0xFF }, "FF,FF00,FFFF,FFFF00,FFFFFF", ct).ConfigureAwait(false);
+            await ExpectPrefixAsync(driver, c.Id, new byte[] { 0xFF, 0xFF }, "FFFF,FFFF01,FFFFFF", ct).ConfigureAwait(false);
+            await ExpectPrefixAsync(driver, c.Id, new byte[] { 0xFF }, "FF,FF01,FFFF,FFFF01,FFFFFF", ct).ConfigureAwait(false);
             await ExpectPrefixAsync(driver, c.Id, new byte[] { 0xFF, 0xFF, 0xFF }, "FFFFFF", ct).ConfigureAwait(false);
-            await ExpectPrefixAsync(driver, c.Id, new byte[] { 0x61, 0x00 }, "6100,610062", ct).ConfigureAwait(false);
+            await ExpectPrefixAsync(driver, c.Id, new byte[] { 0x61, 0x01 }, "6101,610162", ct).ConfigureAwait(false);
             await ExpectPrefixAsync(driver, c.Id, new byte[] { 0x80 }, "80", ct).ConfigureAwait(false);
             await ExpectPrefixAsync(driver, c.Id, new byte[] { 0xEF, 0xBC, 0xA1 }, "EFBCA1", ct).ConfigureAwait(false);
             await ExpectPrefixAsync(driver, c.Id, new byte[] { 0xF0, 0x9F }, "F09F9880", ct).ConfigureAwait(false);
@@ -329,12 +332,12 @@ namespace Test.Shared.Suites
             string container = await DataTypeApi.NewContainerAsync(ct).ConfigureAwait(false);
             try
             {
-                foreach (string k in new string[] { "pr\u00e9/a", "pr\u00e9/b", "pr\u00e8/c", "pr/d", "pr\u00e9" })
+                foreach (string k in new string[] { "pr\u00e9/a", "pr\u00e9/b", "pr\u00e8/c", "pr/d", "pr\u00e9.x" })
                 {
                     await DataTypeApi.CommandAsync(container, k, "SET", new object?[] { "v" }, ct).ConfigureAwait(false);
                 }
                 HttpClient client = await DataTypeApi.ClientAsync(ct).ConfigureAwait(false);
-                Check.Equal("pr\u00e9,pr\u00e9/a,pr\u00e9/b", await RestKeysAsync(client, container, "pr\u00e9", ct).ConfigureAwait(false), "REST prefix with a two-byte character");
+                Check.Equal("pr\u00e9.x,pr\u00e9/a,pr\u00e9/b", await RestKeysAsync(client, container, "pr\u00e9", ct).ConfigureAwait(false), "REST prefix with a two-byte character");
                 Check.Equal("pr\u00e9/a,pr\u00e9/b", await RestKeysAsync(client, container, "pr\u00e9/", ct).ConfigureAwait(false), "REST prefix ending after the character");
                 Check.Equal("", await RestKeysAsync(client, container, "zz", ct).ConfigureAwait(false), "REST prefix with no match");
             }
@@ -418,9 +421,10 @@ namespace Test.Shared.Suites
             string prefix = Prefix();
 
             // At the limit in bytes; one byte over where the last character is two bytes (so the char count is at the limit).
-            byte[] atLimit = Cat(B(prefix), Fill(0x61, max - prefix.Length));
-            byte[] over = Cat(Cat(B(prefix), Fill(0x62, max - prefix.Length - 1)), new byte[] { 0xC3, 0xA9 });
-            byte[] overBinary = Cat(B(prefix), Fill(0xFF, max - prefix.Length + 1));
+            // Since 0.7.0 a key is a path whose parts are at most 255 bytes (F15), so the long keys hold a '/' every 200 bytes.
+            byte[] atLimit = Cat(B(prefix), FillParts(0x61, max - prefix.Length));
+            byte[] over = Cat(Cat(B(prefix), FillParts(0x62, max - prefix.Length - 1)), new byte[] { 0xC3, 0xA9 });
+            byte[] overBinary = Cat(B(prefix), FillParts(0xFF, max - prefix.Length + 1));
             Check.Equal(max, atLimit.Length, "at-limit key length");
             Check.Equal(max + 1, over.Length, "over key length");
             Check.True(RedisKeyCodec.Decode(over).Length <= max, "the over key has no more chars than the limit");
@@ -484,7 +488,7 @@ namespace Test.Shared.Suites
 
         private static async Task NotificationsSetDelAsync(CancellationToken ct)
         {
-            byte[] key = Cat(B("n:"), new byte[] { 0xFF, 0x00, 0x6B, 0xC3, 0xA9, 0x80 });
+            byte[] key = Cat(B("n:"), new byte[] { 0xFF, 0x01, 0x6B, 0xC3, 0xA9, 0x80 });
             string k = Encoding.Latin1.GetString(key);
             await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, null, ct).ConfigureAwait(false))
             await using (KeyspaceProbe probe = await KeyspaceProbe.StartAsync(server.RespPort, 0, "KEA", ct).ConfigureAwait(false))
@@ -502,8 +506,8 @@ namespace Test.Shared.Suites
 
         private static async Task NotificationsRenameAsync(CancellationToken ct)
         {
-            byte[] from = new byte[] { 0x72, 0x00, 0xFF };
-            byte[] to = new byte[] { 0x72, 0x00, 0xF0, 0x9F, 0x98, 0x80 };
+            byte[] from = new byte[] { 0x72, 0x01, 0xFF };
+            byte[] to = new byte[] { 0x72, 0x01, 0xF0, 0x9F, 0x98, 0x80 };
             string f = Encoding.Latin1.GetString(from);
             string t = Encoding.Latin1.GetString(to);
             await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, null, ct).ConfigureAwait(false))
@@ -523,7 +527,7 @@ namespace Test.Shared.Suites
 
         private static async Task TwoNodeNotificationAsync(CancellationToken ct)
         {
-            byte[] key = new byte[] { 0x32, 0x6E, 0x00, 0xFF, 0x80, 0xE2, 0x82 };
+            byte[] key = new byte[] { 0x32, 0x6E, 0x01, 0xFF, 0x80, 0xE2, 0x82 };
             string k = Encoding.Latin1.GetString(key);
             await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(null, ct).ConfigureAwait(false))
             using (RespPushClient a = await RespPushClient.ConnectAsync(cluster.RespPortA, ct).ConfigureAwait(false))
@@ -603,9 +607,9 @@ namespace Test.Shared.Suites
 
         private static async Task TwoNodeBlockingAsync(CancellationToken ct)
         {
-            byte[] key = new byte[] { 0x62, 0x00, 0xFF, 0xFE, 0xC3, 0x28 };
+            byte[] key = new byte[] { 0x62, 0x01, 0xFF, 0xFE, 0xC3, 0x28 };
             string k = Encoding.Latin1.GetString(key);
-            byte[] decoy = new byte[] { 0x62, 0x00, 0xFF, 0xFE, 0xC3, 0x29 };
+            byte[] decoy = new byte[] { 0x62, 0x01, 0xFF, 0xFE, 0xC3, 0x29 };
             await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(null, ct).ConfigureAwait(false))
             using (RespPushClient waiter = await RespPushClient.ConnectAsync(cluster.RespPortB, ct).ConfigureAwait(false))
             using (RespPushClient writer = await RespPushClient.ConnectAsync(cluster.RespPortA, ct).ConfigureAwait(false))
@@ -628,8 +632,8 @@ namespace Test.Shared.Suites
 
         private static async Task RebuildAsync(CancellationToken ct)
         {
-            string stringKey = RedisKeyCodec.Decode(new byte[] { 0x73, 0x00, 0xFF, 0x80, 0xF0, 0x9F, 0x98, 0x80 });
-            string hashKey = RedisKeyCodec.Decode(new byte[] { 0x68, 0xC3, 0x28, 0x00 });
+            string stringKey = RedisKeyCodec.Decode(new byte[] { 0x73, 0x01, 0xFF, 0x80, 0xF0, 0x9F, 0x98, 0x80 });
+            string hashKey = RedisKeyCodec.Decode(new byte[] { 0x68, 0xC3, 0x28, 0x01 });
             byte[] payload = new byte[] { 0x00, 0x01, 0xFF, 0x7F };
             await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
             {
@@ -674,9 +678,9 @@ namespace Test.Shared.Suites
 
         private static async Task TimeSeriesAsync(CancellationToken ct)
         {
-            byte[] src = new byte[] { 0x74, 0x00, 0xFF, 0x73 };
-            byte[] dst = new byte[] { 0x74, 0x00, 0xFF, 0x64, 0xC3 };
-            byte[] dst2 = new byte[] { 0x74, 0x00, 0xE2, 0x82, 0xAC };
+            byte[] src = new byte[] { 0x74, 0x01, 0xFF, 0x73 };
+            byte[] dst = new byte[] { 0x74, 0x01, 0xFF, 0x64, 0xC3 };
+            byte[] dst2 = new byte[] { 0x74, 0x01, 0xE2, 0x82, 0xAC };
             await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Durable, false, true, false, false, null, ct).ConfigureAwait(false))
             {
                 using (RawResp r = await RawResp.ConnectAsync(Endpoint(server.RespPort), ct).ConfigureAwait(false))
@@ -725,7 +729,7 @@ namespace Test.Shared.Suites
 
         private static async Task BackupRestoreAsync(CancellationToken ct)
         {
-            string stringKey = RedisKeyCodec.Decode(new byte[] { 0x62, 0x00, 0xFF, 0x80 });
+            string stringKey = RedisKeyCodec.Decode(new byte[] { 0x62, 0x01, 0xFF, 0x80 });
             string hashKey = RedisKeyCodec.Decode(new byte[] { 0x62, 0xC3, 0x28, 0xF0, 0x9F, 0x98, 0x80 });
             byte[] payload = Encoding.ASCII.GetBytes("binary keyed");
             await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
@@ -790,7 +794,7 @@ namespace Test.Shared.Suites
 
         private static async Task ExportJsonAsync(CancellationToken ct)
         {
-            string binaryKey = RedisKeyCodec.Decode(new byte[] { 0x65, 0x00, 0xFF });
+            string binaryKey = RedisKeyCodec.Decode(new byte[] { 0x65, 0x01, 0xFF });
             string textKey = "text/é\U0001F600";
             await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
             {
@@ -916,6 +920,13 @@ namespace Test.Shared.Suites
         {
             byte[] bytes = new byte[count];
             Array.Fill(bytes, value);
+            return bytes;
+        }
+
+        private static byte[] FillParts(byte value, int count)
+        {
+            byte[] bytes = Fill(value, count);
+            for (int i = _PartBytes - 1; i < count - 1; i += _PartBytes) bytes[i] = 0x2F;
             return bytes;
         }
 

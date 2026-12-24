@@ -744,6 +744,8 @@ When the failure carries a PepperX error code, the text starts with it, as `<Err
 | `InvalidVersioningTransition` | A versioned container was asked to return to `Unversioned` |
 | `NoSuchVersion` | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | `versionId` names a delete marker, which has no content |
+| `InvalidKey` | The key cannot be a file path (an empty part, a leading `/`, a `.` or `..` part, a NUL byte, a part over 255 bytes, a folder that is a file or the reverse, or content under a key ending in `/`); the message says why. See [File-path errors](REST_API.md#file-path-errors) |
+| `NameCaseConflict` | A case-insensitive container already holds a name that differs only in case |
 
 An envelope larger than `Storage.MaxStructuredWriteBytes`, or user metadata over
 `Storage.MaxUserMetadataBytes`, fails with `TooLarge`. The empty key on an object tool, `key` and

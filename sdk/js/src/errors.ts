@@ -1,6 +1,6 @@
 import { toCloneRecord } from './mappers.js';
 import type { FailureDomainLevel } from './storage.js';
-import type { ApiError, CloneRecord } from './types.js';
+import type { ApiError, CloneRecord, InvalidKeyReason } from './types.js';
 
 const KNOWN_ERRORS: readonly string[] = [
   'BadRequest',
@@ -34,6 +34,13 @@ const KNOWN_ERRORS: readonly string[] = [
   'CloneFailed',
   'CaptureTimeout',
   'ClusterUpgradeRequired',
+  'InvalidKey',
+  'AlreadyExists',
+  'NotADirectory',
+  'IsADirectory',
+  'NotAFile',
+  'RenameCycle',
+  'NameCaseConflict',
 ];
 
 /**
@@ -351,6 +358,91 @@ export class CloneFailedError extends PepperXError {
 }
 
 /**
+ * The key cannot be a file path (400 `InvalidKey`): an empty part, a leading `/`, a `.` or `..` part, a NUL byte, a part
+ * over 255 bytes, a folder that is a file, or content under a key ending in `/`. Every protocol refuses such a key at
+ * write. `key`, `reason`, and `part` come from the `Context` of the error and are null when the server sent none.
+ */
+export class InvalidKeyError extends PepperXError {
+  /** The key that was refused, or null. */
+  readonly key: string | null;
+  /** Why the key cannot be a file path, as the server sent it, or null. */
+  readonly reason: InvalidKeyReason | null;
+  /** The part of the key at fault, or null. Empty for an empty part. */
+  readonly part: string | null;
+
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('InvalidKey', statusCode, message, body);
+    this.name = 'InvalidKeyError';
+    let context: Record<string, any> = {};
+    try {
+      const parsed = body ? JSON.parse(body) : null;
+      const found = parsed && typeof parsed === 'object' ? (parsed.Context ?? parsed.context) : null;
+      if (found && typeof found === 'object') context = found;
+    } catch {
+      // The body is not a typed error; the message is all there is.
+    }
+    const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+    this.key = text(context.Key ?? context.key);
+    this.reason = text(context.Reason ?? context.reason) as InvalidKeyReason | null;
+    this.part = text(context.Part ?? context.part);
+  }
+}
+
+/** The name already exists in its folder (409). Choose another name, or rename with `replace` to rename over it. */
+export class AlreadyExistsError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('AlreadyExists', statusCode, message, body);
+    this.name = 'AlreadyExistsError';
+  }
+}
+
+/** A path goes through a file as if it were a folder (409): nothing can be inside a file. */
+export class NotADirectoryError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('NotADirectory', statusCode, message, body);
+    this.name = 'NotADirectoryError';
+  }
+}
+
+/** The path is a folder where a file was expected (409). Read and write files; list a folder's entries instead. */
+export class IsADirectoryError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('IsADirectory', statusCode, message, body);
+    this.name = 'IsADirectoryError';
+  }
+}
+
+/**
+ * The path is a structured value or a link where a file was expected (409). Change a structured value over RESP or the
+ * value routes; resolve a link first.
+ */
+export class NotAFileError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('NotAFile', statusCode, message, body);
+    this.name = 'NotAFileError';
+  }
+}
+
+/** A folder cannot move into itself or one of its descendants (409). */
+export class RenameCycleError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('RenameCycle', statusCode, message, body);
+    this.name = 'RenameCycleError';
+  }
+}
+
+/**
+ * A case-insensitive container already holds a name that differs only in case (409). The container treats both as the
+ * same name; choose another.
+ */
+export class NameCaseConflictError extends PepperXError {
+  constructor(statusCode: number, message: string, body: string | null = null) {
+    super('NameCaseConflict', statusCode, message, body);
+    this.name = 'NameCaseConflictError';
+  }
+}
+
+/**
  * `waitForClone` gave up: the clone was still copying when the timeout passed. Only the wait ended; the copy keeps
  * running on the server. Wait again, or read progress with `readClone`.
  */
@@ -419,6 +511,20 @@ export function createPepperXError(
       return new PolicyUnsatisfiableError(statusCode, message, body);
     case 'CloneFailed':
       return new CloneFailedError(statusCode, message, body);
+    case 'InvalidKey':
+      return new InvalidKeyError(statusCode, message, body);
+    case 'AlreadyExists':
+      return new AlreadyExistsError(statusCode, message, body);
+    case 'NotADirectory':
+      return new NotADirectoryError(statusCode, message, body);
+    case 'IsADirectory':
+      return new IsADirectoryError(statusCode, message, body);
+    case 'NotAFile':
+      return new NotAFileError(statusCode, message, body);
+    case 'RenameCycle':
+      return new RenameCycleError(statusCode, message, body);
+    case 'NameCaseConflict':
+      return new NameCaseConflictError(statusCode, message, body);
     default:
       return new PepperXError(type, statusCode, message, body);
   }

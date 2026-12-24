@@ -1,0 +1,379 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Net.Http;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using Amazon.Runtime;
+    using Amazon.S3;
+    using Amazon.S3.Model;
+    using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
+    using PepperX.Core.Requests;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// The namespace by reference (FILE_PROTOCOLS_PLAN.md FP3): the entry tree that names objects, keys that must be paths
+    /// (F15), case-insensitive containers (F14), and the 0.7.0 key renames (F20). Cases that read the entry tree itself run
+    /// in Durable mode only; the rest run in both modes.
+    /// </summary>
+    public static class FsNamespaceSuite
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Suite identifier.
+        /// </summary>
+        public const string SuiteId = "FsNamespace";
+
+        /// <summary>
+        /// Cases that read the entry tree or the database itself, skipped when the suite runs in Memory mode.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            { "EntriesFollowKeys", "Memory mode has no entry table: its key index is the namespace" },
+            { "KeyRenamePlan", "Memory mode keeps nothing to migrate" },
+            { "KeyRenameApply", "Memory mode keeps nothing to migrate" }
+        };
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Build the suite.
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            return new TestSuiteDescriptor(
+                suiteId: SuiteId,
+                displayName: "Namespace by reference: entries, keys as paths, name case, key renames",
+                cases: new List<TestCaseDescriptor>
+                {
+                    DbTest.StackCase(SuiteId, "InvalidKeysRefused", "Keys that cannot be paths are refused at write with the reason (F15)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "a//b", InvalidKeyReasonEnum.EmptyPart, ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "/a", InvalidKeyReasonEnum.LeadingSlash, ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "a/./b", InvalidKeyReasonEnum.DotPart, ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "a/../b", InvalidKeyReasonEnum.DotPart, ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "..", InvalidKeyReasonEnum.DotPart, ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "nul\0x", InvalidKeyReasonEnum.NulByte, ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "d/" + new string('x', 256), InvalidKeyReasonEnum.LongPart, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/" + new string('x', 255), "fits", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "a.b/c..d/.e", "dots inside a name are fine", ct).ConfigureAwait(false);
+                    }),
+
+                    DbTest.StackCase(SuiteId, "FileFolderClash", "A key cannot be both a file and a folder, in either order (F15)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "a", "file", ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "a/b", InvalidKeyReasonEnum.ParentIsFile, ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "a/b/c", InvalidKeyReasonEnum.ParentIsFile, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/x", "inside", ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "d", InvalidKeyReasonEnum.IsFolder, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "f/", String.Empty, ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "f", InvalidKeyReasonEnum.IsFolder, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "g", "file", ct).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "g/", InvalidKeyReasonEnum.IsFile, ct, String.Empty).ConfigureAwait(false);
+                        await RefusedAsync(stack, c, "h/", InvalidKeyReasonEnum.FolderContent, ct, "content").ConfigureAwait(false);
+
+                        // Once the folder's last key is gone the name is free for a file (an implicit folder goes with it).
+                        Check.True(await stack.Deletes.DeleteAsync(c, "d/x", ct).ConfigureAwait(false), "deleted");
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d", "now a file", ct).ConfigureAwait(false);
+                        Check.Equal("now a file", await ReadTextAsync(stack, c, "d", ct).ConfigureAwait(false), "the file");
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "f/inner", "explicit folder holds files", ct).ConfigureAwait(false);
+                    }),
+
+                    DbTest.StackCase(SuiteId, "NameCaseInsensitive", "A case-insensitive container refuses a name that differs only in case; a sensitive one keeps both (F14)", async (stack, ct) =>
+                    {
+                        string insensitive = await UnifiedStorageSuite.NewContainerAsync(stack, new ContainerCreateRequest { NameCase = NameCaseEnum.Insensitive }, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, insensitive, "Docs/Readme.txt", "one", ct).ConfigureAwait(false);
+                        await CaseRefusedAsync(stack, insensitive, "docs/other.txt", ct).ConfigureAwait(false);
+                        await CaseRefusedAsync(stack, insensitive, "Docs/README.TXT", ct).ConfigureAwait(false);
+                        await CaseRefusedAsync(stack, insensitive, "DOCS", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, insensitive, "Docs/Readme.txt", "an overwrite keeps the spelling", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, insensitive, "Docs/other.txt", "same folder spelling", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, insensitive, "Straße", "unicode", ct).ConfigureAwait(false);
+                        await CaseRefusedAsync(stack, insensitive, "STRAẞE", ct).ConfigureAwait(false);
+
+                        string sensitive = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, sensitive, "Docs/a", "one", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, sensitive, "docs/a", "two", ct).ConfigureAwait(false);
+                        Check.Equal("one", await ReadTextAsync(stack, sensitive, "Docs/a", ct).ConfigureAwait(false), "first spelling");
+                        Check.Equal("two", await ReadTextAsync(stack, sensitive, "docs/a", ct).ConfigureAwait(false), "second spelling");
+
+                        // Deleting the only key that used a spelling frees the name for another.
+                        Check.True(await stack.Deletes.DeleteAsync(insensitive, "Straße", ct).ConfigureAwait(false), "deleted");
+                        await UnifiedStorageSuite.WriteAsync(stack, insensitive, "STRAẞE", "now free", ct).ConfigureAwait(false);
+                    }),
+
+                    DbTest.StackCase(SuiteId, "EntriesFollowKeys", "Writes create entries and implicit folders; deletes remove them and prune empty implicit folders", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "x/y/z", "deep", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "x/w", "beside", ct).ConfigureAwait(false);
+                        Check.Equal(4L, await EntryCountAsync(stack, cid, ct).ConfigureAwait(false), "x, y, z, w");
+                        long oid = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "x/y/z", ct).ConfigureAwait(false);
+                        Check.Equal(oid, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db,
+                            "SELECT pepperx_resolve('" + cid + "', convert_to('x/y/z', 'UTF8'), 0::smallint, false);", ct).ConfigureAwait(false)), "the path resolves to the object");
+                        Check.Equal("x/y/z", Convert.ToString(await DurableTestHelper.ScalarAsync(stack.Db,
+                            "SELECT convert_from(pepperx_object_path(" + oid + ", false), 'UTF8');", ct).ConfigureAwait(false)), "the object's path");
+                        Check.True(await stack.Deletes.DeleteAsync(c, "x/y/z", ct).ConfigureAwait(false), "deleted");
+                        Check.Equal(2L, await EntryCountAsync(stack, cid, ct).ConfigureAwait(false), "y pruned with z; x stays for w");
+                        Check.True(await stack.Deletes.DeleteAsync(c, "x/w", ct).ConfigureAwait(false), "deleted");
+                        Check.Equal(0L, await EntryCountAsync(stack, cid, ct).ConfigureAwait(false), "every implicit folder pruned");
+
+                        // An explicit folder (a zero-byte key ending in '/') stays when its last file goes.
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "keep/", String.Empty, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "keep/f", "file", ct).ConfigureAwait(false);
+                        Check.True(await stack.Deletes.DeleteAsync(c, "keep/f", ct).ConfigureAwait(false), "deleted");
+                        Check.Equal(1L, await EntryCountAsync(stack, cid, ct).ConfigureAwait(false), "the explicit folder stays");
+                        Check.True(await stack.Reads.ReadMetadataAsync(c, "keep/", ct).ConfigureAwait(false) != null, "and reads as its key");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "KeyRenamePlan", "check-keys lists what the migration would rename, by rule, and changes nothing (F20)", (unused, ct) => FreshAsync(async (stack, dbName) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                        await SeedOldKeysAsync(stack, cid, ct).ConfigureAwait(false);
+                        List<KeyRename> plan = await PostgresqlKeyCheck.PlanAsync(TestEnvironment.SettingsFor(dbName), c, ct).ConfigureAwait(false);
+                        Dictionary<string, KeyRename> byOld = new Dictionary<string, KeyRename>(StringComparer.Ordinal);
+                        foreach (KeyRename r in plan) byOld[r.OldKey ?? ("b64:" + r.OldKeyBase64)] = r;
+                        Expect(byOld, "a//b", "a/_/b", KeyRenameRuleEnum.EmptySegment);
+                        Expect(byOld, "/lead", "_/lead", KeyRenameRuleEnum.LeadingSlash);
+                        Expect(byOld, "p/./q", "p/%2E/q", KeyRenameRuleEnum.DotSegment);
+                        Expect(byOld, "clash", "clash.file", KeyRenameRuleEnum.FileDirectoryClash);
+                        Check.True(byOld.ContainsKey("b64:" + Convert.ToBase64String(Encoding.UTF8.GetBytes("n\0l"))), "a NUL key is listed by its bytes");
+                        Check.False(byOld.ContainsKey("folder/"), "a zero-byte key ending in '/' becomes a folder and is not recorded");
+                        Check.False(byOld.ContainsKey("clash/x"), "a key inside the clash keeps its name");
+                        Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM key_renames WHERE container_id = '" + cid + "';", ct).ConfigureAwait(false)), "nothing recorded");
+                        Check.Equal("a//b", Convert.ToString(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT convert_from(object_key, 'UTF8') FROM extents WHERE id = 'f20_" + cid + "_1';", ct).ConfigureAwait(false)), "nothing renamed");
+                    }, ct)),
+
+                    DbTest.StackCase(SuiteId, "KeyRenameApply", "The migration's rename records each key, keeps the object, and the admin list shows it (F20)", (unused, ct) => FreshAsync(async (stack, dbName) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                        await SeedOldKeysAsync(stack, cid, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "taken/_/x", "already there", ct).ConfigureAwait(false);
+                        await DurableTestHelper.ExecAsync(stack.Db, "BEGIN; SELECT set_config('pepperx.ns_bulk', 'on', true); " +
+                            "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location) VALUES " +
+                            "('f20_' || @p0 || '_t', @p0, convert_to('taken//x', 'UTF8'), 'Active', 1, '', 'Distributed', 'x'); COMMIT;", ct, cid).ConfigureAwait(false);
+                        await DurableTestHelper.ExecAsync(stack.Db, "SELECT count(*) FROM pepperx_f20_plan(true);", ct).ConfigureAwait(false);
+
+                        EnumerationResult<KeyRename> page = await stack.Db.KeyRenames!.EnumerateAsync(new KeyRenameQuery { Container = c, MaxResults = 3 }, ct).ConfigureAwait(false);
+                        Check.True(page.TotalRecords >= 6, "every rename recorded: " + page.TotalRecords);
+                        List<KeyRename> all = new List<KeyRename>(page.Objects);
+                        while (!page.EndOfResults)
+                        {
+                            page = await stack.Db.KeyRenames.EnumerateAsync(new KeyRenameQuery { Container = c, MaxResults = 3, ContinuationToken = page.ContinuationToken }, ct).ConfigureAwait(false);
+                            all.AddRange(page.Objects);
+                        }
+                        Check.Equal(page.TotalRecords, (long)all.Count, "pages cover every rename once");
+                        bool takenSeen = false;
+                        foreach (KeyRename r in all)
+                        {
+                            if (r.OldKey == "taken//x")
+                            {
+                                takenSeen = true;
+                                Check.Equal(KeyRenameRuleEnum.TargetTaken, r.Rule, "the renamed key existed");
+                                Check.True(r.NewKey.StartsWith("taken/_/x~", StringComparison.Ordinal), "the old key's hash goes into the name: " + r.NewKey);
+                            }
+                        }
+                        Check.True(takenSeen, "the clash with an existing key is recorded");
+                        EnumerationResult<KeyRename> byRule = await stack.Db.KeyRenames.EnumerateAsync(new KeyRenameQuery { Container = c, Rule = KeyRenameRuleEnum.LeadingSlash }, ct).ConfigureAwait(false);
+                        Check.Equal(1L, byRule.TotalRecords, "filtered by rule");
+                        Check.Equal("_/lead", Convert.ToString(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT convert_from(object_key, 'UTF8') FROM extents WHERE id = 'f20_" + cid + "_2';", ct).ConfigureAwait(false)), "the row has its new key");
+                    }, ct)),
+
+                    Http("RestInvalidKey", "REST refuses a key that cannot be a path with 400 InvalidKey and its context", async (server, ct) =>
+                    {
+                        await CreateContainerAsync(server, "nsrest", ct).ConfigureAwait(false);
+                        using (StringContent body = new StringContent("x"))
+                        {
+                            HttpResponseMessage response = await server.Client.PutAsync("/v1.0/containers/nsrest/object?key=" + Uri.EscapeDataString("a//b"), body, ct).ConfigureAwait(false);
+                            string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                            Check.Equal(400, (int)response.StatusCode, "status: " + text);
+                            Check.True(text.Contains("\"InvalidKey\"", StringComparison.Ordinal), "error InvalidKey: " + text);
+                            Check.True(text.Contains("EmptyPart", StringComparison.Ordinal), "context reason: " + text);
+                        }
+                    }),
+
+                    Http("S3InvalidObjectName", "S3 refuses a key that cannot be a path with 400 InvalidObjectName", async (server, ct) =>
+                    {
+                        using (AmazonS3Client s3 = S3For(server))
+                        {
+                            await s3.PutBucketAsync("nss3", ct).ConfigureAwait(false);
+                            try
+                            {
+                                await s3.PutObjectAsync(new PutObjectRequest { BucketName = "nss3", Key = "a/../b", ContentBody = "x" }, ct).ConfigureAwait(false);
+                                Check.True(false, "the write was accepted");
+                            }
+                            catch (AmazonS3Exception ex)
+                            {
+                                Check.Equal(400, (int)ex.StatusCode, "status");
+                                Check.Equal("InvalidObjectName", ex.ErrorCode, "code");
+                            }
+                            try
+                            {
+                                await s3.PutObjectAsync(new PutObjectRequest { BucketName = "nss3", Key = "dir/", ContentBody = "content" }, ct).ConfigureAwait(false);
+                                Check.True(false, "content under a folder key was accepted");
+                            }
+                            catch (AmazonS3Exception ex)
+                            {
+                                Check.Equal("InvalidObjectName", ex.ErrorCode, "folder content code");
+                            }
+                            await s3.PutObjectAsync(new PutObjectRequest { BucketName = "nss3", Key = "dir/", ContentBody = String.Empty }, ct).ConfigureAwait(false);
+                        }
+                    }),
+
+                    Http("RespInvalidKey", "RESP refuses a key that cannot be a path with ERR invalid key", async (server, ct) =>
+                    {
+                        using (RespPushClient client = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                        {
+                            string reply = await client.CommandAsync("SET", "a//b", "x").ConfigureAwait(false);
+                            Check.True(reply.StartsWith("-ERR invalid key 'a//b': it has an empty part", StringComparison.Ordinal), "SET: " + reply);
+                            reply = await client.CommandAsync("HSET", "", "f", "v").ConfigureAwait(false);
+                            Check.True(reply.StartsWith("-ERR invalid key '': ", StringComparison.Ordinal), "empty key: " + reply);
+                            Check.Equal("+OK\r\n", await client.CommandAsync("SET", "file", "x").ConfigureAwait(false), "a file");
+                            reply = await client.CommandAsync("SET", "file/inner", "x").ConfigureAwait(false);
+                            Check.True(reply.StartsWith("-ERR invalid key 'file/inner': 'file' is a file", StringComparison.Ordinal), "inside a file: " + reply);
+                            reply = await client.CommandAsync("RENAME", "file", "x/../y").ConfigureAwait(false);
+                            Check.True(reply.StartsWith("-ERR invalid key", StringComparison.Ordinal), "RENAME to an invalid key: " + reply);
+                            Check.Equal("$1\r\nx\r\n", await client.CommandAsync("GET", "file").ConfigureAwait(false), "the value stays");
+                        }
+                    })
+                });
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static async Task RefusedAsync(ServiceStack stack, string container, string key, InvalidKeyReasonEnum reason, CancellationToken ct, string content = "x")
+        {
+            try
+            {
+                await UnifiedStorageSuite.WriteAsync(stack, container, key, content, ct).ConfigureAwait(false);
+                Check.True(false, "key '" + key + "' was accepted");
+            }
+            catch (InvalidKeyException ex)
+            {
+                Check.Equal(reason, ex.Reason, "reason for '" + key + "'");
+                Check.Equal(ApiErrorEnum.InvalidKey, ex.ErrorType, "error type");
+                Check.Equal(400, ex.StatusCode, "status");
+            }
+        }
+
+        private static async Task CaseRefusedAsync(ServiceStack stack, string container, string key, CancellationToken ct)
+        {
+            try
+            {
+                await UnifiedStorageSuite.WriteAsync(stack, container, key, "x", ct).ConfigureAwait(false);
+                Check.True(false, "key '" + key + "' was accepted");
+            }
+            catch (NameCaseConflictException ex)
+            {
+                Check.Equal(ApiErrorEnum.NameCaseConflict, ex.ErrorType, "error type for '" + key + "'");
+                Check.Equal(409, ex.StatusCode, "status");
+            }
+        }
+
+        private static async Task<string> ReadTextAsync(ServiceStack stack, string container, string key, CancellationToken ct)
+        {
+            return await UnifiedStorageSuite.ReadAllAsync(stack, container, key, ct).ConfigureAwait(false);
+        }
+
+        // A database of its own: the F20 plan reads every container.
+        private static async Task FreshAsync(Func<ServiceStack, string, Task> body, CancellationToken ct)
+        {
+            string dbName = await PostgresTestFixture.CreateDatabaseAsync(ct).ConfigureAwait(false);
+            string root = StorageTestHelper.NewRoot();
+            try
+            {
+                await using (PepperX.Core.Database.IMetadataDatabaseDriver driver = await PepperX.Core.Database.MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct).ConfigureAwait(false))
+                {
+                    using (ServiceStack stack = await ServiceStack.CreateAsync(driver, root, DeleteCoordinationModeEnum.Cluster, null, ct).ConfigureAwait(false))
+                    {
+                        await body(stack, dbName).ConfigureAwait(false);
+                    }
+                }
+            }
+            finally
+            {
+                StorageTestHelper.Cleanup(root);
+                await PostgresTestFixture.DropDatabaseAsync(dbName, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<long> EntryCountAsync(ServiceStack stack, string containerId, CancellationToken ct)
+        {
+            return Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM entries WHERE container_id = '" + containerId + "';", ct).ConfigureAwait(false));
+        }
+
+        // Rows as a 0.6.x database could hold them, written past the entry triggers.
+        private static Task SeedOldKeysAsync(ServiceStack stack, string containerId, CancellationToken ct)
+        {
+            return DurableTestHelper.ExecAsync(stack.Db, "BEGIN; SELECT set_config('pepperx.ns_bulk', 'on', true); " +
+                "INSERT INTO extents (id, container_id, object_key, state, size_bytes, sha256, storage_driver, storage_location) SELECT 'f20_' || @p0 || '_' || n, @p0, k, 'Active', s, '', 'Distributed', 'x' FROM (VALUES " +
+                "(1, convert_to('a//b', 'UTF8'), 1), (2, convert_to('/lead', 'UTF8'), 1), (3, convert_to('p/./q', 'UTF8'), 1), (4, '\\x6e006c'::bytea, 1), " +
+                "(5, convert_to('clash', 'UTF8'), 1), (6, convert_to('clash/x', 'UTF8'), 1), (7, convert_to('folder/', 'UTF8'), 0)) v(n, k, s); COMMIT;", ct, containerId);
+        }
+
+        private static void Expect(Dictionary<string, KeyRename> byOld, string oldKey, string newKey, KeyRenameRuleEnum rule)
+        {
+            Check.True(byOld.ContainsKey(oldKey), "'" + oldKey + "' is listed");
+            Check.Equal(newKey, byOld[oldKey].NewKey, "new key of '" + oldKey + "'");
+            Check.Equal(rule, byOld[oldKey].Rule, "rule of '" + oldKey + "'");
+        }
+
+        private static TestCaseDescriptor Http(string caseId, string displayName, Func<RestTestServer, CancellationToken, Task> body)
+        {
+            if (!PostgresTestFixture.IsAvailable() && TestTarget.Current != TestTargetEnum.Memory)
+            {
+                return new TestCaseDescriptor(SuiteId, caseId, displayName, _ => Task.CompletedTask, skipReason: "PostgreSQL test database unavailable");
+            }
+            return new TestCaseDescriptor(SuiteId, caseId, displayName, async ct =>
+            {
+                await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, true, false, false, null, ct).ConfigureAwait(false))
+                {
+                    await body(server, ct).ConfigureAwait(false);
+                }
+            });
+        }
+
+        private static async Task CreateContainerAsync(RestTestServer server, string name, CancellationToken ct)
+        {
+            using (StringContent body = new StringContent("{\"Name\":\"" + name + "\"}", Encoding.UTF8, "application/json"))
+            {
+                HttpResponseMessage created = await server.Client.PutAsync("/v1.0/containers", body, ct).ConfigureAwait(false);
+                Check.Equal(201, (int)created.StatusCode, "container created");
+            }
+        }
+
+        private static AmazonS3Client S3For(RestTestServer server)
+        {
+            AmazonS3Config config = new AmazonS3Config
+            {
+                ServiceURL = server.S3ServiceUrl,
+                ForcePathStyle = true,
+                UseHttp = true,
+                AuthenticationRegion = "us-west-1",
+                RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
+                ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
+                MaxErrorRetry = 0
+            };
+            return new AmazonS3Client(new BasicAWSCredentials("pepperx", "pepperx"), config);
+        }
+
+        #endregion
+    }
+}

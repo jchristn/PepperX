@@ -151,6 +151,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         public IStorageConversionMethods? StorageConversion => _StorageConversion;
 
+        /// <inheritdoc />
+        public IKeyRenameMethods? KeyRenames => _KeyRenames;
+
         #endregion
 
         #region Private-Members
@@ -187,6 +190,7 @@ namespace PepperX.Core.Database.Postgresql
         private PostgresqlRebalanceMethods? _Rebalance;
         private PostgresqlStorageAuditMethods? _StorageAudit;
         private PostgresqlStorageConversionMethods? _StorageConversion;
+        private PostgresqlKeyRenameMethods? _KeyRenames;
         private bool _Disposed;
 
         #endregion
@@ -262,6 +266,7 @@ namespace PepperX.Core.Database.Postgresql
             _Rebalance = new PostgresqlRebalanceMethods(_DataSource, _ShardSource);
             _StorageAudit = new PostgresqlStorageAuditMethods(_DataSource, _ShardSource);
             _StorageConversion = new PostgresqlStorageConversionMethods(_DataSource);
+            _KeyRenames = new PostgresqlKeyRenameMethods(_DataSource);
 
             _Logging?.Info(_Header + "initialized");
         }
@@ -455,6 +460,8 @@ namespace PepperX.Core.Database.Postgresql
                     {
                         await using (NpgsqlCommand cmd = new NpgsqlCommand(statement, connection, transaction))
                         {
+                            // A migration that rewrites a large table (the entry tree of 0.7.0) must not stop halfway.
+                            cmd.CommandTimeout = 0;
                             await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                         }
                     }
@@ -471,6 +478,21 @@ namespace PepperX.Core.Database.Postgresql
                 }
 
                 _Logging?.Info(_Header + "applied migration " + migration.Version + " (" + migration.Description + ")");
+                if (migration.Version == PostgresqlNamespaceSchema.MigrationVersion) await LogKeyRenamesAsync(connection, token).ConfigureAwait(false);
+            }
+        }
+
+        // F20: say how many keys the namespace migration renamed, and where to find them.
+        private async Task LogKeyRenamesAsync(NpgsqlConnection connection, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT count(*), count(DISTINCT container_id) FROM key_renames;", connection))
+            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                if (!await reader.ReadAsync(token).ConfigureAwait(false)) return;
+                long keys = reader.GetInt64(0);
+                long containers = reader.GetInt64(1);
+                if (keys == 0) return;
+                _Logging?.Warn(_Header + "migration renamed " + keys + " keys in " + containers + " containers that could not be file paths; GET /v1.0/admin/key-renames lists them");
             }
         }
 

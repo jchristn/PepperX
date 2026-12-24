@@ -18707,6 +18707,351 @@
                 }
               ],
               "id": "c03b9a57-3317-5c90-b7be-f598d4caa652"
+            },
+            {
+              "name": "List key renames",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const page = pm.response.json();",
+                      "pm.test(\"Is a page\", function () { pm.expect(page.Objects).to.be.an(\"array\"); pm.expect(page).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });",
+                      "pm.test(\"Each rename has its fields\", function () { page.Objects.forEach(function (r) { pm.expect(r).to.include.keys([\"Id\", \"ContainerId\", \"ContainerName\", \"NewKey\", \"Rule\", \"RenamedUtc\"]); pm.expect(r.OldKey !== null || r.OldKeyBase64 !== null).to.be.true; }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/key-renames?maxResults=100",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "key-renames"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "100",
+                      "description": "Records on the page, 1 to 1000. Default 100."
+                    },
+                    {
+                      "key": "container",
+                      "value": "{{container}}",
+                      "description": "Only renames in this container (name).",
+                      "disabled": true
+                    },
+                    {
+                      "key": "rule",
+                      "value": "EmptySegment",
+                      "description": "Only this rule: EmptySegment, LeadingSlash, DotSegment, NulByte, LongComponent, FileDirectoryClash, TargetTaken.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "createdAfterUtc",
+                      "value": "2026-01-01T00:00:00Z",
+                      "description": "Only renames after this time.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "createdBeforeUtc",
+                      "value": "2030-01-01T00:00:00Z",
+                      "description": "Only renames before this time.",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "The keys the 0.7.0 migration renamed because they could not be file paths (an empty part, a leading '/', a '.' or '..' part, a NUL byte, a part over 255 bytes, a file and folder clash, or a taken target), ordered by container then old key. OldKey is null and OldKeyBase64 is set when the old key was not text. A Memory-mode controller lists none. Page with continuationToken or skip."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 2,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Id\": \"kre_mz8a0b1c_Pw3Er5Ty7Ui\",\n      \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n      \"ContainerName\": \"telemetry\",\n      \"ObjectId\": 5120,\n      \"OldKey\": \"logs//2026/a.txt\",\n      \"OldKeyBase64\": null,\n      \"NewKey\": \"logs/_/2026/a.txt\",\n      \"Rule\": \"EmptySegment\",\n      \"RenamedUtc\": \"2026-12-21T04:00:12.0000000Z\"\n    },\n    {\n      \"Id\": \"kre_mz8a0b1d_Qx4Fr6Uy8Vi\",\n      \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n      \"ContainerName\": \"telemetry\",\n      \"ObjectId\": 5121,\n      \"OldKey\": null,\n      \"OldKeyBase64\": \"Y2ZnAC94\",\n      \"NewKey\": \"cfg%00/x\",\n      \"Rule\": \"NulByte\",\n      \"RenamedUtc\": \"2026-12-21T04:00:12.0000000Z\"\n    }\n  ]\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/key-renames?maxResults=100",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "key-renames"
+                      ],
+                      "query": [
+                        {
+                          "key": "maxResults",
+                          "value": "100",
+                          "description": "Records on the page, 1 to 1000. Default 100."
+                        },
+                        {
+                          "key": "container",
+                          "value": "{{container}}",
+                          "description": "Only renames in this container (name).",
+                          "disabled": true
+                        },
+                        {
+                          "key": "rule",
+                          "value": "EmptySegment",
+                          "description": "Only this rule: EmptySegment, LeadingSlash, DotSegment, NulByte, LongComponent, FileDirectoryClash, TargetTaken.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "createdAfterUtc",
+                          "value": "2026-01-01T00:00:00Z",
+                          "description": "Only renames after this time.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "createdBeforeUtc",
+                          "value": "2030-01-01T00:00:00Z",
+                          "description": "Only renames before this time.",
+                          "disabled": true
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "5e9b0fa7-d39a-52be-9ec4-4d2efcf1da1c"
+            },
+            {
+              "name": "List key renames as CSV",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "pm.test(\"Is CSV\", function () { pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv'); });",
+                      "pm.test(\"Header row first\", function () { pm.expect(pm.response.text().split('\\n')[0]).to.eql('container,old_key,old_key_base64,new_key,rule,renamed_utc'); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "text/csv"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/key-renames",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "key-renames"
+                  ],
+                  "query": [
+                    {
+                      "key": "container",
+                      "value": "{{container}}",
+                      "description": "Only renames in this container (name).",
+                      "disabled": true
+                    },
+                    {
+                      "key": "rule",
+                      "value": "EmptySegment",
+                      "description": "Only this rule: EmptySegment, LeadingSlash, DotSegment, NulByte, LongComponent, FileDirectoryClash, TargetTaken.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "createdAfterUtc",
+                      "value": "2026-01-01T00:00:00Z",
+                      "description": "Only renames after this time.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "createdBeforeUtc",
+                      "value": "2030-01-01T00:00:00Z",
+                      "description": "Only renames before this time.",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "The same list as CSV: every matching rename, unpaged, header row first (container,old_key,old_key_base64,new_key,rule,renamed_utc). Fields with a comma, quote, or line break are quoted. The filters apply; maxResults, skip, and continuationToken do not."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "text",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "text/csv"
+                    }
+                  ],
+                  "body": "container,old_key,old_key_base64,new_key,rule,renamed_utc\ntelemetry,logs//2026/a.txt,,logs/_/2026/a.txt,EmptySegment,2026-12-21T04:00:12.0000000Z\ntelemetry,,Y2ZnAC94,cfg%00/x,NulByte,2026-12-21T04:00:12.0000000Z\n",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [
+                      {
+                        "key": "Accept",
+                        "value": "text/csv"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/key-renames",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "key-renames"
+                      ],
+                      "query": [
+                        {
+                          "key": "container",
+                          "value": "{{container}}",
+                          "description": "Only renames in this container (name).",
+                          "disabled": true
+                        },
+                        {
+                          "key": "rule",
+                          "value": "EmptySegment",
+                          "description": "Only this rule: EmptySegment, LeadingSlash, DotSegment, NulByte, LongComponent, FileDirectoryClash, TargetTaken.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "createdAfterUtc",
+                          "value": "2026-01-01T00:00:00Z",
+                          "description": "Only renames after this time.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "createdBeforeUtc",
+                          "value": "2030-01-01T00:00:00Z",
+                          "description": "Only renames before this time.",
+                          "disabled": true
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "6f3886e4-2fa5-55c6-9f9a-650627e19851"
+            },
+            {
+              "name": "Enumerate key renames",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const page = pm.response.json();",
+                      "pm.test(\"Is a page\", function () { pm.expect(page.Objects).to.be.an(\"array\"); pm.expect(page).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });",
+                      "pm.test(\"Each rename has its fields\", function () { page.Objects.forEach(function (r) { pm.expect(r).to.include.keys([\"Id\", \"ContainerId\", \"ContainerName\", \"NewKey\", \"Rule\", \"RenamedUtc\"]); pm.expect(r.OldKey !== null || r.OldKeyBase64 !== null).to.be.true; }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/key-renames/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "key-renames",
+                    "enumerate"
+                  ]
+                },
+                "description": "The POST form: a KeyRenameQuery in the body, with the names of the GET filters in PascalCase (Container, Rule, CreatedAfterUtc, CreatedBeforeUtc, MaxResults, Skip, ContinuationToken). Every field is optional.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Container\": \"{{container}}\",\n  \"MaxResults\": 100\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Id\": \"kre_mz8a0b1c_Pw3Er5Ty7Ui\",\n      \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n      \"ContainerName\": \"telemetry\",\n      \"ObjectId\": 5120,\n      \"OldKey\": \"logs//2026/a.txt\",\n      \"OldKeyBase64\": null,\n      \"NewKey\": \"logs/_/2026/a.txt\",\n      \"Rule\": \"EmptySegment\",\n      \"RenamedUtc\": \"2026-12-21T04:00:12.0000000Z\"\n    }\n  ]\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/key-renames/enumerate",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "key-renames",
+                        "enumerate"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Container\": \"{{container}}\",\n  \"MaxResults\": 100\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "d92d78db-5673-575d-951c-285636a27302"
             }
           ]
         },

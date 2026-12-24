@@ -25,13 +25,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         #region Private-Members
 
         internal const string Columns = "id, container_id, object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns;
+
+        /// <summary>
+        /// <see cref="Columns"/> with the requested key (<c>@key</c>) in place of the key the row was written under: a row read
+        /// by key reports the key it was read by, whatever renames happened since it was written (FP3.1).
+        /// </summary>
+        internal const string KeyedColumns = "id, container_id, @key AS object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns;
+
+        /// <summary>
+        /// <see cref="Columns"/> with the current key of the row's object (built from the entry tree) in place of the key it was
+        /// written under, which it keeps when the object has no entry.
+        /// </summary>
+        internal const string CurrentKeyColumns = "id, container_id, " + NamespaceSql.CurrentKey + " AS object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns;
+
+        /// <summary>
+        /// <see cref="Columns"/> for a join of <c>unnest(@keys) u(k)</c> with <c>extents</c>: each row reports the key it was read by.
+        /// </summary>
+        internal const string ManyKeyedColumns = "id, container_id, u.k AS object_key, state, size_bytes, sha256, md5, etag, content_type, storage_driver, storage_location, has_metadata_object, created_utc, last_update_utc, expires_utc, value_type, version, member_count, member_bytes, snapshot_utc, encoding_hint, source_extent_id, file_extent_id, version_id, version_seq, is_delete_marker, noncurrent_since_utc, " + PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns;
         private const string _Live = "(expires_utc IS NULL OR expires_utc > now())";
         private const string _ExpiredFlag = "(expires_utc IS NOT NULL AND expires_utc <= now()) AS expired";
         private const string _UniqueViolation = "23505";
         private const string _DeadlockDetected = "40P01";
         private const string _SerializationFailure = "40001";
         // True when no newer version (object or marker) of the row's key exists (ListObjectVersions IsLatest).
-        private const string _IsLatest = "NOT EXISTS (SELECT 1 FROM extents n WHERE n.container_id = e.container_id AND n.object_key = e.object_key AND n.version_seq > e.version_seq AND n.state IN ('Active', 'Noncurrent', 'DeleteMarker'))";
+        private const string _IsLatest = "NOT EXISTS (SELECT 1 FROM extents n WHERE n.object_id = e.object_id AND n.version_seq > e.version_seq AND n.state IN ('Active', 'Noncurrent', 'DeleteMarker'))";
         // Key locks one sweep statement takes: PostgreSQL's lock table holds about 6,400 at its default settings.
         private const int _SweepLocks = 500;
         private static readonly Serialization.PepperXSerializer _Json = new Serialization.PepperXSerializer();
@@ -97,6 +114,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await AdjustCountersAsync(connection, tx, extent.ContainerId, 1, extent.SizeBytes, token).ConfigureAwait(false);
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
+                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation)
                 {
                     await tx.RollbackAsync(token).ConfigureAwait(false);
@@ -124,7 +146,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             Extent? extent = null;
             bool expired = false;
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + Columns + ", " + _ExpiredFlag + " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' LIMIT 1;"))
+                "SELECT " + KeyedColumns + ", " + _ExpiredFlag + " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -175,7 +197,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (key == null) throw new ArgumentNullException(nameof(key));
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + _ExpiredFlag + " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' LIMIT 1;"))
+                "SELECT " + _ExpiredFlag + " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -215,8 +237,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     batch.BatchCommands.Add(advisory);
 
                     NpgsqlBatchCommand tombstone = new NpgsqlBatchCommand(
-                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active'" +
-                        (liveOnly ? " AND " + _Live : "") + " RETURNING " + Columns + ";");
+                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active'" +
+                        (liveOnly ? " AND " + _Live : "") + " RETURNING " + KeyedColumns + ";");
                     tombstone.Parameters.AddWithValue("cid", containerId);
                     tombstone.Parameters.Add(PostgresqlKeys.Param("key", key));
                     batch.BatchCommands.Add(tombstone);
@@ -301,7 +323,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     long oldVersion = -1;
 
                     await using (NpgsqlCommand tombstone = new NpgsqlCommand(
-                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active' RETURNING id, size_bytes, version, created_utc, " +
+                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.WriteKey + " AND state = 'Active' RETURNING id, size_bytes, version, created_utc, " +
                         PostgresqlContentColumns.Columns + ";",
                         connection, tx))
                     {
@@ -332,6 +354,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     result.Replaced = oldId != null;
                     if (oldId != null) result.ReclaimedIds.Add(oldId);
                     return result;
+                }
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
+                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
                 {
@@ -394,6 +421,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     result.Reclaimed = outcome.AllReclaimed();
                     result.Marker = outcome.Marker;
                     return result;
+                }
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
+                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
                 }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
                 {
@@ -466,8 +498,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             bool expired = false;
             bool latest = false;
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + PrefixColumns() + ", (e.state = 'Active' AND e.expires_utc IS NOT NULL AND e.expires_utc <= now()) AS expired, " + _IsLatest + " AS is_latest " +
-                "FROM extents e WHERE e.container_id = @cid AND e.object_key = @key AND e.version_id = @vid AND e.state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
+                "SELECT " + PrefixKeyedColumns() + ", (e.state = 'Active' AND e.expires_utc IS NOT NULL AND e.expires_utc <= now()) AS expired, " + _IsLatest + " AS is_latest " +
+                "FROM extents e WHERE " + NamespaceSql.HistoryKeyE + " AND e.version_id = @vid AND e.state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
                 "ORDER BY e.version_seq DESC LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -612,7 +644,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     Extent? target = null;
                     bool latest = false;
                     await using (NpgsqlCommand select = new NpgsqlCommand(
-                        "SELECT " + PrefixColumns() + ", " + _IsLatest + " AS is_latest FROM extents e WHERE e.container_id = @cid AND e.object_key = @key AND e.version_id = @vid " +
+                        "SELECT " + PrefixKeyedColumns() + ", " + _IsLatest + " AS is_latest FROM extents e WHERE " + NamespaceSql.HistoryKeyE + " AND e.version_id = @vid " +
                         "AND ((e.state = 'Active' AND (e.expires_utc IS NULL OR e.expires_utc > now())) OR e.state IN ('Noncurrent', 'DeleteMarker')) " +
                         "ORDER BY e.version_seq DESC LIMIT 1 FOR UPDATE OF e;", connection, tx))
                     {
@@ -674,6 +706,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     result.Removed = target;
                     return result;
                 }
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
+                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                }
                 catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
                 {
                     await tx.RollbackAsync(token).ConfigureAwait(false);
@@ -697,7 +734,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             string sql =
                 "WITH ranked AS (" +
-                "  SELECT id, noncurrent_since_utc, row_number() OVER (PARTITION BY object_key ORDER BY version_seq DESC) AS rn " +
+                "  SELECT id, noncurrent_since_utc, row_number() OVER (PARTITION BY object_id ORDER BY version_seq DESC) AS rn " +
                 "  FROM extents WHERE container_id = @cid AND state = 'Noncurrent'" +
                 "), candidates AS (" +
                 "  SELECT e.id FROM extents e JOIN ranked r ON r.id = e.id WHERE " + String.Join(" AND ", conditions) +
@@ -737,7 +774,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             string sql =
                 "WITH c AS (" +
                 "  SELECT m.id FROM extents m WHERE m.container_id = @cid AND m.state = 'DeleteMarker' AND NOT EXISTS (" +
-                "    SELECT 1 FROM extents o WHERE o.container_id = m.container_id AND o.object_key = m.object_key AND o.state IN ('Active', 'Noncurrent')) " +
+                "    SELECT 1 FROM extents o WHERE o.object_id = m.object_id AND o.state IN ('Active', 'Noncurrent')) " +
                 "  ORDER BY m.version_seq ASC LIMIT @limit FOR UPDATE SKIP LOCKED" +
                 "), d AS (" +
                 "  DELETE FROM extents e USING c WHERE e.id = c.id AND e.state = 'DeleteMarker' RETURNING " + PrefixColumns() +
@@ -967,7 +1004,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                 Extent? extent = null;
                 await using (NpgsqlCommand select = new NpgsqlCommand(
-                    "SELECT " + Columns + " FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;",
+                    "SELECT " + KeyedColumns + " FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;",
                     connection, tx))
                 {
                     select.Parameters.AddWithValue("cid", containerId);
@@ -1094,8 +1131,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(
                     "UPDATE extents SET mode = @pmode, uid = @puid, gid = @pgid, dos_attributes = @pdos, atime_utc = COALESCE(@patime, atime_utc), " +
                     "mtime_utc = COALESCE(@pmtime, mtime_utc), birth_utc = COALESCE(birth_utc, created_utc), ctime_utc = now(), version = version + 1, " +
-                    "last_update_utc = now(), manifested = true WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND value_type = 0 " +
-                    "RETURNING " + Columns + ";", connection, tx))
+                    "last_update_utc = now(), manifested = true WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND value_type = 0 " +
+                    "RETURNING " + KeyedColumns + ";", connection, tx))
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -1319,7 +1356,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // and a delete marker is added.
             List<KeyValuePair<string, string>> keys = new List<KeyValuePair<string, string>>();
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT e.container_id, e.object_key FROM extents e JOIN containers c ON c.id = e.container_id " +
+                "SELECT e.container_id, " + NamespaceSql.CurrentKeyE + " FROM extents e JOIN containers c ON c.id = e.container_id " +
                 "WHERE e.state = 'Active' AND e.expires_utc IS NOT NULL AND e.expires_utc <= now() AND c.versioning_state <> 'Unversioned' " +
                 "ORDER BY e.expires_utc ASC LIMIT @limit;"))
             {
@@ -1390,7 +1427,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 // Re-order the key's versions: the current version newest, the rest by creation time.
                 List<string> ordered = new List<string>();
                 await using (NpgsqlCommand list = new NpgsqlCommand(
-                    "SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
+                    "SELECT id FROM extents WHERE " + NamespaceSql.HistoryKey + " AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
                     "ORDER BY (state = 'Active'), created_utc, version_seq;", connection, tx))
                 {
                     list.Parameters.AddWithValue("cid", containerId);
@@ -1426,7 +1463,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
                 await using (NpgsqlCommand find = new NpgsqlCommand(
-                    "UPDATE extents SET last_update_utc = now() WHERE id = (SELECT id FROM extents WHERE container_id = @cid AND object_key = @key AND version_id = @vid AND state = 'Noncurrent' LIMIT 1 FOR UPDATE) RETURNING id;",
+                    "UPDATE extents SET last_update_utc = now() WHERE id = (SELECT id FROM extents WHERE " + NamespaceSql.HistoryKey + " AND version_id = @vid AND state = 'Noncurrent' LIMIT 1 FOR UPDATE) RETURNING id;",
                     connection, tx))
                 {
                     find.Parameters.AddWithValue("cid", containerId);
@@ -1489,7 +1526,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static async Task<bool> IsCurrentVersionAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, string versionId, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT 1 FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND version_id = @vid AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1;",
+                "SELECT 1 FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND version_id = @vid AND (expires_utc IS NULL OR expires_utc > now()) LIMIT 1;",
                 connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -1515,14 +1552,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
             {
-                NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.SnapshotQueries.FenceAndKeyLock);
+                NpgsqlBatchCommand advisory = new NpgsqlBatchCommand(Queries.SnapshotQueries.FenceKeyAndFolderLock);
                 advisory.Parameters.AddWithValue("fence", containerId);
                 advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
+                advisory.Parameters.Add(PostgresqlKeys.Param("key", key));
                 batch.BatchCommands.Add(advisory);
                 if (condition != null)
                 {
                     NpgsqlBatchCommand current = new NpgsqlBatchCommand(
-                        "SELECT id, version FROM extents WHERE container_id = @cid AND object_key = @key AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;");
+                        "SELECT id, version FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND " + _Live + " LIMIT 1 FOR UPDATE;");
                     current.Parameters.AddWithValue("cid", containerId);
                     current.Parameters.Add(PostgresqlKeys.Param("key", key));
                     batch.BatchCommands.Add(current);
@@ -1575,8 +1613,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                 Extent? extent = null;
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                    "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active'" +
-                    (liveOnly ? " AND " + _Live : "") + " RETURNING " + Columns + ";",
+                    "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active'" +
+                    (liveOnly ? " AND " + _Live : "") + " RETURNING " + KeyedColumns + ";",
                     connection, tx))
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
@@ -1606,10 +1644,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// </summary>
         internal static async Task LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, CancellationToken token)
         {
-            await using (NpgsqlCommand advisory = new NpgsqlCommand(Queries.SnapshotQueries.FenceAndKeyLock, connection, tx))
+            await using (NpgsqlCommand advisory = new NpgsqlCommand(Queries.SnapshotQueries.FenceKeyAndFolderLock, connection, tx))
             {
                 advisory.Parameters.AddWithValue("fence", containerId);
                 advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
+                advisory.Parameters.Add(PostgresqlKeys.Param("key", key));
                 await advisory.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
@@ -1617,7 +1656,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private async Task<long> ReadVersionSequenceAsync(string containerId, string key, string versionId, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT version_seq FROM extents WHERE container_id = @cid AND object_key = @key AND version_id = @vid AND state IN ('Active', 'Noncurrent', 'DeleteMarker') ORDER BY version_seq DESC LIMIT 1;"))
+                "SELECT version_seq FROM extents WHERE " + NamespaceSql.HistoryKey + " AND version_id = @vid AND state IN ('Active', 'Noncurrent', 'DeleteMarker') ORDER BY version_seq DESC LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -1709,7 +1748,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             long size = -1;
             long version = -1;
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE container_id = @cid AND object_key = @key AND state = 'Active' " +
+                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' " +
                 "AND expires_utc IS NOT NULL AND expires_utc <= now() RETURNING size_bytes, version;", connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -1786,6 +1825,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 if (promote != null && promote.RecordsAffected != extent.CommitDataExtents!.Count)
                     throw new ConcurrentModificationException("A data extent of key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' was reclaimed before the write committed; retry the operation.");
             }
+        }
+
+        private static string PrefixKeyedColumns()
+        {
+            return PrefixColumns().Replace("e.object_key,", "@key AS object_key,", StringComparison.Ordinal);
         }
 
         private static string PrefixColumns()

@@ -1669,6 +1669,8 @@ gets the status without a body, as every `HEAD` error does. Warden adds a few of
 | `S3.AllowAnonymous` false: a header-signed body over 2,147,483,591 bytes without `x-amz-content-sha256` | `EntityTooLarge` | 400 |
 | `S3.AllowAnonymous` false: a body that does not match its `x-amz-content-sha256` hex digest (nothing stored) | `XAmzContentSHA256Mismatch` | 400 |
 | A key containing NUL on `PutObject`, `CopyObject`, or `CreateMultipartUpload` | `InvalidArgument` | 400 |
+| A key that cannot be a file path (PepperX `InvalidKey`): an empty part between two slashes, a leading `/`, a `.` or `..` part, a part over 255 bytes, a folder that is a file or the reverse, or content under a key ending in `/`. Refused before the body is read; the message is PepperX's (`Key 'a//b' cannot be a file path: ...`), see [File-path errors](REST_API.md#file-path-errors) | `InvalidObjectName` | 400 |
+| A key that differs only in case from a name in the same folder of a case-insensitive container (PepperX `NameCaseConflict`), with PepperX's message. S3 has no closer code | `OperationAborted` | 409 |
 | Malformed request (a bad expiry or directive value, a malformed `x-amz-copy-source`, a bad `max-keys`), malformed envelope (`InvalidValueEnvelope`), or invalid expiry metadata | `InvalidArgument` | 400 |
 | User metadata over `Storage.MaxUserMetadataBytes` (2 KB by default) on `PutObject`, `CopyObject` `REPLACE`, or `CreateMultipartUpload` | `MetadataTooLarge` | 400 |
 | A malformed or reserved (`pepperx-`) user metadata name, a control character in a value, user metadata or a content header on a structured write (the message names the header), or a control character in a `response-*` parameter | `InvalidArgument` | 400 |

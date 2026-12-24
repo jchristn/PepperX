@@ -804,6 +804,26 @@ shards on them were not rebuilt elsewhere, and `purgeOrphanShards` (`confirm: tr
 
 `read...` methods resolve to null and `deleteProtectionPolicy` to false for an ID that does not exist; the others throw.
 
+## Key renames and file-path errors
+
+From 0.7.0 every key must also be a file path. The 0.7.0 migration renames the keys that cannot be (an empty part, a leading `/`, a
+`.` or `..` part, a NUL byte, a part over 255 bytes, a file and folder clash, or a taken target) and records each rename.
+`PepperXClient` lists the records ([Key renames](../../docs/REST_API.md#key-renames)); a Memory-mode node lists none:
+
+```ts
+const page = await client.enumerateKeyRenames({ container: 'shop', rule: 'NulByte' });
+for await (const rename of client.allKeyRenames({ container: 'shop' })) {
+  console.log(rename.oldKey ?? `base64:${rename.oldKeyBase64}`, '->', rename.newKey, rename.rule);
+}
+const csv = await client.exportKeyRenamesCsv({ container: 'shop' }); // header row first, unpaged
+```
+
+`exportKeyRenamesCsv` applies `container`, `rule`, `createdAfterUtc`, and `createdBeforeUtc` and ignores paging.
+
+The file-path errors throw subclasses of `PepperXError`: `InvalidKeyError` (400; `key`, `reason`, and `part` from the error's
+`Context`), `AlreadyExistsError`, `NotADirectoryError`, `IsADirectoryError`, `NotAFileError`, `RenameCycleError`, and
+`NameCaseConflictError` (409 each).
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):

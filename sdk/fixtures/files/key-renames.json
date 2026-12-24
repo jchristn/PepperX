@@ -1,0 +1,119 @@
+{
+  "Description": "Key renames and the file-path error codes: the REST requests of enumerate and CSV export, a page with every field of KeyRename set (one text key, one key that is not text), the CSV the node answers, and one error body for each new ApiErrorEnum value. The C#, JavaScript, and Python unit tests all run it.",
+  "Enumerate": {
+    "Rest": {
+      "Method": "POST",
+      "Path": "/v1.0/admin/key-renames/enumerate"
+    },
+    "Request": {
+      "MaxResults": 25,
+      "Skip": 0,
+      "Ordering": "CreatedAscending",
+      "CaseInsensitive": false,
+      "Container": "shop",
+      "Rule": "NulByte"
+    }
+  },
+  "Csv": {
+    "Rest": {
+      "Method": "GET",
+      "Path": "/v1.0/admin/key-renames?container=shop&rule=NulByte",
+      "Accept": "text/csv"
+    },
+    "Body": "container,old_key,old_key_base64,new_key,rule,renamed_utc\nshop,logs//2026/a.txt,,logs/_/2026/a.txt,EmptySegment,2026-12-21T04:00:12.0000000Z\nshop,,Y2ZnAC94,cfg%00/x,NulByte,2026-12-21T04:00:12.0000000Z\n"
+  },
+  "Page": {
+    "Success": true,
+    "MaxResults": 25,
+    "EndOfResults": true,
+    "TotalRecords": 2,
+    "RecordsRemaining": 0,
+    "Objects": [
+      {
+        "Id": "kre_mz8a0b1c_Pw3Er5Ty7Ui",
+        "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+        "ContainerName": "shop",
+        "ObjectId": 5120,
+        "OldKey": "logs//2026/a.txt",
+        "OldKeyBase64": null,
+        "NewKey": "logs/_/2026/a.txt",
+        "Rule": "EmptySegment",
+        "RenamedUtc": "2026-12-21T04:00:12.0000000Z"
+      },
+      {
+        "Id": "kre_mz8a0b1d_Qx4Fr6Uy8Vi",
+        "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+        "ContainerName": "shop",
+        "ObjectId": null,
+        "OldKey": null,
+        "OldKeyBase64": "Y2ZnAC94",
+        "NewKey": "cfg%00/x",
+        "Rule": "NulByte",
+        "RenamedUtc": "2026-12-21T04:00:12.0000000Z"
+      }
+    ]
+  },
+  "Errors": [
+    {
+      "Exception": "InvalidKey",
+      "Body": {
+        "Error": "InvalidKey",
+        "Message": "Key 'logs//a.txt' cannot be a file path: it has an empty part between two slashes; write 'a/b' or name the part.",
+        "StatusCode": 400,
+        "Context": {
+          "Key": "logs//a.txt",
+          "Reason": "EmptyPart",
+          "Part": ""
+        }
+      }
+    },
+    {
+      "Exception": "AlreadyExists",
+      "Body": {
+        "Error": "AlreadyExists",
+        "Message": "'b.txt' already exists in 'a' (object 5121). Choose another name, or pass Replace: true to rename over it.",
+        "StatusCode": 409
+      }
+    },
+    {
+      "Exception": "NotADirectory",
+      "Body": {
+        "Error": "NotADirectory",
+        "Message": "'a/b.txt' is a file, so nothing can be inside it.",
+        "StatusCode": 409
+      }
+    },
+    {
+      "Exception": "IsADirectory",
+      "Body": {
+        "Error": "IsADirectory",
+        "Message": "'a' is a folder. Read and write files; list a folder with GET .../fs/objects/5120/entries.",
+        "StatusCode": 409
+      }
+    },
+    {
+      "Exception": "NotAFile",
+      "Body": {
+        "Error": "NotAFile",
+        "Message": "'cart' is a Hash value, read-only as a file. Change it over RESP or the value routes.",
+        "StatusCode": 409
+      }
+    },
+    {
+      "Exception": "RenameCycle",
+      "Body": {
+        "Error": "RenameCycle",
+        "Message": "Cannot move 'a' into 'a/b', which is inside it.",
+        "StatusCode": 409
+      }
+    },
+    {
+      "Exception": "NameCaseConflict",
+      "Body": {
+        "Error": "NameCaseConflict",
+        "Message": "'docs/Readme.md' differs only in case from a name that exists in its folder. Container 'shop' treats them as the same name.",
+        "StatusCode": 409
+      }
+    }
+  ]
+}

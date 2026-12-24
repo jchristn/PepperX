@@ -49,6 +49,8 @@ namespace Test.Shared.Suites
         private static readonly string _BaseId = "EmptyKeys";
         private static readonly string _NoPostgres = "PostgreSQL test database unavailable";
         private static readonly TimeSpan _Wait = TimeSpan.FromSeconds(10);
+        private static readonly HashSet<string> _StillValid = new HashSet<string>(StringComparer.Ordinal) { "T-EMK-29", "T-EMK-30" };
+        private static readonly string _RetiredReason = "0.7.0 (F15): the empty key cannot be a file path and is refused; see FsNamespace";
 
         #endregion
 
@@ -61,7 +63,7 @@ namespace Test.Shared.Suites
         /// <returns>Suite descriptor.</returns>
         public static TestSuiteDescriptor Build(TestTargetEnum target)
         {
-            TestSuiteDescriptor suite = new TestSuiteDescriptor(_BaseId, "The empty key (T-EMK-01 to T-EMK-41)", Cases(target));
+            TestSuiteDescriptor suite = new TestSuiteDescriptor(_BaseId, "The empty key (T-EMK-01 to T-EMK-41)", Retired(Cases(target)));
             return TestTarget.Retarget(suite, target);
         }
 
@@ -99,6 +101,19 @@ EXISTS """"
         #endregion
 
         #region Private-Methods
+
+        // 0.7.0 (FILE_PROTOCOLS_PLAN.md F15): a key must be a file path, so the empty key is refused on every protocol
+        // (FsNamespace.InvalidKeysRefused, FsNamespace.RespInvalidKey). Only the cases that expect the refusal still run.
+        private static List<TestCaseDescriptor> Retired(List<TestCaseDescriptor> cases)
+        {
+            List<TestCaseDescriptor> kept = new List<TestCaseDescriptor>();
+            foreach (TestCaseDescriptor c in cases)
+            {
+                if (_StillValid.Contains(c.CaseId) || c.IsSkipped) kept.Add(c);
+                else kept.Add(new TestCaseDescriptor(c.SuiteId, c.CaseId, c.DisplayName, _ => Task.CompletedTask, c.Tags, _RetiredReason));
+            }
+            return kept;
+        }
 
         private static List<TestCaseDescriptor> Cases(TestTargetEnum target)
         {

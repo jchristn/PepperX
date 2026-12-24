@@ -621,7 +621,7 @@ namespace PepperX.Core.Database.Postgresql
             string writer = String.Empty;
             NpgsqlTid first = default;
             NpgsqlTid last = default;
-            await s.ExecuteAsync(EngineQueries.InStoredOrder, token).ConfigureAwait(false);
+            await s.ExecuteAsync(EngineQueries.InStoredOrder + EngineQueries.EntriesBulkOn, token).ConfigureAwait(false);
             await using (NpgsqlCommand cmd = s.Command(EngineQueries.TombstoneContainer))
             {
                 cmd.CommandTimeout = 0;
@@ -640,7 +640,17 @@ namespace PepperX.Core.Database.Postgresql
                     }
                 }
             }
-            await s.ExecuteAsync(EngineQueries.InAnyOrder, token).ConfigureAwait(false);
+            await s.ExecuteAsync(EngineQueries.InAnyOrder + EngineQueries.EntriesBulkOff, token).ConfigureAwait(false);
+            if (count > 0)
+            {
+                // The tombstoned rows skipped the per-row entry triggers; their names go in one pass (FP3.1).
+                await using (NpgsqlCommand cmd = s.Command(EngineQueries.SweepEntries))
+                {
+                    cmd.CommandTimeout = 0;
+                    cmd.Parameters.AddWithValue("cid", container.Id);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+            }
 
             if (count > 0)
             {
@@ -724,19 +734,19 @@ namespace PepperX.Core.Database.Postgresql
         private async Task FlushVersionedAsync(PostgresqlEngineSession s, DataTypeContainer container, CancellationToken token)
         {
             const int batchSize = 500;
-            string? after = null;
+            long after = 0;
             Cache.Get(container.Id)?.Clear();
             while (true)
             {
                 token.ThrowIfCancellationRequested();
                 List<Extent> batch = new List<Extent>();
-                string sql = "SELECT " + PostgresqlExtentMethods.Columns + " FROM extents WHERE container_id = @cid AND state = 'Active'" +
-                    (after != null ? " AND object_key > @after" : "") + " ORDER BY object_key ASC LIMIT @limit;";
+                string sql = "SELECT " + PostgresqlExtentMethods.CurrentKeyColumns + " FROM extents WHERE container_id = @cid AND state = 'Active' AND object_id > @after " +
+                    "ORDER BY object_id ASC LIMIT @limit;";
                 await using (NpgsqlCommand cmd = s.Command(sql))
                 {
                     cmd.Parameters.AddWithValue("cid", container.Id);
                     cmd.Parameters.AddWithValue("limit", batchSize);
-                    if (after != null) cmd.Parameters.Add(PostgresqlKeys.Param("after", after));
+                    cmd.Parameters.AddWithValue("after", after);
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         while (await reader.ReadAsync(token).ConfigureAwait(false)) batch.Add(Converters.ReadExtent(reader));
@@ -745,7 +755,7 @@ namespace PepperX.Core.Database.Postgresql
 
                 foreach (Extent row in batch)
                 {
-                    after = row.Key;
+                    after = row.ObjectId;
                     bool expired = row.ExpiresUtc.HasValue && row.ExpiresUtc.Value <= s.Now;
                     bool removed = await s.DeleteAsync(container, row, false, null, token).ConfigureAwait(false);
                     if (removed) s.QueueEvent(expired ? ObjectEventTypeEnum.Expired : ObjectEventTypeEnum.Deleted, container, row, "flushdb");

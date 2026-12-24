@@ -370,7 +370,7 @@ namespace PepperX.Core.Database.Postgresql
                 if (_CommandHasSavepoint) batch.BatchCommands.Add(new NpgsqlBatchCommand(EngineQueries.Savepoint));
                 if (read)
                 {
-                    NpgsqlBatchCommand rows = new NpgsqlBatchCommand("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere);
+                    NpgsqlBatchCommand rows = new NpgsqlBatchCommand(EngineQueries.ReadLiveMany);
                     AddLookup(rows.Parameters, container, keys!);
                     batch.BatchCommands.Add(rows);
                 }
@@ -1113,7 +1113,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
             }
 
-            await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveWhere))
+            await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.KeyedColumns + EngineQueries.ReadLiveWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -1142,7 +1142,7 @@ namespace PepperX.Core.Database.Postgresql
             if (keys.Count == 0) return rows;
             if (!TakePrefetched(container, keys, rows))
             {
-                await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.Columns + EngineQueries.ReadLiveManyWhere))
+                await using (NpgsqlCommand cmd = Command(EngineQueries.ReadLiveMany))
                 {
                     AddLookup(cmd.Parameters, container, keys);
                     await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
@@ -2375,7 +2375,7 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             List<Extent> prior = new List<Extent>();
-            await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.Columns + ";"))
+            await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.KeyedColumns + ";"))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));

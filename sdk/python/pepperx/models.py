@@ -52,6 +52,21 @@ class ApiError(str, Enum):
     setting."""
     CLUSTER_UPGRADE_REQUIRED = "ClusterUpgradeRequired"
     """An older node in the cluster refuses the operation (409); upgrade every node first."""
+    INVALID_KEY = "InvalidKey"
+    """The key cannot be a file path (400); raised as :class:`~pepperx.InvalidKeyError`, whose ``key``, ``reason``, and
+    ``part`` come from the error's ``Context``."""
+    ALREADY_EXISTS = "AlreadyExists"
+    """The name already exists in its folder (409); choose another name, or rename with ``replace``."""
+    NOT_A_DIRECTORY = "NotADirectory"
+    """A path goes through a file as if it were a folder (409)."""
+    IS_A_DIRECTORY = "IsADirectory"
+    """The path is a folder where a file was expected (409)."""
+    NOT_A_FILE = "NotAFile"
+    """The path is a structured value or a link where a file was expected (409)."""
+    RENAME_CYCLE = "RenameCycle"
+    """A folder cannot move into itself or one of its descendants (409)."""
+    NAME_CASE_CONFLICT = "NameCaseConflict"
+    """A case-insensitive container already holds a name that differs only in case (409)."""
 
     @staticmethod
     def parse(value: str | None) -> ApiError:
@@ -4171,3 +4186,121 @@ class OrphanShardQuery(EnumerationQuery):
             )
         )
         return body
+
+
+class KeyRenameRule(str, Enum):
+    """Why the 0.7.0 migration renamed a key. The rule reported is the first that applied."""
+
+    EMPTY_SEGMENT = "EmptySegment"
+    """An empty part between two slashes became ``_``."""
+    LEADING_SLASH = "LeadingSlash"
+    """A leading ``/`` became ``_/``."""
+    DOT_SEGMENT = "DotSegment"
+    """A ``.`` or ``..`` part became ``%2E`` or ``%2E%2E``."""
+    NUL_BYTE = "NulByte"
+    """A NUL byte became ``%00``."""
+    LONG_COMPONENT = "LongComponent"
+    """A part over 255 bytes was cut and given a hash of the whole part."""
+    FILE_DIRECTORY_CLASH = "FileDirectoryClash"
+    """A key that other keys use as a folder became ``name.file``."""
+    TARGET_TAKEN = "TargetTaken"
+    """The renamed key already existed, so ``~`` and the first 8 hex digits of the old key's SHA-256 went before the
+    extension."""
+
+
+class InvalidKeyReason(str, Enum):
+    """Why a key cannot be a file path, as :class:`~pepperx.InvalidKeyError` reports it."""
+
+    EMPTY_PART = "EmptyPart"
+    """The key is empty, or has an empty part between two slashes."""
+    LEADING_SLASH = "LeadingSlash"
+    """The key starts with a slash."""
+    DOT_PART = "DotPart"
+    """A part is ``.`` or ``..``."""
+    NUL_BYTE = "NulByte"
+    """The key contains a NUL byte."""
+    LONG_PART = "LongPart"
+    """A part is longer than 255 bytes."""
+    PARENT_IS_FILE = "ParentIsFile"
+    """A folder of the key is a file."""
+    IS_FOLDER = "IsFolder"
+    """The key names a folder, so it cannot also be a file."""
+    IS_FILE = "IsFile"
+    """The key ending in ``/`` names a file, so it cannot also be a folder."""
+    IS_LINK = "IsLink"
+    """The key names a symbolic link, which object protocols do not write through."""
+    FOLDER_CONTENT = "FolderContent"
+    """A key ending in ``/`` is a folder and cannot hold content."""
+
+
+@dataclass
+class KeyRename:
+    """A key the 0.7.0 migration renamed because it could not be a file path.
+
+    - ``id``: Identifier, prefixed ``kre_``.
+    - ``container_id``: Container identifier.
+    - ``container_name``: Container name, or empty when the container is gone.
+    - ``object_id``: The object the key named, or None when it was not known.
+    - ``old_key``: The old key as text, or None when it is not valid UTF-8 or holds a NUL byte; see ``old_key_base64``.
+    - ``old_key_base64``: The old key's bytes in base64, set when ``old_key`` is None.
+    - ``new_key``: The key the object has now.
+    - ``rule``: The rule that renamed it. A rule this SDK does not know stays its string.
+    - ``renamed_utc``: When the migration renamed it, UTC.
+    """
+
+    id: str = ""
+    container_id: str = ""
+    container_name: str = ""
+    object_id: int | None = None
+    old_key: str | None = None
+    old_key_base64: str | None = None
+    new_key: str = ""
+    rule: KeyRenameRule | str = KeyRenameRule.EMPTY_SEGMENT
+    renamed_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> KeyRename:
+        """Build from the server's JSON representation."""
+        return KeyRename(
+            id=data.get("Id", ""),
+            container_id=data.get("ContainerId", ""),
+            container_name=data.get("ContainerName", ""),
+            object_id=data.get("ObjectId"),
+            old_key=data.get("OldKey"),
+            old_key_base64=data.get("OldKeyBase64"),
+            new_key=data.get("NewKey", ""),
+            rule=_parse_lenient(KeyRenameRule, data.get("Rule")) or KeyRenameRule.EMPTY_SEGMENT,
+            renamed_utc=_parse_datetime(data.get("RenamedUtc")),
+        )
+
+
+@dataclass
+class KeyRenameQuery(EnumerationQuery):
+    """Which key renames to list, ordered by container then old key. Filters that are None match everything;
+    ``created_after_utc`` and ``created_before_utc`` filter on the time of the rename.
+
+    - ``container``: Container name.
+    - ``rule``: Rule that renamed the key.
+    """
+
+    container: str | None = None
+    rule: KeyRenameRule | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Container": self.container, "Rule": self.rule}))
+        return body
+
+    def to_params(self) -> list[tuple[str, str]]:
+        """The filters as query parameters of ``GET /v1.0/admin/key-renames``, without paging."""
+        params: list[tuple[str, str]] = []
+        if self.container:
+            params.append(("container", self.container))
+        if self.rule is not None:
+            params.append(("rule", KeyRenameRule(self.rule).value))
+        if self.created_after_utc is not None:
+            params.append(("createdAfterUtc", self.created_after_utc.isoformat()))
+        if self.created_before_utc is not None:
+            params.append(("createdBeforeUtc", self.created_before_utc.isoformat()))
+        return params

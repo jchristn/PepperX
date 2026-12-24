@@ -166,6 +166,9 @@ namespace PepperX.Server.Api.Rest
             Add(s, typeof(StorageVolumeQuery), "A query of volumes.", new { MinFillPercent = 80, FullestFirst = true });
             Add(s, typeof(UnreadableObjectQuery), "A query of objects that cannot be read.", new { IsLost = true });
             Add(s, typeof(OrphanShardQuery), "A query of files without a database row.", new { MaxResults = 100 });
+            Add(s, typeof(KeyRename), "A key the 0.7.0 migration renamed because it could not be a file path.", null);
+            Add(s, typeof(EnumerationResult<KeyRename>), "A page of key renames, ordered by container then old key.", null, "KeyRenameList");
+            Add(s, typeof(KeyRenameQuery), "A query of key renames.", new { MaxResults = 100 });
             Add(s, typeof(ProtectionPolicyQuery), "A query of protection policies.", new { Scheme = "ErasureCoding" });
             Add(s, typeof(StorageJobQuery), "A query of storage jobs.", new { Kind = "Repair", State = "Running" });
             Add(s, typeof(RebalancePlanQuery), "A query of rebalance plans.", new { State = "Ready" });

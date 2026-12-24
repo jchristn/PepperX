@@ -87,6 +87,9 @@ import {
   toSnapshotRollbackResult,
   toSnapshotSchedule,
   toSnapshotSchedulePreview,
+  keyRenameQueryToString,
+  keyRenameQueryToWire,
+  toKeyRename,
   toObjectVersionPage,
   toRetention,
   toVersionRestoreResult,
@@ -141,6 +144,8 @@ import type {
   CreateContainerOptions,
   EnumerationQuery,
   EnumerationResult,
+  KeyRename,
+  KeyRenameQuery,
   HealthInfo,
   MemoryStatistics,
   MemoryUpdateRequest,
@@ -1227,6 +1232,45 @@ export class PepperXClient extends PepperXStorageClient {
     if (nullWhenMissing && response.status === 404) return null;
     await this.throwIfError(response);
     return response.status === 204 ? {} : await response.json();
+  }
+
+  // ---------------------------------------------------------------- key renames
+
+  /**
+   * List the keys the 0.7.0 migration renamed because they could not be file paths, ordered by container then old key
+   * (`POST /v1.0/admin/key-renames/enumerate`). A record whose old key was not text has `oldKey` null and
+   * `oldKeyBase64` set. A Memory-mode node lists none.
+   */
+  async enumerateKeyRenames(query: KeyRenameQuery = {}): Promise<EnumerationResult<KeyRename>> {
+    const response = await this.send('POST', '/v1.0/admin/key-renames/enumerate', { json: keyRenameQueryToWire(query) });
+    await this.throwIfError(response);
+    return toPage(await response.json(), toKeyRename);
+  }
+
+  /** Every key rename that matches the query, across pages. The query is not modified. */
+  async *allKeyRenames(query: KeyRenameQuery = {}): AsyncGenerator<KeyRename, void, undefined> {
+    let page: KeyRenameQuery = { ...query };
+    for (;;) {
+      const result = await this.enumerateKeyRenames(page);
+      yield* result.objects;
+      if (result.endOfResults || result.objects.length === 0) return;
+      page = result.continuationToken
+        ? { ...page, skip: 0, continuationToken: result.continuationToken }
+        : { ...page, skip: (page.skip ?? 0) + result.objects.length, continuationToken: null };
+    }
+  }
+
+  /**
+   * Every key rename that matches the filters as CSV (`GET /v1.0/admin/key-renames` with `Accept: text/csv`), unpaged,
+   * header row first: `container,old_key,old_key_base64,new_key,rule,renamed_utc`. Only `container`, `rule`,
+   * `createdAfterUtc`, and `createdBeforeUtc` apply; paging is ignored.
+   */
+  async exportKeyRenamesCsv(query: KeyRenameQuery = {}): Promise<string> {
+    const response = await this.send('GET', '/v1.0/admin/key-renames' + keyRenameQueryToString(query), {
+      headers: { Accept: 'text/csv' },
+    });
+    await this.throwIfError(response);
+    return await response.text();
   }
 
   // ---------------------------------------------------------------------- admin

@@ -870,6 +870,15 @@ namespace PepperX.Server.Api.Resp
             {
                 reply = CommandReply.Error(ex.Message);
             }
+            catch (InvalidKeyException ex)
+            {
+                // F15, as Redis words a refused argument.
+                reply = CommandReply.Error("ERR invalid key '" + RedisKeyCodec.Display(ex.Key) + "': " + ex.ReasonText);
+            }
+            catch (NameCaseConflictException ex)
+            {
+                reply = CommandReply.Error("ERR " + ex.Message);
+            }
             catch (InsufficientStorageException ex)
             {
                 // Redis replies to a write refused at maxmemory with the OOM error class, not ERR.
