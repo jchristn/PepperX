@@ -112,7 +112,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP21 | DX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP21.3 and FP21.4 open) |
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
-| FP24 | Architecture document and block diagrams | FP0 | M | Not started |
+| FP24 | Architecture document and block diagrams | FP0 | M | In progress (FP24.1 to FP24.3 and FP24.5 done 2026-12-23; FP24.4 and FP24.6 follow the milestones) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (draft merged 2026-12-23) |
 
@@ -595,7 +595,7 @@ Node (`pepperx.json`), new sections. Each property validated and clamped, with l
 | `Smb.MinDialect` / `Smb.MaxDialect` | 2.0.2 / 3.1.1 (F5) | | Restart |
 | `Smb.AllowGuest`, `Smb.GuestUid`, `Smb.GuestGid` | false, 65534, 65534 | | Live |
 | `Smb.Accounts` | `[]` | secrets via environment | Live |
-| `Files.DefaultChunkBytes` | 4194304 | 1 MiB to 64 MiB | Live (new containers) |
+| `Files.PieceBytes` (~~`Files.DefaultChunkBytes`~~, renamed in FP1) | 4194304 | 1 MiB to 64 MiB | Live (new containers) |
 | `Files.InlineMaxBytes` | 4096 | 0 to 65536 | Live (new writes) |
 | `Files.CompactionMaxBytesPerSecond` | 67108864 | 0 (off) to 4 GiB | Live |
 | `Files.ManifestCheckpointEvery` | 64 | 1 to 4096 | Live |
@@ -1272,16 +1272,16 @@ target diagrams live in the design folder until the code they describe ships.
 
 Deployment modes this plan draws or changes: every mode gains NFS and SMB listeners on the controller (Memory included, F6); behind Warden, NFS and SMB terminate at Warden, which calls the controller's filesystem API.
 
-- [ ] FP24.1 If `docs/ARCHITECTURE.md` does not exist, create it from the product as it is today: components
+- [x] FP24.1 If `docs/ARCHITECTURE.md` does not exist, create it from the product as it is today: components
       (controllers, PostgreSQL, extent storage, Switchboard, Warden, dashboards, telemetry), the protocols each exposes,
       where metadata and payloads live, the write and read paths, and one block diagram per deployment mode in use
       today (Memory; Durable with the shared extent volume; either one behind Warden).
-- [ ] FP24.2 Draw the target block diagrams for every mode this plan changes in `design/files/ARCHITECTURE.md`, before
+- [x] FP24.2 Draw the target block diagrams for every mode this plan changes in `design/files/ARCHITECTURE.md`, before
       the UX and DX design passes close, so both reviews work from them.
-- [ ] FP24.3 Add diagrams for the unified storage model (object rows, piece lists, and the entry tree in PostgreSQL; extents and manifest records on storage nodes), a partial write through the write-back buffer to a committed piece list, lock state across controllers, and the Warden NFS and SMB path with identity, authorization, and tenant mapping.
+- [x] FP24.3 Add diagrams for the unified storage model (object rows, piece lists, and the entry tree in PostgreSQL; extents and manifest records on storage nodes), a partial write through the write-back buffer to a committed piece list, lock state across controllers, and the Warden NFS and SMB path with identity, authorization, and tenant mapping.
 - [ ] FP24.4 At each milestone, move what shipped from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
       mode it changed, and remove what no longer exists. The document never describes something that is not built.
-- [ ] FP24.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
+- [x] FP24.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
       default mode's diagram, and links to `docs/ARCHITECTURE.md`; `docs/README.md` lists it; both
       `DOCKERHUB_README.md` files link to it by its GitHub URL. Updated whenever FP24.4 changes a mode.
 - [ ] FP24.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
@@ -1292,7 +1292,9 @@ introduced and linked from the README.
 
 Log:
 
-- (none yet)
+- 2026-12-23: `docs/ARCHITECTURE.md` checked against compose files and code and brought up to date with FP1; target
+  diagrams in `design/files/ARCHITECTURE.md`. Open: file-protocol host ports in the memory and single compose stacks,
+  edge balancing behind Warden (FP18.2), NFSv3 NLM and rpcbind, recall delivery to Warden.
 
 ### FP25. Snapshots over NFS and SMB
 
