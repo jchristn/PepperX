@@ -870,14 +870,10 @@ namespace PepperX.Server.Api.Resp
             {
                 reply = CommandReply.Error(ex.Message);
             }
-            catch (InvalidKeyException ex)
+            catch (Exception ex) when (KeyCommandErrors.IsKeyError(ex))
             {
-                // F15, as Redis words a refused argument.
-                reply = CommandReply.Error("ERR invalid key '" + RedisKeyCodec.Display(ex.Key) + "': " + ex.ReasonText);
-            }
-            catch (NameCaseConflictException ex)
-            {
-                reply = CommandReply.Error("ERR " + ex.Message);
+                // F14, F15, as Redis words a refused argument.
+                reply = CommandReply.Error(KeyCommandErrors.TextOf(ex)!);
             }
             catch (InsufficientStorageException ex)
             {

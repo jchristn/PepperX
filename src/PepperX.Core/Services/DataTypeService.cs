@@ -643,11 +643,19 @@ namespace PepperX.Core.Services
             DataTypeCommand command = Prepare(request, -1, source, rules != null);
             if (rules != null && !(command is ScriptCommand)) throw new ArgumentException("ScriptContext is only for a script or function call.");
             DataTypeContext context = await ContextAsync(containerName, true, source, token).ConfigureAwait(false);
-            if (!(command is ScriptCommand)) return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
+            try
+            {
+                if (!(command is ScriptCommand)) return await command.ExecuteAsync(_Engine, context, token).ConfigureAwait(false);
 
-            AllowScripts(context, rules, request.ScriptDenials, memory, token);
-            // Only Closing ends the script when the caller leaves, because Memory mode cannot undo the writes it has made.
-            return await command.ExecuteAsync(_Engine, context, CancellationToken.None).ConfigureAwait(false);
+                AllowScripts(context, rules, request.ScriptDenials, memory, token);
+                // Only Closing ends the script when the caller leaves, because Memory mode cannot undo the writes it has made.
+                return await command.ExecuteAsync(_Engine, context, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (KeyCommandErrors.IsKeyError(ex))
+            {
+                // F14, F15: the same Redis error in both modes (Durable reports it from the engine already).
+                throw KeyCommandErrors.From(ex)!;
+            }
         }
 
         private async Task<DataTypeTransactionResult> TransactionAsync(string containerName, TransactionRequest request, CommandSourceEnum source, ScriptReplyMemory? memory, CancellationToken token)
