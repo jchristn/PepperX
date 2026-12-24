@@ -78,6 +78,13 @@ namespace PepperX.Core.Services
         public Func<CancellationToken, Task>? AnalyticsMaintenance { get; set; } = null;
 
         /// <summary>
+        /// File protocol state maintenance run on every pass (FILE_PROTOCOLS_PLAN.md FP5): failed NFS instances to a grace
+        /// period, grace periods that are over, expired NFS clients, lapsed SMB instances, stale break requests. Returns the
+        /// number of items it handled. Set by the host; null to skip.
+        /// </summary>
+        public Func<CancellationToken, Task<int>>? FileStateMaintenance { get; set; } = null;
+
+        /// <summary>
         /// Multipart uploads purged as expired since start (the analytics <c>MultipartExpired</c> gauge reads deltas).
         /// </summary>
         public long ExpiredMultipartUploads
@@ -185,6 +192,19 @@ namespace PepperX.Core.Services
                 PepperXTelemetry.AddJanitorItems("leases", __leases);
 
                 await PurgeDeadNodesAsync(token).ConfigureAwait(false);
+
+                if (FileStateMaintenance != null)
+                {
+                    try
+                    {
+                        int __fsState = await FileStateMaintenance(token).ConfigureAwait(false);
+                        PepperXTelemetry.AddJanitorItems("fs_state", __fsState);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _Logging?.Warn(_Header + "file protocol state maintenance failed: " + ex.Message);
+                    }
+                }
 
                 int __tempFiles = await _Storage.CleanupTempFilesAsync(TimeSpan.FromHours(1), token).ConfigureAwait(false);
                 PepperXTelemetry.AddJanitorItems("temp_files", __tempFiles);
