@@ -104,6 +104,17 @@ namespace PepperX.Sdk.Warden
             return Transport.SendAsync<WardenEffectivePermissions>(HttpMethod.Get, ItemPath(id) + "/permissions", null, token);
         }
 
+        /// <summary>
+        /// The TLS client certificates registered on a credential, for NFS over mutual TLS. Sends no request.
+        /// </summary>
+        /// <param name="id">Credential ID.</param>
+        /// <returns>The credential's client certificates.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="id"/> is null or empty.</exception>
+        public WardenClientCertificateCollection Certificates(string id)
+        {
+            return new WardenClientCertificateCollection(Transport, ItemPath(id), id);
+        }
+
         #endregion
     }
 }

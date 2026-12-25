@@ -1206,8 +1206,9 @@ WardenUser? missing = await acme.Users.ReadAsync("usr_missing");                
 The tenant scope has `Users` (with `NukeAsync`, `RevokeSessionsAsync`, and `PermissionsAsync`),
 `Credentials` (with `RotateAsync` and `PermissionsAsync`), `Sessions` (with `RevokeAsync`), `Roles` (with
 `BuiltInAsync` and `CloneAsync`), `Permissions`, `RolePermissionMaps`, `UserRoleAssignments`,
-`UserRoleMaps`, `CredentialScopeAssignments`, `Audit`, and `Containers` (with `AdoptAsync`, `ReleaseAsync`,
-and `SetRespIndexAsync`). The client also has `ListContainerFindingsAsync`, `GetSettingsAsync`,
+`UserRoleMaps`, `CredentialScopeAssignments`, `Audit`, `Containers` (with `AdoptAsync`, `ReleaseAsync`,
+and `SetRespIndexAsync`), `ProtectionPolicies`, `FileProtocols`, and `KerberosRealms` (see
+[NFS through Warden](#nfs-through-warden)). The client also has `ListContainerFindingsAsync`, `GetSettingsAsync`,
 `UpdateSettingsAsync`, `RestartAsync`, and the token helpers listed above. Controller status and drain
 (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as `docs/WARDEN_REST_API.md` shows.
 
@@ -1270,6 +1271,39 @@ List<string> fromEnvironment = await admin.GetOverriddenFieldsAsync();   // fiel
 `WardenException.FieldErrors()` reads the `field` and `message` of each entry in `Details`, for any validation
 error. `GetOverriddenFieldsAsync` returns the settings fields an environment variable overrides; changing them
 through the settings API has no effect until that variable is removed.
+
+### NFS through Warden
+
+Warden can terminate NFS for its tenants. A system administrator turns the listener on and chooses which methods
+tenants may use; each tenant then turns NFS on with mutual TLS (client certificates registered on credentials),
+Kerberos (realms with a service keytab), or both. AUTH_SYS alone is never accepted.
+
+```csharp
+// System settings: files (live) and dataPlane.nfs (restart, except ServerHostnames).
+await admin.UpdateFilesSettingsAsync(new WardenFilesSettings { AllowedNfsMethods = new List<WardenNfsAuthMethodEnum> { WardenNfsAuthMethodEnum.Tls, WardenNfsAuthMethodEnum.Kerberos } });
+await admin.UpdateNfsListenerSettingsAsync(new WardenNfsListenerSettings { Enabled = true, ServerHostnames = new List<string> { "nfs.example.com" } });
+
+// A tenant's file-protocol settings; System reports what the system allows.
+WardenTenantFileProtocols files = await acme.FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest
+{
+    Nfs = new WardenNfsTenantSettingsRequest { Enabled = true, Tls = WardenFileAuthModeEnum.Allowed, Kerberos = WardenFileAuthModeEnum.Allowed, KerberosMinimumFlavor = WardenKerberosFlavorEnum.Krb5i }
+});
+
+// Mutual TLS: register the client's certificate (PEM, never a private key) on a credential.
+WardenClientCertificate cert = await acme.Credentials.Certificates(credentialId).CreateAsync(new WardenClientCertificateRequest { Name = "build-host", CertificatePem = pem });
+
+// Kerberos: register the realm, upload its keytab (bytes, sent base64), and map principals.
+WardenKerberosRealm realm = await acme.KerberosRealms.CreateAsync(new WardenKerberosRealmRequest { Realm = "CORP.EXAMPLE", Kdcs = new List<string> { "kdc.corp.example" } });
+realm = await acme.KerberosRealms.UploadKeytabAsync(realm.Id, File.ReadAllBytes("nfs.keytab"));   // or UploadKeytabBase64Async
+await acme.KerberosRealms.Principals(realm.Id).CreateAsync(new WardenKerberosPrincipalMapRequest { Principal = "ada", UserId = user.Id });
+```
+
+`Credentials.Certificates(id)` has the paging methods plus `CreateAsync`, `ReadAsync`, `UpdateAsync` (name and
+`Active` only), and `DeleteAsync`. `KerberosRealms` has the same plus `UploadKeytabAsync`, `UploadKeytabBase64Async`,
+`RemoveKeytabAsync`, and `Principals(id)`, whose mappings are created, read, and deleted but never updated. A realm
+lists its keytab's entries (`KeytabEntries`) but never the keytab itself. Users and credentials carry `PosixUid` and
+`PosixGid`, the ids NFS clients see as owners; Warden allocates them on create, and `WardenUserRequest` and
+`WardenCredentialRequest` may set them (1000 to 2147483646, not 65534, a uid unique in the tenant).
 
 ### Credentials
 

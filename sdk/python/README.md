@@ -1137,7 +1137,8 @@ print(warden.health().status, warden.ready().ready, warden.who_am_i().principal_
 System collections hang off the client (`accounts`, `administrators`, `tenants`, `audit`,
 `request_history`); a tenant's collections hang off `warden.tenant(tenant_id)`: `users`,
 `credentials`, `sessions`, `roles`, `permissions`, `role_permission_maps`, `user_role_assignments`,
-`user_role_maps`, `credential_scope_assignments`, `audit`, and `containers`. Records, requests, and
+`user_role_maps`, `credential_scope_assignments`, `audit`, `containers`, `protection_policies`,
+`kerberos_realms`, and `file_protocols` (see [NFS through Warden](#nfs-through-warden)). Records, requests, and
 queries are typed and named `Warden...`; a request sends only the fields you set, so an update
 changes only those.
 
@@ -1263,6 +1264,45 @@ denied = acme.audit.enumerate(WardenAuditQuery(protocol="S3", request_type="Obje
 Warden audits the data-plane decisions it denies and container lifecycle events, not every permitted request: a
 successful S3 `PutObject` leaves no audit record, while a denied one is audited as
 `ObjectWrite` with status 403.
+
+### NFS through Warden
+
+Warden can terminate NFS (v3, v4.0, v4.1, v4.2) for a tenant's containers. AUTH_SYS alone is never accepted: a client
+authenticates with mutual TLS (a client certificate registered on a credential) or Kerberos (a realm the tenant
+registers, a service keytab, and principals mapped to users). A tenant turns NFS on with its file-protocol settings:
+
+```python
+from pepperx import (
+    WardenClientCertificateRequest, WardenKerberosPrincipalMapRequest, WardenKerberosRealmRequest,
+    WardenNfsTenantSettingsRequest, WardenTenantFileProtocolsRequest,
+)
+
+settings = acme.file_protocols.get()
+print(settings.nfs.enabled, settings.nfs.tls, settings.nfs.kerberos_flavors, settings.system.nfs_hostnames)
+acme.file_protocols.update(WardenTenantFileProtocolsRequest(
+    nfs=WardenNfsTenantSettingsRequest(enabled=True, tls="allowed", kerberos="allowed", kerberos_minimum_flavor="krb5i")
+))
+
+# Mutual TLS: register the client's certificate (never its private key) on a credential.
+certificates = acme.credentials.certificates(secret.credential.id)
+cert = certificates.create(WardenClientCertificateRequest(certificate_pem=pem, name="build host"))
+certificates.update(cert.id, WardenClientCertificateRequest(active=False))   # name and active only
+
+# Kerberos: register the realm, upload the nfs/<host>@REALM keytab, map principals to users.
+realm = acme.kerberos_realms.create(WardenKerberosRealmRequest(realm="CORP.EXAMPLE", kdcs=["kdc1.corp.example"]))
+realm = acme.kerberos_realms.upload_keytab(realm.id, open("nfs.keytab", "rb").read())   # sent as keytabBase64
+print(realm.has_keytab, [e.principal for e in realm.keytab_entries])
+acme.kerberos_realms.principals(realm.id).create(WardenKerberosPrincipalMapRequest(principal="ada", user_id=user.id))
+```
+
+`upload_keytab_base64` takes a keytab that is already base64 encoded and `remove_keytab` deletes it. Certificates and
+principal mappings page like every collection (`list`, `enumerate`, `all`); a principal mapping cannot be updated.
+Users and credentials carry `posix_uid` and `posix_gid`, the owner NFS clients see, allocated on create and settable
+on `WardenUserRequest` and `WardenCredentialRequest` (1000 to 2147483646, not 65534, the uid unique in the tenant).
+System administrators read and change the system side with `get_files_settings` / `update_files_settings` (`files`:
+`allowed_nfs_methods`, `enforce_mode_bits`, `posix_id_first`, `posix_id_last`; live) and `get_nfs_settings` /
+`update_nfs_settings` (`dataPlane.nfs`, `WardenNfsListenerSettings`; a restart applies every field but
+`server_hostnames`).
 
 The client also covers `audit` (`delete_matching`, `prune`), `request_history` (`summary`,
 `delete_matching`), `container_findings`, `get_settings`, `update_settings`, `restart`, and the

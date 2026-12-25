@@ -34,6 +34,17 @@ namespace PepperX.Sdk.Warden
         /// </summary>
         public bool? Active { get; set; } = null;
 
+        /// <summary>
+        /// POSIX uid NFS clients see as the owner of what this credential creates: 1000 to 2147483646, not 65534, and unique in
+        /// the tenant (409 on a clash). Null keeps it (allocated by Warden on create).
+        /// </summary>
+        public long? PosixUid { get; set; } = null;
+
+        /// <summary>
+        /// POSIX gid, 1000 to 2147483646 and not 65534. Null keeps it (its owner's gid on create).
+        /// </summary>
+        public long? PosixGid { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories
