@@ -25,7 +25,22 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
                 new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
                 new SchemaMigration(3, "Protection policies published to tenants", Version3()),
                 new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
-                new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5())
+                new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5()),
+                new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6())
+            };
+        }
+
+        private static List<string> Version6()
+        {
+            return new List<string>
+            {
+                "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbenabled BOOLEAN NOT NULL DEFAULT FALSE",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbaccesskey BOOLEAN NOT NULL DEFAULT FALSE",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbpassword BOOLEAN NOT NULL DEFAULT FALSE",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbkerberos BOOLEAN NOT NULL DEFAULT FALSE",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbencryption VARCHAR(16) NOT NULL DEFAULT 'Required'",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS smbpasswordencrypted VARCHAR(512) NULL",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS smbpasswordsetutc TIMESTAMP NULL"
             };
         }
 

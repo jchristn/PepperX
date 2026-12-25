@@ -73,6 +73,16 @@ namespace PepperX.Warden.Core.Security
         public static OperationScope NfsRenameReplace { get; } = Authorized("Nfs:RENAME", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
 
         /// <summary>
+        /// The operations Warden's SMB frontend asks for (FP10.3), by SMB command and, where one command does several things, what
+        /// it does (<c>CREATE:Open</c>, <c>SET_INFO:Rename</c>). Connecting to a share is <c>Container:Read</c>. Opening, looking
+        /// up, listing, and reading are <c>Object:Read</c>; creating a file or folder is <c>Object:Create</c>; writes, flushes,
+        /// size, time, and attribute changes, opens that ask for write access or truncate, and renames are <c>Object:Update</c>;
+        /// deleting is <c>Object:Delete</c>, and so is a rename onto an existing name. A byte-range lock and an open that takes
+        /// part in share modes are <c>Object:Update</c>, because they can hold up writers. Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> SmbOperations => _Smb.Value;
+
+        /// <summary>
         /// Script and function commands that <see cref="ClassifyResp"/> answers with <see cref="Unmapped"/>, so every surface
         /// denies them to every caller. Only the RESP listener accepts them, when scripting is enabled, through
         /// <see cref="ClassifyScript"/> and after it has sent the node the caller's permissions for the commands inside a
@@ -207,6 +217,7 @@ namespace PepperX.Warden.Core.Security
         private static readonly Lazy<Dictionary<string, OperationScope>> _RespServer = new Lazy<Dictionary<string, OperationScope>>(BuildRespServer);
         private static readonly Lazy<Dictionary<string, OperationScope>> _Scripts = new Lazy<Dictionary<string, OperationScope>>(BuildScripts);
         private static readonly Lazy<Dictionary<string, OperationScope>> _Nfs = new Lazy<Dictionary<string, OperationScope>>(BuildNfs);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _Smb = new Lazy<Dictionary<string, OperationScope>>(BuildSmb);
         private static readonly Lazy<Dictionary<string, OperationScope>> _AnalyticsViews = new Lazy<Dictionary<string, OperationScope>>(BuildAnalyticsViews);
 
         private static readonly OperationScope _TransactionBaseline = Authorized("Transaction", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
@@ -280,6 +291,16 @@ namespace PepperX.Warden.Core.Security
         public static OperationScope ClassifyNfs(string? operation)
         {
             return Lookup(_Nfs.Value, operation);
+        }
+
+        /// <summary>
+        /// Classify an operation of Warden's SMB frontend (FP10.3) by name, as <see cref="SmbOperations"/> lists them.
+        /// </summary>
+        /// <param name="operation">Operation name, such as <c>READ</c> or <c>CREATE:Open</c>.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when unknown. Never null.</returns>
+        public static OperationScope ClassifySmb(string? operation)
+        {
+            return Lookup(_Smb.Value, operation);
         }
 
         /// <summary>
@@ -584,6 +605,8 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", _Tenant + "/sessions/enumerate", Admin("SessionEnumerate", ResourceTypeEnum.Session, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("DELETE", _Tenant + "/sessions/{sessionGuid}", Admin("SessionRevoke", ResourceTypeEnum.Session, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("DELETE", _Tenant + "/users/{userGuid}/sessions", Admin("SessionRevokeUser", ResourceTypeEnum.Session, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/users/{userGuid}/smb-password", Admin("SmbPasswordSet", ResourceTypeEnum.User, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/users/{userGuid}/smb-password", Admin("SmbPasswordRemove", ResourceTypeEnum.User, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("DELETE", _Tenant + "/users/{userGuid}/nuke", Admin("UserNuke", ResourceTypeEnum.User, OperationTypeEnum.Admin)));
             Collection(r, _Tenant + "/roles", "roleGuid", ResourceTypeEnum.Role, "Role", false);
             r.Add(new RouteTemplate("GET", _Tenant + "/roles/builtin", Admin("RoleListBuiltIn", ResourceTypeEnum.Role, OperationTypeEnum.Read)));
@@ -1085,6 +1108,20 @@ namespace PepperX.Warden.Core.Security
                 d[update] = Authorized("Nfs:" + update, ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             foreach (string delete in new string[] { "REMOVE", "RMDIR" })
                 d[delete] = Authorized("Nfs:" + delete, ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildSmb()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+            d["TREE_CONNECT"] = Authorized("Smb:TREE_CONNECT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            foreach (string read in new string[] { "CREATE:Open", "READ", "QUERY_DIRECTORY", "QUERY_INFO" })
+                d[read] = Authorized("Smb:" + read, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["CREATE:New"] = Authorized("Smb:CREATE:New", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
+            foreach (string update in new string[] { "CREATE:Write", "CREATE:Share", "WRITE", "FLUSH", "LOCK", "SET_INFO", "SET_INFO:Rename" })
+                d[update] = Authorized("Smb:" + update, ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            foreach (string delete in new string[] { "SET_INFO:Delete", "SET_INFO:Replace" })
+                d[delete] = Authorized("Smb:" + delete, ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
             return d;
         }
 
