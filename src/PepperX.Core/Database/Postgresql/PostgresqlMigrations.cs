@@ -248,7 +248,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlNamespaceOpsSchema.MigrationVersion, "Namespace operations: entry cache, file operations, rename, listing walk", PostgresqlNamespaceOpsSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP7.2. New tables only: NFS exports and the filehandle secret.
-                new SchemaMigration(PostgresqlNfsExportSchema.MigrationVersion, "NFS exports and the NFS filehandle secret", PostgresqlNfsExportSchema.Migration())
+                new SchemaMigration(PostgresqlNfsExportSchema.MigrationVersion, "NFS exports and the NFS filehandle secret", PostgresqlNfsExportSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP8.2: SMB shares and accounts of the controllers.
+                new SchemaMigration(28, "SMB shares and accounts", SmbSharesAndAccounts())
             };
         }
 
@@ -271,6 +274,51 @@ namespace PepperX.Core.Database.Postgresql
         // the controller (node_id) that instance runs on. Leases are per instance (fs_state_instances) and, for NFS, per client
         // (fs_clients), so a renewal updates one row, not every lock. Byte offsets are unsigned 64-bit and kept as numeric(20, 0).
         // Every statement is idempotent.
+        // FILE_PROTOCOLS_PLAN.md FP8.2. A share names a container (deleted with it) and the object ID of the folder it offers;
+        // an account keeps its NT one-way function value encrypted with the account key (smb_secrets, unless Smb.AccountKey is
+        // set). Names are unique ignoring case, as Windows compares them. Every statement is idempotent.
+        private static List<string> SmbSharesAndAccounts()
+        {
+            return new List<string>
+            {
+                @"CREATE TABLE IF NOT EXISTS smb_shares (
+                    id varchar(64) PRIMARY KEY,
+                    name varchar(80) NOT NULL,
+                    name_folded varchar(80) NOT NULL,
+                    container_id varchar(64) NOT NULL REFERENCES containers(id) ON DELETE CASCADE,
+                    path text NOT NULL,
+                    folder_object_id bigint NOT NULL,
+                    client_networks text[] NOT NULL,
+                    read_only boolean NOT NULL,
+                    accounts text[] NULL,
+                    guest_access varchar(16) NOT NULL,
+                    encryption varchar(16) NOT NULL,
+                    write_through_always boolean NOT NULL,
+                    last_client_address varchar(64) NULL,
+                    last_client_utc timestamptz NULL,
+                    created_utc timestamptz NOT NULL,
+                    last_update_utc timestamptz NOT NULL
+                );",
+                @"CREATE UNIQUE INDEX IF NOT EXISTS ux_smb_shares_name ON smb_shares (name_folded);",
+                @"CREATE INDEX IF NOT EXISTS ix_smb_shares_container ON smb_shares (container_id);",
+                @"CREATE TABLE IF NOT EXISTS smb_accounts (
+                    name varchar(32) NOT NULL,
+                    name_folded varchar(32) PRIMARY KEY,
+                    uid bigint NOT NULL,
+                    gid bigint NOT NULL,
+                    groups bigint[] NOT NULL,
+                    nt_hash text NULL,
+                    password_set_utc timestamptz NULL,
+                    created_utc timestamptz NOT NULL,
+                    last_update_utc timestamptz NOT NULL
+                );",
+                @"CREATE TABLE IF NOT EXISTS smb_secrets (
+                    name varchar(64) PRIMARY KEY,
+                    value text NOT NULL
+                );"
+            };
+        }
+
         private static List<string> FileProtocolState()
         {
             return new List<string>

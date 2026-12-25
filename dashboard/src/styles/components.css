@@ -4030,3 +4030,46 @@ mark {
 .plain-fieldset .banner {
   margin-top: var(--spacing-xs);
 }
+
+/* ------------------------------------------------------------------ SMB shares, accounts, and Connect card */
+
+/* A warning beside a field that weakens protection (design/files/UX.md U11); a word, not color alone. */
+.field-warning {
+  margin: var(--spacing-xs) 0 0;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-left: 3px solid var(--color-warning);
+  background: var(--color-warning-soft);
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+}
+
+.plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.smb-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--spacing-xs) var(--spacing-md);
+  max-height: 200px;
+  margin-top: var(--spacing-xs);
+  overflow: auto;
+}
+
+.smb-password {
+  display: flex;
+  gap: var(--spacing-xs);
+}
+
+.smb-password input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Commands wrap at spaces on narrow screens; the copy button copies the unwrapped command. */
+.smb-command {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

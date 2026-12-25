@@ -69,6 +69,7 @@ from .models import (
     format_expiry,
     update_metadata_to_wire,
 )
+from .smb import AsyncSmbMethods
 from .storage import AsyncStorageMethods, _page, _StorageRequest
 from .values import (
     Argument,
@@ -142,7 +143,9 @@ async def _connect_with_headers(url: str, headers: dict[str, str]) -> Any:
     return await websockets.connect(url, max_size=None, extra_headers=headers)
 
 
-class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, AsyncStorageMethods, AsyncFileMethods):
+class AsyncPepperXWebsocketClient(
+    DataTypeCommands, AnalyticsWebsocketMethods, AsyncStorageMethods, AsyncFileMethods, AsyncSmbMethods
+):
     """Asynchronous client for the PepperX WebSocket surface.
 
     Call :meth:`connect` before issuing operations, then :meth:`close` when finished, or use the

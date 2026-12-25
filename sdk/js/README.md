@@ -906,6 +906,53 @@ mounted. Errors: an empty or invalid field is a `PepperXError` with `errorType` 
 names it), a missing container or folder `NotFound` (404), a taken name or `requireTls` without an `Nfs.Tls` certificate
 `Conflict` (409), and a `path` that names a file `NotADirectoryError` (409).
 
+## File sharing
+
+SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
+[docs/SMB.md](../../docs/SMB.md)). They work whether or not `Smb.Enabled` is set; a change reaches this controller's listener at
+once. Shares are addressed by ID (`shr_...`), accounts by name, ignoring case. `PepperXClient` and `PepperXWebsocketClient` have
+the same methods.
+
+```ts
+await client.createSmbAccount({ name: 'alice', uid: 1000, gid: 1000, groups: [2000], password: 'correct horse battery' });
+
+const share = await client.createSmbShare({
+  name: 'shop',
+  containerName: 'shop',
+  path: '', // the container root; a folder follows renames
+  clientNetworks: ['10.0.4.0/24'],
+  accounts: ['alice'], // left out or null: every account
+  encryption: 'Required',
+});
+for (const warning of share.warnings ?? []) console.warn(warning); // SMB off, guests off, Memory mode
+
+const { password } = await client.generateSmbAccountPassword('alice'); // shown this once
+await client.setSmbAccountPassword('alice', 'another long password');
+
+for await (const item of client.allSmbShares({ container: 'shop' })) {
+  console.log(item.name, item.path, item.lastClientAddress);
+}
+```
+
+| Method | Does |
+|---|---|
+| `createSmbShare(request)`, `updateSmbShare(id, request)` | Create a share; replace the whole share (a field left out takes its default) |
+| `enumerateSmbShares(query)`, `allSmbShares(query)` | One page, or every share; filters `container`, `prefix`; ordered by name |
+| `readSmbShare(id)`, `deleteSmbShare(id)` | null and false on 404; deleting leaves the files |
+| `createSmbAccount(request)`, `updateSmbAccount(name, request)` | Create an account; replace `uid`, `gid`, and `groups` (the password stays; `password` is refused) |
+| `enumerateSmbAccounts(query)`, `allSmbAccounts(query)` | One page, or every account; filters `source` (`'Api'`, `'Settings'`), `prefix` |
+| `readSmbAccount(name)`, `deleteSmbAccount(name)` | null and false on 404 |
+| `setSmbAccountPassword(name, password)`, `generateSmbAccountPassword(name)` | `{ name, password, passwordSetUtc }`; `password` is null unless generated |
+
+Neither the password nor its NT one-way function value is ever returned: an account shows `hasPassword` and
+`passwordSetUtc`. Accounts from `Smb.Accounts` list with `source` `'Settings'`; changing or deleting one throws a `PepperXError`
+with 409 `Conflict`. A `path` that names a file throws `NotADirectoryError`. Over WebSockets the methods are the `SmbShare*` and
+`SmbAccount*` operations with the share ID or account name in `Key`.
+
+`ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme `smb`.
+`updateSettings` takes `smbEnabled`, `smbPort`, `smbMinDialect`, `smbMaxDialect`, `smbServerName`, and `smbMaxConnections` (at
+the next start) and `smbAllowGuest`, `smbGuestUid`, `smbGuestGid`, and `smbMinAccountPasswordLength` (live).
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):

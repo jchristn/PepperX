@@ -35,10 +35,10 @@ export const ANALYTICS_VIEW_GROUPS = [
 export const DEFAULT_TAB = 'protocols';
 
 /** `AnalyticsProtocolEnum`, in the order every chart and table lists them. */
-export const PROTOCOLS = ['Rest', 'S3', 'Resp', 'Websocket', 'McpHttp', 'McpTcp'];
+export const PROTOCOLS = ['Rest', 'S3', 'Resp', 'Websocket', 'McpHttp', 'McpTcp', 'Smb'];
 
 /**
- * A fixed protocol-to-color map, so REST, S3, RESP, WebSocket, MCP HTTP, and MCP TCP keep their color
+ * A fixed protocol-to-color map, so REST, S3, RESP, WebSocket, MCP HTTP, MCP TCP, and SMB keep their color
  * on every tab. Lines also differ by dash pattern, so color never carries meaning alone.
  */
 export const PROTOCOL_STYLE = {
@@ -48,6 +48,8 @@ export const PROTOCOL_STYLE = {
   Websocket: { color: 'var(--color-chart-4)', dash: '8,3,2,3' },
   McpHttp: { color: 'var(--color-chart-5)', dash: '12,4' },
   McpTcp: { color: 'var(--color-chart-6)', dash: '3,6' },
+  // SMB file operations, named by SMB command (CREATE, READ, WRITE, FLUSH, CLOSE, QUERY_INFO, ...).
+  Smb: { color: 'var(--color-chart-8)', dash: '10,2' },
 };
 
 /** Colors for series that are not protocols (containers, value types, nodes), in order. */

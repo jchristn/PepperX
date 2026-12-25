@@ -510,6 +510,62 @@ namespace PepperX.Server.Api.Websockets
         /// <summary>
         /// Delete an NFS export (<c>DELETE /v1.0/admin/nfs/exports/{id}</c>). Body: <c>{ Id }</c>. 204.
         /// </summary>
-        NfsExportDelete
+        NfsExportDelete,
+
+        /// <summary>
+        /// List SMB shares (<c>POST /v1.0/admin/smb/shares/enumerate</c>). Body: the query.
+        /// </summary>
+        SmbShareList,
+
+        /// <summary>
+        /// Create an SMB share (<c>POST /v1.0/admin/smb/shares</c>). Body: the share.
+        /// </summary>
+        SmbShareCreate,
+
+        /// <summary>
+        /// Read an SMB share (<c>GET /v1.0/admin/smb/shares/{id}</c>). Key: the share ID.
+        /// </summary>
+        SmbShareRead,
+
+        /// <summary>
+        /// Replace an SMB share (<c>PUT /v1.0/admin/smb/shares/{id}</c>). Key: the share ID; Body: the share.
+        /// </summary>
+        SmbShareUpdate,
+
+        /// <summary>
+        /// Delete an SMB share (<c>DELETE /v1.0/admin/smb/shares/{id}</c>). Key: the share ID.
+        /// </summary>
+        SmbShareDelete,
+
+        /// <summary>
+        /// List SMB accounts (<c>POST /v1.0/admin/smb/accounts/enumerate</c>). Body: the query.
+        /// </summary>
+        SmbAccountList,
+
+        /// <summary>
+        /// Create an SMB account (<c>POST /v1.0/admin/smb/accounts</c>). Body: the account.
+        /// </summary>
+        SmbAccountCreate,
+
+        /// <summary>
+        /// Read an SMB account (<c>GET /v1.0/admin/smb/accounts/{name}</c>). Key: the account name.
+        /// </summary>
+        SmbAccountRead,
+
+        /// <summary>
+        /// Replace an SMB account's IDs (<c>PUT /v1.0/admin/smb/accounts/{name}</c>). Key: the account name; Body: the account.
+        /// </summary>
+        SmbAccountUpdate,
+
+        /// <summary>
+        /// Delete an SMB account (<c>DELETE /v1.0/admin/smb/accounts/{name}</c>). Key: the account name.
+        /// </summary>
+        SmbAccountDelete,
+
+        /// <summary>
+        /// Set or generate an SMB account's password (<c>PUT /v1.0/admin/smb/accounts/{name}/password</c>). Key: the account
+        /// name; Body: <c>{ Password }</c> or <c>{ Generate: true }</c>.
+        /// </summary>
+        SmbAccountSetPassword
     }
 }

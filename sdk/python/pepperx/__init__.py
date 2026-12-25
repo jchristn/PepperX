@@ -225,6 +225,17 @@ from .models import (
     ServerSettings,
     SettingsState,
     SettingsUpdateRequest,
+    SmbAccount,
+    SmbAccountPasswordResult,
+    SmbAccountQuery,
+    SmbAccountRequest,
+    SmbAccountSource,
+    SmbEncryption,
+    SmbGuestAccess,
+    SmbSettings,
+    SmbShare,
+    SmbShareQuery,
+    SmbShareRequest,
     Snapshot,
     SnapshotCreateRequest,
     SnapshotKind,
@@ -276,6 +287,7 @@ from .models import (
 )
 from .nfs_exports import AsyncNfsExportMethods, NfsExportMethods
 from .rest import AsyncPepperXClient, PepperXClient
+from .smb import AsyncSmbMethods, SmbMethods
 from .values import (
     VALUE_CONTENT_TYPE,
     BloomFilterValue,
@@ -611,6 +623,23 @@ __all__ += [
     "NotAFileError",
     "RenameCycleError",
     "NameCaseConflictError",
+]
+
+# File sharing: SMB shares and accounts (FP8)
+__all__ += [
+    "AsyncSmbMethods",
+    "SmbMethods",
+    "SmbAccount",
+    "SmbAccountPasswordResult",
+    "SmbAccountQuery",
+    "SmbAccountRequest",
+    "SmbAccountSource",
+    "SmbEncryption",
+    "SmbGuestAccess",
+    "SmbSettings",
+    "SmbShare",
+    "SmbShareQuery",
+    "SmbShareRequest",
 ]
 
 # Node filesystem API (FP6)

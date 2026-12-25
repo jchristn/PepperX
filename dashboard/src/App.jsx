@@ -34,6 +34,8 @@ import RebalancePlanView from '@views/RebalancePlanView.jsx';
 import RebalanceView from '@views/RebalanceView.jsx';
 import SearchView from '@views/SearchView.jsx';
 import SettingsView from '@views/SettingsView.jsx';
+import SmbAccountsView from '@views/SmbAccountsView.jsx';
+import SmbSharesView from '@views/SmbSharesView.jsx';
 import SnapshotDetailView from '@views/SnapshotDetailView.jsx';
 import SnapshotsView from '@views/SnapshotsView.jsx';
 import StorageJobsView from '@views/StorageJobsView.jsx';
@@ -108,6 +110,8 @@ export default function App() {
           <Route path="files" element={<SectionLayout section={SECTIONS.files} />}>
             <Route index element={<RedirectKeepingSearch to={tabPath('files', SECTIONS.files.tabs[0].id)} />} />
             <Route path="exports" element={<NfsExportsView />} />
+            <Route path="shares" element={<SmbSharesView />} />
+            <Route path="accounts" element={<SmbAccountsView />} />
             <Route path="key-renames" element={<KeyRenamesView />} />
             <Route path="*" element={<Navigate to={tabPath('files', SECTIONS.files.tabs[0].id)} replace />} />
           </Route>

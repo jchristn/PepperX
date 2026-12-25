@@ -986,6 +986,68 @@ only) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets an
 `NotFound` (404), a taken name or `RequireTls` without an `Nfs.Tls` certificate `Conflict` (409), and a `Path` that names a file
 `NotADirectoryException` (409).
 
+## File sharing
+
+SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
+[docs/SMB.md](../../docs/SMB.md)). They work whether or not `Smb.Enabled` is set; a change reaches this controller's listener at
+once. Shares are addressed by ID (`shr_...`), accounts by name, ignoring case.
+
+```csharp
+SmbAccount alice = await client.CreateSmbAccountAsync(new SmbAccountRequest
+{
+    Name = "alice", Uid = 1000, Gid = 1000, Groups = new List<long> { 2000 }, Password = "correct horse battery"
+});
+
+SmbShare share = await client.CreateSmbShareAsync(new SmbShareRequest
+{
+    Name = "shop",
+    ContainerName = "shop",
+    Path = "",                                            // the container root; a folder follows renames
+    ClientNetworks = new List<string> { "10.0.4.0/24" },
+    Accounts = new List<string> { "alice" },              // null: every account
+    Encryption = SmbEncryptionEnum.Required
+});
+foreach (string warning in share.Warnings ?? new List<string>()) Console.WriteLine(warning); // SMB off, guests off, Memory mode
+
+SmbAccountPasswordResult generated = await client.GenerateSmbAccountPasswordAsync("alice");
+Console.WriteLine(generated.Password);                   // shown this once
+await client.SetSmbAccountPasswordAsync("alice", "another long password");
+
+await foreach (SmbShare item in client.AllSmbSharesAsync(new SmbShareQuery { Container = "shop" }))
+{
+    Console.WriteLine(item.Name + " " + item.Path + " " + item.LastClientAddress);
+}
+```
+
+| Method | Route |
+|---|---|
+| `CreateSmbShareAsync(SmbShareRequest)` | `POST /v1.0/admin/smb/shares` |
+| `EnumerateSmbSharesAsync(SmbShareQuery?)`, `AllSmbSharesAsync` | `POST .../shares/enumerate`; filters `Container`, `Prefix`; ordered by name |
+| `ReadSmbShareAsync(id)` | `GET .../shares/{id}`; null on 404 |
+| `UpdateSmbShareAsync(id, SmbShareRequest)` | `PUT .../shares/{id}`; replaces the whole share |
+| `DeleteSmbShareAsync(id)` | `DELETE .../shares/{id}`; false on 404; the files stay |
+| `CreateSmbAccountAsync(SmbAccountRequest)` | `POST /v1.0/admin/smb/accounts` |
+| `EnumerateSmbAccountsAsync(SmbAccountQuery?)`, `AllSmbAccountsAsync` | `POST .../accounts/enumerate`; filters `Source`, `Prefix`; ordered by name |
+| `ReadSmbAccountAsync(name)` | `GET .../accounts/{name}`; null on 404 |
+| `UpdateSmbAccountAsync(name, SmbAccountRequest)` | `PUT .../accounts/{name}`; replaces `Uid`, `Gid`, `Groups`; keeps the password |
+| `DeleteSmbAccountAsync(name)` | `DELETE .../accounts/{name}`; false on 404 |
+| `SetSmbAccountPasswordAsync(name, password)`, `GenerateSmbAccountPasswordAsync(name)` | `PUT .../accounts/{name}/password` with `{ Password }` or `{ Generate: true }` |
+
+`UpdateSmbShareAsync` sends every field of `SmbShareRequest`: one left at its default takes that default (`Accounts` null is every
+account, `GuestAccess` `None`, `Encryption` `Preferred`). Neither the password nor its NT one-way function value is ever returned:
+an account shows `HasPassword` and `PasswordSetUtc`, and only `GenerateSmbAccountPasswordAsync` answers with a password. Accounts from
+`Smb.Accounts` list with `Source` `SmbAccountSourceEnum.Settings`; changing or deleting one throws a `PepperXException` with 409
+`Conflict`. A `Path` that names a file throws `NotADirectoryException`.
+
+The WebSocket client has the same methods over the `SmbShareList`, `SmbShareCreate`, `SmbShareRead`, `SmbShareUpdate`,
+`SmbShareDelete`, `SmbAccountList`, `SmbAccountCreate`, `SmbAccountRead`, `SmbAccountUpdate`, `SmbAccountDelete`, and
+`SmbAccountSetPassword` operations, with the share ID or account name in `Key`.
+
+`ServerSettings.Smb` is the `Smb` block of the settings (listener, dialects, guest IDs, `MinAccountPasswordLength`, the names in
+`Smb.Accounts`; never the account key), and `Protocols` lists `SMB` with scheme `smb`. `SettingsUpdateRequest` takes `SmbEnabled`,
+`SmbPort`, `SmbMinDialect`, `SmbMaxDialect`, `SmbServerName`, and `SmbMaxConnections` (at the next start) and `SmbAllowGuest`,
+`SmbGuestUid`, `SmbGuestGid`, and `SmbMinAccountPasswordLength` (live).
+
 ## Server mode and memory
 
 A controller runs in Durable mode (PostgreSQL and disk) or Memory mode (RAM only, nothing survives a

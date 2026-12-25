@@ -257,6 +257,17 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `FileDataRead` | yes | | `{ ObjectId, Offset, Count }`; the bytes come back in `DataBase64` | `GET .../fs/objects/{id}/data` |
 | `FileDataWrite` | yes | | `{ ObjectId, Offset, Stable, IfMatch }`; the bytes in the envelope's `DataBase64` | `PUT .../fs/objects/{id}/data` |
 | `FileCommit` | yes | | `{ ObjectId }` | `POST .../fs/objects/{id}/commit` |
+| `SmbShareList` | | | share query; `Container`, `Prefix` | `POST /v1.0/admin/smb/shares/enumerate` |
+| `SmbShareCreate` | | | the share | `POST /v1.0/admin/smb/shares` |
+| `SmbShareRead` | | share ID | | `GET /v1.0/admin/smb/shares/{id}` |
+| `SmbShareUpdate` | | share ID | the share | `PUT /v1.0/admin/smb/shares/{id}` |
+| `SmbShareDelete` | | share ID | | `DELETE /v1.0/admin/smb/shares/{id}` |
+| `SmbAccountList` | | | account query; `Source`, `Prefix` | `POST /v1.0/admin/smb/accounts/enumerate` |
+| `SmbAccountCreate` | | | the account | `POST /v1.0/admin/smb/accounts` |
+| `SmbAccountRead` | | account name | | `GET /v1.0/admin/smb/accounts/{name}` |
+| `SmbAccountUpdate` | | account name | `{ Uid, Gid, Groups }` | `PUT /v1.0/admin/smb/accounts/{name}` |
+| `SmbAccountDelete` | | account name | | `DELETE /v1.0/admin/smb/accounts/{name}` |
+| `SmbAccountSetPassword` | | account name | `{ Password }` or `{ Generate: true }` | `PUT /v1.0/admin/smb/accounts/{name}/password` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -689,6 +700,18 @@ most three quarters of `Websocket.MaxMessageBytes`, so its base64 fits in one me
 `StatusCode` is the one REST gives: `201` for a created entry and a link (`200` for an existing entry when `Exclusive`
 is false), `204` for `FileEntryDelete`, whose `Result` is `{ "Deleted": true }`. Errors carry the REST codes, such as
 `StaleObject`, `AlreadyExists`, `NotEmpty`, and `RenameCycle`, with their `Context`.
+
+## SMB shares and accounts
+
+The operations from `SmbShareList` to `SmbAccountSetPassword` manage [SMB](SMB.md) shares and accounts, with the REST body
+in `Body` and the REST answer in `Result`. `Key` is the share ID or the account name. A share change reaches this
+controller's SMB listener at once.
+
+```json
+{ "RequestId": "s1", "Operation": "SmbAccountCreate", "Body": { "Name": "alice", "Uid": 1000, "Gid": 1000, "Password": "correct horse battery" } }
+{ "RequestId": "s2", "Operation": "SmbShareCreate", "Body": { "Name": "shop", "ContainerName": "shop", "ClientNetworks": ["10.0.4.0/24"], "Accounts": ["alice"] } }
+{ "RequestId": "s3", "Operation": "SmbAccountSetPassword", "Key": "alice", "Body": { "Generate": true } }
+```
 
 ---
 

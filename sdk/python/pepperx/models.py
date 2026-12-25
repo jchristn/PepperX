@@ -2331,6 +2331,61 @@ class ClusterSettings:
 
 
 @dataclass
+class SmbSettings:
+    """The ``Smb`` block of the settings response, without the account key.
+
+    - ``enabled``: Whether the SMB listener runs (``Smb.Enabled``). Changes at the next start.
+    - ``hostname``: Address the listener binds (``Smb.Hostname``), ``*`` for every address.
+    - ``port``: TCP port (``Smb.Port``).
+    - ``min_dialect``, ``max_dialect``: Lowest dialect accepted and highest offered: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1.
+    - ``server_name``: NetBIOS name as set (``Smb.ServerName``), or None for the host name.
+    - ``effective_server_name``: The NetBIOS name the server uses.
+    - ``allow_guest``: Whether guest sessions are accepted (``Smb.AllowGuest``).
+    - ``guest_uid``, ``guest_gid``: POSIX IDs of guests.
+    - ``min_account_password_length``: Shortest password an account may have.
+    - ``max_connections``: Most connections at once.
+    - ``account_key_set``: Whether ``Smb.AccountKey`` is set. The key itself is never shown.
+    - ``accounts``: Names of the accounts defined in ``Smb.Accounts``.
+    """
+
+    enabled: bool = False
+    hostname: str = "*"
+    port: int = 445
+    min_dialect: str = ""
+    max_dialect: str = ""
+    server_name: str | None = None
+    effective_server_name: str = ""
+    allow_guest: bool = False
+    guest_uid: int = 65534
+    guest_gid: int = 65534
+    min_account_password_length: int = 12
+    max_connections: int = 1024
+    account_key_set: bool = False
+    accounts: list[str] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> SmbSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return SmbSettings(
+            enabled=bool(data.get("Enabled", False)),
+            hostname=data.get("Hostname", "*"),
+            port=data.get("Port", 445),
+            min_dialect=data.get("MinDialect", ""),
+            max_dialect=data.get("MaxDialect", ""),
+            server_name=data.get("ServerName"),
+            effective_server_name=data.get("EffectiveServerName", ""),
+            allow_guest=bool(data.get("AllowGuest", False)),
+            guest_uid=data.get("GuestUid", 65534),
+            guest_gid=data.get("GuestGid", 65534),
+            min_account_password_length=data.get("MinAccountPasswordLength", 12),
+            max_connections=data.get("MaxConnections", 1024),
+            account_key_set=bool(data.get("AccountKeySet", False)),
+            accounts=list(data.get("Accounts") or []),
+        )
+
+
+@dataclass
 class ServerSettings:
     """Node settings from ``GET`` and ``PUT /v1.0/admin/settings``.
 
@@ -2366,6 +2421,7 @@ class ServerSettings:
     scripting: ScriptingSettings = field(default_factory=ScriptingSettings)
     distributed: DistributedStorageSettings = field(default_factory=DistributedStorageSettings)
     analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
+    smb: SmbSettings = field(default_factory=SmbSettings)
     applied_live: list[str] = field(default_factory=list)
     restart_required: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -2399,6 +2455,7 @@ class ServerSettings:
             scripting=ScriptingSettings.from_wire(data.get("Scripting") or {}),
             distributed=DistributedStorageSettings.from_wire(data.get("Distributed") or {}),
             analytics=AnalyticsSettings.from_wire(data.get("Analytics")),
+            smb=SmbSettings.from_wire(data.get("Smb")),
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
             warnings=list(data.get("Warnings") or []),
@@ -2464,6 +2521,16 @@ _SETTINGS_UPDATE_FIELDS = {
     "distributed_scrub_interval_hours": "DistributedScrubIntervalHours",
     "distributed_scrub_bytes_per_second": "DistributedScrubBytesPerSecond",
     **ANALYTICS_SETTINGS_UPDATE_FIELDS,
+    "smb_enabled": "SmbEnabled",
+    "smb_port": "SmbPort",
+    "smb_min_dialect": "SmbMinDialect",
+    "smb_max_dialect": "SmbMaxDialect",
+    "smb_server_name": "SmbServerName",
+    "smb_allow_guest": "SmbAllowGuest",
+    "smb_guest_uid": "SmbGuestUid",
+    "smb_guest_gid": "SmbGuestGid",
+    "smb_min_account_password_length": "SmbMinAccountPasswordLength",
+    "smb_max_connections": "SmbMaxConnections",
 }
 
 
@@ -2551,6 +2618,19 @@ class SettingsUpdateRequest:
     analytics_key_sample_rate: int | None = None
     analytics_top_keys_per_container: int | None = None
     analytics_capture_clients: bool | None = None
+    # SMB (FP8): the flat Smb* fields of the settings API. smb_enabled, smb_port, the dialects, smb_server_name (an
+    # empty string clears it), and smb_max_connections apply at the next start; the guest fields and
+    # smb_min_account_password_length apply at once.
+    smb_enabled: bool | None = None
+    smb_port: int | None = None
+    smb_min_dialect: str | None = None
+    smb_max_dialect: str | None = None
+    smb_server_name: str | None = None
+    smb_allow_guest: bool | None = None
+    smb_guest_uid: int | None = None
+    smb_guest_gid: int | None = None
+    smb_min_account_password_length: int | None = None
+    smb_max_connections: int | None = None
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize the set fields to the server's JSON representation."""
@@ -4532,6 +4612,276 @@ class NfsExportQuery:
             )
         )
         return body
+
+
+# ------------------------------------------------------------------------------ SMB shares and accounts
+
+
+class SmbGuestAccess(str, Enum):
+    """What guest sessions may do on an SMB share. Guests are accepted only while ``Smb.AllowGuest`` is true."""
+
+    NONE = "None"
+    """Guests cannot connect to the share (default)."""
+    READ_ONLY = "ReadOnly"
+    """Guests can read."""
+    READ_WRITE = "ReadWrite"
+    """Guests can read and write."""
+
+
+class SmbEncryption(str, Enum):
+    """Encryption on an SMB share."""
+
+    PREFERRED = "Preferred"
+    """Sessions are encrypted when the client can encrypt (SMB 3 with an account); SMB 2 and guest sessions are not
+    (default)."""
+    REQUIRED = "Required"
+    """Only encrypted sessions can connect, which refuses SMB 2 dialects and guests."""
+    OFF = "Off"
+    """The share asks for nothing more. A session the controller encrypts for another reason stays encrypted."""
+
+
+class SmbAccountSource(str, Enum):
+    """Where an SMB account is defined."""
+
+    API = "Api"
+    """Created over the API or the dashboard."""
+    SETTINGS = "Settings"
+    """Defined in ``Smb.Accounts``, with its password in the environment; read-only over the API."""
+
+
+@dataclass
+class SmbShare:
+    """An SMB share: a container, or a folder in it, offered to SMB clients on given networks. The share holds the
+    folder's object ID, so it follows a rename of the folder.
+
+    - ``id``: Identifier, prefixed ``shr_``.
+    - ``name``: Share name clients connect to (``\\\\server\\name``), unique on the controller ignoring case.
+    - ``container_name``, ``container_id``: The container.
+    - ``path``: The folder's current path relative to the container root; empty for the root.
+    - ``folder_object_id``: Object ID of the shared folder.
+    - ``client_networks``: CIDR ranges, IPv4 or IPv6, that may connect.
+    - ``read_only``: Whether clients can only read.
+    - ``accounts``: Accounts that may connect, or None for every account.
+    - ``guest_access``: What guest sessions may do. A value this SDK does not know stays its string.
+    - ``encryption``: Encryption the share asks for. A value this SDK does not know stays its string.
+    - ``write_through_always``: Whether every write is made durable before it is acknowledged.
+    - ``last_client_address``, ``last_client_utc``: The last client that connected, or None.
+    - ``created_utc``, ``last_update_utc``: When the share was created and last changed.
+    - ``warnings``: On create and update only: why clients cannot connect yet (SMB off, guests off), or why the share
+      is lost on restart (Memory mode). None otherwise.
+    """
+
+    id: str = ""
+    name: str = ""
+    container_name: str = ""
+    container_id: str = ""
+    path: str = ""
+    folder_object_id: int = 0
+    client_networks: list[str] = field(default_factory=list)
+    read_only: bool = False
+    accounts: list[str] | None = None
+    guest_access: SmbGuestAccess | str = SmbGuestAccess.NONE
+    encryption: SmbEncryption | str = SmbEncryption.PREFERRED
+    write_through_always: bool = False
+    last_client_address: str | None = None
+    last_client_utc: datetime | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    warnings: list[str] | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SmbShare:
+        """Build from the server's JSON representation."""
+        accounts = data.get("Accounts")
+        warnings = data.get("Warnings")
+        return SmbShare(
+            id=data.get("Id", ""),
+            name=data.get("Name", ""),
+            container_name=data.get("ContainerName", ""),
+            container_id=data.get("ContainerId", ""),
+            path=data.get("Path", ""),
+            folder_object_id=data.get("FolderObjectId", 0),
+            client_networks=list(data.get("ClientNetworks") or []),
+            read_only=bool(data.get("ReadOnly", False)),
+            accounts=None if accounts is None else list(accounts),
+            guest_access=_parse_lenient(SmbGuestAccess, data.get("GuestAccess")) or SmbGuestAccess.NONE,
+            encryption=_parse_lenient(SmbEncryption, data.get("Encryption")) or SmbEncryption.PREFERRED,
+            write_through_always=bool(data.get("WriteThroughAlways", False)),
+            last_client_address=data.get("LastClientAddress"),
+            last_client_utc=_parse_optional_datetime(data.get("LastClientUtc")),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            warnings=None if warnings is None else list(warnings),
+        )
+
+
+@dataclass
+class SmbShareRequest:
+    """An SMB share to create, or the whole share to replace it with. An update replaces every field: a field left at
+    its default takes that default.
+
+    - ``container_name``: Container name. Must exist.
+    - ``client_networks``: 1 to 64 CIDR ranges, IPv4 or IPv6, that may connect.
+    - ``name``: Share name, 1 to 80 characters, none of ``\\ / : * ? " < > |`` or control characters, not ending in
+      ``.``, space, or ``$``; unique ignoring case. None uses the container name.
+    - ``path``: A folder in the container, empty or None for the root. A file raises
+      :class:`~pepperx.NotADirectoryError`.
+    - ``read_only``: Whether clients can only read.
+    - ``accounts``: Accounts that may connect, each of which must exist; None for every account. An empty list is
+      refused.
+    - ``guest_access``: What guest sessions may do. Saved even when ``Smb.AllowGuest`` is false, with a warning.
+    - ``encryption``: Encryption the share asks for.
+    - ``write_through_always``: Make every write durable before it is acknowledged.
+    """
+
+    container_name: str | None = None
+    client_networks: list[str] | None = None
+    name: str | None = None
+    path: str | None = None
+    read_only: bool = False
+    accounts: list[str] | None = None
+    guest_access: SmbGuestAccess = SmbGuestAccess.NONE
+    encryption: SmbEncryption = SmbEncryption.PREFERRED
+    write_through_always: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects: every field, with the defaults it would take."""
+        body = _compact(
+            {
+                "Name": self.name,
+                "ContainerName": self.container_name,
+                "Path": self.path,
+                "ClientNetworks": self.client_networks,
+                "Accounts": self.accounts,
+            }
+        )
+        body["ReadOnly"] = self.read_only
+        body["GuestAccess"] = SmbGuestAccess(self.guest_access).value
+        body["Encryption"] = SmbEncryption(self.encryption).value
+        body["WriteThroughAlways"] = self.write_through_always
+        return body
+
+
+@dataclass
+class SmbShareQuery(EnumerationQuery):
+    """Which SMB shares to list, ordered by name ignoring case. ``prefix`` matches the start of the name, ignoring
+    case. Filters that are None match everything.
+
+    - ``container``: Only shares of this container (name).
+    """
+
+    container: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Container": self.container}))
+        return body
+
+
+@dataclass
+class SmbAccount:
+    """An SMB account on the controllers: a user name and password for SMB clients, with the POSIX IDs files are
+    created with. Neither the password nor its NT one-way function value is ever returned.
+
+    - ``name``: User name, 1 to 32 of letters, digits, ``.``, ``_``, ``-``; unique ignoring case.
+    - ``uid``, ``gid``: POSIX IDs files are created with.
+    - ``groups``: Supplementary POSIX group IDs.
+    - ``has_password``: Whether a password is set. Without one the account cannot sign in.
+    - ``password_set_utc``: When the password was last set, or None.
+    - ``source``: Where the account is defined. A ``SETTINGS`` account cannot be changed or deleted over the API (409).
+    - ``created_utc``, ``last_update_utc``: When the account was created and last changed.
+    """
+
+    name: str = ""
+    uid: int = 0
+    gid: int = 0
+    groups: list[int] = field(default_factory=list)
+    has_password: bool = False
+    password_set_utc: datetime | None = None
+    source: SmbAccountSource | str = SmbAccountSource.API
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SmbAccount:
+        """Build from the server's JSON representation."""
+        return SmbAccount(
+            name=data.get("Name", ""),
+            uid=data.get("Uid", 0),
+            gid=data.get("Gid", 0),
+            groups=list(data.get("Groups") or []),
+            has_password=bool(data.get("HasPassword", False)),
+            password_set_utc=_parse_optional_datetime(data.get("PasswordSetUtc")),
+            source=_parse_lenient(SmbAccountSource, data.get("Source")) or SmbAccountSource.API,
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class SmbAccountRequest:
+    """An SMB account to create, or the IDs to replace an account's with. An update replaces ``uid``, ``gid``, and
+    ``groups``, keeps the password, and refuses ``password``. Only the fields that are set are sent.
+
+    - ``name``: User name. Required when creating; on update it may repeat the name, and accounts cannot be renamed.
+    - ``uid``, ``gid``: POSIX IDs, 0 to 4294967294. None uses 65534.
+    - ``groups``: Supplementary POSIX group IDs, at most 32.
+    - ``password``: At least ``Smb.MinAccountPasswordLength`` characters. Only when creating; without one the account
+      cannot sign in until a password is set.
+    """
+
+    name: str | None = None
+    uid: int | None = None
+    gid: int | None = None
+    groups: list[int] | None = None
+    password: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return _compact(
+            {"Name": self.name, "Uid": self.uid, "Gid": self.gid, "Groups": self.groups, "Password": self.password}
+        )
+
+
+@dataclass
+class SmbAccountQuery(EnumerationQuery):
+    """Which SMB accounts to list, ordered by name ignoring case. ``prefix`` matches the start of the name, ignoring
+    case. Filters that are None match everything.
+
+    - ``source``: Only accounts from this source.
+    """
+
+    source: SmbAccountSource | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Source": self.source}))
+        return body
+
+
+@dataclass
+class SmbAccountPasswordResult:
+    """The answer to setting or generating an SMB account's password.
+
+    - ``name``: Account name.
+    - ``password``: The generated password, shown this once; None when the password was set rather than generated.
+    - ``password_set_utc``: When the password was set.
+    """
+
+    name: str = ""
+    password: str | None = None
+    password_set_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SmbAccountPasswordResult:
+        """Build from the server's JSON representation."""
+        return SmbAccountPasswordResult(
+            name=data.get("Name", ""),
+            password=data.get("Password"),
+            password_set_utc=_parse_datetime(data.get("PasswordSetUtc")),
+        )
 
 
 # ------------------------------------------------------------------------------ node filesystem API

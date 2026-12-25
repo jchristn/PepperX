@@ -64,6 +64,7 @@ namespace PepperX.Core.Services
             if (settings.Resp.Enabled) _Node.Protocols.Add("RESP");
             if (settings.Websocket.Enabled) _Node.Protocols.Add("WebSockets");
             if (settings.Mcp.Enabled) _Node.Protocols.Add("MCP");
+            if (settings.Smb.Enabled) _Node.Protocols.Add("SMB");
         }
 
         #endregion

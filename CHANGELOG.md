@@ -32,12 +32,36 @@ All notable changes to PepperX are documented here. The format follows
   `ERR invalid key '<key>': <reason>` (REST `/command` answers `400 CommandError` with the same text in Durable and Memory mode). Clients
   that stored such keys in 0.6.x must change them. This is a deliberate difference from Redis, listed in
   [RESP_COMPATIBILITY.md](docs/RESP_COMPATIBILITY.md); the Redis comparison suites report those cases as known incompatibilities.
+- **Migration 28 (SMB shares and accounts) adds tables and moves no data**: `smb_shares`, `smb_accounts`, `smb_secrets`.
+- **Set `Smb.AccountKey` before turning SMB on with several controllers** (32 bytes, base64, the same on every controller). Without it
+  the first controller makes a key and keeps it in the database, which encrypts the SMB account password hashes beside them.
 - **Migration 26 (namespace operations) adds functions and moves no data.** It also lets a symbolic link's name resolve as the string
   holding its target, and lets a link's entry follow its object like a file's.
 - **Migration 27 (NFS exports) adds two tables and moves no data**: `nfs_exports` (exports, keyed to the container and the exported
   folder's object ID, deleted with the container) and `nfs_server` (the shared NFS filehandle secret, generated on first start).
 
 ### Added
+
+- **SMB on a controller** (FP8, [docs/SMB.md](docs/SMB.md)). `Smb.Enabled` starts an SMB 2.0.2 to 3.1.1 listener (OpenCIFS,
+  NTLMv2, signing, SMB 3.x encryption) that serves shares of containers or folders to Windows, macOS, and Linux clients. Files are the
+  same objects every other protocol reads and writes. Share modes, byte-range locks, delete-on-close, oplocks, and file leases hold
+  across controllers through the shared file protocol state, and a dead controller's state is released after its instance lease.
+  Writes are buffered and committed by `FLUSH`, write-through opens, and close, as on a Windows server (F22); a share's
+  `WriteThroughAlways` commits every write. DOS attributes and the last write and access times map to the object's `FileAttributes`;
+  case-insensitive containers answer names in any case; named streams are refused. Works the same in Memory mode.
+- **SMB shares and accounts** over REST (`/v1.0/admin/smb/shares`, `/v1.0/admin/smb/accounts`, with `PUT .../{name}/password` to set
+  or generate a password), WebSockets (11 operations, `SmbShareList` to `SmbAccountSetPassword`), the C#, JavaScript, and Python SDKs,
+  Postman ("File sharing" folder), and the dashboard (System > File sharing: SMB shares and SMB accounts; an SMB card on Connect).
+  Shares hold their folder's object ID and follow renames; a share goes with its container. Accounts keep only the NT one-way function
+  value of the password, encrypted under `Smb.AccountKey`; accounts can also come from `Smb.Accounts` with passwords in
+  `PEPPERX_SMB_ACCOUNT_PASSWORD_<NAME>`. Through Warden these routes are system-only.
+- **`Smb` settings**: `Enabled`, `Hostname`, `Port`, `MinDialect`, `MaxDialect`, `ServerName`, `AllowGuest`, `GuestUid`, `GuestGid`,
+  `Accounts`, `MinAccountPasswordLength` (12, 8 to 128), `MaxConnections` (1024), `AccountKey`, with `PEPPERX_SMB_*` overrides and
+  `Smb*` fields on `PUT /v1.0/admin/settings`. The settings view shows an `Smb` section and an `SMB` protocol entry.
+- **SMB analytics and telemetry**: an `Smb` analytics protocol with per-command series (`CREATE`, `READ`, `WRITE`, ...) and a
+  connection gauge; the `OpenCIFS.Server` meter and activity source are exported with the controller's telemetry.
+- **`SmbNode` test suite** (Durable and Memory), an SMB file tree writer for the object-view and client-matrix suites, and a Docker
+  harness under `tests/files/smb` (smbtorture, `mount.cifs` with pjdfstest, `smbclient`).
 
 - **Filesystem API.** `/v1.0/containers/{container}/fs/...` routes work with a container as a tree of folders, files and symlinks:
   resolve a path, stat and change attributes (`PATCH`), list a folder by page (`GET .../fs/objects/{id}/entries`) or as an enumeration,

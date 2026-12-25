@@ -132,6 +132,11 @@ namespace PepperX.Core.Database
         INfsExportMethods? NfsExports => null;
 
         /// <summary>
+        /// SMB shares and API accounts (FP8.2): PostgreSQL in Durable mode, process memory in Memory mode.
+        /// </summary>
+        ISmbMethods? Smb => null;
+
+        /// <summary>
         /// The per-controller entry cache (FP3.2), or null where paths are not resolved through an entry tree.
         /// </summary>
         EntryCache? EntryCache => null;
