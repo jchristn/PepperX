@@ -1,0 +1,460 @@
+namespace PepperX.Core.Smb
+{
+    using System;
+    using System.Diagnostics;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using OpenCIFS.Protocol;
+    using OpenCIFS.Server;
+    using PepperX.Core.Database;
+    using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Models;
+    using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
+
+    /// <summary>
+    /// Namespace work of <see cref="SmbFileSystem"/>: paths, case-insensitive names, create, rename, delete, and the
+    /// translation of objects into SMB file information.
+    /// </summary>
+    public sealed partial class SmbFileSystem
+    {
+        #region Private-Methods
+
+        private async Task<T> RunAsync<T>(string operation, long bytesIn, Func<Task<T>> body, CancellationToken token, Func<T, long>? bytesOut = null, bool skipRevoked = false)
+        {
+            long start = Stopwatch.GetTimestamp();
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (Revoked && !skipRevoked) throw new OpenCifsFileSystemException(NtStatus.NetworkNameDeleted, "SMB share '" + _Share.Name + "' was deleted, or its container or folder is gone.");
+                T result = await body().ConfigureAwait(false);
+                _Frontend.Record(operation, _ContainerId, AnalyticsStatusClassEnum.Success, start, bytesIn, bytesOut != null ? bytesOut(result) : 0);
+                return result;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                OpenCifsFileSystemException mapped = SmbErrors.ToSeam(ex);
+                bool server = mapped.Status == NtStatus.InternalError || mapped.Status == NtStatus.InsufficientResources;
+                _Frontend.Record(operation, _ContainerId, server ? AnalyticsStatusClassEnum.ServerError : AnalyticsStatusClassEnum.ClientError, start, bytesIn, 0);
+                if (mapped.Status == NtStatus.InternalError) _Frontend.LogError("SMB " + operation + " on share " + _Share.Name + " failed", ex);
+                throw mapped;
+            }
+        }
+
+        private async Task RunVoidAsync(string operation, long bytesIn, Func<Task<bool>> body, CancellationToken token, bool skipRevoked = false)
+        {
+            await RunAsync<bool>(operation, bytesIn, body, token, null, skipRevoked).ConfigureAwait(false);
+        }
+
+        private static SmbFileHandle HandleOf(IOpenCifsFileHandle handle)
+        {
+            if (handle is SmbFileHandle smb) return smb;
+            throw new OpenCifsFileSystemException(NtStatus.InvalidHandle, "The handle does not belong to a PepperX share.");
+        }
+
+        private static void RequireFile(SmbFileHandle handle)
+        {
+            if (handle.IsDirectory) throw new OpenCifsFileSystemException(NtStatus.FileIsADirectory, "The handle refers to a directory.");
+        }
+
+        private void RequireWritable()
+        {
+            if (_Share.ReadOnly) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "SMB share '" + _Share.Name + "' is read-only.");
+        }
+
+        private INamespaceMethods Names
+        {
+            get
+            {
+                return _Frontend.Db.Namespace ?? throw new OpenCifsFileSystemException(NtStatus.NotSupported, "This controller has no namespace, so it cannot serve SMB.");
+            }
+        }
+
+        // The container path of the shared folder: empty for a share of the root, else the folder's current path.
+        private async Task<string> PrefixAsync(CancellationToken token)
+        {
+            long folder = _Share.FolderObjectId;
+            if (folder == 0 || folder == _RootObjectId) return String.Empty;
+            return await Names.PathOfAsync(_ContainerId, folder, token).ConfigureAwait(false)
+                ?? throw new OpenCifsFileSystemException(NtStatus.NetworkNameDeleted, "The folder of SMB share '" + _Share.Name + "' no longer exists.");
+        }
+
+        // A share path ('a\b', '' for the share root) as a container path, with the names of existing parts in their stored
+        // case on a case-insensitive container (F14). With keepLeaf the last part keeps the case the client sent.
+        private async Task<string> ContainerPathAsync(string sharePath, bool keepLeaf, CancellationToken token)
+        {
+            string prefix = await PrefixAsync(token).ConfigureAwait(false);
+            string relative = sharePath.Replace('\\', '/').Trim('/');
+            if (relative.Length == 0) return prefix;
+            if (!_Insensitive) return Join(prefix, relative);
+            if (!keepLeaf) return await CanonicalAsync(prefix, relative, token).ConfigureAwait(false);
+            int slash = relative.LastIndexOf('/');
+            string parent = slash < 0 ? String.Empty : relative.Substring(0, slash);
+            string leaf = slash < 0 ? relative : relative.Substring(slash + 1);
+            string folder = parent.Length == 0 ? prefix : await CanonicalAsync(prefix, parent, token).ConfigureAwait(false);
+            return Join(folder, leaf);
+        }
+
+        private async Task<string> CanonicalAsync(string prefix, string relative, CancellationToken token)
+        {
+            string exact = Join(prefix, relative);
+            if (await Names.LookupAsync(_ContainerId, exact, token).ConfigureAwait(false) != null) return exact;
+            string[] parts = relative.Split('/');
+            string current = prefix;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string candidate = Join(current, parts[i]);
+                if (await Names.LookupAsync(_ContainerId, candidate, token).ConfigureAwait(false) == null)
+                {
+                    string? stored = await FindIgnoringCaseAsync(current, parts[i], token).ConfigureAwait(false);
+                    if (stored == null)
+                    {
+                        // The rest does not exist: it keeps the client's spelling (for a create).
+                        for (int j = i + 1; j < parts.Length; j++) candidate = Join(candidate, parts[j]);
+                        return candidate;
+                    }
+                    candidate = Join(current, stored);
+                }
+                current = candidate;
+            }
+            return current;
+        }
+
+        // The stored spelling of a name in a folder, compared ignoring case, or null. FsNamespaceService compares names
+        // exactly; the folded unique index of a case-insensitive container only keeps two spellings from coexisting.
+        private async Task<string?> FindIgnoringCaseAsync(string folder, string name, CancellationToken token)
+        {
+            string? cursor = null;
+            while (true)
+            {
+                EnumerationResult<FsEntry> page;
+                try
+                {
+                    page = await Names.ReadDirectoryAsync(_ContainerId, folder, cursor, _MaxDirectoryPage, token).ConfigureAwait(false);
+                }
+                catch (PepperXException)
+                {
+                    return null;
+                }
+                foreach (FsEntry entry in page.Objects)
+                {
+                    if (String.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase)) return entry.Name;
+                }
+                if (page.EndOfResults || String.IsNullOrEmpty(page.ContinuationToken)) return null;
+                cursor = page.ContinuationToken;
+            }
+        }
+
+        private async Task<FileObject?> TryResolveAsync(string path, CancellationToken token)
+        {
+            try
+            {
+                FileResolution resolved = await _Frontend.FileSystem.ResolveAsync(_ContainerName, path, false, token).ConfigureAwait(false);
+                return resolved.Object;
+            }
+            catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.NotFound || ex.ErrorType == ApiErrorEnum.NotADirectory || ex.ErrorType == ApiErrorEnum.StaleObject)
+            {
+                return null;
+            }
+            catch (ObjectNotFoundException)
+            {
+                return null;
+            }
+        }
+
+        private async Task<OpenCifsFileInformation> InformationOfAsync(FileObject value, CancellationToken token)
+        {
+            bool directory = value.Kind == FileKindEnum.Directory;
+            OpenCifsFileInformation information = NewInformation(value.ObjectId, value.Kind, value.FileAttributes);
+            if (!directory) await SizeAsync(information, value.ObjectId, value.SizeBytes, token).ConfigureAwait(false);
+            return information;
+        }
+
+        private async Task<OpenCifsFileInformation> InformationOfAsync(FileEntry entry, CancellationToken token)
+        {
+            OpenCifsFileInformation information = NewInformation(entry.ObjectId, entry.Kind, entry.Attributes);
+            if (entry.Kind != FileKindEnum.Directory) await SizeAsync(information, entry.ObjectId, entry.Attributes?.SizeBytes ?? 0, token).ConfigureAwait(false);
+            return information;
+        }
+
+        private OpenCifsFileInformation NewInformation(long objectId, FileKindEnum kind, Models.FileAttributes? attributes)
+        {
+            bool directory = kind == FileKindEnum.Directory;
+            OpenCifsFileInformation information = new OpenCifsFileInformation
+            {
+                FileId = unchecked((ulong)objectId),
+                IsDirectory = directory,
+                FileAttributes = SmbAttributeMapper.AttributesOf(attributes, directory),
+                NumberOfLinks = (uint)Math.Max(1, attributes?.LinkCount ?? 1)
+            };
+            if (kind == FileKindEnum.Symlink || kind == FileKindEnum.StructuredValue)
+            {
+                // Links and structured values read as small read-only files over SMB.
+                information.FileAttributes = (information.FileAttributes & ~ProtocolFileAttributes.Normal) | ProtocolFileAttributes.ReadOnly;
+            }
+            SmbAttributeMapper.ApplyTimes(attributes, _ContainerCreatedUtc, information);
+            return information;
+        }
+
+        private async Task SizeAsync(OpenCifsFileInformation information, long objectId, long committedSize, CancellationToken token)
+        {
+            long size = committedSize;
+            if (_Frontend.IsDirty(objectId))
+            {
+                try
+                {
+                    size = await _Frontend.Data.GetSizeAsync(objectId, token).ConfigureAwait(false);
+                }
+                catch (ObjectNotFoundException)
+                {
+                    size = committedSize;
+                }
+            }
+            information.EndOfFile = size;
+            long cluster = _Capabilities.ClusterSize;
+            information.AllocationSize = size == 0 ? 0 : ((size + cluster - 1) / cluster) * cluster;
+        }
+
+        private async Task<OpenCifsFileSystemCreateResult> CreateCoreAsync(OpenCifsServerCallerContext context, OpenCifsFileSystemCreateRequest request, CancellationToken token)
+        {
+            string target = await ContainerPathAsync(request.Path, false, token).ConfigureAwait(false);
+            FileObject? existing = await TryResolveAsync(target, token).ConfigureAwait(false);
+            bool isRoot = request.Path.Replace('\\', '/').Trim('/').Length == 0;
+            string parent = ParentOf(target);
+            if (!isRoot && existing == null && parent.Length > 0)
+            {
+                FileObject? folder = await TryResolveAsync(parent, token).ConfigureAwait(false);
+                if (folder == null || folder.Kind != FileKindEnum.Directory) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectPathNotFound);
+            }
+
+            Smb2CreateAction action;
+            if (request.IsDirectory)
+            {
+                if (existing != null && existing.Kind != FileKindEnum.Directory)
+                    return OpenCifsFileSystemCreateResult.Failure(request.Disposition == Smb2CreateDisposition.Create ? NtStatus.ObjectNameCollision : NtStatus.NotADirectory);
+                switch (request.Disposition)
+                {
+                    case Smb2CreateDisposition.Create:
+                        if (existing != null) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectNameCollision);
+                        action = Smb2CreateAction.Created;
+                        break;
+                    case Smb2CreateDisposition.Open:
+                        if (existing == null) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectNameNotFound);
+                        action = Smb2CreateAction.Opened;
+                        break;
+                    case Smb2CreateDisposition.OpenIf:
+                        action = existing == null ? Smb2CreateAction.Created : Smb2CreateAction.Opened;
+                        break;
+                    default:
+                        return OpenCifsFileSystemCreateResult.Failure(NtStatus.InvalidParameter);
+                }
+                if (existing == null)
+                {
+                    RequireWritable();
+                    existing = await CreateEntryAsync(context, target, FsEntryKindEnum.Directory, request.FileAttributes, token).ConfigureAwait(false);
+                    if (existing == null) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectNameCollision);
+                }
+                SmbFileHandle folderHandle = new SmbFileHandle(existing.ObjectId, true);
+                return OpenCifsFileSystemCreateResult.Success(folderHandle, action, await InformationOfAsync(existing, token).ConfigureAwait(false));
+            }
+
+            if (existing != null && existing.Kind == FileKindEnum.Directory) return OpenCifsFileSystemCreateResult.Failure(NtStatus.FileIsADirectory);
+            if (existing != null && existing.Kind == FileKindEnum.StructuredValue) return OpenCifsFileSystemCreateResult.Failure(NtStatus.AccessDenied);
+            bool truncate;
+            switch (request.Disposition)
+            {
+                case Smb2CreateDisposition.Supersede:
+                    action = existing == null ? Smb2CreateAction.Created : Smb2CreateAction.Superseded;
+                    truncate = existing != null;
+                    break;
+                case Smb2CreateDisposition.Open:
+                    if (existing == null) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectNameNotFound);
+                    action = Smb2CreateAction.Opened;
+                    truncate = false;
+                    break;
+                case Smb2CreateDisposition.Create:
+                    if (existing != null) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectNameCollision);
+                    action = Smb2CreateAction.Created;
+                    truncate = false;
+                    break;
+                case Smb2CreateDisposition.OpenIf:
+                    action = existing == null ? Smb2CreateAction.Created : Smb2CreateAction.Opened;
+                    truncate = false;
+                    break;
+                case Smb2CreateDisposition.Overwrite:
+                    if (existing == null) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectNameNotFound);
+                    action = Smb2CreateAction.Overwritten;
+                    truncate = true;
+                    break;
+                case Smb2CreateDisposition.OverwriteIf:
+                    action = existing == null ? Smb2CreateAction.Created : Smb2CreateAction.Overwritten;
+                    truncate = existing != null;
+                    break;
+                default:
+                    return OpenCifsFileSystemCreateResult.Failure(NtStatus.InvalidParameter);
+            }
+
+            if (existing == null)
+            {
+                RequireWritable();
+                existing = await CreateEntryAsync(context, target, FsEntryKindEnum.File, request.FileAttributes, token).ConfigureAwait(false);
+                if (existing == null) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectNameCollision);
+            }
+            else if (truncate)
+            {
+                RequireWritable();
+                await _Frontend.Data.SetSizeAsync(existing.ObjectId, 0, token).ConfigureAwait(false);
+                FileAttributesUpdate attributes = new FileAttributesUpdate { DosAttributes = SmbAttributeMapper.NamesOf(request.FileAttributes) };
+                existing = await _Frontend.FileSystem.UpdateAttributesAsync(_ContainerName, existing.ObjectId, attributes, null, token).ConfigureAwait(false);
+            }
+
+            SmbFileHandle handle = new SmbFileHandle(existing.ObjectId, false);
+            _Frontend.Data.Open(existing.ObjectId);
+            handle.DataOpened = true;
+            return OpenCifsFileSystemCreateResult.Success(handle, action, await InformationOfAsync(existing, token).ConfigureAwait(false));
+        }
+
+        // Create a file or folder owned by the session's account; null when another client created the name first.
+        private async Task<FileObject?> CreateEntryAsync(OpenCifsServerCallerContext context, string path, FsEntryKindEnum kind, ProtocolFileAttributes attributes, CancellationToken token)
+        {
+            SmbAccountIdentity? owner = await _Frontend.IdentityOfAsync(context, token).ConfigureAwait(false);
+            FsCreateRequest create = new FsCreateRequest
+            {
+                Kind = kind,
+                Uid = owner?.Uid,
+                Gid = owner?.Gid,
+                Exclusive = true
+            };
+            try
+            {
+                await _Frontend.Namespace.CreateAsync(_ContainerName, path, create, token).ConfigureAwait(false);
+            }
+            catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.AlreadyExists || ex.ErrorType == ApiErrorEnum.NameCaseConflict)
+            {
+                return null;
+            }
+            FileObject created = await TryResolveAsync(path, token).ConfigureAwait(false)
+                ?? throw new OpenCifsFileSystemException(NtStatus.ObjectNameNotFound, "The new entry was removed while it was created.");
+            ProtocolFileAttributes kept = attributes & SmbAttributeMapper.KeptAttributes;
+            if (kept != ProtocolFileAttributes.None && kept != ProtocolFileAttributes.Archive)
+            {
+                FileAttributesUpdate update = new FileAttributesUpdate { DosAttributes = SmbAttributeMapper.NamesOf(kept) };
+                created = await _Frontend.FileSystem.UpdateAttributesAsync(_ContainerName, created.ObjectId, update, null, token).ConfigureAwait(false);
+            }
+            return created;
+        }
+
+        private async Task<bool> RenameCoreAsync(SmbFileHandle handle, string destinationPath, bool replace, CancellationToken token)
+        {
+            RequireWritable();
+            if (handle.ObjectId == _RootObjectId || handle.ObjectId == _Share.FolderObjectId)
+                throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The share root cannot be renamed.");
+            string source = await Names.PathOfAsync(_ContainerId, handle.ObjectId, token).ConfigureAwait(false)
+                ?? throw new OpenCifsFileSystemException(NtStatus.ObjectNameNotFound, "The file was removed.");
+            string target = await ContainerPathAsync(destinationPath, true, token).ConfigureAwait(false);
+            if (target.Length == 0) throw new OpenCifsFileSystemException(NtStatus.ObjectPathNotFound, "The rename destination is the share root.");
+            if (String.Equals(source, target, StringComparison.Ordinal)) return true;
+
+            FileObject? existing = await TryResolveAsync(target, token).ConfigureAwait(false);
+            string? foldedPath = null;
+            if (existing == null && _Insensitive)
+            {
+                string? stored = await FindIgnoringCaseAsync(ParentOf(target), LeafOf(target), token).ConfigureAwait(false);
+                if (stored != null)
+                {
+                    foldedPath = Join(ParentOf(target), stored);
+                    existing = await TryResolveAsync(foldedPath, token).ConfigureAwait(false);
+                }
+            }
+            bool sameObject = existing != null && existing.ObjectId == handle.ObjectId;
+            if (existing != null && !sameObject)
+            {
+                if (!replace || existing.Kind == FileKindEnum.Directory)
+                    throw new OpenCifsFileSystemException(NtStatus.ObjectNameCollision, "The rename destination exists.");
+                if (foldedPath != null)
+                {
+                    // The name exists in another case: it is replaced by removing it first.
+                    await _Frontend.Namespace.RemoveAsync(_ContainerName, foldedPath, token).ConfigureAwait(false);
+                    replace = false;
+                }
+            }
+            FileRenameRequest request = new FileRenameRequest { SourcePath = source, TargetPath = target, Replace = replace && !sameObject };
+            try
+            {
+                await _Frontend.FileSystem.RenameAsync(_ContainerName, request, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (sameObject && SmbErrors.StatusOf(ex) == NtStatus.ObjectNameCollision)
+            {
+                // A rename that changes only the case of a name, where the namespace sees the new name as the old one:
+                // through a name no client can have chosen.
+                string interim = Join(ParentOf(target), "." + LeafOf(target) + "." + Guid.NewGuid().ToString("N") + _InterimSuffix);
+                await _Frontend.FileSystem.RenameAsync(_ContainerName, new FileRenameRequest { SourcePath = source, TargetPath = interim }, token).ConfigureAwait(false);
+                await _Frontend.FileSystem.RenameAsync(_ContainerName, new FileRenameRequest { SourcePath = interim, TargetPath = target }, token).ConfigureAwait(false);
+            }
+            return true;
+        }
+
+        private async Task<bool> DeleteCoreAsync(SmbFileHandle handle, CancellationToken token)
+        {
+            RequireWritable();
+            if (handle.ObjectId == _RootObjectId || handle.ObjectId == _Share.FolderObjectId)
+                throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The share root cannot be deleted.");
+            string? path = await Names.PathOfAsync(_ContainerId, handle.ObjectId, token).ConfigureAwait(false);
+            if (path == null)
+            {
+                handle.Deleted = true;
+                return true;
+            }
+            if (handle.IsDirectory) await _Frontend.Namespace.RemoveDirectoryAsync(_ContainerName, path, token).ConfigureAwait(false);
+            else await _Frontend.Namespace.RemoveAsync(_ContainerName, path, token).ConfigureAwait(false);
+            handle.Deleted = true;
+            _Frontend.ClearDirty(handle.ObjectId);
+            return true;
+        }
+
+        private static string Join(string folder, string name)
+        {
+            if (folder.Length == 0) return name;
+            if (name.Length == 0) return folder;
+            return folder + "/" + name;
+        }
+
+        private static string ParentOf(string path)
+        {
+            int slash = path.LastIndexOf('/');
+            return slash < 0 ? String.Empty : path.Substring(0, slash);
+        }
+
+        private static string LeafOf(string path)
+        {
+            int slash = path.LastIndexOf('/');
+            return slash < 0 ? path : path.Substring(slash + 1);
+        }
+
+        private static string Truncate(string value, int length)
+        {
+            return value.Length <= length ? value : value.Substring(0, length);
+        }
+
+        // FNV-1a over the UTF-16 units: a volume serial that is the same on every controller and every start.
+        private static int StableHash(string value)
+        {
+            const uint offsetBasis = 2166136261;
+            const uint prime = 16777619;
+            uint hash = offsetBasis;
+            foreach (char c in value)
+            {
+                hash ^= c;
+                hash *= prime;
+            }
+            return unchecked((int)hash);
+        }
+
+        #endregion
+    }
+}
