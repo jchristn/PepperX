@@ -190,10 +190,11 @@ Behavior that looks like a PepperX (or OpenCIFS library) defect, with the eviden
 7. **Fixed: 64 credits.** `Smb.MaxCredits` sets the limit (default 8192, as Windows and smbd). `compound_find_close` still
    fails: it asks for 8 MiB of directory entries, and the library's MaxTransactSize is 64 KiB.
 8. **Fixed: a guest session logged a refusal** (`refused: unknown account 'guest'`) before it was accepted as a guest.
-9. **Durable-mode metadata latency.** The time goes to round trips to PostgreSQL, about 100 per file at 0.6 ms each from the
-   host to Docker Desktop, not to slow queries. Creating, reading the attributes of, writing, and deleting one file took
-   about 143 ms, and takes 85 to 100 ms now that the state store and the attribute reads send their statements in batches
-   (Memory mode: 2 to 3 ms). What is left is reading the container by name, resolving entries, and commits.
+9. **Durable-mode metadata latency.** The time goes to round trips to PostgreSQL, about 0.6 ms each from the host to Docker
+   Desktop, not to slow queries. The state store and the attribute reads now send their statements in batches: creating,
+   reading the attributes of, writing, and deleting one file from a Linux mount takes about 600 database transactions, down
+   from 800, and 85 to 100 ms on a quiet host, down from 143 ms (Memory mode: 2 to 3 ms). On a busy host it takes 100 to 480
+   ms. What is left is reading the container by name, resolving entries, and commits.
 10. **Fixed: Durable mode lost durable handles after a disconnect.** The server writes the detached open to the store before
    it lets a new connection claim it, and a client that reconnected in between was told that the handle did not exist.
    The detach is now answered at once, and a tree connect waits (up to 5 seconds) for the cleanup of connections that
