@@ -154,6 +154,7 @@ namespace PepperX.Core.Database
                     break;
                 case ObjectEventTypeEnum.SnapshotRolledBack:
                 case ObjectEventTypeEnum.BackupRestored:
+                case ObjectEventTypeEnum.Renamed:
                     ForgetContainer(evt.ContainerId);
                     break;
             }

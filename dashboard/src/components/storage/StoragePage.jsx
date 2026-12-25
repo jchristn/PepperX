@@ -21,11 +21,11 @@ import PageHeader from '@components/PageHeader.jsx';
 /** ID of the page title, which takes the focus when the button that had it is gone. */
 export const PAGE_TITLE = 'storage-page-title';
 
-/** Why a page cannot show anything, as an empty state, or null. */
-function Blocked({ error }) {
+/** Why a page cannot show anything, as an empty state, or null. `texts` replaces the two messages about storage. */
+function Blocked({ error, texts }) {
   const { t } = useTranslation();
-  if (error?.status === 403) return <EmptyState icon={<CapacityIcon size={22} />} title={t('storage.refusedTitle')} message={t('storage.refused')} />;
-  if (isMissingRouteError(error)) return <EmptyState icon={<CapacityIcon size={22} />} title={t('storage.unsupportedTitle')} message={t('storage.unsupported')} />;
+  if (error?.status === 403) return <EmptyState icon={<CapacityIcon size={22} />} title={t('storage.refusedTitle')} message={texts?.refused ?? t('storage.refused')} />;
+  if (isMissingRouteError(error)) return <EmptyState icon={<CapacityIcon size={22} />} title={t('storage.unsupportedTitle')} message={texts?.unsupported ?? t('storage.unsupported')} />;
   return null;
 }
 
@@ -39,6 +39,7 @@ export default function StoragePage({
   paused = false,
   notFound = null,
   memoryNote = true,
+  blockedTexts = null,
   children,
 }) {
   const { t } = useTranslation();
@@ -68,7 +69,7 @@ export default function StoragePage({
           )
         }
       />
-      {isBlocked ? <Blocked error={error} /> : null}
+      {isBlocked ? <Blocked error={error} texts={blockedTexts} /> : null}
       {isNotFound ? notFound : null}
       {isBlocked || isNotFound ? null : (
         <>

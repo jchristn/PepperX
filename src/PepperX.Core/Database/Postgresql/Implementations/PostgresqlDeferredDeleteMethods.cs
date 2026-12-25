@@ -126,6 +126,19 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<int> ExpireHandlesAsync(DateTimeOffset now, CancellationToken token = default)
+        {
+            await using (NpgsqlCommand expire = _DataSource.CreateCommand(
+                "DELETE FROM fs_opens o WHERE o.protocol = @p AND NOT EXISTS (SELECT 1 FROM fs_state_instances i " +
+                "WHERE i.protocol = o.protocol AND i.instance_id = o.instance_id AND i.expires_utc > @now);"))
+            {
+                expire.Parameters.AddWithValue("p", _Protocol);
+                AddTime(expire, "now", now);
+                return await expire.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<DeferredDeleteReap> ReapAsync(DateTimeOffset now, int limit, string? containerId, long? objectId, bool force, CancellationToken token = default)
         {
             if (limit < 1) limit = 1;

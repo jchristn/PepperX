@@ -763,6 +763,16 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("DELETE", "/v1.0/admin/storage/policies/{id}", SystemOnly("ProtectionPolicyDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/jobs/{id}/retry", SystemOnly("StorageJobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/jobs/{id}/cancel", SystemOnly("StorageJobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            // F27: background jobs of every kind, their schedules, and the liveness loops. No job is tenant-scoped.
+            foreach (string read in new string[] { "/v1.0/admin/jobs", "/v1.0/admin/jobs/summary", "/v1.0/admin/jobs/kinds", "/v1.0/admin/jobs/schedules", "/v1.0/admin/jobs/schedules/{idOrName}", "/v1.0/admin/jobs/liveness", "/v1.0/admin/jobs/{id}" })
+            {
+                r.Add(new RouteTemplate("GET", read, SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            }
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/jobs/enumerate", SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/jobs/{id}/cancel", SystemOnly("JobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/jobs/{id}/retry", SystemOnly("JobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/jobs/schedules/{idOrName}", SystemOnly("JobScheduleUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/jobs/schedules/{idOrName}/run", SystemOnly("JobScheduleRun", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans", SystemOnly("RebalancePlanCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans/{id}/execute", SystemOnly("RebalancePlanExecute", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/storage/rebalance/plans/{id}/pause", SystemOnly("RebalancePlanPause", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
@@ -890,6 +900,14 @@ namespace PepperX.Warden.Core.Security
             d["StorageJobRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["StorageJobRetry"] = SystemOnly("StorageJobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["StorageJobCancel"] = SystemOnly("StorageJobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            foreach (string read in new string[] { "JobList", "JobRead", "JobSummary", "JobKindList", "JobScheduleList", "JobScheduleRead", "LivenessList" })
+            {
+                d[read] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            }
+            d["JobCancel"] = SystemOnly("JobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["JobRetry"] = SystemOnly("JobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["JobScheduleUpdate"] = SystemOnly("JobScheduleUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["JobScheduleRun"] = SystemOnly("JobScheduleRun", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["RebalancePlanCreate"] = SystemOnly("RebalancePlanCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["RebalancePlanList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["RebalancePlanRead"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
@@ -986,6 +1004,14 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_cluster"] = SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_storage_health"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_storage_job_list"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            foreach (string read in new string[] { "pepperx_job_list", "pepperx_job_get", "pepperx_job_summary", "pepperx_job_kinds", "pepperx_job_schedule_list", "pepperx_liveness_list" })
+            {
+                d[read] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            }
+            d["pepperx_job_cancel"] = SystemOnly("JobCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["pepperx_job_retry"] = SystemOnly("JobRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["pepperx_job_schedule_update"] = SystemOnly("JobScheduleUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["pepperx_job_schedule_run"] = SystemOnly("JobScheduleRun", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["pepperx_storage_policy_list"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["pepperx_object_delete"] = Authorized("ObjectDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
             d["pepperx_object_enumerate"] = Authorized("ObjectEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");

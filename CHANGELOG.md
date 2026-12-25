@@ -34,9 +34,15 @@ All notable changes to PepperX are documented here. The format follows
   [RESP_COMPATIBILITY.md](docs/RESP_COMPATIBILITY.md); the Redis comparison suites report those cases as known incompatibilities.
 - **Migration 26 (namespace operations) adds functions and moves no data.** It also lets a symbolic link's name resolve as the string
   holding its target, and lets a link's entry follow its object like a file's.
+- **Migration 27 (unified job table and schedules; partly asynchronous folder rename) adds columns, tables, indexes, functions, and a
+  trigger and moves no data**: `storage_jobs` gains the generic job columns (`tenant_id`, `object_id`, `payload`, `cursor_key`, `unit`,
+  `units_done`, `units_total`, `purpose_key`, `cancel_requested`, `lease_epoch`, `schedule_id`), `kind` widens to 48 characters, the
+  storage jobs' purpose index is limited to the data protection kinds, and new indexes serve claims and purpose keys; new tables
+  `job_schedules` and `fs_rename_prefixes`; the catch-up and key-mapping functions (`pepperx_rename_catch_up`, `pepperx_key_now`); and
+  the manifest trigger `trg_extents_manifest_rename`.
 - **Migration 28 (unlink while open) adds a table, two indexes, and three functions and moves no data**: `fs_deferred_deletes`, a
   partial unique index on `extents (object_id)` for the new `Unlinked` state, `pepperx_fs_has_opens`, `pepperx_fs_object_open`, and
-  `pepperx_fs_defer_if_open`.
+  `pepperx_fs_defer_if_open`, and a trigger that keeps each unlinked object's `DeferredDelete` job.
 - **Migration 29 (symbolic links overwritten by content) adds an index and two statement triggers and moves no data.** A link's entry
   becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
 
@@ -110,9 +116,10 @@ All notable changes to PepperX are documented here. The format follows
   the last close or until the holding controller's lease lapses. The name can be created again at once as a new object. Durable and
   Memory mode. Versioned containers keep the ordinary versioned delete; RESP `DEL`, `FLUSHDB`, and expiry do not defer.
 - **`FsHandleService`** (FP3.11): the controller's handle API for the file protocol frontends (open registered, close, remove while
-  open, read and write by object ID) and the reaper that frees unlinked objects.
-- **Settings `Files.DeferredDeleteIntervalSeconds` and `Files.DeferredDeleteBatchSize`** (FP3.11), with
-  `PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS` and `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE` and settings API metadata.
+  open, read and write by object ID); each unlinked object is a `DeferredDelete` job that frees it once no live handle holds it.
+- **Settings `Files.DeferredDeleteIntervalSeconds`, `Files.DeferredDeleteBatchSize`, and `Files.DeferredDeleteWorkers`** (FP3.11,
+  F27), with `PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS`, `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE`, and
+  `PEPPERX_FILES_DEFERRED_DELETE_WORKERS` (0 to 16 workers per controller, default 1, restart required) and settings API metadata.
 - **Telemetry for deferred deletes** (FP3.11): `pepperx.files.deferred_deletes`, `pepperx.files.deferred_freed`,
   `pepperx.files.deferred_freed_bytes`, and the gauge `pepperx.files.deferred_pending`.
 - **`FsUnlinkSuite`** (FP3.11): unlink while open in Durable and Memory mode, and with two controllers on one database.
@@ -169,6 +176,77 @@ All notable changes to PepperX are documented here. The format follows
   with each key's versions and delete markers (the history lists under the new name, as in Durable mode). A rename that replaces a file
   or an empty folder is one step, so no reader sees neither name. A folder of 100,000 names renames in about 0.1 s. A folder holding a
   time series still renames key by key through the data type engine.
+- **Partly asynchronous folder rename** (FP3.10, decision F25): in Durable mode a folder rename moves the folder's entry (and the
+  folder's own rows) in its transaction, so it returns in the time of one entry update whatever the folder holds, and records a durable
+  `Rename` job on the unified job framework. Workers on every controller claim jobs with a lease (`Jobs.LeaseSeconds`, default 30) and
+  give the stored keys under the folder their new prefix in batches committed with their cursor and fenced by the claim's lease epoch,
+  so a restart takes the job back at once, any controller takes over a lapsed lease, and a stale worker's late batch changes nothing.
+  A failed batch is retried with backoff up to `Jobs.MaxAttempts` times (default 10), then the job is `Failed` until retried by an
+  administrator. A rename job cannot be cancelled. Point
+  reads resolve names through the entry tree at no extra cost; readers that select stored keys by range (listings, version listings,
+  `KEYS`, `RANDOMKEY`, the search index, backups) first run the container's open jobs to the end, which costs one index probe when the
+  container has no move; snapshot capture, expiry sweeps, and time-series label queries map keys to their current names. Memory mode
+  renames synchronously and has no rename jobs.
+- **Unified background job framework** (FP3.10, decision F27): one job model for every kind of background work, kept in `storage_jobs`
+  in Durable mode and in process memory in Memory mode. A job has a kind from a registry, a typed JSON payload, a scope (tenant,
+  container, object ID, node), a cursor saved after every step, generic progress (units done and total, bytes), a state, a priority, a
+  lease with an owner and an epoch that fences a taken-over worker's writes, attempts with exponential backoff, an error and error code,
+  a parent, a purpose key that admits one open job per purpose, and cancel. Each controller's job host runs per-kind workers (with a
+  concurrency setting per kind) that do idempotent steps, renew their lease, release their jobs on restart, and take over jobs whose
+  lease lapsed; finished jobs are removed after `Jobs.RetentionHours`. The data protection jobs share the table and keep their rules.
+  Kinds: `Rename` (folder renames), `DeferredDelete` (objects unlinked while open), and `ExpirySweep`. See `docs/JOBS.md`.
+- **Schedules** (F27): recurring work is a schedule that enqueues an ordinary job of its kind at an interval or on a five-field UTC cron
+  expression, once for the cluster (a compare-and-set on the next run, and the run's purpose key so a run is never enqueued twice while
+  one is open). A schedule records its next and last run, last result, and runs, failures, and skips; an operator's change to its
+  interval, cron expression, or enabled flag is kept until reset. The expiry sweep is the `expiry-sweep` schedule (defaults from
+  `Expiry.SweepIntervalSeconds` and `Expiry.SweeperEnabled`), so one controller runs each pass instead of every controller.
+- **Liveness loops** (F27): the short-period loops that stay hosted services (`jobs.scheduler`, `jobs.monitor`, and the file handle
+  lease loop `files.handle-lease`) report their ticks to a per-controller registry with a state of `Healthy`, `Degraded`, `Stalled`, or
+  `Stopped`.
+- **Settings** `Jobs.LeaseSeconds` (5 to 600, default 30), `Jobs.PollMs` (100 to 60000, default 1000), `Jobs.MaxAttempts` (1 to 100,
+  default 10), `Jobs.BackoffBaseSeconds` (1 to 3600, default 5), `Jobs.BackoffMaxSeconds` (1 to 86400, default 300),
+  `Jobs.RetentionHours` (1 to 8760, default 168), `Jobs.SchedulerIntervalMs` (250 to 60000, default 1000), and
+  `Jobs.SummaryIntervalSeconds` (1 to 3600, default 5), each with a `PEPPERX_JOBS_*` variable and settings API field (`Jobs...`), all
+  live.
+- **Job metrics**: the gauges `pepperx.jobs.queued`, `pepperx.jobs.running`, `pepperx.jobs.failed`, `pepperx.jobs.pending`,
+  `pepperx.jobs.lag`, and `pepperx.jobs.units_per_second` (tag `pepperx.kind`), the counters `pepperx.jobs.units`, `pepperx.jobs.steps`
+  (tags `pepperx.kind`, `pepperx.status`), and `pepperx.jobs.schedule_runs` (tags `pepperx.schedule`, `pepperx.status`), and the gauge
+  `pepperx.liveness.seconds_since_tick` (tag `pepperx.loop`).
+- **Job administration** (F27): background jobs of every kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the data protection
+  kinds) in one place: `GET /v1.0/admin/jobs` (filters `kind`, `state`, `container`, `tenantId`, `parentJobId`, `scheduleId`, and the
+  usual paging and ordering; also `POST .../enumerate`), `GET .../summary` (counts, lag, and rate per kind), `GET .../kinds`,
+  `GET .../{id}`, `POST .../{id}/cancel` (`409 Conflict` for a kind that cannot be cancelled), and `POST .../{id}/retry` (`409 Conflict`
+  unless the job is `Failed`). Schedules: `GET /v1.0/admin/jobs/schedules`, `GET` and `PUT .../schedules/{idOrName}` (`Enabled`,
+  `IntervalSeconds` or `Cron`, or `Reset`), and `POST .../schedules/{idOrName}/run`. Liveness loops: `GET /v1.0/admin/jobs/liveness`.
+  System administrators only, in Durable and Memory mode; OpenAPI schemas for every job model and request.
+- **WebSocket operations** `JobList`, `JobRead`, `JobCancel`, `JobRetry`, `JobSummary`, `JobKindList`, `JobScheduleList`,
+  `JobScheduleRead`, `JobScheduleUpdate`, `JobScheduleRun`, and `LivenessList`, and **MCP tools** `pepperx_job_list`, `pepperx_job_get`,
+  `pepperx_job_cancel`, `pepperx_job_retry`, `pepperx_job_summary`, `pepperx_job_kinds`, `pepperx_job_schedule_list`,
+  `pepperx_job_schedule_update`, `pepperx_job_schedule_run`, and `pepperx_liveness_list`, all in the Warden operation scope map (system
+  only; the admin operations `JobCancel`, `JobRetry`, `JobScheduleUpdate`, and `JobScheduleRun`; reads use `StorageRead`).
+- **Settings** `Files.RenameBatchKeys` (names per batch, 10 to 100000, default 1000, `PEPPERX_FILES_RENAME_BATCH_KEYS`, live as
+  `FilesRenameBatchKeys`) and `Files.RenameWorkers` (workers per controller, 0 to 16, default 2, `PEPPERX_FILES_RENAME_WORKERS`, restart
+  required, `FilesRenameWorkers`).
+- **`Renamed` object event**: one event per rename (a file, link, structured value, or a folder with everything under it), with `Key`
+  the new key, the new `PreviousKey` the old one (and `PreviousKeyBase64` for a key that is not valid UTF-8); a folder's keys end in
+  `/`. A rename that replaced a target also publishes `Deleted` for the target. RESP keyspace notifications publish it as Redis does
+  RENAME: `new` and `rename_to` for the new key around `rename_from` for the old one.
+- **Manifest rename records** (`ManifestRecordKindEnum.Rename`): queued whenever a current file row takes another key in its container
+  (rename, move, `RENAME`, a rename job's rewrite), so a rebuild gives each object the key of its last rename;
+  `RehydrationReport.ManifestRenamesApplied` counts them. In Durable mode a rename with replace removes the target and renames in one
+  transaction.
+- **SDKs** (C#, JavaScript, Python): job, schedule, and liveness methods on the REST and WebSocket clients (list, all pages, read,
+  cancel, retry, summary, kinds, schedules, run a schedule now, liveness) with their models and shared fixtures; the `Renamed` event type
+  and `PreviousKey` / `PreviousKeyBase64` on the event models.
+- **Postman**: a `REST/Jobs` folder with requests for every job, schedule, and liveness route.
+- **Dashboards** (node and Warden): a Jobs page with the list of jobs of every kind filtered by kind, state, and container, a detail
+  view with Cancel and Retry, the summary per kind, the schedules (last and next run, failures, edit, run now), and the liveness loops;
+  the home page names failed jobs under Needs attention. In all six dashboard languages.
+- **Tests**: `JobFrameworkSuite` (steps and cursor, dedupe, cancel, retry with backoff, takeover and fencing, a crash and restart, two
+  controllers on one database, a schedule firing once per cluster, liveness, retention, the deferred delete job, the expiry sweep
+  schedule, kinds and summary; Durable and Memory), `FsRenameJobSuite` on the framework (with a crash of a server process and a fenced
+  stale worker), `StorageAdmin.Jobs` and `StorageAdmin.JobsMemory` (REST, WebSocket, and MCP), and `T-KSN-49` (the keyspace
+  notifications of a `Renamed` event, Durable and Memory).
 
 ### Fixed
 
@@ -235,6 +313,12 @@ All notable changes to PepperX are documented here. The format follows
   lists, the entry tree, manifests, and extents), a partial write through the write-back buffer to a committed piece list, lock, open,
   and caching-grant state across controllers in PostgreSQL with a recall, and the Warden NFS and SMB path (identity, authorization,
   tenant mapping) with one write end to end.
+- **Folder renames** (FP3.10): `docs/STORAGE.md` (rename jobs, settings, metrics, catch-up and its cost, manifest rename records),
+  `docs/ARCHITECTURE.md` (the rename job design and its sequence), `design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md` (stored keys under a
+  moved folder), `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`, `docs/RESP_API.md`, and `docs/TELEMETRY.md`.
+- **Background jobs** (F27): a new `docs/JOBS.md` (the job model, how jobs run, recover, retry, and are fenced, the kinds, schedules and
+  cron expressions, liveness loops, settings, metrics, and the work not yet moved onto the framework), and the job framework in
+  `docs/ARCHITECTURE.md`, `docs/STORAGE.md`, `docs/TELEMETRY.md`, `docs/OPERATIONS.md`, and the layout design.
 
 ## [0.6.0] - 2026-12-21
 

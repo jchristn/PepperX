@@ -233,6 +233,23 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<bool> ApplyRenameAsync(string containerId, long objectId, string key, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (key == null) throw new ArgumentNullException(nameof(key));
+            // The current row's update moves the object's entry (the entry trigger); its versions and delete markers follow.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE extents SET object_key = @key WHERE object_id = @oid AND container_id = @cid AND state IN ('Active', 'Noncurrent', 'DeleteMarker') " +
+                "AND object_key <> @key AND COALESCE(" + NamespaceSql.LiveObject + ", @oid) = @oid;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.AddWithValue("oid", objectId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<bool> ApplyAttributesAsync(string versionRowId, PosixAttributes? posix, long changeCounter, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(versionRowId)) throw new ArgumentNullException(nameof(versionRowId));

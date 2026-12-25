@@ -388,6 +388,63 @@ namespace PepperX.Server.Api.Websockets
         StorageJobCancel,
 
         /// <summary>
+        /// List background jobs of every kind (<c>POST /v1.0/admin/jobs/enumerate</c>). Body (optional): the query (<c>Kind</c>,
+        /// <c>State</c>, <c>Container</c>, <c>TenantId</c>, <c>ParentJobId</c>, <c>ScheduleId</c>, paging).
+        /// </summary>
+        JobList,
+
+        /// <summary>
+        /// Read job <c>Key</c> (<c>GET /v1.0/admin/jobs/{id}</c>).
+        /// </summary>
+        JobRead,
+
+        /// <summary>
+        /// Cancel job <c>Key</c> when its kind allows it (<c>POST /v1.0/admin/jobs/{id}/cancel</c>).
+        /// </summary>
+        JobCancel,
+
+        /// <summary>
+        /// Queue Failed job <c>Key</c> again (<c>POST /v1.0/admin/jobs/{id}/retry</c>). 202.
+        /// </summary>
+        JobRetry,
+
+        /// <summary>
+        /// Open jobs per kind and their lag (<c>GET /v1.0/admin/jobs/summary</c>).
+        /// </summary>
+        JobSummary,
+
+        /// <summary>
+        /// The job kinds and what each allows (<c>GET /v1.0/admin/jobs/kinds</c>).
+        /// </summary>
+        JobKindList,
+
+        /// <summary>
+        /// List the job schedules (<c>GET /v1.0/admin/jobs/schedules</c>).
+        /// </summary>
+        JobScheduleList,
+
+        /// <summary>
+        /// Read schedule <c>Key</c>, an identifier or a name (<c>GET /v1.0/admin/jobs/schedules/{idOrName}</c>).
+        /// </summary>
+        JobScheduleRead,
+
+        /// <summary>
+        /// Change schedule <c>Key</c> (<c>PUT /v1.0/admin/jobs/schedules/{idOrName}</c>). Body: <c>Enabled</c>,
+        /// <c>IntervalSeconds</c>, <c>Cron</c>, or <c>Reset</c>.
+        /// </summary>
+        JobScheduleUpdate,
+
+        /// <summary>
+        /// Enqueue the job of schedule <c>Key</c> now (<c>POST /v1.0/admin/jobs/schedules/{idOrName}/run</c>). Result: the job, 202.
+        /// </summary>
+        JobScheduleRun,
+
+        /// <summary>
+        /// The in-process loops of this controller and their health (<c>GET /v1.0/admin/jobs/liveness</c>).
+        /// </summary>
+        LivenessList,
+
+        /// <summary>
         /// Work out a rebalance plan (<c>POST .../rebalance/plans</c>). Body (optional): <c>TolerancePercent</c>. Result: the plan, 202.
         /// </summary>
         RebalancePlanCreate,

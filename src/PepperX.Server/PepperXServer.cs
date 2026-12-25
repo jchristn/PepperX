@@ -16,6 +16,7 @@ namespace PepperX.Server
     using PepperX.Core.Events;
     using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Memory;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -391,7 +392,6 @@ namespace PepperX.Server
             _Compactor.Start();
             // F26: open handles by object ID, and the reaper that frees objects unlinked while open after their last close.
             FileHandles = new FsHandleService(_Db, deletes, _Settings, _NodeId, _FileData, null, _Logging);
-            FileHandles.Start();
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
             ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache) { Files = _Settings.Files };
             SearchService search = new SearchService(_Db);
@@ -419,6 +419,9 @@ namespace PepperX.Server
                 _Maintenance.Start();
             }
             StorageAdmin = new StorageAdminServices(_Db, _Storage, _Settings, _NodeId, containers, _Maintenance, _MemoryStore, _Logging);
+            // F26: the handle lease loop is a liveness loop; each object unlinked while open is a DeferredDelete job.
+            FileHandles.Start(StorageAdmin.Liveness);
+            if (FileHandles.Available) StorageAdmin.JobHost.Register(new DeferredDeleteJobHandler(FileHandles, _Settings));
 
             // Object version retention (V4) runs in both modes; in Durable mode one node runs each pass.
             _Retention = new VersionRetentionService(_Db, deletes, _Settings, _Logging);
@@ -441,8 +444,9 @@ namespace PepperX.Server
                     _Snapshots.Start();
                 }
 
+                // F27: the sweep runs as ExpirySweep jobs that the expiry-sweep schedule enqueues, once for the cluster.
                 _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging, _Snapshots);
-                _Sweeper.Start();
+                StorageAdmin.JobHost.Register(new ExpirySweepJobHandler(_Sweeper));
 
                 if (_Db is PostgresqlMetadataDatabaseDriver pg && _Db.StructuredValues != null)
                 {
@@ -450,6 +454,10 @@ namespace PepperX.Server
                     _DataTypes = DurableEngine;
                 }
             }
+
+            // F27: every job kind is registered; run their workers and the scheduler on this controller. A job a stopped
+            // controller held is taken over when its lease lapses.
+            StorageAdmin.JobHost.Start();
 
             // Backups (D37): constructed in both modes so every surface answers; in Memory mode each operation is
             // refused with NotSupportedInMode.
@@ -634,6 +642,8 @@ namespace PepperX.Server
                 Analytics = null;
             }
 
+            // The job host stops first: its workers use the sweep and the handle service.
+            if (StorageAdmin != null) await StorageAdmin.JobHost.DisposeAsync().ConfigureAwait(false);
             _Sweeper?.Dispose();
             _Compactor?.Dispose();
             FileHandles?.Dispose();

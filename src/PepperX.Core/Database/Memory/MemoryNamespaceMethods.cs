@@ -12,6 +12,7 @@ namespace PepperX.Core.Database.Memory
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// <see cref="INamespaceMethods"/> over the Memory key index (FILE_PROTOCOLS_PLAN.md FP3, F6): the keys are the namespace,
@@ -186,7 +187,19 @@ namespace PepperX.Core.Database.Memory
                         if (!_Store.RemoveName(container, targetPath))
                         {
                             MemoryEntry? replaced = _Store.GetEntryIncludingExpired(container, targetPath);
-                            if (replaced != null) _Store.DeleteEntry(container, replaced, MemoryRemovalReasonEnum.Deleted);
+                            if (replaced != null)
+                            {
+                                // F26: a target a file client holds open (unversioned) is unlinked, its content kept for the handle.
+                                if (replaced.ValueType == ValueTypeEnum.String && replaced.Metadata.ObjectId > 0 && !container.IsVersioned()
+                                    && _Store.Unlinked.HasHandles(container.Id, replaced.Metadata.ObjectId))
+                                {
+                                    if (_Store.UnlinkEntry(container, replaced) != null) FileDataTelemetry.RecordDeferred();
+                                }
+                                else
+                                {
+                                    _Store.DeleteEntry(container, replaced, MemoryRemovalReasonEnum.Deleted);
+                                }
+                            }
                         }
                     }
                 }

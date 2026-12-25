@@ -116,6 +116,11 @@ namespace PepperX.Core
         public const string StorageJobIdPrefix = "job_";
 
         /// <summary>
+        /// Job schedule identifier prefix (FILE_PROTOCOLS_PLAN.md F27).
+        /// </summary>
+        public const string JobScheduleIdPrefix = "jsc_";
+
+        /// <summary>
         /// Rebalance plan identifier prefix.
         /// </summary>
         public const string RebalancePlanIdPrefix = "rbp_";

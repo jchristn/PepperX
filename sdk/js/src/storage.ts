@@ -109,6 +109,27 @@ export type StorageJobKind = 'Repair' | 'Drain' | 'Reprotect' | 'Rebalance' | 'O
 export type StorageJobState = 'Queued' | 'Running' | 'Completed' | 'Failed' | 'Cancelled';
 
 /**
+ * State of a job of any kind.
+ *
+ * - `Queued`: It waits for a controller (or for its next attempt).
+ * - `Running`: A controller holds its lease and works on it.
+ * - `Completed`: It is done.
+ * - `Failed`: It gave up after its attempts and waits for a retry or a cancel. A failed job is still open.
+ * - `Cancelled`: An operator stopped it.
+ */
+export type JobState = 'Queued' | 'Running' | 'Completed' | 'Failed' | 'Cancelled';
+
+/**
+ * Health of a liveness loop.
+ *
+ * - `Healthy`: It ticked within its expected interval and its last tick did not fail.
+ * - `Degraded`: Its last tick failed, or it has not ticked for more than two expected intervals (but less than three).
+ * - `Stalled`: It has not ticked for three expected intervals or more.
+ * - `Stopped`: It was stopped (its service was disposed).
+ */
+export type LivenessState = 'Healthy' | 'Degraded' | 'Stalled' | 'Stopped';
+
+/**
  * Why a storage job exists.
  *
  * - `StorageNodeDown`: A storage node or volume is gone.
@@ -781,6 +802,226 @@ export interface StorageJobQuery extends EnumerationQuery {
   parentJobId?: string;
 }
 
+/**
+ * A unit of background work that outlives the request that started it: a folder rename, a deferred delete, an expiry
+ * sweep, or a data protection job of the storage layer (repair, drain, reprotect, rebalance, orphan purge).
+ */
+export interface Job {
+  /** Identifier, prefix job_. */
+  id: string;
+  /** The kind, one of the registry's: for example `Rename`, `DeferredDelete`, `ExpirySweep`, `Repair`, `Drain`. */
+  kind: string;
+  /** State. */
+  state: JobState;
+  /** Work with a lower number goes first. */
+  priority: number;
+  /** The job that this one is a part of. */
+  parentJobId: string | null;
+  /** The schedule whose run this is (prefix jsc_), if any. */
+  scheduleId: string | null;
+  /** What the job is for, unique among the open jobs of its kind. */
+  purposeKey: string | null;
+  /** The tenant the job belongs to, when it is tenant-scoped. */
+  tenantId: string | null;
+  /** The container the job is about, if any. */
+  containerId: string | null;
+  /** The name of the container, when it still exists. */
+  containerName: string | null;
+  /** The object the job is about, if any (for a rename, the moved folder; for a deferred delete, the unlinked object). */
+  objectId: number | null;
+  /** The node the job is about, if any (for a storage job, the storage node). */
+  nodeId: string | null;
+  /** The parameters and results of the kind, as the server sent them (PascalCase JSON). */
+  payload: Record<string, any> | null;
+  /** Where the job resumes, opaque to everyone but the handler of its kind. */
+  cursor: string | null;
+  /** What the units of progress count (for example `keys`, `objects`, `extents`). */
+  unit: string | null;
+  /** Units done. */
+  unitsDone: number;
+  /** Units in all, or 0 when the kind does not know in advance. */
+  unitsTotal: number;
+  /** Bytes done. */
+  bytesDone: number;
+  /** Bytes in all, or 0 when the kind does not count bytes or does not know in advance. */
+  bytesTotal: number;
+  /** Fraction done, 0 to 1, from units (or bytes) done and in all; 0 when the total is not known. */
+  progress: number;
+  /** The controller that holds the lease of the job. */
+  ownerNodeId: string | null;
+  /** When the lease of the owner lapses unless it renews it. */
+  leaseExpiresUtc: Date | null;
+  /** Incremented on every claim of the job. */
+  leaseEpoch: number;
+  /** Failed attempts since the job was created or last retried. */
+  attempts: number;
+  /** When the job may run next. */
+  nextAttemptUtc: Date;
+  /** The last failure. */
+  error: string | null;
+  /** The code of the last failure. */
+  errorCode: string | null;
+  /** A cancel was asked for while the job ran; its controller stops it after the batch in hand. */
+  cancelRequested: boolean;
+  /** Whether an operator may cancel the job now: its kind can be cancelled and it is not Completed or Cancelled. */
+  cancellable: boolean;
+  /** Created. */
+  createdUtc: Date;
+  /** First claimed. */
+  startedUtc: Date | null;
+  /** Last changed. */
+  lastUpdateUtc: Date;
+  /** Completed or cancelled. */
+  completedUtc: Date | null;
+}
+
+/** Which jobs to list. Absent filters match everything. Without `parentJobId`, only jobs that are not a part of another. */
+export interface JobQuery extends EnumerationQuery {
+  /** Only jobs of this kind. */
+  kind?: string;
+  /** Only jobs in this state. */
+  state?: JobState;
+  /** Only jobs about this container (its name). */
+  container?: string;
+  /** Only jobs of this tenant. */
+  tenantId?: string;
+  /** Only the parts of this job. */
+  parentJobId?: string;
+  /** Only the runs of this schedule (prefix jsc_). */
+  scheduleId?: string;
+}
+
+/** The open jobs of one kind across the cluster, and the rate of the controller that answered. */
+export interface JobKindSummary {
+  /** Kind. */
+  kind: string;
+  /** Jobs waiting for a controller. */
+  queued: number;
+  /** Jobs a controller works on. */
+  running: number;
+  /** Jobs that gave up and wait for a retry. */
+  failed: number;
+  /** Age of the oldest open job (queued, running, or failed), in seconds; 0 when there is none. */
+  lagSeconds: number;
+  /** Units of progress per second the controller's workers made recently (a moving average). */
+  unitsPerSecond: number;
+}
+
+/** The open jobs of the cluster at a glance, by kind. */
+export interface JobSummary {
+  /** Open jobs of every kind: queued, running, and failed. */
+  pending: number;
+  /** Jobs of every kind that gave up and wait for a retry. */
+  failed: number;
+  /** Age of the oldest open job of any kind, in seconds. */
+  lagSeconds: number;
+  /** Each kind with open jobs or a registered handler, in kind order. */
+  kinds: JobKindSummary[];
+  /** When the summary was read. */
+  timestampUtc: Date;
+}
+
+/** One entry of the job kind registry. */
+export interface JobKindInfo {
+  /** Kind. */
+  kind: string;
+  /** What jobs of the kind do. */
+  description: string;
+  /** What the units of progress of the kind count. */
+  unit: string;
+  /** Whether an operator may cancel a job of the kind. */
+  cancellable: boolean;
+  /** Whether a failed job of the kind may be retried. */
+  retryable: boolean;
+  /** How many jobs of the kind the controller that answered runs at once (0: none there). */
+  concurrency: number;
+  /** Whether the kind is a data protection job of the storage layer, which also has routes under /v1.0/admin/storage/jobs. */
+  storage: boolean;
+}
+
+/** Recurring work: a schedule enqueues an ordinary job of its kind every interval, or at each time its cron gives. */
+export interface JobSchedule {
+  /** Identifier, prefix jsc_. */
+  id: string;
+  /** Name, unique (for example `expiry-sweep`). */
+  name: string;
+  /** The kind of job each run is. */
+  kind: string;
+  /** What the schedule does. */
+  description: string;
+  /** Whether it fires. */
+  enabled: boolean;
+  /** Seconds between runs; null when a cron expression sets the times. */
+  intervalSeconds: number | null;
+  /** A five-field cron expression in UTC, or null when an interval sets the times. */
+  cron: string | null;
+  /** Whether an operator changed it from the defaults its settings give. */
+  overridden: boolean;
+  /** The payload each run gets, as the server sent it (PascalCase JSON). */
+  payload: Record<string, any> | null;
+  /** When it fires next. */
+  nextRunUtc: Date;
+  /** When it last fired. */
+  lastRunUtc: Date | null;
+  /** The job its last firing enqueued. */
+  lastJobId: string | null;
+  /** How its last finished run ended (Completed, Failed, or Cancelled), or null when none has finished. */
+  lastResult: JobState | null;
+  /** The error of its last run that failed. */
+  lastError: string | null;
+  /** When its last run finished. */
+  lastCompletedUtc: Date | null;
+  /** Times it fired. */
+  runs: number;
+  /** Runs that failed. */
+  failures: number;
+  /** Times it was due while its last run was still open (the run is not enqueued twice). */
+  skipped: number;
+  /** Created. */
+  createdUtc: Date;
+  /** Last changed. */
+  lastUpdateUtc: Date;
+}
+
+/**
+ * A change to a job schedule. Absent fields keep their values. Give at least one field; `intervalSeconds` and `cron`
+ * not both; `reset` alone.
+ */
+export interface JobScheduleUpdateRequest {
+  /** Whether it fires. */
+  enabled?: boolean;
+  /** Seconds between runs, 1 to 2592000 (30 days). Clears a cron expression. */
+  intervalSeconds?: number;
+  /** A five-field cron expression in UTC. Clears an interval. */
+  cron?: string;
+  /** Return the schedule to the defaults its settings give (the other fields must be absent). */
+  reset?: boolean;
+}
+
+/** A hosted loop of the controller that answered that is not a job (for example `jobs.scheduler`), as it last ticked. */
+export interface LivenessLoop {
+  /** Name, unique on the controller. */
+  name: string;
+  /** What the loop does. */
+  description: string;
+  /** Health. */
+  state: LivenessState;
+  /** Milliseconds between ticks the loop expects. */
+  expectedIntervalMs: number;
+  /** When it registered. */
+  registeredUtc: Date;
+  /** When it last ticked, or null. */
+  lastTickUtc: Date | null;
+  /** Seconds since its last tick (or since it registered, when it never ticked). */
+  secondsSinceTick: number;
+  /** Ticks since it registered. */
+  ticks: number;
+  /** Ticks that failed. */
+  failures: number;
+  /** The message of the last failure, cleared by a tick that succeeds. */
+  lastError: string | null;
+}
+
 /** Which rebalance plans to list. Absent filters match everything. */
 export interface RebalancePlanQuery extends EnumerationQuery {
   /** State. */
@@ -1128,6 +1369,123 @@ export function toStorageJob(data: Record<string, any>): StorageJob {
   };
 }
 
+/** Map a {@link Job}. */
+export function toJob(data: Record<string, any>): Job {
+  return {
+    id: data.Id ?? '',
+    kind: data.Kind ?? '',
+    state: (data.State ?? 'Queued') as JobState,
+    priority: data.Priority ?? 0,
+    parentJobId: data.ParentJobId ?? null,
+    scheduleId: data.ScheduleId ?? null,
+    purposeKey: data.PurposeKey ?? null,
+    tenantId: data.TenantId ?? null,
+    containerId: data.ContainerId ?? null,
+    containerName: data.ContainerName ?? null,
+    objectId: data.ObjectId ?? null,
+    nodeId: data.NodeId ?? null,
+    payload: data.Payload ?? null,
+    cursor: data.Cursor ?? null,
+    unit: data.Unit ?? null,
+    unitsDone: data.UnitsDone ?? 0,
+    unitsTotal: data.UnitsTotal ?? 0,
+    bytesDone: data.BytesDone ?? 0,
+    bytesTotal: data.BytesTotal ?? 0,
+    progress: data.Progress ?? 0,
+    ownerNodeId: data.OwnerNodeId ?? null,
+    leaseExpiresUtc: toOptionalDate(data.LeaseExpiresUtc),
+    leaseEpoch: data.LeaseEpoch ?? 0,
+    attempts: data.Attempts ?? 0,
+    nextAttemptUtc: toDate(data.NextAttemptUtc),
+    error: data.Error ?? null,
+    errorCode: data.ErrorCode ?? null,
+    cancelRequested: data.CancelRequested ?? false,
+    cancellable: data.Cancellable ?? false,
+    createdUtc: toDate(data.CreatedUtc),
+    startedUtc: toOptionalDate(data.StartedUtc),
+    lastUpdateUtc: toDate(data.LastUpdateUtc),
+    completedUtc: toOptionalDate(data.CompletedUtc),
+  };
+}
+
+/** Map a {@link JobKindSummary}. */
+export function toJobKindSummary(data: Record<string, any>): JobKindSummary {
+  return {
+    kind: data.Kind ?? '',
+    queued: data.Queued ?? 0,
+    running: data.Running ?? 0,
+    failed: data.Failed ?? 0,
+    lagSeconds: data.LagSeconds ?? 0,
+    unitsPerSecond: data.UnitsPerSecond ?? 0,
+  };
+}
+
+/** Map a {@link JobSummary}. */
+export function toJobSummary(data: Record<string, any>): JobSummary {
+  return {
+    pending: data.Pending ?? 0,
+    failed: data.Failed ?? 0,
+    lagSeconds: data.LagSeconds ?? 0,
+    kinds: ((data.Kinds ?? []) as Record<string, any>[]).map(toJobKindSummary),
+    timestampUtc: toDate(data.TimestampUtc),
+  };
+}
+
+/** Map a {@link JobKindInfo}. */
+export function toJobKindInfo(data: Record<string, any>): JobKindInfo {
+  return {
+    kind: data.Kind ?? '',
+    description: data.Description ?? '',
+    unit: data.Unit ?? '',
+    cancellable: data.Cancellable ?? false,
+    retryable: data.Retryable ?? true,
+    concurrency: data.Concurrency ?? 0,
+    storage: data.Storage ?? false,
+  };
+}
+
+/** Map a {@link JobSchedule}. */
+export function toJobSchedule(data: Record<string, any>): JobSchedule {
+  return {
+    id: data.Id ?? '',
+    name: data.Name ?? '',
+    kind: data.Kind ?? '',
+    description: data.Description ?? '',
+    enabled: data.Enabled ?? true,
+    intervalSeconds: data.IntervalSeconds ?? null,
+    cron: data.Cron ?? null,
+    overridden: data.Overridden ?? false,
+    payload: data.Payload ?? null,
+    nextRunUtc: toDate(data.NextRunUtc),
+    lastRunUtc: toOptionalDate(data.LastRunUtc),
+    lastJobId: data.LastJobId ?? null,
+    lastResult: (data.LastResult ?? null) as JobState | null,
+    lastError: data.LastError ?? null,
+    lastCompletedUtc: toOptionalDate(data.LastCompletedUtc),
+    runs: data.Runs ?? 0,
+    failures: data.Failures ?? 0,
+    skipped: data.Skipped ?? 0,
+    createdUtc: toDate(data.CreatedUtc),
+    lastUpdateUtc: toDate(data.LastUpdateUtc),
+  };
+}
+
+/** Map a {@link LivenessLoop}. */
+export function toLivenessLoop(data: Record<string, any>): LivenessLoop {
+  return {
+    name: data.Name ?? '',
+    description: data.Description ?? '',
+    state: (data.State ?? 'Healthy') as LivenessState,
+    expectedIntervalMs: data.ExpectedIntervalMs ?? 0,
+    registeredUtc: toDate(data.RegisteredUtc),
+    lastTickUtc: toOptionalDate(data.LastTickUtc),
+    secondsSinceTick: data.SecondsSinceTick ?? 0,
+    ticks: data.Ticks ?? 0,
+    failures: data.Failures ?? 0,
+    lastError: data.LastError ?? null,
+  };
+}
+
 /** Map a {@link RebalancePlan}. */
 export function toRebalancePlan(data: Record<string, any>): RebalancePlan {
   return {
@@ -1205,6 +1563,54 @@ export function containerProtectionRequestToWire(request: ContainerProtectionReq
     Volatile: request.volatile ?? false,
     Reprotect: request.reprotect ?? false,
   };
+}
+
+/** Wire form of {@link JobQuery}: the body of `POST /v1.0/admin/jobs/enumerate` and of `JobList`. */
+export function jobQueryToWire(query: JobQuery = {}): Record<string, unknown> {
+  return {
+    ...toWireQuery(query),
+    ...compact({
+      Kind: query.kind,
+      State: query.state,
+      Container: query.container,
+      TenantId: query.tenantId,
+      ParentJobId: query.parentJobId,
+      ScheduleId: query.scheduleId,
+    }),
+  };
+}
+
+/** Query string of `GET /v1.0/admin/jobs` (with its leading `?`, or empty): the filters, the page, and the order. */
+export function jobQueryToQueryString(query: JobQuery = {}): string {
+  const parameters: Array<[string, unknown]> = [
+    ['kind', query.kind],
+    ['state', query.state],
+    ['container', query.container],
+    ['tenantId', query.tenantId],
+    ['parentJobId', query.parentJobId],
+    ['scheduleId', query.scheduleId],
+    ['maxResults', query.maxResults],
+    ['skip', query.skip ? query.skip : undefined],
+    ['continuationToken', query.continuationToken],
+    ['ordering', query.ordering],
+    ['createdAfterUtc', query.createdAfterUtc?.toISOString()],
+    ['createdBeforeUtc', query.createdBeforeUtc?.toISOString()],
+  ];
+  const text = parameters
+    .filter(([, value]) => value != null)
+    .map(([name, value]) => `${name}=${encodeURIComponent(String(value))}`)
+    .join('&');
+  return text ? `?${text}` : '';
+}
+
+/** Wire form of {@link JobScheduleUpdateRequest}. */
+export function jobScheduleUpdateRequestToWire(request: JobScheduleUpdateRequest): Record<string, unknown> {
+  return compact({
+    Enabled: request.enabled,
+    IntervalSeconds: request.intervalSeconds,
+    Cron: request.cron,
+    Reset: request.reset ?? false,
+  });
 }
 
 /** A body without the fields that have no value. */
@@ -1691,6 +2097,136 @@ export abstract class PepperXStorageClient extends PepperXDataTypeClient {
       }
       await delay(Math.min(interval, left));
     }
+  }
+
+  /**
+   * List jobs of every kind with the filters in the query string (`GET /v1.0/admin/jobs`). Without `parentJobId`, only
+   * jobs that are not a part of another are listed. Over WebSockets it is `JobList` with the query as its body.
+   */
+  async listJobs(query: JobQuery = {}): Promise<EnumerationResult<Job>> {
+    return toPage((await this.sendStorage({
+      method: 'GET',
+      path: `/v1.0/admin/jobs${jobQueryToQueryString(query)}`,
+      operation: 'JobList',
+      websocketBody: jobQueryToWire(query),
+    }))!, toJob);
+  }
+
+  /** List jobs of every kind (`POST /v1.0/admin/jobs/enumerate`). Unknown members are refused with 400. */
+  async enumerateJobs(query: JobQuery = {}): Promise<EnumerationResult<Job>> {
+    return toPage((await this.sendStorage({
+      method: 'POST',
+      path: '/v1.0/admin/jobs/enumerate',
+      operation: 'JobList',
+      body: jobQueryToWire(query),
+    }))!, toJob);
+  }
+
+  /** Every job that matches the query, across pages. The query is not modified. */
+  allJobs(query: JobQuery = {}): AsyncGenerator<Job> {
+    return everyPage((page: JobQuery) => this.enumerateJobs(page), query);
+  }
+
+  /** Read a job of any kind, or null when it does not exist (`GET /v1.0/admin/jobs/{id}`). */
+  async readJob(id: string): Promise<Job | null> {
+    const result = await this.sendStorage(
+      { method: 'GET', path: `/v1.0/admin/jobs/${segment(id)}`, operation: 'JobRead', key: id },
+      true,
+    );
+    return result && toJob(result);
+  }
+
+  /**
+   * Cancel a job (`POST /v1.0/admin/jobs/{id}/cancel`). A running job stops after the batch in hand.
+   * @throws {PepperXError} 404 when there is no such job; 409 `Conflict` when its kind cannot be cancelled or it is
+   * already Completed or Cancelled.
+   */
+  async cancelJob(id: string): Promise<Job> {
+    return toJob((await this.sendStorage({
+      method: 'POST',
+      path: `/v1.0/admin/jobs/${segment(id)}/cancel`,
+      operation: 'JobCancel',
+      key: id,
+    }))!);
+  }
+
+  /**
+   * Queue a Failed job again, from where it stopped (`POST /v1.0/admin/jobs/{id}/retry`; 202 Accepted).
+   * @throws {PepperXError} 404 when there is no such job; 409 `Conflict` when it is not Failed.
+   */
+  async retryJob(id: string): Promise<Job> {
+    return toJob((await this.sendStorage({
+      method: 'POST',
+      path: `/v1.0/admin/jobs/${segment(id)}/retry`,
+      operation: 'JobRetry',
+      key: id,
+    }))!);
+  }
+
+  /** Read the open jobs at a glance (`GET /v1.0/admin/jobs/summary`): pending, failed, lag, and each kind. */
+  async readJobSummary(): Promise<JobSummary> {
+    return toJobSummary((await this.sendStorage({
+      method: 'GET',
+      path: '/v1.0/admin/jobs/summary',
+      operation: 'JobSummary',
+    }))!);
+  }
+
+  /** List the job kinds of the registry (`GET /v1.0/admin/jobs/kinds`). */
+  async listJobKinds(): Promise<JobKindInfo[]> {
+    const result = (await this.sendStorage({ method: 'GET', path: '/v1.0/admin/jobs/kinds', operation: 'JobKindList' })) as unknown;
+    return ((result ?? []) as Record<string, any>[]).map(toJobKindInfo);
+  }
+
+  /** List the job schedules (`GET /v1.0/admin/jobs/schedules`). */
+  async listJobSchedules(): Promise<JobSchedule[]> {
+    const result = (await this.sendStorage({
+      method: 'GET',
+      path: '/v1.0/admin/jobs/schedules',
+      operation: 'JobScheduleList',
+    })) as unknown;
+    return ((result ?? []) as Record<string, any>[]).map(toJobSchedule);
+  }
+
+  /** Read a job schedule by identifier (jsc_) or name, or null when it does not exist (`GET /v1.0/admin/jobs/schedules/{idOrName}`). */
+  async readJobSchedule(idOrName: string): Promise<JobSchedule | null> {
+    const result = await this.sendStorage(
+      { method: 'GET', path: `/v1.0/admin/jobs/schedules/${segment(idOrName)}`, operation: 'JobScheduleRead', key: idOrName },
+      true,
+    );
+    return result && toJobSchedule(result);
+  }
+
+  /**
+   * Change a job schedule (`PUT /v1.0/admin/jobs/schedules/{idOrName}`): enable or disable it, set its interval or its
+   * cron expression, or return it to its defaults.
+   * @throws {PepperXError} 400 when the change is empty, gives both an interval and a cron expression, or a value is
+   * malformed or out of range; 404 when there is no such schedule.
+   */
+  async updateJobSchedule(idOrName: string, request: JobScheduleUpdateRequest): Promise<JobSchedule> {
+    return toJobSchedule((await this.sendStorage({
+      method: 'PUT',
+      path: `/v1.0/admin/jobs/schedules/${segment(idOrName)}`,
+      operation: 'JobScheduleUpdate',
+      key: idOrName,
+      body: jobScheduleUpdateRequestToWire(request),
+    }))!);
+  }
+
+  /** Run a job schedule now (`POST /v1.0/admin/jobs/schedules/{idOrName}/run`; 202 Accepted): the job it enqueued. */
+  async runJobSchedule(idOrName: string): Promise<Job> {
+    return toJob((await this.sendStorage({
+      method: 'POST',
+      path: `/v1.0/admin/jobs/schedules/${segment(idOrName)}/run`,
+      operation: 'JobScheduleRun',
+      key: idOrName,
+    }))!);
+  }
+
+  /** List the liveness loops of the controller that answers (`GET /v1.0/admin/jobs/liveness`). */
+  async listLivenessLoops(): Promise<LivenessLoop[]> {
+    const result = (await this.sendStorage({ method: 'GET', path: '/v1.0/admin/jobs/liveness', operation: 'LivenessList' })) as unknown;
+    return ((result ?? []) as Record<string, any>[]).map(toLivenessLoop);
   }
 
   /**

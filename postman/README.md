@@ -1,6 +1,6 @@
 # Postman collection
 
-549 requests covering the PepperX REST API (407, in the **REST** folder) and its S3 surface (142, in
+565 requests covering the PepperX REST API (423, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -120,11 +120,18 @@ later folders depend on.
   renamed because they could not be file paths ([REST_API.md](../docs/REST_API.md#key-renames)): the GET list, the same
   list as CSV (`Accept: text/csv`), and the POST enumerate form. A Memory controller lists none.
 - **Storage**: storage administration ([REST_API.md](../docs/REST_API.md#storage)): health and cluster members, storage nodes, volumes,
-  protection policies, the protection of a container, jobs, unreadable objects, orphan shards, and rebalance plans. Every list has a request for the first page, one
+  protection policies, the protection of a container, storage jobs, unreadable objects, orphan shards, and rebalance plans. Every list has a request for the first page, one
   for the next page (with the captured `ContinuationToken`, skipped when there is none), and the `POST .../enumerate` form;
   volumes also page with `skip`, fullest first. It shows `409 PolicyUnsatisfiable` with its `Context`, a purge and a delete of the default
   policy refused, and queries that are `400`. It works in its own container, `{{container}}-storage`, and deletes it and its policy
   again. On a Memory controller the reads run, and the changes are `409 NotSupportedInMode` or skipped.
+- **Jobs**: background jobs of every kind under `/v1.0/admin/jobs` ([REST_API.md](../docs/REST_API.md#jobs)): the GET list
+  (with the filters `kind`, `state`, `container`, `tenantId`, `parentJobId`, `scheduleId`, and the dates as disabled query
+  parameters) and its next page, the `POST .../enumerate` form and an unknown member refused with `400`, the summary, the kind
+  registry, a job read (skipped when there is none) and an unknown one (`404`), the schedules (list and read of
+  `{{jobSchedule}}`, default `expiry-sweep`), a change of its interval, a reset to its defaults, a change with both an interval and
+  a cron expression refused with `400`, a run of the schedule (`202`), a cancel of that run (`200`, or `409` when it already
+  ended), a retry of it (`409` unless it failed), and the liveness loops. It works in Durable and Memory mode.
 
 - **Analytics**: the built-in analytics routes under `/v1.0/admin/analytics` (see
   [ANALYTICS.md](../docs/ANALYTICS.md)): the catalog, a series for each metric over each preset range

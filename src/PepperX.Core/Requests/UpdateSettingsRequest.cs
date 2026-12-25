@@ -451,6 +451,16 @@ namespace PepperX.Core.Requests
         public int? FilesLockLeaseSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.RenameBatchKeys</c>: 10 to 100000. Live (the next batch).
+        /// </summary>
+        public int? FilesRenameBatchKeys { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.RenameWorkers</c>: 0 to 16. Restart.
+        /// </summary>
+        public int? FilesRenameWorkers { get; set; } = null;
+
+        /// <summary>
         /// <c>Files.DeferredDeleteIntervalSeconds</c>: 1 to 3600. Live (next reaper pass).
         /// </summary>
         public int? FilesDeferredDeleteIntervalSeconds { get; set; } = null;
@@ -459,6 +469,51 @@ namespace PepperX.Core.Requests
         /// <c>Files.DeferredDeleteBatchSize</c>: 1 to 10000. Live.
         /// </summary>
         public int? FilesDeferredDeleteBatchSize { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DeferredDeleteWorkers</c>: 0 to 16. Restart.
+        /// </summary>
+        public int? FilesDeferredDeleteWorkers { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.LeaseSeconds</c>: 5 to 600. Live.
+        /// </summary>
+        public int? JobsLeaseSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.PollMs</c>: 100 to 60000. Live.
+        /// </summary>
+        public int? JobsPollMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.MaxAttempts</c>: 1 to 100. Live.
+        /// </summary>
+        public int? JobsMaxAttempts { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.BackoffBaseSeconds</c>: 1 to 3600. Live.
+        /// </summary>
+        public int? JobsBackoffBaseSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.BackoffMaxSeconds</c>: 1 to 86400. Live.
+        /// </summary>
+        public int? JobsBackoffMaxSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.RetentionHours</c>: 1 to 8760. Live.
+        /// </summary>
+        public int? JobsRetentionHours { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.SchedulerIntervalMs</c>: 250 to 60000. Live.
+        /// </summary>
+        public int? JobsSchedulerIntervalMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.SummaryIntervalSeconds</c>: 1 to 3600. Live.
+        /// </summary>
+        public int? JobsSummaryIntervalSeconds { get; set; } = null;
 
         /// <summary>
         /// <c>Nfs.GracePeriodSeconds</c>: 15 to 600. Live (grace periods begun afterwards).
@@ -681,8 +736,19 @@ namespace PepperX.Core.Requests
             if (FilesWriteBackMaxAgeMs.HasValue) settings.Files.WriteBackMaxAgeMs = FilesWriteBackMaxAgeMs.Value;
             if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;
             if (FilesLockLeaseSeconds.HasValue) settings.Files.LockLeaseSeconds = FilesLockLeaseSeconds.Value;
+            if (FilesRenameBatchKeys.HasValue) settings.Files.RenameBatchKeys = FilesRenameBatchKeys.Value;
+            if (FilesRenameWorkers.HasValue) settings.Files.RenameWorkers = FilesRenameWorkers.Value;
             if (FilesDeferredDeleteIntervalSeconds.HasValue) settings.Files.DeferredDeleteIntervalSeconds = FilesDeferredDeleteIntervalSeconds.Value;
             if (FilesDeferredDeleteBatchSize.HasValue) settings.Files.DeferredDeleteBatchSize = FilesDeferredDeleteBatchSize.Value;
+            if (FilesDeferredDeleteWorkers.HasValue) settings.Files.DeferredDeleteWorkers = FilesDeferredDeleteWorkers.Value;
+            if (JobsLeaseSeconds.HasValue) settings.Jobs.LeaseSeconds = JobsLeaseSeconds.Value;
+            if (JobsPollMs.HasValue) settings.Jobs.PollMs = JobsPollMs.Value;
+            if (JobsMaxAttempts.HasValue) settings.Jobs.MaxAttempts = JobsMaxAttempts.Value;
+            if (JobsBackoffBaseSeconds.HasValue) settings.Jobs.BackoffBaseSeconds = JobsBackoffBaseSeconds.Value;
+            if (JobsBackoffMaxSeconds.HasValue) settings.Jobs.BackoffMaxSeconds = JobsBackoffMaxSeconds.Value;
+            if (JobsRetentionHours.HasValue) settings.Jobs.RetentionHours = JobsRetentionHours.Value;
+            if (JobsSchedulerIntervalMs.HasValue) settings.Jobs.SchedulerIntervalMs = JobsSchedulerIntervalMs.Value;
+            if (JobsSummaryIntervalSeconds.HasValue) settings.Jobs.SummaryIntervalSeconds = JobsSummaryIntervalSeconds.Value;
             if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;

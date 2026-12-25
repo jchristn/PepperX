@@ -146,7 +146,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// Parameter <c>@limit</c>. Returns id, container id, and key.
         /// </summary>
         internal const string ExpiredMemberCandidates =
-            "SELECT DISTINCT e.id, e.container_id, e.object_key FROM set_members m JOIN extents e ON e.id = m.extent_id " +
+            "SELECT DISTINCT e.id, e.container_id, pepperx_key_now(e.container_id, e.object_id, e.object_key) FROM set_members m JOIN extents e ON e.id = m.extent_id " +
             "WHERE m.expires_utc IS NOT NULL AND m.expires_utc <= clock_timestamp() AND e.state = 'Active' AND e.value_type = 3 " +
             "AND (e.expires_utc IS NULL OR e.expires_utc > clock_timestamp()) LIMIT @limit;";
 

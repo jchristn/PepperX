@@ -142,6 +142,37 @@ namespace PepperX.Core.Settings
         public const int MaxDeferredDeleteBatchSize = 10000;
 
         /// <summary>
+        /// Smallest value <see cref="RenameBatchKeys"/> accepts.
+        /// </summary>
+        public const int MinRenameBatchKeys = 10;
+
+        /// <summary>
+        /// Largest value <see cref="RenameBatchKeys"/> accepts.
+        /// </summary>
+        public const int MaxRenameBatchKeys = 100000;
+
+        /// <summary>
+        /// Largest value <see cref="RenameWorkers"/> accepts.
+        /// </summary>
+        public const int MaxRenameWorkers = 16;
+
+        /// <summary>
+        /// Largest value <see cref="DeferredDeleteWorkers"/> accepts.
+        /// </summary>
+        public const int MaxDeferredDeleteWorkers = 16;
+
+        /// <summary>
+        /// Milliseconds a rename worker waits after a batch found a folder being changed.
+        /// </summary>
+        public const int RenameBusyBackoffMs = 50;
+
+        /// <summary>
+        /// Names a reader walks in each batch when it brings a moving container's stored keys up to date before a range read (a
+        /// listing, a version page, KEYS or SCAN, a search refresh, a snapshot).
+        /// </summary>
+        public const int RenameCatchUpBatchKeys = 5000;
+
+        /// <summary>
         /// The logical piece size of content, in bytes, for containers created after a change: whole-object writes are
         /// described as pieces of this size and partial writes land in chunks of it (F3). 1 MiB to 64 MiB, default 4 MiB.
         /// A container keeps the size it was created with.
@@ -361,10 +392,59 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// How often each controller's deferred-delete reaper runs, in seconds (FILE_PROTOCOLS_PLAN.md F26): it frees objects
-        /// whose last name went while a file client held them open once no live handle holds them (a close frees its object at
-        /// once; this pass catches the rest, including handles of controllers whose lease lapsed), and renews this controller's
-        /// handle lease. 1 to 3600, default 10. Live (next pass).
+        /// Most names one batch of a folder rename job walks (F25, FP3.10): each batch is one transaction that rewrites the stored
+        /// keys of that many names and their versions. Larger batches finish a job sooner; a rename of a folder that a batch is
+        /// walking waits for that batch to commit. 10 to 100000, default 1000. Live.
+        /// </summary>
+        public int RenameBatchKeys
+        {
+            get
+            {
+                return _RenameBatchKeys;
+            }
+            set
+            {
+                _RenameBatchKeys = Math.Clamp(value, MinRenameBatchKeys, MaxRenameBatchKeys);
+            }
+        }
+
+        /// <summary>
+        /// Rename jobs this controller runs at once (F25, FP3.10). 0 runs none here (another controller must run them); jobs of a
+        /// controller that stops are taken over by the others when its lease lapses. 0 to 16, default 2. Restart.
+        /// </summary>
+        public int RenameWorkers
+        {
+            get
+            {
+                return _RenameWorkers;
+            }
+            set
+            {
+                _RenameWorkers = Math.Clamp(value, 0, MaxRenameWorkers);
+            }
+        }
+
+        /// <summary>
+        /// Deferred-delete jobs (FILE_PROTOCOLS_PLAN.md F26, F27) this controller runs at once: each checks one unlinked object and
+        /// frees it once no live handle holds it. 0 to 16, default 1 (0 runs none here; the other controllers do). Restart.
+        /// </summary>
+        public int DeferredDeleteWorkers
+        {
+            get
+            {
+                return _DeferredDeleteWorkers;
+            }
+            set
+            {
+                _DeferredDeleteWorkers = Math.Clamp(value, 0, MaxDeferredDeleteWorkers);
+            }
+        }
+
+        /// <summary>
+        /// How often an unlinked object's deferred-delete job looks again whether a live handle still holds it, in seconds
+        /// (FILE_PROTOCOLS_PLAN.md F26, F27): a close frees its object at once; the job catches the rest, including handles of
+        /// controllers whose lease lapsed. Each controller also renews its own handle lease at least this often (and at least
+        /// every third of <see cref="LockLeaseSeconds"/>). 1 to 3600, default 10. Live (next look).
         /// </summary>
         public int DeferredDeleteIntervalSeconds
         {
@@ -411,8 +491,11 @@ namespace PepperX.Core.Settings
         private int _EntryCacheEntries = 100000;
         private int _FeatureCheckIntervalSeconds = 30;
         private int _LockLeaseSeconds = 90;
+        private int _RenameBatchKeys = 1000;
         private int _DeferredDeleteIntervalSeconds = 10;
         private int _DeferredDeleteBatchSize = 100;
+        private int _RenameWorkers = 2;
+        private int _DeferredDeleteWorkers = 1;
 
         #endregion
 
@@ -460,8 +543,11 @@ namespace PepperX.Core.Settings
                 WriteBackMaxAgeMs = _WriteBackMaxAgeMs,
                 CompactionMaxBytesPerSecond = _CompactionMaxBytesPerSecond,
                 LockLeaseSeconds = _LockLeaseSeconds,
+                RenameBatchKeys = _RenameBatchKeys,
+                RenameWorkers = _RenameWorkers,
                 DeferredDeleteIntervalSeconds = _DeferredDeleteIntervalSeconds,
-                DeferredDeleteBatchSize = _DeferredDeleteBatchSize
+                DeferredDeleteBatchSize = _DeferredDeleteBatchSize,
+                DeferredDeleteWorkers = _DeferredDeleteWorkers
             };
         }
 

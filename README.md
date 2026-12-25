@@ -845,6 +845,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | [Backups](docs/BACKUPS.md) | Backups, restores, and extent references in Durable mode |
 | [Snapshots and clones](docs/SNAPSHOTS.md) | Point-in-time container snapshots: reading them in place, rollback, restore, clones, schedules, and costs |
 | [Telemetry](docs/TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
+| [Background jobs](docs/JOBS.md) | Background jobs, schedules, and liveness loops |
 | [Analytics](docs/ANALYTICS.md) | Built-in request, latency, and capacity analytics: what is measured, tiers, privacy, and the routes |
 | [Caching](docs/CACHING.md) | The per-container object cache: settings, coherence across controllers, tuning |
 | [Architecture](docs/ARCHITECTURE.md) | The processes, where data lives, and the deployment shapes in diagrams |

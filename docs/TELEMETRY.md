@@ -324,16 +324,36 @@ only where they go over the network.
 | `pepperx_rehydration_duration` / `pepperx_rehydration_runs` | histogram / counter | `pepperx_operation` (mode), `pepperx_status` |
 | `pepperx_request_history_captured` / `pepperx_request_history_dropped` | counter | none |
 
+#### Background jobs (`pepperx_jobs_*`) and liveness loops
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_jobs_queued` | gauge | `pepperx_kind`; queued jobs in the cluster, as this controller last read them |
+| `pepperx_jobs_running` | gauge | `pepperx_kind`; running jobs in the cluster |
+| `pepperx_jobs_failed` | gauge | `pepperx_kind`; jobs that stopped after `Jobs.MaxAttempts` failed steps in a row and wait for a retry |
+| `pepperx_jobs_pending` | gauge | `pepperx_kind`; open jobs (queued, running, and failed) |
+| `pepperx_jobs_lag` | gauge (s) | `pepperx_kind`; age of the oldest open job (for `Rename`, how far stored keys lag behind names) |
+| `pepperx_jobs_units_per_second` | gauge | `pepperx_kind`; units of progress this controller's workers made per second recently |
+| `pepperx_jobs_units` | counter | `pepperx_kind`; units of progress this controller's workers made (`Rename`: names visited) |
+| `pepperx_jobs_steps` | counter | `pepperx_kind`, `pepperx_status` (`more`, `done`, `wait`, `busy`, `lost`, `error`, `cancelled`) |
+| `pepperx_jobs_schedule_runs` | counter | `pepperx_schedule`, `pepperx_status` (`enqueued`, `skipped`); firings of a schedule this controller won |
+| `pepperx_liveness_seconds_since_tick` | gauge (s) | `pepperx_loop`; seconds since each of this controller's liveness loops last ticked |
+
+The job gauges are cluster-wide: every controller reads the same summary every `Jobs.SummaryIntervalSeconds`, so sum the counters
+across controllers but not the gauges. A `jobs_lag` that keeps growing while `jobs_steps{pepperx_status="more"}` is flat for the kind
+means no controller runs its workers (for `Rename`, `Files.RenameWorkers` is 0 everywhere) or every step fails; `jobs_failed` above
+zero needs a `POST /v1.0/admin/jobs/{id}/retry` after the cause is fixed. A liveness loop whose `seconds_since_tick` exceeds three of
+its intervals is stalled. See [JOBS.md](JOBS.md).
+
 #### Object expiry
 | Metric | Type | Labels |
 |---|---|---|
 | `pepperx_expiry_expired_on_read` | counter | none; reads, heads, and existence checks that found an expired object not yet swept |
-| `pepperx_expiry_swept` | counter | none; expired objects reclaimed by the sweeper |
+| `pepperx_expiry_swept` | counter | none; expired objects reclaimed by the sweep (the `expiry-sweep` schedule's `ExpirySweep` jobs) |
 | `pepperx_expiry_sweep_duration` / `pepperx_expiry_sweep_runs` | histogram / counter | `pepperx_status` |
 | `pepperx_expiry_changes` | counter | `pepperx_outcome` (`applied`, `not_applied`, `not_found`) |
 
-A steadily rising `expired_on_read` with a flat `swept` means the sweeper is disabled or falling
-behind (`Expiry.SweepIntervalSeconds`, `Expiry.SweepBatchSize`).
+A steadily rising `expired_on_read` with a flat `swept` means the `expiry-sweep` schedule is disabled or falling
+behind (`Expiry.SweepIntervalSeconds`, `Expiry.SweepBatchSize`, `GET /v1.0/admin/jobs/schedules/expiry-sweep`).
 
 #### Object versioning (`pepperx_versioning_*`)
 | Metric | Type | Labels |
@@ -365,7 +385,7 @@ configuration) on the containers that grow.
 #### Change notifications (WebSockets)
 | Metric | Type | Labels |
 |---|---|---|
-| `pepperx_events_published` | counter | `pepperx_operation` (event type: `Written`, `Modified`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, `BackupCreated`, `BackupDeleted`, `BackupRestored`) |
+| `pepperx_events_published` | counter | `pepperx_operation` (event type: `Written`, `Modified`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, `BackupCreated`, `BackupDeleted`, `BackupRestored`, `Renamed`, and the snapshot and clone events) |
 | `pepperx_events_delivered` | counter | none; events handed to a subscriber on this controller |
 | `pepperx_events_dropped` | counter | `pepperx_reason` (`publish_queue_full`, `publish_failed`, `subscriber_overflow`) |
 | `pepperx_events_subscriptions` | up-down counter | none; active subscriptions on this controller |

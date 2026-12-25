@@ -119,7 +119,8 @@
     "storageVolumes": "Volumes",
     "storagePolicies": "Policies",
     "storageJobs": "Jobs",
-    "storageRebalance": "Rebalance"
+    "storageRebalance": "Rebalance",
+    "jobs": "Jobs"
   },
   "auth": {
     "restoring": "Restoring your session",
@@ -1285,7 +1286,8 @@
     "wardenSettingsLink": "Warden settings",
     "clusterNote": "The controllers and storage nodes behind Warden, across every tenant. To stop client traffic to a controller, use the Proxy page:",
     "storageNote": "Storage is shared by every tenant. Changes here affect all of them.",
-    "proxyLink": "Proxy"
+    "proxyLink": "Proxy",
+    "jobsNote": "Jobs, schedules, and loops belong to the controllers and serve every tenant. Changes here affect all of them."
   },
   "capacity": {
     "nodeNote": "These figures are for all of PepperX, across every tenant, and name containers by their backend (wx-) names. The Tenant view shows what Warden counts for the tenant chosen in the topbar.",

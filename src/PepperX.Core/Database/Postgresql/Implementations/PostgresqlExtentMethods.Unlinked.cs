@@ -82,7 +82,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         // The tombstone of a key's current row (parameters @cid, @key). With deferOpen, a row whose object a file client holds
         // open becomes 'Unlinked' and its deferred delete is recorded in the same statement (F26); one indexed probe of fs_opens.
-        private static string TombstoneSql(bool liveOnly, bool deferOpen)
+        internal static string TombstoneSql(bool liveOnly, bool deferOpen)
         {
             string live = liveOnly ? " AND " + _Live : "";
             if (!deferOpen)

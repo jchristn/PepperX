@@ -1,5 +1,5 @@
 {
-  "Description": "Storage administration: every SDK method with the REST request and the WebSocket envelope it sends, and one record of each model with every field set. The C#, JavaScript, and Python unit tests all run it.",
+  "Description": "Storage administration: every SDK method with the REST request and the WebSocket envelope it sends, and one record of each model with every field set. A call with Query sends it in the query string over REST (and as the envelope body over WebSockets); a call with Array answers a JSON array of one record. The C#, JavaScript, and Python unit tests all run it.",
   "Calls": [
     {
       "Name": "EnumerateCluster",
@@ -482,6 +482,214 @@
       "Page": false
     },
     {
+      "Name": "ListJobs",
+      "Type": "JobQuery",
+      "Query": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Kind": "Rename",
+        "State": "Failed",
+        "Container": "reports",
+        "TenantId": "ten_mz1kq1c1_Tn2Ab3Cd4Ef",
+        "ParentJobId": "job_mz1kq1a2_Pr3Nt4Jb5Kc",
+        "ScheduleId": "jsc_mz1kq1b1_Sc6Hd7Ul8Ex"
+      },
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/jobs?kind=Rename&state=Failed&container=reports&tenantId=ten_mz1kq1c1_Tn2Ab3Cd4Ef&parentJobId=job_mz1kq1a2_Pr3Nt4Jb5Kc&scheduleId=jsc_mz1kq1b1_Sc6Hd7Ul8Ex&maxResults=25&skip=50&ordering=CreatedAscending"
+      },
+      "Websocket": {
+        "Operation": "JobList",
+        "Body": {
+          "MaxResults": 25,
+          "Skip": 50,
+          "Ordering": "CreatedAscending",
+          "Kind": "Rename",
+          "State": "Failed",
+          "Container": "reports",
+          "TenantId": "ten_mz1kq1c1_Tn2Ab3Cd4Ef",
+          "ParentJobId": "job_mz1kq1a2_Pr3Nt4Jb5Kc",
+          "ScheduleId": "jsc_mz1kq1b1_Sc6Hd7Ul8Ex"
+        }
+      },
+      "Status": 200,
+      "Returns": "Job",
+      "Page": true
+    },
+    {
+      "Name": "EnumerateJobs",
+      "Type": "JobQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Kind": "Rename",
+        "State": "Failed",
+        "Container": "reports",
+        "TenantId": "ten_mz1kq1c1_Tn2Ab3Cd4Ef",
+        "ParentJobId": "job_mz1kq1a2_Pr3Nt4Jb5Kc",
+        "ScheduleId": "jsc_mz1kq1b1_Sc6Hd7Ul8Ex"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/jobs/enumerate"
+      },
+      "Websocket": {
+        "Operation": "JobList"
+      },
+      "Status": 200,
+      "Returns": "Job",
+      "Page": true
+    },
+    {
+      "Name": "ReadJob",
+      "Id": "job_mz1kq1a1_Jb7Kd8Lf9Mg",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/jobs/job_mz1kq1a1_Jb7Kd8Lf9Mg"
+      },
+      "Websocket": {
+        "Operation": "JobRead"
+      },
+      "Status": 200,
+      "Returns": "Job",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "CancelJob",
+      "Id": "job_mz1kq1a1_Jb7Kd8Lf9Mg",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/jobs/job_mz1kq1a1_Jb7Kd8Lf9Mg/cancel"
+      },
+      "Websocket": {
+        "Operation": "JobCancel"
+      },
+      "Status": 200,
+      "Returns": "Job",
+      "Page": false
+    },
+    {
+      "Name": "RetryJob",
+      "Id": "job_mz1kq1a1_Jb7Kd8Lf9Mg",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/jobs/job_mz1kq1a1_Jb7Kd8Lf9Mg/retry"
+      },
+      "Websocket": {
+        "Operation": "JobRetry"
+      },
+      "Status": 202,
+      "Returns": "Job",
+      "Page": false
+    },
+    {
+      "Name": "ReadJobSummary",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/jobs/summary"
+      },
+      "Websocket": {
+        "Operation": "JobSummary"
+      },
+      "Status": 200,
+      "Returns": "JobSummary",
+      "Page": false
+    },
+    {
+      "Name": "ListJobKinds",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/jobs/kinds"
+      },
+      "Websocket": {
+        "Operation": "JobKindList"
+      },
+      "Status": 200,
+      "Returns": "JobKindInfo",
+      "Page": false,
+      "Array": true
+    },
+    {
+      "Name": "ListJobSchedules",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/jobs/schedules"
+      },
+      "Websocket": {
+        "Operation": "JobScheduleList"
+      },
+      "Status": 200,
+      "Returns": "JobSchedule",
+      "Page": false,
+      "Array": true
+    },
+    {
+      "Name": "ReadJobSchedule",
+      "Id": "expiry-sweep",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/jobs/schedules/expiry-sweep"
+      },
+      "Websocket": {
+        "Operation": "JobScheduleRead"
+      },
+      "Status": 200,
+      "Returns": "JobSchedule",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "UpdateJobSchedule",
+      "Id": "expiry-sweep",
+      "Type": "JobScheduleUpdateRequest",
+      "Request": {
+        "Enabled": true,
+        "IntervalSeconds": 3600,
+        "Reset": false
+      },
+      "Rest": {
+        "Method": "PUT",
+        "Path": "/v1.0/admin/jobs/schedules/expiry-sweep"
+      },
+      "Websocket": {
+        "Operation": "JobScheduleUpdate"
+      },
+      "Status": 200,
+      "Returns": "JobSchedule",
+      "Page": false
+    },
+    {
+      "Name": "RunJobSchedule",
+      "Id": "expiry-sweep",
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/jobs/schedules/expiry-sweep/run"
+      },
+      "Websocket": {
+        "Operation": "JobScheduleRun"
+      },
+      "Status": 202,
+      "Returns": "Job",
+      "Page": false
+    },
+    {
+      "Name": "ListLivenessLoops",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/jobs/liveness"
+      },
+      "Websocket": {
+        "Operation": "LivenessList"
+      },
+      "Status": 200,
+      "Returns": "LivenessLoop",
+      "Page": false,
+      "Array": true
+    },
+    {
       "Name": "CreateRebalancePlan",
       "Request": {
         "TolerancePercent": 7
@@ -883,6 +1091,106 @@
       "StartedUtc": "2026-12-01T10:04:27.123456Z",
       "CompletedUtc": "2026-12-01T10:04:28.123456Z",
       "LastUpdateUtc": "2026-12-01T10:04:29.123456Z"
+    },
+    "Job": {
+      "Id": "job_mz1kq1a1_Jb7Kd8Lf9Mg",
+      "Kind": "Rename",
+      "State": "Failed",
+      "Priority": 5,
+      "ParentJobId": "job_mz1kq1a2_Pr3Nt4Jb5Kc",
+      "ScheduleId": "jsc_mz1kq1b1_Sc6Hd7Ul8Ex",
+      "PurposeKey": "rename:ctr_mz1k3b1z_Lm8Np9Qr0St:4242",
+      "TenantId": "ten_mz1kq1c1_Tn2Ab3Cd4Ef",
+      "ContainerId": "ctr_mz1k3b1z_Lm8Np9Qr0St",
+      "ContainerName": "reports",
+      "ObjectId": 4242,
+      "NodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+      "Payload": {
+        "OldPrefix": "drafts/2026/",
+        "NewPrefix": "archive/2026/",
+        "Moves": 2
+      },
+      "Cursor": "cTMvc3VtbWFyeS5wZGY=",
+      "Unit": "keys",
+      "UnitsDone": 1500,
+      "UnitsTotal": 3000,
+      "BytesDone": 4096,
+      "BytesTotal": 8192,
+      "Progress": 0.5,
+      "OwnerNodeId": "nod_mz1k0a1b_We2Rt3Yu4Io",
+      "LeaseExpiresUtc": "2026-12-01T10:05:10.123456Z",
+      "LeaseEpoch": 7,
+      "Attempts": 3,
+      "NextAttemptUtc": "2026-12-01T10:05:11.123456Z",
+      "Error": "Error text",
+      "ErrorCode": "InternalError",
+      "CancelRequested": true,
+      "Cancellable": true,
+      "CreatedUtc": "2026-12-01T10:05:12.123456Z",
+      "StartedUtc": "2026-12-01T10:05:13.123456Z",
+      "LastUpdateUtc": "2026-12-01T10:05:14.123456Z",
+      "CompletedUtc": "2026-12-01T10:05:15.123456Z"
+    },
+    "JobSummary": {
+      "Pending": 6,
+      "Failed": 1,
+      "LagSeconds": 12.5,
+      "Kinds": [
+        {
+          "Kind": "Rename",
+          "Queued": 3,
+          "Running": 2,
+          "Failed": 1,
+          "LagSeconds": 12.5,
+          "UnitsPerSecond": 250.5
+        }
+      ],
+      "TimestampUtc": "2026-12-01T10:05:16.123456Z"
+    },
+    "JobKindInfo": {
+      "Kind": "ExpirySweep",
+      "Description": "Deletes the objects whose expiry has passed.",
+      "Unit": "objects",
+      "Cancellable": true,
+      "Retryable": true,
+      "Concurrency": 2,
+      "Storage": true
+    },
+    "JobSchedule": {
+      "Id": "jsc_mz1kq1b1_Sc6Hd7Ul8Ex",
+      "Name": "expiry-sweep",
+      "Kind": "ExpirySweep",
+      "Description": "Sweeps expired objects.",
+      "Enabled": true,
+      "IntervalSeconds": 3600,
+      "Cron": "0 3 * * *",
+      "Overridden": true,
+      "Payload": {
+        "BatchSize": 500
+      },
+      "NextRunUtc": "2026-12-01T10:05:17.123456Z",
+      "LastRunUtc": "2026-12-01T10:05:18.123456Z",
+      "LastJobId": "job_mz1kq1a1_Jb7Kd8Lf9Mg",
+      "LastResult": "Failed",
+      "LastError": "Error text",
+      "LastCompletedUtc": "2026-12-01T10:05:19.123456Z",
+      "Runs": 42,
+      "Failures": 2,
+      "Skipped": 1,
+      "CreatedUtc": "2026-12-01T10:05:20.123456Z",
+      "LastUpdateUtc": "2026-12-01T10:05:21.123456Z"
+    },
+    "LivenessLoop": {
+      "Name": "jobs.scheduler",
+      "Description": "Enqueues the runs of the job schedules.",
+      "State": "Degraded",
+      "ExpectedIntervalMs": 5000,
+      "RegisteredUtc": "2026-12-01T10:05:22.123456Z",
+      "LastTickUtc": "2026-12-01T10:05:23.123456Z",
+      "SecondsSinceTick": 12.5,
+      "Ticks": 900,
+      "Failures": 3,
+      "LastError": "Error text"
     },
     "RebalancePlan": {
       "Id": "rbp_mz1kh4s9_Df2Gh3Jk4Lq",

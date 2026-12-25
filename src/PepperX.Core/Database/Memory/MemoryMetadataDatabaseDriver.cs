@@ -110,6 +110,9 @@ namespace PepperX.Core.Database.Memory
         /// <inheritdoc />
         public IDeferredDeleteMethods? DeferredDeletes => _DeferredDeletes;
 
+        /// <inheritdoc />
+        public IJobMethods? Jobs => _Jobs;
+
         /// <summary>
         /// The store this driver adapts.
         /// </summary>
@@ -128,6 +131,7 @@ namespace PepperX.Core.Database.Memory
         private readonly MemoryStore _Store;
         private readonly MemoryNamespaceMethods _Namespace;
         private readonly MemoryDeferredDeleteMethods _DeferredDeletes;
+        private readonly MemoryJobMethods _Jobs;
         private readonly bool _OwnsStore;
         private readonly MemoryContainerMethods _Containers;
         private readonly MemoryExtentMethods _Extents;
@@ -156,6 +160,7 @@ namespace PepperX.Core.Database.Memory
             _Extents = new MemoryExtentMethods(store);
             _Namespace = new MemoryNamespaceMethods(store);
             _DeferredDeletes = new MemoryDeferredDeleteMethods(store);
+            _Jobs = new MemoryJobMethods(store);
             _ReadLeases = new MemoryReadLeaseMethods(store);
             _Nodes = new MemoryNodeMethods(store);
             _RequestHistory = new MemoryRequestHistoryMethods(store);

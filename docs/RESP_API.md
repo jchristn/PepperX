@@ -1057,6 +1057,11 @@ by `Resp.NotifyKeyspaceEvents` (empty, which is off, by default) or at runtime b
   it would over RESP.
 - Bloom, Cuckoo, Count-min, Top-K, t-digest, and vector set commands publish only `new`, when they
   create a key, as Redis does.
+- A rename made by a file operation (the `Renamed` object event, from a namespace rename over the file
+  protocols or the file API) notifies as `RENAME` does: `new` on the new key, then `rename_from` on the
+  old key, then `rename_to` on the new key. A folder rename publishes once, for the folder's own keys
+  (both ending in `/`), not once for each name under the folder. A rename that replaced an existing
+  target also publishes `del` for the target.
 - **Durable mode:** notifications are cluster-wide. `expired` events come from the expiry sweeper,
   so they are published when the sweeper removes the key, not when a read first finds it expired.
 - **Memory mode:** eviction publishes `evicted`.

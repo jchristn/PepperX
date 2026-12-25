@@ -385,6 +385,26 @@
       "type": "string"
     },
     {
+      "key": "jobId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "jobToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "jobSchedule",
+      "value": "expiry-sweep",
+      "type": "string"
+    },
+    {
+      "key": "scheduledJobId",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "unreadableToken",
       "value": "",
       "type": "string"
@@ -21785,7 +21805,7 @@
             },
             {
               "name": "Jobs and cleanup",
-              "description": "Background jobs, then the container and the policy of this run are deleted.",
+              "description": "Storage jobs, then the container and the policy of this run are deleted.",
               "item": [
                 {
                   "name": "List storage jobs",
@@ -24529,6 +24549,1341 @@
                   "id": "a65398c1-c29d-57cc-bc14-b64c26e7f002"
                 }
               ]
+            }
+          ]
+        },
+        {
+          "name": "Jobs",
+          "description": "Background jobs of every kind under /v1.0/admin/jobs (see REST_API.md, Jobs): folder renames, deferred deletes, expiry sweeps, and the data protection jobs of the storage layer, which keep their own routes under Storage as well. The list, enumerate, summary, kinds, schedules, and liveness loops; read, cancel, and retry a job; read, change, reset, and run a schedule. Every route is for system administrators and works in Durable and Memory mode. Update job schedule changes the expiry-sweep schedule and Reset job schedule puts it back; Run job schedule enqueues one expiry sweep, which Cancel job then cancels.",
+          "item": [
+            {
+              "name": "List jobs",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const page = pm.response.json();",
+                      "pm.test(\"Is a page\", function () { pm.expect(page.Objects).to.be.an(\"array\"); pm.expect(page).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });",
+                      "pm.test('Jobs have an identifier, a kind, and a state', function () { page.Objects.forEach(function (j) { pm.expect(j.Id).to.match(/^job_/); pm.expect(j.Kind).to.be.a('string'); pm.expect(['Queued', 'Running', 'Completed', 'Failed', 'Cancelled']).to.include(j.State); pm.expect(j.Progress).to.be.within(0, 1); }); });",
+                      "if (page.Objects.length > 0 && !pm.collectionVariables.get('jobId')) { pm.collectionVariables.set('jobId', page.Objects[0].Id); }",
+                      "pm.collectionVariables.set('jobToken', page.ContinuationToken || '');"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs?maxResults=2",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "2",
+                      "description": "Records on the page, 1 to 1000. Default 100."
+                    },
+                    {
+                      "key": "kind",
+                      "value": "ExpirySweep",
+                      "description": "Only jobs of this kind (GET /v1.0/admin/jobs/kinds lists them).",
+                      "disabled": true
+                    },
+                    {
+                      "key": "state",
+                      "value": "Failed",
+                      "description": "Queued, Running, Completed, Failed, or Cancelled.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "container",
+                      "value": "{{container}}",
+                      "description": "Only jobs about this container (its name).",
+                      "disabled": true
+                    },
+                    {
+                      "key": "tenantId",
+                      "value": "",
+                      "description": "Only jobs of this tenant.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "parentJobId",
+                      "value": "",
+                      "description": "Only the parts of this job. Without it, only jobs that are not a part of another.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "scheduleId",
+                      "value": "",
+                      "description": "Only the runs of this schedule (jsc_).",
+                      "disabled": true
+                    },
+                    {
+                      "key": "ordering",
+                      "value": "CreatedDescending",
+                      "description": "CreatedDescending (default) or CreatedAscending.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "createdAfterUtc",
+                      "value": "",
+                      "description": "Only jobs created after this time (ISO 8601).",
+                      "disabled": true
+                    },
+                    {
+                      "key": "createdBeforeUtc",
+                      "value": "",
+                      "description": "Only jobs created before this time (ISO 8601).",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Jobs of every kind, newest first: folder renames, deferred deletes, expiry sweeps, and the data protection jobs of the storage layer (Repair, Drain, Reprotect, Rebalance, OrphanPurge). Filters in the query string: kind, state, container, tenantId, parentJobId, scheduleId, createdAfterUtc, createdBeforeUtc; paging with maxResults and continuationToken, or skip. Without parentJobId only jobs that are not a part of another are listed. Works in Durable and Memory mode."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 2,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Id\": \"job_mz1kq1a1_Jb7Kd8Lf9Mg\",\n      \"Kind\": \"ExpirySweep\",\n      \"State\": \"Completed\",\n      \"Priority\": 100,\n      \"ParentJobId\": null,\n      \"ScheduleId\": \"jsc_mz1kq1b1_Sc6Hd7Ul8Ex\",\n      \"PurposeKey\": \"expiry-sweep\",\n      \"TenantId\": null,\n      \"ContainerId\": null,\n      \"ContainerName\": null,\n      \"ObjectId\": null,\n      \"NodeId\": null,\n      \"Payload\": {},\n      \"Cursor\": null,\n      \"Unit\": \"objects\",\n      \"UnitsDone\": 42,\n      \"UnitsTotal\": 42,\n      \"BytesDone\": 0,\n      \"BytesTotal\": 0,\n      \"Progress\": 1.0,\n      \"OwnerNodeId\": null,\n      \"LeaseExpiresUtc\": null,\n      \"LeaseEpoch\": 1,\n      \"Attempts\": 0,\n      \"NextAttemptUtc\": \"2026-12-25T10:00:00.000000Z\",\n      \"Error\": null,\n      \"ErrorCode\": null,\n      \"CancelRequested\": false,\n      \"Cancellable\": false,\n      \"CreatedUtc\": \"2026-12-25T10:00:00.000000Z\",\n      \"StartedUtc\": \"2026-12-25T10:00:00.120000Z\",\n      \"LastUpdateUtc\": \"2026-12-25T10:00:01.400000Z\",\n      \"CompletedUtc\": \"2026-12-25T10:00:01.400000Z\"\n    }\n  ]\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs?maxResults=2",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs"
+                      ],
+                      "query": [
+                        {
+                          "key": "maxResults",
+                          "value": "2",
+                          "description": "Records on the page, 1 to 1000. Default 100."
+                        },
+                        {
+                          "key": "kind",
+                          "value": "ExpirySweep",
+                          "description": "Only jobs of this kind (GET /v1.0/admin/jobs/kinds lists them).",
+                          "disabled": true
+                        },
+                        {
+                          "key": "state",
+                          "value": "Failed",
+                          "description": "Queued, Running, Completed, Failed, or Cancelled.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "container",
+                          "value": "{{container}}",
+                          "description": "Only jobs about this container (its name).",
+                          "disabled": true
+                        },
+                        {
+                          "key": "tenantId",
+                          "value": "",
+                          "description": "Only jobs of this tenant.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "parentJobId",
+                          "value": "",
+                          "description": "Only the parts of this job. Without it, only jobs that are not a part of another.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "scheduleId",
+                          "value": "",
+                          "description": "Only the runs of this schedule (jsc_).",
+                          "disabled": true
+                        },
+                        {
+                          "key": "ordering",
+                          "value": "CreatedDescending",
+                          "description": "CreatedDescending (default) or CreatedAscending.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "createdAfterUtc",
+                          "value": "",
+                          "description": "Only jobs created after this time (ISO 8601).",
+                          "disabled": true
+                        },
+                        {
+                          "key": "createdBeforeUtc",
+                          "value": "",
+                          "description": "Only jobs created before this time (ISO 8601).",
+                          "disabled": true
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "df696cd0-1ad8-5adc-b940-382e1cd6efb3"
+            },
+            {
+              "name": "List jobs, next page",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Skipped when the page before was the last.",
+                      "if (!pm.collectionVariables.get('jobToken')) { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const page = pm.response.json();",
+                      "pm.test(\"Is a page\", function () { pm.expect(page.Objects).to.be.an(\"array\"); pm.expect(page).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs?maxResults=2&continuationToken={{jobToken}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "2",
+                      "description": "Records on the page, 1 to 1000. Default 100."
+                    },
+                    {
+                      "key": "continuationToken",
+                      "value": "{{jobToken}}",
+                      "description": "ContinuationToken of the page before. Not together with skip."
+                    }
+                  ]
+                },
+                "description": "The next page: the same request with the ContinuationToken of the page before, until EndOfResults is true. Skipped when the page before was the last."
+              },
+              "response": [],
+              "id": "19860235-0a63-566d-8c29-85a62e95dd13"
+            },
+            {
+              "name": "Enumerate jobs",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const page = pm.response.json();",
+                      "pm.test(\"Is a page\", function () { pm.expect(page.Objects).to.be.an(\"array\"); pm.expect(page).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });",
+                      "pm.test('Only expiry sweeps', function () { page.Objects.forEach(function (j) { pm.expect(j.Kind).to.eql('ExpirySweep'); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "enumerate"
+                  ]
+                },
+                "description": "The POST form of the list, with a JobQuery in PascalCase: Kind, State, Container, TenantId, ParentJobId, ScheduleId, and the paging and ordering fields of every list (MaxResults, Skip, ContinuationToken, Ordering, CreatedAfterUtc, CreatedBeforeUtc). An unknown member is 400 BadRequest.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Kind\": \"ExpirySweep\",\n  \"State\": \"Completed\",\n  \"MaxResults\": 10,\n  \"Ordering\": \"CreatedDescending\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 10,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Id\": \"job_mz1kq1a1_Jb7Kd8Lf9Mg\",\n      \"Kind\": \"ExpirySweep\",\n      \"State\": \"Completed\",\n      \"Priority\": 100,\n      \"ParentJobId\": null,\n      \"ScheduleId\": \"jsc_mz1kq1b1_Sc6Hd7Ul8Ex\",\n      \"PurposeKey\": \"expiry-sweep\",\n      \"TenantId\": null,\n      \"ContainerId\": null,\n      \"ContainerName\": null,\n      \"ObjectId\": null,\n      \"NodeId\": null,\n      \"Payload\": {},\n      \"Cursor\": null,\n      \"Unit\": \"objects\",\n      \"UnitsDone\": 42,\n      \"UnitsTotal\": 42,\n      \"BytesDone\": 0,\n      \"BytesTotal\": 0,\n      \"Progress\": 1.0,\n      \"OwnerNodeId\": null,\n      \"LeaseExpiresUtc\": null,\n      \"LeaseEpoch\": 1,\n      \"Attempts\": 0,\n      \"NextAttemptUtc\": \"2026-12-25T10:00:00.000000Z\",\n      \"Error\": null,\n      \"ErrorCode\": null,\n      \"CancelRequested\": false,\n      \"Cancellable\": false,\n      \"CreatedUtc\": \"2026-12-25T10:00:00.000000Z\",\n      \"StartedUtc\": \"2026-12-25T10:00:00.120000Z\",\n      \"LastUpdateUtc\": \"2026-12-25T10:00:01.400000Z\",\n      \"CompletedUtc\": \"2026-12-25T10:00:01.400000Z\"\n    }\n  ]\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/enumerate",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "enumerate"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Kind\": \"ExpirySweep\",\n  \"State\": \"Completed\",\n  \"MaxResults\": 10,\n  \"Ordering\": \"CreatedDescending\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "f7234f8e-bf2c-5b8f-9d53-1e6e7e307983"
+            },
+            {
+              "name": "Enumerate jobs, unknown member (refused)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.be.oneOf([400]); });",
+                      "pm.test('BadRequest', function () { pm.expect(pm.response.json().Error).to.eql('BadRequest'); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "enumerate"
+                  ]
+                },
+                "description": "A JobQuery with a member it does not have is 400 BadRequest.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Kind\": \"Rename\",\n  \"Folder\": \"reports/\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "65192c2b-3871-5937-9496-fc6d1b15aee1"
+            },
+            {
+              "name": "Job summary",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const s = pm.response.json();",
+                      "pm.test('Has the counts and the kinds', function () { pm.expect(s.Pending).to.be.at.least(0); pm.expect(s.Failed).to.be.at.least(0); pm.expect(s.LagSeconds).to.be.at.least(0); pm.expect(s.Kinds).to.be.an('array'); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/summary",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "summary"
+                  ]
+                },
+                "description": "The open jobs at a glance: Pending (queued, running, and failed), Failed, LagSeconds (age of the oldest open job), and the same for each kind with the units per second of the controller that answered."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Pending\": 1,\n  \"Failed\": 0,\n  \"LagSeconds\": 3.2,\n  \"Kinds\": [\n    {\n      \"Kind\": \"ExpirySweep\",\n      \"Queued\": 1,\n      \"Running\": 0,\n      \"Failed\": 0,\n      \"LagSeconds\": 3.2,\n      \"UnitsPerSecond\": 0.0\n    },\n    {\n      \"Kind\": \"Rename\",\n      \"Queued\": 0,\n      \"Running\": 0,\n      \"Failed\": 0,\n      \"LagSeconds\": 0.0,\n      \"UnitsPerSecond\": 0.0\n    }\n  ],\n  \"TimestampUtc\": \"2026-12-25T10:05:00.000000Z\"\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/summary",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "summary"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "585b6c1e-6386-5953-8dcf-36a3195ebff6"
+            },
+            {
+              "name": "Job kinds",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const kinds = pm.response.json();",
+                      "pm.test('Is an array of kinds', function () { pm.expect(kinds).to.be.an('array'); kinds.forEach(function (k) { pm.expect(k.Kind).to.be.a('string'); pm.expect(k.Cancellable).to.be.a('boolean'); pm.expect(k.Storage).to.be.a('boolean'); }); });",
+                      "pm.test('A rename cannot be cancelled', function () { const r = kinds.find(function (k) { return k.Kind === 'Rename'; }); if (r) { pm.expect(r.Cancellable).to.eql(false); } });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/kinds",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "kinds"
+                  ]
+                },
+                "description": "The job kind registry, an array: for each kind what it does, its unit, whether it can be cancelled and retried, its concurrency on this controller, and Storage (a data protection kind that also has routes under /v1.0/admin/storage/jobs)."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "[\n  {\n    \"Kind\": \"Rename\",\n    \"Description\": \"Gives the stored keys under a renamed folder their new prefix.\",\n    \"Unit\": \"keys\",\n    \"Cancellable\": false,\n    \"Retryable\": true,\n    \"Concurrency\": 2,\n    \"Storage\": false\n  },\n  {\n    \"Kind\": \"ExpirySweep\",\n    \"Description\": \"Deletes the objects whose expiry has passed.\",\n    \"Unit\": \"objects\",\n    \"Cancellable\": true,\n    \"Retryable\": true,\n    \"Concurrency\": 1,\n    \"Storage\": false\n  },\n  {\n    \"Kind\": \"Repair\",\n    \"Description\": \"Rebuilds missing or damaged shards.\",\n    \"Unit\": \"extents\",\n    \"Cancellable\": false,\n    \"Retryable\": true,\n    \"Concurrency\": 4,\n    \"Storage\": true\n  }\n]",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/kinds",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "kinds"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "eb9dc121-6b58-56d8-8641-0e50e0311c00"
+            },
+            {
+              "name": "Read job",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Skipped when no earlier request captured jobId (there is no job yet).",
+                      "if (!pm.collectionVariables.get('jobId')) { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const j = pm.response.json();",
+                      "pm.test('Is the job', function () { pm.expect(j.Id).to.eql(pm.collectionVariables.get('jobId')); pm.expect(j.Cancellable).to.be.a('boolean'); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/{{jobId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "{{jobId}}"
+                  ]
+                },
+                "description": "One job of any kind, with its kind-specific Payload, progress (Unit, UnitsDone, UnitsTotal, BytesDone, BytesTotal, Progress 0 to 1), lease, attempts, and the last Error. An unknown identifier is 404 NotFound."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"job_mz1kq1a1_Jb7Kd8Lf9Mg\",\n  \"Kind\": \"ExpirySweep\",\n  \"State\": \"Completed\",\n  \"Priority\": 100,\n  \"ParentJobId\": null,\n  \"ScheduleId\": \"jsc_mz1kq1b1_Sc6Hd7Ul8Ex\",\n  \"PurposeKey\": \"expiry-sweep\",\n  \"TenantId\": null,\n  \"ContainerId\": null,\n  \"ContainerName\": null,\n  \"ObjectId\": null,\n  \"NodeId\": null,\n  \"Payload\": {},\n  \"Cursor\": null,\n  \"Unit\": \"objects\",\n  \"UnitsDone\": 42,\n  \"UnitsTotal\": 42,\n  \"BytesDone\": 0,\n  \"BytesTotal\": 0,\n  \"Progress\": 1.0,\n  \"OwnerNodeId\": null,\n  \"LeaseExpiresUtc\": null,\n  \"LeaseEpoch\": 1,\n  \"Attempts\": 0,\n  \"NextAttemptUtc\": \"2026-12-25T10:00:00.000000Z\",\n  \"Error\": null,\n  \"ErrorCode\": null,\n  \"CancelRequested\": false,\n  \"Cancellable\": false,\n  \"CreatedUtc\": \"2026-12-25T10:00:00.000000Z\",\n  \"StartedUtc\": \"2026-12-25T10:00:00.120000Z\",\n  \"LastUpdateUtc\": \"2026-12-25T10:00:01.400000Z\",\n  \"CompletedUtc\": \"2026-12-25T10:00:01.400000Z\"\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/{{jobId}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "{{jobId}}"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "8ca29ec5-e9a0-509c-95b3-500eaf795636"
+            },
+            {
+              "name": "Read job, unknown (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.be.oneOf([404]); });",
+                      "pm.test('NotFound', function () { pm.expect(pm.response.json().Error).to.eql('NotFound'); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/job_none",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "job_none"
+                  ]
+                },
+                "description": "An identifier that names no job is 404 NotFound."
+              },
+              "response": [],
+              "id": "e51b854e-c635-576d-b2d1-f71622fc9f66"
+            },
+            {
+              "name": "List job schedules",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const list = pm.response.json();",
+                      "pm.test('Is an array of schedules', function () { pm.expect(list).to.be.an('array'); list.forEach(function (s) { pm.expect(s.Id).to.match(/^jsc_/); pm.expect(s.Name).to.be.a('string'); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "schedules"
+                  ]
+                },
+                "description": "The schedules, an array: each enqueues an ordinary job of its kind every IntervalSeconds or at the times of its Cron expression (UTC), with Overridden when an operator changed it from its defaults, and the counts and outcome of its runs."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "[\n  {\n    \"Id\": \"jsc_mz1kq1b1_Sc6Hd7Ul8Ex\",\n    \"Name\": \"expiry-sweep\",\n    \"Kind\": \"ExpirySweep\",\n    \"Description\": \"Deletes the objects whose expiry has passed.\",\n    \"Enabled\": true,\n    \"IntervalSeconds\": 300,\n    \"Cron\": null,\n    \"Overridden\": false,\n    \"Payload\": null,\n    \"NextRunUtc\": \"2026-12-25T10:05:00.000000Z\",\n    \"LastRunUtc\": \"2026-12-25T10:00:00.000000Z\",\n    \"LastJobId\": \"job_mz1kq1a1_Jb7Kd8Lf9Mg\",\n    \"LastResult\": \"Completed\",\n    \"LastError\": null,\n    \"LastCompletedUtc\": \"2026-12-25T10:00:01.400000Z\",\n    \"Runs\": 12,\n    \"Failures\": 0,\n    \"Skipped\": 0,\n    \"CreatedUtc\": \"2026-12-25T09:00:00.000000Z\",\n    \"LastUpdateUtc\": \"2026-12-25T10:00:01.400000Z\"\n  }\n]",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "schedules"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "99460407-9079-53cd-bfa4-b62917520350"
+            },
+            {
+              "name": "Read job schedule",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const s = pm.response.json();",
+                      "pm.test('Is the schedule', function () { pm.expect([s.Id, s.Name]).to.include(pm.collectionVariables.get('jobSchedule')); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules/{{jobSchedule}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "schedules",
+                    "{{jobSchedule}}"
+                  ]
+                },
+                "description": "One schedule, by identifier (jsc_) or name. An unknown one is 404 NotFound."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"jsc_mz1kq1b1_Sc6Hd7Ul8Ex\",\n  \"Name\": \"expiry-sweep\",\n  \"Kind\": \"ExpirySweep\",\n  \"Description\": \"Deletes the objects whose expiry has passed.\",\n  \"Enabled\": true,\n  \"IntervalSeconds\": 300,\n  \"Cron\": null,\n  \"Overridden\": false,\n  \"Payload\": null,\n  \"NextRunUtc\": \"2026-12-25T10:05:00.000000Z\",\n  \"LastRunUtc\": \"2026-12-25T10:00:00.000000Z\",\n  \"LastJobId\": \"job_mz1kq1a1_Jb7Kd8Lf9Mg\",\n  \"LastResult\": \"Completed\",\n  \"LastError\": null,\n  \"LastCompletedUtc\": \"2026-12-25T10:00:01.400000Z\",\n  \"Runs\": 12,\n  \"Failures\": 0,\n  \"Skipped\": 0,\n  \"CreatedUtc\": \"2026-12-25T09:00:00.000000Z\",\n  \"LastUpdateUtc\": \"2026-12-25T10:00:01.400000Z\"\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules/{{jobSchedule}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "schedules",
+                        "{{jobSchedule}}"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "d4a25f77-d46f-5d31-acd1-9e4fb61017df"
+            },
+            {
+              "name": "Update job schedule",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const s = pm.response.json();",
+                      "pm.test('Took the change', function () { pm.expect(s.IntervalSeconds).to.eql(3600); pm.expect(s.Cron == null).to.eql(true); pm.expect(s.Overridden).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules/{{jobSchedule}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "schedules",
+                    "{{jobSchedule}}"
+                  ]
+                },
+                "description": "Changes a schedule. Fields left out keep their values: Enabled, IntervalSeconds (1 to 2592000; clears Cron), or Cron (a five-field expression in UTC; clears IntervalSeconds). Give at least one, and not both IntervalSeconds and Cron. The next request returns the schedule to its defaults.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Enabled\": true,\n  \"IntervalSeconds\": 3600\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"jsc_mz1kq1b1_Sc6Hd7Ul8Ex\",\n  \"Name\": \"expiry-sweep\",\n  \"Kind\": \"ExpirySweep\",\n  \"Description\": \"Deletes the objects whose expiry has passed.\",\n  \"Enabled\": true,\n  \"IntervalSeconds\": 3600,\n  \"Cron\": null,\n  \"Overridden\": true,\n  \"Payload\": null,\n  \"NextRunUtc\": \"2026-12-25T10:05:00.000000Z\",\n  \"LastRunUtc\": \"2026-12-25T10:00:00.000000Z\",\n  \"LastJobId\": \"job_mz1kq1a1_Jb7Kd8Lf9Mg\",\n  \"LastResult\": \"Completed\",\n  \"LastError\": null,\n  \"LastCompletedUtc\": \"2026-12-25T10:00:01.400000Z\",\n  \"Runs\": 12,\n  \"Failures\": 0,\n  \"Skipped\": 0,\n  \"CreatedUtc\": \"2026-12-25T09:00:00.000000Z\",\n  \"LastUpdateUtc\": \"2026-12-25T10:00:01.400000Z\"\n}",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules/{{jobSchedule}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "schedules",
+                        "{{jobSchedule}}"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Enabled\": true,\n  \"IntervalSeconds\": 3600\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "348ce771-dd57-5ffd-a2fa-0a71a52e69f2"
+            },
+            {
+              "name": "Reset job schedule",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "pm.test('Back to its defaults', function () { pm.expect(pm.response.json().Overridden).to.eql(false); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules/{{jobSchedule}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "schedules",
+                    "{{jobSchedule}}"
+                  ]
+                },
+                "description": "Reset alone returns the schedule to the defaults its settings give.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Reset\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"jsc_mz1kq1b1_Sc6Hd7Ul8Ex\",\n  \"Name\": \"expiry-sweep\",\n  \"Kind\": \"ExpirySweep\",\n  \"Description\": \"Deletes the objects whose expiry has passed.\",\n  \"Enabled\": true,\n  \"IntervalSeconds\": 300,\n  \"Cron\": null,\n  \"Overridden\": false,\n  \"Payload\": null,\n  \"NextRunUtc\": \"2026-12-25T10:05:00.000000Z\",\n  \"LastRunUtc\": \"2026-12-25T10:00:00.000000Z\",\n  \"LastJobId\": \"job_mz1kq1a1_Jb7Kd8Lf9Mg\",\n  \"LastResult\": \"Completed\",\n  \"LastError\": null,\n  \"LastCompletedUtc\": \"2026-12-25T10:00:01.400000Z\",\n  \"Runs\": 12,\n  \"Failures\": 0,\n  \"Skipped\": 0,\n  \"CreatedUtc\": \"2026-12-25T09:00:00.000000Z\",\n  \"LastUpdateUtc\": \"2026-12-25T10:00:01.400000Z\"\n}",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules/{{jobSchedule}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "schedules",
+                        "{{jobSchedule}}"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Reset\": true\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  }
+                }
+              ],
+              "id": "9b3e5aec-212b-5a52-968a-3806162f7904"
+            },
+            {
+              "name": "Update job schedule, interval and cron (refused)",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.be.oneOf([400]); });",
+                      "pm.test('BadRequest', function () { pm.expect(pm.response.json().Error).to.eql('BadRequest'); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules/{{jobSchedule}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "schedules",
+                    "{{jobSchedule}}"
+                  ]
+                },
+                "description": "IntervalSeconds and Cron together are 400 BadRequest, as are an empty change, a malformed cron expression, and an interval out of range.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"IntervalSeconds\": 600,\n  \"Cron\": \"0 3 * * *\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "b547bf15-db44-5e4c-a04f-8c9c597a46e7"
+            },
+            {
+              "name": "Run job schedule",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 202\", function () { pm.expect(pm.response.code).to.be.oneOf([202]); });",
+                      "const j = pm.response.json();",
+                      "pm.test('Is a run of the schedule', function () { pm.expect(j.Id).to.match(/^job_/); pm.expect(j.ScheduleId).to.match(/^jsc_/); });",
+                      "pm.collectionVariables.set('scheduledJobId', j.Id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules/{{jobSchedule}}/run",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "schedules",
+                    "{{jobSchedule}}",
+                    "run"
+                  ]
+                },
+                "description": "Enqueues a run of the schedule now (202 Accepted) and returns that job, with ScheduleId."
+              },
+              "response": [
+                {
+                  "name": "202 Accepted",
+                  "status": "Accepted",
+                  "code": 202,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"job_mz1kq2c3_Rn5Sc6Hd7Lq\",\n  \"Kind\": \"ExpirySweep\",\n  \"State\": \"Queued\",\n  \"Priority\": 100,\n  \"ParentJobId\": null,\n  \"ScheduleId\": \"jsc_mz1kq1b1_Sc6Hd7Ul8Ex\",\n  \"PurposeKey\": null,\n  \"TenantId\": null,\n  \"ContainerId\": null,\n  \"ContainerName\": null,\n  \"ObjectId\": null,\n  \"NodeId\": null,\n  \"Payload\": {},\n  \"Cursor\": null,\n  \"Unit\": \"objects\",\n  \"UnitsDone\": 0,\n  \"UnitsTotal\": 0,\n  \"BytesDone\": 0,\n  \"BytesTotal\": 0,\n  \"Progress\": 0.0,\n  \"OwnerNodeId\": null,\n  \"LeaseExpiresUtc\": null,\n  \"LeaseEpoch\": 0,\n  \"Attempts\": 0,\n  \"NextAttemptUtc\": \"2026-12-25T10:00:00.000000Z\",\n  \"Error\": null,\n  \"ErrorCode\": null,\n  \"CancelRequested\": false,\n  \"Cancellable\": true,\n  \"CreatedUtc\": \"2026-12-25T10:00:00.000000Z\",\n  \"StartedUtc\": null,\n  \"LastUpdateUtc\": \"2026-12-25T10:00:01.400000Z\",\n  \"CompletedUtc\": null\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/schedules/{{jobSchedule}}/run",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "schedules",
+                        "{{jobSchedule}}",
+                        "run"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "16bcd791-6be4-5c19-b53c-19f3945e95d2"
+            },
+            {
+              "name": "Cancel job",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Skipped when Run job schedule did not enqueue a job.",
+                      "if (!pm.collectionVariables.get('scheduledJobId')) { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200 or 409\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                      "if (pm.response.code === 200) { pm.test('Cancelled or asked to stop', function () { const j = pm.response.json(); pm.expect(j.State === 'Cancelled' || j.CancelRequested).to.eql(true); }); }",
+                      "if (pm.response.code === 409) { pm.test('Conflict', function () { pm.expect(pm.response.json().Error).to.eql('Conflict'); }); }"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/{{scheduledJobId}}/cancel",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "{{scheduledJobId}}",
+                    "cancel"
+                  ]
+                },
+                "description": "Cancels the job that Run job schedule enqueued: a running job stops after the batch in hand. A kind that cannot be cancelled (Rename, DeferredDelete, Repair), or a job that is already Completed or Cancelled, is 409 Conflict; an unknown one is 404. The cancel of a storage job goes to the storage job service."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"job_mz1kq2c3_Rn5Sc6Hd7Lq\",\n  \"Kind\": \"ExpirySweep\",\n  \"State\": \"Cancelled\",\n  \"Priority\": 100,\n  \"ParentJobId\": null,\n  \"ScheduleId\": \"jsc_mz1kq1b1_Sc6Hd7Ul8Ex\",\n  \"PurposeKey\": null,\n  \"TenantId\": null,\n  \"ContainerId\": null,\n  \"ContainerName\": null,\n  \"ObjectId\": null,\n  \"NodeId\": null,\n  \"Payload\": {},\n  \"Cursor\": null,\n  \"Unit\": \"objects\",\n  \"UnitsDone\": 0,\n  \"UnitsTotal\": 0,\n  \"BytesDone\": 0,\n  \"BytesTotal\": 0,\n  \"Progress\": 0.0,\n  \"OwnerNodeId\": null,\n  \"LeaseExpiresUtc\": null,\n  \"LeaseEpoch\": 0,\n  \"Attempts\": 0,\n  \"NextAttemptUtc\": \"2026-12-25T10:00:00.000000Z\",\n  \"Error\": null,\n  \"ErrorCode\": null,\n  \"CancelRequested\": false,\n  \"Cancellable\": false,\n  \"CreatedUtc\": \"2026-12-25T10:00:00.000000Z\",\n  \"StartedUtc\": null,\n  \"LastUpdateUtc\": \"2026-12-25T10:00:01.400000Z\",\n  \"CompletedUtc\": \"2026-12-25T10:05:01.000000Z\"\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/{{scheduledJobId}}/cancel",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "{{scheduledJobId}}",
+                        "cancel"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "0d408105-ff9e-5993-a1fa-74006e08838e"
+            },
+            {
+              "name": "Retry job",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Skipped when Run job schedule did not enqueue a job.",
+                      "if (!pm.collectionVariables.get('scheduledJobId')) { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 202 or 409\", function () { pm.expect(pm.response.code).to.be.oneOf([202, 409]); });",
+                      "if (pm.response.code === 409) { pm.test('Only a failed job', function () { pm.expect(pm.response.json().Error).to.eql('Conflict'); }); }"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/{{scheduledJobId}}/retry",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "{{scheduledJobId}}",
+                    "retry"
+                  ]
+                },
+                "description": "Queues a Failed job again, from where it stopped (202 Accepted). Any other state is 409 Conflict; an unknown job is 404. The retry of a storage job goes to the storage job service."
+              },
+              "response": [
+                {
+                  "name": "409 Conflict",
+                  "status": "Conflict",
+                  "code": 409,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"Conflict\",\n  \"Message\": \"Job 'job_mz1kq2c3_Rn5Sc6Hd7Lq' is Cancelled; only a Failed job is retried.\",\n  \"StatusCode\": 409\n}",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/{{scheduledJobId}}/retry",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "{{scheduledJobId}}",
+                        "retry"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "58b94f38-07ed-5e0d-a9e6-7b63710d10b8"
+            },
+            {
+              "name": "Liveness loops",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
+                      "const loops = pm.response.json();",
+                      "pm.test('Is an array of loops', function () { pm.expect(loops).to.be.an('array'); loops.forEach(function (l) { pm.expect(l.Name).to.be.a('string'); pm.expect(['Healthy', 'Degraded', 'Stalled', 'Stopped']).to.include(l.State); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/jobs/liveness",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "jobs",
+                    "liveness"
+                  ]
+                },
+                "description": "The hosted loops of the controller that answers that are not jobs (for example jobs.scheduler, jobs.monitor, files.handle-lease), an array: State (Healthy, Degraded, Stalled, Stopped), ExpectedIntervalMs, LastTickUtc, SecondsSinceTick, Ticks, Failures, and LastError."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "[\n  {\n    \"Name\": \"jobs.scheduler\",\n    \"Description\": \"Enqueues the runs of the job schedules.\",\n    \"State\": \"Healthy\",\n    \"ExpectedIntervalMs\": 5000,\n    \"RegisteredUtc\": \"2026-12-25T09:00:00.000000Z\",\n    \"LastTickUtc\": \"2026-12-25T10:04:58.000000Z\",\n    \"SecondsSinceTick\": 2.1,\n    \"Ticks\": 4380,\n    \"Failures\": 0,\n    \"LastError\": null\n  }\n]",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/jobs/liveness",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "jobs",
+                        "liveness"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "id": "1a387d22-a7ae-5475-8d46-d798d089cc0d"
             }
           ]
         },

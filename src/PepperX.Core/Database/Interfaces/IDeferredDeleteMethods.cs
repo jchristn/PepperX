@@ -71,6 +71,14 @@ namespace PepperX.Core.Database.Interfaces
         Task<bool> DeferIfOpenAsync(string containerId, long objectId, CancellationToken token = default);
 
         /// <summary>
+        /// Remove the handles of controllers whose lease lapsed (or that never had one); they hold nothing any more.
+        /// </summary>
+        /// <param name="now">Current time.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Handles removed.</returns>
+        Task<int> ExpireHandlesAsync(DateTimeOffset now, CancellationToken token = default);
+
+        /// <summary>
         /// Free unlinked objects no live handle holds any more, oldest first: each object's row moves to
         /// <see cref="PepperX.Core.Enums.ExtentStateEnum.Deleting"/> and its deferred delete goes; the caller reclaims the
         /// returned rows as tombstones. Handles of controllers whose lease lapsed are removed first.

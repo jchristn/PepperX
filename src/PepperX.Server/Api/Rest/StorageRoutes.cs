@@ -15,8 +15,9 @@ namespace PepperX.Server.Api.Rest
     using WatsonWebserver.Core.OpenApi;
 
     /// <summary>
-    /// Storage routes: members of the cluster, storage nodes, volumes, protection policies, jobs, files without a database
-    /// row, and rebalance plans. In Memory mode everything can be read and every change answers 409 NotSupportedInMode.
+    /// Storage routes: members of the cluster, storage nodes, volumes, protection policies, storage jobs, files without a database
+    /// row, and rebalance plans; and background jobs of every kind with their schedules and liveness loops (F27). In Memory mode
+    /// everything can be read and every storage change answers 409 NotSupportedInMode; the job routes work in both modes.
     /// </summary>
     public sealed class StorageRoutes
     {
@@ -25,6 +26,8 @@ namespace PepperX.Server.Api.Rest
         private const string _Tag = "Storage";
         private const string _Base = "/v1.0/admin/storage/";
         private const string _Policy = "/v1.0/containers/{container}/protection";
+        private const string _JobTag = "Jobs";
+        private const string _Jobs = "/v1.0/admin/jobs";
         private readonly StorageAdminServices _Storage;
 
         #endregion
@@ -118,6 +121,8 @@ namespace PepperX.Server.Api.Rest
             Act(server, _Base + "jobs/{id}/retry", 202, "StorageJob", "Queue what a Failed or Cancelled job did not finish.", async (id, token) => await _Storage.Jobs.RetryAsync(id, token).ConfigureAwait(false));
             Act(server, _Base + "jobs/{id}/cancel", 200, "StorageJob", "Stop a Reprotect or OrphanPurge job. A drain is stopped with undrain, a rebalance through its plan, and a repair not at all.", async (id, token) => await _Storage.Jobs.CancelAsync(id, token).ConfigureAwait(false));
 
+            RegisterJobs(server);
+
             List<RebalancePlanQuery, RebalancePlan>(server, _Base + "rebalance/plans", _Tag, "RebalancePlan", "List rebalance plans.", (query, request) => _Storage.Jobs.EnumeratePlansAsync(query, request.CancellationToken));
             Post<RebalancePlanRequest>(server, _Base + "rebalance/plans", 202, "RebalancePlan", "Work out how to even out the volumes. Nothing moves. Read the plan until it is Ready, then execute it.", "RebalancePlanRequest",
                 async (body, request) => await _Storage.Jobs.CreatePlanAsync(body, request.CancellationToken).ConfigureAwait(false));
@@ -133,6 +138,57 @@ namespace PepperX.Server.Api.Rest
         #endregion
 
         #region Private-Methods
+
+        private void RegisterJobs(Webserver server)
+        {
+            // F27: every background job, whatever its kind. The fixed segments come before {id}, so that summary, kinds, schedules,
+            // and liveness are never taken as an identifier.
+            List<JobQuery, Job>(server, _Jobs, _JobTag, "Job", "List background jobs of every kind, newest first: folder renames (Rename), objects unlinked while open (DeferredDelete), expiry sweep passes (ExpirySweep), and the data protection kinds (Repair, Drain, Reprotect, Rebalance, OrphanPurge), which keep their own routes under /v1.0/admin/storage/jobs. A finished job is kept for Jobs.RetentionHours.", (query, request) => _Storage.JobAdmin.EnumerateAsync(query, request.CancellationToken));
+            server.Get(_Jobs + "/summary", request => RouteHelpers.HandleAsync(request, async () => await _Storage.JobAdmin.SummaryAsync(request.CancellationToken).ConfigureAwait(false)), openApi => openApi
+                .WithTag(_JobTag).WithDescription("Open jobs at a glance: per kind the Queued, Running, and Failed counts, LagSeconds (the age of the oldest open job), and UnitsPerSecond on this controller; then Pending, Failed, and the largest lag over every kind.")
+                .WithResponse(200, DataTypeOpenApi.Json("Summary", "JobSummary")));
+            server.Get(_Jobs + "/kinds", request => RouteHelpers.HandleAsync(request, () => Task.FromResult<object>(_Storage.JobAdmin.ListKinds())), openApi => openApi
+                .WithTag(_JobTag).WithDescription("The job kinds this controller knows: what each does, the unit its progress counts, whether a job of it can be cancelled or retried, and how many run at once on a controller.")
+                .WithResponse(200, OpenApiResponseMetadata.Json("Kinds", OpenApiSchemaMetadata.CreateArray(OpenApiSchemaMetadata.CreateRef("JobKindInfo")))));
+            server.Get(_Jobs + "/schedules", request => RouteHelpers.HandleAsync(request, async () => await _Storage.JobAdmin.ListSchedulesAsync(request.CancellationToken).ConfigureAwait(false)), openApi => openApi
+                .WithTag(_JobTag).WithDescription("List the schedules: recurring work that enqueues an ordinary job once for the cluster, on an interval or a cron expression, with the next and last run, the last result, and counters.")
+                .WithResponse(200, OpenApiResponseMetadata.Json("Schedules", OpenApiSchemaMetadata.CreateArray(OpenApiSchemaMetadata.CreateRef("JobSchedule")))));
+            server.Get(_Jobs + "/liveness", request => RouteHelpers.HandleAsync(request, () => Task.FromResult<object>(_Storage.JobAdmin.ListLiveness())), openApi => openApi
+                .WithTag(_JobTag).WithDescription("The in-process loops of this controller (jobs.scheduler, jobs.monitor, files.handle-lease) with their health, last tick, and failures. A loop is Stalled when it has not ticked for three of its expected intervals.")
+                .WithResponse(200, OpenApiResponseMetadata.Json("Loops", OpenApiSchemaMetadata.CreateArray(OpenApiSchemaMetadata.CreateRef("LivenessLoop")))));
+            server.Get(_Jobs + "/schedules/{idOrName}", request => RouteHelpers.HandleAsync(request, async () => await _Storage.JobAdmin.ReadScheduleAsync(Schedule(request), request.CancellationToken).ConfigureAwait(false)), openApi => openApi
+                .WithTag(_JobTag).WithDescription("Read a schedule by its identifier or its name, such as expiry-sweep.")
+                .WithParameter(OpenApiParameterMetadata.Path("idOrName", "Schedule identifier or name"))
+                .WithResponse(200, DataTypeOpenApi.Json("Found", "JobSchedule"))
+                .WithResponse(404, DataTypeOpenApi.Error("Schedule not found (NotFound)")));
+            server.Put<JobScheduleUpdateRequest>(_Jobs + "/schedules/{idOrName}", request => RouteHelpers.HandleAsync(request, async () => await _Storage.JobAdmin.UpdateScheduleAsync(Schedule(request), request.GetData<JobScheduleUpdateRequest>() ?? new JobScheduleUpdateRequest(), request.CancellationToken).ConfigureAwait(false)), openApi => openApi
+                .WithTag(_JobTag).WithDescription("Change a schedule for the whole cluster: Enabled, IntervalSeconds or Cron (not both), or Reset alone to return it to its defaults. The next run follows from the new timing.")
+                .WithParameter(OpenApiParameterMetadata.Path("idOrName", "Schedule identifier or name"))
+                .WithRequestBody(AdminOpenApi.Body("JobScheduleUpdateRequest", "Enabled, IntervalSeconds, Cron, or Reset", true))
+                .WithResponse(200, DataTypeOpenApi.Json("Schedule after the change", "JobSchedule"))
+                .WithResponse(400, DataTypeOpenApi.Error("Nothing to change, an interval out of range, a malformed cron expression, or interval and cron together (BadRequest)"))
+                .WithResponse(404, DataTypeOpenApi.Error("Schedule not found (NotFound)")));
+            server.Post(_Jobs + "/schedules/{idOrName}/run", request => RouteHelpers.HandleAsync(request, () => AnswerAsync(request, 202, RunScheduleAsync(request))), openApi => openApi
+                .WithTag(_JobTag).WithDescription("Enqueue the schedule's job now, outside its timing. The job carries the schedule's identifier in ScheduleId. When its last job is still open, that job is answered instead of a second one.")
+                .WithParameter(OpenApiParameterMetadata.Path("idOrName", "Schedule identifier or name"))
+                .WithResponse(202, DataTypeOpenApi.Json("Accepted; poll the job", "Job"))
+                .WithResponse(404, DataTypeOpenApi.Error("Schedule not found (NotFound)")));
+            Read(server, _JobTag, _Jobs + "/{id}", "Job", "Read a job with its progress (UnitsDone of UnitsTotal, in Unit, and bytes), its payload, lease, attempts, and last error.", async (id, token) => await _Storage.JobAdmin.ReadAsync(id, token).ConfigureAwait(false));
+            Act(server, _JobTag, _Jobs + "/{id}/cancel", 200, "Job", "Cancel a job whose kind allows it (Cancellable). A Rename or DeferredDelete job cannot be cancelled (409 Conflict): it would leave its work half done. A data protection job follows the rules of POST /v1.0/admin/storage/jobs/{id}/cancel.", async (id, token) => await _Storage.JobAdmin.CancelAsync(id, token).ConfigureAwait(false));
+            Act(server, _JobTag, _Jobs + "/{id}/retry", 202, "Job", "Queue a Failed job again, from the last step it committed. A Queued or Running job answers 409 Conflict: it goes on by itself.", async (id, token) => await _Storage.JobAdmin.RetryAsync(id, token).ConfigureAwait(false));
+        }
+
+        private async Task<object> RunScheduleAsync(ApiRequest request)
+        {
+            return await _Storage.JobAdmin.RunScheduleNowAsync(Schedule(request), request.CancellationToken).ConfigureAwait(false);
+        }
+
+        private static string Schedule(ApiRequest request)
+        {
+            string? value = request.Parameters["idOrName"];
+            if (String.IsNullOrEmpty(value)) throw new ArgumentException("Schedule identifier or name is required.");
+            return value;
+        }
 
         private static string Id(ApiRequest request)
         {
@@ -173,8 +229,13 @@ namespace PepperX.Server.Api.Rest
 
         private static void Read(Webserver server, string path, string schema, string description, Func<string, CancellationToken, Task<object>> read)
         {
+            Read(server, _Tag, path, schema, description, read);
+        }
+
+        private static void Read(Webserver server, string tag, string path, string schema, string description, Func<string, CancellationToken, Task<object>> read)
+        {
             server.Get(path, request => RouteHelpers.HandleAsync(request, () => read(Id(request), request.CancellationToken)), openApi => openApi
-                .WithTag(_Tag).WithDescription(description)
+                .WithTag(tag).WithDescription(description)
                 .WithParameter(OpenApiParameterMetadata.Path("id", "Identifier"))
                 .WithResponse(200, DataTypeOpenApi.Json("Found", schema))
                 .WithResponse(404, DataTypeOpenApi.Error("Not found (NotFound)")));
@@ -182,8 +243,13 @@ namespace PepperX.Server.Api.Rest
 
         private static void Act(Webserver server, string path, int status, string schema, string description, Func<string, CancellationToken, Task<object>> act)
         {
+            Act(server, _Tag, path, status, schema, description, act);
+        }
+
+        private static void Act(Webserver server, string tag, string path, int status, string schema, string description, Func<string, CancellationToken, Task<object>> act)
+        {
             server.Post(path, request => RouteHelpers.HandleAsync(request, () => AnswerAsync(request, status, act(Id(request), request.CancellationToken))), openApi => openApi
-                .WithTag(_Tag).WithDescription(description)
+                .WithTag(tag).WithDescription(description)
                 .WithParameter(OpenApiParameterMetadata.Path("id", "Identifier"))
                 .WithResponse(status, DataTypeOpenApi.Json(status == 202 ? "Accepted; poll the record" : "Done", schema))
                 .WithResponse(404, DataTypeOpenApi.Error("Not found (NotFound)"))

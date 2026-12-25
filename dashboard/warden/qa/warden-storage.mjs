@@ -247,6 +247,7 @@ const PAGES = [
   ['policies', 'storage/policies'],
   ['jobs', 'storage/jobs'],
   ['rebalance', 'storage/rebalance'],
+  ['all-jobs', 'jobs'],
   ['proxy', 'system/proxy'],
 ];
 

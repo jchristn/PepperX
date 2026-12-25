@@ -18,6 +18,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8) in both modes: create a file, folder, or symbolic link,
@@ -47,6 +48,24 @@ namespace PepperX.Core.Services
         /// renames are in place.
         /// </summary>
         public IDataTypeEngine? KeyEngine { get; set; } = null;
+
+        /// <summary>
+        /// Where a rename publishes <see cref="ObjectEventTypeEnum.Renamed"/> (and a replaced target <see cref="ObjectEventTypeEnum.Deleted"/>),
+        /// or null.
+        /// </summary>
+        public PepperX.Core.Events.ObjectEventBus? Events { get; set; } = null;
+
+        /// <summary>
+        /// This controller's job host (F27), whose <c>Rename</c> workers are woken when a folder rename leaves stored keys to
+        /// rewrite (F25); null when no jobs run here (a worker on another controller, or the next poll, takes the job).
+        /// </summary>
+        public PepperX.Core.Jobs.JobHostService? Jobs { get; set; } = null;
+
+        /// <summary>
+        /// Removes the rows a rename with replace took the target's name from (Durable mode): waits for reads in flight and frees
+        /// the payload, as a delete does. Null leaves them to the janitor.
+        /// </summary>
+        public ObjectDeleteService? Reclaimer { get; set; } = null;
 
         #endregion
 
@@ -194,9 +213,9 @@ namespace PepperX.Core.Services
         /// <summary>
         /// Move a name to a new path (FP3.6): a file, link, structured value, or a folder with everything under it. The target's
         /// folder must exist. An existing target fails with AlreadyExists unless <paramref name="replace"/> is set; then a file
-        /// replaces a file and a folder replaces an empty folder. Memory mode does this in one step under the container's gate
-        /// (FP3.12); Durable mode removes the target first, so a reader can see neither name between the two statements. A replaced
-        /// file that a file client holds open is unlinked, not freed, as <see cref="RemoveAsync"/> leaves it (F26).
+        /// replaces a file and a folder replaces an empty folder, in one step: Durable mode removes the target and moves the name in
+        /// one transaction, Memory mode under the container's gate (FP3.12), so no reader sees neither name. A replaced file that a
+        /// file client holds open is unlinked, not freed, as <see cref="RemoveAsync"/> leaves it (F26).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="sourcePath">Path of the name.</param>
@@ -219,8 +238,16 @@ namespace PepperX.Core.Services
 
             // Memory mode (FP3.12): one step under the container's gate, replace included; key by key only for a time series.
             MemoryNamespaceMethods? memory = Names as MemoryNamespaceMethods;
-            if (memory != null && await memory.RenameAsync(container.Id, sourcePath, targetPath, replace, token).ConfigureAwait(false))
-                return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
+            if (memory != null)
+            {
+                FsEntry? replaced = replace ? await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) : null;
+                if (await memory.RenameAsync(container.Id, sourcePath, targetPath, replace, token).ConfigureAwait(false))
+                {
+                    if (replaced != null && replaced.ObjectId != source.ObjectId)
+                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, replaced.Kind == FsEntryKindEnum.Directory ? targetPath + "/" : targetPath, null, null, null);
+                    return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+                }
+            }
 
             FsEntry? target = await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false);
             if (target != null)
@@ -228,6 +255,20 @@ namespace PepperX.Core.Services
                 if (!replace) throw AlreadyExists(targetPath);
                 // Two names of one object: POSIX leaves both.
                 if (target.ObjectId != 0 && target.ObjectId == source.ObjectId && target.Kind == source.Kind) return source;
+                if (Names.RenamesInPlace)
+                {
+                    // FP3.12: the target goes and the source takes its name in one transaction.
+                    if (source.Kind == FsEntryKindEnum.Directory && target.Kind != FsEntryKindEnum.Directory) throw NotADirectory(targetPath);
+                    if (source.Kind != FsEntryKindEnum.Directory && target.Kind == FsEntryKindEnum.Directory) throw IsADirectory(targetPath);
+                    bool targetIsDirectory = target.Kind == FsEntryKindEnum.Directory;
+                    ExtentCurrentDeleteResult removed = await Names.RenameReplacingAsync(container.Id, sourcePath, targetPath, targetIsDirectory, token).ConfigureAwait(false);
+                    if (removed.Deferred) FileDataTelemetry.RecordDeferred();
+                    if (Reclaimer != null)
+                        foreach (Extent tomb in removed.Reclaimed) await Reclaimer.ReclaimAsync(tomb, token).ConfigureAwait(false);
+                    if (removed.Found || removed.Marker != null)
+                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, targetIsDirectory ? targetPath + "/" : targetPath, null, null, null);
+                    return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+                }
                 if (source.Kind == FsEntryKindEnum.Directory)
                 {
                     if (target.Kind != FsEntryKindEnum.Directory) throw NotADirectory(targetPath);
@@ -247,6 +288,25 @@ namespace PepperX.Core.Services
             else
             {
                 await RenameByKeyAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+            }
+            return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+        }
+
+        // After a rename commits: wakes this controller's rename workers for a folder's job and publishes Renamed.
+        private async Task<FsEntry> RenamedAsync(Container container, FsEntry source, string sourcePath, string targetPath, CancellationToken token)
+        {
+            bool folder = source.Kind == FsEntryKindEnum.Directory;
+            if (folder) Jobs?.Wake(PepperX.Core.Jobs.JobKinds.Rename);
+            if (Events != null && Events.Active)
+            {
+                Events.Publish(new PepperX.Core.Events.ObjectEvent
+                {
+                    EventType = ObjectEventTypeEnum.Renamed,
+                    ContainerId = container.Id,
+                    ContainerName = container.Name,
+                    Key = folder ? targetPath + "/" : targetPath,
+                    PreviousKey = folder ? sourcePath + "/" : sourcePath
+                });
             }
             return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
         }

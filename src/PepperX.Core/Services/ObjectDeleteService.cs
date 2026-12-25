@@ -506,6 +506,20 @@ namespace PepperX.Core.Services
             return result;
         }
 
+        /// <summary>
+        /// Free a row another operation tombstoned (an atomic rename with replace, FILE_PROTOCOLS_PLAN.md FP3.12): waits for the reads
+        /// in flight, then destroys the payload and purges the row, as a delete does.
+        /// </summary>
+        /// <param name="tomb">The tombstoned row (state <c>Deleting</c>).</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public Task ReclaimAsync(Extent tomb, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(tomb);
+            _Cache.Get(tomb.ContainerId)?.Remove(tomb.Key);
+            return ReclaimTombstoneAsync(tomb, token);
+        }
+
         private async Task ReclaimTombstoneAsync(Extent tomb, CancellationToken token)
         {
             if (_Cluster.DeleteCoordinationMode == DeleteCoordinationModeEnum.Local)

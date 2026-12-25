@@ -251,6 +251,10 @@ row was written under, for diagnostics only, and nothing resolves through it. Dr
 touches the search change-log triggers, `ix_extents_scan`, and every query that selects it. Either choice is
 consistent with the plan; the review should pick one.
 
+As built: the column stays and stays meaningful. A rename gives the moved object's own rows their new key in its
+transaction, and the stored keys under a moved folder are rewritten by a rename job, with readers covered meanwhile
+([6.9](#69-rename-of-a-file-and-of-a-directory), F25).
+
 **Every commit that changes content writes a new version row.** A commit never edits the piece list or inline bytes of
 an existing row. It inserts a replacement row for the same object, with the new content, and moves the old row out of
 `Active` in the same transaction: to `Noncurrent` when the commit starts a new version in a versioned container, and
@@ -507,6 +511,7 @@ everything else, a manifest record says it.
 | A piece-list commit (partial write, truncate, hole, copy, compaction) | The object's attributes, its entries as `(parent_id, name)`, and the changed pieces |
 | An inline commit | The attributes, the entries, and the inline bytes |
 | Create, mkdir, symlink, hard link, rename, remove | The entries changed, and the attributes |
+| A current file row takes another key in its container (rename, move, RESP `RENAME`, a rename job's rewrite) | A `Rename` record: object ID, container, version row, change counter, and the new key in base64; one per object and transaction, queued by trigger `trg_extents_manifest_rename` |
 | Setattr | The attributes |
 | Delete of the last entry | A tombstone, so a rebuild does not bring the object back |
 
@@ -533,6 +538,10 @@ PostgreSQL and once to a segment.
 **Open for FP0.3 review (OQ11):** the queue table, segments as the unit of storage, reusing
 `Storage.StructuredSnapshotDelaySeconds` as the bound, records for namespace and attribute changes (the plan names only
 piece-list changes, but without them a rebuild undoes every rename), and forced checkpoints for retirement.
+
+As built (FP3.12), a rebuild gives each object the key of its last `Rename` record and counts it in
+`RehydrationReport.ManifestRenamesApplied`, beside `ManifestVersionsRestored`. An object whose recorded key another object
+holds keeps its key and is reported as drift.
 
 ### 4.11 Reference accounting
 
@@ -668,6 +677,7 @@ erDiagram
 | `multipart_parts` | `extent_id`, `piece_crc32c integer[]` | A part is an extent a completion can reference |
 | `snapshot_entries` | Rows for directories and for every hard-link name | Snapshots capture the tree |
 | `key_renames` | New (F20) | Keys renamed by the 0.7.0 migration |
+| `storage_jobs` (generic columns), `job_schedules`, `fs_rename_prefixes` | Changed and new (F27, F25, migration 27) | Jobs of every kind (folder rename jobs that rewrite stored keys under a moved folder among them), recurring schedules, and the old prefixes readers check until a container's rename jobs are done ([6.9](#69-rename-of-a-file-and-of-a-directory)) |
 | `fs_locks`, `fs_share_reservations`, `fs_opens`, caching grants | New (FP5, FP13) | File protocol state |
 | `object_id_seq`, `entry_id_seq` | New sequences | Never reset; a rebuild sets them past the highest value it restores |
 
@@ -1116,8 +1126,55 @@ last link and no client holds it open, its version row moves to `Deleting`, as a
 3. Update the one entry of 4100. Adjust `nlink` of 1001 and 1005 (a directory counts its subdirectories).
 4. Commit, and publish one `Renamed` event for the directory (FP4.4): an event per descendant would be 100,000 events.
 
-The 100,000 descendants are not touched. Every protocol sees the new paths at once: a `ListObjectsV2` of `docs/2025/`
-is empty and one of `archive/2025/` lists everything, from the moment of the commit. This is H-F5's one-row rename.
+The 100,000 descendants' entries are not touched. Every protocol sees the new paths at once: a `ListObjectsV2` of
+`docs/2025/` is empty and one of `archive/2025/` lists everything, from the moment of the commit. This is H-F5's one-row
+rename. What the descendants still carry is their stored key, and the next part is about that.
+
+**Stored keys under a moved folder (F25, FP3.10).** Version rows kept the `object_key` column (OQ3 in [4.2](#42-version-rows)
+was settled that way), and range readers, the search change log, and the expiry and time series queries select by it. FP3.6
+rewrote the stored keys of every descendant in the rename's transaction, which measured 1.6 to 2.2 s at 100,000
+descendants against 12.5 ms for the entry alone. F25 moves that rewrite to a durable background job, a `Rename` job of the
+unified job framework (F27, `docs/JOBS.md`), whose rows live in `storage_jobs`:
+
+1. In the rename's transaction, after step 3, the moved folder's own row (an explicit folder key) takes its new key, and
+   when the folder has children `pepperx_rename_job_enqueue` inserts a row into `storage_jobs` (`job_...`, kind `Rename`,
+   state `Queued`, `object_id` 4100, `purpose_key` `4100`, `payload` `{"OldPrefixBase64": <docs/2025/>, "NewPrefixBase64":
+   <archive/2025/>, "Moves": 1}`) and the old prefix into `fs_rename_prefixes (container_id, old_prefix, prefix_end,
+   job_id)`. A per-container advisory lock serializes job creation with the release of prefixes. The partial unique index
+   `ux_jobs_purpose (kind, purpose_key)` over open jobs keeps one open job per folder: if 4100 moves again before its job is
+   done, the open job restarts from the beginning with the newest prefixes and `Moves` goes up by one.
+2. Rename workers (`Files.RenameWorkers` per controller, default 2) claim the oldest due job with `FOR UPDATE SKIP LOCKED`
+   and a lease of `Jobs.LeaseSeconds` (`node_id`, `claimed_until_utc`), incrementing `lease_epoch`.
+3. Each batch (`pepperx_rename_job_batch(job, node, epoch, batch, lease)`) is one transaction that first checks that the
+   job is still held by this node under this epoch (else it answers `Lost` and writes nothing). `pepperx_rename_walk` walks the entry tree under 4100 in
+   byte order of the path relative to the folder, after `cursor_key`, for `Files.RenameBatchKeys` names (default 1000).
+   For each name the batch rewrites the `object_key` of the current row, its noncurrent versions, and its delete markers
+   from the old prefix to the new one, then stores the last relative path in `cursor_key`, adds the names visited to
+   `units_done` and the rows rewritten and the batch to the payload's `Rewritten` and `Batches`, and renews the lease. A folder that a namespace operation holds makes the batch answer
+   `Busy`, and the worker tries again shortly.
+4. When the walk ends the job is `Completed`. The prefix sweep (`pepperx_rename_prefixes_sweep`) deletes a container's
+   `fs_rename_prefixes` rows once no job of the container is `Queued`, `Running`, or `Failed`.
+
+A worker that dies leaves its job with a lease that lapses after `Jobs.LeaseSeconds` (a restarted controller releases its
+jobs at once), and any controller claims it under a new epoch and continues from `cursor_key`: a committed batch is never
+redone, an uncommitted one never happened, and a late batch of the old holder is refused by the epoch check. A failed
+batch sets `error`, increments `attempts`, and delays the job by the framework's backoff; at `Jobs.MaxAttempts` attempts
+in a row the job is `Failed` and stays that way until `POST /v1.0/admin/jobs/{id}/retry`. A `Failed` job still counts as open, so its old prefix stays registered
+and readers stay correct.
+
+While a container has a row in `fs_rename_prefixes`, a stored key under an old prefix may be stale, and a stored key under
+an open job's new prefix may be missing. Readers deal with it in one of three ways:
+
+| Reader | What it does while the container has an open job | Cost without a move |
+|---|---|---|
+| Point operations on every protocol (GET, HEAD, PUT, DELETE, attributes, create, rename, link, remove, readdir through the tree) | Nothing: they resolve names through the entry tree ([4.8](#48-path-resolution)) and never read a stored key | None |
+| Range readers by stored key: listings that do not walk the tree, version listings, `KEYS`, `RANDOMKEY`, search index refreshes, backups (`SCAN` walks entries and needs nothing) | `pepperx_rename_catch_up(cid, lo, hi, n)` in a loop until it answers `Clean`: when the range `[lo, hi)` meets an old prefix or an open job's new prefix, it runs one batch of the container's oldest open job (5000 names) for whoever holds it | One probe of an empty `fs_rename_prefixes` range |
+| Snapshot capture, expiry sweeps, time series label queries | Select `pepperx_key_now(container_id, object_id, object_key)` instead of `object_key`: the stored key, unless it lies under an old prefix, and then the object's current path from the entry tree (its live name, else its delete-marker name) | One probe, inlined by the planner |
+
+So a listing right after a large folder rename pays for the rest of the rewrite once, and every later reader pays one
+probe. A rewrite changes a current file row's key, so trigger `trg_extents_manifest_rename` queues a `Rename` manifest
+record for it, exactly as for the rename itself ([4.10](#410-manifest-records-and-checkpoints)). Memory mode has no stored
+keys apart from its key index, which it updates in the rename, so it has no jobs.
 
 What does not follow the rename, by design: snapshot entries and backup exports keep the full keys they recorded at
 capture, which is correct for something taken before the rename; a multipart upload started under `docs/2025/` completes
@@ -1241,8 +1298,10 @@ Decision F26, built in FP3.11 (migration 28).
   remove while open, read and write by object ID, modeled on OpenNFS's retained objects and OpenCIFS's delete-pending
   close) records its own handles as `fs_opens` rows with protocol `Handle`, owned by an `fs_state_instances` row of
   the controller that it renews.
-- **Freeing.** At the last close, and in each reaper pass, rows with no live open (`pepperx_fs_object_open`: an open
-  whose instance's lease has not lapsed) move to `Deleting` and go through the ordinary tombstone path. The decision to
+- **Freeing.** At the last close, and in each step of the object's `DeferredDelete` job (F27; created by an `AFTER INSERT`
+  trigger on `fs_deferred_deletes` and completed by its `AFTER DELETE`, whatever frees the object), rows with no live open
+  (`pepperx_fs_object_open`: an open whose instance's lease has not lapsed) move to `Deleting` and go through the ordinary
+  tombstone path. The decision to
   defer ignores leases (any `fs_opens` row defers); the decision to free respects them. A container delete frees its
   unlinked objects whatever handles remain.
 - **`pepperx_fs_defer_if_open(cid varchar, oid bigint) RETURNS boolean`.** For callers that remove an object's last
@@ -1908,7 +1967,7 @@ rewriting, which at 99% utilization it does not.
 | `CopyObject`, same policy | Version row (and its piece rows), entry, record | None | None | Today it rewrites the whole object |
 | NFS or SMB write of B bytes into a file of P pieces, committed | Replacement version row, about P plus 2 piece rows, record | B | One per shard of one extent | Today impossible; the plan's goal 4 |
 | RESP `SETRANGE`, `APPEND` of B bytes | As above | B, but at least one extent with its header | One per shard | Today it rewrites the string |
-| Rename of a file or of any directory | One entry, attribute updates, record | None | None | Today a copy of every object beneath |
+| Rename of a file or of any directory | One entry, attribute updates, record; for a folder with children a rename job row, and later its batches (F25) | None | None | Today a copy of every object beneath |
 | Hard link, setattr | An entry or an attribute update, record | None | None | New |
 | Path resolution | None | | | One recursive query cold, memory warm; today one indexed probe |
 | Read of a piece list | Lease rows, one per extent touched (over 256 KiB) | | About one per extent run | Today one extent per object |

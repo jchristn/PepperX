@@ -99,6 +99,24 @@ namespace PepperX.Core.Helpers
         }
 
         /// <summary>
+        /// Generate the identifier of a job of any kind (FILE_PROTOCOLS_PLAN.md F27). K-sortable, prefix job_ like a storage job's.
+        /// </summary>
+        /// <returns>Identifier.</returns>
+        public static string GenerateJobId()
+        {
+            return _Generator.GenerateKSortable(Constants.StorageJobIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
+        /// Generate the identifier of a job schedule. K-sortable.
+        /// </summary>
+        /// <returns>Identifier.</returns>
+        public static string GenerateJobScheduleId()
+        {
+            return _Generator.GenerateKSortable(Constants.JobScheduleIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
         /// Generate the identifier of a rebalance plan. K-sortable.
         /// </summary>
         /// <returns>Identifier.</returns>

@@ -51,13 +51,36 @@ namespace PepperX.Core.Database.Postgresql
                 @"CREATE UNIQUE INDEX IF NOT EXISTS ux_extents_unlinked_object ON extents (object_id) WHERE state = 'Unlinked';",
                 HasOpensFunction,
                 IsOpenFunction,
-                DeferIfOpenFunction
+                DeferIfOpenFunction,
+                // F27: each unlinked object is a DeferredDelete job from its unlink to its release, whatever releases it.
+                DeferredJobFunction,
+                @"DROP TRIGGER IF EXISTS trg_fs_deferred_deletes_job ON fs_deferred_deletes;",
+                @"CREATE TRIGGER trg_fs_deferred_deletes_job AFTER INSERT OR DELETE ON fs_deferred_deletes FOR EACH ROW EXECUTE FUNCTION pepperx_fs_deferred_job();"
             };
         }
 
         #endregion
 
         #region Private-Members
+
+        // The job of an unlinked object: created with its row (a job of the object still open is kept), completed when the row goes
+        // (the last close, the job's own step, or its container's delete freed it).
+        private const string DeferredJobFunction =
+            @"CREATE OR REPLACE FUNCTION pepperx_fs_deferred_job() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    INSERT INTO storage_jobs (id, kind, reason, state, priority, container_id, object_id, purpose_key, unit, units_total, total_bytes, payload)
+                    VALUES (pepperx_ksortable_id('job_'), 'DeferredDelete', 'Job', 'Queued', 100, NEW.container_id, NEW.object_id, NEW.object_id::text, 'objects', 1,
+                        NEW.size_bytes, jsonb_build_object('KeyBase64', translate(encode(NEW.object_key, 'base64'), E'\n', ''), 'SizeBytes', NEW.size_bytes))
+                    ON CONFLICT DO NOTHING;
+                    RETURN NEW;
+                END IF;
+                UPDATE storage_jobs SET state = 'Completed', units_done = 1, completed_bytes = total_bytes, completed_utc = now(), last_update_utc = now(),
+                    node_id = NULL, claimed_until_utc = NULL, cursor_key = NULL, error = NULL, error_code = NULL
+                    WHERE kind = 'DeferredDelete' AND purpose_key = OLD.object_id::text AND state IN ('Queued', 'Running', 'Failed');
+                RETURN OLD;
+            END;
+            $$;";
 
         // Any row of fs_opens names the object, whatever its lease says: a deferral is never wrong, because the reaper decides
         // with the lease (pepperx_fs_object_open) and frees what a dead controller held.

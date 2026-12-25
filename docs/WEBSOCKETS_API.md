@@ -42,6 +42,7 @@ list is empty by default. See
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
 - [Storage administration](#storage-administration)
+- [Jobs](#jobs)
 - [Notifications](#notifications)
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
@@ -245,6 +246,17 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `RebalancePlanCancel` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/cancel` |
 | `RebalancePlanRetry` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/retry` |
 | `RebalanceMoveList` | | plan id | enumeration query; `State` | `POST /v1.0/admin/storage/rebalance/plans/{id}/moves/enumerate` |
+| `JobList` | | | job query, optional; `Kind`, `State`, `Container`, `TenantId`, `ParentJobId`, `ScheduleId` | `POST /v1.0/admin/jobs/enumerate` |
+| `JobRead` | | job id | | `GET /v1.0/admin/jobs/{id}` |
+| `JobCancel` | | job id | | `POST /v1.0/admin/jobs/{id}/cancel` |
+| `JobRetry` | | job id | | `POST /v1.0/admin/jobs/{id}/retry` |
+| `JobSummary` | | | | `GET /v1.0/admin/jobs/summary` |
+| `JobKindList` | | | | `GET /v1.0/admin/jobs/kinds` |
+| `JobScheduleList` | | | | `GET /v1.0/admin/jobs/schedules` |
+| `JobScheduleRead` | | schedule id or name | | `GET /v1.0/admin/jobs/schedules/{idOrName}` |
+| `JobScheduleUpdate` | | schedule id or name | `{ Enabled, IntervalSeconds, Cron, Reset }` | `PUT /v1.0/admin/jobs/schedules/{idOrName}` |
+| `JobScheduleRun` | | schedule id or name | | `POST /v1.0/admin/jobs/schedules/{idOrName}/run` |
+| `LivenessList` | | | | `GET /v1.0/admin/jobs/liveness` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -657,6 +669,49 @@ A Memory-mode controller answers the reads and refuses every change with `409 No
 
 ---
 
+## Jobs
+
+The operations from `JobList` to `LivenessList` are the WebSocket form of the REST [jobs](REST_API.md#jobs) routes, with the same JSON in
+`Body` and `Result`. They cover background jobs of every kind: `Rename` (the stored-key rewrite after a folder rename), `DeferredDelete`,
+`ExpirySweep`, and the storage kinds, which keep their own `StorageJob...` operations too. A job's ID travels in `Key`, and a schedule's
+`jsc_` identifier or its name (`expiry-sweep`); without it the answer is `400`. They are for system administrators, and work in Durable
+and Memory mode.
+
+| Operation | Key | Body | Result |
+|---|---|---|---|
+| `JobList` | | job query, optional: `Kind`, `State`, `Container` (name), `TenantId`, `ParentJobId`, `ScheduleId`, and the paging fields `MaxResults`, `Skip`, `ContinuationToken`, `Ordering`, `CreatedAfterUtc`, `CreatedBeforeUtc` | A page of jobs, newest first |
+| `JobRead` | job id | | The job |
+| `JobCancel` | job id | | The job |
+| `JobRetry` | job id | | The job, `Queued` again; `StatusCode` `202` |
+| `JobSummary` | | | Open jobs by kind, `Pending`, `Failed`, and `LagSeconds` |
+| `JobKindList` | | | The registry of kinds, an array |
+| `JobScheduleList` | | | Every schedule, an array |
+| `JobScheduleRead` | schedule id or name | | The schedule |
+| `JobScheduleUpdate` | schedule id or name | `{ Enabled, IntervalSeconds, Cron, Reset }` | The schedule afterwards |
+| `JobScheduleRun` | schedule id or name | | The job the schedule enqueued; `StatusCode` `202` |
+| `LivenessList` | | | This controller's hosted loops that are not jobs, an array |
+
+```json
+{ "RequestId": "j1", "Operation": "JobList", "Body": { "Kind": "Rename", "State": "Failed" } }
+{ "RequestId": "j2", "Operation": "JobRetry", "Key": "job_mxw2b7q1_Hc0uT4mZp2s" }
+{ "RequestId": "j3", "Operation": "JobSummary" }
+{ "RequestId": "j4", "Operation": "JobScheduleUpdate", "Key": "expiry-sweep", "Body": { "Cron": "30 2 * * *" } }
+{ "RequestId": "j5", "Operation": "JobScheduleRun", "Key": "expiry-sweep" }
+```
+
+`JobList` returns one page. Repeat the request with the `ContinuationToken` of the answer until `EndOfResults` is true. A member the
+query does not have, a `Key` ordering, and a malformed filter are `400`.
+
+`JobScheduleUpdate` takes at least one field. `IntervalSeconds` is 1 to 2592000 and replaces a cron expression; `Cron` is a five-field
+expression in UTC and replaces an interval; the two together are `400`, as are an interval out of range and a cron expression that does
+not parse. `Reset: true` alone returns the schedule to the defaults its settings give.
+
+An unknown job or schedule is `404 NotFound`. `JobCancel` on a kind that cannot be cancelled (`Rename`, `DeferredDelete`, `Repair`) or on
+a job that is already `Completed` or `Cancelled` is `409 Conflict`, and so is `JobRetry` on a job that is not `Failed`. A storage job
+follows the [storage job](REST_API.md#storage-jobs) rules. [Jobs](REST_API.md#jobs) describes the fields.
+
+---
+
 ## Notifications
 
 A connection can subscribe to changes to objects and have them pushed as they happen. In Durable mode
@@ -729,6 +784,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `BackupCreated`, `BackupDeleted`, `BackupRestored` | A backup was taken, deleted, or restored. `BackupId` and `Key` are the backup id, `ContainerName` the container (empty for a backup of all containers), and `SizeBytes` the bytes captured or restored. Each restored object also raises `Written` |
 | `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack` | A [container snapshot](SNAPSHOTS.md) became ready, was deleted, or was rolled back to. `SnapshotId` and `Key` are the snapshot's identifier (`snp_...`; `Key` repeats it so older clients that read `Key` still see it), `Reason` its name, `ContainerName` the container, and `SizeBytes` the snapshot's `TotalBytes` on `SnapshotCreated`. Each key a rollback changes also raises `Written` or `Deleted` |
 | `CloneCreated`, `CloneReady`, `CloneFailed` | A clone was created, finished copying, or ended `Failed` (objects that could not be copied, or its node stopped; read `GET /v1.0/containers/{clone}/clone` for the error, then delete the clone). `ContainerName` is the clone, `SnapshotId` and `Key` the identifier of the snapshot it copies, `Reason` that snapshot's name, and `SizeBytes` the bytes copied on `CloneReady` and `CloneFailed`. A client waiting for `CloneReady` should also watch for `CloneFailed` |
+| `Renamed` | A name moved to another path in its container: a file, link, or structured value, or a folder with everything under it. `Key` is the new key and `PreviousKey` the old one; a folder's keys end in `/`. A folder rename raises one event for the folder, not one per name under it. A rename that replaced an existing target also raises `Deleted` for the target |
 
 | Field | Notes |
 |---|---|
@@ -737,6 +793,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key. On snapshot and clone events, the snapshot's name |
 | `Version` | The key's version after the change, when known |
 | `Created` | `true` on the first event of a new key |
+| `PreviousKey`, `PreviousKeyBase64` | Set on `Renamed` only: the key before the rename. For a key that is not valid UTF-8, `PreviousKey` is null and `PreviousKeyBase64` holds its bytes |
 | `BackupId` | Set on backup events only |
 | `SnapshotId` | Set on snapshot and clone events only: the snapshot's identifier (the C#, JavaScript, and Python SDKs expose it as `SnapshotId` / `snapshotId` / `snapshot_id`, and an event type an SDK does not know parses as unknown instead of being dropped) |
 | `NodeId` | The controller that made the change |
@@ -958,7 +1015,7 @@ it up. Events for any other container are dropped, and when your permissions cha
 subscription to the containers you can still read. `Overflow` messages pass through for your own subscriptions.
 
 **System administrators only.** `AdminStats`, `AdminNodes`, `Memory`, `MemoryTopKeys`, `MemoryUpdate`,
-the [storage operations](#storage-administration) (but not `ContainerProtectionRead`), and the controller-wide
+the [storage operations](#storage-administration) (but not `ContainerProtectionRead`), the [job operations](#jobs), and the controller-wide
 analytics views (`gauges`, `live`, `catalog`) are for Warden's system administrators; their results are
 controller-wide and show backend names. The per-container analytics views (`Series`, `Breakdown`, `Histogram`,
 `SlowRequests`, `TopKeys`) are open to tenants with `Analytics:Read`, and `Container` and `Containers` are narrowed

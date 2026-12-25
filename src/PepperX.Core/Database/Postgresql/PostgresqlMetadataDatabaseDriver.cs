@@ -143,6 +143,12 @@ namespace PepperX.Core.Database.Postgresql
         public IStorageJobMethods? StorageJobs => _StorageJobs;
 
         /// <inheritdoc />
+        public IRenameJobMethods? RenameJobs => _RenameJobs;
+
+        /// <inheritdoc />
+        public IJobMethods? Jobs => _Jobs;
+
+        /// <inheritdoc />
         public IRebalanceMethods? Rebalance => _Rebalance;
 
         /// <inheritdoc />
@@ -196,6 +202,8 @@ namespace PepperX.Core.Database.Postgresql
         private PostgresqlStorageClusterMethods? _StorageCluster;
         private PostgresqlClusterSettingsMethods? _ClusterSettings;
         private PostgresqlStorageJobMethods? _StorageJobs;
+        private PostgresqlRenameJobMethods? _RenameJobs;
+        private PostgresqlJobMethods? _Jobs;
         private PostgresqlRebalanceMethods? _Rebalance;
         private PostgresqlStorageAuditMethods? _StorageAudit;
         private PostgresqlStorageConversionMethods? _StorageConversion;
@@ -275,6 +283,8 @@ namespace PepperX.Core.Database.Postgresql
             _Shards = new PostgresqlExtentShardMethods(_ShardChangeSource, _ShardSource, _Logging);
             _StorageCluster = new PostgresqlStorageClusterMethods(_DataSource);
             _StorageJobs = new PostgresqlStorageJobMethods(_DataSource, _ShardSource);
+            _RenameJobs = new PostgresqlRenameJobMethods(_DataSource);
+            _Jobs = new PostgresqlJobMethods(_DataSource);
             _Rebalance = new PostgresqlRebalanceMethods(_DataSource, _ShardSource);
             _StorageAudit = new PostgresqlStorageAuditMethods(_DataSource, _ShardSource);
             _StorageConversion = new PostgresqlStorageConversionMethods(_DataSource);

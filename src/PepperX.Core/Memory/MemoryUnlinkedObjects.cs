@@ -23,6 +23,20 @@ namespace PepperX.Core.Memory
 
         #endregion
 
+        #region Public-Members
+
+        /// <summary>
+        /// Raised, outside the lock, when an object is unlinked while open (not when an unlinked object's row is replaced).
+        /// </summary>
+        public event Action<MemoryUnlinkedObject>? Unlinked;
+
+        /// <summary>
+        /// Raised, outside the lock, for each unlinked object taken to be freed.
+        /// </summary>
+        public event Action<Extent>? Taken;
+
+        #endregion
+
         #region Constructors-and-Factories
 
         /// <summary>
@@ -121,13 +135,16 @@ namespace PepperX.Core.Memory
         public void Add(MemoryUnlinkedObject item)
         {
             ArgumentNullException.ThrowIfNull(item);
+            bool added;
             lock (_Lock)
             {
                 MemoryUnlinkedObject? previous;
-                if (_Objects.TryGetValue(item.Row.ObjectId, out previous)) _ByRowId.Remove(previous.Row.Id);
+                added = !_Objects.TryGetValue(item.Row.ObjectId, out previous);
+                if (previous != null) _ByRowId.Remove(previous.Row.Id);
                 _Objects[item.Row.ObjectId] = item;
                 _ByRowId[item.Row.Id] = item.Row.ObjectId;
             }
+            if (added) Unlinked?.Invoke(item);
         }
 
         /// <summary>
@@ -199,6 +216,26 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Remove the handles of controllers whose lease lapsed.
+        /// </summary>
+        /// <param name="now">Current time.</param>
+        /// <returns>Handles removed.</returns>
+        public int ExpireHandles(DateTimeOffset now)
+        {
+            lock (_Lock)
+            {
+                List<string> lapsed = new List<string>();
+                foreach (KeyValuePair<string, FsOpenHandle> pair in _Handles)
+                {
+                    DateTimeOffset expires;
+                    if (!_Leases.TryGetValue(pair.Value.NodeId, out expires) || expires <= now) lapsed.Add(pair.Key);
+                }
+                foreach (string key in lapsed) _Handles.Remove(key);
+                return lapsed.Count;
+            }
+        }
+
+        /// <summary>
         /// Take the unlinked objects to free, oldest first: those no live handle names (or all that match, with
         /// <paramref name="force"/>). An unscoped pass first removes the handles of controllers whose lease lapsed.
         /// </summary>
@@ -242,6 +279,11 @@ namespace PepperX.Core.Memory
                     _ByRowId.Remove(item.Row.Id);
                     taken.Add(item.Row);
                 }
+            }
+            Action<Extent>? handler = Taken;
+            if (handler != null)
+            {
+                foreach (Extent row in taken) handler(row);
             }
             return taken;
         }

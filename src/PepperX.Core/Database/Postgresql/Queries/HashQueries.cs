@@ -146,7 +146,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <c>@limit</c>. Driven by <c>ix_hash_fields_expiry</c>. Returns extent id, container id, key.
         /// </summary>
         internal const string ExpiredFieldCandidates =
-            "SELECT DISTINCT e.id, e.container_id, e.object_key FROM hash_fields h JOIN extents e ON e.id = h.extent_id " +
+            "SELECT DISTINCT e.id, e.container_id, pepperx_key_now(e.container_id, e.object_id, e.object_key) FROM hash_fields h JOIN extents e ON e.id = h.extent_id " +
             "WHERE h.expires_utc IS NOT NULL AND h.expires_utc <= clock_timestamp() AND e.state = 'Active' AND e.value_type = 1 " +
             "AND (e.expires_utc IS NULL OR e.expires_utc > clock_timestamp()) LIMIT @limit;";
 

@@ -87,6 +87,12 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
+        public Task<int> ExpireHandlesAsync(DateTimeOffset now, CancellationToken token = default)
+        {
+            return Task.FromResult(_Store.Unlinked.ExpireHandles(now));
+        }
+
+        /// <inheritdoc />
         public Task<DeferredDeleteReap> ReapAsync(DateTimeOffset now, int limit, string? containerId, long? objectId, bool force, CancellationToken token = default)
         {
             if (limit < 1) limit = 1;

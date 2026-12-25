@@ -70,6 +70,30 @@ namespace PepperX.Core.Events
         }
 
         /// <summary>
+        /// For <see cref="ObjectEventTypeEnum.Renamed"/>, the key the name had before the rename (a folder's ends in '/'); otherwise
+        /// null. In JSON it is null for a key that is not valid UTF-8, whose bytes are in <see cref="PreviousKeyBase64"/>.
+        /// </summary>
+        [JsonConverter(typeof(RedisKeyJsonConverter))]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? PreviousKey { get; set; } = null;
+
+        /// <summary>
+        /// The previous key's bytes in standard base64 when it is not valid UTF-8; absent (null) otherwise.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? PreviousKeyBase64
+        {
+            get
+            {
+                return _PreviousKeyBase64 ?? (PreviousKey == null ? null : RedisKeyJsonConverter.GetKeyBase64(PreviousKey));
+            }
+            set
+            {
+                _PreviousKeyBase64 = value;
+            }
+        }
+
+        /// <summary>
         /// Backing extent identifier: the new extent for <c>Written</c> and <c>MetadataUpdated</c>, the removed
         /// extent for <c>Deleted</c> and <c>Expired</c>. May be null.
         /// </summary>
@@ -171,6 +195,7 @@ namespace PepperX.Core.Events
         private DateTime _TimestampUtc = DateTime.UtcNow;
         private string _Key = String.Empty;
         private string? _KeyBase64 = null;
+        private string? _PreviousKeyBase64 = null;
 
         #endregion
 
@@ -195,6 +220,8 @@ namespace PepperX.Core.Events
         {
             _Key = RedisKeyJsonConverter.ResolveKey(_Key, _KeyBase64) ?? String.Empty;
             _KeyBase64 = null;
+            if (PreviousKey != null || _PreviousKeyBase64 != null) PreviousKey = RedisKeyJsonConverter.ResolveKey(PreviousKey, _PreviousKeyBase64);
+            _PreviousKeyBase64 = null;
         }
 
         #endregion

@@ -75,6 +75,24 @@ namespace PepperX.Core.Database
         Task<long> RenameAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default);
 
         /// <summary>
+        /// Move a name over an existing target in one transaction (FILE_PROTOCOLS_PLAN.md FP3.12, atomic rename with replace): the
+        /// target goes (its last name deletes its object as a delete of its key does; a versioned container keeps its versions; a
+        /// name of an object with other names goes alone) and the source takes its name, so no reader sees the target missing. A
+        /// file replaces a file and a folder replaces an empty folder. Only where <see cref="RenamesInPlace"/>.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="sourcePath">Path of the name.</param>
+        /// <param name="targetPath">Path of the target, which exists.</param>
+        /// <param name="targetIsDirectory">Whether the target is a folder.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What the target's removal did: the rows to reclaim, and a versioned container's delete marker.</returns>
+        /// <exception cref="System.NotSupportedException">The driver renames key by key.</exception>
+        Task<ExtentCurrentDeleteResult> RenameReplacingAsync(string containerId, string sourcePath, string targetPath, bool targetIsDirectory, CancellationToken token = default)
+        {
+            throw new System.NotSupportedException("This metadata driver renames key by key.");
+        }
+
+        /// <summary>
         /// One page of a folder's names (FP3.7), in an order that is stable while the folder changes: the continuation token is
         /// the cookie of the last name returned, and a name added or removed meanwhile never moves the others.
         /// </summary>

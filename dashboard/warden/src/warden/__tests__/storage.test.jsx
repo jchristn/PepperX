@@ -80,6 +80,11 @@ function mockServer(whoami, { mode = 'Durable', publications = {}, policies = []
     if (pathname === '/') return reply(200, { Name: 'PepperX', Version: '0.4.0', Mode: mode });
     if (pathname === '/v1.0/admin/storage/policies') return reply(200, pascalPage(POLICIES));
     if (pathname === '/v1.0/admin/storage/nodes') return reply(200, pascalPage([]));
+    if (pathname === '/v1.0/admin/jobs') return reply(200, pascalPage([{ Id: 'job_1', Kind: 'ExpirySweep', State: 'Running', Cancellable: true, Unit: 'objects', UnitsDone: 3, UnitsTotal: 10, Progress: 0.3, CreatedUtc: '2026-12-25T10:00:00Z' }]));
+    if (pathname === '/v1.0/admin/jobs/summary') return reply(200, { Pending: 1, Failed: 0, LagSeconds: 0, Kinds: [{ Kind: 'ExpirySweep', Queued: 0, Running: 1, Failed: 0, LagSeconds: 0, UnitsPerSecond: 2 }] });
+    if (pathname === '/v1.0/admin/jobs/kinds') return reply(200, []);
+    if (pathname === '/v1.0/admin/jobs/schedules') return reply(200, [{ Id: 'jsc_1', Name: 'expiry-sweep', Kind: 'ExpirySweep', Enabled: true, IntervalSeconds: 60, Overridden: false, Runs: 1, Failures: 0 }]);
+    if (pathname === '/v1.0/admin/jobs/liveness') return reply(200, [{ Name: 'jobs.scheduler', State: 'Healthy', ExpectedIntervalMs: 1000, LastTickUtc: '2026-12-25T10:00:00Z', SecondsSinceTick: 1, Ticks: 5, Failures: 0 }]);
     if (pathname === '/v1.0/containers/enumerate') return reply(200, pascalPage(containers));
     const container = pathname.match(/^\/v1\.0\/containers\/([^/]+)\/protection$/);
     if (container && protection[container[1]]) return reply(200, protection[container[1]]);
@@ -146,6 +151,32 @@ describe('Cluster and Storage', () => {
     cleanup();
     renderAs(ADMIN, '/dashboard/storage/volumes');
     expect(await screen.findByText(/Storage is shared by every tenant/)).toBeInTheDocument();
+  });
+});
+
+describe('Jobs', () => {
+  it('is closed to a tenant administrator, who asks the server for nothing there', async () => {
+    const { calls } = renderAs(OWNER, '/dashboard/jobs');
+    expect(await screen.findByText('Your role does not allow this.')).toBeInTheDocument();
+    const nav = await screen.findByRole('navigation', { name: 'Main navigation' });
+    expect(within(nav).queryByText('Jobs')).toBeNull();
+    expect(calls.some((call) => call.pathname.includes('/admin/'))).toBe(false);
+  });
+
+  it('sends the links of the copied views to the Jobs page under /dashboard', async () => {
+    renderAs(ADMIN, '/jobs?state=Failed');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/dashboard/jobs?state=Failed'));
+  });
+
+  it('shows the jobs, schedules, and loops through the data plane, with the note that they serve every tenant', async () => {
+    const { calls } = renderAs(ADMIN, '/dashboard/jobs');
+    expect(await screen.findByText(/serve every tenant/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Actions for job job_1' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Enable expiry-sweep' })).toBeChecked();
+    expect(screen.getByText('jobs.scheduler')).toBeInTheDocument();
+    for (const path of ['/v1.0/admin/jobs', '/v1.0/admin/jobs/summary', '/v1.0/admin/jobs/schedules', '/v1.0/admin/jobs/liveness']) {
+      expect(calls.some((call) => call.origin === DATA && call.pathname === path)).toBe(true);
+    }
   });
 });
 

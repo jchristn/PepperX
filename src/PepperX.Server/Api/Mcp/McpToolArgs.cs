@@ -130,7 +130,7 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Replace keys that exist in the target, or null for the default, true (pepperx_snapshot_restore).</summary>
         public bool? Overwrite { get; set; } = null;
 
-        /// <summary>Schedule name or identifier (pepperx_snapshot_schedule_read).</summary>
+        /// <summary>Schedule name or identifier (pepperx_snapshot_schedule_read, pepperx_job_schedule_update, pepperx_job_schedule_run).</summary>
         public string? Schedule { get; set; } = null;
 
         /// <summary>Keep the implicit snapshot of a clone of the live container (pepperx_clone_create).</summary>
@@ -180,7 +180,7 @@ namespace PepperX.Server.Api.Mcp
         public string? Role { get; set; } = null;
 
         /// <summary>
-        /// Storage jobs: only those of this kind.
+        /// Storage jobs and jobs: only those of this kind.
         /// </summary>
         public string? Kind { get; set; } = null;
 
@@ -254,6 +254,41 @@ namespace PepperX.Server.Api.Mcp
         /// null.
         /// </summary>
         public string? ExpiresHeader { get; set; } = null;
+
+        /// <summary>
+        /// Jobs: the job identifier (pepperx_job_get, pepperx_job_cancel, pepperx_job_retry).
+        /// </summary>
+        public string? Id { get; set; } = null;
+
+        /// <summary>
+        /// Jobs: only the jobs that this job started (pepperx_job_list).
+        /// </summary>
+        public string? ParentJobId { get; set; } = null;
+
+        /// <summary>
+        /// Jobs: only the jobs that this schedule enqueued (pepperx_job_list).
+        /// </summary>
+        public string? ScheduleId { get; set; } = null;
+
+        /// <summary>
+        /// Job schedules: turn the schedule on or off, or null to leave it (pepperx_job_schedule_update).
+        /// </summary>
+        public bool? Enabled { get; set; } = null;
+
+        /// <summary>
+        /// Job schedules: the new interval in seconds, or null (pepperx_job_schedule_update).
+        /// </summary>
+        public int? IntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// Job schedules: the new cron expression, or null (pepperx_job_schedule_update).
+        /// </summary>
+        public string? Cron { get; set; } = null;
+
+        /// <summary>
+        /// Job schedules: return the schedule to its defaults (pepperx_job_schedule_update).
+        /// </summary>
+        public bool Reset { get; set; } = false;
 
         #endregion
 

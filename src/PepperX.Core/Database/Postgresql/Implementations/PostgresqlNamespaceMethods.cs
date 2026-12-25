@@ -18,6 +18,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
+        private const string _UniqueViolation = "23505";
+        private const string _DeadlockDetected = "40P01";
         private const string _EntryColumns = "e.entry_id, e.object_id, e.name, e.kind, e.symlink_target";
         private readonly NpgsqlDataSource _DataSource;
 
@@ -144,7 +146,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
             try
             {
-                await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_rename(@cid, @src, @dst);"))
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_rename(@cid, @src, @dst, false);"))
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
@@ -155,6 +157,92 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
             {
                 throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<ExtentCurrentDeleteResult> RenameReplacingAsync(string containerId, string sourcePath, string targetPath, bool targetIsDirectory, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (sourcePath == null) throw new ArgumentNullException(nameof(sourcePath));
+            if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
+            ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
+            string targetKey = targetIsDirectory ? targetPath + "/" : targetPath;
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                try
+                {
+                    // The target's key lock, as a delete of it takes, then its removal and the rename in the same transaction.
+                    await PostgresqlExtentMethods.LockKeyAsync(connection, tx, containerId, targetKey, token).ConfigureAwait(false);
+                    ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, containerId, token).ConfigureAwait(false);
+                    bool unlinked = false;
+                    if (!targetIsDirectory)
+                    {
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pepperx_fs_unlink_name(@cid, @key);", connection, tx))
+                        {
+                            cmd.Parameters.AddWithValue("cid", containerId);
+                            cmd.Parameters.Add(PostgresqlKeys.Param("key", targetPath));
+                            unlinked = (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+                        }
+                    }
+
+                    if (!unlinked && !PostgresqlVersioning.IsVersioned(versioning))
+                    {
+                        // F26: a target a file client holds open is unlinked (its content stays for the handle), not tombstoned.
+                        Extent? removed = null;
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand(PostgresqlExtentMethods.TombstoneSql(false, true), connection, tx))
+                        {
+                            cmd.Parameters.AddWithValue("cid", containerId);
+                            cmd.Parameters.Add(PostgresqlKeys.Param("key", targetKey));
+                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                            {
+                                if (await reader.ReadAsync(token).ConfigureAwait(false)) removed = Converters.ReadExtent(reader);
+                            }
+                        }
+                        if (removed != null)
+                        {
+                            result.Found = true;
+                            result.Deferred = removed.State == ExtentStateEnum.Unlinked;
+                            if (!result.Deferred) result.Reclaimed.Add(removed);
+                            await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, containerId, -1, -removed.SizeBytes, token).ConfigureAwait(false);
+                        }
+                    }
+                    else if (!unlinked)
+                    {
+                        VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
+                            connection, tx, containerId, targetKey, versioning, RetireScopeEnum.LiveOnly, false, false, true, token).ConfigureAwait(false);
+                        if (outcome.ActiveCount > 0)
+                            await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, containerId, -outcome.ActiveCount, -outcome.ActiveBytes, token).ConfigureAwait(false);
+                        PostgresqlVersioning.Record(outcome, versioning);
+                        result.Found = outcome.ActiveCount > 0;
+                        result.Noncurrent = outcome.Retired.Count > 0 ? outcome.Retired[0] : null;
+                        result.Reclaimed = outcome.AllReclaimed();
+                        result.Marker = outcome.Marker;
+                    }
+                    else
+                    {
+                        result.Found = true;
+                    }
+
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pepperx_fs_rename(@cid, @src, @dst, true);", connection, tx))
+                    {
+                        cmd.Parameters.AddWithValue("cid", containerId);
+                        cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
+                        cmd.Parameters.Add(PostgresqlKeys.Param("dst", targetPath));
+                        await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    }
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                    return result;
+                }
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                }
+                catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected)
+                {
+                    throw new PepperX.Core.Exceptions.ConcurrentModificationException("A concurrent change to '" + RedisKeyCodec.Display(targetPath) + "' occurred; retry the rename.");
+                }
             }
         }
 

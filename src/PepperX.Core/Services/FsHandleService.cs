@@ -8,6 +8,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -21,11 +22,19 @@ namespace PepperX.Core.Services
     /// remains, on any controller and through any protocol (<see cref="FsNamespaceService.RemoveAsync"/>, a rename that replaces
     /// it, an S3, REST, WebSocket, or MCP delete), takes the name away at once and defers the delete: the object keeps its
     /// content, readable and writable by object ID, until its last handle closes or the controller holding it loses its lease.
-    /// A reaper on every controller frees what no live handle holds any more. One instance per controller. Thread-safe.
+    /// Each unlinked object is a <c>DeferredDelete</c> job (FILE_PROTOCOLS_PLAN.md F27) that frees it once no live handle holds
+    /// it (<see cref="ReapObjectAsync"/>); this service's own loop, a liveness loop named <c>files.handle-lease</c>, only renews
+    /// this controller's handle lease, removes handles whose lease lapsed, and reports the pending count. One instance per
+    /// controller. Thread-safe.
     /// </summary>
     public sealed class FsHandleService : IDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Name of the handle lease loop in the liveness registry.
+        /// </summary>
+        public const string LoopName = "files.handle-lease";
 
         /// <summary>
         /// True when the metadata database can hold objects open.
@@ -35,6 +44,17 @@ namespace PepperX.Core.Services
             get
             {
                 return _Db.DeferredDeletes != null;
+            }
+        }
+
+        /// <summary>
+        /// True when objects can be held open (the same as <see cref="Available"/>).
+        /// </summary>
+        public bool Enabled
+        {
+            get
+            {
+                return Available;
             }
         }
 
@@ -70,6 +90,7 @@ namespace PepperX.Core.Services
         private readonly TimeProvider _Clock;
         private readonly LoggingModule? _Logging;
         private Timer? _Timer;
+        private LivenessHandle? _Loop;
         private int _Running;
         private int _Disposed;
 
@@ -78,7 +99,7 @@ namespace PepperX.Core.Services
         #region Constructors-and-Factories
 
         /// <summary>
-        /// Instantiate. Call <see cref="Start"/> to run the reaper.
+        /// Instantiate. Call <see cref="Start"/> to run the handle lease loop.
         /// </summary>
         /// <param name="db">Metadata database.</param>
         /// <param name="deletes">Delete service, which reclaims freed objects.</param>
@@ -104,14 +125,34 @@ namespace PepperX.Core.Services
         #region Public-Methods
 
         /// <summary>
-        /// Start the reaper: every <c>Files.DeferredDeleteIntervalSeconds</c> (and at least every third of the lease, to renew
-        /// this controller's handles) it frees unlinked objects no live handle holds.
+        /// Start the handle lease loop: every third of <c>Files.LockLeaseSeconds</c> it renews this controller's handle lease,
+        /// removes handles whose lease lapsed, and reports the pending count. The objects themselves are freed by their
+        /// <c>DeferredDelete</c> jobs.
         /// </summary>
-        public void Start()
+        /// <param name="liveness">Registry the loop reports its ticks to, or null.</param>
+        public void Start(LivenessRegistry? liveness = null)
         {
             if (!Available || _Timer != null) return;
             TimeSpan interval = TickInterval();
+            if (liveness != null) _Loop = liveness.Register(LoopName, "Renews this controller's file handle lease and removes handles whose lease lapsed (F26).", interval);
             _Timer = new Timer(_ => Tick(), null, interval, interval);
+        }
+
+        /// <summary>
+        /// One pass of the handle lease loop: renew this controller's lease, remove lapsed handles, report the pending count.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Handles removed because their controller's lease lapsed.</returns>
+        public async Task<int> RenewLeaseAsync(CancellationToken token = default)
+        {
+            IDeferredDeleteMethods deferred = Require();
+            DateTimeOffset now = _Clock.GetUtcNow();
+            await deferred.RenewAsync(NodeId, Lease, now, token).ConfigureAwait(false);
+            int expired = await deferred.ExpireHandlesAsync(now, token).ConfigureAwait(false);
+            if (expired > 0) _Logging?.Warn(_Header + expired + " open handle(s) of controllers whose lease lapsed were released");
+            FsDeferredDeleteStatistics stats = await deferred.ReadStatisticsAsync(token).ConfigureAwait(false);
+            FileDataTelemetry.SetDeferredPending(stats.Pending);
+            return expired;
         }
 
         /// <summary>
@@ -189,8 +230,9 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// One reaper pass: renew this controller's handle lease, then free unlinked objects no live handle holds, in batches
-        /// of <c>Files.DeferredDeleteBatchSize</c>, until none is left to free.
+        /// A full reaper pass, run on demand (an operator's "free now", and tests): renew this controller's handle lease, then
+        /// free unlinked objects no live handle holds, in batches of <c>Files.DeferredDeleteBatchSize</c>, until none is left to
+        /// free. Their <c>DeferredDelete</c> jobs complete with them.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>What the pass did.</returns>
@@ -257,13 +299,15 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Stop the reaper. Handles this controller holds stay recorded until they close or its lease lapses.
+        /// Stop the handle lease loop. Handles this controller holds stay recorded until they close or its lease lapses.
         /// </summary>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _Disposed, 1) != 0) return;
             _Timer?.Dispose();
             _Timer = null;
+            _Loop?.Dispose();
+            _Loop = null;
         }
 
         #endregion
@@ -302,8 +346,7 @@ namespace PepperX.Core.Services
 
         private TimeSpan TickInterval()
         {
-            double seconds = Math.Min(_Settings.Files.DeferredDeleteIntervalSeconds, (double)_Settings.Files.LockLeaseSeconds / _RenewalsPerLease);
-            return TimeSpan.FromSeconds(seconds);
+            return TimeSpan.FromSeconds((double)_Settings.Files.LockLeaseSeconds / _RenewalsPerLease);
         }
 
         private void Tick()
@@ -314,13 +357,15 @@ namespace PepperX.Core.Services
             {
                 try
                 {
-                    await ReapAsync(CancellationToken.None).ConfigureAwait(false);
+                    await RenewLeaseAsync(CancellationToken.None).ConfigureAwait(false);
+                    _Loop?.Tick();
                     TimeSpan interval = TickInterval();
                     _Timer?.Change(interval, interval);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    _Logging?.Warn(_Header + "deferred-delete reaper pass failed: " + ex.Message);
+                    _Loop?.Fail(ex.Message);
+                    _Logging?.Warn(_Header + "handle lease renewal failed: " + ex.Message);
                 }
                 finally
                 {

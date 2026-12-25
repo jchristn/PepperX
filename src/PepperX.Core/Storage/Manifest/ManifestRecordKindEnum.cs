@@ -19,6 +19,13 @@ namespace PepperX.Core.Storage.Manifest
         /// <summary>
         /// A version row was destroyed; a rebuild must not bring it back.
         /// </summary>
-        Purge
+        Purge,
+
+        /// <summary>
+        /// The object took another key in its container (FILE_PROTOCOLS_PLAN.md FP3.12: a rename, a move, a RENAME command, or a
+        /// rename job rewriting the stored key of a name under a moved folder). <see cref="ManifestRecord.KeyBase64"/> is the new
+        /// key; a rebuild gives the object that key unless a later record of the object names one.
+        /// </summary>
+        Rename
     }
 }
