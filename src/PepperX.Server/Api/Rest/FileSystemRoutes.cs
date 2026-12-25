@@ -165,7 +165,7 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(416, OpenApiResponseMetadata.Create("A Range that starts past the end")));
 
             server.Put(_Object + "/data", request => RouteHelpers.HandleAsync(request, () => WriteDataAsync(request)), openApi => openApi
-                .WithTag(_Tag).WithDescription("Write the raw body at an offset of a file; past the end leaves a hole. stable=true (the default) commits before answering; stable=false buffers on this controller until POST .../commit on the same controller, a close, buffer pressure, or Files.WriteBackMaxAgeMs. Behind a balancer that spreads requests, keep stable=true. The body is at most " + FileSystemApiService.MaxRangeBytes.ToString(CultureInfo.InvariantCulture) + " bytes (413 TooLarge).")
+                .WithTag(_Tag).WithDescription("Write the raw body at an offset of a file; past the end leaves a hole. stable=true (the default) commits before answering; stable=false buffers on this controller until POST .../commit on the same controller, buffer pressure, or Files.WriteBackMaxAgeMs. Behind a balancer that spreads requests, keep stable=true. The body is at most " + FileSystemApiService.MaxRangeBytes.ToString(CultureInfo.InvariantCulture) + " bytes (413 TooLarge).")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("id", _IdText))
                 .WithParameter(OpenApiParameterMetadata.Query("offset", "First byte (required)", true))

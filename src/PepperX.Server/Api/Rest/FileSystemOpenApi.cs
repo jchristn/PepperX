@@ -34,7 +34,7 @@ namespace PepperX.Server.Api.Rest
             if (api.Schemas == null) api.Schemas = new Dictionary<string, OpenApiSchemaMetadata>();
             Dictionary<string, OpenApiSchemaMetadata> s = api.Schemas;
 
-            object attributes = new { Mode = "0644", Uid = 1000, Gid = 1000, CreatedUtc = "2026-12-01T10:00:00Z", ModifiedUtc = "2026-12-01T10:05:00Z", ChangedUtc = "2026-12-01T10:05:00Z", AccessedUtc = "2026-12-01T10:05:00Z", LinkCount = 1, ChangeCounter = 7 };
+            object attributes = new { Mode = "0644", Uid = 1000, Gid = 1000, BirthUtc = "2026-12-01T10:00:00Z", ModifiedUtc = "2026-12-01T10:05:00Z", ChangedUtc = "2026-12-01T10:05:00Z", AccessedUtc = "2026-12-01T10:05:00Z", LinkCount = 1, ChangeCounter = 7 };
             object file = new { ObjectId = 4711, ContainerName = "photos", Kind = "File", SizeBytes = 1048576, ContentType = "image/jpeg", ETag = "\"c-7\"", VersionId = "null", FileAttributes = attributes, SymlinkTarget = (string?)null, ValueType = (string?)null };
             object entry = new { Name = "q1.csv", NameBase64 = (string?)null, Path = "reports/2026/q1.csv", ObjectId = 4711, Kind = "File", Attributes = (object?)null };
 

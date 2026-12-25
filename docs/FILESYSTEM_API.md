@@ -1,0 +1,309 @@
+# Filesystem API
+
+Since 0.7.0 every container is also a folder tree. A key such as `reports/2026/q1.csv` is the file `q1.csv` in the
+folder `reports/2026`, and the same object is read and written over S3, REST, RESP, WebSockets, MCP, and this API. The
+filesystem API addresses that tree by path and by object ID: resolve a path, list a folder by page, create and remove
+names, rename a file or a whole folder without moving data, give a file a second name, read and write bytes at an offset,
+and commit buffered writes. NFS and SMB on a node (later 0.7.0 items) use the same calls.
+
+The routes live under `/v1.0/containers/{container}/fs` on the REST port (8000 by default), are listed in
+`/openapi.json` under the **Files** tag, and have WebSocket and MCP forms (below). Both modes serve them; Memory mode
+refuses hard links.
+
+## Contents
+
+- [Concepts](#concepts)
+- [Routes](#routes)
+- [Resolve a path](#resolve-a-path)
+- [Objects and attributes](#objects-and-attributes)
+- [Listing a folder](#listing-a-folder)
+- [Creating names](#creating-names)
+- [Removing names](#removing-names)
+- [Rename and link](#rename-and-link)
+- [Reading and writing bytes](#reading-and-writing-bytes)
+- [Errors](#errors)
+- [WebSockets](#websockets)
+- [MCP](#mcp)
+- [Through Warden](#through-warden)
+- [Testing](#testing)
+
+## Concepts
+
+**Object IDs.** Every file, folder, link, and structured value has an object ID, a positive 64-bit number that does not
+change when the object is renamed or rewritten. An ID that no longer names anything answers `404 StaleObject`; resolve
+the path again. The container's root folder is addressed as `root` (or its own ID, which `GET .../fs/resolve?path=`
+returns).
+
+**Paths.** A path is a key without a leading `/`: parts separated by `/`, none empty, none `.` or `..`, none longer than
+255 bytes, no NUL byte. The empty path is the root. A name that is not valid UTF-8 travels as `NameBase64` or
+`PathBase64`, as keys do elsewhere.
+
+**Folders.** A folder exists when something is below it (an implicit folder) or when it was created (an explicit one,
+stored as the zero-byte key `path/`). The API reports both the same way. Giving an implicit folder attributes, or
+addressing it by ID in Memory mode, makes it explicit.
+
+**Kinds.** `File`, `Directory`, `Symlink`, and `StructuredValue` (a hash, list, set, sorted set, stream, or JSON
+document: listed and stat-able, but not readable or writable as bytes; use the object routes or RESP).
+
+**Attributes.** `FileAttributes` carries `Mode` (an octal string such as `"0644"`), `Uid`, `Gid`, `LinkCount`,
+`AccessedUtc`, `ModifiedUtc`, `ChangedUtc`, `BirthUtc`, `ChangeCounter`, and `DosAttributes`. A new name takes the
+container's defaults (`DefaultUid`, `DefaultGid`, `DefaultFileMode`, `DefaultDirectoryMode`) unless the request gives
+them. PepperX stores these attributes; it does not enforce permissions against them (Warden decides who may do what).
+
+## Routes
+
+All paths are relative to `/v1.0/containers/{container}/fs`. `{id}` is an object ID or `root`.
+
+| Method | Path | Does | Success |
+|---|---|---|---|
+| `GET` | `/resolve?path=&pathBase64=&followSymlinks=` | Resolve a path to its entry and object | 200 `FileResolution` |
+| `GET` | `/objects/{id}` | An object's attributes | 200 `FileObject` |
+| `PATCH` | `/objects/{id}` | Change attributes, truncate, extend | 200 `FileObject` |
+| `GET` | `/objects/{id}/entries` | List a folder (query string) | 200 page of `FileEntry` |
+| `POST` | `/objects/{id}/entries/enumerate` | List a folder (query in the body) | 200 page of `FileEntry` |
+| `POST` | `/objects/{id}/entries` | Create a file, folder, or link | 201 `FileEntry` (200 for an existing entry when not exclusive) |
+| `DELETE` | `/objects/{id}/entries?name=&nameBase64=&expectKind=` | Remove a name | 204 |
+| `POST` | `/rename` | Rename or move a name | 200 `FileRenameResult` |
+| `POST` | `/link` | Give a file another name (Durable mode) | 201 `FileEntry` |
+| `GET` | `/objects/{id}/data?offset=&count=` | Read bytes (or a `Range` header) | 200 bytes (206 with `Range`) |
+| `PUT` | `/objects/{id}/data?offset=&stable=` | Write the raw body at an offset | 200 `FileWriteResult` |
+| `POST` | `/objects/{id}/commit` | Commit buffered writes | 200 `FileCommitResponse` |
+
+The `/state/*` routes (clients, locks, opens, grants) are internal: Warden uses them to keep the NFS and SMB state it
+hosts in the cluster's shared state, Warden refuses them to every tenant principal, and the SDKs do not offer them.
+They are documented in `/openapi.json`.
+
+## Resolve a path
+
+```
+GET /v1.0/containers/photos/fs/resolve?path=reports/2026/q1.csv
+```
+
+```json
+{
+  "Path": "reports/2026/q1.csv",
+  "ParentId": 4700,
+  "Name": "q1.csv",
+  "Object": { "ObjectId": 4711, "ContainerName": "photos", "Kind": "File", "SizeBytes": 1048576, "ETag": "\"c-7\"", "VersionId": "null", "FileAttributes": { "Mode": "0644", "Uid": 1000, "Gid": 1000, "LinkCount": 1, "ChangeCounter": 7 } }
+}
+```
+
+`followSymlinks=true` follows links in every part of the path, the last included, up to 40 links; the default follows
+none, so a link answers as itself. A missing part is `404 NotFound` with `Context: { "ResolvedPath": "reports",
+"MissingName": "2026" }`; a file in the middle of the path is `409 NotADirectory`.
+
+## Objects and attributes
+
+`GET /objects/{id}` answers the `FileObject`: `ObjectId`, `ContainerName`, `Kind`, `SizeBytes`, `ContentType`, `ETag`,
+`VersionId`, `FileAttributes`, and `SymlinkTarget` or `ValueType` where they apply.
+
+`PATCH /objects/{id}` changes any of `Mode`, `Uid`, `Gid`, `SizeBytes`, `AccessedUtc`, `ModifiedUtc`,
+`ModifiedToServerTime`, and `DosAttributes`; a property left out keeps its value.
+
+```json
+{ "Mode": "0600", "SizeBytes": 0 }
+```
+
+- `Mode` is three or four octal digits in a string. A number (`644`) is refused with 400, because JSON would read it as
+  decimal.
+- `Uid` and `Gid` are 0 to 4294967294.
+- `SizeBytes` truncates or extends a file; extending leaves a hole that reads as zeros. On a folder it is
+  `409 IsADirectory`, on a link or structured value `409 NotAFile`. A truncate is a new version in a versioned container.
+- Read-only fields (`ObjectId`, `LinkCount`, `ChangedUtc`, and the rest) and unknown fields are refused with 400.
+- `If-Match: "<etag>"` changes nothing unless the ETag matches (`412 PreconditionFailed`).
+- The container's root folder has no attributes of its own; `PATCH /objects/root` is 400.
+
+## Listing a folder
+
+```
+GET /v1.0/containers/photos/fs/objects/root/entries?maxResults=100&includeAttributes=true
+```
+
+```json
+{
+  "Success": true,
+  "MaxResults": 100,
+  "ContinuationToken": "MTI4",
+  "EndOfResults": false,
+  "TotalRecords": 100,
+  "RecordsRemaining": 1,
+  "Objects": [ { "Name": "q1.csv", "Path": "reports/2026/q1.csv", "ObjectId": 4711, "Kind": "File", "Attributes": { "Mode": "0644", "SizeBytes": 1048576 } } ]
+}
+```
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `maxResults` | 100 | Names per page, 1 to 1000 (larger values are clamped to 1000) |
+| `continuationToken` | none | Token from the previous page; opaque |
+| `skip` | 0 | Names to skip; not stable while the folder changes; not with a token |
+| `prefix` | none | Only names that start with this |
+| `includeAttributes` | false | Add each entry's attributes, size, link target, and value type |
+
+`POST .../entries/enumerate` takes the same fields in PascalCase in the body and answers the same page.
+
+Order. A folder lists in one order that stays stable while it changes: creation order in Durable mode, name byte
+order in Memory mode. The token names the last entry returned, so paging by token never repeats or skips an entry that
+was there throughout, whatever else is created or removed meanwhile. `TotalRecords` counts the page, and
+`RecordsRemaining` is 1 while more pages follow. Listing a file is `409 NotADirectory`.
+
+## Creating names
+
+`POST /objects/{id}/entries` creates below the folder `{id}`:
+
+```json
+{ "Path": "reports/2026", "Kind": "Directory", "CreateParents": true, "Mode": "0755" }
+```
+
+| Field | Meaning |
+|---|---|
+| `Name` or `NameBase64` | One name in the folder |
+| `Path` or `PathBase64` | Several parts below the folder (instead of `Name`) |
+| `CreateParents` | Make missing folders of `Path` (as `mkdir -p`); default false |
+| `Kind` | `File` (an empty file), `Directory`, or `Symlink` |
+| `SymlinkTarget` | The link's target, stored as given and not resolved (Symlink only) |
+| `Mode`, `Uid`, `Gid` | Attributes; default from the container |
+| `Exclusive` | Default true: an existing name is `409 AlreadyExists` with `Context.ObjectId`. False answers 200 with the existing entry when it has the same kind |
+
+A name that cannot be a key is `400 InvalidKey` with the reason. In a case-insensitive container (`NameCase:
+Insensitive`) a name that differs from an existing one only in case is `409 NameCaseConflict`; lookups use the stored
+spelling.
+
+## Removing names
+
+`DELETE /objects/{id}/entries?name=q1.csv` removes one name from the folder `{id}` (204). A folder must be empty
+(`409 NotEmpty`). `expectKind=File` or `expectKind=Directory` refuses the other kind (`409 IsADirectory` or
+`NotADirectory`), as `unlink` and `rmdir` do. In a versioned container the name keeps its history behind a delete marker.
+Removing one name of a hard-linked file leaves the others.
+
+## Rename and link
+
+`POST /rename` renames or moves a name inside the container, by folder ID and name or by path:
+
+```json
+{ "SourcePath": "reports/2026", "TargetPath": "archive/2026", "Replace": false }
+```
+
+```json
+{ "SourceParentId": 4700, "SourceName": "q1.csv", "TargetParentId": 4800, "TargetName": "q1.csv" }
+```
+
+A rename moves no data, and a folder moves with everything below it. The target's folder must exist. An existing target
+is `409 AlreadyExists` unless `Replace` is true; then a file replaces a file and a folder replaces an empty folder.
+Moving a folder below itself is `409 RenameCycle`. The answer gives `ObjectId`, `ParentId`, `Name`, `Path`, and
+`ReplacedObjectId` when something was replaced.
+
+`POST /link` gives a file another name (Durable mode; Memory mode keeps one name per object and answers
+`409 NotSupportedInMode`):
+
+```json
+{ "ObjectId": 4711, "TargetPath": "latest.csv" }
+```
+
+Folders cannot be linked (`409 IsADirectory`). The new entry's `LinkCount` counts every name.
+
+## Reading and writing bytes
+
+**Read.** `GET /objects/{id}/data?offset=0&count=4096` answers the raw bytes (`application/octet-stream`) with:
+
+| Header | Meaning |
+|---|---|
+| `x-pepperx-eof` | `true` when the read reached the end of the file |
+| `ETag` | The committed content's ETag |
+| `x-pepperx-change-counter` | The committed content's change counter |
+| `x-pepperx-object-id` | The object ID |
+
+The query form never fails at the end of a file: a read past the end is 200 with no bytes and `x-pepperx-eof: true`.
+`count` defaults to and is at most 67108864 (64 MiB). The `Range: bytes=first-last` header form (and `bytes=-N` for the
+last N bytes) answers 206 with `Content-Range`, and 416 when the range starts past the end. Holes read as zeros. A folder
+is `409 IsADirectory`; a link or structured value `409 NotAFile`.
+
+**Write.** `PUT /objects/{id}/data?offset=0&stable=true` writes the raw body at the offset. Writing past the end leaves a
+hole. The body is at most 64 MiB (`413 TooLarge`).
+
+- `stable=true` (the default) commits before answering.
+- `stable=false` buffers the bytes on the controller that took the request until `POST .../commit` on the same
+  controller, buffer pressure, or `Files.WriteBackMaxAgeMs`. Reads on that controller include the buffered bytes; others
+  see them at commit. Behind a balancer that spreads requests across controllers, keep `stable=true`.
+- `If-Match` refuses the write when the file's ETag differs (`412 PreconditionFailed`).
+
+The answer is a `FileWriteResult`: `ObjectId`, `Offset`, `BytesWritten`, `SizeBytes`, `Committed`, `WriteVerifier`,
+`ChangeCounter`, and `VersionId`. `WriteVerifier` is also sent as `x-pepperx-write-verifier`.
+
+**Commit.** `POST /objects/{id}/commit` commits this controller's buffered writes of the file as one change (one new
+version in a versioned container) and answers `FileCommitResponse`. With nothing buffered it answers the current state.
+A `WriteVerifier` that differs from the one your writes answered means the controller restarted and those writes were
+lost; send them again.
+
+## Errors
+
+Every error answer is the usual `{ "Error", "Message", "StatusCode", "Context" }` body.
+
+| Code | Status | When |
+|---|---|---|
+| `InvalidKey` | 400 | A name or path that cannot be a key |
+| `BadRequest` | 400 | A malformed request, unknown field, or a number where `Mode` needs a string |
+| `NotFound` | 404 | The container, or a part of the path (`Context.ResolvedPath`, `Context.MissingName`) |
+| `StaleObject` | 404 | The object ID names nothing any more (`Context.ObjectId`) |
+| `AlreadyExists` | 409 | The name exists (`Context.ObjectId`, `Context.Path`) |
+| `NotADirectory` | 409 | A folder was expected |
+| `IsADirectory` | 409 | A folder where a file was expected |
+| `NotAFile` | 409 | Bytes asked of a link or structured value |
+| `NotEmpty` | 409 | Removing or replacing a folder that has names |
+| `RenameCycle` | 409 | Moving a folder below itself |
+| `NameCaseConflict` | 409 | A name that differs only in case in a case-insensitive container |
+| `NotSupportedInMode` | 409 | A hard link in Memory mode |
+| `LockConflict`, `ShareModeConflict` | 409 | The internal state routes |
+| `PreconditionFailed` | 412 | `If-Match` does not match |
+| `TooLarge` | 413 | A write body over 64 MiB |
+
+## WebSockets
+
+Eleven operations in `WsOperationEnum` mirror the routes. The envelope's `Container` names the container; object IDs and
+names go in `Body`; `Result` is the REST body. Bytes travel as base64: in the request envelope's `DataBase64` for a
+write, and in the response's `DataBase64` for a read. A read answers at most three quarters of
+`Websocket.MaxMessageBytes`.
+
+| Operation | Body | REST |
+|---|---|---|
+| `FileResolve` | `{ Path, PathBase64, FollowSymlinks }` | `GET .../fs/resolve` |
+| `FileObjectRead` | `{ ObjectId }` | `GET .../fs/objects/{id}` |
+| `FileAttributesUpdate` | `{ ObjectId, IfMatch, ...attributes }` | `PATCH .../fs/objects/{id}` |
+| `FileEntryList` | `{ ObjectId, ...query }` | `POST .../entries/enumerate` |
+| `FileEntryCreate` | `{ ObjectId, ...create fields }` | `POST .../entries` |
+| `FileEntryDelete` | `{ ObjectId, Name, NameBase64, ExpectKind }` | `DELETE .../entries` |
+| `FileRename` | the rename body | `POST .../fs/rename` |
+| `FileLink` | the link body | `POST .../fs/link` |
+| `FileDataRead` | `{ ObjectId, Offset, Count }` | `GET .../data` |
+| `FileDataWrite` | `{ ObjectId, Offset, Stable, IfMatch }` and `DataBase64` | `PUT .../data` |
+| `FileCommit` | `{ ObjectId }` | `POST .../commit` |
+
+`ObjectId` may be `"root"`.
+
+```json
+{ "RequestId": "f1", "Operation": "FileDataRead", "Container": "shop", "Body": { "ObjectId": 4182, "Offset": 0, "Count": 4096 } }
+```
+
+```json
+{ "RequestId": "f1", "Type": "Response", "Success": true, "StatusCode": 200, "Result": { "ObjectId": 4182, "Offset": 0, "BytesRead": 4096, "Eof": false }, "DataBase64": "aWQsc2t1LHF0eQox..." }
+```
+
+## MCP
+
+Five tools, by path: `pepperx_file_list` (a folder by page, with attributes by default), `pepperx_file_stat` (one
+path's attributes), `pepperx_file_read` (bytes by offset and count, at most `Mcp.MaxInlineBytes`, as text when they are
+UTF-8 and as `DataBase64` otherwise), `pepperx_file_write` (a small file, replacing it or writing at an offset, creating
+folders with `createParents`), and `pepperx_key_renames` (the keys the 0.7.0 upgrade renamed). See
+[MCP_API.md](MCP_API.md#file-tools).
+
+## Through Warden
+
+Warden classifies every route: resolve, stat, listing, and reads are `Read` on `Object`; creating a name and linking are
+`Create`; writing bytes, commit, attributes, and rename are `Update`; removing a name is `Delete`. A rename with
+`Replace: true` also needs `Delete`. The `/state/*` routes are system-only. Container names in bodies and answers are
+rewritten for tenants as on every other route.
+
+## Testing
+
+`FsApiSuite` (T-FSAPI-01 to T-FSAPI-24), `FsApiWebsocketSuite` (T-FSWS-01 to T-FSWS-06), and `FsApiMcpSuite`
+(T-FSMCP-01 to T-FSMCP-05) in `src/Test.Shared` run in Durable and Memory mode under all three runners. The Postman node
+collection has a **Files** folder, and `tests/files/pjdfstest` runs pjdfstest through this API.

@@ -448,6 +448,31 @@
       "key": "schedule",
       "value": "postman-nightly",
       "description": "Snapshot schedule name used by the Snapshots folder."
+    },
+    {
+      "key": "fsRootId",
+      "value": "",
+      "description": "The container root folder object ID (Files folder)."
+    },
+    {
+      "key": "fsFolderId",
+      "value": "",
+      "description": "A folder object ID (Files folder)."
+    },
+    {
+      "key": "fsObjectId",
+      "value": "",
+      "description": "A file object ID (Files folder)."
+    },
+    {
+      "key": "fsPageFolderId",
+      "value": "",
+      "description": "The paging folder object ID (Files folder)."
+    },
+    {
+      "key": "fsToken",
+      "value": "",
+      "description": "A listing continuation token (Files folder)."
     }
   ],
   "item": [
@@ -32855,6 +32880,1319 @@
               "id": "ee8cbc43-d2cc-5a40-a00e-e1a63a715adb"
             }
           ]
+        },
+        {
+          "name": "Files",
+          "description": "The node filesystem API (docs/FILESYSTEM_API.md): every container is also a folder tree. Resolve a path, create folders and files, write at an offset and commit, read by offset, set attributes, truncate, list in pages by continuation token, rename a folder, link, remove, and the errors AlreadyExists, NotEmpty, RenameCycle, InvalidKey, and StaleObject provoked on purpose. Works in {{container}}-files and deletes it at the end. Uses fsRootId, fsFolderId, fsObjectId, fsPageFolderId, and fsToken.",
+          "item": [
+            {
+              "name": "Create the files container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers"
+                  ]
+                },
+                "description": "Creates {{container}}-files, the container this folder works in, so the other folders keep theirs. Every container is also a folder tree.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-files\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "54d6de52-8d1e-56a4-a91f-a22c67062ef3"
+            },
+            {
+              "name": "Resolve the root",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"The root is a folder\", function () { pm.expect(r.Object.Kind).to.eql(\"Directory\"); });",
+                      "pm.collectionVariables.set(\"fsRootId\", r.Object.ObjectId);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "resolve"
+                  ],
+                  "query": [
+                    {
+                      "key": "path",
+                      "value": "",
+                      "description": "Path relative to the container root; empty for the root."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/resolve?path="
+                },
+                "description": "Resolve a path to its entry and object. The empty path is the root folder; followSymlinks=true follows links. A missing part is 404 NotFound with Context.ResolvedPath and Context.MissingName."
+              },
+              "response": [],
+              "id": "f44484b3-aee3-5d8f-a595-77b5494642de"
+            },
+            {
+              "name": "Create folder with parents",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "const e = pm.response.json();",
+                      "pm.test(\"A folder at reports/2026\", function () { pm.expect(e.Kind).to.eql(\"Directory\"); pm.expect(e.Path).to.eql(\"reports/2026\"); });",
+                      "pm.test(\"Mode as given\", function () { pm.expect(e.Attributes.Mode).to.eql(\"0755\"); });",
+                      "pm.collectionVariables.set(\"fsFolderId\", e.ObjectId);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries"
+                },
+                "description": "Create reports/2026 below the root, making reports on the way (as mkdir -p). Mode is an octal string. 201 with the new entry.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Path\": \"reports/2026\",\n  \"Kind\": \"Directory\",\n  \"CreateParents\": true,\n  \"Mode\": \"0755\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "c96dde93-51e8-5b92-873c-fc4f4f52239e"
+            },
+            {
+              "name": "Create file",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "const e = pm.response.json();",
+                      "pm.test(\"An empty file\", function () { pm.expect(e.Kind).to.eql(\"File\"); pm.expect(e.Attributes.SizeBytes).to.eql(0); });",
+                      "pm.collectionVariables.set(\"fsObjectId\", e.ObjectId);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsFolderId}}",
+                    "entries"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsFolderId}}/entries"
+                },
+                "description": "Create the empty file q1.csv in the folder by its object ID. Exclusive (the default) refuses an existing name.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"q1.csv\",\n  \"Kind\": \"File\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "4040de66-aff1-5f56-9154-4cade8a4e017"
+            },
+            {
+              "name": "Write at an offset (stable=false)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const w = pm.response.json();",
+                      "pm.test(\"Buffered, not committed\", function () { pm.expect(w.Committed).to.eql(false); pm.expect(w.BytesWritten).to.eql(17); });",
+                      "pm.test(\"A write verifier\", function () { pm.expect(w.WriteVerifier).to.be.a(\"string\").and.not.empty; });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/octet-stream"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsObjectId}}",
+                    "data"
+                  ],
+                  "query": [
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "description": "First byte."
+                    },
+                    {
+                      "key": "stable",
+                      "value": "false",
+                      "description": "Buffer until commit."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}/data?offset=0&stable=false"
+                },
+                "description": "Write the raw body at offset 0. stable=false buffers on this controller until a commit on the same controller; behind a balancer that spreads requests, keep stable=true (the default).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "id,sku,qty\n1,a,2\n"
+                }
+              },
+              "response": [],
+              "id": "df966d7d-74e6-538e-89d6-570798ba5ff7"
+            },
+            {
+              "name": "Commit",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const c = pm.response.json();",
+                      "pm.test(\"Committed\", function () { pm.expect(c.Committed).to.eql(true); pm.expect(c.SizeBytes).to.eql(17); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsObjectId}}",
+                    "commit"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}/commit"
+                },
+                "description": "Commit this controller's buffered writes of the file as one change. A WriteVerifier that differs from the one the writes answered means the controller restarted and they were lost."
+              },
+              "response": [],
+              "id": "4ebb239a-aa7e-58cc-aa54-696b280ae33b"
+            },
+            {
+              "name": "Read by offset",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"The first six bytes\", function () { pm.expect(pm.response.text()).to.eql(\"id,sku\"); });",
+                      "pm.test(\"Not at the end\", function () { pm.expect(pm.response.headers.get(\"x-pepperx-eof\")).to.eql(\"false\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsObjectId}}",
+                    "data"
+                  ],
+                  "query": [
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "description": "First byte."
+                    },
+                    {
+                      "key": "count",
+                      "value": "6",
+                      "description": "Most bytes."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}/data?offset=0&count=6"
+                },
+                "description": "Read count bytes from offset. The answer is the raw bytes; x-pepperx-eof is true when the read reached the end, and a read past the end is 200 with no bytes. The Range header form answers 206."
+              },
+              "response": [],
+              "id": "af8515ec-4550-56dd-8179-604c1e741cd7"
+            },
+            {
+              "name": "Read attributes",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const o = pm.response.json();",
+                      "pm.test(\"A file of 17 bytes\", function () { pm.expect(o.Kind).to.eql(\"File\"); pm.expect(o.SizeBytes).to.eql(17); });",
+                      "pm.test(\"FileAttributes present\", function () { pm.expect(o.FileAttributes.Mode).to.be.a(\"string\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsObjectId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}"
+                },
+                "description": "The object's attributes: kind, size, ETag, version, and FileAttributes (mode, owner, times, link count)."
+              },
+              "response": [],
+              "id": "d20b046c-df60-524b-81ba-d8a2915d306e"
+            },
+            {
+              "name": "Set attributes",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const a = pm.response.json().FileAttributes;",
+                      "pm.test(\"Mode and owner changed\", function () { pm.expect(a.Mode).to.eql(\"0600\"); pm.expect(a.Uid).to.eql(1000); pm.expect(a.Gid).to.eql(1000); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsObjectId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}"
+                },
+                "description": "Change Mode, Uid, and Gid. Mode is three or four octal digits in a string; a number is refused with 400.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Mode\": \"0600\",\n  \"Uid\": 1000,\n  \"Gid\": 1000\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "f3c076fa-c256-584b-9ab8-3c58cc409c5a"
+            },
+            {
+              "name": "Truncate",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Truncated to 6 bytes\", function () { pm.expect(pm.response.json().SizeBytes).to.eql(6); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsObjectId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}"
+                },
+                "description": "SizeBytes truncates (or extends, leaving a hole that reads as zeros). A truncate is a new version in a versioned container.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"SizeBytes\": 6\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "f0789fb1-1f37-5d31-a081-4c283ddca2e3"
+            },
+            {
+              "name": "Create paging file a",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries"
+                },
+                "description": "One of three files in the folder page, listed in three pages below.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Path\": \"page/a\",\n  \"Kind\": \"File\",\n  \"CreateParents\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "4203e4a0-f571-5a92-931e-22e9560e245d"
+            },
+            {
+              "name": "Create paging file b",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries"
+                },
+                "description": "One of three files in the folder page, listed in three pages below.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Path\": \"page/b\",\n  \"Kind\": \"File\",\n  \"CreateParents\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "a8b18219-b03e-5205-8f94-6fb9e0309db6"
+            },
+            {
+              "name": "Create paging file c",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries"
+                },
+                "description": "One of three files in the folder page, listed in three pages below.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Path\": \"page/c\",\n  \"Kind\": \"File\",\n  \"CreateParents\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "070506c5-9e08-5862-bb68-0748f86a61d9"
+            },
+            {
+              "name": "Resolve the paging folder",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.collectionVariables.set(\"fsPageFolderId\", pm.response.json().Object.ObjectId);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "resolve"
+                  ],
+                  "query": [
+                    {
+                      "key": "path",
+                      "value": "page",
+                      "description": "Folder path."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/resolve?path=page"
+                },
+                "description": "Resolve page to its object ID for the listing."
+              },
+              "response": [],
+              "id": "aaeb7387-886d-5615-bd3f-fddfadc4fcc8"
+            },
+            {
+              "name": "List with paging, page 1",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"One entry and a token\", function () { pm.expect(p.Objects.length).to.eql(1); pm.expect(p.EndOfResults).to.eql(false); pm.expect(p.ContinuationToken).to.be.a(\"string\"); });",
+                      "pm.collectionVariables.set(\"fsToken\", p.ContinuationToken);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsPageFolderId}}",
+                    "entries"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1",
+                      "description": "Names per page."
+                    },
+                    {
+                      "key": "includeAttributes",
+                      "value": "true",
+                      "description": "Add each entry's attributes."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsPageFolderId}}/entries?maxResults=1&includeAttributes=true"
+                },
+                "description": "One name per page. The continuation token names the last entry returned, so paging by token neither repeats nor skips an entry while the folder changes. maxResults is 1 to 1000."
+              },
+              "response": [],
+              "id": "bddaeda8-0a7e-5b14-bdaf-64e79f20c718"
+            },
+            {
+              "name": "List with paging, page 2",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"One more entry\", function () { pm.expect(p.Objects.length).to.eql(1); pm.expect(p.EndOfResults).to.eql(false); });",
+                      "pm.collectionVariables.set(\"fsToken\", p.ContinuationToken);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsPageFolderId}}",
+                    "entries"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1",
+                      "description": "Names per page."
+                    },
+                    {
+                      "key": "continuationToken",
+                      "value": "{{fsToken}}",
+                      "description": "Token from the previous page."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsPageFolderId}}/entries?maxResults=1&continuationToken={{fsToken}}"
+                },
+                "description": "The second page, by the first page's token."
+              },
+              "response": [],
+              "id": "ded41442-ade2-5c8f-bb46-7a26ef03734f"
+            },
+            {
+              "name": "List with paging, page 3",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"The last entry\", function () { pm.expect(p.Objects.length).to.eql(1); pm.expect(p.EndOfResults).to.eql(true); pm.expect(p.ContinuationToken == null).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsPageFolderId}}",
+                    "entries"
+                  ],
+                  "query": [
+                    {
+                      "key": "maxResults",
+                      "value": "1",
+                      "description": "Names per page."
+                    },
+                    {
+                      "key": "continuationToken",
+                      "value": "{{fsToken}}",
+                      "description": "Token from the previous page."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsPageFolderId}}/entries?maxResults=1&continuationToken={{fsToken}}"
+                },
+                "description": "The last page: EndOfResults is true and there is no token."
+              },
+              "response": [],
+              "id": "63fcc94e-4287-508c-a008-7901ec7daf19"
+            },
+            {
+              "name": "Rename a folder",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Now archive\", function () { pm.expect(r.Path).to.eql(\"archive\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "rename"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/rename"
+                },
+                "description": "Rename reports to archive. A rename moves no data; the folder moves with everything below it, and object IDs stay the same.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"SourcePath\": \"reports\",\n  \"TargetPath\": \"archive\",\n  \"Replace\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "a6d9bb12-64b8-5ef7-b510-4ee8d829eabc"
+            },
+            {
+              "name": "Link",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.variables.get(\"serverMode\") === \"Memory\") {",
+                      "  pm.test(\"Memory mode refuses hard links\", function () { pm.expect(pm.response.code).to.eql(409); pm.expect(pm.response.json().Error).to.eql(\"NotSupportedInMode\"); });",
+                      "} else {",
+                      "  pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "  pm.test(\"Two names\", function () { pm.expect(pm.response.json().Attributes.LinkCount).to.eql(2); });",
+                      "}"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "link"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/link"
+                },
+                "description": "Give the file a second name (a hard link). Durable mode; a Memory node keeps one name per object and answers 409 NotSupportedInMode.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ObjectId\": {{fsObjectId}},\n  \"TargetPath\": \"latest.csv\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "de8aad2a-0a45-5467-a7e1-28bce5cfa4e0"
+            },
+            {
+              "name": "Create an existing name (AlreadyExists)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
+                      "pm.test(\"Error is AlreadyExists\", function () { pm.expect(pm.response.json().Error).to.eql(\"AlreadyExists\"); });",
+                      "pm.test(\"Context names the object\", function () { pm.expect(pm.response.json().Context.ObjectId).to.eql(pm.collectionVariables.get(\"fsObjectId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsFolderId}}",
+                    "entries"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsFolderId}}/entries"
+                },
+                "description": "Refused on purpose: q1.csv exists and Exclusive is true. Context.ObjectId names the existing object.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"q1.csv\",\n  \"Kind\": \"File\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "daecfdda-a2ad-5287-9a32-c4279d9cc207"
+            },
+            {
+              "name": "Remove a folder that has names (NotEmpty)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
+                      "pm.test(\"Error is NotEmpty\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotEmpty\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ],
+                  "query": [
+                    {
+                      "key": "name",
+                      "value": "archive",
+                      "description": "Name in the folder."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries?name=archive"
+                },
+                "description": "Refused on purpose: archive still holds 2026/q1.csv."
+              },
+              "response": [],
+              "id": "6572e1f7-abc9-534d-9ea1-227471547a5b"
+            },
+            {
+              "name": "Move a folder below itself (RenameCycle)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
+                      "pm.test(\"Error is RenameCycle\", function () { pm.expect(pm.response.json().Error).to.eql(\"RenameCycle\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "rename"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/rename"
+                },
+                "description": "Refused on purpose: a folder cannot move into its own subtree.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"SourcePath\": \"archive\",\n  \"TargetPath\": \"archive/2026/archive\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "1129cf65-82f0-508d-bf77-530d51bfaeca"
+            },
+            {
+              "name": "Create a name that cannot be a key (InvalidKey)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is InvalidKey\", function () { pm.expect(pm.response.json().Error).to.eql(\"InvalidKey\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries"
+                },
+                "description": "Refused on purpose: \"..\" cannot be a part of a key (F15). The message gives the reason.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"..\",\n  \"Kind\": \"File\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "4508eede-f440-50d0-bdf2-0141a584482d"
+            },
+            {
+              "name": "Remove the second name",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ],
+                  "query": [
+                    {
+                      "key": "name",
+                      "value": "latest.csv",
+                      "description": "Name in the folder."
+                    },
+                    {
+                      "key": "expectKind",
+                      "value": "File",
+                      "description": "Refuse a folder."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries?name=latest.csv&expectKind=File"
+                },
+                "description": "Remove latest.csv; the file keeps its other name. Skipped on a Memory node, which made no link."
+              },
+              "response": [],
+              "id": "eb390edb-eb3b-502e-bda2-1665e8838352"
+            },
+            {
+              "name": "Remove",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsFolderId}}",
+                    "entries"
+                  ],
+                  "query": [
+                    {
+                      "key": "name",
+                      "value": "q1.csv",
+                      "description": "Name in the folder."
+                    },
+                    {
+                      "key": "expectKind",
+                      "value": "File",
+                      "description": "Refuse a folder."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsFolderId}}/entries?name=q1.csv&expectKind=File"
+                },
+                "description": "Remove q1.csv from its folder. expectKind=File refuses a folder (as unlink does)."
+              },
+              "response": [],
+              "id": "028b9b09-102a-5ca4-a718-04d1cb7ebac6"
+            },
+            {
+              "name": "Read a removed object (StaleObject)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Error is StaleObject\", function () { pm.expect(pm.response.json().Error).to.eql(\"StaleObject\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsObjectId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}"
+                },
+                "description": "The object ID no longer names anything: 404 StaleObject. Resolve the path again."
+              },
+              "response": [],
+              "id": "f12f18a4-7ae7-5fe6-a823-a0be903c20b9"
+            },
+            {
+              "name": "Delete the files container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 204\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files?force=true",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files"
+                  ],
+                  "query": [
+                    {
+                      "key": "force",
+                      "value": "true",
+                      "description": "Delete the contents too."
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Deletes {{container}}-files with everything in it."
+              },
+              "response": [],
+              "id": "e50f90a2-6a97-5440-abfc-b63b755f8451"
+            }
+          ],
+          "id": "ee5e9dfa-047d-5b30-ad75-12e2eebf7680"
         },
         {
           "name": "Cleanup",

@@ -19,6 +19,7 @@
 | [WARDEN_REST_API.md](WARDEN_REST_API.md) | Warden's management API, route by route |
 | **APIs** | |
 | [REST_API.md](REST_API.md) | The native REST surface; every capability is reachable here |
+| [FILESYSTEM_API.md](FILESYSTEM_API.md) | A container as folders, files and symlinks over REST, WebSockets and MCP: paths, attributes, listings, rename, links, ranged reads and writes |
 | [S3_API.md](S3_API.md) | The S3-compatible surface |
 | [S3_COMPATIBILITY.md](S3_COMPATIBILITY.md) | Every S3 operation and how far PepperX supports it, the differences, and every extension beyond S3 (`x-pepperx-snapshot`, structured values, expiry metadata) |
 | [RESP_API.md](RESP_API.md) | Redis protocol (RESP2 and RESP3) |
