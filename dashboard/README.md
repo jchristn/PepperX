@@ -54,6 +54,7 @@ src/
   components/         Shared UI. Built before the views, and used by all of them.
     values/           The value viewer per type, the envelope editor, the command console, and the Lua script editor.
     analytics/        Analytics tabs, toolbar, ChartFrame, and the SVG chart kit.
+    files/            The NFS export dialog and its folder picker.
     snapshots/        Container tabs, snapshot columns, and the snapshot, rollback, restore, clone, and schedule dialogs.
   views/              One file per route.
     analytics/        One lazily loaded panel per Analytics tab.
