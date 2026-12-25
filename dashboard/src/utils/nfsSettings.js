@@ -35,6 +35,8 @@ export const NFS_FIELDS = [
   { name: 'MaxConnections', update: 'NfsMaxConnections', setting: 'Nfs.MaxConnections', kind: 'integer', min: 1, max: 65536, live: false, read: (s) => s?.Nfs?.MaxConnections },
   { name: 'MaxIoBytes', update: 'NfsMaxIoBytes', setting: 'Nfs.MaxIoBytes', kind: 'integer', min: 65536, max: 4194304, live: false, read: (s) => s?.Nfs?.MaxIoBytes },
   { name: 'EnforceModeBits', update: 'FilesEnforceModeBits', setting: 'Files.EnforceModeBits', kind: 'bool', live: true, read: (s) => s?.Files?.EnforceModeBits },
+  { name: 'MaxLinkCount', update: 'FilesMaxLinkCount', setting: 'Files.MaxLinkCount', kind: 'integer', min: 2, max: 4294967294, live: true, read: (s) => s?.Files?.MaxLinkCount },
+  { name: 'MaxSymlinkDepth', update: 'FilesMaxSymlinkDepth', setting: 'Files.MaxSymlinkDepth', kind: 'integer', min: 1, max: 255, live: true, read: (s) => s?.Files?.MaxSymlinkDepth },
 ];
 
 export const NFS_FIELD = Object.fromEntries(NFS_FIELDS.map((field) => [field.name, field]));
@@ -62,9 +64,10 @@ export function parseNetworks(text) {
   return result;
 }
 
-/** Whether the field is in this response (`Files.EnforceModeBits` is newer than the rest). */
+/** Whether the field is in this response (the `Files` fields are newer than the rest). */
 export function hasField(settings, field) {
   if (field.name === 'EnforceModeBits') return typeof settings?.Files?.EnforceModeBits === 'boolean';
+  if (field.name === 'MaxLinkCount' || field.name === 'MaxSymlinkDepth') return Number.isInteger(settings?.Files?.[field.name]);
   return Boolean(settings?.Nfs);
 }
 

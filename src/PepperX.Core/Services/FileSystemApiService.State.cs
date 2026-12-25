@@ -13,6 +13,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Exceptions;
     using PepperX.Core.FileState;
     using PepperX.Core.Models;
+    using PepperX.Core.Nfs;
 
     /// <summary>
     /// The filesystem API: the protocol state routes (<c>.../fs/state/...</c>, design/files/DX.md "Protocol state routes"). Warden
@@ -22,6 +23,15 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed partial class FileSystemApiService
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Most grants one <see cref="ListGrantsAsync"/> returns.
+        /// </summary>
+        public const int MaxGrantsListed = 1000;
+
+        #endregion
+
         #region Private-Members
 
         private const string _IdentityScheme = "pepperx";
@@ -254,6 +264,33 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// The caching grants held on this container's files, on any node (<c>GET .../fs/state/grants</c>), oldest first.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="clientId">Only this client's grants, or null for every client's.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The grants, at most <see cref="MaxGrantsListed"/>.</returns>
+        public async Task<List<FileGrant>> ListGrantsAsync(string containerName, string? clientId, CancellationToken token = default)
+        {
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            if (!String.IsNullOrEmpty(clientId)) RequireClientId(clientId);
+            List<FileGrant> grants = new List<FileGrant>();
+            foreach (NfsStateDelegation held in await StateStore.ListDelegationsAsync(container.Id, String.IsNullOrEmpty(clientId) ? null : clientId, MaxGrantsListed, token).ConfigureAwait(false))
+            {
+                FileStateObjectReference? target = NfsFrontend.ResolveStateFileKey(held.FileKey);
+                if (target == null) continue;
+                grants.Add(new FileGrant
+                {
+                    GrantId = EncodeId(target.ObjectId.ToString(CultureInfo.InvariantCulture), held.DelegationKey),
+                    ObjectId = target.ObjectId,
+                    ClientId = held.ClientKey,
+                    Kind = held.Kind == NfsDelegationKind.Write ? FileGrantKindEnum.WriteDelegation : FileGrantKindEnum.ReadDelegation
+                });
+            }
+            return grants;
+        }
+
+        /// <summary>
         /// Return a caching grant (<c>DELETE .../fs/state/grants/{grantId}</c>).
         /// </summary>
         /// <param name="containerName">Container name.</param>
@@ -271,6 +308,20 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        // Refuse what an open of the file by another client, over NFS, SMB, or the state routes, does not allow. The client is null
+        // for the file frontends of this controller and for Warden's, which check share modes when they open; empty for a caller that
+        // opened nothing; else the client whose own opens do not count.
+        private async Task RequireShareAsync(Container container, FsEntry entry, FileShareAccessEnum access, string? shareClient, CancellationToken token)
+        {
+            if (shareClient == null || _State == null || entry.Kind != FsEntryKindEnum.File || entry.ObjectId <= 0) return;
+            if (shareClient.Length > 0) RequireClientId(shareClient);
+            FileShareHolder? holder = await _State.FindShareHolderAsync(container.Id, entry.ObjectId, StateFileKey(container.Id, entry.ObjectId), access, shareClient, token).ConfigureAwait(false);
+            if (holder == null) return;
+            throw new FileSystemException(ApiErrorEnum.ShareModeConflict, 409,
+                "'" + Display(entry.Path) + "' is open by " + holder.Protocol + " client " + holder.ClientId + ", which does not allow " + access.ToString().ToLowerInvariant() + ". Retry after it is closed.",
+                Context("Holder", holder.ClientId));
+        }
 
         private IClusterNfsStateStore StateStore
         {

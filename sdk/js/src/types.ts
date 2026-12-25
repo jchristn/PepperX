@@ -1433,6 +1433,10 @@ export interface ClusterSettings {
  * out-of-range values are refused with 400 naming the field.
  */
 export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate, NfsSettingsUpdate, SmbSettingsUpdate {
+  /** `Files.MaxLinkCount`: most names a file can have, 2 to 4294967294. Live. */
+  filesMaxLinkCount?: number;
+  /** `Files.MaxSymlinkDepth`: links one path may pass through, 1 to 255. Live. */
+  filesMaxSymlinkDepth?: number;
   logMinimumSeverity?: string;
   verifyChecksumOnRead?: boolean;
   deleteCoordinationMode?: 'Cluster' | 'Local';

@@ -166,6 +166,8 @@ namespace Test.Shared
                     TestTarget.Retarget(FsUnlinkSuite.Build(), TestTargetEnum.Memory, FsUnlinkSuite.MemorySkips),
                     FsApiSuite.Build(),
                     TestTarget.Retarget(FsApiSuite.Build(), TestTargetEnum.Memory, FsApiSuite.MemorySkips),
+                    FsApiRulesSuite.Build(),
+                    TestTarget.Retarget(FsApiRulesSuite.Build(), TestTargetEnum.Memory, FsApiRulesSuite.MemorySkips),
                     FsApiWebsocketSuite.Build(),
                     TestTarget.Retarget(FsApiWebsocketSuite.Build(), TestTargetEnum.Memory, FsApiWebsocketSuite.MemorySkips),
                     FsApiMcpSuite.Build(),

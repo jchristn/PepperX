@@ -2665,6 +2665,8 @@ _SETTINGS_UPDATE_FIELDS = {
     "smb_guest_gid": "SmbGuestGid",
     "smb_min_account_password_length": "SmbMinAccountPasswordLength",
     "smb_max_connections": "SmbMaxConnections",
+    "files_max_link_count": "FilesMaxLinkCount",
+    "files_max_symlink_depth": "FilesMaxSymlinkDepth",
     "nfs_enabled": "NfsEnabled",
     "nfs_hostname": "NfsHostname",
     "nfs_port": "NfsPort",
@@ -2784,6 +2786,9 @@ class SettingsUpdateRequest:
     smb_guest_gid: int | None = None
     smb_min_account_password_length: int | None = None
     smb_max_connections: int | None = None
+    # Files (FP6.7): most names a file can have, and links one path may pass through. Both apply at once.
+    files_max_link_count: int | None = None
+    files_max_symlink_depth: int | None = None
     # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds applies at once, the rest at the
     # next
     # start. An empty string clears a TLS file; nfs_rpc_bind_port 0 turns rpcbind off.
@@ -5513,6 +5518,11 @@ class FileKind(str, Enum):
     SYMLINK = "Symlink"
     STRUCTURED_VALUE = "StructuredValue"
     """A structured value (a hash, a stream, ...), read-only as a file: its bytes are its serialized form."""
+    FIFO = "Fifo"
+    CHARACTER_DEVICE = "CharacterDevice"
+    BLOCK_DEVICE = "BlockDevice"
+    SOCKET = "Socket"
+    """A FIFO, device, or socket is a name with attributes and no data; nothing passes through it."""
 
 
 def _file_kind(value: Any) -> FileKind | str:
@@ -5530,12 +5540,15 @@ def _file_mode(mode: str | int | None) -> str | None:
 @dataclass
 class FileEntryAttributes(FileAttributes):
     """An entry's attributes in a listing with ``include_attributes``: the :class:`FileAttributes` block plus the size,
-    the link target, the value type of a structured value, and a folder's entry count, where they apply."""
+    the link target, the value type of a structured value, a folder's entry count, and a device's numbers, where they
+    apply."""
 
     size_bytes: int | None = None
     symlink_target: str | None = None
     value_type: ValueType | str | None = None
     entry_count: int | None = None
+    device_major: int | None = None
+    device_minor: int | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any] | None) -> FileEntryAttributes | None:
@@ -5549,6 +5562,8 @@ class FileEntryAttributes(FileAttributes):
             symlink_target=data.get("SymlinkTarget"),
             value_type=_parse_lenient(ValueType, data.get("ValueType")),
             entry_count=data.get("EntryCount"),
+            device_major=data.get("DeviceMajor"),
+            device_minor=data.get("DeviceMinor"),
         )
 
 
@@ -5566,7 +5581,8 @@ class FileObject:
     - ``file_attributes``: Mode, owner, group, timestamps, link count, and change counter.
     - ``symlink_target``: A link's target, as stored.
     - ``value_type``: A structured value's type.
-    - ``entry_count``: A folder's number of entries, when the server sends it.
+    - ``entry_count``: A folder's number of entries.
+    - ``device_major``, ``device_minor``: A device's numbers.
     """
 
     object_id: int = 0
@@ -5581,6 +5597,8 @@ class FileObject:
     symlink_target: str | None = None
     value_type: ValueType | str | None = None
     entry_count: int | None = None
+    device_major: int | None = None
+    device_minor: int | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> FileObject:
@@ -5598,6 +5616,8 @@ class FileObject:
             symlink_target=data.get("SymlinkTarget"),
             value_type=_parse_lenient(ValueType, data.get("ValueType")),
             entry_count=data.get("EntryCount"),
+            device_major=data.get("DeviceMajor"),
+            device_minor=data.get("DeviceMinor"),
         )
 
 
@@ -5683,10 +5703,11 @@ class FileEntryQuery:
 
 @dataclass
 class FileEntryCreateRequest:
-    """A file (empty), folder, or link to create in a folder.
+    """A file (empty), folder, link, FIFO, device, or socket to create in a folder.
 
     Give one of ``name`` (one part), ``name_base64``, ``path`` (several parts below the folder), or ``path_base64``.
-    ``create_parents`` creates missing folders of ``path`` (``mkdir -p``). ``symlink_target`` is required for a link.
+    ``create_parents`` creates missing folders of ``path`` (``mkdir -p``). ``symlink_target`` is required for a link
+    and at most 4096 bytes. ``device_major`` and ``device_minor`` are only for a device.
     ``mode`` is a string of octal digits (``"0644"``) or an int (``0o644``); ``mode``, ``uid``, and ``gid`` default
     from the container. ``exclusive`` (the default) refuses an existing name with
     :class:`~pepperx.AlreadyExistsError`; False returns the existing entry when it has the same kind.
@@ -5699,6 +5720,8 @@ class FileEntryCreateRequest:
     create_parents: bool = False
     kind: FileKind | str = FileKind.FILE
     symlink_target: str | None = None
+    device_major: int | None = None
+    device_minor: int | None = None
     mode: str | int | None = None
     uid: int | None = None
     gid: int | None = None
@@ -5714,6 +5737,8 @@ class FileEntryCreateRequest:
                 "PathBase64": self.path_base64,
                 "Kind": self.kind,
                 "SymlinkTarget": self.symlink_target,
+                "DeviceMajor": self.device_major,
+                "DeviceMinor": self.device_minor,
                 "Mode": _file_mode(self.mode),
                 "Uid": self.uid,
                 "Gid": self.gid,

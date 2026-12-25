@@ -48,6 +48,16 @@ namespace PepperX.Core.Models
         public string? SymlinkTarget { get; set; } = null;
 
         /// <summary>
+        /// Major number of a character or block device, 0 to 4294967295 (default 0); refused for every other kind.
+        /// </summary>
+        public long? DeviceMajor { get; set; } = null;
+
+        /// <summary>
+        /// Minor number of a character or block device, 0 to 4294967295 (default 0); refused for every other kind.
+        /// </summary>
+        public long? DeviceMinor { get; set; } = null;
+
+        /// <summary>
         /// Permission bits as three or four octal digits in a string, such as "0644"; null for the container's default.
         /// </summary>
         public string? Mode { get; set; } = null;

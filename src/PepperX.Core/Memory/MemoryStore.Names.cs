@@ -338,7 +338,7 @@ namespace PepperX.Core.Memory
             metadata.NoncurrentSinceUtc = null;
             metadata.IsDeleteMarker = false;
             MemoryStringValue? text = source.Value as MemoryStringValue;
-            MemoryValue value = text != null && text.Payload != null ? new MemoryStringValue(text.Payload) : new MemoryStringValue(source.Metadata.SizeBytes);
+            MemoryValue value = text != null ? text.Shared() : new MemoryStringValue(source.Metadata.SizeBytes);
             MemoryEntry entry = PrepareEntry(metadata, value, source.MetadataObjectBytes, 0);
             entry.MetadataObject = source.MetadataObject;
             return entry;

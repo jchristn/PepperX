@@ -60,7 +60,7 @@ namespace PepperX.Core.Services
         internal async Task<NfsObjectRecord?> NfsLookupAsync(Container container, FsEntry folder, string name, CancellationToken token)
         {
             if (String.IsNullOrEmpty(name) || name == "." || name == ".." || name.IndexOf('/') >= 0) return null;
-            string path = Join(folder.Path, name);
+            string path = await SpellAsync(container, Join(folder.Path, name), token).ConfigureAwait(false);
             FsEntry? entry = await LookupAsync(container, path, token).ConfigureAwait(false);
             if (entry == null) return null;
             entry = await IdentifyAsync(container, entry, token).ConfigureAwait(false);
@@ -146,8 +146,8 @@ namespace PepperX.Core.Services
                 row = await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false);
                 if (row != null && !String.Equals(row.ContainerId, container.Id, StringComparison.Ordinal)) row = null;
             }
-            // The container's root has no row; its attributes are kept apart (FP3.12).
-            FsRootAttributes? root = entry.Path.Length == 0 ? await Names.ReadRootAttributesAsync(container.Id, token).ConfigureAwait(false) : null;
+            // The container's root has no row, nor has a folder that exists only while names are under it: theirs are kept apart.
+            FsRootAttributes? root = row == null ? await FolderAttributesAsync(container, entry, token).ConfigureAwait(false) : null;
             return new NfsObjectRecord(entry, row, CursorOf(entry), root);
         }
 

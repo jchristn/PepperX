@@ -406,6 +406,8 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (!updated.BirthUtc.HasValue) updated.BirthUtc = entry.Metadata.CreatedUtc;
             entry.Metadata.Posix = PosixAttributes.NullIfDefault(updated);
             entry.Metadata.LastUpdateUtc = now;
+            // The version is the change counter file clients revalidate against (FP1.6), as in Durable mode.
+            entry.SetVersion(_Store.NextVersion());
             return entry.ToExtent();
         }
 
@@ -1061,7 +1063,10 @@ namespace PepperX.Core.Database.Memory.Implementations
                 else if (metadata.ContentForm == ContentFormEnum.Pieces)
                 {
                     Extent pieces = metadata;
-                    value = new MemoryStringValue(extent.SizeBytes, () => Materialize(pieces));
+                    // A hole takes no memory: the value is charged for the bytes its pieces hold.
+                    long stored = 0;
+                    if (pieces.StoredPieces != null) foreach (ContentPiece piece in pieces.StoredPieces) stored += piece.Length;
+                    value = new MemoryStringValue(extent.SizeBytes, stored, () => Materialize(pieces));
                 }
                 else
                 {

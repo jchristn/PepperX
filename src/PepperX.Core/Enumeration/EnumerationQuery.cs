@@ -313,7 +313,7 @@ namespace PepperX.Core.Enumeration
                 return false;
             }
 
-            if (!String.IsNullOrEmpty(ContinuationToken)
+            if (!String.IsNullOrEmpty(ContinuationToken) && !TokenContinuesKeyOrder
                 && Ordering != EnumerationOrderEnum.CreatedAscending
                 && Ordering != EnumerationOrderEnum.CreatedDescending)
             {
@@ -339,6 +339,18 @@ namespace PepperX.Core.Enumeration
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// Whether a continuation token is valid with a key ordering. False for the storage listings, whose tokens name a position
+        /// in creation order.
+        /// </summary>
+        private protected virtual bool TokenContinuesKeyOrder
+        {
+            get
+            {
+                return false;
+            }
+        }
 
         private static DateTime? ParseUtc(string? value, string field)
         {

@@ -3,8 +3,9 @@ namespace PepperX.Sdk.Models
     /// <summary>
     /// A page of a folder listing: <see cref="EnumerationQuery.MaxResults"/> (1 to 1000),
     /// <see cref="EnumerationQuery.ContinuationToken"/>, <see cref="EnumerationQuery.Skip"/> (accepted, not stable),
-    /// <see cref="EnumerationQuery.Prefix"/> on names, and <see cref="IncludeAttributes"/>. The other filters of
-    /// <see cref="EnumerationQuery"/> do not apply to a folder.
+    /// <see cref="EnumerationQuery.Prefix"/> on names, and <see cref="IncludeAttributes"/>. A folder lists in the byte order of
+    /// its names: <see cref="EnumerationQuery.Ordering"/> is <c>KeyAscending</c>, and the server refuses any other. The other
+    /// filters of <see cref="EnumerationQuery"/> do not apply to a folder.
     /// </summary>
     public class FileEntryQuery : EnumerationQuery
     {
@@ -24,6 +25,7 @@ namespace PepperX.Sdk.Models
         /// </summary>
         public FileEntryQuery()
         {
+            Ordering = EnumerationOrderEnum.KeyAscending;
         }
 
         #endregion

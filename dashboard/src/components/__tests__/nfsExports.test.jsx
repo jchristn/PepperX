@@ -619,7 +619,7 @@ const SETTINGS = {
     MaxConnections: 1024,
     MaxIoBytes: 1048576,
   },
-  Files: { EnforceModeBits: true },
+  Files: { EnforceModeBits: true, MaxLinkCount: 65000, MaxSymlinkDepth: 40 },
 };
 
 describe('NFS settings', () => {
@@ -631,6 +631,18 @@ describe('NFS settings', () => {
       MaxIoBytes: { code: 'settings.storageErrors.min', params: { min: 65536 } },
       TrustedProxies: { code: 'exports.clientNetworkInvalid', params: { value: 'proxy' } },
     });
+  });
+
+  it('sends the link limits, checks their bounds, and leaves them out for an older node', () => {
+    const draft = toNfsDraft(SETTINGS);
+    expect(nfsUpdate(SETTINGS, { ...draft, MaxLinkCount: '1000', MaxSymlinkDepth: '8' })).toEqual({ FilesMaxLinkCount: 1000, FilesMaxSymlinkDepth: 8 });
+    expect(validateNfsDraft({ ...draft, MaxLinkCount: '1', MaxSymlinkDepth: '256' }, SETTINGS)).toEqual({
+      MaxLinkCount: { code: 'settings.storageErrors.min', params: { min: 2 } },
+      MaxSymlinkDepth: { code: 'settings.storageErrors.max', params: { max: 255 } },
+    });
+    const older = { ...SETTINGS, Files: { EnforceModeBits: true } };
+    expect(validateNfsDraft(toNfsDraft(older), older)).toEqual({});
+    expect(nfsUpdate(older, toNfsDraft(older))).toEqual({});
   });
 
   it('sends the hostname and the PROXY header timeout, and takes an empty hostname as every address', () => {

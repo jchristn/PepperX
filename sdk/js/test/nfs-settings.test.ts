@@ -40,5 +40,6 @@ describe('NFS settings', () => {
   it('sends only the fields of an update that are set', () => {
     expect(settingsUpdateToWire(camelKeys(FIXTURE.SettingsUpdate))).toEqual(FIXTURE.SettingsUpdate);
     expect(settingsUpdateToWire({ nfsRpcBindPort: 0 })).toEqual({ NfsRpcBindPort: 0 });
+    expect(settingsUpdateToWire({ filesMaxLinkCount: 1000, filesMaxSymlinkDepth: 8 })).toEqual({ FilesMaxLinkCount: 1000, FilesMaxSymlinkDepth: 8 });
   });
 });

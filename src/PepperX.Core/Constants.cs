@@ -251,6 +251,18 @@ namespace PepperX.Core
         public const string FileEofHeader = "x-pepperx-eof";
 
         /// <summary>
+        /// Request header of the filesystem routes that read, write, remove, and rename: the client whose own opens do not refuse
+        /// the request with <c>ShareModeConflict</c>, or <see cref="FileClientEnforced"/> (FP6.7).
+        /// </summary>
+        public const string FileClientHeader = "x-pepperx-fs-client";
+
+        /// <summary>
+        /// Value of <see cref="FileClientHeader"/> from a caller that checks share modes itself when it opens files, as Warden's
+        /// file protocol servers do.
+        /// </summary>
+        public const string FileClientEnforced = "*";
+
+        /// <summary>
         /// Response header of a filesystem range read and write: the controller's write verifier (FP6).
         /// </summary>
         public const string WriteVerifierHeader = "x-pepperx-write-verifier";

@@ -18,7 +18,15 @@ import type { ValueType } from './values.js';
 // ---------------------------------------------------------------------- types
 
 /** What a filesystem object is. */
-export type FileKind = 'File' | 'Directory' | 'Symlink' | 'StructuredValue';
+export type FileKind =
+  | 'File'
+  | 'Directory'
+  | 'Symlink'
+  | 'StructuredValue'
+  | 'Fifo'
+  | 'CharacterDevice'
+  | 'BlockDevice'
+  | 'Socket';
 
 /** An object ID, or `'root'` for the root folder of the container. */
 export type FileObjectId = number | 'root';
@@ -50,6 +58,12 @@ export interface FileObject {
   symlinkTarget: string | null;
   /** The value type of a `StructuredValue`, or null. */
   valueType: ValueType | null;
+  /** Major number of a device, or null. */
+  deviceMajor: number | null;
+  /** Minor number of a device, or null. */
+  deviceMinor: number | null;
+  /** Number of names in a folder, or null. */
+  entryCount: number | null;
 }
 
 /** An entry's attributes, present when the listing asked for `includeAttributes`. */
@@ -60,6 +74,12 @@ export interface FileEntryAttributes extends FileAttributes {
   symlinkTarget: string | null;
   /** The value type of a structured value, or null. */
   valueType: ValueType | null;
+  /** Major number of a device, or null. */
+  deviceMajor: number | null;
+  /** Minor number of a device, or null. */
+  deviceMinor: number | null;
+  /** Number of names in a folder, or null. */
+  entryCount: number | null;
 }
 
 /** A name in a folder. */
@@ -90,7 +110,7 @@ export interface FileResolution {
   object: FileObject;
 }
 
-/** Which names of a folder to list. Entries come in the server's stable order; `continuationToken` resumes a listing. */
+/** Which names of a folder to list. Entries come in the byte order of their names; `continuationToken` resumes a listing. */
 export interface FileEntryQuery {
   /** Names per page, 1 to 1000. */
   maxResults?: number;
@@ -104,7 +124,7 @@ export interface FileEntryQuery {
   includeAttributes?: boolean;
 }
 
-/** Create a file (empty), folder, or link. Give exactly one of `name` and `path`. */
+/** Create a file (empty), folder, link, FIFO, device, or socket. Give exactly one of `name` and `path`. */
 export interface FileEntryCreateRequest {
   /** One name in the folder. */
   name?: FileName;
@@ -114,8 +134,12 @@ export interface FileEntryCreateRequest {
   createParents?: boolean;
   /** What to create. Default `File`. */
   kind?: Exclude<FileKind, 'StructuredValue'>;
-  /** Link target, required for `Symlink`; stored as given, not resolved. */
+  /** Link target, required for `Symlink`; stored as given, not resolved, at most 4096 bytes. */
   symlinkTarget?: string;
+  /** Major number of a device, 0 to 4294967295; only for a device. */
+  deviceMajor?: number;
+  /** Minor number of a device, 0 to 4294967295; only for a device. */
+  deviceMinor?: number;
   /** Permission bits as an octal string, for example `0644`. Default from the container. */
   mode?: string;
   /** Owner. Default from the container (through Warden, always the caller's). */
@@ -310,6 +334,9 @@ export function toFileObject(data: Record<string, any>): FileObject {
     fileAttributes: toFileAttributes(data.FileAttributes),
     symlinkTarget: data.SymlinkTarget ?? null,
     valueType: (data.ValueType ?? null) as ValueType | null,
+    deviceMajor: data.DeviceMajor ?? null,
+    deviceMinor: data.DeviceMinor ?? null,
+    entryCount: data.EntryCount ?? null,
   };
 }
 
@@ -322,6 +349,9 @@ export function toFileEntryAttributes(data: Record<string, any> | null | undefin
     sizeBytes: typeof data!.SizeBytes === 'number' ? data!.SizeBytes : null,
     symlinkTarget: data!.SymlinkTarget ?? null,
     valueType: (data!.ValueType ?? null) as ValueType | null,
+    deviceMajor: data!.DeviceMajor ?? null,
+    deviceMinor: data!.DeviceMinor ?? null,
+    entryCount: data!.EntryCount ?? null,
   };
 }
 
@@ -439,6 +469,8 @@ export function fileEntryCreateToWire(request: FileEntryCreateRequest): Record<s
   };
   if (request.createParents) body.CreateParents = true;
   if (request.symlinkTarget != null) body.SymlinkTarget = request.symlinkTarget;
+  if (request.deviceMajor != null) body.DeviceMajor = request.deviceMajor;
+  if (request.deviceMinor != null) body.DeviceMinor = request.deviceMinor;
   if (request.mode != null) body.Mode = request.mode;
   if (request.uid != null) body.Uid = request.uid;
   if (request.gid != null) body.Gid = request.gid;

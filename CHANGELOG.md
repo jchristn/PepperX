@@ -54,6 +54,8 @@ All notable changes to PepperX are documented here. The format follows
   whose root folder's attributes changed, deleted with the container.
 - **Migration 38 (metadata objects and hard links of files) adds a column and an index, replaces two functions, and moves no data**:
   `extents.metadata_object` (null for existing rows), `ix_extents_linked`, `pepperx_fs_link`, and `pepperx_fs_unlink_name`.
+- **Migration 39 (names in any case and folder times) adds two columns with defaults and two functions and moves no data**:
+  `entries.touched_utc` and `entries.touches`, `pepperx_fs_spelling`, and `pepperx_fs_touch_folder`.
 - **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
   `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
@@ -61,6 +63,18 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **NFS over TLS tested with a real certificate** (FP7.7): NFSv3, MOUNT, and NLM in the `NfsNode` suite, and v4.0, v4.1, and v4.2
+  with the Linux kernel client (`tests/files/linux-nfs/run.sh --tls-ca`).
+- **Filesystem API rules** (FP6.7, [docs/FILESYSTEM_API.md](docs/FILESYSTEM_API.md)):
+  - `Kind` takes `Fifo`, `CharacterDevice`, `BlockDevice`, and `Socket`, with `DeviceMajor` and `DeviceMinor` for devices. They hold
+    no data. Snapshots, copies, and backups keep them.
+  - Folders carry `EntryCount`, and `409 NotEmpty` carries it in `Context`.
+  - `409 ShareModeConflict` when a file is open over NFS or SMB without sharing the access, for reads, writes, truncates, removes, and
+    renames over REST, WebSockets, and MCP. The request header `x-pepperx-fs-client` names the caller.
+  - `409 TooManyLinks` past `Files.MaxLinkCount` names (default 65000), and `503 WriteBufferFull` with `Retry-After` when buffered
+    writes pass `Files.WriteBackMaxBytes` and cannot be flushed (metric `pepperx.files.writes_refused`).
+  - Settings `Files.MaxLinkCount` and `Files.MaxSymlinkDepth` (live), in the API, SDKs, and the dashboard's NFS settings.
+  - `GET /v1.0/containers/{container}/fs/state/grants?clientId=` (internal) lists the caching grants held.
 - **`NfsHostname` and `NfsProxyProtocolHeaderTimeoutMs` in `PUT /v1.0/admin/settings`** (FP7.7): the address the NFS listeners bind and
   the time a PROXY header may take to arrive, 100 to 60000 ms. Both apply at the next start. The NFS filehandle secret stays off the
   API and is set only with `PEPPERX_NFS_FILE_HANDLE_SECRET`.
@@ -386,6 +400,15 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **Filesystem API and file clients** (FP6.7):
+  - A folder lists in the byte order of its names in both modes, `TotalRecords` and `RecordsRemaining` are real, and any `Ordering` but
+    `KeyAscending` is refused. In Memory mode a folder (`docs`) beside a file whose name continues it (`docs.txt`) could be missing from a
+    paged listing, over NFS and SMB too.
+  - In a case-insensitive container the filesystem API and NFS find names in any case.
+  - A folder that exists only because names are under it now keeps its modification and change times and change counter in Durable mode.
+  - In Memory mode a file with a hole is charged for the bytes it holds, so a write far past the end is no longer refused, and changing
+    attributes moves the change counter NFS clients revalidate against.
+  - A symbolic link's target is limited to 4096 bytes (`413 TooLarge`).
 - **Listing tenants with duplicate names failed on MySQL** with the default `only_full_group_by` mode (Warden, UT-11).
 - **A container delete could hang while clients wrote to the container.** A write that committed just before the
   container row was deleted left a row that no key reaches any more (the container's entries go with it), so the sweep

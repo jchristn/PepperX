@@ -268,7 +268,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP4.9. A nullable column: the metadata object of a version without a file of its own. Moves no data.
-                new SchemaMigration(PostgresqlMetadataObjectSchema.MigrationVersion, "Metadata object of inline and multi-piece versions", PostgresqlMetadataObjectSchema.Migration())
+                new SchemaMigration(PostgresqlMetadataObjectSchema.MigrationVersion, "Metadata object of inline and multi-piece versions", PostgresqlMetadataObjectSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP6.7. Two columns with defaults and two functions: names in any case, times of folders without a row. Moves no data.
+                new SchemaMigration(PostgresqlDirectorySchema.MigrationVersion, "Case-insensitive names in the filesystem API and folder times", PostgresqlDirectorySchema.Migration())
             };
         }
 

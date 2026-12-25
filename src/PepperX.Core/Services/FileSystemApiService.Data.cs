@@ -8,6 +8,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
 
@@ -38,14 +39,16 @@ namespace PepperX.Core.Services
         /// <param name="offset">First byte, zero or greater.</param>
         /// <param name="count">Most bytes, 0 to <see cref="MaxRangeBytes"/>.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="shareClient">Who asks, for the share modes a read must respect: see <see cref="RequireShareAsync"/>.</param>
         /// <returns>The bytes and whether the read reached the end.</returns>
-        public async Task<FileDataRead> ReadDataAsync(string containerName, long objectId, long offset, int count, CancellationToken token = default)
+        public async Task<FileDataRead> ReadDataAsync(string containerName, long objectId, long offset, int count, CancellationToken token = default, string? shareClient = null)
         {
             if (offset < 0) throw new ArgumentException("offset must be zero or greater.");
             if (count < 0 || count > MaxRangeBytes) throw new ArgumentException("count must be 0 to " + MaxRangeBytes.ToString(CultureInfo.InvariantCulture) + " bytes.");
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             FsEntry entry = await LocateAsync(container, objectId, token).ConfigureAwait(false);
             RequireReadable(container, entry);
+            await RequireShareAsync(container, entry, FileShareAccessEnum.Read, shareClient, token).ConfigureAwait(false);
             FileReadResult read;
             try
             {
@@ -101,8 +104,9 @@ namespace PepperX.Core.Services
         /// <param name="stable">Commit before answering (true), or buffer on this controller until a commit (false).</param>
         /// <param name="ifMatch">ETag the file must have, <c>*</c>, or null.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="shareClient">Who asks, for the share modes a write must respect: see <see cref="RequireShareAsync"/>.</param>
         /// <returns>The write's result.</returns>
-        public async Task<FileWriteResult> WriteDataAsync(string containerName, long objectId, long offset, ReadOnlyMemory<byte> data, bool stable, string? ifMatch, CancellationToken token = default)
+        public async Task<FileWriteResult> WriteDataAsync(string containerName, long objectId, long offset, ReadOnlyMemory<byte> data, bool stable, string? ifMatch, CancellationToken token = default, string? shareClient = null)
         {
             if (offset < 0) throw new ArgumentException("offset must be zero or greater.");
             if (data.Length > MaxRangeBytes)
@@ -110,6 +114,7 @@ namespace PepperX.Core.Services
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             FsEntry entry = await LocateAsync(container, objectId, token).ConfigureAwait(false);
             RequireFile(entry, container);
+            await RequireShareAsync(container, entry, FileShareAccessEnum.Write, shareClient, token).ConfigureAwait(false);
             if (!String.IsNullOrEmpty(ifMatch)) RequireMatch(ifMatch, await ObjectOfAsync(container, entry, token).ConfigureAwait(false));
             try
             {
@@ -192,7 +197,8 @@ namespace PepperX.Core.Services
             if (extent == null)
             {
                 result.FileAttributes = FolderDefaults(container, entry.ObjectId);
-                if (entry.Path.Length == 0) ApplyRoot(result.FileAttributes, await Names.ReadRootAttributesAsync(container.Id, token).ConfigureAwait(false));
+                ApplyRoot(result.FileAttributes, await FolderAttributesAsync(container, entry, token).ConfigureAwait(false));
+                if (entry.Kind == FsEntryKindEnum.Directory) result.EntryCount = await EntryCountAsync(container, entry, token).ConfigureAwait(false);
                 return result;
             }
 
@@ -206,14 +212,37 @@ namespace PepperX.Core.Services
             }
             result.FileAttributes = FileAttributes.From(extent) ?? FolderDefaults(container, entry.ObjectId);
             result.FileAttributes.Kind = result.Kind.ToString();
-            if (entry.Kind == FsEntryKindEnum.Directory) return result;
+            if (entry.Kind == FsEntryKindEnum.Directory)
+            {
+                result.EntryCount = await EntryCountAsync(container, entry, token).ConfigureAwait(false);
+                return result;
+            }
             result.SizeBytes = extent.SizeBytes;
             if (entry.Kind == FsEntryKindEnum.Symlink) result.SymlinkTarget = await SymlinkTargetAsync(entry, token).ConfigureAwait(false);
             else result.ContentType = extent.ContentType;
+            if (SpecialFiles.IsDevice(entry.Kind))
+            {
+                result.DeviceMajor = SpecialFiles.MajorOf(extent);
+                result.DeviceMinor = SpecialFiles.MinorOf(extent);
+            }
             return result;
         }
 
-        // The root folder's attributes that differ from the defaults (FP3.12) over the defaults.
+        private async Task<long> EntryCountAsync(Container container, FsEntry folder, CancellationToken token)
+        {
+            return (await Names.CountNamesAsync(container.Id, folder.Path, null, null, token).ConfigureAwait(false)).Total;
+        }
+
+        // The attributes kept apart for a folder with no version row: the root's (FP3.12), or the times of a folder that exists
+        // only while names are under it (FP6.7). Null when it has the defaults.
+        private async Task<FsRootAttributes?> FolderAttributesAsync(Container container, FsEntry entry, CancellationToken token)
+        {
+            if (entry.Path.Length == 0) return await Names.ReadRootAttributesAsync(container.Id, token).ConfigureAwait(false);
+            if (entry.Kind != FsEntryKindEnum.Directory || entry.ObjectId <= 0) return null;
+            return await Names.ReadFolderTimesAsync(container.Id, entry.ObjectId, token).ConfigureAwait(false);
+        }
+
+        // The attributes that differ from the defaults over the defaults.
         private static void ApplyRoot(FileAttributes attributes, FsRootAttributes? root)
         {
             if (root == null) return;
@@ -263,7 +292,10 @@ namespace PepperX.Core.Services
             {
                 SizeBytes = entry.Kind == FsEntryKindEnum.Directory ? null : full.SizeBytes,
                 SymlinkTarget = full.SymlinkTarget,
-                ValueType = full.ValueType
+                ValueType = full.ValueType,
+                DeviceMajor = full.DeviceMajor,
+                DeviceMinor = full.DeviceMinor,
+                EntryCount = full.EntryCount
             };
             if (source != null)
             {

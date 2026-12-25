@@ -366,6 +366,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                     bool next = false;
                     using (HttpRequestMessage request = new HttpRequestMessage(method, node.HttpBaseUrl + pathAndQuery))
                     {
+                        // The NFS server here checks share modes when a client opens a file.
+                        request.Headers.TryAddWithoutValidation(Constants.FileClientHeader, Constants.FileClientEnforced);
                         if (body.HasValue)
                         {
                             request.Content = new ReadOnlyMemoryContent(body.Value);

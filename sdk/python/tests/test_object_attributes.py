@@ -142,7 +142,8 @@ def test_file_attributes_to_wire_sends_only_fields_set() -> None:
 
 
 def test_write_result_carries_file_attributes() -> None:
-    wire = {"ExtentId": "ext_1", "Key": "k", "FileAttributes": {"ObjectId": 4182, "Mode": "0640", "LinkCount": 2}}
+    block = {"ObjectId": 4182, "Mode": "0640", "LinkCount": 2}
+    wire = {"ExtentId": "ext_1", "Key": "k", "FileAttributes": block}
     attributes = ObjectWriteResult.from_wire(wire).file_attributes
     assert attributes is not None and (attributes.object_id, attributes.mode, attributes.link_count) == (4182, "0640", 2)
     assert ObjectWriteResult.from_wire({"ExtentId": "ext_1", "Key": "k"}).file_attributes is None

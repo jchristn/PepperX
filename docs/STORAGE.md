@@ -730,7 +730,8 @@ writes 4 KiB.
 by object ID and offset; overlapping buffered writes replace each other in memory. The buffer is flushed for an object on NFS `COMMIT`,
 a `FILE_SYNC` or `DATA_SYNC` write, SMB `FLUSH`, write-through, or close (each waits for the commit before it answers), and on its own
 when its oldest dirty byte is older than `Files.WriteBackMaxAgeMs` or the buffer is over `Files.WriteBackMaxBytes` (a write then first
-flushes the objects with the oldest dirty bytes, which slows writers until the buffer drains). Every flush is one commit, so a write
+flushes the objects with the oldest dirty bytes, which slows writers until the buffer drains; when it cannot, the write is refused
+with `503 WriteBufferFull`, counted by `pepperx.files.writes_refused`). Every flush is one commit, so a write
 becomes visible to S3, REST, and RESP at the latest at a commit or close, and earlier when age or pressure flushes it. A read on the
 controller that holds buffered writes sees them; every other controller and every object protocol sees committed content only.
 
@@ -812,6 +813,8 @@ acknowledged byte of either is lost elsewhere.
 | `Files.DeferredDeleteBatchSize` | 100 | 1 to 10000 objects per batch of an on-demand reaper pass | yes | `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE` |
 | `Files.DeferredDeleteWorkers` | 1 | 0 to 16 `DeferredDelete` job workers on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_DEFERRED_DELETE_WORKERS` |
 | `Nfs.GracePeriodSeconds` | 90 | 15 to 600 | yes | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` |
+| `Files.MaxLinkCount` | 65000 | 2 to 4294967294 names (hard links) per file; one more is `409 TooManyLinks` | yes | `PEPPERX_FILES_MAX_LINK_COUNT` |
+| `Files.MaxSymlinkDepth` | 40 | 1 to 255 links one path may pass through | yes | `PEPPERX_FILES_MAX_SYMLINK_DEPTH` |
 | `Files.RenameBatchKeys` | 1000 | 10 to 100000 names per batch of a folder rename job | yes | `PEPPERX_FILES_RENAME_BATCH_KEYS` |
 | `Files.RenameWorkers` | 2 | 0 to 16 rename jobs run at once on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_RENAME_WORKERS` |
 

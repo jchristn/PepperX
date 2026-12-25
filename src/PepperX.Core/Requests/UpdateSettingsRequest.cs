@@ -471,6 +471,16 @@ namespace PepperX.Core.Requests
         public int? FilesDeferredDeleteBatchSize { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.MaxSymlinkDepth</c>: 1 to 255. Live.
+        /// </summary>
+        public int? FilesMaxSymlinkDepth { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.MaxLinkCount</c>: 2 to 4294967294. Live.
+        /// </summary>
+        public long? FilesMaxLinkCount { get; set; } = null;
+
+        /// <summary>
         /// <c>Files.DeferredDeleteWorkers</c>: 0 to 16. Restart.
         /// </summary>
         public int? FilesDeferredDeleteWorkers { get; set; } = null;
@@ -886,6 +896,8 @@ namespace PepperX.Core.Requests
             if (FilesRenameWorkers.HasValue) settings.Files.RenameWorkers = FilesRenameWorkers.Value;
             if (FilesDeferredDeleteIntervalSeconds.HasValue) settings.Files.DeferredDeleteIntervalSeconds = FilesDeferredDeleteIntervalSeconds.Value;
             if (FilesDeferredDeleteBatchSize.HasValue) settings.Files.DeferredDeleteBatchSize = FilesDeferredDeleteBatchSize.Value;
+            if (FilesMaxSymlinkDepth.HasValue) settings.Files.MaxSymlinkDepth = FilesMaxSymlinkDepth.Value;
+            if (FilesMaxLinkCount.HasValue) settings.Files.MaxLinkCount = FilesMaxLinkCount.Value;
             if (FilesDeferredDeleteWorkers.HasValue) settings.Files.DeferredDeleteWorkers = FilesDeferredDeleteWorkers.Value;
             if (JobsLeaseSeconds.HasValue) settings.Jobs.LeaseSeconds = JobsLeaseSeconds.Value;
             if (JobsPollMs.HasValue) settings.Jobs.PollMs = JobsPollMs.Value;

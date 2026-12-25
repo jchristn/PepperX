@@ -733,6 +733,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", fs + "/state/opens", SystemOnly("FileStateOpen", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
             r.Add(new RouteTemplate("DELETE", fs + "/state/opens/{openId}", SystemOnly("FileStateClose", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
             r.Add(new RouteTemplate("POST", fs + "/state/grants", SystemOnly("FileStateGrant", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("GET", fs + "/state/grants", SystemOnly("FileStateGrantList", ResourceTypeEnum.Object, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("DELETE", fs + "/state/grants/{grantId}", SystemOnly("FileStateGrantReturn", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
 
             // Payload-classified commands and transactions.

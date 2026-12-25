@@ -43,6 +43,8 @@ const LABELS = {
   MaxConnections: 'fileSettings.maxConnections',
   MaxIoBytes: 'fileSettings.maxIoBytes',
   EnforceModeBits: 'fileSettings.enforceModeBits',
+  MaxLinkCount: 'fileSettings.maxLinkCount',
+  MaxSymlinkDepth: 'fileSettings.maxSymlinkDepth',
 };
 
 export default function NfsSettings({ settings, onSaved }) {
@@ -214,6 +216,8 @@ export default function NfsSettings({ settings, onSaved }) {
 
           <p className="field-hint">{t('fileSettings.fileHandleSecretHint')}</p>
 
+          {hasField(settings, NFS_FIELD.MaxLinkCount) ? numberField('MaxLinkCount', t('fileSettings.maxLinkCountHint')) : null}
+          {hasField(settings, NFS_FIELD.MaxSymlinkDepth) ? numberField('MaxSymlinkDepth', t('fileSettings.maxSymlinkDepthHint')) : null}
           {hasField(settings, NFS_FIELD.EnforceModeBits) ? checkField('EnforceModeBits', t('fileSettings.enforceModeBitsOffHint')) : null}
           {hasField(settings, NFS_FIELD.EnforceModeBits) && !draft.EnforceModeBits ? (
             <p className="banner banner-warning" role="status">

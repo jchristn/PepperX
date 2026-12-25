@@ -368,7 +368,7 @@ By path, as an agent reasons in paths. See [File tools](#file-tools).
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_file_list` | `container` | `path` (a folder; `''` or omitted for the root), `prefix`, `includeAttributes` (default `true`), `maxResults` (1 to 1000, default 100), `continuationToken`. One folder, one page |
+| `pepperx_file_list` | `container` | `path` (a folder; `''` or omitted for the root), `prefix`, `includeAttributes` (default `true`), `maxResults` (1 to 1000, default 100), `continuationToken`. One folder, one page, in name byte order; a folder's attributes carry `EntryCount` |
 | `pepperx_file_stat` | `container`, `path` | `followSymlinks` (default `false`). Kind, size, mode, owner, times, link count, object ID |
 | `pepperx_file_read` | `container`, `path` | `offset` (default 0), `count` (default and at most `Mcp.MaxInlineBytes`), `encoding` (`auto`, `text`, `base64`; default `auto`). `Text` or `DataBase64`, plus `Eof` |
 | `pepperx_file_write` | `container`, `path` | `text` or `dataBase64` (not both, at most `Mcp.MaxInlineBytes`), `offset` (write into the file instead of replacing it), `createParents`, `mode`. Committed before the answer; returns the file's attributes |

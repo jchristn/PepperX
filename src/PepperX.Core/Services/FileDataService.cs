@@ -181,10 +181,17 @@ namespace PepperX.Core.Services
         /// <param name="token">Cancellation token.</param>
         /// <returns>The write's result.</returns>
         /// <exception cref="ObjectNotFoundException">No current string has the object ID.</exception>
+        /// <exception cref="PepperXException">WriteBufferFull: the buffer is over <c>Files.WriteBackMaxBytes</c> and cannot be flushed now.</exception>
         public async Task<FileWriteResult> WriteAsync(long objectId, long offset, ReadOnlyMemory<byte> data, FileWriteStabilityEnum stability = FileWriteStabilityEnum.FileSync, CancellationToken token = default)
         {
             ThrowIfDisposed();
             ValidateWrite(offset, data);
+            // Over the limit here means earlier writes could not be flushed: without this the buffer would grow while storage is away.
+            if (data.Length > 0 && Interlocked.Read(ref _BufferedBytes) > _Settings.Files.WriteBackMaxBytes && !await RelievePressureAsync(token).ConfigureAwait(false))
+            {
+                FileDataTelemetry.RecordWriteRefused();
+                throw new PepperXException(ApiErrorEnum.WriteBufferFull, 503, "The write-back buffer of this controller is full (Files.WriteBackMaxBytes). Retry; writes are draining to storage.");
+            }
             FileDataTelemetry.RecordClientWrite(data.Length);
             Interlocked.Add(ref _ClientBytes, data.Length);
             bool commitNow = stability != FileWriteStabilityEnum.Unstable || WriteThroughAlways;
@@ -474,8 +481,9 @@ namespace PepperX.Core.Services
             _Dirty.TryRemove(new KeyValuePair<long, FileDirtyObject>(dirty.ObjectId, dirty));
         }
 
-        // Over Files.WriteBackMaxBytes: flush the objects with the oldest dirty bytes until the buffer is under it.
-        private async Task RelievePressureAsync(CancellationToken token)
+        // Over Files.WriteBackMaxBytes: flush the objects with the oldest dirty bytes until the buffer is under it. False when a
+        // flush failed first.
+        private async Task<bool> RelievePressureAsync(CancellationToken token)
         {
             await _Pressure.WaitAsync(token).ConfigureAwait(false);
             try
@@ -489,8 +497,9 @@ namespace PepperX.Core.Services
                         if (oldest == null || (candidate.OldestDirtyTimestamp != 0 && candidate.OldestDirtyTimestamp < oldest.OldestDirtyTimestamp)) oldest = candidate;
                     }
                     if (oldest == null) break;
-                    if (!await TryFlushAsync(oldest, "pressure", token).ConfigureAwait(false) && oldest.Ranges.Count > 0) break;
+                    if (!await TryFlushAsync(oldest, "pressure", token).ConfigureAwait(false) && oldest.Ranges.Count > 0) return false;
                 }
+                return true;
             }
             finally
             {

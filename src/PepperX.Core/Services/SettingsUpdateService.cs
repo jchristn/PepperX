@@ -402,6 +402,8 @@ namespace PepperX.Core.Services
             if (u.FilesRenameWorkers.HasValue) Range("FilesRenameWorkers", u.FilesRenameWorkers.Value, 0, Settings.FilesSettings.MaxRenameWorkers);
             if (u.FilesDeferredDeleteIntervalSeconds.HasValue) Range("FilesDeferredDeleteIntervalSeconds", u.FilesDeferredDeleteIntervalSeconds.Value, Settings.FilesSettings.MinDeferredDeleteIntervalSeconds, Settings.FilesSettings.MaxDeferredDeleteIntervalSeconds);
             if (u.FilesDeferredDeleteBatchSize.HasValue) Range("FilesDeferredDeleteBatchSize", u.FilesDeferredDeleteBatchSize.Value, Settings.FilesSettings.MinDeferredDeleteBatchSize, Settings.FilesSettings.MaxDeferredDeleteBatchSize);
+            if (u.FilesMaxSymlinkDepth.HasValue) Range("FilesMaxSymlinkDepth", u.FilesMaxSymlinkDepth.Value, 1, Settings.FilesSettings.LargestMaxSymlinkDepth);
+            if (u.FilesMaxLinkCount.HasValue) Range("FilesMaxLinkCount", u.FilesMaxLinkCount.Value, Settings.FilesSettings.SmallestMaxLinkCount, Settings.FilesSettings.LargestMaxLinkCount);
             if (u.FilesDeferredDeleteWorkers.HasValue) Range("FilesDeferredDeleteWorkers", u.FilesDeferredDeleteWorkers.Value, 0, Settings.FilesSettings.MaxDeferredDeleteWorkers);
             if (u.JobsLeaseSeconds.HasValue) Range("JobsLeaseSeconds", u.JobsLeaseSeconds.Value, Settings.JobsSettings.MinLeaseSeconds, Settings.JobsSettings.MaxLeaseSeconds);
             if (u.JobsPollMs.HasValue) Range("JobsPollMs", u.JobsPollMs.Value, Settings.JobsSettings.MinPollMs, Settings.JobsSettings.MaxPollMs);
@@ -690,6 +692,8 @@ namespace PepperX.Core.Services
             // Deferred-delete jobs (F26) read the interval on every look; their number of workers is fixed when the controller starts.
             Add(u.FilesDeferredDeleteIntervalSeconds.HasValue, "Files.DeferredDeleteIntervalSeconds", true, live, restart);
             Add(u.FilesDeferredDeleteBatchSize.HasValue, "Files.DeferredDeleteBatchSize", true, live, restart);
+            Add(u.FilesMaxSymlinkDepth.HasValue, "Files.MaxSymlinkDepth", true, live, restart);
+            Add(u.FilesMaxLinkCount.HasValue, "Files.MaxLinkCount", true, live, restart);
             Add(u.FilesDeferredDeleteWorkers.HasValue, "Files.DeferredDeleteWorkers", false, live, restart);
 
             // The job framework (F27) reads its settings on every claim, wait, and pass.

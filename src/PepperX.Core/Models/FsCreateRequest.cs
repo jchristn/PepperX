@@ -35,6 +35,16 @@ namespace PepperX.Core.Models
         public string? SymlinkTarget { get; set; } = null;
 
         /// <summary>
+        /// Major number of a character or block device, 0 to 4294967295 (default 0); refused for every other kind.
+        /// </summary>
+        public long? DeviceMajor { get; set; } = null;
+
+        /// <summary>
+        /// Minor number of a character or block device, 0 to 4294967295 (default 0); refused for every other kind.
+        /// </summary>
+        public long? DeviceMinor { get; set; } = null;
+
+        /// <summary>
         /// Fail with AlreadyExists when the name exists (true, the default), or return the existing entry when it has the same
         /// kind (false).
         /// </summary>

@@ -43,7 +43,12 @@ stored as the zero-byte key `path/`). The API reports both the same way. Giving 
 addressing it by ID in Memory mode, makes it explicit.
 
 **Kinds.** `File`, `Directory`, `Symlink`, and `StructuredValue` (a hash, list, set, sorted set, stream, or JSON
-document: listed and stat-able, but not readable or writable as bytes; use the object routes or RESP).
+document: listed and stat-able, but not readable or writable as bytes; use the object routes or RESP), and the special
+files `Fifo`, `CharacterDevice`, `BlockDevice`, and `Socket`. A special file is a name with attributes, kept for archives
+and clients that make them. It holds no data (`409 NotAFile`), and nothing passes through it. It is stored as an empty
+object with the content type `inode/fifo`, `inode/chardevice; major=1; minor=3`, `inode/blockdevice; ...`, or
+`inode/socket`, so an empty object written with one of these content types over another protocol is one too. NFS and SMB
+clients see it as an empty file.
 
 **Attributes.** `FileAttributes` carries `Mode` (an octal string such as `"0644"`), `Uid`, `Gid`, `LinkCount`,
 `AccessedUtc`, `ModifiedUtc`, `ChangedUtc`, `BirthUtc`, `ChangeCounter`, and `DosAttributes`. A new name takes the
@@ -69,7 +74,7 @@ All paths are relative to `/v1.0/containers/{container}/fs`. `{id}` is an object
 | `PUT` | `/objects/{id}/data?offset=&stable=` | Write the raw body at an offset | 200 `FileWriteResult` |
 | `POST` | `/objects/{id}/commit` | Commit buffered writes | 200 `FileCommitResponse` |
 
-The `/state/*` routes (clients, locks, opens, grants) are internal: Warden uses them to keep the NFS and SMB state it
+The `/state/*` routes (clients, locks, opens, grants, and `GET /state/grants?clientId=` for the grants held) are internal: Warden uses them to keep the NFS and SMB state it
 hosts in the cluster's shared state, Warden refuses them to every tenant principal, and the SDKs do not offer them.
 They are documented in `/openapi.json`.
 
@@ -88,15 +93,16 @@ GET /v1.0/containers/photos/fs/resolve?path=reports/2026/q1.csv
 }
 ```
 
-`followSymlinks=true` follows links in every part of the path, the last included, up to 40 links; the default follows
-none, so a link answers as itself. A missing part is `404 NotFound` with `Context: { "ResolvedPath": "reports",
+`followSymlinks=true` follows links in every part of the path, the last included, up to `Files.MaxSymlinkDepth`
+links (default 40); the default follows none, so a link answers as itself. A missing part is `404 NotFound` with `Context: { "ResolvedPath": "reports",
 "MissingName": "2026" }`; a file in the middle of the path is `409 NotADirectory`.
 
 ## Objects and attributes
 
 `GET /objects/{id}` answers the `FileObject`: `ObjectId`, `ContainerName`, `Path` (one of its names for a hard-linked
 file; empty for the root), `Kind`, `SizeBytes`, `ContentType`, `ETag`, `VersionId`, `FileAttributes`, and `SymlinkTarget`
-or `ValueType` where they apply.
+or `ValueType` where they apply. A folder also has `EntryCount`, the number of names directly in it, and a device has
+`DeviceMajor` and `DeviceMinor`.
 
 `PATCH /objects/{id}` changes any of `Mode`, `Uid`, `Gid`, `SizeBytes`, `AccessedUtc`, `ModifiedUtc`,
 `ModifiedToServerTime`, and `DosAttributes`; a property left out keeps its value.
@@ -109,13 +115,14 @@ or `ValueType` where they apply.
   decimal.
 - `Uid` and `Gid` are 0 to 4294967294.
 - `SizeBytes` truncates or extends a file; extending leaves a hole that reads as zeros. On a folder it is
-  `409 IsADirectory`, on a link or structured value `409 NotAFile`. A truncate is a new version in a versioned container.
+  `409 IsADirectory`, on a link, structured value, or special file `409 NotAFile`. A truncate is a new version in a versioned container.
 - Read-only fields (`ObjectId`, `LinkCount`, `ChangedUtc`, and the rest) and unknown fields are refused with 400.
 - `If-Match: "<etag>"` changes nothing unless the ETag matches (`412 PreconditionFailed`).
 - The container's root folder takes `Mode`, `Uid`, `Gid`, `AccessedUtc`, `ModifiedUtc`, and `DosAttributes` like any folder
   (`PATCH /objects/root`). Attributes nobody set are the container's defaults (default folder mode, owner, and group; the
-  container's creation time). Its `ModifiedUtc` and `ChangedUtc` move whenever a name directly in it is created, linked,
-  renamed, or removed, as for any folder, and its `ChangeCounter` counts those changes.
+  container's creation time).
+- A folder's `ModifiedUtc`, `ChangedUtc`, and `ChangeCounter` move whenever this API, NFS, or SMB creates, links, renames,
+  or removes a name directly in it. Object writes and deletes over REST, S3, and RESP do not move them.
 
 ## Listing a folder
 
@@ -127,10 +134,10 @@ GET /v1.0/containers/photos/fs/objects/root/entries?maxResults=100&includeAttrib
 {
   "Success": true,
   "MaxResults": 100,
-  "ContinuationToken": "MTI4",
+  "ContinuationToken": "cTEuY3N2",
   "EndOfResults": false,
-  "TotalRecords": 100,
-  "RecordsRemaining": 1,
+  "TotalRecords": 250,
+  "RecordsRemaining": 150,
   "Objects": [ { "Name": "q1.csv", "Path": "reports/2026/q1.csv", "ObjectId": 4711, "Kind": "File", "Attributes": { "Mode": "0644", "SizeBytes": 1048576 } } ]
 }
 ```
@@ -141,14 +148,16 @@ GET /v1.0/containers/photos/fs/objects/root/entries?maxResults=100&includeAttrib
 | `continuationToken` | none | Token from the previous page; opaque |
 | `skip` | 0 | Names to skip; not stable while the folder changes; not with a token |
 | `prefix` | none | Only names that start with this |
-| `includeAttributes` | false | Add each entry's attributes, size, link target, and value type |
+| `ordering` | `KeyAscending` | The only order; any other value is 400 |
+| `includeAttributes` | false | Add each entry's attributes, size, link target, value type, and device numbers, and a folder's `EntryCount` |
 
 `POST .../entries/enumerate` takes the same fields in PascalCase in the body and answers the same page.
 
-Order. A folder lists in one order that stays stable while it changes: creation order in Durable mode, name byte
-order in Memory mode. The token names the last entry returned, so paging by token never repeats or skips an entry that
-was there throughout, whatever else is created or removed meanwhile. `TotalRecords` counts the page, and
-`RecordsRemaining` is 1 while more pages follow. Listing a file is `409 NotADirectory`.
+Order. A folder lists in the byte order of its names, in both modes. The token names the last entry returned, so paging
+by token never repeats or skips an entry that was there throughout, whatever else is created or removed meanwhile.
+`TotalRecords` counts the folder's names (those with the prefix, when one is given), and `RecordsRemaining` counts those
+after the page. Both are counted for each page, and so is each folder's `EntryCount`: leave `includeAttributes` out when
+you do not need it. Listing a file is `409 NotADirectory`.
 
 ## Creating names
 
@@ -163,19 +172,21 @@ was there throughout, whatever else is created or removed meanwhile. `TotalRecor
 | `Name` or `NameBase64` | One name in the folder |
 | `Path` or `PathBase64` | Several parts below the folder (instead of `Name`) |
 | `CreateParents` | Make missing folders of `Path` (as `mkdir -p`); default false |
-| `Kind` | `File` (an empty file), `Directory`, or `Symlink` |
-| `SymlinkTarget` | The link's target, stored as given and not resolved (Symlink only) |
+| `Kind` | `File` (an empty file), `Directory`, `Symlink`, `Fifo`, `CharacterDevice`, `BlockDevice`, or `Socket` |
+| `SymlinkTarget` | The link's target, stored as given and not resolved, at most 4096 bytes (`413 TooLarge`); Symlink only |
+| `DeviceMajor`, `DeviceMinor` | A device's numbers, 0 to 4294967295, default 0; devices only |
 | `Mode`, `Uid`, `Gid` | Attributes; default from the container |
 | `Exclusive` | Default true: an existing name is `409 AlreadyExists` with `Context.ObjectId`. False answers 200 with the existing entry when it has the same kind |
 
 A name that cannot be a key is `400 InvalidKey` with the reason. In a case-insensitive container (`NameCase:
-Insensitive`) a name that differs from an existing one only in case is `409 NameCaseConflict`; lookups use the stored
-spelling.
+Insensitive`) every route of this API finds a name in any case and answers its stored spelling, and new names go into the
+stored folder. Creating a name that differs from an existing one only in case is `409 NameCaseConflict`. The object routes,
+S3, and RESP still need the exact key.
 
 ## Removing names
 
 `DELETE /objects/{id}/entries?name=q1.csv` removes one name from the folder `{id}` (204). A folder must be empty
-(`409 NotEmpty`). `expectKind=File` or `expectKind=Directory` refuses the other kind (`409 IsADirectory` or
+(`409 NotEmpty`, with `Context.EntryCount`). `expectKind=File` or `expectKind=Directory` refuses the other kind (`409 IsADirectory` or
 `NotADirectory`), as `unlink` and `rmdir` do. In a versioned container the name keeps its history behind a delete marker.
 Removing one name of a hard-linked file leaves the others.
 
@@ -202,7 +213,8 @@ Moving a folder below itself is `409 RenameCycle`. The answer gives `ObjectId`, 
 { "ObjectId": 4711, "TargetPath": "latest.csv" }
 ```
 
-Folders cannot be linked (`409 IsADirectory`). The new entry's `LinkCount` counts every name.
+Folders cannot be linked (`409 IsADirectory`). A file has at most `Files.MaxLinkCount` names (default 65000); one more is
+`409 TooManyLinks`. The new entry's `LinkCount` counts every name.
 
 ## Reading and writing bytes
 
@@ -218,7 +230,7 @@ Folders cannot be linked (`409 IsADirectory`). The new entry's `LinkCount` count
 The query form never fails at the end of a file: a read past the end is 200 with no bytes and `x-pepperx-eof: true`.
 `count` defaults to and is at most 67108864 (64 MiB). The `Range: bytes=first-last` header form (and `bytes=-N` for the
 last N bytes) answers 206 with `Content-Range`, and 416 when the range starts past the end. Holes read as zeros. A folder
-is `409 IsADirectory`; a link or structured value `409 NotAFile`.
+is `409 IsADirectory`; a link, structured value, or special file `409 NotAFile`.
 
 **Write.** `PUT /objects/{id}/data?offset=0&stable=true` writes the raw body at the offset. Writing past the end leaves a
 hole. The body is at most 64 MiB (`413 TooLarge`).
@@ -228,6 +240,16 @@ hole. The body is at most 64 MiB (`413 TooLarge`).
   controller, buffer pressure, or `Files.WriteBackMaxAgeMs`. Reads on that controller include the buffered bytes; others
   see them at commit. Behind a balancer that spreads requests across controllers, keep `stable=true`.
 - `If-Match` refuses the write when the file's ETag differs (`412 PreconditionFailed`).
+
+- While storage refuses commits, buffered writes stay in memory. When they pass `Files.WriteBackMaxBytes` and cannot be
+  flushed, a write is `503 WriteBufferFull` with `Retry-After: 1`; nothing accepted is lost, and writes are taken again
+  once the buffer drains.
+
+**Share modes.** A file that an NFS or SMB client has open without sharing reads, writes, or deletes refuses them here too:
+`409 ShareModeConflict` with `Context.Holder`. This covers reading and writing bytes, `SizeBytes`, removing, renaming, and
+replacing, over REST, WebSockets, and MCP. S3, RESP, and the object routes do not check share modes. The header
+`x-pepperx-fs-client` names a client of the `/state/*` routes whose own opens do not count; `*` is for a caller that checks
+share modes itself when it opens files, as Warden's NFS server does. Share modes are cooperative, not access control.
 
 The answer is a `FileWriteResult`: `ObjectId`, `Offset`, `BytesWritten`, `SizeBytes`, `Committed`, `WriteVerifier`,
 `ChangeCounter`, and `VersionId`. `WriteVerifier` is also sent as `x-pepperx-write-verifier`.
@@ -250,13 +272,16 @@ Every error answer is the usual `{ "Error", "Message", "StatusCode", "Context" }
 | `AlreadyExists` | 409 | The name exists (`Context.ObjectId`, `Context.Path`) |
 | `NotADirectory` | 409 | A folder was expected |
 | `IsADirectory` | 409 | A folder where a file was expected |
-| `NotAFile` | 409 | Bytes asked of a link or structured value |
-| `NotEmpty` | 409 | Removing or replacing a folder that has names |
+| `NotAFile` | 409 | Bytes asked of a link, structured value, or special file |
+| `NotEmpty` | 409 | Removing or replacing a folder that has names (`Context.EntryCount`) |
+| `TooManyLinks` | 409 | A file already has `Files.MaxLinkCount` names (`Context.MaxLinkCount`) |
 | `RenameCycle` | 409 | Moving a folder below itself |
 | `NameCaseConflict` | 409 | A name that differs only in case in a case-insensitive container |
-| `LockConflict`, `ShareModeConflict` | 409 | The internal state routes |
+| `ShareModeConflict` | 409 | Another client has the file open and does not share the access (`Context.Holder`) |
+| `LockConflict` | 409 | The internal state routes |
 | `PreconditionFailed` | 412 | `If-Match` does not match |
 | `TooLarge` | 413 | A write body over 64 MiB, or a path over `Storage.MaxKeyBytes` (a folder's key counts its trailing `/`) |
+| `WriteBufferFull` | 503 | The write-back buffer is full and cannot be flushed; retry (`Retry-After`) |
 
 ## WebSockets
 
@@ -306,6 +331,6 @@ rewritten for tenants as on every other route.
 
 ## Testing
 
-`FsApiSuite` (T-FSAPI-01 to T-FSAPI-25), `FsApiWebsocketSuite` (T-FSWS-01 to T-FSWS-06), and `FsApiMcpSuite`
+`FsApiSuite` (T-FSAPI-01 to T-FSAPI-25), `FsApiRulesSuite` (T-FSRULE-01 to T-FSRULE-14), `FsApiWebsocketSuite` (T-FSWS-01 to T-FSWS-06), and `FsApiMcpSuite`
 (T-FSMCP-01 to T-FSMCP-05) in `src/Test.Shared` run in Durable and Memory mode under all three runners. The Postman node
 collection has a **Files** folder, and `tests/files/pjdfstest` runs pjdfstest through this API.

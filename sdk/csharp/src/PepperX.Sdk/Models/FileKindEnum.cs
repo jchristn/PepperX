@@ -23,6 +23,26 @@ namespace PepperX.Sdk.Models
         /// <summary>
         /// A structured value (a hash, stream, list, and so on), read-only as a file.
         /// </summary>
-        StructuredValue
+        StructuredValue,
+
+        /// <summary>
+        /// A FIFO (named pipe): a name with attributes and no data. Nothing passes through it.
+        /// </summary>
+        Fifo,
+
+        /// <summary>
+        /// A character device: its numbers and no data.
+        /// </summary>
+        CharacterDevice,
+
+        /// <summary>
+        /// A block device: its numbers and no data.
+        /// </summary>
+        BlockDevice,
+
+        /// <summary>
+        /// A socket: a name with attributes and no data.
+        /// </summary>
+        Socket
     }
 }

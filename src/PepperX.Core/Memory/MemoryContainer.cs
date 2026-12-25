@@ -408,8 +408,9 @@ namespace PepperX.Core.Memory
         /// <param name="folderPrefix">Folder prefix ending in '/', or empty.</param>
         /// <param name="afterKey">Exclusive starting key, or null.</param>
         /// <param name="limit">Most keys.</param>
+        /// <param name="inclusive">Return <paramref name="afterKey"/> itself too, when it is a key.</param>
         /// <returns>Keys, ascending in byte order.</returns>
-        public List<string> KeysUnder(string folderPrefix, string? afterKey, int limit)
+        public List<string> KeysUnder(string folderPrefix, string? afterKey, int limit, bool inclusive = false)
         {
             if (folderPrefix == null) throw new ArgumentNullException(nameof(folderPrefix));
             List<string> result = new List<string>();
@@ -429,12 +430,12 @@ namespace PepperX.Core.Memory
                 else if (afterKey != null)
                 {
                     string max = _KeyIndex.Max!;
-                    if (RedisKeyComparer.Instance.Compare(afterKey, max) >= 0) return result;
+                    if (RedisKeyComparer.Instance.Compare(afterKey, max) >= (inclusive ? 1 : 0)) return result;
                     source = _KeyIndex.GetViewBetween(afterKey, max);
                 }
                 foreach (string key in source)
                 {
-                    if (afterKey != null && RedisKeyComparer.Instance.Compare(key, afterKey) <= 0) continue;
+                    if (afterKey != null && RedisKeyComparer.Instance.Compare(key, afterKey) < (inclusive ? 0 : 1)) continue;
                     if (folderPrefix.Length > 0 && !key.StartsWith(folderPrefix, StringComparison.Ordinal)) continue;
                     result.Add(key);
                     if (result.Count >= limit) break;
@@ -677,6 +678,25 @@ namespace PepperX.Core.Memory
                 }
                 used.Count += delta;
                 if (used.Count <= 0) _Folded.Remove(folded);
+            }
+        }
+
+        /// <summary>
+        /// The stored spelling of a path in a case-insensitive container (F14): the longest part of it that names something, in
+        /// any case, as it was first written, and the rest as given.
+        /// </summary>
+        /// <param name="path">Path, without a trailing '/'.</param>
+        /// <returns>The path as stored.</returns>
+        internal string SpellingOf(string path)
+        {
+            lock (_Sync)
+            {
+                if (_Folded == null) return path;
+                for (int end = path.Length; end > 0; end = path.LastIndexOf('/', end - 1))
+                {
+                    if (_Folded.TryGetValue(KeyRules.Fold(path.Substring(0, end)), out MemoryFoldedName? used)) return used.Actual + path.Substring(end);
+                }
+                return path;
             }
         }
 

@@ -329,6 +329,9 @@ describe('filesystem over REST', () => {
 
     await client.createEntry('shop', 77, { name: new Uint8Array([0xff]) });
     expect(captured[2].body).toEqual({ NameBase64: '/w==', Kind: 'File' });
+
+    await client.createEntry('shop', 77, { name: 'null', kind: 'CharacterDevice', deviceMajor: 1, deviceMinor: 3 });
+    expect(captured[3].body).toEqual({ Name: 'null', Kind: 'CharacterDevice', DeviceMajor: 1, DeviceMinor: 3 });
   });
 
   it('createEntry throws AlreadyExistsError with the existing object ID, and NameCaseConflictError', async () => {
@@ -723,11 +726,19 @@ describe('filesystem mappers', () => {
       fileAttributes: null,
       symlinkTarget: null,
       valueType: null,
+      deviceMajor: null,
+      deviceMinor: null,
+      entryCount: null,
     });
     const link = toFileObject({ ObjectId: 5, Kind: 'Symlink', SymlinkTarget: '../q1.csv' });
     expect([link.kind, link.symlinkTarget]).toEqual(['Symlink', '../q1.csv']);
     const value = toFileObject({ ObjectId: 6, Kind: 'StructuredValue', ValueType: 'Hash' });
     expect(value.valueType).toBe('Hash');
+    const device = toFileObject({ ObjectId: 7, Kind: 'CharacterDevice', DeviceMajor: 1, DeviceMinor: 3 });
+    expect([device.kind, device.deviceMajor, device.deviceMinor]).toEqual(['CharacterDevice', 1, 3]);
+    expect(toFileObject({ ObjectId: 8, Kind: 'Directory', EntryCount: 12 }).entryCount).toBe(12);
+    const listed = toFileEntry({ Name: 'sda', Path: 'sda', ObjectId: 9, Kind: 'BlockDevice', Attributes: { Mode: '0660', DeviceMajor: 8, DeviceMinor: 0 } });
+    expect([listed.attributes?.deviceMajor, listed.attributes?.deviceMinor, listed.attributes?.entryCount]).toEqual([8, 0, null]);
     const binary = toFileEntry({ NameBase64: '/w==', Path: 'x', ObjectId: 3, Kind: 'File' });
     expect(binary.name).toBeNull();
     expect(binary.nameBytes).toEqual(new Uint8Array([0xff]));

@@ -2741,9 +2741,9 @@ bytes at an offset, and commit buffered writes. [FILESYSTEM_API.md](FILESYSTEM_A
 |---|---|---|
 | `GET` | `/v1.0/containers/{container}/fs/resolve?path=` | Resolve a path to its entry and object |
 | `GET`, `PATCH` | `/v1.0/containers/{container}/fs/objects/{id}` | Read or change an object's attributes; truncate |
-| `GET` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | List a folder by page |
+| `GET` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | List a folder by page, in name byte order |
 | `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries/enumerate` | The same, with the query in the body |
-| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | Create a file, folder, or link |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | Create a file, folder, link, FIFO, device, or socket |
 | `DELETE` | `/v1.0/containers/{container}/fs/objects/{id}/entries?name=` | Remove a name |
 | `POST` | `/v1.0/containers/{container}/fs/rename` | Rename or move a name |
 | `POST` | `/v1.0/containers/{container}/fs/link` | Give a file another name |

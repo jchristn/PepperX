@@ -47,3 +47,7 @@ def test_nfs_settings_update_sends_only_the_fields_that_are_set() -> None:
     update = SettingsUpdateRequest(**{snake(name): value for name, value in FIXTURE["SettingsUpdate"].items()})
     assert update.to_wire() == FIXTURE["SettingsUpdate"]
     assert SettingsUpdateRequest(nfs_rpc_bind_port=0).to_wire() == {"NfsRpcBindPort": 0}
+    assert SettingsUpdateRequest(files_max_link_count=1000, files_max_symlink_depth=8).to_wire() == {
+        "FilesMaxLinkCount": 1000,
+        "FilesMaxSymlinkDepth": 8,
+    }

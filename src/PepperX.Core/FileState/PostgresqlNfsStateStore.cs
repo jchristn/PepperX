@@ -6,6 +6,7 @@ namespace PepperX.Core.FileState
     using System.Threading.Tasks;
     using Npgsql;
     using OpenNFS.Server.State;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// <see cref="INfsStateStore"/> on PostgreSQL (FILE_PROTOCOLS_PLAN.md F11, FP5.3): client records, opens with their share
@@ -263,6 +264,52 @@ namespace PepperX.Core.FileState
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             return removed;
+        }
+
+        /// <inheritdoc />
+        public async Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, string fileKey, FileShareAccessEnum access, string clientId, DateTimeOffset now, CancellationToken token)
+        {
+            string denied = access == FileShareAccessEnum.Read ? "s.deny_read" : access == FileShareAccessEnum.Write ? "s.deny_write" : "s.deny_delete";
+            // An SMB open counts while its instance is live, and not at all when it is for attributes only (MS-FSA 2.1.5.1.2.2). An NFS
+            // open counts until its client is dead, as in ReadDeadClientsAsync.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT s.protocol, COALESCE(o.client_key, '') FROM fs_share_reservations s JOIN fs_opens o ON o.id = s.open_id " +
+                "LEFT JOIN fs_state_instances i ON i.protocol = s.protocol AND i.instance_id = s.instance_id " +
+                "LEFT JOIN fs_clients c ON s.protocol = @nfs AND c.client_key = o.client_key " +
+                "WHERE ((s.container_id = @cid AND s.object_id = @oid) OR s.file_match = @m) AND " + denied + " AND COALESCE(o.client_key, '') <> @c " +
+                "AND CASE WHEN s.protocol = @nfs THEN c.expires_utc IS NULL OR c.expires_utc > @now OR (i.expires_utc <= @now AND c.expires_utc > i.expires_utc) " +
+                "ELSE i.expires_utc > @now AND (s.access_read OR s.access_write OR s.access_delete) END LIMIT 1;"))
+            {
+                FileStateSql.AddText(cmd, "nfs", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "cid", containerId);
+                FileStateSql.AddLong(cmd, "oid", objectId);
+                FileStateSql.AddText(cmd, "m", FileStateSql.Match(fileKey));
+                FileStateSql.AddText(cmd, "c", clientId);
+                FileStateSql.AddTime(cmd, "now", now);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    return await reader.ReadAsync(token).ConfigureAwait(false) ? new FileShareHolder(reader.GetString(0), reader.GetString(1)) : null;
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<NfsStateDelegation>> ListDelegationsAsync(string containerId, string? clientKey, int maxResults, CancellationToken token)
+        {
+            List<NfsStateDelegation> held = new List<NfsStateDelegation>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT " + _DelegationColumns + " FROM fs_caching_grants g WHERE g.protocol = @p AND g.open_id IS NULL AND g.container_id = @cid AND (@c::text IS NULL OR g.client_key = @c) ORDER BY g.id LIMIT @n;"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "cid", containerId);
+                FileStateSql.AddText(cmd, "c", clientKey);
+                cmd.Parameters.AddWithValue("n", maxResults);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) held.Add(ReadDelegation(reader));
+                }
+            }
+            return held;
         }
 
         /// <inheritdoc />

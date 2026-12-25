@@ -263,6 +263,12 @@ namespace PepperX.Sdk.Models
         /// <summary><c>Smb.MaxConnections</c>, 1 to 1000000. At the next start.</summary>
         public int? SmbMaxConnections { get; set; } = null;
 
+        /// <summary><c>Files.MaxLinkCount</c>: most names a file can have, 2 to 4294967294. Live.</summary>
+        public long? FilesMaxLinkCount { get; set; } = null;
+
+        /// <summary><c>Files.MaxSymlinkDepth</c>: links one path may pass through, 1 to 255. Live.</summary>
+        public int? FilesMaxSymlinkDepth { get; set; } = null;
+
         /// <summary><c>Nfs.Enabled</c>: run the NFS listeners. At the next start.</summary>
         public bool? NfsEnabled { get; set; } = null;
 

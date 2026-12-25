@@ -6,6 +6,7 @@ namespace PepperX.Core.FileState
     using System.Threading.Tasks;
     using OpenNFS.Server.Delegations;
     using OpenNFS.Server.State;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// <see cref="IClusterNfsStateStore"/> for Memory mode (FILE_PROTOCOLS_PLAN.md F6): the OpenNFS
@@ -42,6 +43,7 @@ namespace PepperX.Core.FileState
 
         private readonly InMemoryNfsStateStore _Inner;
         private readonly TimeProvider _Clock;
+        private const string _NoClient = "pepperx-none";
         private readonly object _Lock = new object();
         private readonly Dictionary<string, FileStateInstanceLease> _Instances = new Dictionary<string, FileStateInstanceLease>(StringComparer.Ordinal);
         private readonly Dictionary<string, NfsStateDelegation> _Delegations = new Dictionary<string, NfsStateDelegation>(StringComparer.Ordinal);
@@ -169,6 +171,41 @@ namespace PepperX.Core.FileState
                 foreach (NfsStateDelegation d in candidates) _Recalls.Add(d.DelegationKey);
             }
             return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(candidates);
+        }
+
+        /// <inheritdoc />
+        public async Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, string fileKey, FileShareAccessEnum access, string clientId, DateTimeOffset now, CancellationToken token)
+        {
+            // NFS share reservations cover reading and writing (RFC 8881 9.7).
+            if (access == FileShareAccessEnum.Delete) return null;
+            string asking = clientId.Length > 0 ? clientId : _NoClient;
+            NfsStateOpen probe = new NfsStateOpen(Guid.NewGuid().ToString("N"), fileKey, asking, _NoClient, _NoClient, (uint)access, 0U);
+            NfsStateOpenResult result = await _Inner.CheckOpenAsync(probe, NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false);
+            if (result.ConflictingDelegation != null)
+            {
+                // The delegation answers first; an open of the same client may be behind it.
+                probe = new NfsStateOpen(probe.OpenKey, fileKey, result.ConflictingDelegation.ClientKey, _NoClient, _NoClient, (uint)access, 0U);
+                result = await _Inner.CheckOpenAsync(probe, NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false);
+            }
+            NfsStateOpen? open = result.ConflictingOpen;
+            if (open == null || String.Equals(open.ClientKey, clientId, StringComparison.Ordinal)) return null;
+            return new FileShareHolder(FileStateSql.Nfs, open.ClientKey);
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateDelegation>> ListDelegationsAsync(string containerId, string? clientKey, int maxResults, CancellationToken token)
+        {
+            List<NfsStateDelegation> held = new List<NfsStateDelegation>();
+            lock (_Lock)
+            {
+                foreach (NfsStateDelegation d in _Delegations.Values)
+                {
+                    if (held.Count >= maxResults) break;
+                    if (clientKey != null && !String.Equals(d.ClientKey, clientKey, StringComparison.Ordinal)) continue;
+                    if (String.Equals(FileKeyResolver?.Invoke(d.FileKey)?.ContainerId, containerId, StringComparison.Ordinal)) held.Add(d);
+                }
+            }
+            return Task.FromResult<IReadOnlyList<NfsStateDelegation>>(held);
         }
 
         /// <inheritdoc />
