@@ -94,7 +94,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (FP3.1 to FP3.9 merged; FP3.10 to FP3.12 open) |
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25; FP4.9 gaps open) |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
-| FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Not started |
+| FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.7 gaps open) |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Not started |
 | FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Not started |
 | FP9 | NFS through Warden | FP7 | L | Not started |
@@ -994,21 +994,32 @@ Log:
 
 ### FP6. Node filesystem REST API, OpenAPI, Postman, SDKs
 
-Status: Not started · Depends on: FP2, FP3, FP5, FP21 · Size: L
+Status: Done on branch (merged 2026-12-25; FP6.7 open) · Depends on: FP2, FP3, FP5, FP21 · Size: L
 
-- [ ] FP6.1 Routes in [Node filesystem API](#node-filesystem-api) in a route registrar class, typed models.
-- [ ] FP6.2 Enumeration tests for the listing route (clamp at 1000, three pages by skip and token, `GET` equals
+- [x] FP6.1 Routes in [Node filesystem API](#node-filesystem-api) in a route registrar class, typed models.
+- [x] FP6.2 Enumeration tests for the listing route (clamp at 1000, three pages by skip and token, `GET` equals
       `POST .../enumerate`, empty page).
-- [ ] FP6.3 `docs/REST_API.md`, OpenAPI, Postman folder.
-- [ ] FP6.4 SDK methods in C#, JavaScript, Python with tests and README sections.
-- [ ] FP6.5 MCP tools for listing and reading files (paged), writing small files; `docs/MCP_API.md`.
-- [ ] FP6.6 WebSocket operations for the filesystem API, in `WsOperationEnum`, with tests.
+- [x] FP6.3 `docs/REST_API.md`, OpenAPI, Postman folder.
+- [x] FP6.4 SDK methods in C#, JavaScript, Python with tests and README sections.
+- [x] FP6.5 MCP tools for listing and reading files (paged), writing small files; `docs/MCP_API.md`.
+- [x] FP6.6 WebSocket operations for the filesystem API, in `WsOperationEnum`, with tests.
+
+- [ ] FP6.7 FP6 gaps: parent folder mtime and ctime change on create, link, and remove (Durable and Memory); listings in
+      name byte order in both modes per DX.md, with `EntryCount`; case-insensitive lookups in case-insensitive containers;
+      Memory-mode sparse writes past 2 GiB; symlink target length limit; `WriteBufferFull`, `ShareModeConflict`, and
+      `TooManyLinks` raised by the routes; a `GET` for grants; every ordering honored or refused; FIFO, device, and socket
+      kinds (pjdfstest's largest failure group).
 
 Acceptance: product checklist complete for REST, SDKs, Postman, and MCP.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP6.1 to FP6.6 merged (fp/fp6): /fs REST routes, 11 WebSocket operations, 5 MCP tools (55 in all), OpenAPI
+  tag `Files`, Postman `Files` folder (27 requests with tests), `docs/FILESYSTEM_API.md`, SDK file clients in C#, JS, and
+  Python with live tests in both modes, Warden rows for every operation. pjdfstest harness (`tests/files/pjdfstest`):
+  53.9% of 8,731 points pass in Durable, 53.3% in Memory; every failure has a recorded cause (mostly FIFO, device, and
+  socket kinds, and permission enforcement, which FP7 and F10 bring). After the merge: 169 cases across the FS, Warden,
+  MCP, listing, and backup-format suites, 160 passed, 9 skipped, 0 failed.
 
 ### FP7. NFS on a node
 
