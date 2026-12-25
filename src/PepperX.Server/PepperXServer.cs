@@ -566,6 +566,8 @@ namespace PepperX.Server
                 _McpHandler.Backups = Backups;
                 _McpHandler.Snapshots = ContainerSnapshots;
                 _McpHandler.Storage = StorageAdmin;
+                _McpHandler.Files = FileSystem;
+                _McpHandler.KeyRenames = _Db.KeyRenames;
                 _McpHandler.Memory = MemoryAdmin;
                 _McpHandler.AttachAnalytics(analyticsHost);
                 _AnalyticsGauges.Mcp = _McpHandler;

@@ -6,7 +6,7 @@ data-type commands, as tool calls without anyone writing an integration. Built o
 
 This document describes PepperX 0.6.0, which is alpha software.
 
-Two transports, both serving the same 50 tools:
+Two transports, both serving the same 55 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -28,6 +28,7 @@ Two transports, both serving the same 50 tools:
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
 - [Storage](#storage-1)
+- [File tools](#file-tools)
 - [Arguments and results](#arguments-and-results)
 - [Limits](#limits)
 - [Errors](#errors)
@@ -342,11 +343,23 @@ All four are read-only. See [Storage](#storage-1).
 | `pepperx_storage_policy_list` | | `maxResults`, `skip`, `continuationToken`. Protection policies |
 | `pepperx_storage_job_list` | | `kind` (`Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`), `state` (`Queued`, `Running`, `Completed`, `Failed`, `Cancelled`), `maxResults`, `skip`, `continuationToken`. Newest first |
 
+### Files
+
+By path, as an agent reasons in paths. See [File tools](#file-tools).
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_file_list` | `container` | `path` (a folder; `''` or omitted for the root), `prefix`, `includeAttributes` (default `true`), `maxResults` (1 to 1000, default 100), `continuationToken`. One folder, one page |
+| `pepperx_file_stat` | `container`, `path` | `followSymlinks` (default `false`). Kind, size, mode, owner, times, link count, object ID |
+| `pepperx_file_read` | `container`, `path` | `offset` (default 0), `count` (default and at most `Mcp.MaxInlineBytes`), `encoding` (`auto`, `text`, `base64`; default `auto`). `Text` or `DataBase64`, plus `Eof` |
+| `pepperx_file_write` | `container`, `path` | `text` or `dataBase64` (not both, at most `Mcp.MaxInlineBytes`), `offset` (write into the file instead of replacing it), `createParents`, `mode`. Committed before the answer; returns the file's attributes |
+| `pepperx_key_renames` | | `container`, `maxResults`, `continuationToken`. The keys the 0.7.0 upgrade renamed |
+
 Objects carry `ExpiresUtc` in write results and metadata when they have an expiry, and an expired
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 50 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 55 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
@@ -654,6 +667,27 @@ work on a Memory-mode controller too, and describe its one in-process storage no
 
 ---
 
+## File tools
+
+Every container is also a folder tree ([FILESYSTEM_API.md](FILESYSTEM_API.md)), and four tools walk it by path:
+`pepperx_file_list` for one folder at a time, `pepperx_file_stat` for one path, `pepperx_file_read` for bytes, and
+`pepperx_file_write` for small files. Nothing renames or removes; `pepperx_object_delete` removes a file by its key.
+
+```json
+{ "name": "pepperx_file_list", "arguments": { "container": "shop", "path": "reports/2026", "maxResults": 50 } }
+{ "name": "pepperx_file_read", "arguments": { "container": "shop", "path": "reports/2026/q1.csv", "offset": 0, "count": 4096 } }
+{ "name": "pepperx_file_write", "arguments": { "container": "shop", "path": "notes/todo.txt", "text": "buy milk", "createParents": true } }
+```
+
+`pepperx_file_read` follows links and answers `Text` when the bytes are valid UTF-8 (with `encoding` `auto` or `text`) and
+`DataBase64` otherwise, with `Eof` true when the read reached the end; read a larger file in pieces by raising `offset`. A
+folder or a structured value is a tool error. `pepperx_file_write` without `offset` replaces the whole file; with
+`offset` it writes those bytes into the file and keeps the rest. A missing folder is a tool error unless `createParents`
+is true. `pepperx_key_renames` answers the rows of [`GET /v1.0/admin/key-renames`](REST_API.md#key-renames); Memory
+mode lists none.
+
+---
+
 ## Arguments and results
 
 ### Argument names are camelCase
@@ -796,7 +830,9 @@ only their errors are rewritten.
 
 **Every tool call is authorized.** Each tool needs a permission on the container it names: `pepperx_object_read`
 needs `Object:Read`, `pepperx_object_write` needs `Object:Update`, `pepperx_container_create` needs
-`Container:Create`, and so on. `pepperx_command` and `pepperx_transaction` are classified from their arguments,
+`Container:Create`, the file tools `pepperx_file_list`, `pepperx_file_stat`, and `pepperx_file_read` need
+`Object:Read` and `pepperx_file_write` needs `Object:Update`, `pepperx_key_renames` is for system administrators, and
+so on. `pepperx_command` and `pepperx_transaction` are classified from their arguments,
 command by command, with PepperX's command catalog (`GET` needs `Object:Read`, `SET` needs `Object:Update`, `DEL`
 needs `Object:Delete`); a command Warden does not know is refused. A command write to a container that does not
 exist creates it, as on PepperX. A denial is JSON-RPC error `-32041` whose `data` is Warden's authorization failure

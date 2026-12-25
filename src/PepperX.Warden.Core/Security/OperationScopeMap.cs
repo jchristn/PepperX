@@ -1044,6 +1044,11 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_object_update_metadata"] = Authorized("ObjectUpdateMetadata", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["pepperx_object_write"] = Authorized("ObjectWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["pepperx_search"] = Listing("SearchEnumerate", ResourceTypeEnum.Object);
+            d["pepperx_file_list"] = Authorized("FileEntryEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_file_stat"] = Authorized("FileResolve", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_file_read"] = Authorized("FileDataRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["pepperx_file_write"] = Authorized("FileDataWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["pepperx_key_renames"] = SystemOnly("KeyRenameRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             return d;
         }
 
