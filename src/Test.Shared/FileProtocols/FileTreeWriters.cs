@@ -15,7 +15,9 @@ namespace Test.Shared.FileProtocols
         private static readonly object _Lock = new object();
         private static readonly List<KeyValuePair<string, Func<RestTestServer, IFileTreeWriter?>>> _Factories = new List<KeyValuePair<string, Func<RestTestServer, IFileTreeWriter?>>>
         {
-            new KeyValuePair<string, Func<RestTestServer, IFileTreeWriter?>>("services", server => new ServiceFileTreeWriter(server))
+            new KeyValuePair<string, Func<RestTestServer, IFileTreeWriter?>>("services", server => new ServiceFileTreeWriter(server)),
+            // FP8.5: a real SMB client through the controller's SMB listener (or one the writer starts).
+            new KeyValuePair<string, Func<RestTestServer, IFileTreeWriter?>>("smb", SmbFileTreeWriter.Create)
         };
 
         #endregion
