@@ -163,6 +163,8 @@ namespace Test.Shared
                     TestTarget.Retarget(FsApiWebsocketSuite.Build(), TestTargetEnum.Memory, FsApiWebsocketSuite.MemorySkips),
                     FsApiMcpSuite.Build(),
                     TestTarget.Retarget(FsApiMcpSuite.Build(), TestTargetEnum.Memory),
+                    NfsNodeSuite.Build(),
+                    TestTarget.Retarget(NfsNodeSuite.Build(), TestTargetEnum.Memory, NfsNodeSuite.MemorySkips),
                     ListingOrderSuite.Build(),
                     TestTarget.Retarget(ListingOrderSuite.Build(), TestTargetEnum.Memory),
                     ContentReferenceSuite.Build(),

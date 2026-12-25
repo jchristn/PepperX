@@ -108,6 +108,9 @@ namespace PepperX.Core.Database.Memory
         public INamespaceMethods? Namespace => _Namespace;
 
         /// <inheritdoc />
+        public INfsExportMethods? NfsExports => _NfsExports;
+
+        /// <inheritdoc />
         public ISmbMethods? Smb => _Smb;
 
         /// <summary>
@@ -136,6 +139,7 @@ namespace PepperX.Core.Database.Memory
         private readonly MemoryMultipartMethods _Multipart;
         private readonly MemoryEventMethods _Events;
         private readonly MemorySnapshotMethods _Snapshots;
+        private readonly MemoryNfsExportMethods _NfsExports;
         private readonly MemorySmbMethods _Smb = new MemorySmbMethods();
         private bool _Disposed = false;
 
@@ -161,6 +165,7 @@ namespace PepperX.Core.Database.Memory
             _Multipart = new MemoryMultipartMethods();
             _Events = new MemoryEventMethods();
             _Snapshots = new MemorySnapshotMethods(store);
+            _NfsExports = new MemoryNfsExportMethods(store);
         }
 
         #endregion

@@ -12,7 +12,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
     /// <summary>
     /// PostgreSQL implementation of <see cref="ISmbMethods"/> over <c>smb_shares</c>, <c>smb_accounts</c>, and <c>smb_secrets</c>
-    /// (migration 27).
+    /// (migration 28).
     /// </summary>
     internal sealed class PostgresqlSmbMethods : ISmbMethods
     {

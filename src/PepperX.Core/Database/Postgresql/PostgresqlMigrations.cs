@@ -246,8 +246,12 @@ namespace PepperX.Core.Database.Postgresql
                 // FILE_PROTOCOLS_PLAN.md FP5.1 and FP13.1. New tables only: file protocol state (NFS and SMB) held cluster-wide (F11).
                 new SchemaMigration(25, "File protocol state: instances, clients, opens, share reservations, locks, caching grants, grace", FileProtocolState()),
                 new SchemaMigration(PostgresqlNamespaceOpsSchema.MigrationVersion, "Namespace operations: entry cache, file operations, rename, listing walk", PostgresqlNamespaceOpsSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP7.2. New tables only: NFS exports and the filehandle secret.
+                new SchemaMigration(PostgresqlNfsExportSchema.MigrationVersion, "NFS exports and the NFS filehandle secret", PostgresqlNfsExportSchema.Migration()),
+
                 // FILE_PROTOCOLS_PLAN.md FP8.2: SMB shares and accounts of the controllers.
-                new SchemaMigration(27, "SMB shares and accounts", SmbSharesAndAccounts())
+                new SchemaMigration(28, "SMB shares and accounts", SmbSharesAndAccounts())
             };
         }
 

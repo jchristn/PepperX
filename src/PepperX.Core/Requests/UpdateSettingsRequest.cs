@@ -456,6 +456,91 @@ namespace PepperX.Core.Requests
         public int? NfsGracePeriodSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.EnforceModeBits</c>: check POSIX mode bits for file protocol requests. Live.
+        /// </summary>
+        public bool? FilesEnforceModeBits { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Enabled</c>: start the NFS listeners. Restart.
+        /// </summary>
+        public bool? NfsEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Port</c>: 1 to 65535. Restart.
+        /// </summary>
+        public int? NfsPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.MountPort</c>: 1 to 65535. Restart.
+        /// </summary>
+        public int? NfsMountPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.LockManagerPort</c>: 1 to 65535. Restart.
+        /// </summary>
+        public int? NfsLockManagerPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.RpcBindPort</c>: 0 (off) to 65535. Restart.
+        /// </summary>
+        public int? NfsRpcBindPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableV3</c>. Restart.
+        /// </summary>
+        public bool? NfsEnableV3 { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableV40</c>. Restart.
+        /// </summary>
+        public bool? NfsEnableV40 { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableV41</c>. Restart.
+        /// </summary>
+        public bool? NfsEnableV41 { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.EnableV42</c>. Restart.
+        /// </summary>
+        public bool? NfsEnableV42 { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Tls.PemCertificateFile</c>: a readable PEM file, or an empty string for none. Restart.
+        /// </summary>
+        public string? NfsTlsPemCertificateFile { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Tls.PemPrivateKeyFile</c>: a readable PEM file, or an empty string for none. Restart.
+        /// </summary>
+        public string? NfsTlsPemPrivateKeyFile { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Tls.Required</c>: needs a certificate. Restart.
+        /// </summary>
+        public bool? NfsTlsRequired { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.ProxyProtocol.Enabled</c>. Restart.
+        /// </summary>
+        public bool? NfsProxyProtocolEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.ProxyProtocol.TrustedProxies</c>: addresses or CIDR ranges allowed to send a PROXY header. Restart.
+        /// </summary>
+        public List<string>? NfsTrustedProxies { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.MaxConnections</c>: 1 to 65536. Restart.
+        /// </summary>
+        public int? NfsMaxConnections { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.MaxIoBytes</c>: 65536 to 4194304. Restart.
+        /// </summary>
+        public int? NfsMaxIoBytes { get; set; } = null;
+
+        /// <summary>
         /// <c>Smb.Enabled</c>. Restart.
         /// </summary>
         public bool? SmbEnabled { get; set; } = null;
@@ -722,6 +807,23 @@ namespace PepperX.Core.Requests
             if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;
             if (FilesLockLeaseSeconds.HasValue) settings.Files.LockLeaseSeconds = FilesLockLeaseSeconds.Value;
             if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
+            if (FilesEnforceModeBits.HasValue) settings.Files.EnforceModeBits = FilesEnforceModeBits.Value;
+            if (NfsEnabled.HasValue) settings.Nfs.Enabled = NfsEnabled.Value;
+            if (NfsPort.HasValue) settings.Nfs.Port = NfsPort.Value;
+            if (NfsMountPort.HasValue) settings.Nfs.MountPort = NfsMountPort.Value;
+            if (NfsLockManagerPort.HasValue) settings.Nfs.LockManagerPort = NfsLockManagerPort.Value;
+            if (NfsRpcBindPort.HasValue) settings.Nfs.RpcBindPort = NfsRpcBindPort.Value;
+            if (NfsEnableV3.HasValue) settings.Nfs.EnableV3 = NfsEnableV3.Value;
+            if (NfsEnableV40.HasValue) settings.Nfs.EnableV40 = NfsEnableV40.Value;
+            if (NfsEnableV41.HasValue) settings.Nfs.EnableV41 = NfsEnableV41.Value;
+            if (NfsEnableV42.HasValue) settings.Nfs.EnableV42 = NfsEnableV42.Value;
+            if (NfsTlsPemCertificateFile != null) settings.Nfs.Tls.PemCertificateFile = NfsTlsPemCertificateFile.Length == 0 ? null : NfsTlsPemCertificateFile;
+            if (NfsTlsPemPrivateKeyFile != null) settings.Nfs.Tls.PemPrivateKeyFile = NfsTlsPemPrivateKeyFile.Length == 0 ? null : NfsTlsPemPrivateKeyFile;
+            if (NfsTlsRequired.HasValue) settings.Nfs.Tls.Required = NfsTlsRequired.Value;
+            if (NfsProxyProtocolEnabled.HasValue) settings.Nfs.ProxyProtocol.Enabled = NfsProxyProtocolEnabled.Value;
+            if (NfsTrustedProxies != null) settings.Nfs.ProxyProtocol.TrustedProxies = new List<string>(NfsTrustedProxies);
+            if (NfsMaxConnections.HasValue) settings.Nfs.MaxConnections = NfsMaxConnections.Value;
+            if (NfsMaxIoBytes.HasValue) settings.Nfs.MaxIoBytes = NfsMaxIoBytes.Value;
             if (SmbEnabled.HasValue) settings.Smb.Enabled = SmbEnabled.Value;
             if (SmbPort.HasValue) settings.Smb.Port = SmbPort.Value;
             if (SmbMinDialect != null) settings.Smb.MinDialect = SmbMinDialect.Trim();

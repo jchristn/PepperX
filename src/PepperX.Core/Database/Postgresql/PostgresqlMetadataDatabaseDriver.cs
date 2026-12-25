@@ -155,6 +155,9 @@ namespace PepperX.Core.Database.Postgresql
         public IKeyRenameMethods? KeyRenames => _KeyRenames;
 
         /// <inheritdoc />
+        public INfsExportMethods? NfsExports => _NfsExports;
+
+        /// <inheritdoc />
         public ISmbMethods? Smb => _Smb;
 
         /// <inheritdoc />
@@ -200,6 +203,7 @@ namespace PepperX.Core.Database.Postgresql
         private PostgresqlStorageAuditMethods? _StorageAudit;
         private PostgresqlStorageConversionMethods? _StorageConversion;
         private PostgresqlKeyRenameMethods? _KeyRenames;
+        private PostgresqlNfsExportMethods? _NfsExports;
         private PostgresqlSmbMethods? _Smb;
         private readonly EntryCache _EntryCache = new EntryCache();
         private PostgresqlNamespaceMethods? _Namespace;
@@ -279,6 +283,7 @@ namespace PepperX.Core.Database.Postgresql
             _StorageAudit = new PostgresqlStorageAuditMethods(_DataSource, _ShardSource);
             _StorageConversion = new PostgresqlStorageConversionMethods(_DataSource);
             _KeyRenames = new PostgresqlKeyRenameMethods(_DataSource);
+            _NfsExports = new PostgresqlNfsExportMethods(_DataSource);
             _Smb = new PostgresqlSmbMethods(_DataSource);
             _Namespace = new PostgresqlNamespaceMethods(_DataSource);
 

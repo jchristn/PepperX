@@ -127,6 +127,11 @@ namespace PepperX.Core.Database
         IKeyRenameMethods? KeyRenames => null;
 
         /// <summary>
+        /// Stored NFS exports and the NFS filehandle secret (FP7.2).
+        /// </summary>
+        INfsExportMethods? NfsExports => null;
+
+        /// <summary>
         /// SMB shares and API accounts (FP8.2): PostgreSQL in Durable mode, process memory in Memory mode.
         /// </summary>
         ISmbMethods? Smb => null;

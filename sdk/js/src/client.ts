@@ -90,6 +90,9 @@ import {
   keyRenameQueryToString,
   keyRenameQueryToWire,
   toKeyRename,
+  nfsExportQueryToWire,
+  nfsExportRequestToWire,
+  toNfsExport,
   toObjectVersionPage,
   toRetention,
   toVersionRestoreResult,
@@ -148,6 +151,9 @@ import type {
   EnumerationResult,
   KeyRename,
   KeyRenameQuery,
+  NfsExport,
+  NfsExportQuery,
+  NfsExportRequest,
   HealthInfo,
   MemoryStatistics,
   MemoryUpdateRequest,
@@ -293,6 +299,13 @@ async function payloadBytes(payload: ObjectPayload): Promise<Uint8Array> {
   if (payload instanceof Uint8Array) return payload;
   if (payload instanceof ArrayBuffer) return new Uint8Array(payload);
   return new Uint8Array(await new Response(payload as BodyInit).arrayBuffer());
+}
+
+const NFS_EXPORTS_PATH = '/v1.0/admin/nfs/exports';
+
+function nfsExportId(id: string): string {
+  if (!id) throw new TypeError('An NFS export ID is required.');
+  return encodeURIComponent(id);
 }
 
 function containerPath(container: string): string {
@@ -1268,6 +1281,73 @@ export class PepperXClient extends PepperXSmbClient {
     });
     await this.throwIfError(response);
     return await response.text();
+  }
+
+  // ---------------------------------------------------------------- NFS exports
+
+  /**
+   * Create an NFS export (`POST /v1.0/admin/nfs/exports`). The export is saved even while NFS is off; `warnings` on the
+   * answer says so, and warns about `0.0.0.0/0` or `::/0` networks and `squash: 'None'`. Throws `NotADirectoryError`
+   * when `path` names a file, and a `PepperXError` for an invalid field (400, `Context.Field` in the body), a missing
+   * container or folder (404), or a taken name or TLS without a certificate (409).
+   */
+  async createNfsExport(request: NfsExportRequest): Promise<NfsExport> {
+    const response = await this.send('POST', NFS_EXPORTS_PATH, { json: nfsExportRequestToWire(request) });
+    await this.throwIfError(response);
+    return toNfsExport(await response.json());
+  }
+
+  /**
+   * List NFS exports, ordered by name (`POST /v1.0/admin/nfs/exports/enumerate`, the body form of
+   * `GET /v1.0/admin/nfs/exports?container=&prefix=`).
+   */
+  async enumerateNfsExports(query: NfsExportQuery = {}): Promise<EnumerationResult<NfsExport>> {
+    const response = await this.send('POST', `${NFS_EXPORTS_PATH}/enumerate`, { json: nfsExportQueryToWire(query) });
+    await this.throwIfError(response);
+    return toPage(await response.json(), toNfsExport);
+  }
+
+  /** Every NFS export that matches the query, across pages. The query is not modified. */
+  async *allNfsExports(query: NfsExportQuery = {}): AsyncGenerator<NfsExport, void, undefined> {
+    let page: NfsExportQuery = { ...query };
+    for (;;) {
+      const result = await this.enumerateNfsExports(page);
+      yield* result.objects;
+      if (result.endOfResults || result.objects.length === 0) return;
+      page = result.continuationToken
+        ? { ...page, skip: 0, continuationToken: result.continuationToken }
+        : { ...page, skip: (page.skip ?? 0) + result.objects.length, continuationToken: null };
+    }
+  }
+
+  /** Read an NFS export (`GET /v1.0/admin/nfs/exports/{id}`), or resolve null when it does not exist. */
+  async readNfsExport(id: string): Promise<NfsExport | null> {
+    const response = await this.send('GET', `${NFS_EXPORTS_PATH}/${nfsExportId(id)}`);
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    return toNfsExport(await response.json());
+  }
+
+  /**
+   * Replace an NFS export (`PUT /v1.0/admin/nfs/exports/{id}`). Every field is saved, a field left out as its default,
+   * so start from `nfsExportToRequest(export)` to change only some. Throws as {@link createNfsExport}, and 404 when
+   * the export does not exist.
+   */
+  async updateNfsExport(id: string, request: NfsExportRequest): Promise<NfsExport> {
+    const response = await this.send('PUT', `${NFS_EXPORTS_PATH}/${nfsExportId(id)}`, { json: nfsExportRequestToWire(request) });
+    await this.throwIfError(response);
+    return toNfsExport(await response.json());
+  }
+
+  /**
+   * Delete an NFS export (`DELETE /v1.0/admin/nfs/exports/{id}`). Resolves false when it did not exist. The container
+   * and its data are not touched.
+   */
+  async deleteNfsExport(id: string): Promise<boolean> {
+    const response = await this.send('DELETE', `${NFS_EXPORTS_PATH}/${nfsExportId(id)}`);
+    if (response.status === 404) return false;
+    await this.throwIfError(response);
+    return true;
   }
 
   // ---------------------------------------------------------------------- admin

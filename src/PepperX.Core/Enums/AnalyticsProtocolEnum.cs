@@ -41,7 +41,10 @@ namespace PepperX.Core.Enums
         /// </summary>
         McpTcp = 6,
 
-        // 7 is kept for NFS (FILE_PROTOCOLS_PLAN.md FP7).
+        /// <summary>
+        /// NFS (NFSv3, MOUNT, NLM, and NFSv4.x), one operation per NFS procedure (FP7.5).
+        /// </summary>
+        Nfs = 7,
 
         /// <summary>
         /// SMB file operations (FILE_PROTOCOLS_PLAN.md FP8), named by SMB command: CREATE, READ, WRITE, FLUSH, CLOSE,

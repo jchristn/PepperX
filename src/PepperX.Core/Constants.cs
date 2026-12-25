@@ -92,6 +92,11 @@ namespace PepperX.Core
         public const string SubscriptionIdPrefix = "sub_";
 
         /// <summary>
+        /// NFS export identifier prefix (FP7.2).
+        /// </summary>
+        public const string NfsExportIdPrefix = "nfx_";
+
+        /// <summary>
         /// Backup identifier prefix.
         /// </summary>
         public const string BackupIdPrefix = "bkp_";

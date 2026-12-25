@@ -399,6 +399,19 @@ namespace PepperX.Core.Services
             if (u.FilesCompactionMaxBytesPerSecond.HasValue) Range("FilesCompactionMaxBytesPerSecond", u.FilesCompactionMaxBytesPerSecond.Value, 0L, Settings.FilesSettings.MaxCompactionBytesPerSecond);
             if (u.FilesLockLeaseSeconds.HasValue) Range("FilesLockLeaseSeconds", u.FilesLockLeaseSeconds.Value, Settings.FilesSettings.MinLockLeaseSeconds, Settings.FilesSettings.MaxLockLeaseSeconds);
             if (u.NfsGracePeriodSeconds.HasValue) Range("NfsGracePeriodSeconds", u.NfsGracePeriodSeconds.Value, Settings.NfsSettings.MinGracePeriodSeconds, Settings.NfsSettings.MaxGracePeriodSeconds);
+            if (u.NfsPort.HasValue) Range("NfsPort", u.NfsPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
+            if (u.NfsMountPort.HasValue) Range("NfsMountPort", u.NfsMountPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
+            if (u.NfsLockManagerPort.HasValue) Range("NfsLockManagerPort", u.NfsLockManagerPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
+            if (u.NfsRpcBindPort.HasValue) Range("NfsRpcBindPort", u.NfsRpcBindPort.Value, 0, Settings.NfsSettings.MaxPort);
+            if (u.NfsMaxConnections.HasValue) Range("NfsMaxConnections", u.NfsMaxConnections.Value, Settings.NfsSettings.MinConnections, Settings.NfsSettings.MaxConnectionsLimit);
+            if (u.NfsMaxIoBytes.HasValue) Range("NfsMaxIoBytes", u.NfsMaxIoBytes.Value, Settings.NfsSettings.MinIoBytes, Settings.NfsSettings.MaxIoBytesLimit);
+            if (NfsChanged(u))
+            {
+                PepperXSettings nfs = new PepperXSettings();
+                nfs.Nfs = _Settings.Nfs.Clone();
+                u.ApplyTo(nfs);
+                if (!nfs.Nfs.Validate(out string? nfsError)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, nfsError ?? "Nfs: invalid.");
+            }
             if (u.SmbPort.HasValue) Range("SmbPort", u.SmbPort.Value, 1, 65535);
             if (u.SmbGuestUid.HasValue) Range("SmbGuestUid", u.SmbGuestUid.Value, 0, Settings.FilesSettings.MaxPosixId);
             if (u.SmbGuestGid.HasValue) Range("SmbGuestGid", u.SmbGuestGid.Value, 0, Settings.FilesSettings.MaxPosixId);
@@ -507,6 +520,14 @@ namespace PepperX.Core.Services
             string? error;
             if (u.DistributedSeeds.Count > 0 && !new DistributedStorageSettings { Seeds = u.DistributedSeeds, ClusterKey = current.ClusterKey }.Validate(out error))
                 throw new PepperXException(ApiErrorEnum.BadRequest, 400, "DistributedSeeds: " + error);
+        }
+
+        private static bool NfsChanged(UpdateSettingsRequest u)
+        {
+            return u.NfsEnabled.HasValue || u.NfsPort.HasValue || u.NfsMountPort.HasValue || u.NfsLockManagerPort.HasValue || u.NfsRpcBindPort.HasValue
+                || u.NfsEnableV3.HasValue || u.NfsEnableV40.HasValue || u.NfsEnableV41.HasValue || u.NfsEnableV42.HasValue
+                || u.NfsTlsPemCertificateFile != null || u.NfsTlsPemPrivateKeyFile != null || u.NfsTlsRequired.HasValue
+                || u.NfsProxyProtocolEnabled.HasValue || u.NfsTrustedProxies != null;
         }
 
         private static void Range(string field, long value, long min, long max, string prefix = "")
@@ -626,6 +647,23 @@ namespace PepperX.Core.Services
             // The file protocol state service reads these on every renewal and janitor pass.
             Add(u.FilesLockLeaseSeconds.HasValue, "Files.LockLeaseSeconds", true, live, restart);
             Add(u.NfsGracePeriodSeconds.HasValue, "Nfs.GracePeriodSeconds", true, live, restart);
+            Add(u.FilesEnforceModeBits.HasValue, "Files.EnforceModeBits", true, live, restart);
+            Add(u.NfsEnabled.HasValue, "Nfs.Enabled", false, live, restart);
+            Add(u.NfsPort.HasValue, "Nfs.Port", false, live, restart);
+            Add(u.NfsMountPort.HasValue, "Nfs.MountPort", false, live, restart);
+            Add(u.NfsLockManagerPort.HasValue, "Nfs.LockManagerPort", false, live, restart);
+            Add(u.NfsRpcBindPort.HasValue, "Nfs.RpcBindPort", false, live, restart);
+            Add(u.NfsEnableV3.HasValue, "Nfs.EnableV3", false, live, restart);
+            Add(u.NfsEnableV40.HasValue, "Nfs.EnableV40", false, live, restart);
+            Add(u.NfsEnableV41.HasValue, "Nfs.EnableV41", false, live, restart);
+            Add(u.NfsEnableV42.HasValue, "Nfs.EnableV42", false, live, restart);
+            Add(u.NfsTlsPemCertificateFile != null, "Nfs.Tls.PemCertificateFile", false, live, restart);
+            Add(u.NfsTlsPemPrivateKeyFile != null, "Nfs.Tls.PemPrivateKeyFile", false, live, restart);
+            Add(u.NfsTlsRequired.HasValue, "Nfs.Tls.Required", false, live, restart);
+            Add(u.NfsProxyProtocolEnabled.HasValue, "Nfs.ProxyProtocol.Enabled", false, live, restart);
+            Add(u.NfsTrustedProxies != null, "Nfs.ProxyProtocol.TrustedProxies", false, live, restart);
+            Add(u.NfsMaxConnections.HasValue, "Nfs.MaxConnections", false, live, restart);
+            Add(u.NfsMaxIoBytes.HasValue, "Nfs.MaxIoBytes", false, live, restart);
 
             // The SMB listener reads these when it starts; guest access and password length apply to the next connection or change.
             Add(u.SmbEnabled.HasValue, "Smb.Enabled", false, live, restart);

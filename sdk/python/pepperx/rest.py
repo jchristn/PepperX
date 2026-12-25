@@ -86,6 +86,7 @@ from .models import (
     format_expiry,
     update_metadata_to_wire,
 )
+from .nfs_exports import AsyncNfsExportMethods, NfsExportMethods
 from .smb import AsyncSmbMethods, SmbMethods
 from .snapshots import AsyncSnapshotMethods, SnapshotMethods, snapshot_object_path
 from .storage import AsyncStorageMethods, StorageMethods, _StorageRequest
@@ -713,6 +714,7 @@ class PepperXClient(
     StorageMethods,
     SnapshotMethods,
     KeyRenameMethods,
+    NfsExportMethods,
     FileMethods,
     SmbMethods,
 ):
@@ -1530,6 +1532,7 @@ class AsyncPepperXClient(
     AsyncStorageMethods,
     AsyncSnapshotMethods,
     AsyncKeyRenameMethods,
+    AsyncNfsExportMethods,
     AsyncFileMethods,
     AsyncSmbMethods,
 ):

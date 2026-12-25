@@ -1216,6 +1216,36 @@ export default class ApiClient {
     return response.text();
   }
 
+  // ------------------------------------------------------------ NFS exports
+
+  /**
+   * One page of the controller's NFS exports, ordered by name (`GET /v1.0/admin/nfs/exports`). `container` is a
+   * container name and `prefix` the start of an export name.
+   */
+  async listNfsExports({ container, prefix, maxResults = 100, continuationToken } = {}) {
+    return toBackupPage(await this._request('GET', `/v1.0/admin/nfs/exports${buildQuery({ container, prefix, maxResults, continuationToken })}`));
+  }
+
+  /** One export by its `nfx_` ID. */
+  readNfsExport(id) {
+    return this._request('GET', `/v1.0/admin/nfs/exports/${encodeURIComponent(id)}`);
+  }
+
+  /** Create an export; the answer carries `Warnings` (NFS off, any address, squash None). */
+  createNfsExport(request) {
+    return this._request('POST', '/v1.0/admin/nfs/exports', { body: request });
+  }
+
+  /** Replace an export (every field of `NfsExportRequest`); the answer carries `Warnings`. */
+  updateNfsExport(id, request) {
+    return this._request('PUT', `/v1.0/admin/nfs/exports/${encodeURIComponent(id)}`, { body: request });
+  }
+
+  /** Delete an export. The files stay. */
+  deleteNfsExport(id) {
+    return this._request('DELETE', `/v1.0/admin/nfs/exports/${encodeURIComponent(id)}`);
+  }
+
   // ------------------------------------------------------ SMB shares and accounts
 
   /**

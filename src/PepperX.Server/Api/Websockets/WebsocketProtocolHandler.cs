@@ -63,6 +63,11 @@ namespace PepperX.Server.Api.Websockets
         public FileSystemApiService? Files { get; set; } = null;
 
         /// <summary>
+        /// NFS exports (FP7), for the NfsExport operations. Null answers them 501.
+        /// </summary>
+        public NfsExportService? NfsExports { get; set; } = null;
+
+        /// <summary>
         /// SMB shares for the SmbShare operations (FILE_PROTOCOLS_PLAN.md FP8.2), or null where SMB records are not kept.
         /// </summary>
         public PepperX.Core.Smb.SmbShareService? SmbShares { get; set; } = null;
@@ -442,6 +447,12 @@ namespace PepperX.Server.Api.Websockets
             {
                 if (Files == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "The filesystem API is not available on this node.");
                 return await new WsFileOperations(Files, _Serializer, _Settings.MaxMessageBytes).DispatchAsync(request, ct).ConfigureAwait(false);
+            }
+
+            if (WsNfsExportOperations.Handles(request.Operation))
+            {
+                if (NfsExports == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "NFS export management is not available on this node.");
+                return await new WsNfsExportOperations(NfsExports, _Serializer).DispatchAsync(request, ct).ConfigureAwait(false);
             }
 
             if (WsSmbOperations.Handles(request.Operation))

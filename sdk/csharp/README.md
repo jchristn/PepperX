@@ -941,6 +941,51 @@ not empty is a `PepperXException` with `ApiErrorEnum.NotEmpty`.
 `PepperX.Sdk.Models.FileAttributes` has the same name as `System.IO.FileAttributes`; in a file that imports both namespaces, add
 `using FileAttributes = PepperX.Sdk.Models.FileAttributes;`.
 
+## NFS exports
+
+The REST client manages the controller's NFS exports (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[docs/REST_API.md](../../docs/REST_API.md)). An export publishes a folder of a container, the root by default, to clients in
+the given networks, which mount `host:/{Name}`. The export holds the folder's object ID, so it follows a later rename.
+
+```csharp
+using PepperX.Sdk;
+using PepperX.Sdk.Models;
+
+NfsExport export = await client.CreateNfsExportAsync(new NfsExportRequest
+{
+    Name = "shop",
+    ContainerName = "shop",
+    Path = "",                                            // the container root
+    ClientNetworks = new List<string> { "10.0.4.0/24" },
+    Squash = NfsSquashEnum.Root                           // the default; None and All are the others
+});
+foreach (string warning in export.Warnings ?? new List<string>()) Console.WriteLine(warning); // for example, NFS is off
+
+EnumerationResult<NfsExport> page = await client.EnumerateNfsExportsAsync(new NfsExportQuery { ContainerName = "shop" });
+await foreach (NfsExport each in client.AllNfsExportsAsync(new NfsExportQuery { Prefix = "shop" })) Console.WriteLine(each.Name);
+
+NfsExportRequest change = NfsExportRequest.FromExport((await client.ReadNfsExportAsync(export.Id))!);
+change.ReadOnly = true;
+export = await client.UpdateNfsExportAsync(export.Id, change);  // full replace
+bool deleted = await client.DeleteNfsExportAsync(export.Id);    // false when it did not exist
+```
+
+| Method | Route |
+|---|---|
+| `CreateNfsExportAsync(NfsExportRequest)` | `POST /v1.0/admin/nfs/exports`; the answer carries `Warnings` |
+| `EnumerateNfsExportsAsync(NfsExportQuery?)`, `AllNfsExportsAsync` | `POST .../enumerate` (`MaxResults`, `Skip`, `ContinuationToken`, `ContainerName`, `Prefix`); ordered by name |
+| `ReadNfsExportAsync(id)` | `GET .../{id}`; null on 404 |
+| `UpdateNfsExportAsync(id, NfsExportRequest)` | `PUT .../{id}`, a full replace; start from `NfsExportRequest.FromExport` |
+| `DeleteNfsExportAsync(id)` | `DELETE .../{id}`; false on 404 |
+
+`NfsExportRequest` defaults: `Path` `""`, `ReadOnly` false, `Squash` `Root`, `AnonymousUid` and `AnonymousGid` 65534 (0 to
+4294967294; the setters throw `ArgumentOutOfRangeException` outside that), `RequireTls` false. `Warnings` (create and update
+only) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets any address mount, and when `Squash` is `None`.
+`LastClientAddress` and `LastClientUtc` are the last client that mounted. Errors: an empty or invalid field is a
+`PepperXException` with `ApiErrorEnum.BadRequest` (400; the body's `Context.Field` names it), a missing container or folder
+`NotFound` (404), a taken name or `RequireTls` without an `Nfs.Tls` certificate `Conflict` (409), and a `Path` that names a file
+`NotADirectoryException` (409).
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
@@ -1441,7 +1486,8 @@ the versioning engine. The `SdkObjectAttributes` suite (user metadata, content h
 settings, from the shared fixtures) needs no controller; `SdkObjectAttributesLive` runs against the controller, its per-version
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
 nothing answers there. The `SdkSnapshotUnit` suite (snapshots and clones, from the shared fixture) needs no controller; `SdkSnapshot`
-runs against the controller. The `SdkStorageUnit` suite (storage
+runs against the controller. The `SdkNfsExportsUnit` suite (NFS exports, from the shared fixture) needs no controller;
+`SdkNfsExports` runs against a bare controller (it skips through Warden). The `SdkStorageUnit` suite (storage
 administration, from the shared fixture) needs no controller; `SdkStorage` runs against the controller, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable controller with at least four
 storage nodes whose data may be lost. `SdkClusterSettingsUnit` (settings for the whole cluster, from the shared fixture) needs
 no controller; `SdkClusterSettings` needs a Durable one, and releases what it sets. Run the live suites once

@@ -644,8 +644,8 @@ describe('Controller > Connect, SMB card', () => {
 // ---------------------------------------------------------------------------------------------------- navigation, analytics, i18n
 
 describe('navigation, analytics, and translations', () => {
-  it('puts SMB shares and SMB accounts before Renamed keys under File sharing', () => {
-    expect(SECTIONS.files.tabs.map((tab) => tab.id)).toEqual(['shares', 'accounts', 'key-renames']);
+  it('puts SMB shares and SMB accounts after NFS exports and before Renamed keys under File sharing', () => {
+    expect(SECTIONS.files.tabs.map((tab) => tab.id)).toEqual(['exports', 'shares', 'accounts', 'key-renames']);
   });
 
   it('charts SMB as a protocol with its own style', () => {

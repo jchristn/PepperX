@@ -340,6 +340,14 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// Whether controllers check POSIX mode bits for file protocol requests (F10): NFS clients with AUTH_SYS are checked
+        /// against each object's owner, group, and mode, after the export's squash; root (uid 0 after squash) passes every
+        /// check. Off, every request that reaches the namespace is allowed, as on a server exported with <c>no_acl</c> and
+        /// permissive modes. Default true. Live.
+        /// </summary>
+        public bool EnforceModeBits { get; set; } = true;
+
         #endregion
 
         #region Private-Members
@@ -403,7 +411,8 @@ namespace PepperX.Core.Settings
                 WriteBackMaxBytes = _WriteBackMaxBytes,
                 WriteBackMaxAgeMs = _WriteBackMaxAgeMs,
                 CompactionMaxBytesPerSecond = _CompactionMaxBytesPerSecond,
-                LockLeaseSeconds = _LockLeaseSeconds
+                LockLeaseSeconds = _LockLeaseSeconds,
+                EnforceModeBits = EnforceModeBits
             };
         }
 

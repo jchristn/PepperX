@@ -40,7 +40,7 @@ namespace PepperX.Core.Analytics
         private readonly object _Lock = new object();
         private readonly ConcurrentDictionary<object, AnalyticsSeriesHandle> _RestByRoute = new ConcurrentDictionary<object, AnalyticsSeriesHandle>(ReferenceEqualityComparer.Instance);
         private readonly ConcurrentDictionary<string, AnalyticsSeriesHandle> _RestByPath = new ConcurrentDictionary<string, AnalyticsSeriesHandle>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, AnalyticsSeriesHandle>[] _Named = new ConcurrentDictionary<string, AnalyticsSeriesHandle>[7];
+        private readonly ConcurrentDictionary<string, AnalyticsSeriesHandle>[] _Named = new ConcurrentDictionary<string, AnalyticsSeriesHandle>[(int)AnalyticsProtocolEnum.Nfs + 1];
         private readonly ConcurrentDictionary<string, int> _RespIds = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, bool> _RespBlocking = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, string> _RespFamilies = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);

@@ -4435,6 +4435,185 @@ class KeyRenameQuery(EnumerationQuery):
         return params
 
 
+# ------------------------------------------------------------------------------ NFS exports
+
+NFS_MAX_ID = 4294967294
+"""Largest user or group ID an NFS export accepts."""
+
+
+class NfsSquash(str, Enum):
+    """Which client users an NFS export maps to the anonymous user (``anonymous_uid``, ``anonymous_gid``)."""
+
+    NONE = "None"
+    """No user is mapped: root on a client acts as root in the export. The node warns when an export is saved this
+    way."""
+    ROOT = "Root"
+    """Root (user 0) is mapped to the anonymous user; other users keep their IDs. The default."""
+    ALL = "All"
+    """Every user is mapped to the anonymous user."""
+
+
+@dataclass
+class NfsExport:
+    """An NFS export: a folder of a container that NFS clients in the given networks mount as ``host:/{name}``.
+
+    - ``id``: Identifier, prefixed ``nfx_``.
+    - ``name``: Export name, unique on the controller ignoring case.
+    - ``container_name``, ``container_id``: The container the export belongs to.
+    - ``path``: The exported folder's current path, empty for the container root. Read-only: the export holds
+      ``object_id``, so it follows a later rename of the folder.
+    - ``object_id``: Object ID of the exported folder, 0 for the container root.
+    - ``client_networks``: CIDR ranges, IPv4 or IPv6, whose clients may mount the export.
+    - ``read_only``: Clients can read but not change anything.
+    - ``squash``: Which client users map to the anonymous user. A value this SDK does not know stays its string.
+    - ``anonymous_uid``, ``anonymous_gid``: The IDs squashed users act as, 0 to 4294967294.
+    - ``require_tls``: Clients must mount over TLS.
+    - ``last_client_address``, ``last_client_utc``: The last client that mounted the export, or None. Read-only.
+    - ``created_utc``, ``last_update_utc``: When the export was created and last changed.
+    - ``warnings``: Warnings about the saved export (NFS off, any address can mount it, root not squashed). Set only on
+      the answers to create and update; None otherwise.
+    """
+
+    id: str = ""
+    name: str = ""
+    container_name: str = ""
+    container_id: str = ""
+    path: str = ""
+    object_id: int = 0
+    client_networks: list[str] = field(default_factory=list)
+    read_only: bool = False
+    squash: NfsSquash | str = NfsSquash.ROOT
+    anonymous_uid: int = 65534
+    anonymous_gid: int = 65534
+    require_tls: bool = False
+    last_client_address: str | None = None
+    last_client_utc: datetime | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    warnings: list[str] | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> NfsExport:
+        """Build from the server's JSON representation."""
+        warnings = data.get("Warnings")
+        return NfsExport(
+            id=data.get("Id", ""),
+            name=data.get("Name", ""),
+            container_name=data.get("ContainerName", ""),
+            container_id=data.get("ContainerId", ""),
+            path=data.get("Path") or "",
+            object_id=data.get("ObjectId") or 0,
+            client_networks=list(data.get("ClientNetworks") or []),
+            read_only=bool(data.get("ReadOnly", False)),
+            squash=_parse_lenient(NfsSquash, data.get("Squash")) or NfsSquash.ROOT,
+            anonymous_uid=data.get("AnonymousUid", 65534),
+            anonymous_gid=data.get("AnonymousGid", 65534),
+            require_tls=bool(data.get("RequireTls", False)),
+            last_client_address=data.get("LastClientAddress"),
+            last_client_utc=_parse_optional_datetime(data.get("LastClientUtc")),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            warnings=list(warnings) if isinstance(warnings, list) else None,
+        )
+
+
+def _nfs_id(value: int, name: str) -> int:
+    """A user or group ID, checked against 0 to :data:`NFS_MAX_ID`."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > NFS_MAX_ID:
+        raise ValueError(f"{name} must be an integer from 0 to {NFS_MAX_ID}.")
+    return value
+
+
+@dataclass
+class NfsExportRequest:
+    """An NFS export to create, or the whole new state of one to replace. Update is a full replace: every field is
+    sent, so start from :meth:`from_export` to change only some.
+
+    - ``name``: Required. 1 to 64 of letters, digits, ``.``, ``_``, and ``-``, with a single ``/`` between parts and
+      none at either end. Unique on the controller ignoring case (409 Conflict). Clients mount ``host:/{name}``.
+    - ``container_name``: Required; must exist (404 NotFound).
+    - ``client_networks``: Required: 1 to 64 CIDR ranges, IPv4 or IPv6; a bare address means /32 or /128. Empty or
+      invalid is 400 BadRequest with ``Context.Field``. ``0.0.0.0/0`` or ``::/0`` adds a warning.
+    - ``path``: A folder in the container. Default ``""``: the root. Missing: 404 NotFound; a file: 409 NotADirectory.
+    - ``read_only``: Default False.
+    - ``squash``: Default ``ROOT``; ``NONE`` adds a warning.
+    - ``anonymous_uid``, ``anonymous_gid``: 0 to 4294967294, default 65534. :meth:`to_wire` raises ``ValueError``
+      outside that range.
+    - ``require_tls``: Default False. True while the controller has no ``Nfs.Tls`` certificate is 409 Conflict.
+    """
+
+    name: str = ""
+    container_name: str = ""
+    client_networks: list[str] = field(default_factory=list)
+    path: str = ""
+    read_only: bool = False
+    squash: NfsSquash = NfsSquash.ROOT
+    anonymous_uid: int = 65534
+    anonymous_gid: int = 65534
+    require_tls: bool = False
+
+    @staticmethod
+    def from_export(export: NfsExport) -> NfsExportRequest:
+        """The request that replaces ``export`` with its own current state."""
+        return NfsExportRequest(
+            name=export.name,
+            container_name=export.container_name,
+            client_networks=list(export.client_networks),
+            path=export.path,
+            read_only=export.read_only,
+            squash=NfsSquash(export.squash),
+            anonymous_uid=export.anonymous_uid,
+            anonymous_gid=export.anonymous_gid,
+            require_tls=export.require_tls,
+        )
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects, every field included."""
+        return {
+            "Name": self.name,
+            "ContainerName": self.container_name,
+            "Path": self.path or "",
+            "ClientNetworks": list(self.client_networks),
+            "ReadOnly": self.read_only,
+            "Squash": NfsSquash(self.squash).value,
+            "AnonymousUid": _nfs_id(self.anonymous_uid, "anonymous_uid"),
+            "AnonymousGid": _nfs_id(self.anonymous_gid, "anonymous_gid"),
+            "RequireTls": self.require_tls,
+        }
+
+
+@dataclass
+class NfsExportQuery:
+    """Which NFS exports to list, ordered by name. Filters that are None match everything.
+
+    - ``max_results``: Results per page, clamped to 1 to 1000. Default 100.
+    - ``skip``: Records to skip. Mutually exclusive with ``continuation_token``.
+    - ``continuation_token``: Continuation token from a previous page.
+    - ``container_name``: Keep only exports of this container.
+    - ``prefix``: Keep only exports whose name starts with this prefix.
+    """
+
+    max_results: int = 100
+    skip: int = 0
+    continuation_token: str | None = None
+    container_name: str | None = None
+    prefix: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {"MaxResults": max(1, min(self.max_results, 1000)), "Skip": self.skip}
+        body.update(
+            _compact(
+                {
+                    "ContinuationToken": self.continuation_token,
+                    "ContainerName": self.container_name,
+                    "Prefix": self.prefix,
+                }
+            )
+        )
+        return body
+
+
 # ------------------------------------------------------------------------------ SMB shares and accounts
 
 

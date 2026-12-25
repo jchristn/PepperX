@@ -869,6 +869,54 @@ The file-path errors raise subclasses of `PepperXError`: `InvalidKeyError` (400;
 `RenameCycleError`, and `NameCaseConflictError` (409 each). `IsADirectoryError` and `NotADirectoryError` also subclass the
 built-in exceptions of the same names, so `except IsADirectoryError` catches them either way.
 
+## NFS exports
+
+Both REST clients manage the controller's NFS exports (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[docs/REST_API.md](../../docs/REST_API.md)). An export publishes a folder of a container, the root by default, to clients in
+the given networks, which mount `host:/{name}`. The export holds the folder's object ID, so it follows a later rename.
+
+```python
+from pepperx import NfsExportQuery, NfsExportRequest, NfsSquash
+
+export = client.create_nfs_export(
+    NfsExportRequest(
+        name="shop",
+        container_name="shop",
+        path="",  # the container root
+        client_networks=["10.0.4.0/24"],
+        squash=NfsSquash.ROOT,  # the default; NONE and ALL are the others
+    )
+)
+for warning in export.warnings or []:
+    print(warning)  # for example, NFS is off
+
+page = client.enumerate_nfs_exports(NfsExportQuery(container_name="shop"))
+for each in client.iterate_nfs_exports(NfsExportQuery(prefix="shop")):
+    print(each.name)
+
+change = NfsExportRequest.from_export(client.read_nfs_export(export.id))  # read is None when missing
+change.read_only = True
+export = client.update_nfs_export(export.id, change)  # full replace
+deleted = client.delete_nfs_export(export.id)  # False when it did not exist
+```
+
+| Method | Route |
+|---|---|
+| `create_nfs_export(request)` | `POST /v1.0/admin/nfs/exports`; the answer carries `warnings` |
+| `enumerate_nfs_exports(query)`, `iterate_nfs_exports(query)` | `POST .../enumerate` (`max_results`, `skip`, `continuation_token`, `container_name`, `prefix`); ordered by name |
+| `read_nfs_export(id)` | `GET .../{id}`; None on 404 |
+| `update_nfs_export(id, request)` | `PUT .../{id}`, a full replace; start from `NfsExportRequest.from_export` |
+| `delete_nfs_export(id)` | `DELETE .../{id}`; False on 404 |
+
+`AsyncPepperXClient` has the same methods as coroutines (`iterate_nfs_exports` is an async iterator). Every field of
+`NfsExportRequest` is sent: `path` `""`, `read_only` False, `squash` `NfsSquash.ROOT`, `anonymous_uid` and `anonymous_gid`
+65534 (0 to 4294967294, `NFS_MAX_ID`; outside that the call raises `ValueError`), `require_tls` False by default. `warnings`
+(create and update only, otherwise None) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets any address
+mount, and when `squash` is `NONE`. `last_client_address` and `last_client_utc` are the last client that mounted. Errors: an
+empty or invalid field is a `PepperXError` with `ApiError.BAD_REQUEST` (400; the body's `Context.Field` names it), a missing
+container or folder `NOT_FOUND` (404), a taken name or `require_tls` without an `Nfs.Tls` certificate `CONFLICT` (409), and a
+`path` that names a file `NotADirectoryError` (409).
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see

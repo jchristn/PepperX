@@ -125,6 +125,7 @@ from .keys import (
     key_to_bytes,
 )
 from .models import (
+    NFS_MAX_ID,
     NULL_VERSION_ID,
     ApiError,
     Backup,
@@ -184,6 +185,10 @@ from .models import (
     MemorySettings,
     MemoryStatistics,
     MemoryUpdateRequest,
+    NfsExport,
+    NfsExportQuery,
+    NfsExportRequest,
+    NfsSquash,
     Node,
     NodeRole,
     ObjectDeleteResult,
@@ -280,6 +285,7 @@ from .models import (
     VersioningState,
     VolumeHealth,
 )
+from .nfs_exports import AsyncNfsExportMethods, NfsExportMethods
 from .rest import AsyncPepperXClient, PepperXClient
 from .smb import AsyncSmbMethods, SmbMethods
 from .values import (
@@ -588,6 +594,17 @@ __all__ = [
 __all__ += [
     "CloneFailedError",
     "CloneWaitTimeoutError",
+]
+
+# File protocols: NFS exports
+__all__ += [
+    "NFS_MAX_ID",
+    "AsyncNfsExportMethods",
+    "NfsExportMethods",
+    "NfsExport",
+    "NfsExportQuery",
+    "NfsExportRequest",
+    "NfsSquash",
 ]
 
 # File protocols: key renames and the file-path errors

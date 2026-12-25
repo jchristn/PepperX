@@ -475,6 +475,11 @@
       "description": "A listing continuation token (Files folder)."
     },
     {
+      "key": "nfsExportId",
+      "value": "",
+      "description": "Captured automatically by File sharing > Create NFS export."
+    },
+    {
       "key": "smbAccountName",
       "value": ""
     },
@@ -34217,8 +34222,453 @@
         },
         {
           "name": "File sharing",
-          "description": "SMB shares and SMB accounts (docs/SMB.md, the SMB shares and accounts section of docs/REST_API.md): read the Smb settings, create, list, read, replace, and delete an account and a share, set and generate a password, and the refusals Conflict, BadRequest, NotFound, and NotADirectory provoked on purpose. Shares and accounts work whether or not Smb.Enabled is set, in Durable and Memory mode. Works in {{container}}-smb and deletes it, the share, and the account at the end. Uses smbAccountName (from {{container}}, unless the environment sets it), smbShareId, smbFolderId, smbAllowGuest, and smbMinPasswordLength.",
+          "description": "NFS exports on the controller (/v1.0/admin/nfs/exports): create, list by container, enumerate by prefix, read, replace, delete, and the BadRequest an invalid CIDR range draws on purpose. Exports work while NFS is off; the create and update answers carry Warnings that say so. Works in {{container}}-sharing and deletes it at the end. Uses nfsExportId.\n\nSMB shares and SMB accounts (docs/SMB.md, the SMB shares and accounts section of docs/REST_API.md): read the Smb settings, create, list, read, replace, and delete an account and a share, set and generate a password, and the refusals Conflict, BadRequest, NotFound, and NotADirectory provoked on purpose. Shares and accounts work whether or not Smb.Enabled is set, in Durable and Memory mode. Works in {{container}}-smb and deletes it, the share, and the account at the end. Uses smbAccountName (from {{container}}, unless the environment sets it), smbShareId, smbFolderId, smbAllowGuest, and smbMinPasswordLength.",
           "item": [
+            {
+              "name": "Create the sharing container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers"
+                },
+                "description": "Creates {{container}}-sharing, the container this folder exports, so the other folders keep theirs.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-sharing\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "e53ecc93-173b-5d20-827e-99252ee0dbb6"
+            },
+            {
+              "name": "Create NFS export",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"The ID is prefixed nfx_\", function () { pm.expect(r.Id).to.match(/^nfx_/); });",
+                      "pm.test(\"It exports the container root\", function () { pm.expect(r.ContainerName).to.eql(pm.variables.replaceIn(\"{{container}}-sharing\")); pm.expect(r.Path).to.eql(\"\"); pm.expect(r.ObjectId).to.eql(0); });",
+                      "pm.test(\"Defaults are applied\", function () { pm.expect(r.Squash).to.eql(\"Root\"); pm.expect(r.AnonymousUid).to.eql(65534); pm.expect(r.AnonymousGid).to.eql(65534); pm.expect(r.RequireTls).to.eql(false); });",
+                      "pm.test(\"Warnings is a list\", function () { pm.expect(r.Warnings).to.be.an(\"array\"); });",
+                      "pm.collectionVariables.set(\"nfsExportId\", r.Id);",
+                      "if (pm.environment.has(\"nfsExportId\")) pm.environment.set(\"nfsExportId\", r.Id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "nfs",
+                    "exports"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/admin/nfs/exports"
+                },
+                "description": "Exports the root of {{container}}-sharing to clients in 10.0.4.0/24, which mount host:/{{container}}-sharing. The export is saved even while NFS is off on the controller (Nfs.Enabled false); Warnings then says so. Warnings also flags 0.0.0.0/0 or ::/0 in ClientNetworks and Squash None. Name is 1 to 64 of letters, digits, \".\", \"_\", \"-\" with \"/\" between parts, unique ignoring case (409 Conflict). Path names a folder in the container: missing is 404 NotFound, a file is 409 NotADirectory. The export holds the folder's object ID, so it follows a later rename. Sets nfsExportId.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-sharing\",\n  \"ContainerName\": \"{{container}}-sharing\",\n  \"Path\": \"\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\"\n  ],\n  \"ReadOnly\": false,\n  \"Squash\": \"Root\",\n  \"AnonymousUid\": 65534,\n  \"AnonymousGid\": 65534,\n  \"RequireTls\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "d134a77f-b1d4-57f5-8813-96a5deb01b52"
+            },
+            {
+              "name": "List NFS exports",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"One export in the sharing container\", function () { pm.expect(r.Objects.length).to.eql(1); pm.expect(r.Objects[0].Id).to.eql(pm.collectionVariables.get(\"nfsExportId\")); });",
+                      "pm.test(\"The page envelope\", function () { pm.expect(r.Success).to.eql(true); pm.expect(r.EndOfResults).to.eql(true); });",
+                      "pm.test(\"No warnings outside create and update\", function () { pm.expect(r.Objects[0].Warnings == null).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "nfs",
+                    "exports"
+                  ],
+                  "query": [
+                    {
+                      "key": "container",
+                      "value": "{{container}}-sharing",
+                      "description": "Container name."
+                    },
+                    {
+                      "key": "maxResults",
+                      "value": "10",
+                      "description": "1 to 1000, default 100."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/admin/nfs/exports?container={{container}}-sharing&maxResults=10"
+                },
+                "description": "Lists exports ordered by name. container filters by container name and prefix by export name; maxResults is 1 to 1000 (default 100), with skip or continuationToken for the next page."
+              },
+              "response": [],
+              "id": "2d0344ba-00ba-5909-ae4b-1ca4fbce58d9"
+            },
+            {
+              "name": "Enumerate NFS exports",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"The export matches the prefix\", function () { pm.expect(r.Objects.map(function (e) { return e.Id; })).to.include(pm.collectionVariables.get(\"nfsExportId\")); });",
+                      "pm.test(\"Every export starts with the prefix\", function () { const p = pm.variables.replaceIn(\"{{container}}-sharing\"); r.Objects.forEach(function (e) { pm.expect(e.Name.indexOf(p)).to.eql(0); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "nfs",
+                    "exports",
+                    "enumerate"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/admin/nfs/exports/enumerate"
+                },
+                "description": "The body form of the list: MaxResults, Skip, ContinuationToken, ContainerName, and Prefix, all optional. The SDKs use this form.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"MaxResults\": 10,\n  \"Skip\": 0,\n  \"Prefix\": \"{{container}}-sharing\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "1e190299-000d-5ad8-ae26-6c3af6546b9e"
+            },
+            {
+              "name": "Read NFS export",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"It is the export created\", function () { pm.expect(r.Id).to.eql(pm.collectionVariables.get(\"nfsExportId\")); pm.expect(r.ClientNetworks).to.eql([\"10.0.4.0/24\"]); });",
+                      "pm.test(\"No client has mounted it yet\", function () { pm.expect(r.LastClientAddress == null).to.eql(true); pm.expect(r.LastClientUtc == null).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "nfs",
+                    "exports",
+                    "{{nfsExportId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/admin/nfs/exports/{{nfsExportId}}"
+                },
+                "description": "Reads one export. LastClientAddress and LastClientUtc are the last client that mounted it (left out of the answer until one has). A missing ID is 404 NotFound."
+              },
+              "response": [],
+              "id": "3fda15cb-1055-5b51-8242-9d2e930b1d59"
+            },
+            {
+              "name": "Update NFS export",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"The replacement is saved\", function () { pm.expect(r.ReadOnly).to.eql(true); pm.expect(r.Squash).to.eql(\"All\"); pm.expect(r.ClientNetworks).to.eql([\"10.0.4.0/24\", \"fd00:4::/64\"]); });",
+                      "pm.test(\"The ID is unchanged\", function () { pm.expect(r.Id).to.eql(pm.collectionVariables.get(\"nfsExportId\")); });",
+                      "pm.test(\"Warnings is a list\", function () { pm.expect(r.Warnings).to.be.an(\"array\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "nfs",
+                    "exports",
+                    "{{nfsExportId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/admin/nfs/exports/{{nfsExportId}}"
+                },
+                "description": "A full replace: every field of the request is saved, and one left out takes its default. Read-only, every user squashed to 65534, and an IPv6 range added. RequireTls true with no Nfs.Tls certificate is 409 Conflict.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-sharing\",\n  \"ContainerName\": \"{{container}}-sharing\",\n  \"Path\": \"\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\",\n    \"fd00:4::/64\"\n  ],\n  \"ReadOnly\": true,\n  \"Squash\": \"All\",\n  \"AnonymousUid\": 65534,\n  \"AnonymousGid\": 65534,\n  \"RequireTls\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "7c584fd3-fdc7-5a68-b6a3-9e4083db493a"
+            },
+            {
+              "name": "Create with an invalid CIDR (BadRequest)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Context.Field names ClientNetworks\", function () { pm.expect(pm.response.json().Context.Field).to.eql(\"ClientNetworks\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "nfs",
+                    "exports"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/admin/nfs/exports"
+                },
+                "description": "Refused on purpose: 10.0.4.0/33 is not a CIDR range. An empty ClientNetworks is refused the same way; Context.Field names the field.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-sharing-bad\",\n  \"ContainerName\": \"{{container}}-sharing\",\n  \"Path\": \"\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/33\"\n  ],\n  \"ReadOnly\": false,\n  \"Squash\": \"Root\",\n  \"AnonymousUid\": 65534,\n  \"AnonymousGid\": 65534,\n  \"RequireTls\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "69c53163-8b21-558f-a844-3c8d0ae8df14"
+            },
+            {
+              "name": "Delete NFS export",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "nfs",
+                    "exports",
+                    "{{nfsExportId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/admin/nfs/exports/{{nfsExportId}}"
+                },
+                "description": "Deletes the export. Clients that have it mounted lose access; the container and its data are not touched. Deleting a container deletes its exports."
+              },
+              "response": [],
+              "id": "efbf67e3-4146-549e-8616-24c0f89294ab"
+            },
+            {
+              "name": "Read the deleted export (NotFound)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Error is NotFound\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotFound\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "nfs",
+                    "exports",
+                    "{{nfsExportId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/admin/nfs/exports/{{nfsExportId}}"
+                },
+                "description": "The export is gone. The SDKs return null for this read and false for a second delete."
+              },
+              "response": [],
+              "id": "a05e6a3e-c13c-5d31-a31e-84a4f7c6bc31"
+            },
+            {
+              "name": "Delete the sharing container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200 or 204\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-sharing"
+                  ],
+                  "query": [
+                    {
+                      "key": "force",
+                      "value": "true",
+                      "description": "Delete the objects too."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-sharing?force=true"
+                },
+                "description": "Deletes {{container}}-sharing."
+              },
+              "response": [],
+              "id": "d56202d0-9497-5210-ac80-bbdbdef4ca3a"
+            },
             {
               "name": "Read the SMB settings",
               "event": [
@@ -36443,7 +36893,7 @@
               "id": "5e482ca3-4164-5a54-8a88-a56062457841"
             }
           ],
-          "id": "2160a1f6-0f46-5851-8aa1-ce7616f81c3e"
+          "id": "22e2f645-18d3-5ba4-a9ec-f5cb976e1b6d"
         },
         {
           "name": "Cleanup",

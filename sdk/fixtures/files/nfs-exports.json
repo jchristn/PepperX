@@ -1,0 +1,192 @@
+{
+  "Description": "NFS export management (/v1.0/admin/nfs/exports): the REST request of each call, the full request body every SDK sends for the same request, the node's answers (an export with Warnings from create and update, a page from enumerate), and one error body for each code the routes raise. The C#, JavaScript, and Python unit tests all run it. The container in every sample is 'shop'.",
+  "Create": {
+    "Rest": {
+      "Method": "POST",
+      "Path": "/v1.0/admin/nfs/exports"
+    },
+    "Request": {
+      "Name": "shop",
+      "ContainerName": "shop",
+      "Path": "",
+      "ClientNetworks": ["10.0.4.0/24", "fd00:4::/64"],
+      "ReadOnly": false,
+      "Squash": "Root",
+      "AnonymousUid": 65534,
+      "AnonymousGid": 65534,
+      "RequireTls": false
+    },
+    "StatusCode": 201,
+    "Response": {
+      "Id": "nfx_mz9k2a1b_T4qLw8ZpX2c",
+      "Name": "shop",
+      "ContainerName": "shop",
+      "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+      "Path": "",
+      "ObjectId": 0,
+      "ClientNetworks": ["10.0.4.0/24", "fd00:4::/64"],
+      "ReadOnly": false,
+      "Squash": "Root",
+      "AnonymousUid": 65534,
+      "AnonymousGid": 65534,
+      "RequireTls": false,
+      "LastClientAddress": null,
+      "LastClientUtc": null,
+      "CreatedUtc": "2026-12-23T10:20:00.0000000Z",
+      "LastUpdateUtc": "2026-12-23T10:20:00.0000000Z",
+      "Warnings": [
+        "NFS is off on this controller (Nfs.Enabled is false). The export is saved; clients can mount it after Nfs.Enabled is set to true and the controller restarts."
+      ]
+    }
+  },
+  "Enumerate": {
+    "Rest": {
+      "Method": "POST",
+      "Path": "/v1.0/admin/nfs/exports/enumerate"
+    },
+    "Request": {
+      "MaxResults": 25,
+      "Skip": 0,
+      "ContainerName": "shop",
+      "Prefix": "shop"
+    }
+  },
+  "Page": {
+    "Success": true,
+    "MaxResults": 25,
+    "EndOfResults": true,
+    "ContinuationToken": null,
+    "TotalRecords": 2,
+    "RecordsRemaining": 0,
+    "Objects": [
+      {
+        "Id": "nfx_mz9k2a1b_T4qLw8ZpX2c",
+        "Name": "shop",
+        "ContainerName": "shop",
+        "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+        "Path": "",
+        "ObjectId": 0,
+        "ClientNetworks": ["10.0.4.0/24", "fd00:4::/64"],
+        "ReadOnly": false,
+        "Squash": "Root",
+        "AnonymousUid": 65534,
+        "AnonymousGid": 65534,
+        "RequireTls": false,
+        "LastClientAddress": "10.0.4.17",
+        "LastClientUtc": "2026-12-24T08:15:30.0000000Z",
+        "CreatedUtc": "2026-12-23T10:20:00.0000000Z",
+        "LastUpdateUtc": "2026-12-23T10:20:00.0000000Z"
+      },
+      {
+        "Id": "nfx_mz9k2c3d_V6sNy0BrZ4e",
+        "Name": "shop/reports",
+        "ContainerName": "shop",
+        "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+        "Path": "reports/2026",
+        "ObjectId": 4170,
+        "ClientNetworks": ["192.168.10.5"],
+        "ReadOnly": true,
+        "Squash": "All",
+        "AnonymousUid": 1000,
+        "AnonymousGid": 1000,
+        "RequireTls": true,
+        "LastClientAddress": null,
+        "LastClientUtc": null,
+        "CreatedUtc": "2026-12-23T11:02:45.5000000Z",
+        "LastUpdateUtc": "2026-12-23T11:30:00.0000000Z",
+        "Warnings": null
+      }
+    ]
+  },
+  "Read": {
+    "Rest": {
+      "Method": "GET",
+      "Path": "/v1.0/admin/nfs/exports/nfx_mz9k2c3d_V6sNy0BrZ4e"
+    }
+  },
+  "Update": {
+    "Id": "nfx_mz9k2a1b_T4qLw8ZpX2c",
+    "Rest": {
+      "Method": "PUT",
+      "Path": "/v1.0/admin/nfs/exports/nfx_mz9k2a1b_T4qLw8ZpX2c"
+    },
+    "Request": {
+      "Name": "shop",
+      "ContainerName": "shop",
+      "Path": "",
+      "ClientNetworks": ["0.0.0.0/0"],
+      "ReadOnly": false,
+      "Squash": "None",
+      "AnonymousUid": 0,
+      "AnonymousGid": 4294967294,
+      "RequireTls": false
+    },
+    "StatusCode": 200,
+    "Response": {
+      "Id": "nfx_mz9k2a1b_T4qLw8ZpX2c",
+      "Name": "shop",
+      "ContainerName": "shop",
+      "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+      "Path": "",
+      "ObjectId": 0,
+      "ClientNetworks": ["0.0.0.0/0"],
+      "ReadOnly": false,
+      "Squash": "None",
+      "AnonymousUid": 0,
+      "AnonymousGid": 4294967294,
+      "RequireTls": false,
+      "LastClientAddress": null,
+      "LastClientUtc": null,
+      "CreatedUtc": "2026-12-23T10:20:00.0000000Z",
+      "LastUpdateUtc": "2026-12-23T12:00:00.0000000Z",
+      "Warnings": [
+        "Any IPv4 address can mount export 'shop'. Use this only on a network you control.",
+        "Squash is None: root on a client in these networks acts as root in export 'shop'."
+      ]
+    }
+  },
+  "Delete": {
+    "Rest": {
+      "Method": "DELETE",
+      "Path": "/v1.0/admin/nfs/exports/nfx_mz9k2a1b_T4qLw8ZpX2c"
+    },
+    "StatusCode": 204
+  },
+  "Errors": [
+    {
+      "Exception": "BadRequest",
+      "Body": {
+        "Error": "BadRequest",
+        "Message": "ClientNetworks entry '10.0.4.0/33' is not a CIDR range. Write an IPv4 or IPv6 address, optionally with /prefix, for example 10.0.4.0/24.",
+        "StatusCode": 400,
+        "Context": {
+          "Field": "ClientNetworks"
+        }
+      }
+    },
+    {
+      "Exception": "NotFound",
+      "Body": {
+        "Error": "NotFound",
+        "Message": "Container 'nope' was not found.",
+        "StatusCode": 404
+      }
+    },
+    {
+      "Exception": "Conflict",
+      "Body": {
+        "Error": "Conflict",
+        "Message": "Export 'shop' requires TLS, but Nfs.Tls has no certificate. Set Nfs.Tls.PemCertificateFile and Nfs.Tls.PemPrivateKeyFile first.",
+        "StatusCode": 409
+      }
+    },
+    {
+      "Exception": "NotADirectory",
+      "Body": {
+        "Error": "NotADirectory",
+        "Message": "'reports/2026/q1.csv' is a file, so it cannot be exported. Export the folder that holds it.",
+        "StatusCode": 409
+      }
+    }
+  ]
+}

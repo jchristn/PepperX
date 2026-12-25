@@ -1,6 +1,7 @@
 namespace PepperX.Core.Settings
 {
     using System;
+    using System.Collections.Generic;
     using PepperX.Core.Enums;
 
     /// <summary>
@@ -137,7 +138,8 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
-        /// NFS on a controller: the grace period after a controller holding NFS state fails. Never null.
+        /// NFS on a node (FP7): listeners, versions, TLS, PROXY protocol, limits, and the grace period after a node holding
+        /// NFS state fails. Never null.
         /// </summary>
         public NfsSettings Nfs
         {
@@ -418,9 +420,40 @@ namespace PepperX.Core.Settings
             if (!_Snapshots.Validate(out error)) return false;
             if (!_Files.Validate(out error)) return false;
             if (!_Nfs.Validate(out error)) return false;
+            if (!ValidateNfsPorts(out error)) return false;
             if (!_Smb.Validate(out error)) return false;
             if (!_Analytics.Validate(out error)) return false;
             error = null;
+            return true;
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        // An NFS port another enabled listener already uses is a startup refusal (design/files/DX.md "Startup refusals").
+        private bool ValidateNfsPorts(out string? error)
+        {
+            error = null;
+            List<KeyValuePair<string, int>> others = new List<KeyValuePair<string, int>>();
+            if (_Rest.Enabled) others.Add(new KeyValuePair<string, int>("Rest.Port", _Rest.Port));
+            if (_S3.Enabled) others.Add(new KeyValuePair<string, int>("S3.Port", _S3.Port));
+            if (_Resp.Enabled) others.Add(new KeyValuePair<string, int>("Resp.Port", _Resp.Port));
+            if (_Websocket.Enabled) others.Add(new KeyValuePair<string, int>("Websocket.Port", _Websocket.Port));
+            if (_Mcp.Enabled)
+            {
+                others.Add(new KeyValuePair<string, int>("Mcp.HttpPort", _Mcp.HttpPort));
+                others.Add(new KeyValuePair<string, int>("Mcp.TcpPort", _Mcp.TcpPort));
+            }
+            foreach (KeyValuePair<string, int> nfs in _Nfs.ListenerPorts())
+            {
+                foreach (KeyValuePair<string, int> other in others)
+                {
+                    if (nfs.Value != other.Value) continue;
+                    error = nfs.Key + " " + nfs.Value + " is already used by " + other.Key + ". Choose another port for one of them.";
+                    return false;
+                }
+            }
             return true;
         }
 

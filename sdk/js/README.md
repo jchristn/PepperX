@@ -864,6 +864,48 @@ other failures throw: `StaleObjectError` (404, the ID names nothing; resolve the
 `WriteBufferFullError` (503; retry after `retryAfter` seconds). A folder that is not empty is a `PepperXError` with
 `errorType` `NotEmpty`.
 
+## NFS exports
+
+`PepperXClient` manages the controller's NFS exports (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[docs/REST_API.md](../../docs/REST_API.md)). An export publishes a folder of a container, the root by default, to clients in
+the given networks, which mount `host:/{name}`. The export holds the folder's object ID, so it follows a later rename.
+
+```ts
+import { nfsExportToRequest } from '@joelchristner/pepperx-sdk';
+
+let entry = await client.createNfsExport({
+  name: 'shop',
+  containerName: 'shop',
+  path: '', // the container root
+  clientNetworks: ['10.0.4.0/24'],
+  squash: 'Root', // the default; 'None' and 'All' are the others
+});
+for (const warning of entry.warnings ?? []) console.log(warning); // for example, NFS is off
+
+const page = await client.enumerateNfsExports({ containerName: 'shop' });
+for await (const each of client.allNfsExports({ prefix: 'shop' })) console.log(each.name);
+
+const current = await client.readNfsExport(entry.id); // null when missing
+entry = await client.updateNfsExport(entry.id, { ...nfsExportToRequest(current!), readOnly: true }); // full replace
+const deleted = await client.deleteNfsExport(entry.id); // false when it did not exist
+```
+
+| Method | Route |
+|---|---|
+| `createNfsExport(request)` | `POST /v1.0/admin/nfs/exports`; the answer carries `warnings` |
+| `enumerateNfsExports(query)`, `allNfsExports(query)` | `POST .../enumerate` (`maxResults`, `skip`, `continuationToken`, `containerName`, `prefix`); ordered by name |
+| `readNfsExport(id)` | `GET .../{id}`; null on 404 |
+| `updateNfsExport(id, request)` | `PUT .../{id}`, a full replace; start from `nfsExportToRequest(entry)` |
+| `deleteNfsExport(id)` | `DELETE .../{id}`; false on 404 |
+
+Every field of `NfsExportRequest` is sent, the defaults filled in: `path` `''`, `readOnly` false, `squash` `'Root'`,
+`anonymousUid` and `anonymousGid` 65534 (0 to 4294967294, `NFS_MAX_ID`; outside that the call throws `RangeError`), `requireTls`
+false. `warnings` (create and update only, otherwise null) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0`
+lets any address mount, and when `squash` is `'None'`. `lastClientAddress` and `lastClientUtc` are the last client that
+mounted. Errors: an empty or invalid field is a `PepperXError` with `errorType` `BadRequest` (400; the body's `Context.Field`
+names it), a missing container or folder `NotFound` (404), a taken name or `requireTls` without an `Nfs.Tls` certificate
+`Conflict` (409), and a `path` that names a file `NotADirectoryError` (409).
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
