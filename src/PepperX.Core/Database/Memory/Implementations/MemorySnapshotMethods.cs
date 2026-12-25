@@ -851,6 +851,17 @@ namespace PepperX.Core.Database.Memory.Implementations
             string md5;
             if (entry.Value is MemoryStringValue text)
             {
+                if (metadata.ContentForm == ContentFormEnum.Inline || metadata.ContentForm == ContentFormEnum.Pieces)
+                {
+                    // FP4.5: inline content and piece lists are captured as they are. An inline string carries its bytes; a
+                    // piece list's pieces each hold the immutable payload they read, which the snapshot shares, so neither
+                    // needs a file of its own.
+                    record.InlineContent = metadata.ContentForm == ContentFormEnum.Inline ? (metadata.InlineContent ?? Array.Empty<byte>()) : null;
+                    record.HeldPieces = metadata.ContentForm == ContentFormEnum.Pieces ? (metadata.StoredPieces ?? new List<ContentPiece>()) : null;
+                    record.FileExtentId = String.Empty;
+                    record.StorageLocation = String.Empty;
+                    return new Copied(record, null);
+                }
                 if (text.Payload == null)
                 {
                     warnings.Add("Key '" + RedisKeyCodec.Display(entry.Key) + "' has no payload in memory; it is not in the snapshot.");

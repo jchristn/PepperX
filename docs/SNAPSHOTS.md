@@ -261,6 +261,9 @@ not a pointer to the live row, so the snapshot does not change when the live obj
 | What | How the snapshot holds it |
 |---|---|
 | A string | By reference to the string's own extent. The entry names it with `ON DELETE RESTRICT`, so the database refuses to drop it, and the reclaimer keeps it as `Retained` after the live object is replaced or deleted |
+| A file written in place (inline content or a piece list) | By reference to the version's row, which holds the inline bytes or the piece list, and through it the data extents the pieces read; those are held like any referenced extent while the snapshot lasts. A later write to the file makes a new version and leaves the one the snapshot names. Bytes a file client has written but not yet committed are not in the snapshot: it holds the last committed content |
+| File attributes and the object ID | In the entry, with the version. A rollback or restore in place brings back the attributes; the object ID is the live object's when the key still names it |
+| Hard links | An entry records each object under its stored key only. A rollback keeps a live second name of an object the snapshot holds, and a restore or clone brings back the stored key only, so a file with hard links comes back with one name (a [backup](BACKUPS.md) brings back every name) |
 | A structured value (hash, list, set, sorted set, stream, JSON document, and the rest) | By reference to a snapshot file of the version the snapshot saw. When the value's current [structured snapshot file](DATA_TYPES.md) already holds that version, the entry names it; otherwise the capture reads the value and writes a new file of that version |
 | A noncurrent version | Like the current object, with its version ID. A snapshot of a [versioned container](VERSIONING.md) always carries every noncurrent version |
 | A delete marker | An entry with no extent |
@@ -496,7 +499,9 @@ gives up leaves the copy running, and a retry of the clone answers `409 Conflict
 **What is copied.** Every current object of the snapshot, with its labels, tags, attributes, and absolute expiry (keys
 already past it are left out). A string keeps its metadata object; in Durable mode a structured value does not, as in a
 [backup restore](BACKUPS.md#limitations-and-recorded-deviations). Strings are written into new files of the clone's own, whose headers
-name the clone, so a rebuild assigns them to the clone. Structured values are rebuilt from their snapshot files. When the
+name the clone, so a rebuild assigns them to the clone; a file written in place (inline or a piece list) is read
+through its pieces and written whole, so a clone shares no data extent with its source either. Each cloned object is a
+new object with an object ID of its own and the source's file attributes. Structured values are rebuilt from their snapshot files. When the
 source is versioned, the clone is versioned too and each key's history is replayed, noncurrent versions and delete
 markers included, in order.
 
@@ -653,7 +658,7 @@ Snapshots and clones work in Memory mode, with these differences.
 
 - **A capture is a copy.** It takes the container gate's write side, so no command, transaction, or script is inside the
   container, and copies every current object, noncurrent version, and delete marker. A string shares its immutable
-  payload; every structured value, sketches and vector sets included, is deep-copied into the snapshot file format.
+  payload, a file written in place keeps its inline bytes or shares its pieces' immutable payloads; every structured value, sketches and vector sets included, is deep-copied into the snapshot file format.
   Writers to the container wait for the whole capture, not only a fence. The capture waits at most
   `Snapshots.MaxCaptureStallMs` to enter the gate (a running script can hold it) and is not retried: if it does not
   get in, the request answers `503 CaptureTimeout`; try again. `Snapshots.CaptureAttempts` does not apply.
