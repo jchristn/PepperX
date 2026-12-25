@@ -185,6 +185,10 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **A container delete could hang while clients wrote to the container.** A write that committed just before the
+  container row was deleted left a row that no key reaches any more (the container's entries go with it), so the sweep
+  after the delete found the row again and again. Such rows are now deleted by identifier, and a sweep that can make no
+  progress now stops with a warning instead of looping (T-CDEL-11).
 - **A tag or metadata update of content written in place changed its ETag** to the MD5 of the rewritten object; it now
   keeps the ETag, as for any other object (FP4.3).
 - **Memory mode: RESP reads of content written in place** returned zero bytes for inline and piece-list values; they now
