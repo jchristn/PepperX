@@ -518,6 +518,7 @@ export function toObjectEvent(data: Record<string, any>): ObjectEvent {
     containerName: data.ContainerName ?? '',
     ...readKey(data),
     extentId: data.ExtentId ?? null,
+    objectId: data.ObjectId ?? null,
     sizeBytes: data.SizeBytes ?? null,
     expiresUtc: toOptionalDate(data.ExpiresUtc),
     nodeId: data.NodeId ?? '',

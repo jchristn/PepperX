@@ -1024,7 +1024,8 @@ changed a structured value in place; `event.command` names it, for example `hset
 `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`, and
 `Renamed`: one event per rename, also for a folder with everything under it, with `key` the new key and `previousKey`
 the old one (a folder's keys end in `/`; `previousKeyBytes` holds the bytes, also when the old key is not valid UTF-8).
-A rename that replaced a target also sends `Deleted` for the target. Every filter field is optional, including
+A rename that replaced a target also sends `Deleted` for the target. `objectId` is the object's ID, which a rename does not
+change (null when it is not known). Every filter field is optional, including
 `valueTypes`, which limits events to keys of the listed value types.
 
 ```ts

@@ -9,6 +9,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Database;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
@@ -19,6 +20,22 @@ namespace PepperX.Core.Smb
     /// </summary>
     public sealed partial class SmbFileSystem
     {
+        #region Internal-Methods
+
+        /// <summary>
+        /// The container path of the shared folder now: empty for a share of the root. Null when the folder is gone.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Path, or null.</returns>
+        internal async Task<string?> FolderPathAsync(CancellationToken token)
+        {
+            long folder = _Share.FolderObjectId;
+            if (folder == 0 || folder == _RootObjectId) return String.Empty;
+            return await Names.PathOfAsync(_ContainerId, folder, token).ConfigureAwait(false);
+        }
+
+        #endregion
+
         #region Private-Methods
 
         private async Task<T> RunAsync<T>(string operation, long bytesIn, Func<Task<T>> body, CancellationToken token, Func<T, long>? bytesOut = null, bool skipRevoked = false)
@@ -28,6 +45,8 @@ namespace PepperX.Core.Smb
             {
                 token.ThrowIfCancellationRequested();
                 if (Revoked && !skipRevoked) throw new OpenCifsFileSystemException(NtStatus.NetworkNameDeleted, "SMB share '" + _Share.Name + "' was deleted, or its container or folder is gone.");
+                // OpenCIFS tells this share's clients about what the body changes (FP12.1).
+                using ChangeOrigin origin = ChangeOrigin.Begin(_Share.Id, false);
                 T result = await body().ConfigureAwait(false);
                 _Frontend.Record(operation, _ContainerId, AnalyticsStatusClassEnum.Success, start, bytesIn, bytesOut != null ? bytesOut(result) : 0);
                 return result;
@@ -78,9 +97,7 @@ namespace PepperX.Core.Smb
         // The container path of the shared folder: empty for a share of the root, else the folder's current path.
         private async Task<string> PrefixAsync(CancellationToken token)
         {
-            long folder = _Share.FolderObjectId;
-            if (folder == 0 || folder == _RootObjectId) return String.Empty;
-            return await Names.PathOfAsync(_ContainerId, folder, token).ConfigureAwait(false)
+            return await FolderPathAsync(token).ConfigureAwait(false)
                 ?? throw new OpenCifsFileSystemException(NtStatus.NetworkNameDeleted, "The folder of SMB share '" + _Share.Name + "' no longer exists.");
         }
 

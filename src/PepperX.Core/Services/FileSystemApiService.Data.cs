@@ -193,6 +193,7 @@ namespace PepperX.Core.Services
             {
                 result.FileAttributes = FolderDefaults(container, entry.ObjectId);
                 if (entry.Path.Length == 0) ApplyRoot(result.FileAttributes, await Names.ReadRootAttributesAsync(container.Id, token).ConfigureAwait(false));
+                else ApplyRoot(result.FileAttributes, await FolderTimesAsync(container, entry, token).ConfigureAwait(false));
                 return result;
             }
 
@@ -211,6 +212,13 @@ namespace PepperX.Core.Services
             if (entry.Kind == FsEntryKindEnum.Symlink) result.SymlinkTarget = await SymlinkTargetAsync(entry, token).ConfigureAwait(false);
             else result.ContentType = extent.ContentType;
             return result;
+        }
+
+        // The times of a folder with no version row (FP12.2), as attributes over the defaults, or null.
+        private async Task<FsRootAttributes?> FolderTimesAsync(Container container, FsEntry entry, CancellationToken token)
+        {
+            DateTime? changed = await Names.ReadFolderTimeAsync(container.Id, entry.ObjectId, token).ConfigureAwait(false);
+            return changed.HasValue ? new FsRootAttributes { ModifiedUtc = changed, ChangedUtc = changed } : null;
         }
 
         // The root folder's attributes that differ from the defaults (FP3.12) over the defaults.

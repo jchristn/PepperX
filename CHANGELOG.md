@@ -52,6 +52,10 @@ All notable changes to PepperX are documented here. The format follows
   becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
 - **Migration 32 (container root folder attributes) adds a table and moves no data**: `fs_root_attributes`, one row per container
   whose root folder's attributes changed, deleted with the container.
+- **Migration 33 (folder times) adds a table and a function and moves no data**: `fs_folder_changes`, the last change of the names in
+  a folder that has no key of its own, and `pepperx_fs_touch_folders`.
+- **Warden with NFS connects to the nodes' WebSocket port** (`backend.websocketsPort`) for object events. When a firewall closes it,
+  NFS works as before and cached attributes last their full age.
 - **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
   `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
@@ -59,6 +63,14 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **SMB change notification for every protocol** (FP12.1). An SMB client that watches a folder hears of changes made over NFS, S3,
+  REST, RESP, WebSockets, and MCP, through another share, and on another controller, so Windows Explorer shows a file added over S3
+  without a refresh. See [docs/SMB.md](docs/SMB.md#change-notification).
+- **Folder times for every protocol** (FP12.2). Adding or removing a name over S3, REST, RESP, WebSockets, or MCP now moves the
+  folder's modification and change times, as filesystem operations did, so NFS clients refresh cached listings. A folder without a
+  key of its own has times too. New counters `pepperx.files.folder_times` and `pepperx.files.smb_notifications`.
+- **Warden's NFS attribute cache follows the nodes' object events** (FP12.2) instead of only its age.
+- **`ObjectId` on object events**, over WebSockets and in the C#, JavaScript, and Python SDKs.
 - **SMB on a controller** (FP8, [docs/SMB.md](docs/SMB.md)). `Smb.Enabled` starts an SMB 2.0.2 to 3.1.1 listener (OpenCIFS,
   NTLMv2, signing, SMB 3.x encryption) that serves shares of containers or folders to Windows, macOS, and Linux clients. Files are the
   same objects every other protocol reads and writes. Share modes, byte-range locks, delete-on-close, oplocks, and file leases hold

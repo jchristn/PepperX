@@ -94,6 +94,13 @@ namespace PepperX.Core.Events
         }
 
         /// <summary>
+        /// The changed object's ID (the filesystem API addresses objects by it, and it stays when the object is renamed). Null when it
+        /// is not known, and for events about no object.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? ObjectId { get; set; } = null;
+
+        /// <summary>
         /// Backing extent identifier: the new extent for <c>Written</c> and <c>MetadataUpdated</c>, the removed
         /// extent for <c>Deleted</c> and <c>Expired</c>. May be null.
         /// </summary>

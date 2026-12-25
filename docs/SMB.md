@@ -18,6 +18,7 @@ the listener runs, so they can be prepared before it is turned on.
 - [Durability](#durability)
 - [Names, attributes, and times](#names-attributes-and-times)
 - [Opens, locks, oplocks, and leases](#opens-locks-oplocks-and-leases)
+- [Change notification](#change-notification)
 - [Several controllers](#several-controllers)
 - [Memory mode](#memory-mode)
 - [Settings](#settings)
@@ -211,6 +212,19 @@ controller B, and a batch oplock held through A is broken when B opens the file.
 
 A write over S3, REST, or the filesystem API does not yet break an SMB client's read or write cache; it is seen at the
 client's next uncached read.
+
+## Change notification
+
+A client that watches a folder (CHANGE_NOTIFY, as Windows Explorer does) hears of every change under it, whichever way it was
+made: over SMB, NFS, S3, REST, RESP, WebSockets, or MCP, through another share, or on another controller. Explorer shows a
+file added over S3 without a refresh.
+
+- A new key also reports the folders that appeared with it, and a deleted key those that went with it.
+- A share of a folder reports paths from that folder. A name that moves in or out is reported as added or removed.
+- Changes from other protocols arrive a moment after the change, usually within a few milliseconds.
+- Notification is a hint, as on Windows. A change made on another controller is not reported when `Notifications.Enabled` or
+  `Notifications.ClusterFanout` is off, or while a controller's database listener is reconnecting. A client that must be sure
+  lists the folder again. The changes of a container restore or rollback are reported key by key.
 
 ## Several controllers
 

@@ -97,7 +97,7 @@ namespace PepperX.Core.Services
             {
                 FsEntry identified = await IdentifyAsync(container, entry, token).ConfigureAwait(false);
                 NfsObjectRecord record = await RecordOfAsync(container, identified, token).ConfigureAwait(false);
-                batch.Entries.Add(new NfsObjectRecord(record.Entry, record.Row, CursorOf(entry)));
+                batch.Entries.Add(new NfsObjectRecord(record.Entry, record.Row, CursorOf(entry), record.RootAttributes));
             }
             batch.More = !page.EndOfResults && !String.IsNullOrEmpty(page.ContinuationToken) && page.Objects.Count > 0;
             return batch;
@@ -148,6 +148,8 @@ namespace PepperX.Core.Services
             }
             // The container's root has no row; its attributes are kept apart (FP3.12).
             FsRootAttributes? root = entry.Path.Length == 0 ? await Names.ReadRootAttributesAsync(container.Id, token).ConfigureAwait(false) : null;
+            // Nor has an implicit folder; the change attribute of a client's cached listing comes from these times (FP12.2).
+            if (row == null && root == null && entry.Kind == FsEntryKindEnum.Directory && entry.ObjectId > 0) root = await FolderTimesAsync(container, entry, token).ConfigureAwait(false);
             return new NfsObjectRecord(entry, row, CursorOf(entry), root);
         }
 

@@ -158,8 +158,10 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   over every other protocol at once.
 - **Times and size:** a file's mtime, ctime, and size reflect uncommitted writes to NFS clients.
 - **Folder times:** a folder's mtime and ctime change when an entry is created, linked, removed, or renamed in it,
-  the container's root folder included; the root also takes chmod, chown, and times.
-- **Change attribute and fileid:** the v4 change attribute comes from the object's change time. The fileid is the
+  the container's root folder included; the root also takes chmod, chown, and times. When S3, REST, RESP, WebSockets, or MCP
+  adds or removes a name, the folder's times move within about 50 ms, so a client that revalidates its cached listing sees it.
+- **Change attribute and fileid:** the v4 change attribute comes from the object's change time, which always moves
+  forward for a folder, also when controllers' clocks differ a little. The fileid is the
   object ID, so it is stable across nodes and restarts.
 
 ## Locks, opens, and grace

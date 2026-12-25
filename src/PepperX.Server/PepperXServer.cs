@@ -345,6 +345,7 @@ namespace PepperX.Server
         private FileCompactionService? _Compactor;
         private VersionRetentionService? _Retention;
         private ObjectEventBus? _Events;
+        private FolderTimeService? _FolderTimes;
         private RequestHistoryCaptureService? _Capture;
         private ForwardedClientResolver _RestForwarded = ForwardedClientResolver.None;
         private Webserver? _RestServer;
@@ -541,6 +542,8 @@ namespace PepperX.Server
             }
             // FP4.8: the namespace operations the file protocols use, over the same services as every object protocol.
             Namespace = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes, Events = _Events, Jobs = StorageAdmin.JobHost, Reclaimer = deletes };
+            // FP12.2: a name the object protocols add to a folder or take away moves the folder's times, which file clients check.
+            if (_Db.Namespace != null) _FolderTimes = new FolderTimeService(_Events, _Db.Namespace, _Logging);
             SnapshotService snapshotsForJanitor = ContainerSnapshots;
             if (_Db.Snapshots != null)
             {
@@ -677,6 +680,7 @@ namespace PepperX.Server
                 IExtentStorageDriver capacity = _Storage;
                 Smb = new SmbFrontend(_Db, FileSystem, Namespace, _FileData, FileState, SmbShares, SmbAccounts, _Settings, _NodeId, _Logging);
                 Smb.Recorder = analyticsHost.Recorder;
+                Smb.Events = _Events;
                 Smb.CapacitySource = t => capacity.GetCapacityAsync(t);
                 await Smb.StartAsync(token).ConfigureAwait(false);
                 _AnalyticsGauges.Smb = Smb;
@@ -836,6 +840,7 @@ namespace PepperX.Server
             }
             if (ClusterWideSettings != null) await ClusterWideSettings.DisposeAsync().ConfigureAwait(false);
             _Heartbeat?.Dispose();
+            _FolderTimes?.Dispose();
             _Events?.Dispose();
             _Cache?.Dispose();
             _LocalLocks?.Dispose();

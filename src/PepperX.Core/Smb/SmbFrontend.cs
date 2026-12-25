@@ -12,6 +12,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.FileState;
+    using PepperX.Core.Events;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -87,6 +88,12 @@ namespace PepperX.Core.Smb
         public Func<CancellationToken, Task<StorageCapacity>>? CapacitySource { get; set; } = null;
 
         /// <summary>
+        /// The controller's object events, or null. Set before <see cref="StartAsync"/>: with it, clients that watch folders hear of
+        /// changes made through other protocols, shares, and controllers (FP12.1).
+        /// </summary>
+        public ObjectEventBus? Events { get; set; } = null;
+
+        /// <summary>
         /// Whether the listener runs.
         /// </summary>
         public bool IsRunning
@@ -150,6 +157,7 @@ namespace PepperX.Core.Smb
         private readonly SemaphoreSlim _RefreshGate = new SemaphoreSlim(1, 1);
         private OpenCifsDirectTcpServer? _Server = null;
         private SmbServerInternals? _Internals = null;
+        private SmbChangeNotifier? _Notifier = null;
         private CancellationTokenSource? _Stop = null;
         private Task? _RunTask = null;
         private Timer? _RefreshTimer = null;
@@ -242,6 +250,8 @@ namespace PepperX.Core.Smb
                 throw new InvalidOperationException("SMB could not listen on " + smb.Hostname + ":" + smb.Port + ": " + failure.Message, failure);
             }
 
+            if (Events != null && internals.Available) _Notifier = new SmbChangeNotifier(this, internals, Events, _Logging);
+
             TimeSpan interval = TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerSecond, _State.InstanceLease.Ticks / _RefreshesPerLease));
             _RefreshTimer = new Timer(_ => RefreshTick(), null, interval, interval);
             _Logging?.Info(_Header + "SMB listening on " + smb.Hostname + ":" + smb.Port + " (dialects " + smb.MinDialect + " to " + smb.MaxDialect + ", guest "
@@ -327,6 +337,17 @@ namespace PepperX.Core.Smb
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// The file systems of the shares the listener serves now.
+        /// </summary>
+        internal IEnumerable<SmbFileSystem> FileSystems
+        {
+            get
+            {
+                foreach (KeyValuePair<string, SmbFileSystem> pair in _FileSystems) yield return pair.Value;
+            }
+        }
 
         /// <summary>
         /// Count an open of a file.
@@ -504,6 +525,7 @@ namespace PepperX.Core.Smb
         {
             Timer? timer = Interlocked.Exchange(ref _RefreshTimer, null);
             timer?.Dispose();
+            Interlocked.Exchange(ref _Notifier, null)?.Dispose();
             if (crash) _Store.Sever();
             CancellationTokenSource? stop = Interlocked.Exchange(ref _Stop, null);
             Task? run = _RunTask;

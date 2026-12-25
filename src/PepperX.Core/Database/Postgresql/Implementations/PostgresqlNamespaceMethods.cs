@@ -399,11 +399,65 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "INSERT INTO fs_root_attributes AS r (container_id, modified_utc, changed_utc, change_counter) SELECT c.id, @now, @now, 1 FROM containers c WHERE c.id = @cid " +
-                "ON CONFLICT (container_id) DO UPDATE SET modified_utc = GREATEST(r.modified_utc, @now), changed_utc = GREATEST(r.changed_utc, @now), change_counter = r.change_counter + 1;"))
+                "ON CONFLICT (container_id) DO UPDATE SET modified_utc = @now, changed_utc = GREATEST(r.changed_utc + interval '1 microsecond', @now), change_counter = r.change_counter + 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task TouchFoldersAsync(string containerId, IReadOnlyCollection<string> folders, bool chain, DateTime nowUtc, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (folders == null) throw new ArgumentNullException(nameof(folders));
+            if (folders.Count == 0) return;
+            byte[][] keys = new byte[folders.Count][];
+            int index = 0;
+            foreach (string folder in folders) keys[index++] = RedisKeyCodec.Encode(folder);
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_touch_folders(@cid, @folders, @chain, @now);"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(new NpgsqlParameter("folders", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bytea) { Value = keys });
+                cmd.Parameters.AddWithValue("chain", chain);
+                cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<DateTime?> ReadFolderTimeAsync(string containerId, long objectId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (objectId <= 0) return null;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT GREATEST(f.changed_utc, e.created_utc) FROM entries e LEFT JOIN fs_folder_changes f ON f.entry_id = e.entry_id " +
+                "WHERE e.object_id = @oid AND e.container_id = @cid AND e.kind = 2 AND NOT e.is_marker LIMIT 1;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.AddWithValue("oid", objectId);
+                object? found = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return found is DateTime time ? DateTime.SpecifyKind(time, DateTimeKind.Utc) : null;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<int> CountNewFoldersAsync(string containerId, string path, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            if (path.IndexOf('/') < 0) return 0;
+            // Entries made in one transaction have the same time, so a folder with the name's time was made for it.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "WITH RECURSIVE up(parent_id, created_utc, depth) AS (" +
+                "SELECT e.parent_id, e.created_utc, 0 FROM entries e WHERE e.entry_id = COALESCE(pepperx_entry_at(@cid, @key), pepperx_entry_at(@cid, @key || '\\x2f'::bytea)) " +
+                "UNION ALL SELECT p.parent_id, p.created_utc, up.depth + 1 FROM up JOIN entries p ON p.object_id = up.parent_id AND p.container_id = @cid " +
+                "AND p.kind = 2 AND NOT p.is_marker WHERE p.created_utc = up.created_utc) SELECT COALESCE(max(depth), 0) FROM up;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
+                return Convert.ToInt32(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false), CultureInfo.InvariantCulture);
             }
         }
 

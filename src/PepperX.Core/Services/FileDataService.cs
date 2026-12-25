@@ -286,6 +286,16 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Whether this controller holds writes to an object that are not committed yet.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>True when it does.</returns>
+        public bool HasBufferedWrites(long objectId)
+        {
+            return _Dirty.TryGetValue(objectId, out FileDirtyObject? dirty) && dirty.Ranges.Count > 0;
+        }
+
+        /// <summary>
         /// Counters since this controller started.
         /// </summary>
         /// <returns>A snapshot of the counters.</returns>

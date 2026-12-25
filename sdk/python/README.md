@@ -289,7 +289,8 @@ and `event.version` set. Snapshots and clones raise `SnapshotCreated`, `Snapshot
 `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. A rename raises one
 `Renamed` event, also for a folder with everything under it: `event.key` is the new key and `event.previous_key` the old
 one (a folder's keys end in `/`; `event.previous_key_bytes` holds the bytes, also when the old key is not valid UTF-8). A
-rename that replaced a target also raises `Deleted` for the target. Every filter is optional. Delivery is at-most-once with no replay, and
+rename that replaced a target also raises `Deleted` for the target. `event.object_id` is the object's ID, which a rename does not
+change (None when it is not known). Every filter is optional. Delivery is at-most-once with no replay, and
 subscriptions end when the connection closes.
 
 ```python

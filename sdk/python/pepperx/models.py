@@ -834,7 +834,8 @@ class ObjectEvent:
     kept as its string. On a snapshot or clone event ``snapshot_id`` is the snapshot (``snp_...``; ``key`` also holds
     it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction. On a
     ``RENAMED`` event ``key`` is the new key and ``previous_key`` the old one (None, with ``previous_key_bytes`` set,
-    when the old key is not valid UTF-8); a folder's keys end in ``/``.
+    when the old key is not valid UTF-8); a folder's keys end in ``/``. ``object_id`` is the object's ID, which the
+    filesystem API uses and which stays the same when the object is renamed; None when it is not known.
     """
 
     event_id: str = ""
@@ -855,6 +856,7 @@ class ObjectEvent:
     snapshot_id: str | None = None
     previous_key: str | None = None
     previous_key_bytes: bytes | None = None
+    object_id: int | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectEvent:
@@ -880,6 +882,7 @@ class ObjectEvent:
             snapshot_id=data.get("SnapshotId"),
             previous_key=previous_key,
             previous_key_bytes=previous_key_bytes,
+            object_id=data.get("ObjectId"),
         )
 
 

@@ -1,0 +1,96 @@
+namespace PepperX.Core.Events
+{
+    using System;
+    using System.Threading;
+
+    /// <summary>
+    /// What the running operation does itself about the events it publishes, for the observers of
+    /// <see cref="ObjectEventBus.AddObserver"/>, which run in the same call context. It is not part of the event, so it never
+    /// leaves the controller. It holds from <see cref="Begin"/> until it is disposed, also for work the operation started and
+    /// left behind: a background loop that happens to start inside an operation does not speak for it afterwards.
+    /// </summary>
+    internal sealed class ChangeOrigin : IDisposable
+    {
+        #region Internal-Members
+
+        /// <summary>
+        /// The SMB share whose clients the SMB server tells about the change itself, or null.
+        /// </summary>
+        internal static string? SmbShareId
+        {
+            get
+            {
+                for (ChangeOrigin? origin = _Current.Value; origin != null; origin = origin._Outer)
+                {
+                    if (!Volatile.Read(ref origin._Ended) && origin._SmbShareId != null) return origin._SmbShareId;
+                }
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Whether the operation moves the times of the folders it changes itself.
+        /// </summary>
+        internal static bool MovesFolderTimes
+        {
+            get
+            {
+                for (ChangeOrigin? origin = _Current.Value; origin != null; origin = origin._Outer)
+                {
+                    if (!Volatile.Read(ref origin._Ended) && origin._MovesFolderTimes) return true;
+                }
+                return false;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        private static readonly AsyncLocal<ChangeOrigin?> _Current = new AsyncLocal<ChangeOrigin?>();
+        private readonly ChangeOrigin? _Outer;
+        private readonly string? _SmbShareId;
+        private readonly bool _MovesFolderTimes;
+        private bool _Ended = false;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        private ChangeOrigin(ChangeOrigin? outer, string? smbShareId, bool movesFolderTimes)
+        {
+            _Outer = outer;
+            _SmbShareId = smbShareId;
+            _MovesFolderTimes = movesFolderTimes;
+        }
+
+        /// <summary>
+        /// Begin an operation in this call context.
+        /// </summary>
+        /// <param name="smbShareId">The SMB share whose clients hear of its changes from the SMB server, or null.</param>
+        /// <param name="movesFolderTimes">Whether it moves the times of the folders it changes itself.</param>
+        /// <returns>The scope; dispose it at the operation's end.</returns>
+        internal static ChangeOrigin Begin(string? smbShareId, bool movesFolderTimes)
+        {
+            ChangeOrigin origin = new ChangeOrigin(_Current.Value, smbShareId, movesFolderTimes);
+            _Current.Value = origin;
+            return origin;
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// End the operation.
+        /// </summary>
+        public void Dispose()
+        {
+            if (Volatile.Read(ref _Ended)) return;
+            Volatile.Write(ref _Ended, true);
+            if (ReferenceEquals(_Current.Value, this)) _Current.Value = _Outer;
+        }
+
+        #endregion
+    }
+}
