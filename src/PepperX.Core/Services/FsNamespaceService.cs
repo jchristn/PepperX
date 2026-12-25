@@ -148,6 +148,8 @@ namespace PepperX.Core.Services
             if (source.Kind != FsEntryKindEnum.File) throw new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' is not a file, so it cannot have another name.");
             if (await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) != null) throw AlreadyExists(targetPath);
             await Names.LinkAsync(container.Id, sourcePath, targetPath, token).ConfigureAwait(false);
+            // FP4.4: the new key is announced as a write of the object it names.
+            _Writes.AnnounceName(ObjectEventTypeEnum.Written, container, targetPath, await _Db.Extents.ReadActiveAsync(container.Id, targetPath, token).ConfigureAwait(false));
             return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
         }
 
@@ -165,7 +167,13 @@ namespace PepperX.Core.Services
             path = Trim(path);
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
             if (entry.Kind == FsEntryKindEnum.Directory) throw IsADirectory(path);
-            if (await Names.UnlinkNameAsync(container.Id, path, token).ConfigureAwait(false)) return;
+            if (await Names.UnlinkNameAsync(container.Id, path, token).ConfigureAwait(false))
+            {
+                // FP4.4: one name of an object with others went; the key is gone for every protocol, so it is announced.
+                Extent? row = entry.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false) : null;
+                _Writes.AnnounceName(ObjectEventTypeEnum.Deleted, container, path, row);
+                return;
+            }
             if (!await _Deletes.DeleteAsync(containerName, path, token).ConfigureAwait(false)) throw NotFound(path);
         }
 

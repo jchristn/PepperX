@@ -41,7 +41,20 @@ namespace PepperX.Core.Memory
         {
             get
             {
-                return _Payload;
+                if (_Payload != null) return _Payload;
+                return _Content != null ? _Content() : null;
+            }
+        }
+
+        /// <summary>
+        /// True for a value whose bytes are the object's stored content (inline or a piece list written through the file
+        /// data path), read on each use: its checksums and ETag are the object's, not computed from the value.
+        /// </summary>
+        public bool ContentBacked
+        {
+            get
+            {
+                return _Content != null;
             }
         }
 
@@ -105,6 +118,7 @@ namespace PepperX.Core.Memory
         private string? _Md5 = null;
 
         private readonly MemoryPayload? _Payload;
+        private readonly Func<MemoryPayload>? _Content;
         private readonly MemoryPayloadRecord? _Record;
         private readonly long _Length;
         private readonly long _ValueBytes;
@@ -144,6 +158,19 @@ namespace PepperX.Core.Memory
         {
             _Length = length < 0 ? 0 : length;
             _ValueBytes = MemoryAccountant.StringValueBytes(_Length);
+        }
+
+        /// <summary>
+        /// A value whose bytes are read from elsewhere when asked for (inline content or a piece list written through the
+        /// file data path, FILE_PROTOCOLS_PLAN.md FP4.1): <see cref="Payload"/> builds them on each use, so the engine reads the content any
+        /// protocol reads, and no second copy is kept.
+        /// </summary>
+        /// <param name="length">Length in bytes.</param>
+        /// <param name="content">Builds the payload.</param>
+        public MemoryStringValue(long length, Func<MemoryPayload> content)
+            : this(length)
+        {
+            _Content = content ?? throw new ArgumentNullException(nameof(content));
         }
 
         #endregion

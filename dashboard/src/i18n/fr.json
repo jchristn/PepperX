@@ -375,6 +375,7 @@
     "downloadPayload": "Télécharger la charge utile",
     "extentId": "Extent",
     "checksum": "SHA-256",
+    "etag": "ETag",
     "noMetadataObject": "Cet objet n'a pas d'objet de métadonnées.",
     "deleteConfirm": "Supprimer l'objet {{key}} ? Cette action est irréversible.",
     "empty": "Ce conteneur est vide.",
@@ -2920,7 +2921,9 @@
     "mode": "Mode",
     "owner": "Propriétaire (uid)",
     "group": "Groupe (gid)",
-    "modified": "Modifié"
+    "modified": "Modifié",
+    "linkCount": "Liens",
+    "changeCounter": "Compteur de modifications"
   },
   "keyRenames": {
     "title": "Clés renommées",

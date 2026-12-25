@@ -811,8 +811,8 @@ key's current value and again, atomically, when the write commits:
 | `If-None-Match: *` | the key has no current value | `412 PreconditionFailed` |
 | `If-Match: <etag>` | the current value's ETag is one of those listed (`*` matches any value) | `412 PreconditionFailed`, or `404 NotFound` when the key has no current value |
 
-- **The ETag** is the one S3 reports: the MD5 of a string written in one part, quoted or not, and the ETag of the
-  JSON envelope for a structured value.
+- **The ETag** is the one S3 reports: the MD5 of a string written in one part, quoted or not, the change-counter
+  tag of content written in place, and the ETag of the JSON envelope for a structured value.
 - **`409 Conflict`** answers a write whose condition held when it was checked but not when it committed, because
   another write or delete of the key committed in between; read again and retry.
 - `If-None-Match` with an ETag rather than `*` is `501 NotImplemented`. With `nooverwrite` the headers are not
@@ -849,7 +849,7 @@ Response headers for a string:
 | `x-pepperx-object-id` | The object's ID, stable across overwrites and shared by every version. See [File attributes](#file-attributes) |
 | `x-pepperx-file-mode`, `x-pepperx-file-uid`, `x-pepperx-file-gid`, `x-pepperx-file-mtime` | The object's permission bits (four octal digits), owner, group, and modification time (ISO 8601 UTC) |
 | `x-pepperx-change-counter` | The object's change counter, which every change, attributes included, raises |
-| `ETag` | The object's ETag, quoted: the value S3 reports (the content MD5; the `digest-N` ETag of a multipart object; the SHA-256 of a legacy object with no MD5). See [Conditional reads](#conditional-reads) |
+| `ETag` | The object's ETag, quoted: the value S3 reports (the content MD5; the `digest-N` ETag of a multipart object; the change-counter tag of content written in place; the SHA-256 of a legacy object with no MD5). See [Conditional reads](#conditional-reads) |
 | `Last-Modified` | Time of the object's last write, as an HTTP date (whole seconds); the value S3 reports |
 | `x-pepperx-sha256` | SHA-256 of the payload |
 | `x-pepperx-md5` | MD5 of the payload (the S3 ETag is derived from this); absent on legacy objects |
@@ -891,6 +891,9 @@ evaluator serves both protocols; the precedence table is in [`S3_API.md`](S3_API
   when any entry does. Dates compare at whole seconds; an invalid date is ignored.
 - **The values are S3's.** A string's `ETag` is the stored S3 ETag (multipart) or the content MD5, and its
   `Last-Modified` the time its bytes were last written (an update of its metadata, labels, or tags does not move it).
+  Content written in place through the file data path (inline or a piece list) has a change-counter ETag instead,
+  32 hex digits and `-0`, which every content change moves and a metadata, tag, or file attribute change or a
+  compaction leaves ([S3_API.md, A note on ETags](S3_API.md#a-note-on-etags)).
   A structured value compares the ETag of the JSON body the read sends (the MD5 of the rendered envelope, what S3
   reports), so any change to the value changes it; `offset` and `count` change the body and so the ETag.
 - **A missing key** is `404` (and a delete marker's version ID `405`) whatever the conditions.

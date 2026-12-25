@@ -375,6 +375,7 @@
     "downloadPayload": "Descargar carga",
     "extentId": "Extent",
     "checksum": "SHA-256",
+    "etag": "ETag",
     "noMetadataObject": "Este objeto no tiene objeto de metadatos.",
     "deleteConfirm": "¿Eliminar el objeto {{key}}? Esta acción no se puede deshacer.",
     "empty": "Este contenedor está vacío.",
@@ -2920,7 +2921,9 @@
     "mode": "Modo",
     "owner": "Propietario (uid)",
     "group": "Grupo (gid)",
-    "modified": "Modificado"
+    "modified": "Modificado",
+    "linkCount": "Enlaces",
+    "changeCounter": "Contador de cambios"
   },
   "keyRenames": {
     "title": "Claves renombradas",

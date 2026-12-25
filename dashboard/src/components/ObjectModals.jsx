@@ -208,8 +208,8 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
 }
 
 /**
- * An object's file attributes (FILE_PROTOCOLS_PLAN.md FP1.6), read-only: object ID, mode, owner, group, and
- * modified time. Renders nothing when the metadata carries no `FileAttributes` block (a structured value, a delete
+ * An object's file attributes (FILE_PROTOCOLS_PLAN.md FP1.6, FP4.7), read-only: object ID, mode, owner, group,
+ * modified time, link count, and change counter. Renders nothing when the metadata carries no `FileAttributes` block (a structured value, a delete
  * marker, or an older server).
  */
 export function FileAttributesDetail({ attributes }) {
@@ -231,6 +231,18 @@ export function FileAttributesDetail({ attributes }) {
         <dd className="mono">{attributes.Gid}</dd>
         <dt>{t('fileAttributes.modified')}</dt>
         <dd>{attributes.ModifiedUtc ? formatters.dateTime(attributes.ModifiedUtc) : null}</dd>
+        {attributes.LinkCount != null && (
+          <>
+            <dt>{t('fileAttributes.linkCount')}</dt>
+            <dd className="mono">{attributes.LinkCount}</dd>
+          </>
+        )}
+        {attributes.ChangeCounter != null && (
+          <>
+            <dt>{t('fileAttributes.changeCounter')}</dt>
+            <dd className="mono">{attributes.ChangeCounter}</dd>
+          </>
+        )}
       </dl>
     </>
   );
@@ -265,6 +277,14 @@ export function ObjectDetailBody({ detail, container, onExpiryChanged = null }) 
         <dd>
           <CopyableId value={detail.Sha256} truncate={24} />
         </dd>
+        {(detail.Etag || detail.Md5) && (
+          <>
+            <dt>{t('objects.etag')}</dt>
+            <dd>
+              <CopyableId value={detail.Etag || detail.Md5} truncate={24} />
+            </dd>
+          </>
+        )}
         <dt>{t('objects.created')}</dt>
         <dd title={formatters.dateTime(detail.CreatedUtc)}>{formatters.dateTime(detail.CreatedUtc)}</dd>
         <dt>{t('expiry.label')}</dt>

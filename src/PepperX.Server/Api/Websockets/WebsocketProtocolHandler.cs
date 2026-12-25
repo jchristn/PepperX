@@ -905,7 +905,10 @@ namespace PepperX.Server.Api.Websockets
                         ContentEncoding = handle.Extent.Attributes?.ContentEncoding,
                         ContentLanguage = handle.Extent.Attributes?.ContentLanguage,
                         CacheControl = handle.Extent.Attributes?.CacheControl,
-                        ExpiresHeader = handle.Extent.Attributes?.ExpiresHeader
+                        ExpiresHeader = handle.Extent.Attributes?.ExpiresHeader,
+                        // FP4.1, FP4.7: the entity tag S3 and REST report, and the file attributes, whatever the content form.
+                        Etag = S3.S3ProtocolHandler.ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256),
+                        FileAttributes = PepperX.Core.Models.FileAttributes.From(handle.Extent)
                     }, handle.Extent.Key));
                     response.DataBase64 = Convert.ToBase64String(ms.ToArray());
                     return response;

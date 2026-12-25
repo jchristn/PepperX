@@ -526,10 +526,16 @@ export interface ObjectReadResult {
   /** Version ID of the version read, from `x-pepperx-version-id`, or null when not reported. */
   versionId: string | null;
   /**
-   * The object's ETag, quoted, as REST sends it (the value S3 reports: the content MD5 of a string, or of a structured
-   * value's rendered envelope), or null when not reported (WebSocket reads).
+   * The object's ETag, quoted (the value S3 reports: the content MD5 of a string written whole, the multipart ETag, the
+   * change-counter tag of content written in place, or the MD5 of a structured value's rendered envelope). REST reads
+   * send it as a header; WebSocket reads of a string return it in the result, and the client quotes it.
    */
   etag?: string | null;
+  /**
+   * The string's file attributes (object ID, mode, owner, group, link count, times, change counter), as a WebSocket read
+   * returns them; null for a structured value and absent on REST reads (read them with `readObjectMetadata`).
+   */
+  fileAttributes?: FileAttributes | null;
   /** The time of the object's last write, from REST's `Last-Modified` (whole seconds), or null when not reported. */
   lastModifiedUtc?: Date | null;
   /**

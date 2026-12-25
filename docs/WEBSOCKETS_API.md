@@ -283,7 +283,9 @@ The user metadata and content header fields follow the [REST rules](REST_API.md#
 names are stored lowercase, the `pepperx-` prefix is reserved, user metadata is at most
 `Storage.MaxUserMetadataBytes` (default 2048) bytes (`413` over it), and a structured value with any of
 them is `400` with nothing written. `ObjectRead` of a string and `ObjectReadMetadata` return them, each
-version its own; `ObjectReadMetadata` also returns `ChecksumAlgorithm`, `ChecksumValue`,
+version its own; `ObjectRead` of a string also returns `Etag` (the value S3 reports, see
+[S3_API.md, A note on ETags](S3_API.md#a-note-on-etags)) and `FileAttributes` (object ID, mode, owner, group, link
+count, times, change counter), as `ObjectReadMetadata` does; `ObjectReadMetadata` also returns `ChecksumAlgorithm`, `ChecksumValue`,
 and `ChecksumType` (a string `ObjectWrite` stores a full-object CRC64NVME of its bytes, as an S3
 `PutObject` does; `S3.DefaultChecksumAlgorithm` `None` turns it off), and `PartCount` for an object
 assembled from a multipart upload. Each is omitted when unset.
@@ -720,10 +722,10 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 
 | `EventType` | Raised when |
 |---|---|
-| `Written` | A string is created or replaced on any protocol (including multipart completion), or a structured value is written whole (an envelope write, `RESTORE`). `Created` says whether the key is new, and `Command` is null |
+| `Written` | A string is created or replaced on any protocol (including multipart completion and a commit of bytes written in place through the file data path: a partial write, a truncation, or a new folder), or a structured value is written whole (an envelope write, `RESTORE`). A new hard link raises `Written` for its new name with `Created` true. `Created` says whether the key is new, and `Command` is null unless the writer names the change |
 | `Modified` | A structured value changes in place (`HSET`, `RPUSH`, `ZADD`, `JSON.SET`, `TS.ADD`, ...). `Command` names the change as Redis names it in keyspace notifications |
-| `MetadataUpdated` | Labels, tags, or the metadata object change |
-| `Deleted` | A key is deleted, including by container deletion, `FLUSHDB`, `FLUSHALL`, a command that empties a value, and Memory-mode eviction (`Reason` `Evicted`) |
+| `MetadataUpdated` | Labels, tags, or the metadata object change, or file attributes change (mode, owner, times; `Command` `setattr`) |
+| `Deleted` | A key is deleted, including by container deletion, `FLUSHDB`, `FLUSHALL`, a command that empties a value, Memory-mode eviction (`Reason` `Evicted`), and the removal of one name of a hard-linked file (the object stays under its other names) |
 | `ExpiryChanged` | An expiry is set, changed, or cleared after the write (`ExpiresUtc` is the new value, absent when cleared). Not raised when a condition was not met |
 | `Expired` | An expired key was removed. The key became invisible at its expiry time; this event reports its removal |
 | `BackupCreated`, `BackupDeleted`, `BackupRestored` | A backup was taken, deleted, or restored. `BackupId` and `Key` are the backup id, `ContainerName` the container (empty for a backup of all containers), and `SizeBytes` the bytes captured or restored. Each restored object also raises `Written` |
@@ -740,6 +742,10 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `BackupId` | Set on backup events only |
 | `SnapshotId` | Set on snapshot and clone events only: the snapshot's identifier (the C#, JavaScript, and Python SDKs expose it as `SnapshotId` / `snapshotId` / `snapshot_id`, and an event type an SDK does not know parses as unknown instead of being dropped) |
 | `NodeId` | The controller that made the change |
+
+Every committed change raises an event whichever protocol made it (REST, S3, WebSockets, MCP, RESP, or the file
+data path), with the full key. Two kinds of work change nothing a reader sees and raise none: compaction of a file's
+pieces (the bytes, ETag, and version stay the same) and bytes buffered by a file write that is not yet committed.
 
 For a key that is not valid UTF-8, `Key` is null and `KeyBase64` holds the key bytes; an event for
 the empty key has `"Key": ""`. The `KeyPrefix` filter is text and matches the key's UTF-8 bytes.

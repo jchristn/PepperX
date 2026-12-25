@@ -62,6 +62,7 @@ import {
   toVersioningState,
   versionQueryToWire,
   toExpiryResult,
+  toFileAttributes,
   attributesToWire,
   memoryUpdateToWire,
   toMemoryStatistics,
@@ -410,6 +411,8 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
       version: data.Version ?? 0,
       memberCount: data.MemberCount ?? 0,
       versionId: data.VersionId ?? null,
+      etag: data.Etag ? (String(data.Etag).startsWith('"') ? String(data.Etag) : `"${data.Etag}"`) : null,
+      fileAttributes: toFileAttributes(data.FileAttributes),
       notModified: false,
       ...toAttributeFields(data),
     };

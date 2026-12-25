@@ -314,6 +314,16 @@ rows, and a registration from the export adds them as `Retained`. A version 1 ex
 build, still restores: whole-object versions as before, and inline or piece-list versions through
 their rows in the database that took the backup. Into a database that never saw them, those are
 skipped with a warning and come back from the object manifests (see [`STORAGE.md`](STORAGE.md#object-content-and-manifests)).
+Version 3 (0.7.0) adds `Links` to the record of a file with more than one name (hard links): its other names, as full
+keys. Every version 2 record already carries the object's `ObjectId`.
+
+**What a restore brings back of a file (format 3).** A restore gives each restored object the record's object ID when
+that ID is free in the target, so a restore in place over the original (`ClearTarget`, or after the originals were
+deleted) brings back the same object IDs, and a restore beside the live originals (another `TargetContainer`) gives
+new ones. The file attributes (`Posix`: mode, owner, group, times) come back with each object. A symbolic link comes
+back as a link (its target is its content, as everywhere). A file with hard links comes back as one object under all
+of its names. Version 1 and 2 exports restore unchanged: their objects get object IDs, default file attributes where
+the record has none, and one name each.
 
 ---
 

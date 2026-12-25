@@ -96,5 +96,15 @@ namespace PepperX.Core.Database
         /// <param name="token">Cancellation token.</param>
         /// <returns>Keys.</returns>
         Task<List<string>> KeysUnderAsync(string containerId, string folderPrefix, string? afterKey, int limit, CancellationToken token = default);
+
+        /// <summary>
+        /// Every live name of an object in a container, as full keys in byte order (FILE_PROTOCOLS_PLAN.md FP4.6): one for most
+        /// objects, more for a file with hard links. Empty when the object has no name there.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Keys.</returns>
+        Task<List<string>> NamesOfAsync(string containerId, long objectId, CancellationToken token = default);
     }
 }

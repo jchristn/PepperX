@@ -130,7 +130,7 @@ namespace Test.Shared.ExternalClients
             if (!IsAvailable) throw new InvalidOperationException(SkipReason);
             await EnsureImageAsync(token).ConfigureAwait(false);
 
-            string containerName = "pepperx-ext-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            string containerName = ContainerPrefix() + Guid.NewGuid().ToString("N").Substring(0, 12);
             ProcessStartInfo info = BuildStartInfo(request, containerName, false);
             string commandLine = CommandLine(info);
             Stopwatch sw = Stopwatch.StartNew();
@@ -184,7 +184,7 @@ namespace Test.Shared.ExternalClients
             if (!IsAvailable) throw new InvalidOperationException(SkipReason);
             await EnsureImageAsync(token).ConfigureAwait(false);
 
-            string containerName = "pepperx-ext-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            string containerName = ContainerPrefix() + Guid.NewGuid().ToString("N").Substring(0, 12);
             ProcessStartInfo info = BuildStartInfo(request, containerName, true);
             Process process = new Process { StartInfo = info };
             process.Start();
@@ -303,6 +303,13 @@ namespace Test.Shared.ExternalClients
             Lazy<Task<string?>> pull = _Pulls.GetOrAdd(image, i => new Lazy<Task<string?>>(() => PullAsync(i)));
             string? failure = await pull.Value.WaitAsync(token).ConfigureAwait(false);
             if (failure != null) throw new InvalidOperationException(Tool + ": the pinned image " + image + " is not present and could not be pulled: " + failure);
+        }
+
+        private static string ContainerPrefix()
+        {
+            // A run beside others can name its client containers apart with PEPPERX_TEST_DOCKER_PREFIX.
+            string? prefix = Environment.GetEnvironmentVariable("PEPPERX_TEST_DOCKER_PREFIX");
+            return String.IsNullOrWhiteSpace(prefix) ? "pepperx-ext-" : prefix.Trim() + "ext-";
         }
 
         private static async Task<string?> PullAsync(string image)

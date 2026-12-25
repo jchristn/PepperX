@@ -375,6 +375,7 @@
     "downloadPayload": "ペイロードをダウンロード",
     "extentId": "エクステント",
     "checksum": "SHA-256",
+    "etag": "ETag",
     "noMetadataObject": "このオブジェクトにはメタデータオブジェクトがありません。",
     "deleteConfirm": "オブジェクト {{key}} を削除しますか？この操作は取り消せません。",
     "empty": "このコンテナーは空です。",
@@ -2920,7 +2921,9 @@
     "mode": "モード",
     "owner": "所有者 (uid)",
     "group": "グループ (gid)",
-    "modified": "更新日時"
+    "modified": "更新日時",
+    "linkCount": "リンク数",
+    "changeCounter": "変更カウンター"
   },
   "keyRenames": {
     "title": "名前変更されたキー",

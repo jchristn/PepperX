@@ -41,6 +41,12 @@ namespace PepperX.Core.Services
         public static string EmptyKeyMessage => "The empty key is reachable only over RESP and the command interface.";
 
         /// <summary>
+        /// The <c>Command</c> of the <c>MetadataUpdated</c> event a change of file attributes publishes (FILE_PROTOCOLS_PLAN.md
+        /// FP4.4), whatever protocol made it: <c>setattr</c>.
+        /// </summary>
+        public const string SetAttributesEventCommand = "setattr";
+
+        /// <summary>
         /// The data-type engine that restores structured versions (<see cref="RestoreVersionAsync"/>), or null on a node
         /// without one. Set once by the server after the engine is built.
         /// </summary>
@@ -972,8 +978,9 @@ namespace PepperX.Core.Services
                         newExtent = BuildExtent(container, key, existing.ContentType, result, metadataObject != null, labels, tags, header);
                         // FP1.9: file attributes sent with the metadata change in the same transaction.
                         newExtent.PosixUpdate = fileUpdate;
-                        // A piece list's entity tag names its object and change counter; the rewritten single extent has an MD5.
-                        newExtent.Etag = existing.ContentForm == ContentFormEnum.Pieces ? null : existing.Etag;
+                        // FP4.3: the bytes are the same, so the entity tag is too (S3 keeps the ETag across tag and metadata
+                        // changes), whatever form the content had: a piece list's change-counter tag stays as it was.
+                        newExtent.Etag = existing.Etag;
                         newExtent.ExpiresUtc = existing.ExpiresUtc;
                         // A metadata update rewrites the current version in place: it keeps its version ID and creates
                         // no new version (S3 tagging and metadata semantics).

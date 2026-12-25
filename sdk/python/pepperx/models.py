@@ -664,7 +664,9 @@ class ObjectReadResult:
     member_count: int = 0
     version_id: str | None = None
     etag: str | None = None
-    """The object's ETag, quoted, as REST sends it (the value S3 reports), or None when not reported."""
+    """The object's ETag, quoted (the value S3 reports: the MD5 of content written whole, the multipart ETag, or the
+    change-counter tag of content written in place). REST reads send it as a header; WebSocket reads of a string return it
+    in the result, and the client quotes it."""
     last_modified_utc: datetime | None = None
     """The time of the object's last write, from REST's ``Last-Modified`` (whole seconds, UTC), or None."""
     user_metadata: dict[str, str] = field(default_factory=dict)
@@ -680,6 +682,9 @@ class ObjectReadResult:
     not_modified: bool = False
     """True when a conditional read (``if_none_match`` or ``if_modified_since``) answered ``304 Not Modified``: ``data``
     is empty and only ``etag``, ``last_modified_utc``, and ``version_id`` are filled."""
+    file_attributes: FileAttributes | None = None
+    """The string's file attributes (object ID, mode, owner, group, link count, times, change counter), as a WebSocket
+    read returns them; None for a structured value and on REST reads (read them with ``read_object_metadata``)."""
 
 
 @dataclass

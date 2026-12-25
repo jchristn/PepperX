@@ -736,9 +736,12 @@ namespace PepperX.Core.Services
                 {
                     if (r.State == ExtentStateEnum.Active && !r.IsDeleteMarker && !IsExpired(r, now)) current.Add(r.Key);
                 }
+                Dictionary<string, Extent> byKey = new Dictionary<string, Extent>(StringComparer.Ordinal);
+                foreach (Extent e in live.Objects) byKey[e.Key] = e;
                 foreach (string key in keys)
                 {
                     if (current.Contains(key)) continue;
+                    if (await IsLinkToHeldObjectAsync(methods, container, snapshot, byKey[key], key, token).ConfigureAwait(false)) continue;
                     if (dryRun)
                     {
                         result.KeysDeleted++;
@@ -807,6 +810,25 @@ namespace PepperX.Core.Services
                 + result.KeysDeleted + " deleted, " + result.KeysUnchanged + " unchanged, " + result.Failed + " failed");
             Publish(ObjectEventTypeEnum.SnapshotRolledBack, container.Id, container.Name, snapshot.Id, snapshot.Name, null);
             return result;
+        }
+
+        /// <summary>
+        /// Whether a live name the snapshot does not hold is another name (a hard link, FILE_PROTOCOLS_PLAN.md FP4.5) of an
+        /// object the snapshot holds under one of its other names. A snapshot records each object under its stored key, so
+        /// such a name is kept by a rollback rather than deleted.
+        /// </summary>
+        private async Task<bool> IsLinkToHeldObjectAsync(ISnapshotMethods methods, Container container, Snapshot snapshot, Extent live, string key, CancellationToken token)
+        {
+            if (_Db.Namespace == null || live.ObjectId <= 0 || live.Posix == null || live.Posix.LinkCount <= 1) return false;
+            List<string> names = await _Db.Namespace.NamesOfAsync(container.Id, live.ObjectId, token).ConfigureAwait(false);
+            names.RemoveAll(n => String.Equals(n, key, StringComparison.Ordinal));
+            if (names.Count == 0) return false;
+            List<BackupObjectRecord> held = await methods.ReadEntriesOfKeysAsync(snapshot.Id, names, token).ConfigureAwait(false);
+            foreach (BackupObjectRecord r in held)
+            {
+                if (r.State == ExtentStateEnum.Active && !r.IsDeleteMarker && r.ObjectId == live.ObjectId) return true;
+            }
+            return false;
         }
 
         private static void AddChange(SnapshotRollbackResult result, string key, SnapshotRollbackChangeEnum change)

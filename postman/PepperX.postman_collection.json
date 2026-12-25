@@ -1878,7 +1878,7 @@
                     }
                   ]
                 },
-                "description": "Full metadata including labels, tags, and the freeform object, without transferring the payload. Responses carry ValueType and Version (String for a payload written here); reads also return the x-pepperx-value-type and x-pepperx-version headers."
+                "description": "Full metadata including labels, tags, and the freeform object, without transferring the payload. Responses carry ValueType and Version (String for a payload written here); reads also return the x-pepperx-value-type and x-pepperx-version headers. A string also carries its FileAttributes, object ID included (FP4.7: the same block on every protocol). Etag appears when the S3 ETag is not the MD5: a multipart ETag, or the change-counter tag (32 hex digits and -0) of content written in place through the file data path."
               },
               "response": [
                 {
@@ -1892,7 +1892,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Key\": \"metrics/cpu.json\",\n  \"ExtentId\": \"ext_mxbr9msx_bvFj57Gh6Z1\",\n  \"ContainerId\": \"ctr_mxbr9mnv_ghVVXfNirye\",\n  \"ContainerName\": \"newman-1796556353-38910\",\n  \"SizeBytes\": 12,\n  \"Sha256\": \"51012239f2e0426814a3616a9bd9d0b0d163e8644a965de8e9ef3a6e0eb6cd35\",\n  \"Md5\": \"e88a102d8ae7cb67f04b117c09184750\",\n  \"ContentType\": \"application/json\",\n  \"Labels\": [\n    \"metric\",\n    \"cpu\"\n  ],\n  \"Tags\": {\n    \"resolution\": \"1m\"\n  },\n  \"Object\": {\n    \"pipeline\": \"ingest\",\n    \"attempt\": 1\n  },\n  \"HasMetadataObject\": true,\n  \"ExpiresUtc\": \"2026-12-06T12:25:54.225142Z\",\n  \"ValueType\": \"String\",\n  \"Version\": 3,\n  \"MemberCount\": 0,\n  \"MemberBytes\": 0,\n  \"CreatedUtc\": \"2026-12-06T11:25:54.225790Z\"\n}",
+                  "body": "{\n  \"Key\": \"metrics/cpu.json\",\n  \"ExtentId\": \"ext_mxbr9msx_bvFj57Gh6Z1\",\n  \"ContainerId\": \"ctr_mxbr9mnv_ghVVXfNirye\",\n  \"ContainerName\": \"newman-1796556353-38910\",\n  \"SizeBytes\": 12,\n  \"Sha256\": \"51012239f2e0426814a3616a9bd9d0b0d163e8644a965de8e9ef3a6e0eb6cd35\",\n  \"Md5\": \"e88a102d8ae7cb67f04b117c09184750\",\n  \"ContentType\": \"application/json\",\n  \"Labels\": [\n    \"metric\",\n    \"cpu\"\n  ],\n  \"Tags\": {\n    \"resolution\": \"1m\"\n  },\n  \"Object\": {\n    \"pipeline\": \"ingest\",\n    \"attempt\": 1\n  },\n  \"HasMetadataObject\": true,\n  \"ExpiresUtc\": \"2026-12-06T12:25:54.225142Z\",\n  \"ValueType\": \"String\",\n  \"Version\": 3,\n  \"MemberCount\": 0,\n  \"MemberBytes\": 0,\n  \"CreatedUtc\": \"2026-12-06T11:25:54.225790Z\",\n  \"FileAttributes\": {\n    \"ObjectId\": 4711,\n    \"Kind\": \"File\",\n    \"Mode\": \"0644\",\n    \"Uid\": 0,\n    \"Gid\": 0,\n    \"LinkCount\": 1,\n    \"AccessedUtc\": \"2026-12-06T11:25:54.2257900Z\",\n    \"ModifiedUtc\": \"2026-12-06T11:25:54.2257900Z\",\n    \"ChangedUtc\": \"2026-12-06T11:25:54.2257900Z\",\n    \"BirthUtc\": \"2026-12-06T11:20:01.0000000Z\",\n    \"ChangeCounter\": 3,\n    \"DosAttributes\": []\n  }\n}",
                   "originalRequest": {
                     "method": "GET",
                     "header": [],
@@ -1929,7 +1929,8 @@
                       "const m = pm.response.json();",
                       "pm.test(\"ValueType is String\", function () { pm.expect(m.ValueType).to.eql(\"String\"); });",
                       "pm.test(\"Version is a number\", function () { pm.expect(m.Version).to.be.a(\"number\"); });",
-                      "pm.test(\"Labels are set\", function () { pm.expect(m.Labels).to.include(\"metric\"); });"
+                      "pm.test(\"Labels are set\", function () { pm.expect(m.Labels).to.include(\"metric\"); });",
+                      "pm.test(\"FileAttributes carry the object ID\", function () { pm.expect(m.FileAttributes.ObjectId).to.be.above(0); pm.expect(m.FileAttributes.Mode).to.match(/^[0-7]{4}$/); });"
                     ]
                   }
                 }

@@ -979,6 +979,17 @@ namespace PepperX.Core.Database.Memory.Implementations
                     value = new MemoryStringValue(record);
                     objectBytes = record.ObjectBytes;
                 }
+                else if (metadata.ContentForm == ContentFormEnum.Inline)
+                {
+                    // FP4.1: content written through the file data path reads the same over RESP as over any protocol.
+                    byte[] inline = metadata.InlineContent ?? Array.Empty<byte>();
+                    value = new MemoryStringValue(inline.LongLength, () => MemoryPayload.FromBytes(inline));
+                }
+                else if (metadata.ContentForm == ContentFormEnum.Pieces)
+                {
+                    Extent pieces = metadata;
+                    value = new MemoryStringValue(extent.SizeBytes, () => Materialize(pieces));
+                }
                 else
                 {
                     value = new MemoryStringValue(extent.SizeBytes);
@@ -995,6 +1006,24 @@ namespace PepperX.Core.Database.Memory.Implementations
             // writer set one to keep (FP2.5, FP2.6, FP2.7).
             if (metadata.ContentForm == ContentFormEnum.Pieces && !extent.ExplicitEtag) metadata.Etag = Helpers.ContentEtag.For(metadata.ObjectId, entry.Version);
             return entry;
+        }
+
+        // FP4.1: the bytes of a piece list, holes as zeros, for the engine's commands (RESP GET, GETRANGE, APPEND and the rest),
+        // which read a payload. Built on each use from the pieces' immutable payloads.
+        private static MemoryPayload Materialize(Extent extent)
+        {
+            if (extent.SizeBytes > Array.MaxLength) throw new InsufficientStorageException("Key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' is too large to read as one value.");
+            byte[] bytes = new byte[extent.SizeBytes];
+            if (extent.StoredPieces != null)
+            {
+                foreach (ContentPiece piece in extent.StoredPieces)
+                {
+                    if (piece.MemorySource == null || piece.ObjectOffset >= bytes.LongLength) continue;
+                    long take = Math.Min(piece.Length, bytes.LongLength - piece.ObjectOffset);
+                    piece.MemorySource.Read(piece.ExtentOffset, bytes.AsSpan((int)piece.ObjectOffset, (int)take));
+                }
+            }
+            return MemoryPayload.Adopt(bytes);
         }
 
         // FP1.8: in memory a piece holds the immutable payload it reads, so no file needs keeping for it. The payload of a

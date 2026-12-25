@@ -408,6 +408,7 @@ namespace PepperX.Core.Services
                 }
 
                 DateTime now = DateTime.UtcNow;
+                List<KeyValuePair<Container, BackupObjectRecord>> linked = new List<KeyValuePair<Container, BackupObjectRecord>>();
                 foreach (BackupObjectRecord obj in selected)
                 {
                     token.ThrowIfCancellationRequested();
@@ -435,7 +436,11 @@ namespace PepperX.Core.Services
 
                     try
                     {
-                        if (obj.ValueType == ValueTypeEnum.String) await RestoreStringAsync(backups, obj, target, token).ConfigureAwait(false);
+                        if (obj.ValueType == ValueTypeEnum.String)
+                        {
+                            await RestoreStringAsync(backups, obj, target, token).ConfigureAwait(false);
+                            if (obj.Links != null && obj.Links.Count > 0 && obj.State == ExtentStateEnum.Active) linked.Add(new KeyValuePair<Container, BackupObjectRecord>(target, obj));
+                        }
                         else
                         {
                             await RestoreStructuredAsync(backups, obj, target, token).ConfigureAwait(false);
@@ -450,6 +455,8 @@ namespace PepperX.Core.Services
                         Warn(result.Warnings, "Key '" + RedisKeyCodec.Display(obj.Key) + "' into container '" + target.Name + "' could not be restored: " + ex.Message);
                     }
                 }
+
+                await RestoreLinksAsync(linked, result, token).ConfigureAwait(false);
 
                 ok = true;
                 result.DurationMs = Stopwatch.GetElapsedTime(ts).TotalMilliseconds;
@@ -884,7 +891,10 @@ namespace PepperX.Core.Services
                 Attributes = ObjectAttributes.CloneOrNull(obj.Attributes),
                 // FP1.9: the record's file attributes (the defaults for a record without them), not the target key's.
                 Posix = obj.Posix?.Clone() ?? PosixAttributes.Defaults,
-                PosixExplicit = true
+                PosixExplicit = true,
+                // FP4.6: the object ID the record holds, which the database gives the restored object when no other object has
+                // it (an object restored where it was keeps its NFS file handles); else the key's own, or a new one.
+                ObjectId = obj.ObjectId
             };
 
             // V5.2: in an enabled target a restored version keeps its version ID unless the key already has it.
@@ -915,7 +925,61 @@ namespace PepperX.Core.Services
                 Extent? old = await _Db.Extents.ReadByIdAsync(oldId, token).ConfigureAwait(false);
                 if (old != null) await _Deletes.FinishTombstonedAsync(old, token).ConfigureAwait(false);
             }
+            await RestoreNameKindAsync(obj, target, token).ConfigureAwait(false);
             PublishWritten(target, obj.Key, restored.Id, restored.SizeBytes, restored.ExpiresUtc, ValueTypeEnum.String);
+        }
+
+        /// <summary>
+        /// A symbolic link is a string whose content is its target, marked by its content type; its entry is marked again so the
+        /// file protocols see a link, not a file (FILE_PROTOCOLS_PLAN.md FP4.6).
+        /// </summary>
+        private async Task RestoreNameKindAsync(BackupObjectRecord obj, Container target, CancellationToken token)
+        {
+            if (_Db.Namespace == null || !String.Equals(obj.ContentType, PepperX.Core.Database.Memory.MemoryNamespaceMethods.SymlinkContentType, StringComparison.Ordinal)) return;
+            if (obj.SizeBytes <= 0 || obj.SizeBytes > Constants.MaxSymlinkTargetBytes) return;
+            Extent? live = await _Db.Extents.ReadActiveAsync(target.Id, obj.Key, token).ConfigureAwait(false);
+            if (live == null) return;
+            await using (ExtentPayloadStream payload = await _Content.OpenAsync(live, null, null, false, token).ConfigureAwait(false))
+            using (MemoryStream ms = new MemoryStream())
+            {
+                await payload.CopyToAsync(ms, token).ConfigureAwait(false);
+                await _Db.Namespace.MarkSymlinkAsync(target.Id, obj.Key, Encoding.UTF8.GetString(ms.ToArray()), token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Give restored objects the other names their records hold (hard links, export format 3), once every record is restored,
+        /// so each name's folder exists. A name that is taken by another object is left alone, with a warning.
+        /// </summary>
+        private async Task RestoreLinksAsync(List<KeyValuePair<Container, BackupObjectRecord>> linked, BackupRestoreResult result, CancellationToken token)
+        {
+            if (_Db.Namespace == null) return;
+            foreach (KeyValuePair<Container, BackupObjectRecord> pair in linked)
+            {
+                foreach (string name in pair.Value.Links ?? new List<string>())
+                {
+                    token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        FsEntry? existing = await _Db.Namespace.LookupAsync(pair.Key.Id, name, token).ConfigureAwait(false);
+                        FsEntry? source = await _Db.Namespace.LookupAsync(pair.Key.Id, pair.Value.Key, token).ConfigureAwait(false);
+                        if (source == null) continue;
+                        if (existing != null)
+                        {
+                            if (existing.ObjectId == source.ObjectId) continue;
+                            // A restore without ClearTarget replaces what the backup names: the name goes back to the restored object.
+                            if (existing.Kind != FsEntryKindEnum.File) throw new InvalidOperationException("the name is a " + existing.Kind + ".");
+                            await _Deletes.DeleteAsync(pair.Key.Name, name, token).ConfigureAwait(false);
+                        }
+                        await _Db.Namespace.LinkAsync(pair.Key.Id, pair.Value.Key, name, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        result.Failed++;
+                        Warn(result.Warnings, "The hard link '" + RedisKeyCodec.Display(name) + "' of key '" + RedisKeyCodec.Display(pair.Value.Key) + "' in container '" + pair.Key.Name + "' could not be restored: " + ex.Message);
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -1296,6 +1360,15 @@ namespace PepperX.Core.Services
                 if (_Writer == null) throw new InvalidOperationException("The export is not open.");
                 if (!_First) await _Writer.WriteAsync(",").ConfigureAwait(false);
                 _First = false;
+                // FP4.6 (format 3): a current file with more than one name records the others, so a restore brings back every
+                // hard link of it as one object. Only such files cost the lookup.
+                if (record.ValueType == ValueTypeEnum.String && !record.IsDeleteMarker && record.State == ExtentStateEnum.Active
+                    && record.Posix != null && record.Posix.LinkCount > 1 && record.ObjectId > 0 && _Owner._Db.Namespace != null)
+                {
+                    List<string> names = await _Owner._Db.Namespace.NamesOfAsync(record.ContainerId, record.ObjectId, token).ConfigureAwait(false);
+                    names.RemoveAll(n => String.Equals(n, record.Key, StringComparison.Ordinal));
+                    if (names.Count > 0) record.Links = names;
+                }
                 await _Writer.WriteAsync(_Owner._Serializer.SerializeJson(record) ?? "{}").ConfigureAwait(false);
                 ContainerIds.Add(record.ContainerId);
             }

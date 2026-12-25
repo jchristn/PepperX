@@ -14,12 +14,14 @@ namespace PepperX.Core.Models
 
         /// <summary>
         /// The format version this release writes. Version 2 (0.7.0) adds the bytes of inline versions and the piece lists
-        /// of piece-list versions to their records; version 1 exports still restore.
+        /// of piece-list versions to their records; version 3 (0.7.0, FILE_PROTOCOLS_PLAN.md FP4.6) adds the other names of
+        /// hard-linked files, and a restore gives each object the object ID its record holds when that ID is free. Exports of
+        /// versions 1 and 2 still restore unchanged.
         /// </summary>
-        public const int CurrentFormatVersion = 2;
+        public const int CurrentFormatVersion = 3;
 
         /// <summary>
-        /// Export format version: 1 or 2 (an export without the field reads as 1). A version 1 export has no content for
+        /// Export format version: 1, 2, or 3 (an export without the field reads as 1). A version 1 export has no content for
         /// inline or piece-list versions, which then restore only into the database that took the backup.
         /// </summary>
         public int FormatVersion { get; set; } = 1;
