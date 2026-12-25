@@ -157,7 +157,8 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
 - **Other protocols:** they see an NFS write once it is committed, or once the file is closed. NFS sees writes made
   over every other protocol at once.
 - **Times and size:** a file's mtime, ctime, and size reflect uncommitted writes to NFS clients.
-- **Folder times:** a folder's mtime and ctime change when an entry is created, linked, removed, or renamed in it.
+- **Folder times:** a folder's mtime and ctime change when an entry is created, linked, removed, or renamed in it,
+  the container's root folder included; the root also takes chmod, chown, and times.
 - **Change attribute and fileid:** the v4 change attribute comes from the object's change time. The fileid is the
   object ID, so it is stable across nodes and restarts.
 
@@ -247,7 +248,7 @@ The node refuses to start in these cases:
 
 NFS works in Memory mode with these differences:
 
-- Hard links are refused (`NFS3ERR_NOTSUPP`, `NFS4ERR_NOTSUPP`), as on the filesystem API.
+- Hard links work as in Durable mode; they last until the process ends, like everything else in Memory mode.
 - Filehandles go stale on restart unless `PEPPERX_NFS_FILE_HANDLE_SECRET` is set.
 - There is no second node, so there is no cross-node grace.
 

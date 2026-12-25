@@ -247,16 +247,18 @@ namespace PepperX.Core.Nfs
             Container container = served.Container;
             if (record.Row == null)
             {
+                FsRootAttributes? root = record.RootAttributes;
                 return new PosixAttributes
                 {
-                    Mode = container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode,
-                    Uid = container.DefaultUid ?? _Settings.Files.DefaultUid,
-                    Gid = container.DefaultGid ?? _Settings.Files.DefaultGid,
+                    Mode = root?.Mode ?? container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode,
+                    Uid = root?.Uid ?? container.DefaultUid ?? _Settings.Files.DefaultUid,
+                    Gid = root?.Gid ?? container.DefaultGid ?? _Settings.Files.DefaultGid,
                     LinkCount = _DirectoryLinks,
-                    AccessedUtc = container.CreatedUtc,
-                    ModifiedUtc = container.CreatedUtc,
-                    ChangedUtc = container.CreatedUtc,
-                    BirthUtc = container.CreatedUtc
+                    AccessedUtc = root?.AccessedUtc ?? container.CreatedUtc,
+                    ModifiedUtc = root?.ModifiedUtc ?? container.CreatedUtc,
+                    ChangedUtc = root?.ChangedUtc ?? container.CreatedUtc,
+                    BirthUtc = container.CreatedUtc,
+                    DosAttributes = root?.DosAttributes ?? PosixAttributes.DosArchive
                 };
             }
             PosixAttributes? stored = record.Row.Posix;

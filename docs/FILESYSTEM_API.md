@@ -7,8 +7,8 @@ names, rename a file or a whole folder without moving data, give a file a second
 and commit buffered writes. NFS and SMB on a node (later 0.7.0 items) use the same calls.
 
 The routes live under `/v1.0/containers/{container}/fs` on the REST port (8000 by default), are listed in
-`/openapi.json` under the **Files** tag, and have WebSocket and MCP forms (below). Both modes serve them; Memory mode
-refuses hard links.
+`/openapi.json` under the **Files** tag, and have WebSocket and MCP forms (below). Both modes serve them, hard links
+included.
 
 ## Contents
 
@@ -111,7 +111,10 @@ none, so a link answers as itself. A missing part is `404 NotFound` with `Contex
   `409 IsADirectory`, on a link or structured value `409 NotAFile`. A truncate is a new version in a versioned container.
 - Read-only fields (`ObjectId`, `LinkCount`, `ChangedUtc`, and the rest) and unknown fields are refused with 400.
 - `If-Match: "<etag>"` changes nothing unless the ETag matches (`412 PreconditionFailed`).
-- The container's root folder has no attributes of its own; `PATCH /objects/root` is 400.
+- The container's root folder takes `Mode`, `Uid`, `Gid`, `AccessedUtc`, `ModifiedUtc`, and `DosAttributes` like any folder
+  (`PATCH /objects/root`). Attributes nobody set are the container's defaults (default folder mode, owner, and group; the
+  container's creation time). Its `ModifiedUtc` and `ChangedUtc` move whenever a name directly in it is created, linked,
+  renamed, or removed, as for any folder, and its `ChangeCounter` counts those changes.
 
 ## Listing a folder
 
@@ -192,8 +195,7 @@ is `409 AlreadyExists` unless `Replace` is true; then a file replaces a file and
 Moving a folder below itself is `409 RenameCycle`. The answer gives `ObjectId`, `ParentId`, `Name`, `Path`, and
 `ReplacedObjectId` when something was replaced.
 
-`POST /link` gives a file another name (Durable mode; Memory mode keeps one name per object and answers
-`409 NotSupportedInMode`):
+`POST /link` gives a file another name, in both modes:
 
 ```json
 { "ObjectId": 4711, "TargetPath": "latest.csv" }
@@ -251,7 +253,6 @@ Every error answer is the usual `{ "Error", "Message", "StatusCode", "Context" }
 | `NotEmpty` | 409 | Removing or replacing a folder that has names |
 | `RenameCycle` | 409 | Moving a folder below itself |
 | `NameCaseConflict` | 409 | A name that differs only in case in a case-insensitive container |
-| `NotSupportedInMode` | 409 | A hard link in Memory mode |
 | `LockConflict`, `ShareModeConflict` | 409 | The internal state routes |
 | `PreconditionFailed` | 412 | `If-Match` does not match |
 | `TooLarge` | 413 | A write body over 64 MiB, or a path over `Storage.MaxKeyBytes` (a folder's key counts its trailing `/`) |

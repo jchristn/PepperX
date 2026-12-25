@@ -343,7 +343,7 @@ namespace PepperX.Core.Services
             path = Trim(path);
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
             if (entry.Kind != FsEntryKindEnum.Directory) return await _Writes.SetAttributesAsync(containerName, path, update, false, token).ConfigureAwait(false);
-            if (path.Length == 0) throw new ArgumentException("The root folder has no attributes of its own.");
+            if (path.Length == 0) throw new ArgumentException("The root folder has no version row; change its attributes with SetRootAttributesAsync.");
             string key = path + "/";
             try
             {
@@ -359,6 +359,34 @@ namespace PepperX.Core.Services
                 }
                 return await _Writes.SetAttributesAsync(containerName, key, update, false, token).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Change the attributes of the container's root folder (FILE_PROTOCOLS_PLAN.md FP3.12): mode, owner, group, access and
+        /// modification times, Windows attributes. The root has no version row; its attributes are kept apart, and the ones
+        /// nobody changed stay the container's defaults.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="update">Attributes to change; a property left out keeps its value.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The root's attributes afterwards.</returns>
+        /// <exception cref="ArgumentException">A read-only property is set, or a value is out of range.</exception>
+        public async Task<FsRootAttributes> SetRootAttributesAsync(string containerName, PepperX.Core.Models.FileAttributes update, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            // The same checks as any object's attributes: read-only properties and values out of range are refused.
+            update.ApplyTo(PosixAttributes.Defaults);
+            FsRootAttributes change = new FsRootAttributes
+            {
+                Mode = update.Mode != null ? PepperX.Core.Models.FileAttributes.ParseMode(update.Mode) : null,
+                Uid = update.Uid,
+                Gid = update.Gid,
+                DosAttributes = update.DosAttributes != null ? PepperX.Core.Models.FileAttributes.ParseDos(update.DosAttributes) : null,
+                AccessedUtc = update.AccessedUtc,
+                ModifiedUtc = update.ModifiedUtc
+            };
+            return await Names.UpdateRootAttributesAsync(container.Id, change, DateTime.UtcNow, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -405,10 +433,15 @@ namespace PepperX.Core.Services
 
         // POSIX: creating, linking, removing, or renaming a name changes its folder's mtime and ctime, which NFS and SMB clients
         // use to revalidate cached listings. Only a folder with a key of its own carries attributes: an implicit folder is not
-        // made explicit here (it would outlive its last name), and the root has no attributes of its own.
+        // made explicit here (it would outlive its last name). The root keeps its attributes apart (FP3.12).
         private async Task TouchFolderAsync(string containerName, string folder, CancellationToken token)
         {
-            if (folder.Length == 0) return;
+            if (folder.Length == 0)
+            {
+                Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+                await Names.TouchRootAsync(container.Id, DateTime.UtcNow, token).ConfigureAwait(false);
+                return;
+            }
             try
             {
                 await _Writes.SetAttributesAsync(containerName, folder + "/", new PepperX.Core.Models.FileAttributes { ModifiedUtc = DateTime.UtcNow }, false, token).ConfigureAwait(false);

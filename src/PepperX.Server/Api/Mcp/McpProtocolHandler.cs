@@ -631,19 +631,19 @@ namespace PepperX.Server.Api.Mcp
             {
                 id = Prop("string", "Job identifier (job_...).")
             }, "id"), async (a, ct) =>
-                Ok(await RequireStorage().JobAdmin.ReadAsync(RequireArg(a.Id, "id"), ct).ConfigureAwait(false)));
+                Ok(await RequireStorage().JobAdmin.ReadAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
 
             Reg("pepperx_job_cancel", "Cancel a background job whose kind allows it. A Rename or DeferredDelete job cannot be cancelled: it would leave its work half done, so it answers Conflict. A Completed or Cancelled job answers Conflict too.", Schema(new
             {
                 id = Prop("string", "Job identifier (job_...).")
             }, "id"), async (a, ct) =>
-                Ok(await RequireStorage().JobAdmin.CancelAsync(RequireArg(a.Id, "id"), ct).ConfigureAwait(false)));
+                Ok(await RequireStorage().JobAdmin.CancelAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
 
             Reg("pepperx_job_retry", "Queue a Failed background job again, from the last step it committed. A Queued or Running job answers Conflict: it goes on by itself.", Schema(new
             {
                 id = Prop("string", "Job identifier (job_...).")
             }, "id"), async (a, ct) =>
-                Ok(await RequireStorage().JobAdmin.RetryAsync(RequireArg(a.Id, "id"), ct).ConfigureAwait(false)));
+                Ok(await RequireStorage().JobAdmin.RetryAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
 
             Reg("pepperx_job_summary", "Open background jobs at a glance: per kind the Queued, Running, and Failed counts, LagSeconds (the age of the oldest open job), and UnitsPerSecond; then Pending, Failed, and the largest lag over every kind.", SchemaNoArgs(), async (a, ct) =>
                 Ok(await RequireStorage().JobAdmin.SummaryAsync(ct).ConfigureAwait(false)));
@@ -662,13 +662,13 @@ namespace PepperX.Server.Api.Mcp
                 cron = Prop("string", "Five-field cron expression (minute hour day-of-month month day-of-week), in UTC. Not with intervalSeconds."),
                 reset = Prop("boolean", "Return the schedule to its defaults. Alone.")
             }, "schedule"), async (a, ct) =>
-                Ok(await RequireStorage().JobAdmin.UpdateScheduleAsync(RequireArg(a.Schedule, "schedule"), new JobScheduleUpdateRequest { Enabled = a.Enabled, IntervalSeconds = a.IntervalSeconds, Cron = a.Cron, Reset = a.Reset }, ct).ConfigureAwait(false)));
+                Ok(await RequireStorage().JobAdmin.UpdateScheduleAsync(RequireNonEmptyArg(a.Schedule, "schedule"), new JobScheduleUpdateRequest { Enabled = a.Enabled, IntervalSeconds = a.IntervalSeconds, Cron = a.Cron, Reset = a.Reset }, ct).ConfigureAwait(false)));
 
             Reg("pepperx_job_schedule_run", "Enqueue a job schedule's job now, outside its timing. Returns the job (its ScheduleId names the schedule); when the schedule's last job is still open, that job is returned instead of a second one.", Schema(new
             {
                 schedule = Prop("string", "Schedule identifier (jsc_...) or name, such as expiry-sweep.")
             }, "schedule"), async (a, ct) =>
-                Ok(await RequireStorage().JobAdmin.RunScheduleNowAsync(RequireArg(a.Schedule, "schedule"), ct).ConfigureAwait(false)));
+                Ok(await RequireStorage().JobAdmin.RunScheduleNowAsync(RequireNonEmptyArg(a.Schedule, "schedule"), ct).ConfigureAwait(false)));
 
             Reg("pepperx_liveness_list", "List the in-process loops of this controller (jobs.scheduler, jobs.monitor, files.handle-lease) with State (Healthy, Degraded, Stalled, Stopped), the last tick, seconds since it, ticks, failures, and the last error. Use it when jobs or schedules seem not to move.", SchemaNoArgs(), (a, ct) =>
                 Task.FromResult(Ok(RequireStorage().JobAdmin.ListLiveness())));
@@ -694,7 +694,7 @@ namespace PepperX.Server.Api.Mcp
             return parsed;
         }
 
-        private static string RequireArg(string? value, string name)
+        private static string RequireNonEmptyArg(string? value, string name)
         {
             if (String.IsNullOrEmpty(value)) throw new ArgumentException(name + " is required.");
             return value;

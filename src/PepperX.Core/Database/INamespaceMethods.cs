@@ -1,5 +1,6 @@
 namespace PepperX.Core.Database
 {
+    using System;
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
@@ -136,5 +137,36 @@ namespace PepperX.Core.Database
         /// <param name="token">Cancellation token.</param>
         /// <returns>The path without a trailing '/', or null.</returns>
         Task<string?> PathOfAsync(string containerId, long objectId, CancellationToken token = default);
+
+        /// <summary>
+        /// The attributes of the container's root folder that differ from the container's defaults (FILE_PROTOCOLS_PLAN.md
+        /// FP3.12), or null when nothing changed them.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The attributes, or null.</returns>
+        Task<FsRootAttributes?> ReadRootAttributesAsync(string containerId, CancellationToken token = default);
+
+        /// <summary>
+        /// Change attributes of the container's root folder: each non-null property of <paramref name="update"/> (mode, owner,
+        /// group, Windows attributes, access and modification times) replaces the stored value; the change time becomes
+        /// <paramref name="nowUtc"/> and the change counter goes up by one.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="update">Attributes to change; <see cref="FsRootAttributes.ChangedUtc"/> and the counter are ignored.</param>
+        /// <param name="nowUtc">The time of the change.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The attributes afterwards.</returns>
+        Task<FsRootAttributes> UpdateRootAttributesAsync(string containerId, FsRootAttributes update, DateTime nowUtc, CancellationToken token = default);
+
+        /// <summary>
+        /// Record a change of the root folder's names (a name created, linked, removed, or renamed in it): its modification and
+        /// change times become <paramref name="nowUtc"/> and its change counter goes up by one, as POSIX does for any folder.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="nowUtc">The time of the change.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        Task TouchRootAsync(string containerId, DateTime nowUtc, CancellationToken token = default);
     }
 }

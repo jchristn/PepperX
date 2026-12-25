@@ -522,6 +522,52 @@ namespace Test.Shared.Suites
                         await RefusedWithAsync(ApiErrorEnum.NotFound, () => stack.Namespace.SetAttributesAsync(c, "none", new PepperX.Core.Models.FileAttributes { Mode = "0600" }, ct)).ConfigureAwait(false);
                     }),
 
+                    DbTest.StackCase(SuiteId, "RootFolderAttributes", "The container root's mtime and ctime move when a name in it is created, linked, renamed, or removed, and its attributes can be set (FP3.12)", async (stack, ct) =>
+                    {
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                        Check.True(await stack.Db.Namespace!.ReadRootAttributesAsync(cid, ct).ConfigureAwait(false) == null, "a new container's root has its defaults and no row");
+
+                        DateTime before = DateTime.UtcNow.AddSeconds(-1);
+                        await stack.Namespace.CreateAsync(c, "top.txt", new FsCreateRequest { Kind = FsEntryKindEnum.File }, ct).ConfigureAwait(false);
+                        FsRootAttributes? created = await stack.Db.Namespace.ReadRootAttributesAsync(cid, ct).ConfigureAwait(false);
+                        Check.True(created != null && created.ModifiedUtc >= before && created.ChangedUtc >= before, "create moved the root's times");
+                        Check.Equal(1L, created!.ChangeCounter, "one change");
+
+                        // A name created below the root leaves it alone; a rename, link, and remove in the root move it.
+                        await stack.Namespace.CreateAsync(c, "docs", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+                        long afterFolder = (await stack.Db.Namespace.ReadRootAttributesAsync(cid, ct).ConfigureAwait(false))!.ChangeCounter;
+                        await stack.Namespace.CreateAsync(c, "docs/inner.txt", new FsCreateRequest { Kind = FsEntryKindEnum.File }, ct).ConfigureAwait(false);
+                        Check.Equal(afterFolder, (await stack.Db.Namespace.ReadRootAttributesAsync(cid, ct).ConfigureAwait(false))!.ChangeCounter, "a name in a subfolder leaves the root");
+                        await stack.Namespace.RenameAsync(c, "top.txt", "renamed.txt", false, ct).ConfigureAwait(false);
+                        long afterRename = (await stack.Db.Namespace.ReadRootAttributesAsync(cid, ct).ConfigureAwait(false))!.ChangeCounter;
+                        Check.True(afterRename > afterFolder, "rename in the root moved it");
+                        await stack.Namespace.LinkAsync(c, "renamed.txt", "linked.txt", ct).ConfigureAwait(false);
+                        long afterLink = (await stack.Db.Namespace.ReadRootAttributesAsync(cid, ct).ConfigureAwait(false))!.ChangeCounter;
+                        Check.True(afterLink > afterRename, "link in the root moved it");
+                        await stack.Namespace.RemoveAsync(c, "linked.txt", ct).ConfigureAwait(false);
+                        Check.True((await stack.Db.Namespace.ReadRootAttributesAsync(cid, ct).ConfigureAwait(false))!.ChangeCounter > afterLink, "remove in the root moved it");
+
+                        // Setattr on the root: mode and owner change, times stay theirs unless given, the change time moves.
+                        DateTime mtime = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+                        FsRootAttributes set = await stack.Namespace.SetRootAttributesAsync(c, new FileAttributes { Mode = "0750", Uid = 1001, ModifiedUtc = mtime }, ct).ConfigureAwait(false);
+                        Check.Equal(Convert.ToInt32("750", 8), set.Mode!.Value, "mode");
+                        Check.Equal(1001L, set.Uid!.Value, "owner");
+                        Check.True(set.Gid == null, "group stays the container default");
+                        Check.Equal(mtime, set.ModifiedUtc!.Value, "modification time as given");
+                        Check.True(set.ChangedUtc >= before, "change time moved");
+                        bool refused = false;
+                        try
+                        {
+                            await stack.Namespace.SetRootAttributesAsync(c, new FileAttributes { LinkCount = 3 }, ct).ConfigureAwait(false);
+                        }
+                        catch (ArgumentException)
+                        {
+                            refused = true;
+                        }
+                        Check.True(refused, "a read-only attribute is refused");
+                    }),
+
                     DbTest.StackCase(SuiteId, "HistoryFollowsRename", "A renamed object's versions and delete markers list under its new name (FP3.8)", async (stack, ct) =>
                     {
                         string c = DbTest.NewContainerName();

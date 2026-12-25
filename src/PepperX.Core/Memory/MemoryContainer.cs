@@ -206,6 +206,9 @@ namespace PepperX.Core.Memory
         // F14: the folded names (keys and their folders) of a case-insensitive container and the spelling of each. Null in a
         // case-sensitive one. Guarded by _Sync.
         private Dictionary<string, MemoryFoldedName>? _Folded = null;
+        // FILE_PROTOCOLS_PLAN.md FP3.12: the root folder's attributes that differ from the container's defaults, or null. Guarded
+        // by _Sync.
+        private FsRootAttributes? _RootAttributes = null;
 
         #endregion
 
@@ -542,6 +545,37 @@ namespace PepperX.Core.Memory
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// A copy of the root folder's attributes that differ from the container's defaults, or null (FP3.12).
+        /// </summary>
+        /// <returns>The attributes, or null.</returns>
+        internal FsRootAttributes? ReadRootAttributes()
+        {
+            lock (_Sync)
+            {
+                return _RootAttributes?.Clone();
+            }
+        }
+
+        /// <summary>
+        /// Change the root folder's attributes under the container's lock (FP3.12): <paramref name="change"/> edits the stored
+        /// copy (a new one when none is stored), and the change counter goes up by one.
+        /// </summary>
+        /// <param name="change">The change.</param>
+        /// <returns>A copy of the attributes afterwards.</returns>
+        internal FsRootAttributes ChangeRootAttributes(Action<FsRootAttributes> change)
+        {
+            if (change == null) throw new ArgumentNullException(nameof(change));
+            lock (_Sync)
+            {
+                FsRootAttributes next = _RootAttributes?.Clone() ?? new FsRootAttributes();
+                change(next);
+                next.ChangeCounter++;
+                _RootAttributes = next;
+                return next.Clone();
+            }
+        }
 
         internal Container Model
         {

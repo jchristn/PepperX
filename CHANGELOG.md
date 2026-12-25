@@ -47,6 +47,8 @@ All notable changes to PepperX are documented here. The format follows
   `pepperx_fs_defer_if_open`, and a trigger that keeps each unlinked object's `DeferredDelete` job.
 - **Migration 30 (symbolic links overwritten by content) adds an index and two statement triggers and moves no data.** A link's entry
   becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
+- **Migration 31 (container root folder attributes) adds a table and moves no data**: `fs_root_attributes`, one row per container
+  whose root folder's attributes changed, deleted with the container.
 
 ### Added
 
@@ -185,6 +187,15 @@ All notable changes to PepperX are documented here. The format follows
 - **FsDataSuite** (FP2.9): file data path tests on Durable and Memory, including the FP2 acceptance measurements (write amplification
   of sequential 4 KiB writes, a 4 KiB write into a large object, two controllers writing one object with the compactor running). Sizes
   can be raised for one-off runs with `PEPPERX_FSDATA_SEQUENTIAL_BYTES`, `PEPPERX_FSDATA_LARGE_OBJECT_BYTES`, and `PEPPERX_FSDATA_SYNC_BYTES`.
+- **Container root folder attributes** (FP3.12): the root folder of a container takes mode, owner, group, times, and Windows
+  attributes like any folder (filesystem API `PATCH /objects/root`, NFS `SETATTR` on an export of the whole container), and its
+  modification and change times and change counter move when a name directly in it is created, linked, removed, or renamed, so
+  NFS clients revalidate a cached listing of the root. Attributes nobody set stay the container's defaults. Durable and Memory
+  mode. Snapshots, clones, backups, and a rebuild from the storage nodes do not carry them yet.
+- **Events name the current key during a folder rename job** (FP3.10, FP4.9): a write or truncation by object ID (the file data
+  path, NFS) and an attribute change under a folder whose rename job has not reached the object yet publish `Written` and
+  `MetadataUpdated` with the object's new path, not its stale stored key. The entry tree is asked only while the container has
+  an open move and someone listens.
 - **Memory mode hard links** (FP3.12): a hard link is a second key holding the same object, with the same object ID, content, and
   attributes. A write or a setattr through one name reaches every name in the same step, `nlink` counts the names, and removing one name
   (by unlink or an S3 or REST delete) keeps the object under the others. A structured value or a folder cannot have another name

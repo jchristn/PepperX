@@ -259,7 +259,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlDeferredDeleteSchema.MigrationVersion, "Unlink while open: deferred deletes keyed by object ID", PostgresqlDeferredDeleteSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP3.12. A symbolic link overwritten by content becomes a file. Moves no data.
-                new SchemaMigration(PostgresqlSymlinkSchema.MigrationVersion, "Symbolic links overwritten by content become files", PostgresqlSymlinkSchema.Migration())
+                new SchemaMigration(PostgresqlSymlinkSchema.MigrationVersion, "Symbolic links overwritten by content become files", PostgresqlSymlinkSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP3.12. New table only: the container root folder's attributes, so its times move like any folder's.
+                new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration())
             };
         }
 

@@ -397,6 +397,15 @@ Every object has POSIX attributes on its current version row:
 The attributes are readable and settable on the object surfaces too (FP1.6, FP4.7). A directory is an object with these
 attributes and `content_form` `None`. A symlink is an object whose inline content is its target.
 
+The container's root folder has an object ID (`containers.root_object_id`) but no version row: its key would be empty, which
+F15 refuses. Its attributes live in `fs_root_attributes (container_id PK, mode, uid, gid, dos_attributes, accessed_utc,
+modified_utc, changed_utc, change_counter)` (FP3.12, migration 31), a row created the first time they change; a null column
+is the container's default (default folder mode, owner, and group; the container's creation time). Creating, linking,
+removing, or renaming a name directly in the root sets its `modified_utc` and `changed_utc` and counts a change, as for any
+folder, so NFS and SMB clients revalidate a cached listing of the root. Memory mode keeps the same fields on the container.
+Snapshots, clones, backups, and a rebuild from the storage nodes do not carry them yet: a restored or rebuilt root has its
+defaults.
+
 ### 4.7 The entry tree
 
 ```sql

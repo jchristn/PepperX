@@ -265,6 +265,41 @@ namespace PepperX.Core.Database.Memory
             return Task.FromResult<string?>(null);
         }
 
+        /// <inheritdoc />
+        public Task<FsRootAttributes?> ReadRootAttributesAsync(string containerId, CancellationToken token = default)
+        {
+            return Task.FromResult(RequireContainer(containerId).ReadRootAttributes());
+        }
+
+        /// <inheritdoc />
+        public Task<FsRootAttributes> UpdateRootAttributesAsync(string containerId, FsRootAttributes update, DateTime nowUtc, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            MemoryContainer container = RequireContainer(containerId);
+            return Task.FromResult(container.ChangeRootAttributes(root =>
+            {
+                if (update.Mode.HasValue) root.Mode = update.Mode;
+                if (update.Uid.HasValue) root.Uid = update.Uid;
+                if (update.Gid.HasValue) root.Gid = update.Gid;
+                if (update.DosAttributes.HasValue) root.DosAttributes = update.DosAttributes;
+                if (update.AccessedUtc.HasValue) root.AccessedUtc = update.AccessedUtc;
+                if (update.ModifiedUtc.HasValue) root.ModifiedUtc = update.ModifiedUtc;
+                root.ChangedUtc = nowUtc;
+            }));
+        }
+
+        /// <inheritdoc />
+        public Task TouchRootAsync(string containerId, DateTime nowUtc, CancellationToken token = default)
+        {
+            MemoryContainer container = RequireContainer(containerId);
+            container.ChangeRootAttributes(root =>
+            {
+                if (!root.ModifiedUtc.HasValue || root.ModifiedUtc.Value < nowUtc) root.ModifiedUtc = nowUtc;
+                if (!root.ChangedUtc.HasValue || root.ChangedUtc.Value < nowUtc) root.ChangedUtc = nowUtc;
+            });
+            return Task.CompletedTask;
+        }
+
         #endregion
 
         #region Internal-Methods

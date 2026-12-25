@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.DataTypes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -22,6 +23,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private const string _DeadlockDetected = "40P01";
         private const string _EntryColumns = "e.entry_id, e.object_id, e.name, e.kind, e.symlink_target";
         private readonly NpgsqlDataSource _DataSource;
+
+        private const string _RootColumns = "mode, uid, gid, dos_attributes, accessed_utc, modified_utc, changed_utc, change_counter";
 
         #endregion
 
@@ -348,6 +351,62 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
+        /// <inheritdoc />
+        public async Task<FsRootAttributes?> ReadRootAttributesAsync(string containerId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + _RootColumns + " FROM fs_root_attributes WHERE container_id = @cid;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    return await reader.ReadAsync(token).ConfigureAwait(false) ? ReadRoot(reader) : null;
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<FsRootAttributes> UpdateRootAttributesAsync(string containerId, FsRootAttributes update, DateTime nowUtc, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "INSERT INTO fs_root_attributes AS r (container_id, mode, uid, gid, dos_attributes, accessed_utc, modified_utc, changed_utc, change_counter) " +
+                "SELECT c.id, @mode, @uid, @gid, @dos, @atime, @mtime, @now, 1 FROM containers c WHERE c.id = @cid " +
+                "ON CONFLICT (container_id) DO UPDATE SET mode = COALESCE(@mode, r.mode), uid = COALESCE(@uid, r.uid), gid = COALESCE(@gid, r.gid), " +
+                "dos_attributes = COALESCE(@dos, r.dos_attributes), accessed_utc = COALESCE(@atime, r.accessed_utc), modified_utc = COALESCE(@mtime, r.modified_utc), " +
+                "changed_utc = @now, change_counter = r.change_counter + 1 RETURNING " + _RootColumns + ";"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(new NpgsqlParameter("mode", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)update.Mode ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("uid", NpgsqlTypes.NpgsqlDbType.Bigint) { Value = (object?)update.Uid ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("gid", NpgsqlTypes.NpgsqlDbType.Bigint) { Value = (object?)update.Gid ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("dos", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)update.DosAttributes ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("atime", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = update.AccessedUtc.HasValue ? Utc(update.AccessedUtc.Value) : DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("mtime", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = update.ModifiedUtc.HasValue ? Utc(update.ModifiedUtc.Value) : DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) throw new ContainerNotFoundException(containerId);
+                    return ReadRoot(reader);
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task TouchRootAsync(string containerId, DateTime nowUtc, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "INSERT INTO fs_root_attributes AS r (container_id, modified_utc, changed_utc, change_counter) SELECT c.id, @now, @now, 1 FROM containers c WHERE c.id = @cid " +
+                "ON CONFLICT (container_id) DO UPDATE SET modified_utc = GREATEST(r.modified_utc, @now), changed_utc = GREATEST(r.changed_utc, @now), change_counter = r.change_counter + 1;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
         #endregion
 
         #region Internal-Methods
@@ -369,6 +428,31 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 SymlinkTarget = reader.IsDBNull(4) ? null : RedisKeyCodec.Decode(reader.GetFieldValue<byte[]>(4)),
                 Path = path
             };
+        }
+
+        #endregion
+
+
+        #region Private-Methods
+
+        private static FsRootAttributes ReadRoot(NpgsqlDataReader reader)
+        {
+            return new FsRootAttributes
+            {
+                Mode = reader.IsDBNull(0) ? null : reader.GetInt32(0),
+                Uid = reader.IsDBNull(1) ? null : reader.GetInt64(1),
+                Gid = reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                DosAttributes = reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                AccessedUtc = reader.IsDBNull(4) ? null : DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc),
+                ModifiedUtc = reader.IsDBNull(5) ? null : DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc),
+                ChangedUtc = reader.IsDBNull(6) ? null : DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc),
+                ChangeCounter = reader.GetInt64(7)
+            };
+        }
+
+        private static DateTime Utc(DateTime value)
+        {
+            return value.Kind == DateTimeKind.Utc ? value : DateTime.SpecifyKind(value.ToUniversalTime(), DateTimeKind.Utc);
         }
 
         #endregion
