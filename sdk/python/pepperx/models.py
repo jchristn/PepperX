@@ -653,6 +653,8 @@ class ObjectWriteResult:
     deleted: bool = False
     md5: str | None = None
     version_id: str = NULL_VERSION_ID
+    file_attributes: FileAttributes | None = None
+    """The object's file attributes after the write, or None for a structured value or an older server."""
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectWriteResult:
@@ -674,6 +676,7 @@ class ObjectWriteResult:
             deleted=data.get("Deleted", False),
             md5=data.get("Md5"),
             version_id=data.get("VersionId") or NULL_VERSION_ID,
+            file_attributes=FileAttributes.from_wire(data.get("FileAttributes")),
         )
 
 

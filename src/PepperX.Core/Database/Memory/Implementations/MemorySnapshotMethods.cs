@@ -244,6 +244,18 @@ namespace PepperX.Core.Database.Memory.Implementations
                     {
                         Copied? copied = CopyEntry(snapshot, current, ExtentStateEnum.Active, seq + 1, result.Warnings);
                         if (copied == null) continue;
+                        if (container.HasLinks)
+                        {
+                            // FP4.9: each name of a linked file is an entry of its own; it records the others.
+                            List<string>? names;
+                            lock (container.SyncRoot) names = container.LinkedNamesLocked(key) is List<string> linked ? new List<string>(linked) : null;
+                            if (names != null)
+                            {
+                                names.Remove(key);
+                                names.Sort(StringComparer.Ordinal);
+                                copied.Record.Links = names;
+                            }
+                        }
                         copies.Add(copied);
                         result.ObjectCount++;
                         result.TotalBytes += copied.Record.SizeBytes;

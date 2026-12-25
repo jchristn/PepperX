@@ -18,17 +18,17 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// The columns, comma separated, for select lists.
         /// </summary>
-        internal const string Columns = "object_id, content_form, inline_content, mode, uid, gid, nlink, atime_utc, mtime_utc, ctime_utc, birth_utc, dos_attributes, manifested";
+        internal const string Columns = "object_id, content_form, inline_content, mode, uid, gid, nlink, atime_utc, mtime_utc, ctime_utc, birth_utc, dos_attributes, manifested, metadata_object";
 
         /// <summary>
         /// The insert parameters matching <see cref="Columns"/>, comma separated.
         /// </summary>
-        internal const string Parameters = "@oid, @cform, @inline, @pmode, @puid, @pgid, @pnlink, @patime, @pmtime, @pctime, @pbirth, @pdos, @manifested";
+        internal const string Parameters = "@oid, @cform, @inline, @pmode, @puid, @pgid, @pnlink, @patime, @pmtime, @pctime, @pbirth, @pdos, @manifested, @mobj";
 
         /// <summary>
         /// The columns with the <c>e.</c> alias.
         /// </summary>
-        internal const string PrefixedColumns = "e.object_id, e.content_form, e.inline_content, e.mode, e.uid, e.gid, e.nlink, e.atime_utc, e.mtime_utc, e.ctime_utc, e.birth_utc, e.dos_attributes, e.manifested";
+        internal const string PrefixedColumns = "e.object_id, e.content_form, e.inline_content, e.mode, e.uid, e.gid, e.nlink, e.atime_utc, e.mtime_utc, e.ctime_utc, e.birth_utc, e.dos_attributes, e.manifested, e.metadata_object";
 
         /// <summary>
         /// The object ID a new row of a key takes (FILE_PROTOCOLS_PLAN.md FP3.1). A current row takes the object the key names
@@ -69,6 +69,7 @@ namespace PepperX.Core.Database.Postgresql
             parameters.Add(Time("pbirth", posix.BirthUtc));
             parameters.Add(new NpgsqlParameter("pdos", NpgsqlDbType.Integer) { Value = posix.DosAttributes });
             parameters.Add(new NpgsqlParameter("manifested", NpgsqlDbType.Boolean) { Value = extent.Manifested });
+            parameters.Add(new NpgsqlParameter("mobj", NpgsqlDbType.Bytea) { Value = (object?)extent.MetadataObjectJson ?? DBNull.Value });
         }
 
         /// <summary>
@@ -98,6 +99,7 @@ namespace PepperX.Core.Database.Postgresql
             };
             extent.Posix = PosixAttributes.NullIfDefault(posix);
             extent.Manifested = reader.GetBoolean(o + 12);
+            extent.MetadataObjectJson = reader.IsDBNull(o + 13) ? null : (byte[])reader.GetValue(o + 13);
         }
 
         #endregion

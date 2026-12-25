@@ -227,11 +227,26 @@ namespace PepperX.Core.Database.Memory
         }
 
         /// <inheritdoc />
-        public Task<List<string>> NamesOfAsync(string containerId, long objectId, CancellationToken token = default)
+        public async Task<List<string>> NamesOfAsync(string containerId, long objectId, CancellationToken token = default)
         {
-            // Memory mode keeps one name per object (no hard links), and the backups that ask are a Durable-mode feature.
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            return Task.FromResult(new List<string>());
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (objectId <= 0 || container == null) return new List<string>();
+            if (container.HasLinks)
+            {
+                List<string>? linked;
+                lock (container.SyncRoot)
+                {
+                    linked = container.NamesOfLinkedLocked(objectId);
+                }
+                if (linked != null)
+                {
+                    linked.Sort(RedisKeyComparer.Instance);
+                    return linked;
+                }
+            }
+            string? only = await PathOfAsync(containerId, objectId, token).ConfigureAwait(false);
+            return String.IsNullOrEmpty(only) ? new List<string>() : new List<string> { only };
         }
 
         /// <inheritdoc />

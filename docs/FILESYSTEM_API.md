@@ -64,7 +64,7 @@ All paths are relative to `/v1.0/containers/{container}/fs`. `{id}` is an object
 | `POST` | `/objects/{id}/entries` | Create a file, folder, or link | 201 `FileEntry` (200 for an existing entry when not exclusive) |
 | `DELETE` | `/objects/{id}/entries?name=&nameBase64=&expectKind=` | Remove a name | 204 |
 | `POST` | `/rename` | Rename or move a name | 200 `FileRenameResult` |
-| `POST` | `/link` | Give a file another name (Durable mode) | 201 `FileEntry` |
+| `POST` | `/link` | Give a file another name | 201 `FileEntry` |
 | `GET` | `/objects/{id}/data?offset=&count=` | Read bytes (or a `Range` header) | 200 bytes (206 with `Range`) |
 | `PUT` | `/objects/{id}/data?offset=&stable=` | Write the raw body at an offset | 200 `FileWriteResult` |
 | `POST` | `/objects/{id}/commit` | Commit buffered writes | 200 `FileCommitResponse` |

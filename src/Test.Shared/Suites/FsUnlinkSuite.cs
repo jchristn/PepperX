@@ -37,8 +37,7 @@ namespace Test.Shared.Suites
         /// </summary>
         public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            { "TwoNodes", "Memory mode has one controller per store" },
-            { "HardLinkLastName", "Memory mode keeps one name per object, so it refuses hard links" }
+            { "TwoNodes", "Memory mode has one controller per store" }
         };
 
         #endregion

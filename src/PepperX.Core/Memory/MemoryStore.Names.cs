@@ -219,6 +219,80 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// The names of the linked object a key names, the key included, or null when it has no other name.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="key">Key.</param>
+        /// <returns>A copy of the names, or null.</returns>
+        internal List<string>? LinkedNames(MemoryContainer container, string key)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (!container.HasLinks) return null;
+            lock (container.SyncRoot)
+            {
+                return container.LinkedNamesLocked(key);
+            }
+        }
+
+        /// <summary>
+        /// Keys with the other names of every linked object among them, for a command that locks all it may change. Caller holds the
+        /// container's gate, so no name is added or removed meanwhile.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="keys">Keys.</param>
+        /// <returns>The same list when no key is linked, else a longer one.</returns>
+        internal IReadOnlyList<string> WithLinkedNames(MemoryContainer container, IReadOnlyList<string> keys)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (keys == null) throw new ArgumentNullException(nameof(keys));
+            if (!container.HasLinks) return keys;
+            HashSet<string>? all = null;
+            foreach (string key in keys)
+            {
+                List<string>? names = LinkedNames(container, key);
+                if (names == null) continue;
+                all ??= new HashSet<string>(keys, StringComparer.Ordinal);
+                all.UnionWith(names);
+            }
+            return all != null ? new List<string>(all) : keys;
+        }
+
+        /// <summary>
+        /// After a key stopped being a name of a linked object (a value of its own replaced it), count the names that are left.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="before">The names before, from <see cref="LinkedNames"/>.</param>
+        /// <param name="key">The key that left.</param>
+        internal void RecountLinks(MemoryContainer container, List<string> before, string key)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (before == null) throw new ArgumentNullException(nameof(before));
+            List<string> others = before.FindAll(name => !String.Equals(name, key, StringComparison.Ordinal));
+            if (others.Count == 0) return;
+            lock (container.SyncRoot) container.RemoveLinkLocked(key);
+            SetLinkCount(container, others, DateTime.UtcNow);
+        }
+
+        /// <summary>
+        /// Give the other names of a linked object the expiry of the one a command changed.
+        /// </summary>
+        /// <param name="entry">The changed entry.</param>
+        /// <param name="expiresUtc">Expiry, or null.</param>
+        internal void MirrorExpiry(MemoryEntry entry, DateTime? expiresUtc)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            MemoryContainer? container = GetContainer(entry.Metadata.ContainerId);
+            List<string>? names = container != null ? LinkedNames(container, entry.Key) : null;
+            if (names == null) return;
+            foreach (string name in names)
+            {
+                if (String.Equals(name, entry.Key, StringComparison.Ordinal)) continue;
+                MemoryEntry? other = GetEntryIncludingExpired(container!, name);
+                if (other != null) SetEntryExpiry(other, expiresUtc);
+            }
+        }
+
+        /// <summary>
         /// Change the attributes of every name of a linked object at once (FP3.12): they are one object's attributes. Caller holds
         /// the container's gate on the write side.
         /// </summary>

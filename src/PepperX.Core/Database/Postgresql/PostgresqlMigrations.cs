@@ -265,7 +265,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlSymlinkSchema.MigrationVersion, "Symbolic links overwritten by content become files", PostgresqlSymlinkSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP3.12. New table only: the container root folder's attributes, so its times move like any folder's.
-                new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration())
+                new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP4.9. A nullable column: the metadata object of a version without a file of its own. Moves no data.
+                new SchemaMigration(PostgresqlMetadataObjectSchema.MigrationVersion, "Metadata object of inline and multi-piece versions", PostgresqlMetadataObjectSchema.Migration())
             };
         }
 

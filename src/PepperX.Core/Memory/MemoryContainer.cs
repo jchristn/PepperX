@@ -753,6 +753,18 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// The names of a linked object (FP3.12), or null when it has fewer than two. Call with the container lock held.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>A copy of the names, or null.</returns>
+        internal List<string>? NamesOfLinkedLocked(long objectId)
+        {
+            if (!_Links.TryGetValue(objectId, out List<string>? names) || names.Count == 0) return null;
+            List<string>? live = LinkedNamesLocked(names[0]);
+            return live != null ? new List<string>(live) : null;
+        }
+
+        /// <summary>
         /// The names of the object a key names, the key included, when the object has more than one (FP3.12); null otherwise.
         /// Names whose entry is gone or holds another object are dropped first. Call with the container lock held.
         /// </summary>

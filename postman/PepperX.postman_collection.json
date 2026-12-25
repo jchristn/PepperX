@@ -1373,7 +1373,8 @@
                       "pm.test(\"Status is one of 201, 200\", function () { pm.expect(pm.response.code).to.be.oneOf([201, 200]); });",
                       "const w = pm.response.json();",
                       "pm.test(\"ValueType is String\", function () { pm.expect(w.ValueType).to.eql(\"String\"); });",
-                      "pm.test(\"Version is a number\", function () { pm.expect(w.Version).to.be.a(\"number\"); });"
+                      "pm.test(\"Version is a number\", function () { pm.expect(w.Version).to.be.a(\"number\"); });",
+                      "pm.test(\"FileAttributes carries the mode, link count, and object ID\", function () { pm.expect(w.FileAttributes.Mode).to.match(/^0[0-7]{3}$/); pm.expect(w.FileAttributes.LinkCount).to.be.at.least(1); pm.expect(w.FileAttributes.ObjectId).to.be.above(0); });"
                     ]
                   }
                 }

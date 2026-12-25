@@ -52,6 +52,8 @@ All notable changes to PepperX are documented here. The format follows
   becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
 - **Migration 32 (container root folder attributes) adds a table and moves no data**: `fs_root_attributes`, one row per container
   whose root folder's attributes changed, deleted with the container.
+- **Migration 38 (metadata objects and hard links of files) adds a column and an index, replaces two functions, and moves no data**:
+  `extents.metadata_object` (null for existing rows), `ix_extents_linked`, `pepperx_fs_link`, and `pepperx_fs_unlink_name`.
 - **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
   `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
@@ -373,6 +375,14 @@ All notable changes to PepperX are documented here. The format follows
   read-only, squash, mode bits, folder times, handles across two nodes, NLM locks on one node and across two, and grace and reclaim
   after a node dies. An NFS writer is registered with `FileTreeWriters`, so the object view, protocol parity, and S3 client matrix
   cases also run over trees written through NFS.
+- **Write responses carry `FileAttributes`** (REST, WebSocket, and MCP): object ID, mode, owner, group, link count, times, and change
+  counter after the write. The C#, JavaScript, and Python SDKs read them (FP4.9).
+- **The object view of both dashboards shows a file's times and Windows attributes.** Warden's also shows the link count and change
+  counter (FP4.9).
+- **The C#, JavaScript, and Python SDKs read the `Nfs` settings and send every `Nfs*` field of a settings update**, including
+  `NfsRpcBindPort`, `NfsHostname`, and `NfsProxyProtocolHeaderTimeoutMs` (FP7.7).
+- **The NFS export editor has a folder picker**, and the NFS settings card edits the hostname and the PROXY header timeout and says how
+  the file handle secret is set (FP7.7).
 
 ### Fixed
 
@@ -389,6 +399,23 @@ All notable changes to PepperX are documented here. The format follows
   read the content (FP4.1).
 - **Memory mode: snapshots of content written in place** left inline and piece-list objects out of the snapshot with a
   warning; they now hold them, sharing the pieces' payloads (FP4.5).
+- **Deleting one name of a hard-linked file by S3, REST, WebSocket, MCP, or a command deleted the file under every name** in Durable
+  mode. Only that name goes now, on every protocol and in both modes; a versioned container keeps a delete marker for it (FP4.9).
+- **A write to part of a file lost its metadata object.** It is kept now, through writes, truncation, appends, snapshots, backups, and
+  a rebuild from storage (FP4.9).
+- **`SET`, `APPEND`, `INCR`, and the other string commands reset a file's mode, owner, and link count**, and in Memory mode its object
+  ID, and changed only one name of a hard-linked file there. They now make a new version of the same object, as a write by S3 or REST
+  does (FP4.9).
+- **Memory mode: a write to part of a file that `SET` had written, or that was reached through another hard link, could fail** with "the
+  bytes of a piece are gone" on every try (FP4.9).
+- **Snapshots recorded one name of a hard-linked file.** Restores, rollbacks, and clones now bring back every name as one object, and
+  never write through to a name that was a separate file at the snapshot (FP4.9).
+- **`ListObjectVersions` and REST listings in creation order, or in key order with `Skip`, left out the other names of a hard-linked
+  file**, and a listing in key order showed labels and tags under one of its names only (FP4.9).
+- **After the name a hard-linked file was created under was removed, a snapshot recorded that name.** The file's rows now take a name
+  it still has (FP4.9).
+- **A rebuild from storage left a wrong link count on a file with hard links.** It now corrects the count and reports the file, since
+  storage names one key of an object (FP4.9).
 - **Rollback deleted a hard link's second name** of an object the snapshot holds; it now keeps it (FP4.5).
 - **Writes inside a long transaction (a script, MULTI) slowed down with every key they wrote** (regression in this release): a
   statement that finds a key's object compared each candidate row with the namespace lookup. The lookup now runs once per statement.

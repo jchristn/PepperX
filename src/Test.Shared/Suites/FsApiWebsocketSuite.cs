@@ -27,10 +27,7 @@ namespace Test.Shared.Suites
         /// <summary>
         /// Cases skipped in Memory mode, with the reason.
         /// </summary>
-        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            { "T-FSWS-05", "Memory mode keeps one name per object, so it refuses hard links" }
-        };
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal);
 
         #endregion
 

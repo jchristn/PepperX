@@ -711,6 +711,10 @@ object the key of its last rename record (found by the version row, after object
 the object's current one) and counts it in `ManifestRenamesApplied`; an object whose last recorded key another object already holds keeps its
 key, and the report lists it under `Drift`. A `Verify` pass changes nothing and lists the renames it would apply.
 
+Extent files and manifest records name one key of an object. The other names of a file with hard links are only in the database and in
+its backups and snapshots, so a rebuild brings such a file back under one name, sets its link count to the names it has, and lists it
+under `Drift`.
+
 Inline and multi-piece content is written only once every live controller and storage node runs a version that reads it (see the
 upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRequired`.
 

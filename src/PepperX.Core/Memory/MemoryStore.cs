@@ -2387,6 +2387,7 @@ namespace PepperX.Core.Memory
                 ObjectId = source.ObjectId,
                 ContentForm = source.ContentForm,
                 InlineContent = source.InlineContent,
+                MetadataObjectJson = source.MetadataObjectJson,
                 Posix = PosixAttributes.CloneOrNull(source.Posix),
                 Manifested = source.Manifested,
                 StoredPieces = source.StoredPieces,

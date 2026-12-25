@@ -51,6 +51,7 @@ namespace PepperX.Core.Memory.Engine
             {
                 core.SwapValue(container, existing, value);
                 if (existing.ExpiresUtc != expiresUtc) core.SetExpiry(existing, expiresUtc);
+                if (container.HasLinks) core.Store.MirrorLinks(container, existing);
                 entry = existing;
             }
             else if (existing != null && !existing.Removed)

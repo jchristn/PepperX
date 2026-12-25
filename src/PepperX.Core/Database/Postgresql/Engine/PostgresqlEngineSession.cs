@@ -1569,6 +1569,16 @@ namespace PepperX.Core.Database.Postgresql
             if (record != null) record.Deleted = true;
 
             Container info = await RequireContainerAsync(container, token).ConfigureAwait(false);
+            // One of several names of a live object (a hard link): only the name goes; the object stays under the others.
+            if (extent.ValueType == ValueTypeEnum.String && extent.Posix != null && extent.Posix.LinkCount > 1 && !(extent.ExpiresUtc.HasValue && extent.ExpiresUtc.Value <= Now)
+                && await PostgresqlExtentMethods.UnlinkLinkedNameAsync(Connection, Transaction, container.Id, extent.Key, token).ConfigureAwait(false) == true)
+            {
+                if (marker && PostgresqlVersioning.IsVersioned(info.VersioningState)) await AddDeleteMarkerAsync(container, extent.Key, token).ConfigureAwait(false);
+                Engine.Cache.Get(container.Id)?.Remove(extent.Key);
+                if (publish) QueueEvent(ObjectEventTypeEnum.Deleted, container, extent, command);
+                return true;
+            }
+
             if (PostgresqlVersioning.IsVersioned(info.VersioningState))
             {
                 // D10: the current value is kept as a noncurrent version, unless the command emptied it (an empty
@@ -1954,11 +1964,7 @@ namespace PepperX.Core.Database.Postgresql
                     await LoadLabelsAndTagsAsync(carryFrom, token).ConfigureAwait(false);
                     labels = carryFrom.Labels;
                     tags = carryFrom.Tags;
-                    if (carryFrom.HasMetadataObject && !String.IsNullOrEmpty(carryFrom.StorageLocation))
-                    {
-                        ExtentHeader header = await Engine.Storage.For(carryFrom).ReadHeaderAsync(carryFrom.StorageLocation, token).ConfigureAwait(false);
-                        metadataObject = header.Object;
-                    }
+                    metadataObject = await PepperX.Core.Helpers.MetadataObjectCodec.ReadAsync(Engine.Storage.For(carryFrom), carryFrom, token).ConfigureAwait(false);
                 }
 
                 // S06: a rewrite of the same bytes under another key (RENAME, MOVE, COPY) keeps the user metadata,
@@ -2036,6 +2042,11 @@ namespace PepperX.Core.Database.Postgresql
 
             Extent extent = staged.Extent;
             extent.Version = PostgresqlExtentMethods.NextVersion(0, priorVersion);
+            // A new version of the same object keeps its mode, owner, link count, and birth time, as a write by S3 or REST does.
+            foreach (Extent p in prior2)
+            {
+                if (p.ValueType == ValueTypeEnum.String && p.ObjectId == extent.ObjectId) extent.InheritFrom(p);
+            }
             extent.VersionId = PostgresqlVersioning.NewVersionId(info.VersioningState);
             extent.EncodingHint = encodingHint;
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);

@@ -97,7 +97,7 @@ namespace Test.Shared.Suites
                             await Task.WhenAll(starts);
                             await using (NpgsqlConnection conn = await OpenAsync(dbName, ct))
                             {
-                                Check.Equal((long)LatestVersion, (long)(await Scalar(conn, "SELECT count(*) FROM schema_migrations;", ct))!, "each migration once");
+                                Check.Equal((long)PepperX.Core.Database.Postgresql.PostgresqlMigrations.All().Count, (long)(await Scalar(conn, "SELECT count(*) FROM schema_migrations;", ct))!, "each migration once");
                                 Check.Equal(0L, (long)(await Scalar(conn, "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE l.locktype = 'advisory' AND d.datname = current_database();", ct))!, "the lock is released");
                             }
                         }
@@ -113,7 +113,7 @@ namespace Test.Shared.Suites
                         {
                             DateTime applied = (DateTime)(await Scalar(conn, "SELECT applied_utc FROM schema_migrations WHERE version = 7;", ct))!;
                             await using (IMetadataDatabaseDriver again = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(dbName), null, ct)) { }
-                            Check.Equal((long)LatestVersion, (long)(await Scalar(conn, "SELECT count(*) FROM schema_migrations;", ct))!, "no migration recorded twice");
+                            Check.Equal((long)PepperX.Core.Database.Postgresql.PostgresqlMigrations.All().Count, (long)(await Scalar(conn, "SELECT count(*) FROM schema_migrations;", ct))!, "no migration recorded twice");
                             DateTime after = (DateTime)(await Scalar(conn, "SELECT applied_utc FROM schema_migrations WHERE version = 7;", ct))!;
                             Check.Equal(applied, after, "v7 not re-applied");
 

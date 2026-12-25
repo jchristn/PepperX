@@ -175,7 +175,9 @@ namespace PepperX.Core.Memory.Engine
                 MemoryEntry? existing = _Core.Lookup(container, request.Destination);
                 if (existing != null && request.OnlyIfDestinationMissing) return result;
                 // A versioned destination keeps its value as a noncurrent version (V11, D10); nothing marks it deleted.
+                List<string>? names = existing != null ? _Core.Store.LinkedNames(container, request.Destination) : null;
                 if (existing != null) _Core.Store.SupersedeEntry(container, existing);
+                if (names != null) _Core.Store.RecountLinks(container, names, request.Destination);
 
                 MemoryEntry moved = Rekey(container, source, container, request.Destination);
                 MemoryTimeSeriesValue? series = moved.Value as MemoryTimeSeriesValue;
@@ -776,7 +778,9 @@ namespace PepperX.Core.Memory.Engine
             MemoryStore store = _Core.Store;
             // F14, F15: the destination is checked while the source is still in place, so a refusal changes nothing.
             store.CheckName(to, newKey, source.ValueType != ValueTypeEnum.String || source.Metadata.SizeBytes > 0, ReferenceEquals(from, to) ? source.Key : null);
-            if (from.IsVersioned() || to.IsVersioned()) return RekeyVersioned(from, source, to, newKey);
+            // One of several names of an object: the new key gets the value as an object of its own, as in Durable mode, and the
+            // object stays under its other names.
+            if (from.IsVersioned() || to.IsVersioned() || store.IsLinkedName(from, source.Key)) return RekeyVersioned(from, source, to, newKey);
             Extent metadata = MemoryStore.CopyExtent(source.Metadata);
             metadata.Key = newKey;
             metadata.ContainerId = to.Id;
@@ -817,6 +821,13 @@ namespace PepperX.Core.Memory.Engine
             metadata.StorageDriver = StorageDriverTypeEnum.Memory;
             metadata.VersionId = Constants.NullVersionId;
             metadata.State = ExtentStateEnum.Active;
+            if (store.IsLinkedName(from, source.Key))
+            {
+                metadata.ObjectId = 0;
+                PosixAttributes? posix = metadata.Posix?.Clone();
+                if (posix != null) posix.LinkCount = 1;
+                metadata.Posix = PosixAttributes.NullIfDefault(posix);
+            }
             MemoryValue value = MemoryValueCloner.CloneForVersion(source.Value);
             MemoryEntry entry = store.PrepareEntry(metadata, value, source.MetadataObjectBytes, 0, _Core.Scope);
             entry.MetadataObject = source.MetadataObject;

@@ -82,9 +82,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         // The tombstone of a key's current row (parameters @cid, @key). With deferOpen, a row whose object a file client holds
         // open becomes 'Unlinked' and its deferred delete is recorded in the same statement (F26); one indexed probe of fs_opens.
-        internal static string TombstoneSql(bool liveOnly, bool deferOpen)
+        // With oneName, a live object that has other names (hard links) is left alone: only the name goes, with
+        // UnlinkLinkedNameAsync, which the caller asks when the statement found nothing.
+        internal static string TombstoneSql(bool liveOnly, bool deferOpen, bool oneName = false)
         {
             string live = liveOnly ? " AND " + _Live : "";
+            if (oneName) live += " AND (nlink < 2 OR NOT " + _Live + ")";
             if (!deferOpen)
                 return "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active'" + live + " RETURNING " + KeyedColumns + ";";
             return "WITH t AS (UPDATE extents SET state = CASE WHEN pepperx_fs_has_opens(container_id, object_id) THEN 'Unlinked' ELSE 'Deleting' END, " +
@@ -93,6 +96,27 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "SELECT t.object_id, t.container_id, t.object_key, t.size_bytes, now() FROM t WHERE t.state = 'Unlinked' " +
                 "ON CONFLICT (object_id) DO UPDATE SET object_key = EXCLUDED.object_key, size_bytes = EXCLUDED.size_bytes, unlinked_utc = EXCLUDED.unlinked_utc) " +
                 "SELECT * FROM t;";
+        }
+
+        /// <summary>
+        /// Remove a key that is one of several names of a live object (a hard link): the object stays under its other names.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="tx">Transaction, which holds the key lock.</param>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the name was removed, false when it is the object's only name, null when it names no live object.</returns>
+        internal static async Task<bool?> UnlinkLinkedNameAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string containerId, string key, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT CASE WHEN nlink > 1 THEN pepperx_fs_unlink_name(@cid, @key) ELSE false END FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND " + _Live + " LIMIT 1;", connection, tx))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
+                object? removed = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return removed is bool b ? b : (bool?)null;
+            }
         }
 
         // F26: the object's nameless current row, when it has no 'Active' one. Asked only after the 'Active' lookup missed, so the

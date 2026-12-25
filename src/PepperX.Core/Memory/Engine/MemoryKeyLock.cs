@@ -30,6 +30,7 @@ namespace PepperX.Core.Memory.Engine
         private readonly MemoryStore? _Store;
         private readonly int _Stripe;
         private readonly bool _Gate;
+        private readonly MemoryMultiLock? _Names;
 
         #endregion
 
@@ -62,6 +63,23 @@ namespace PepperX.Core.Memory.Engine
             _Store = store;
             _Stripe = stripe;
             _Gate = gate;
+            _Names = null;
+        }
+
+        /// <summary>
+        /// Instantiate a lock of a key that is one of several names of an object (a hard link): the stripes of all of them are
+        /// held, because a write through one name changes them all.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="names">The lock of every name and of the container gate's read side.</param>
+        internal MemoryKeyLock(MemoryContainer container, MemoryMultiLock names)
+        {
+            Container = container;
+            Shared = false;
+            _Store = null;
+            _Stripe = -1;
+            _Gate = false;
+            _Names = names;
         }
 
         #endregion
@@ -80,6 +98,7 @@ namespace PepperX.Core.Memory.Engine
             }
 
             if (_Gate && Container != null) Container.Gate.ExitRead();
+            _Names?.Dispose();
         }
 
         #endregion

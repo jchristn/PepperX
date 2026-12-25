@@ -495,6 +495,7 @@ export function toWriteResult(data: Record<string, any>): ObjectWriteResult {
     deleted: data.Deleted ?? false,
     md5: data.Md5 ?? null,
     versionId: data.VersionId ?? NULL_VERSION_ID,
+    fileAttributes: toFileAttributes(data.FileAttributes),
   };
 }
 

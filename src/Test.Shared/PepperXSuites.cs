@@ -332,6 +332,8 @@ namespace Test.Shared
                     TestTarget.Retarget(ProtocolParitySuite.Build(), TestTargetEnum.Memory),
                     FsObjectViewSuite.Build(),
                     TestTarget.Retarget(FsObjectViewSuite.Build(), TestTargetEnum.Memory, FsObjectViewSuite.MemorySkips),
+                    FsRoundTripSuite.Build(),
+                    TestTarget.Retarget(FsRoundTripSuite.Build(), TestTargetEnum.Memory, FsRoundTripSuite.MemorySkips),
                     LibraryTelemetrySuite.Build(),
                     TestTarget.Retarget(LibraryTelemetrySuite.Build(), TestTargetEnum.Memory),
                     OtlpLogExportSuite.Build(),

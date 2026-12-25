@@ -331,6 +331,14 @@ namespace PepperX.Core.Services
                         throw new ObjectTooLargeException("The object would exceed the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
 
                     Extent row = NewContentRow(container, key, current, options, newSize);
+                    if (current != null && current.HasMetadataObject)
+                    {
+                        // FP4.9: the new version has no file whose header could hold the metadata object, so its row does. When it
+                        // cannot be read the write fails: it is never dropped silently.
+                        row.MetadataObjectJson = current.MetadataObjectJson
+                            ?? MetadataObjectCodec.Encode(await MetadataObjectCodec.ReadAsync(_Storage.For(current), current, token).ConfigureAwait(false));
+                        row.HasMetadataObject = row.MetadataObjectJson != null;
+                    }
                     // FP1.7: an older node cannot read inline or multi-piece content, so neither is written until every node can.
                     if (MultiPieceGate != null) await MultiPieceGate.Invoke(token).ConfigureAwait(false);
                     if (options.AllowInline && newSize <= inlineMax)

@@ -172,16 +172,14 @@ namespace Test.Shared.Suites
                 }
                 CheckKeys(all, v1, "ListObjects with markers");
 
-                // Versions of an unversioned container: one null version per key. Versions belong to the object and are listed
-                // under its stored key, so a hard link's other name is not in this listing (reported with FP4.2).
+                // Versions of an unversioned container: one null version per key, under every name of a hard-linked file.
                 ListVersionsResponse versions = await s3.ListVersionsAsync(new ListVersionsRequest { BucketName = s.Name }, ct).ConfigureAwait(false);
                 List<S3ObjectVersion> listedVersions = versions.Versions ?? new List<S3ObjectVersion>();
-                CheckKeys(all.Where(k => !e.HardLinks.ContainsKey(k)).ToList(), listedVersions.Select(v => v.Key).ToList(), "ListObjectVersions");
+                CheckKeys(all, listedVersions.Select(v => v.Key).ToList(), "ListObjectVersions");
                 Check.True(listedVersions.All(v => v.VersionId == "null" && v.IsLatest == true), "every version is the null version and latest");
             }
 
-            // REST lists the same keys, in the same order. One page in key order walks the names (a Skip leaves the walk for
-            // the row order, FP3.7).
+            // REST lists the same keys, in the same order. One page in key order walks the names.
             List<string> rest = new List<string>();
             using (HttpResponseMessage page = await s.Server.Client.PostAsync("/v1.0/containers/" + s.Name + "/objects/enumerate", Json("{\"MaxResults\":1000,\"Ordering\":\"KeyAscending\"}"), ct).ConfigureAwait(false))
             {
@@ -189,8 +187,43 @@ namespace Test.Shared.Suites
                 JsonElement root = JsonDocument.Parse(await page.Content.ReadAsStringAsync(ct).ConfigureAwait(false)).RootElement;
                 foreach (JsonElement o in root.GetProperty("Objects").EnumerateArray()) rest.Add(o.GetProperty("Key").GetString()!);
             }
-            // Key order walks the names, as S3 does; the default (creation) order lists each object once, under its stored key.
             CheckKeys(e.SortedKeys(), rest, "REST enumerate in key order");
+
+            // The other orders list every name too: key order from a Skip on, and creation order in pages of two, so that a page can
+            // end between two names of one object.
+            foreach (int skip in new int[] { 1, 3 })
+            {
+                JsonElement root = await EnumerateAsync(s, "{\"MaxResults\":1000,\"Skip\":" + skip + ",\"Ordering\":\"KeyAscending\"}", ct).ConfigureAwait(false);
+                CheckKeys(e.SortedKeys().Skip(skip).ToList(), root.GetProperty("Objects").EnumerateArray().Select(o => o.GetProperty("Key").GetString()!).ToList(), "REST enumerate in key order after " + skip);
+                Check.Equal((long)e.SortedKeys().Count, root.GetProperty("TotalRecords").GetInt64(), "the total counts names");
+            }
+            foreach (string order in new string[] { "CreatedAscending", "CreatedDescending" })
+            {
+                List<string> paged = new List<string>();
+                string? token = null;
+                for (int i = 0; i < 100; i++)
+                {
+                    JsonElement root = await EnumerateAsync(s, "{\"MaxResults\":2,\"Ordering\":\"" + order + "\"" + (token != null ? ",\"ContinuationToken\":" + JsonSerializer.Serialize(token) : String.Empty) + "}", ct).ConfigureAwait(false);
+                    paged.AddRange(root.GetProperty("Objects").EnumerateArray().Select(o => o.GetProperty("Key").GetString()!));
+                    token = root.TryGetProperty("ContinuationToken", out JsonElement next) ? next.GetString() : null;
+                    if (String.IsNullOrEmpty(token)) break;
+                }
+                List<string> sorted = new List<string>(paged);
+                sorted.Sort(StringComparer.Ordinal);
+                List<string> expected = e.SortedKeys().ToList();
+                expected.Sort(StringComparer.Ordinal);
+                CheckKeys(expected, sorted, "REST enumerate in " + order + " order, two at a time");
+            }
+        }
+
+        private static async Task<JsonElement> EnumerateAsync(SeededContainer s, string body, CancellationToken ct)
+        {
+            using (HttpResponseMessage page = await s.Server.Client.PostAsync("/v1.0/containers/" + s.Name + "/objects/enumerate", Json(body), ct).ConfigureAwait(false))
+            {
+                string text = await page.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                Check.Equal(HttpStatusCode.OK, page.StatusCode, "REST enumerate: " + text);
+                return JsonDocument.Parse(text).RootElement.Clone();
+            }
         }
 
         private static async Task ReadsAsync(SeededContainer s, CancellationToken ct)
@@ -501,11 +534,8 @@ namespace Test.Shared.Suites
                 clones.Add(fromSnapshot);
                 HttpResponseMessage snapClone = await http.PostAsync("/v1.0/containers/" + s.Name + "/snapshots/s1/clone", Json("{\"Name\":\"" + fromSnapshot + "\",\"Wait\":true}"), ct).ConfigureAwait(false);
                 Check.Equal(HttpStatusCode.Created, snapClone.StatusCode, "clone of s1: " + await snapClone.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-                // A snapshot records each object under its stored key, so a hard link's other name is not in a clone (a known
-                // gap, reported with FP4.5); every other key is.
                 foreach (KeyValuePair<string, byte[]> pair in e.Objects)
                 {
-                    if (e.HardLinks.ContainsKey(pair.Key)) continue;
                     SameBytes(pair.Value, await RestBytesAsync(http, fromSnapshot, pair.Key, ct).ConfigureAwait(false), "the clone of s1 holds " + pair.Key);
                 }
                 string live = DbTest.NewContainerName();

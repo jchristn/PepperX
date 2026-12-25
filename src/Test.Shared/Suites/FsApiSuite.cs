@@ -28,10 +28,7 @@ namespace Test.Shared.Suites
         /// <summary>
         /// Cases skipped in Memory mode, with the reason.
         /// </summary>
-        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            { "T-FSAPI-11", "Memory mode keeps one name per object, so it refuses hard links (409 is checked by T-FSAPI-12)" }
-        };
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal);
 
         #endregion
 

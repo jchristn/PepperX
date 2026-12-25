@@ -30,7 +30,7 @@ namespace PepperX.Sdk.Test.Automated
 
         private const string U = "SdkObjectAttributes";
         private const string L = "SdkObjectAttributesLive";
-        private const string WriteResponse = "{\"ExtentId\":\"ext_1\",\"Key\":\"report.pdf\",\"ContainerId\":\"ctr_1\",\"SizeBytes\":9,\"Sha256\":\"ab\",\"Md5\":\"cd\",\"Replaced\":false,\"ValueType\":\"String\",\"Version\":1,\"VersionId\":\"null\"}";
+        private const string WriteResponse = "{\"ExtentId\":\"ext_1\",\"Key\":\"report.pdf\",\"ContainerId\":\"ctr_1\",\"SizeBytes\":9,\"Sha256\":\"ab\",\"Md5\":\"cd\",\"Replaced\":false,\"ValueType\":\"String\",\"Version\":1,\"VersionId\":\"null\",\"FileAttributes\":{\"ObjectId\":4182,\"Kind\":\"File\",\"Mode\":\"0640\",\"LinkCount\":2}}";
         private const string Quoted = "\"ccddd5b3b30a96131e643da414673113\"";
 
         #endregion
@@ -229,6 +229,8 @@ namespace PepperX.Sdk.Test.Automated
                             IfMatch = Quoted
                         }).ConfigureAwait(false);
                         SdkSuites.AssertEqual("ext_1", write.ExtentId, "write result");
+                        SdkSuites.AssertEqual("0640", write.FileAttributes!.Mode, "the write result's mode");
+                        SdkSuites.AssertEqual(2, write.FileAttributes!.LinkCount, "the write result's link count");
                         SdkSuites.AssertEqual("PUT", handler.LastMethod, "a raw PUT");
                         SdkSuites.AssertEqual("pdf-bytes", handler.LastBody, "raw body");
                         SdkSuites.AssertEqual("application/pdf", handler.LastHeaders["Content-Type"], "content type");

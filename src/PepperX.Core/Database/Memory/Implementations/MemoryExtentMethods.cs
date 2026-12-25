@@ -1042,7 +1042,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             Extent metadata = MemoryStore.CopyExtent(extent);
             metadata.State = ExtentStateEnum.Active;
-            long objectBytes = 0;
+            long objectBytes = metadata.MetadataObjectJson?.LongLength ?? 0;
             MemoryValue value;
             MemoryPayloadRecord record;
             if (extent.ValueType == ValueTypeEnum.String)
@@ -1110,14 +1110,25 @@ namespace PepperX.Core.Database.Memory.Implementations
                 ContentPiece resolved = piece.Clone();
                 if (resolved.MemorySource == null)
                 {
-                    MemoryPayloadRecord record;
-                    if (!_Store.TryGetPayloadRecord(resolved.StorageLocation, out record))
+                    MemoryPayload? payload = _Store.TryGetPayloadRecord(resolved.StorageLocation, out MemoryPayloadRecord record) ? record.Payload : EntryPayload(resolved.StorageLocation);
+                    if (payload == null)
                         throw new ConcurrentModificationException("The bytes of a piece of key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(extent.Key) + "' are gone; retry the operation.");
-                    resolved.MemorySource = record.Payload;
+                    resolved.MemorySource = payload;
                 }
                 pieces.Add(resolved);
             }
             extent.StoredPieces = pieces;
+        }
+
+        // The payload of a value that has no record of its own: one a data type command wrote, or a hard link's other name. It
+        // lives in its entry, found by the extent ID in the location. The caller has checked, under the key's lock, that the
+        // version its pieces were made from is still current.
+        private MemoryPayload? EntryPayload(string location)
+        {
+            MemoryEntry? entry = _Store.GetReadableEntryById(location.Substring(location.LastIndexOf('/') + 1));
+            if (entry == null || !String.Equals(entry.Metadata.StorageLocation, location, StringComparison.Ordinal)) return null;
+            MemoryStringValue? text = entry.Value as MemoryStringValue;
+            return text == null || text.ContentBacked ? null : text.Payload;
         }
 
         // The data extents' bytes now belong to the version that holds them: their staged records go.

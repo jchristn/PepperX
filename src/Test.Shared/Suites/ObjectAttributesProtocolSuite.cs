@@ -406,6 +406,7 @@ namespace Test.Shared.Suites
                         }
                     }, ct);
                     Check.Equal(201, write.GetProperty("StatusCode").GetInt32(), "WebSocket write: " + write.GetRawText());
+                    Check.Equal("0644", write.GetProperty("Result").GetProperty("FileAttributes").GetProperty("Mode").GetString(), "FP4.9: the write's answer has the file attributes");
 
                     JsonElement meta = await WsAsync(ws, new { RequestId = "m", Operation = "ObjectReadMetadata", Container = name, Key = "dir/report.txt" }, ct);
                     CheckJson(meta.GetProperty("Result"), "WebSocket metadata");
@@ -446,7 +447,8 @@ namespace Test.Shared.Suites
                     { "cacheControl", "max-age=60" },
                     { "expiresHeader", "Thu, 01 Dec 2033 16:00:00 GMT" }
                 });
-                await ToolAsync("pepperx_object_write", args, ct);
+                JsonElement written = await ToolAsync("pepperx_object_write", args, ct);
+                Check.Equal("0644", written.GetProperty("FileAttributes").GetProperty("Mode").GetString(), "FP4.9: the write's answer has the file attributes");
                 CheckJson(await ToolAsync("pepperx_object_read_metadata", "{\"container\":\"" + name + "\",\"key\":\"dir/report.txt\"}", ct), "MCP metadata");
                 CheckJson(await ToolAsync("pepperx_object_read", "{\"container\":\"" + name + "\",\"key\":\"dir/report.txt\"}", ct), "MCP read");
 

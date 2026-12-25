@@ -111,6 +111,16 @@ describe('object metadata fixtures', () => {
     expect(a!.changedUtc).toBeInstanceOf(Date);
     expect(a!.dosAttributes).toEqual(['Archive']);
   });
+
+  it('parses the FileAttributes of a write result', async () => {
+    const withAttributes = { ...WRITE_RESULT, FileAttributes: { ObjectId: 4182, Kind: 'File', Mode: '0640', LinkCount: 2 } };
+    const { client } = cannedClient(() => new Response(JSON.stringify(withAttributes), { status: 201 }));
+    const written = await client.writeObject('fixtures', 'report.pdf', 'pdf-bytes');
+    expect(written.fileAttributes!.mode).toBe('0640');
+    expect(written.fileAttributes!.linkCount).toBe(2);
+    const without = cannedClient(() => created()).client;
+    expect((await without.writeObject('fixtures', 'report.pdf', 'pdf-bytes')).fileAttributes).toBeNull();
+  });
 });
 
 describe('metadata updates', () => {

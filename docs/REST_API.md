@@ -739,7 +739,8 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
   "ExpiresUtc": "2026-12-07T09:07:02.719Z",
   "MemberCount": 0,
   "Deleted": false,
-  "VersionId": "null"
+  "VersionId": "null",
+  "FileAttributes": { "ObjectId": 4711, "Kind": "File", "Mode": "0644", "Uid": 0, "Gid": 0, "LinkCount": 1, "ChangeCounter": 1 }
 }
 ```
 
@@ -752,6 +753,7 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
 | `Deleted` | `true` when an envelope with no members deleted the key (Redis never keeps an empty hash, list, set, or sorted set). The status is then `200` |
 | `ExpiresUtc` | Present only when the value has an expiry |
 | `VersionId` | The [version](#versioning) the write created, also sent as `x-pepperx-version-id`; the string `null` in an unversioned container |
+| `FileAttributes` | The object's [file attributes](#file-attributes) after the write; absent for a structured value. The answers of `PUT .../object/metadata` and of the WebSocket and MCP writes carry it too |
 
 Other outcomes: `400 InvalidValueEnvelope` for a malformed envelope (the message names the problem
 and the JSON path), `404` if the container does not exist, `409` with `nooverwrite` when the key
@@ -1474,7 +1476,8 @@ no disjunction; run separate queries and union the results if you need one.
 Each object in `Objects` has the [metadata](#get-v10containerscontainerobjectmetadatakeykey) shape,
 including `ValueType`, `Version`, `MemberCount`, `MemberBytes`, and `EncodingHint`, and `Key` null
 plus `KeyBase64` for a key that is not valid UTF-8 ([binary keys](#binary-keys-and-the-empty-key)).
-`TotalRecords` counts everything matching the filter, not just this page. Page by following
+`TotalRecords` counts everything matching the filter, not just this page. A file with several names
+(hard links) is listed, and counted, under each of them, in every order. Page by following
 `ContinuationToken` until `EndOfResults` is true; that is stable under concurrent writes in a way that
 `Skip` is not.
 
@@ -2743,7 +2746,7 @@ bytes at an offset, and commit buffered writes. [FILESYSTEM_API.md](FILESYSTEM_A
 | `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | Create a file, folder, or link |
 | `DELETE` | `/v1.0/containers/{container}/fs/objects/{id}/entries?name=` | Remove a name |
 | `POST` | `/v1.0/containers/{container}/fs/rename` | Rename or move a name |
-| `POST` | `/v1.0/containers/{container}/fs/link` | Give a file another name (Durable mode) |
+| `POST` | `/v1.0/containers/{container}/fs/link` | Give a file another name |
 | `GET`, `PUT` | `/v1.0/containers/{container}/fs/objects/{id}/data` | Read or write bytes by range |
 | `POST` | `/v1.0/containers/{container}/fs/objects/{id}/commit` | Commit buffered writes |
 

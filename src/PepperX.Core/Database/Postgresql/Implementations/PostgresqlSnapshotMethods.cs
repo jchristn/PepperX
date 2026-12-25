@@ -971,6 +971,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         foreach (CaptureRow r in page) rows.Add(r.Row);
                         await PostgresqlBackupMethods.HydrateAsync(connection, tx, rows, token).ConfigureAwait(false);
 
+                        // FP4.9: a file with several names (hard links) is entered under each of them, as the live container lists it.
+                        Dictionary<long, List<string>> links = await LinkedNamesAsync(connection, tx, snapshot.ContainerId, rows, token).ConfigureAwait(false);
                         List<BackupObjectRecord> entries = new List<BackupObjectRecord>(page.Count);
                         foreach (CaptureRow r in page)
                         {
@@ -984,7 +986,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                             }
                             else if (row.ValueType == ValueTypeEnum.String)
                             {
-                                entries.Add(record);
+                                if (row.State == ExtentStateEnum.Active && links.TryGetValue(row.ObjectId, out List<string>? names))
+                                {
+                                    entries.AddRange(BackupObjectRecord.ForNames(record, names));
+                                    result.ObjectCount += names.Count - 1;
+                                }
+                                else
+                                {
+                                    entries.Add(record);
+                                }
                             }
                             else
                             {
@@ -1161,6 +1171,41 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await tx.CommitAsync(token).ConfigureAwait(false);
             }
             await ReleaseAsync(ids, released, token).ConfigureAwait(false);
+        }
+
+        // The names of a page's files that have more than one, read in the capture's own transaction.
+        private static async Task<Dictionary<long, List<string>>> LinkedNamesAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, List<Extent> rows, CancellationToken token)
+        {
+            Dictionary<long, List<string>> names = new Dictionary<long, List<string>>();
+            List<long> ids = new List<long>();
+            foreach (Extent row in rows)
+            {
+                if (row.State == ExtentStateEnum.Active && row.ObjectId > 0 && row.Posix != null && row.Posix.LinkCount > 1) ids.Add(row.ObjectId);
+            }
+            if (ids.Count == 0) return names;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT p.oid, p.k FROM (SELECT e.object_id AS oid, pepperx_entry_path(e.entry_id) AS k FROM entries e WHERE e.container_id = @cid AND e.object_id = ANY(@oids) AND NOT e.is_marker) p " +
+                "WHERE p.k IS NOT NULL ORDER BY p.oid, p.k;", connection, tx))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(new NpgsqlParameter("oids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = ids.ToArray() });
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        long id = reader.GetInt64(0);
+                        if (!names.TryGetValue(id, out List<string>? list)) names[id] = list = new List<string>();
+                        list.Add(PostgresqlKeys.Read(reader, 1));
+                    }
+                }
+            }
+            List<long> single = new List<long>();
+            foreach (KeyValuePair<long, List<string>> pair in names)
+            {
+                if (pair.Value.Count < 2) single.Add(pair.Key);
+            }
+            foreach (long id in single) names.Remove(id);
+            return names;
         }
 
         internal static async Task InsertEntriesAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string snapshotId, List<BackupObjectRecord> records, CancellationToken token)

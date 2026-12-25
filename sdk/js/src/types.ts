@@ -513,6 +513,8 @@ export interface ObjectWriteResult {
   md5: string | null;
   /** The version the write created, or `"null"` for a null version (an unversioned or suspended container). */
   versionId: string;
+  /** The object's file attributes after the write, or null for a structured value or an older server. */
+  fileAttributes: FileAttributes | null;
 }
 
 /** An object's payload plus the identifying headers the server returned. */
