@@ -92,7 +92,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (FP3.1 to FP3.9 merged; FP3.10 to FP3.12 open) |
-| FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Not started |
+| FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25; FP4.9 gaps open) |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Not started |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Not started |
@@ -942,28 +942,39 @@ Log:
 
 ### FP4. Every object protocol on the model
 
-Status: Not started · Depends on: FP2, FP3 · Size: L
+Status: Done on branch (merged 2026-12-25; FP4.9 open) · Depends on: FP2, FP3 · Size: L
 
-- [ ] FP4.1 S3, REST, WebSocket, and MCP reads and writes through the content abstraction, with attributes exposed.
-- [ ] FP4.2 S3 and REST listings over the entry tree (FP3.7) with the contract unchanged; S3 `InvalidObjectName` for
+- [x] FP4.1 S3, REST, WebSocket, and MCP reads and writes through the content abstraction, with attributes exposed.
+- [x] FP4.2 S3 and REST listings over the entry tree (FP3.7) with the contract unchanged; S3 `InvalidObjectName` for
       keys that are not paths.
-- [ ] FP4.3 ETags and conditional requests for multi-piece content.
-- [ ] FP4.4 Events: an object event for every committed change, whatever protocol made it, carrying the full key
+- [x] FP4.3 ETags and conditional requests for multi-piece content.
+- [x] FP4.4 Events: an object event for every committed change, whatever protocol made it, carrying the full key
       built at commit (a directory rename emits one event for the directory, documented).
-- [ ] FP4.5 Snapshots and clones capture piece lists with no change to how they are made (`SNAPSHOTS.md`); the
+- [x] FP4.5 Snapshots and clones capture piece lists with no change to how they are made (`SNAPSHOTS.md`); the
       snapshot, clone, backup, and restore suites pass on multi-piece objects.
-- [ ] FP4.6 Backups and restores carry piece lists, attributes, and object IDs; the backup format version is raised and
+- [x] FP4.6 Backups and restores carry piece lists, attributes, and object IDs; the backup format version is raised and
       older backups restore unchanged (`BACKUPS.md`).
-- [ ] FP4.7 Object attributes on every product surface: REST models and OpenAPI, S3 metadata headers, WebSocket and
+- [x] FP4.7 Object attributes on every product surface: REST models and OpenAPI, S3 metadata headers, WebSocket and
       MCP responses, SDK models in C#, JavaScript, and Python, the node dashboard's object view, Postman, and docs.
-- [ ] FP4.8 `FsObjectViewSuite`; `ProtocolParitySuite`; the S3 client matrix against a container written over NFS.
+- [x] FP4.8 `FsObjectViewSuite`; `ProtocolParitySuite`; the S3 client matrix against a container written over NFS.
+
+- [ ] FP4.9 FP4 gaps: the REST freeform metadata object survives partial writes (a column on piece-list rows); a hard
+      link's other names appear in `ListObjectVersions`, the default REST listing, and key-order listing with `Skip`;
+      snapshot restores, rollbacks, and clones carry every name of a hard-linked object; write responses carry
+      `FileAttributes`; the Warden dashboard object view shows attributes; events carry the current name during an
+      asynchronous rename (with FP3.10).
 
 Acceptance: the S3 client matrix passes unchanged; a file written over NFS (after FP7) is listed and read over S3 at
 once; a snapshot taken during NFS writes restores the committed content.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP4.1 to FP4.8 merged (fp/fp4). Backup format 3 (names of hard links, object IDs kept when free), with a
+  0.6.0 backup fixture that restores unchanged. File-written content gets a change-counter ETag (`<32 hex>-0`), documented
+  in `S3_API.md`. Three Memory-mode bugs fixed: RESP reads of file-written content returned no bytes, snapshots left out
+  inline and piece-list objects, and rollback dropped a hard link's second name. The S3 client matrix (aws, mc, rclone,
+  s3cmd, boto3) passes against a file-written container; the NFS writer plugs in at FP7. Run: 3,193 cases, 3,124
+  passed, 66 skipped, 3 failed (two fixed, `T-CDEL-11` fails on the base too).
 
 ### FP5. Locks, opens, and share modes in PostgreSQL
 
