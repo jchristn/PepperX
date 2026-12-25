@@ -990,7 +990,12 @@ namespace PepperX.Sdk
             return SendAsync(operation, container, null, key, keyBase64, versionId, body, token);
         }
 
-        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? snapshot, string? key, string? keyBase64, string? versionId, object? body, CancellationToken token)
+        private Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? snapshot, string? key, string? keyBase64, string? versionId, object? body, CancellationToken token)
+        {
+            return SendAsync(operation, container, snapshot, key, keyBase64, versionId, body, null, token);
+        }
+
+        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? snapshot, string? key, string? keyBase64, string? versionId, object? body, string? dataBase64, CancellationToken token)
         {
             if (!IsConnected) throw new InvalidOperationException("The client is not connected; call ConnectAsync first.");
 
@@ -1007,7 +1012,8 @@ namespace PepperX.Sdk
                 Key = key,
                 KeyBase64 = keyBase64,
                 VersionId = versionId,
-                Body = body
+                Body = body,
+                DataBase64 = dataBase64
             };
 
             byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope, SdkJson.Options));

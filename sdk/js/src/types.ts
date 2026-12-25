@@ -55,7 +55,17 @@ export type ApiError =
   /** A folder cannot move into itself or one of its descendants (409). */
   | 'RenameCycle'
   /** A case-insensitive container already holds a name that differs only in case (409). */
-  | 'NameCaseConflict';
+  | 'NameCaseConflict'
+  /** A file client holds a conflicting byte-range lock (409); thrown as `LockConflictError` with `holder`. */
+  | 'LockConflict'
+  /** A file client holds the name open and does not allow the access (409). */
+  | 'ShareModeConflict'
+  /** The file already has `Files.MaxLinkCount` names (409). */
+  | 'TooManyLinks'
+  /** The object ID no longer names anything (404); resolve the path again. */
+  | 'StaleObject'
+  /** The controller's write-back buffer is full (503, with `Retry-After`); thrown as `WriteBufferFullError`. */
+  | 'WriteBufferFull';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';

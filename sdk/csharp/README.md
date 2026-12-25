@@ -883,6 +883,64 @@ The file-path errors have exceptions of their own, all `PepperXException`: `Inva
 `InvalidKeyReasonEnum`, `ReasonText`, and `Part` from the error's `Context`), `AlreadyExistsException`, `NotADirectoryException`,
 `IsADirectoryException`, `NotAFileException`, `RenameCycleException`, and `NameCaseConflictException` (409 each).
 
+## Files
+
+The node filesystem API (`/v1.0/containers/{container}/fs`, see [docs/FILESYSTEM_API.md](../../docs/FILESYSTEM_API.md)) treats a container
+as a tree of folders and files. Objects are named by a numeric ID that does not change on rename;
+`PepperXRestClient.RootFolderId` (0) names the root folder. Path helpers resolve a path first.
+
+```csharp
+using System.Text;
+using PepperX.Sdk;
+using PepperX.Sdk.Models;
+
+FileObject folder = await client.CreateDirectoriesAsync("shop", "reports/2026");                      // mkdir -p
+FileEntry file = await client.CreateEntryAsync("shop", folder.ObjectId,
+    new FileEntryCreateRequest { Name = "q1.csv", Kind = FileKindEnum.File });
+
+await client.WriteFileAsync("shop", file.ObjectId, 0, Encoding.UTF8.GetBytes("id,sku,qty\n"));
+await client.WriteFileAsync("shop", file.ObjectId, 11, Encoding.UTF8.GetBytes("1,A-100,3\n"));
+FileReadResult? part = await client.ReadFileAsync("shop", file.ObjectId, 11, 9);                     // Data, Eof, ETag
+
+await client.RenamePathAsync("shop", "reports", "archive");
+await foreach (FileEntry entry in client.AllEntriesAsync("shop", folder.ObjectId, new FileEntryQuery { MaxResults = 100 }))
+{
+    Console.WriteLine(entry.Name + " " + entry.Kind);
+}
+
+FileResolution? found = await client.ResolvePathAsync("shop", "archive/2026/q1.csv");                // null when missing
+using (Stream? stream = await client.OpenFileAsync("shop", file.ObjectId)) { /* seekable, reads by range */ }
+await client.WriteFileByPathAsync("shop", "notes/todo.txt", Encoding.UTF8.GetBytes("ship it"), createParents: true);
+```
+
+| Method | Route |
+|---|---|
+| `ResolvePathAsync(container, path, followSymlinks)` | `GET .../fs/resolve`; null on 404 |
+| `ReadFileObjectAsync`, `UpdateFileAttributesAsync(container, id, FileAttributesUpdate, ifMatch)` | `GET`, `PATCH .../fs/objects/{id}`; read is null on 404 |
+| `EnumerateEntriesAsync(container, folderId, FileEntryQuery?)`, `AllEntriesAsync` | `POST .../entries/enumerate`; `AllEntriesAsync` follows `ContinuationToken` |
+| `CreateEntryAsync(container, parentId, FileEntryCreateRequest)`, `CreateDirectoriesAsync(container, path)` | `POST .../entries` |
+| `RemoveEntryAsync(container, parentId, name, expectKind)` | `DELETE .../entries?name=`; false on 404 |
+| `RenameAsync`, `RenamePathAsync(container, source, target, replace)`, `LinkAsync` | `POST .../fs/rename`, `POST .../fs/link` |
+| `ReadFileAsync(container, id, offset, count)`, `OpenFileAsync(container, id)` | `GET .../data?offset=&count=`; null on 404 |
+| `WriteFileAsync(container, id, offset, data, stable = true, ifMatch)`, `CommitFileAsync` | `PUT .../data`, `POST .../commit` |
+| `WriteFileByPathAsync(container, path, data, createParents)`, `ReadFileByPathAsync(container, path, offset, count)` | create, write at 0, truncate; resolve, read |
+
+`WriteFileAsync` commits before it answers by default. `stable: false` buffers the write on the controller that took it and
+answers `Committed: false`; call `CommitFileAsync` on the same controller, and send the writes again when the commit's
+`WriteVerifier` differs from theirs. Behind a balancer that spreads requests, keep `stable: true`.
+
+The WebSocket client has the same methods over the `FileResolve`, `FileObjectRead`, `FileAttributesUpdate`, `FileEntryList`,
+`FileEntryCreate`, `FileEntryDelete`, `FileRename`, `FileLink`, `FileDataRead`, `FileDataWrite`, and `FileCommit` operations; bytes
+travel in `DataBase64`, bounded by the server's message size.
+
+Errors, all `PepperXException`: `StaleObjectException` (404, the ID no longer names anything; `ObjectId`), `LockConflictException`
+(409; `Holder` with `ClientId`, `Owner`, `Offset`, `Length`, `InstanceId`), `ShareModeConflictException` and
+`TooManyLinksException` (409), `WriteBufferFullException` (503; `RetryAfter`), and the file-path exceptions above. A folder that is
+not empty is a `PepperXException` with `ApiErrorEnum.NotEmpty`.
+
+`PepperX.Sdk.Models.FileAttributes` has the same name as `System.IO.FileAttributes`; in a file that imports both namespaces, add
+`using FileAttributes = PepperX.Sdk.Models.FileAttributes;`.
+
 ## Server mode and memory
 
 A controller runs in Durable mode (PostgreSQL and disk) or Memory mode (RAM only, nothing survives a

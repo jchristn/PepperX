@@ -44,6 +44,7 @@ import {
 import { PepperXAuthenticator, type PepperXAuthOptions } from './auth.js';
 import { PepperXDataTypeClient } from './datatypes.js';
 import { PepperXError, createPepperXError } from './errors.js';
+import type { FileRequest, FileResponse } from './files.js';
 import { keyToBytes, keyToWire, readKey, type ObjectKey } from './keys.js';
 import {
   pageVersions,
@@ -889,7 +890,14 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
 
   private send(
     operation: string,
-    options: { container?: string; snapshot?: string; key?: ObjectKey; versionId?: string | null; body?: unknown } = {},
+    options: {
+      container?: string;
+      snapshot?: string;
+      key?: ObjectKey;
+      versionId?: string | null;
+      body?: unknown;
+      dataBase64?: string;
+    } = {},
   ): Promise<ResponseEnvelope> {
     if (!this.socket) throw new Error('The client is not connected; call connect() first.');
 
@@ -901,6 +909,7 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
     if (options.key !== undefined) Object.assign(envelope, keyToWire(options.key));
     if (options.versionId != null) envelope.VersionId = options.versionId;
     if (options.body !== undefined) envelope.Body = options.body;
+    if (options.dataBase64 !== undefined) envelope.DataBase64 = options.dataBase64;
 
     return new Promise<ResponseEnvelope>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -918,6 +927,21 @@ export class PepperXWebsocketClient extends PepperXStorageClient {
     const response = await this.send(operation, { container, key, body: request.websocketBody ?? request.body });
     if (nullWhenMissing && response.StatusCode === 404) return null;
     return this.require(response);
+  }
+
+  protected async sendFile(request: FileRequest, nullWhenMissing = false): Promise<FileResponse | null> {
+    const response = await this.send(request.operation, {
+      container: request.container,
+      body: request.websocketBody,
+      dataBase64: request.data !== undefined ? bytesToBase64(request.data) : undefined,
+    });
+    if (nullWhenMissing && response.StatusCode === 404) return null;
+    this.throwIfError(response);
+    return {
+      status: response.StatusCode ?? 200,
+      result: response.Result ?? {},
+      data: response.DataBase64 != null ? base64ToBytes(response.DataBase64) : null,
+    };
   }
 
   private onMessage(raw: string): void {

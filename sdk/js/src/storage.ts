@@ -4,7 +4,7 @@
  * docs/REST_API.md.
  */
 
-import { PepperXDataTypeClient } from './datatypes.js';
+import { PepperXFileClient } from './files.js';
 import { createPepperXError } from './errors.js';
 import { toDate, toOptionalDate, toPage, toWireQuery } from './mappers.js';
 import type { EnumerationQuery, EnumerationResult, ServerMode } from './types.js';
@@ -1279,7 +1279,7 @@ async function* everyPage<Q extends EnumerationQuery, T>(
  * Storage administration for {@link PepperXClient} and {@link PepperXWebsocketClient}. In Memory mode everything can be
  * read, and every change is refused with {@link NotSupportedInModeError}.
  */
-export abstract class PepperXStorageClient extends PepperXDataTypeClient {
+export abstract class PepperXStorageClient extends PepperXFileClient {
   /** Send one request and resolve its result. With `nullWhenMissing`, a 404 resolves null. */
   protected abstract sendStorage(
     request: StorageRequest,

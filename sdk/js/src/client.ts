@@ -115,6 +115,7 @@ import {
   toWriteResult,
   updateMetadataToWire,
 } from './mappers.js';
+import { restDataReadResult, type FileRequest, type FileResponse } from './files.js';
 import { PepperXStorageClient, type StorageRequest } from './storage.js';
 import type {
   Backup,
@@ -1539,6 +1540,28 @@ export class PepperXClient extends PepperXStorageClient {
     if (nullWhenMissing && response.status === 404) return null;
     await this.throwIfError(response);
     return response.status === 204 ? {} : await response.json();
+  }
+
+  protected async sendFile(request: FileRequest, nullWhenMissing = false): Promise<FileResponse | null> {
+    const headers: Record<string, string> = { ...(request.headers ?? {}) };
+    let response: Response;
+    if (request.data !== undefined) {
+      headers['Content-Type'] = 'application/octet-stream';
+      response = await this.send(request.method, request.path, { body: request.data as BodyInit, headers });
+    } else {
+      response = await this.send(request.method, request.path, { json: request.body, headers });
+    }
+    if (nullWhenMissing && response.status === 404) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    await this.throwIfError(response);
+    if (request.binaryResponse) {
+      const data = new Uint8Array(await response.arrayBuffer());
+      return { status: response.status, result: restDataReadResult(response.headers, data.length), data };
+    }
+    const result = response.status === 204 ? {} : ((await response.json()) ?? {});
+    return { status: response.status, result, data: null };
   }
 
   private tokenRoutes(): TokenRoutes {
