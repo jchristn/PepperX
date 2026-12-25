@@ -227,12 +227,42 @@ namespace PepperX.Core.Database.Memory
         }
 
         /// <inheritdoc />
+        public Task<List<string>> NamesOfAsync(string containerId, long objectId, CancellationToken token = default)
+        {
+            // Memory mode keeps one name per object (no hard links), and the backups that ask are a Durable-mode feature.
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            return Task.FromResult(new List<string>());
+        }
+
+        /// <inheritdoc />
         public Task<List<string>> KeysUnderAsync(string containerId, string folderPrefix, string? afterKey, int limit, CancellationToken token = default)
         {
             if (folderPrefix == null) throw new ArgumentNullException(nameof(folderPrefix));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return Task.FromResult(new List<string>());
             return Task.FromResult(container.KeysUnder(folderPrefix, afterKey, limit));
+        }
+
+        /// <inheritdoc />
+        public Task<string?> PathOfAsync(string containerId, long objectId, CancellationToken token = default)
+        {
+            if (objectId <= 0) return Task.FromResult<string?>(null);
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return Task.FromResult<string?>(null);
+            if (container.ToContainer().RootObjectId == objectId) return Task.FromResult<string?>(String.Empty);
+            MemoryObjectLocation? hint = _Store.LocateObject(objectId);
+            if (hint != null && String.Equals(hint.ContainerId, containerId, StringComparison.Ordinal))
+            {
+                MemoryEntry? hinted = _Store.GetEntryForWrite(container, hint.Key);
+                if (hinted != null && hinted.Metadata.ObjectId == objectId) return Task.FromResult<string?>(Trim(hint.Key));
+            }
+            // The hint is stale (a rename moved the object without a commit under its ID): look through the container.
+            foreach (MemoryEntry entry in container.SnapshotEntries())
+            {
+                if (entry.Removed || entry.Metadata.ObjectId != objectId) continue;
+                return Task.FromResult<string?>(Trim(entry.Key));
+            }
+            return Task.FromResult<string?>(null);
         }
 
         #endregion
@@ -260,6 +290,11 @@ namespace PepperX.Core.Database.Memory
         {
             int slash = path.LastIndexOf('/');
             return slash < 0 ? path : path.Substring(slash + 1);
+        }
+
+        private static string Trim(string key)
+        {
+            return key.EndsWith('/') ? key.Substring(0, key.Length - 1) : key;
         }
 
         #endregion

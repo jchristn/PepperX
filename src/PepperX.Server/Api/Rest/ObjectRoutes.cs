@@ -97,6 +97,10 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.CacheControlHeader, "Stored and returned on reads. Strings only; ignored (not stored or refused) on a structured value, since HTTP clients send it as a request directive", false))
                 .WithParameter(OpenApiParameterMetadata.Header(ObjectAttributeFields.ExpiresHeader, "Stored verbatim and returned on reads; does not expire the object (use x-pepperx-ttl-seconds or x-pepperx-expires-utc). Strings only; ignored (not stored or refused) on a structured value", false))
                 .WithParameter(OpenApiParameterMetadata.Header(Constants.UserMetadataHeaderPrefix + "{name}", "User metadata entry {name} (one header per entry; S3 x-amz-meta-{name}). Names are stored lowercase; the pepperx- prefix is reserved. Strings only", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileModeHeader, "File mode as octal text, for example 0640 (FP1.6). Strings only", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileUidHeader, "File owner, 0 to 4294967294. Strings only", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileGidHeader, "File group, 0 to 4294967294. Strings only", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileMtimeHeader, "File modification time, ISO 8601 UTC. Strings only", false))
                 .WithParameter(OpenApiParameterMetadata.Header("If-None-Match", "* to write only if the key has no current object (412 PreconditionFailed if it has one). Only * is accepted (501 otherwise)", false))
                 .WithParameter(OpenApiParameterMetadata.Header("If-Match", "Write only if the current object's ETag (its Md5, a multipart object's S3 ETag, or a structured value's envelope MD5) is one of these entity tags: 412 PreconditionFailed on a mismatch, 404 NotFound when the key has no current object, 409 Conflict when another write changed the key first", false))
                 .WithRequestBody(DataTypeOpenApi.ObjectWriteBody())
@@ -169,7 +173,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("versionId", VersionIdParameterText, false))
                 .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key; or an invalid versionId (BadRequest)"))
-                .WithResponse(200, OpenApiResponseMetadata.Json("Object metadata", null))
+                .WithResponse(200, OpenApiResponseMetadata.Json("Object metadata", OpenApiSchemaMetadata.CreateRef("ObjectMetadata")))
                 .WithResponse(404, DataTypeOpenApi.Error("Object not found (NotFound), or the key has no version with that versionId (NoSuchVersion)")));
 
             server.Put<UpdateMetadataRequest>("/v1.0/containers/{container}/object/metadata", UpdateMetadataAsync, openApi => openApi

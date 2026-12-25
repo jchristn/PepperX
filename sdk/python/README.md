@@ -813,6 +813,65 @@ shards on them were not rebuilt elsewhere, and `purge_orphan_shards(OrphanPurgeR
 
 `read_...` methods return `None` and `delete_protection_policy` returns `False` for an ID that does not exist; the others raise.
 
+## Files
+
+Every container is also a folder tree. The filesystem API ([FILESYSTEM_API.md](../../docs/FILESYSTEM_API.md)) addresses
+it by path and by object ID, which stays the same across renames; `"root"` (`FILE_ROOT`) names the root folder. Objects
+written over S3 or REST appear here, and files written here read back over every other protocol.
+
+```python
+from pepperx import FileAttributesUpdate, FileEntryCreateRequest, FileEntryQuery, FileKind
+
+folder = client.create_directories("shop", "reports/2026")                     # mkdir -p; returns a FileObject
+file = client.create_entry("shop", folder.object_id, FileEntryCreateRequest(name="q1.csv", kind=FileKind.FILE))
+
+client.write_file("shop", file.object_id, 0, b"id,sku,qty\n")                  # stable=True: committed on return
+client.write_file("shop", file.object_id, 11, b"1,A-100,3\n")
+part = client.read_file("shop", file.object_id, offset=11, count=9)
+print(part.data, part.eof, part.etag)                                          # b'1,A-100,3' False "c-2"
+
+found = client.resolve_path("shop", "reports/2026/q1.csv")                    # None when a part is missing
+client.update_file_attributes("shop", found.object.object_id, FileAttributesUpdate(mode="0600"), if_match=found.object.etag)
+
+for entry in client.iterate_entries("shop", folder.object_id, FileEntryQuery(max_results=100, include_attributes=True)):
+    print(entry.name, entry.kind, entry.attributes.size_bytes)                 # follows ContinuationToken
+
+client.rename_path("shop", "reports", "archive")                               # moves the whole folder
+with client.open_file("shop", file.object_id) as f:                            # read-only, seekable file-like object
+    f.seek(11)
+    print(f.read())
+client.remove_entry("shop", folder.object_id, "q1.csv", FileKind.FILE)        # False when the name does not exist
+
+client.write_file_by_path("shop", "logs/today.txt", b"hello\n")              # create (with parents) and replace
+print(client.read_file_by_path("shop", "logs/today.txt").data)
+```
+
+| Method | Does |
+|---|---|
+| `resolve_path(container, path, follow_symlinks=False)` | A path to its `FileResolution` (`path`, `parent_id`, `name`, `object`), or None |
+| `read_file_object`, `update_file_attributes` | Read an object's `FileObject` (None when the ID is stale); change mode, owner, times, or size (truncate or extend), optionally with `if_match` |
+| `enumerate_entries`, `iterate_entries` | One page of a folder's `FileEntry` names, or every name across pages |
+| `create_entry`, `create_directories` | Create a file, folder, or link (`FileEntryCreateRequest`, `exclusive=False` to accept an existing one); `mkdir -p` |
+| `remove_entry(container, parent_id, name, expect_kind=None)` | Remove a name; False when it does not exist. A folder must be empty |
+| `rename`, `rename_path`, `link` | Rename or move inside the container (`replace=True` to rename over a name); give a file another name |
+| `read_file(container, object_id, offset, count)` | A `FileReadResult` with `data`, `eof`, and `etag`; past the end it is empty with `eof` True; None when the ID is stale |
+| `open_file(container, object_id)` | A seekable, read-only file-like object (`FileReader`; `AsyncFileReader` with `await read()` on the async clients) |
+| `write_file(container, object_id, offset, data, stable=True)`, `commit_file` | Write up to 64 MiB at an offset; `stable=False` buffers the write on that controller until `commit_file` on the same controller |
+| `write_file_by_path`, `read_file_by_path` | The same by path: create the file and its folders, cut it, and write; resolve (following links) and read |
+
+`stable` defaults to True because a buffered write lives on the controller that took it: behind a balancer, a buffered
+write and its commit can reach different controllers. Use `stable=False` only when every request reaches one controller.
+Names and paths may be `str` or `bytes`; bytes that are not UTF-8 travel as base64. `mode` is a string of octal digits
+(`"0644"`) or an int (`0o644`).
+
+`AsyncPepperXClient` and `AsyncPepperXWebsocketClient` have the same methods (`async for` over `iterate_entries`); over
+WebSockets they are the `File*` operations, with bytes in `DataBase64`.
+
+The filesystem errors raise subclasses of `PepperXError`: `StaleObjectError` (404; the ID names nothing now, resolve the path
+again; `object_id`), `LockConflictError` (409; `holder` is a `FileLockHolder` with `client_id`, `owner`, `offset`, and
+`length`), `ShareModeConflictError` and `TooManyLinksError` (409), and `WriteBufferFullError` (503; `retry_after` in
+seconds), as well as the file-path errors below.
+
 ## Key renames and file-path errors
 
 From 0.7.0 every key must also be a file path. The 0.7.0 migration renames the keys that cannot be (an empty part, a leading `/`, a
@@ -835,6 +894,54 @@ The file-path errors raise subclasses of `PepperXError`: `InvalidKeyError` (400;
 `part` from the error's `Context`), `AlreadyExistsError`, `NotADirectoryError`, `IsADirectoryError`, `NotAFileError`,
 `RenameCycleError`, and `NameCaseConflictError` (409 each). `IsADirectoryError` and `NotADirectoryError` also subclass the
 built-in exceptions of the same names, so `except IsADirectoryError` catches them either way.
+
+## NFS exports
+
+Both REST clients manage the controller's NFS exports (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[docs/REST_API.md](../../docs/REST_API.md)). An export publishes a folder of a container, the root by default, to clients in
+the given networks, which mount `host:/{name}`. The export holds the folder's object ID, so it follows a later rename.
+
+```python
+from pepperx import NfsExportQuery, NfsExportRequest, NfsSquash
+
+export = client.create_nfs_export(
+    NfsExportRequest(
+        name="shop",
+        container_name="shop",
+        path="",  # the container root
+        client_networks=["10.0.4.0/24"],
+        squash=NfsSquash.ROOT,  # the default; NONE and ALL are the others
+    )
+)
+for warning in export.warnings or []:
+    print(warning)  # for example, NFS is off
+
+page = client.enumerate_nfs_exports(NfsExportQuery(container_name="shop"))
+for each in client.iterate_nfs_exports(NfsExportQuery(prefix="shop")):
+    print(each.name)
+
+change = NfsExportRequest.from_export(client.read_nfs_export(export.id))  # read is None when missing
+change.read_only = True
+export = client.update_nfs_export(export.id, change)  # full replace
+deleted = client.delete_nfs_export(export.id)  # False when it did not exist
+```
+
+| Method | Route |
+|---|---|
+| `create_nfs_export(request)` | `POST /v1.0/admin/nfs/exports`; the answer carries `warnings` |
+| `enumerate_nfs_exports(query)`, `iterate_nfs_exports(query)` | `POST .../enumerate` (`max_results`, `skip`, `continuation_token`, `container_name`, `prefix`); ordered by name |
+| `read_nfs_export(id)` | `GET .../{id}`; None on 404 |
+| `update_nfs_export(id, request)` | `PUT .../{id}`, a full replace; start from `NfsExportRequest.from_export` |
+| `delete_nfs_export(id)` | `DELETE .../{id}`; False on 404 |
+
+`AsyncPepperXClient` has the same methods as coroutines (`iterate_nfs_exports` is an async iterator). Every field of
+`NfsExportRequest` is sent: `path` `""`, `read_only` False, `squash` `NfsSquash.ROOT`, `anonymous_uid` and `anonymous_gid`
+65534 (0 to 4294967294, `NFS_MAX_ID`; outside that the call raises `ValueError`), `require_tls` False by default. `warnings`
+(create and update only, otherwise None) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets any address
+mount, and when `squash` is `NONE`. `last_client_address` and `last_client_utc` are the last client that mounted. Errors: an
+empty or invalid field is a `PepperXError` with `ApiError.BAD_REQUEST` (400; the body's `Context.Field` names it), a missing
+container or folder `NOT_FOUND` (404), a taken name or `require_tls` without an `Nfs.Tls` certificate `CONFLICT` (409), and a
+`path` that names a file `NotADirectoryError` (409).
 
 ## Server mode and memory
 
@@ -928,6 +1035,11 @@ classifications raise a subclass, so you can catch exactly what you handle:
 | `PreconditionFailedError` | `PRECONDITION_FAILED` | 412 | A conditional write or read whose condition did not hold |
 | `ConditionalWriteConflictError` | `CONFLICT` | 409 | A conditional write lost a race to another write; read again and retry |
 | `CommandNotAllowedError` | `COMMAND_NOT_ALLOWED` | 400 | Blocking, pub/sub, connection, server, or transaction-control commands, which run only over RESP, or a script on a controller that does not allow scripts here |
+| `StaleObjectError` | `STALE_OBJECT` | 404 | A filesystem object ID that no longer names anything; resolve the path again |
+| `LockConflictError` | `LOCK_CONFLICT` | 409 | A file client holds an overlapping byte-range lock; `holder` says who |
+| `ShareModeConflictError` | `SHARE_MODE_CONFLICT` | 409 | A file client holds the name open with a share mode that refuses the operation |
+| `TooManyLinksError` | `TOO_MANY_LINKS` | 409 | The file already has the most names it can have |
+| `WriteBufferFullError` | `WRITE_BUFFER_FULL` | 503 | The controller's write-back buffer is full; retry after `retry_after` seconds |
 
 ```python
 from pepperx import CommandError, InvalidValueEnvelopeError

@@ -64,7 +64,7 @@ A job has:
 ### Storage
 
 - **Durable mode.** Jobs are rows of `storage_jobs`, the table the data protection jobs (Repair, Drain, Reprotect, Rebalance,
-  OrphanPurge) already used. Migration 27 added the generic columns (`tenant_id`, `object_id`, `payload`, `cursor_key`, `unit`,
+  OrphanPurge) already used. Migration 28 added the generic columns (`tenant_id`, `object_id`, `payload`, `cursor_key`, `unit`,
   `units_done`, `units_total`, `purpose_key`, `cancel_requested`, `lease_epoch`, `schedule_id`), widened `kind`, and added the indexes
   for claims, scopes, and purpose keys. The data protection jobs keep their own columns, rules, and routes
   (`/v1.0/admin/storage/jobs`); the jobs API lists and reads them too, and hands their cancel and retry to the storage job rules.

@@ -193,6 +193,33 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// A case-insensitive container already holds a name that differs only in case (409, F14).
         /// </summary>
-        NameCaseConflict
+        NameCaseConflict,
+
+        /// <summary>
+        /// A byte-range lock conflicts with one another client holds (409, filesystem state routes). The error's context holds
+        /// <c>Holder</c>. Retry after the lock is released.
+        /// </summary>
+        LockConflict,
+
+        /// <summary>
+        /// The file is open by a client whose share mode does not allow the access asked for (409). Retry after it is closed.
+        /// </summary>
+        ShareModeConflict,
+
+        /// <summary>
+        /// The file already has the most names a file may have (409).
+        /// </summary>
+        TooManyLinks,
+
+        /// <summary>
+        /// The object ID no longer names anything in the container (404, filesystem API): it was removed or never existed.
+        /// Resolve the path again.
+        /// </summary>
+        StaleObject,
+
+        /// <summary>
+        /// The controller's write-back buffer is full (503, with <c>Retry-After</c>). Retry; writes are draining to storage.
+        /// </summary>
+        WriteBufferFull
     }
 }

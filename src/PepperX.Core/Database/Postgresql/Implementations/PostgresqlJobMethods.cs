@@ -17,7 +17,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Requests;
 
     /// <summary>
-    /// <see cref="IJobMethods"/> over <c>storage_jobs</c> and <c>job_schedules</c> (migration 27, FILE_PROTOCOLS_PLAN.md F27). The
+    /// <see cref="IJobMethods"/> over <c>storage_jobs</c> and <c>job_schedules</c> (migration 28, FILE_PROTOCOLS_PLAN.md F27). The
     /// data protection kinds' rows are read and listed here too (their progress counted in extents); their claims, cancels, and
     /// retries stay with <see cref="PostgresqlStorageJobMethods"/>. Thread-safe.
     /// </summary>

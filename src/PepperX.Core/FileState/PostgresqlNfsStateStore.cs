@@ -124,6 +124,20 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
+        public async Task<bool> HasInstanceStateAsync(string instanceId, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(instanceId)) throw new ArgumentNullException(nameof(instanceId));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT EXISTS (SELECT 1 FROM fs_clients WHERE instance_id = @i) OR EXISTS (SELECT 1 FROM fs_opens WHERE protocol = @p AND instance_id = @i) " +
+                "OR EXISTS (SELECT 1 FROM fs_locks WHERE protocol = @p AND instance_id = @i);"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                FileStateSql.AddText(cmd, "i", instanceId);
+                return (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<int> RenewNodeAsync(CancellationToken token)
         {
             DateTimeOffset now = _Clock.GetUtcNow();

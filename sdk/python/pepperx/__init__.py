@@ -89,6 +89,7 @@ from .errors import (
     InvalidValueEnvelopeError,
     InvalidVersioningTransitionError,
     IsADirectoryError,
+    LockConflictError,
     MethodNotAllowedError,
     NameCaseConflictError,
     NoSuchVersionError,
@@ -99,12 +100,19 @@ from .errors import (
     PolicyUnsatisfiableError,
     PreconditionFailedError,
     RenameCycleError,
+    ShareModeConflictError,
+    StaleObjectError,
     StorageUnavailableError,
+    TooManyLinksError,
     WardenError,
+    WriteBufferFullError,
     classify_error,
     create_error,
     error_type_for_status,
 )
+from .files import MAX_RANGE_BYTES as FILE_MAX_RANGE_BYTES
+from .files import ROOT as FILE_ROOT
+from .files import AsyncFileMethods, AsyncFileReader, FileMethods, FileReader, ObjectRef
 from .key_renames import CSV_HEADER as KEY_RENAMES_CSV_HEADER
 from .key_renames import AsyncKeyRenameMethods, KeyRenameMethods
 from .keys import (
@@ -117,6 +125,7 @@ from .keys import (
     key_to_bytes,
 )
 from .models import (
+    NFS_MAX_ID,
     NULL_VERSION_ID,
     ApiError,
     Backup,
@@ -152,6 +161,21 @@ from .models import (
     FailureDomain,
     FailureDomainLevel,
     FileAttributes,
+    FileAttributesUpdate,
+    FileCommitResponse,
+    FileEntry,
+    FileEntryAttributes,
+    FileEntryCreateRequest,
+    FileEntryQuery,
+    FileKind,
+    FileLinkRequest,
+    FileLockHolder,
+    FileObject,
+    FileReadResult,
+    FileRenameRequest,
+    FileRenameResult,
+    FileResolution,
+    FileWriteResult,
     HealthInfo,
     InvalidKeyReason,
     Job,
@@ -171,6 +195,10 @@ from .models import (
     MemorySettings,
     MemoryStatistics,
     MemoryUpdateRequest,
+    NfsExport,
+    NfsExportQuery,
+    NfsExportRequest,
+    NfsSquash,
     Node,
     NodeRole,
     ObjectDeleteResult,
@@ -256,6 +284,7 @@ from .models import (
     VersioningState,
     VolumeHealth,
 )
+from .nfs_exports import AsyncNfsExportMethods, NfsExportMethods
 from .rest import AsyncPepperXClient, PepperXClient
 from .values import (
     VALUE_CONTENT_TYPE,
@@ -575,6 +604,17 @@ __all__ += [
     "CloneWaitTimeoutError",
 ]
 
+# File protocols: NFS exports
+__all__ += [
+    "NFS_MAX_ID",
+    "AsyncNfsExportMethods",
+    "NfsExportMethods",
+    "NfsExport",
+    "NfsExportQuery",
+    "NfsExportRequest",
+    "NfsSquash",
+]
+
 # File protocols: key renames and the file-path errors
 __all__ += [
     "KEY_RENAMES_CSV_HEADER",
@@ -591,6 +631,37 @@ __all__ += [
     "NotAFileError",
     "RenameCycleError",
     "NameCaseConflictError",
+]
+
+# Node filesystem API (FP6)
+__all__ += [
+    "FILE_MAX_RANGE_BYTES",
+    "FILE_ROOT",
+    "AsyncFileMethods",
+    "AsyncFileReader",
+    "FileMethods",
+    "FileReader",
+    "ObjectRef",
+    "FileAttributesUpdate",
+    "FileCommitResponse",
+    "FileEntry",
+    "FileEntryAttributes",
+    "FileEntryCreateRequest",
+    "FileEntryQuery",
+    "FileKind",
+    "FileLinkRequest",
+    "FileLockHolder",
+    "FileObject",
+    "FileReadResult",
+    "FileRenameRequest",
+    "FileRenameResult",
+    "FileResolution",
+    "FileWriteResult",
+    "LockConflictError",
+    "ShareModeConflictError",
+    "StaleObjectError",
+    "TooManyLinksError",
+    "WriteBufferFullError",
 ]
 
 # Analytics (M25)

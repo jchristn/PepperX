@@ -132,7 +132,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("fromUtc", "Window start (ISO 8601), instead of range", false))
                 .WithParameter(OpenApiParameterMetadata.Query("toUtc", "Window end (ISO 8601); defaults to now", false))
                 .WithParameter(OpenApiParameterMetadata.Query("bucketMinutes", "Bucket width override: 1, 15, 60, or 360", false))
-                .WithParameter(OpenApiParameterMetadata.Query("protocol", "Rest, S3, Resp, Websocket, McpHttp, McpTcp; comma-separated", false))
+                .WithParameter(OpenApiParameterMetadata.Query("protocol", "Rest, S3, Resp, Websocket, McpHttp, McpTcp, Nfs; comma-separated", false))
                 .WithParameter(OpenApiParameterMetadata.Query("operation", "Operation names, comma-separated (case-insensitive)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("container", "Container name", false))
                 .WithParameter(OpenApiParameterMetadata.Query("containers", "Container names, comma-separated, at most 1000: only these containers (names that match no container are skipped)", false))

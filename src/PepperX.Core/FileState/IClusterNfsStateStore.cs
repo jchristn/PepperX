@@ -59,6 +59,19 @@ namespace PepperX.Core.FileState
         Task<int> RenewNodeAsync(CancellationToken token);
 
         /// <summary>
+        /// Whether the store still holds NFS state (clients, opens, or locks) recorded by an instance, which a controller
+        /// that restarts under the same instance ID must hand to a grace period before it serves (FP7). The default answers
+        /// false, for a store that does not outlive the process.
+        /// </summary>
+        /// <param name="instanceId">Instance identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when state is held.</returns>
+        Task<bool> HasInstanceStateAsync(string instanceId, CancellationToken token)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
         /// Unregister an instance that is shutting down cleanly and remove every client record, open, lock, lock owner, and
         /// delegation it holds. Its clients start over elsewhere; no grace period is begun.
         /// </summary>

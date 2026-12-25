@@ -326,9 +326,9 @@ namespace PepperX.Core.Memory
 
             // A string written by the data-type engine carries no stored checksums; its value computes them once,
             // on the first read that reports them (P9). Its stored ETag is kept: only a COPY of a multipart object sets
-            // one, and an in-place change clears it (S06).
+            // one, and an in-place change clears it (S06). A value over stored content (FP4.1) keeps the stored checksums.
             MemoryStringValue? text = value as MemoryStringValue;
-            if (text != null && text.Record == null && text.Payload != null)
+            if (text != null && text.Record == null && !text.ContentBacked && text.Payload != null)
             {
                 copy.SizeBytes = text.Length;
                 copy.Sha256 = text.Sha256;

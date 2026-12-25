@@ -211,6 +211,20 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// Tombstone an active extent, by row identifier, whose container no longer exists. Such a row has no name to reach
+        /// it by: a write that committed just before its container was deleted leaves it, and the container's entries went
+        /// with the container. Container counters are not changed. The default returns null, which is correct for a driver
+        /// that removes a container's rows with the container.
+        /// </summary>
+        /// <param name="id">Extent identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The tombstoned extent, or null when the row is not active or its container still exists.</returns>
+        Task<Extent?> MarkOrphanDeletingAsync(string id, CancellationToken token = default)
+        {
+            return Task.FromResult<Extent?>(null);
+        }
+
+        /// <summary>
         /// Physically remove an extent row and its labels, tags, and leases. Container counters are not
         /// changed (they were already adjusted at tombstone time).
         /// </summary>

@@ -54,7 +54,7 @@ Default port: **8001**. The S3 surface works the same in Durable and Memory mode
 | Object tagging | Object tags |
 | User metadata (`x-amz-meta-*`), `Content-Disposition`, `Content-Encoding`, `Content-Language`, `Cache-Control`, `Expires` | The object's [user metadata and content headers](#user-metadata-and-content-headers), dedicated fields apart from the metadata object |
 | Bucket tagging | Container tags |
-| ETag | MD5 of the payload |
+| ETag | MD5 of the payload; a multipart ETag, or for content written in place a change-counter tag ([A note on ETags](#a-note-on-etags)) |
 
 Container names already follow S3 bucket naming rules (3 to 63 characters, lowercase letters, digits,
 and hyphens), so a container created over REST is immediately addressable as a bucket, and the
@@ -482,6 +482,25 @@ replies with the MD5 of the envelope bytes the client sent. A structured value's
 `HeadObject` ETag is the MD5 of the envelope PepperX renders, so the two agree when the client sent the
 envelope in that rendered form (for example, one it read back); with other spacing or member order they
 differ, while the value is the same.
+
+**Content written in place.** An object whose bytes were written in place through the file data path (a partial write,
+a truncation, or a write past the end, as a file protocol writes) has no whole-object MD5 to report. Its ETag is a tag of
+the object ID and change counter: 32 lowercase hex digits followed by `-0`, for example
+`"000000000000004e0000000000000007-0"`. The `-0` suffix marks it as not an MD5, so clients that compare an ETag with
+their own MD5 of a download (`rclone`, `s3cmd`, the AWS CLI) do not, as with a multipart ETag. The tag is the same on
+`GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2`, and the REST and WebSocket surfaces, and drives `If-Match`
+and `If-None-Match` like any other ETag:
+
+| Change | ETag after it |
+|---|---|
+| A write in place (any size, inline or a piece list) | A new change-counter tag |
+| `PutObject` or a completed multipart upload over it | The MD5, or the multipart ETag |
+| A tag, metadata, or file attribute change (`PutObjectTagging`, a REST metadata update, a mode change) | Unchanged |
+| Compaction of its pieces into fewer extents (background work, the bytes do not change) | Unchanged |
+| A write in place into a multipart object | A new change-counter tag (part reads then follow the new layout) |
+
+`CopyObject` of such an object writes the copy whole, so the copy's ETag is the MD5 of its bytes. A conditional write
+(`If-Match`) compares against the change-counter tag the same way.
 
 ---
 

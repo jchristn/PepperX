@@ -211,6 +211,12 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             else
             {
                 scopes.Add(scope);
+
+                // FP6: a rename that replaces its target also removes that target, so it needs Object:Delete too.
+                if (String.Equals(request.Operation, "FileRename", StringComparison.Ordinal) && request.Body is JsonObject rename && RestPayload.GetBool(rename, "Replace"))
+                {
+                    scopes.Add(OperationScopeMap.FileRenameReplace);
+                }
             }
 
             OperationScope? script = scripting == null ? null : RestScripts.ScopeOf(scopes);

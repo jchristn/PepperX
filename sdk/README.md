@@ -243,6 +243,38 @@ clones, and schedules are REST only. The offline tests in each SDK share
 [`fixtures/snapshots/snapshots.json`](fixtures/snapshots/snapshots.json): every call with its REST request, the
 WebSocket message where there is one, and a record of each type.
 
+## Files
+
+Every SDK covers the node filesystem API ([FILESYSTEM_API.md](../docs/FILESYSTEM_API.md)) over REST and
+WebSocket. Objects are addressed by numeric object ID, which survives renames; the root folder is
+`RootFolderId` (0) in C# and `'root'` in Python and JavaScript.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Path to object | `ResolvePathAsync` | `resolve_path` | `resolvePath` |
+| Stat and change attributes | `ReadFileObjectAsync`, `UpdateFileAttributesAsync` | `read_file_object`, `update_file_attributes` | `readFileObject`, `updateFileAttributes` |
+| List a folder | `EnumerateEntriesAsync`, `AllEntriesAsync` | `enumerate_entries`, `iterate_entries` | `enumerateEntries`, `allEntries` |
+| Create and remove names | `CreateEntryAsync`, `CreateDirectoriesAsync`, `RemoveEntryAsync` | `create_entry`, `create_directories`, `remove_entry` | `createEntry`, `createDirectories`, `removeEntry` |
+| Rename and hard link | `RenameAsync`, `RenamePathAsync`, `LinkAsync` | `rename`, `rename_path`, `link` | `rename`, `renamePath`, `link` |
+| Ranged read, seekable stream | `ReadFileAsync`, `OpenFileAsync` | `read_file`, `open_file` | `readFile` |
+| Positioned write and commit | `WriteFileAsync`, `CommitFileAsync` | `write_file`, `commit_file` | `writeFile`, `commitFile` |
+| Whole file by path | `ReadFileByPathAsync`, `WriteFileByPathAsync` | `read_file_by_path`, `write_file_by_path` | `readFileByPath`, `writeFileByPath` |
+
+Reads of a missing object return null. The new error codes raise typed errors: `StaleObject`,
+`LockConflict` (with the holder), `ShareModeConflict`, `TooManyLinks`, and `WriteBufferFull` (with
+the `Retry-After` value over REST). A shared fixture of server replies is in
+[fixtures/files/filesystem.json](fixtures/files/filesystem.json). See the Files section of each SDK's
+README.
+
+## NFS exports
+
+Every SDK manages NFS exports on the controller over REST (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[REST_API.md](../docs/REST_API.md)): `CreateNfsExportAsync`, `EnumerateNfsExportsAsync`, `ReadNfsExportAsync`,
+`UpdateNfsExportAsync`, `DeleteNfsExportAsync` in C# (`create_nfs_export`, ... in Python, `createNfsExport`, ... in
+JavaScript), plus an every-page helper (`AllNfsExportsAsync`, `iterate_nfs_exports`, `allNfsExports`). Update is a full
+replace; create and update answers carry `Warnings`. The offline tests in each SDK share
+[fixtures/files/nfs-exports.json](fixtures/files/nfs-exports.json).
+
 ## Running the SDK tests
 
 Each SDK has unit tests that need no server, live tests against a running controller, and Warden tests that

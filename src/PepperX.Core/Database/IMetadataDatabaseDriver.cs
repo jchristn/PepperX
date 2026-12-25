@@ -139,6 +139,11 @@ namespace PepperX.Core.Database
         IKeyRenameMethods? KeyRenames => null;
 
         /// <summary>
+        /// Stored NFS exports and the NFS filehandle secret (FP7.2).
+        /// </summary>
+        INfsExportMethods? NfsExports => null;
+
+        /// <summary>
         /// The per-controller entry cache (FP3.2), or null where paths are not resolved through an entry tree.
         /// </summary>
         EntryCache? EntryCache => null;

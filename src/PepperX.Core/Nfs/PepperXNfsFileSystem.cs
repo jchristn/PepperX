@@ -1,0 +1,351 @@
+namespace PepperX.Core.Nfs
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.Collections.Generic;
+    using System.Diagnostics;
+    using System.Globalization;
+    using System.IO;
+    using System.Net;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using OpenNFS.Server;
+    using OpenNFS.Server.Abstractions;
+    using OpenNFS.Server.Abstractions.Capabilities;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+    using PepperX.Core.Services;
+    using PepperX.Core.Settings;
+    using SyslogLogging;
+
+    /// <summary>
+    /// PepperX as an OpenNFS file system (FILE_PROTOCOLS_PLAN.md FP7.1): exports, filehandles, attributes, data, and the
+    /// namespace, over the filesystem API, the file data path, and the export service. Source identifiers are opaque
+    /// (<see cref="NfsSourceId"/>), so OpenNFS keys open, lock, and delegation state by the object's stable identity,
+    /// <c>pepperx:{containerId}/{objectId}</c>, the same key the filesystem API's state routes use, which makes NFS state
+    /// coherent with the REST API and across controllers. Mode bits are checked against the AUTH_SYS identity after the
+    /// export's squash (F10, <c>Files.EnforceModeBits</c>).
+    /// </summary>
+    public sealed partial class PepperXNfsFileSystem : INfsFileSystem, INfsObjectIdentity, INfsDirectoryPaging, INfsAttributeMutation, INfsIdMapper
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Scheme of the stable identity OpenNFS keys NFS state by, shared with the filesystem API's state routes.
+        /// </summary>
+        public const string IdentityScheme = "pepperx";
+
+        /// <summary>
+        /// Records each request for analytics, or null.
+        /// </summary>
+        public NfsRequestRecorder? Recorder { get; set; } = null;
+
+        /// <summary>
+        /// Maps the address OpenNFS sees to the client's address when connections arrive through the PROXY protocol relay,
+        /// or null.
+        /// </summary>
+        public Func<IPEndPoint?, IPAddress?>? ClientAddressResolver { get; set; } = null;
+
+        #endregion
+
+        #region Private-Members
+
+        private const string _Header = "[NfsFrontend] ";
+        private const int _DirectorySizeBytes = 4096;
+        private const int _DirectoryLinks = 2;
+        private const int _MaxCookieEntries = 262144;
+        private const int _MaxRecentWrites = 65536;
+        private const long _OwnerCacheMs = 2000;
+        private const int _OkStatus = 200;
+        private const int _RefusedStatus = 403;
+        private const int _NotFoundStatus = 404;
+        private const int _BadRequestStatus = 400;
+        private const int _ErrorStatus = 500;
+        private readonly FileSystemApiService _Files;
+        private readonly FileDataService _Data;
+        private readonly NfsExportService _Exports;
+        private readonly PepperXSettings _Settings;
+        private readonly LoggingModule? _Logging;
+        private readonly NfsFileHandleCodec _Codec;
+        private readonly bool _NumericCursors;
+        private readonly DateTime _BootUtc = DateTime.UtcNow;
+        private readonly ConcurrentDictionary<long, long> _RecentWrites = new ConcurrentDictionary<long, long>();
+        private readonly ConcurrentDictionary<string, NfsOwnerCacheEntry> _Owners = new ConcurrentDictionary<string, NfsOwnerCacheEntry>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<ulong, NfsCookieEntry> _Cookies = new ConcurrentDictionary<ulong, NfsCookieEntry>();
+        private readonly ConcurrentQueue<ulong> _CookieOrder = new ConcurrentQueue<ulong>();
+        private long _NextCookie = (long)NfsDirectoryPageEntry.MinimumCookie;
+
+        #endregion
+
+        #region Constructors-and-Factories
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="files">Filesystem API.</param>
+        /// <param name="data">File data path.</param>
+        /// <param name="exports">Export service.</param>
+        /// <param name="settings">Settings.</param>
+        /// <param name="fileHandleSecret">The cluster's filehandle secret.</param>
+        /// <param name="logging">Logging, or null.</param>
+        public PepperXNfsFileSystem(FileSystemApiService files, FileDataService data, NfsExportService exports, PepperXSettings settings, byte[] fileHandleSecret, LoggingModule? logging)
+        {
+            _Files = files ?? throw new ArgumentNullException(nameof(files));
+            _Data = data ?? throw new ArgumentNullException(nameof(data));
+            _Exports = exports ?? throw new ArgumentNullException(nameof(exports));
+            _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _Codec = new NfsFileHandleCodec(fileHandleSecret ?? throw new ArgumentNullException(nameof(fileHandleSecret)));
+            _Logging = logging;
+            _NumericCursors = settings.GetMode() == ServerModeEnum.Durable;
+            _Exports.Changed += (sender, args) => _Snapshot = null;
+        }
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// The NFS state file key of an object, as OpenNFS builds it from the identity this file system reports.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>File key.</returns>
+        public static NfsFileHandleIdentity IdentityOf(string containerId, long objectId)
+        {
+            return new NfsFileHandleIdentity(IdentityScheme, containerId + "/" + objectId.ToString(CultureInfo.InvariantCulture));
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private bool EnforceModeBits
+        {
+            get
+            {
+                return _Settings.Files.EnforceModeBits;
+            }
+        }
+
+        // Run one request: translate PepperX errors to what OpenNFS maps, and record it.
+        private async Task<T> RunAsync<T>(string operation, NfsCallerContext? caller, Func<NfsRequestScope, Task<T>> body)
+        {
+            long start = Stopwatch.GetTimestamp();
+            NfsRequestScope scope = new NfsRequestScope();
+            int status = _OkStatus;
+            try
+            {
+                return await body(scope).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Exception? translated = NfsErrors.Translate(ex);
+                Exception thrown = translated ?? ex;
+                status = StatusOf(thrown);
+                if (translated != null) throw translated;
+                throw;
+            }
+            finally
+            {
+                NfsRequestRecorder? recorder = Recorder;
+                if (recorder != null && caller != null)
+                {
+                    try
+                    {
+                        recorder(operation, status, start, Stopwatch.GetTimestamp(), scope.BytesIn, scope.BytesOut, scope.Container, ClientOf(caller)?.ToString());
+                    }
+                    catch (Exception ex) when (!(ex is OutOfMemoryException))
+                    {
+                        _Logging?.Debug(_Header + "analytics record failed: " + ex.Message);
+                    }
+                }
+            }
+        }
+
+        private static int StatusOf(Exception ex)
+        {
+            switch (ex)
+            {
+                case UnauthorizedAccessException: return _RefusedStatus;
+                case FileNotFoundException:
+                case DirectoryNotFoundException: return _NotFoundStatus;
+                case ArgumentException: return _BadRequestStatus;
+                default: return _ErrorStatus;
+            }
+        }
+
+        private IPAddress? ClientOf(NfsCallerContext? caller)
+        {
+            if (caller == null) return null;
+            Func<IPEndPoint?, IPAddress?>? resolver = ClientAddressResolver;
+            IPAddress? address = resolver != null ? resolver(caller.RemoteEndPoint) : caller.RemoteEndPoint?.Address;
+            if (address != null && address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+            return address;
+        }
+
+        // Refuse a caller the export does not admit: an address outside its client networks, or plain TCP when it requires TLS.
+        private void Admit(NfsServedExport served, NfsCallerContext? caller)
+        {
+            if (caller == null) return;
+            if (!Admits(served, caller))
+                throw new UnauthorizedAccessException("Client " + (ClientOf(caller)?.ToString() ?? "unknown") + " may not use export '" + served.Export.Name + "'.");
+        }
+
+        private bool Admits(NfsServedExport served, NfsCallerContext? caller)
+        {
+            if (caller == null) return true;
+            if (!NfsExportService.Allows(served.Export, ClientOf(caller))) return false;
+            if (served.Export.RequireTls && caller.Transport != NfsTransportKind.Tls) return false;
+            return true;
+        }
+
+        // The object a source identifier names, in the export it names, for a caller the export admits. Null when stale.
+        private async Task<NfsTarget?> TryResolveAsync(string sourceId, NfsCallerContext? caller, CancellationToken token, bool rootWithoutAdmission = false)
+        {
+            if (!NfsSourceId.TryParse(sourceId, out NfsSourceId id) || id.IsPseudo) return null;
+            NfsExportSnapshot snapshot = await SnapshotAsync(token).ConfigureAwait(false);
+            NfsServedExport? served = snapshot.ById(id.ExportId);
+            if (served == null) return null;
+            if (!rootWithoutAdmission || id.ObjectId != served.RootObjectId) Admit(served, caller);
+            NfsObjectRecord? record = await _Files.NfsLocateAsync(served.Container, id.ObjectId, token).ConfigureAwait(false);
+            if (record == null) return null;
+            return new NfsTarget(served, record, NfsCallerIdentity.Of(caller, served.Export));
+        }
+
+        private async Task<NfsTarget> ResolveAsync(string sourceId, NfsCallerContext? caller, CancellationToken token)
+        {
+            if (NfsSourceId.TryParse(sourceId, out NfsSourceId id) && id.IsPseudo)
+                throw new UnauthorizedAccessException("The NFSv4 root joins exports; it holds nothing of its own to change.");
+            return await TryResolveAsync(sourceId, caller, token).ConfigureAwait(false)
+                ?? throw new FileNotFoundException("The object no longer exists; look it up again.", sourceId);
+        }
+
+        private async Task<NfsTarget> ResolveDirectoryAsync(string sourceId, NfsCallerContext? caller, CancellationToken token)
+        {
+            NfsTarget target = await ResolveAsync(sourceId, caller, token).ConfigureAwait(false);
+            if (target.Record.Entry.Kind != FsEntryKindEnum.Directory) throw new DirectoryNotFoundException("The object is not a folder.");
+            return target;
+        }
+
+        private static void RequireWritable(NfsTarget target)
+        {
+            if (target.Served.Export.ReadOnly) throw new UnauthorizedAccessException("Export '" + target.Served.Export.Name + "' is read-only.");
+        }
+
+        private void Require(NfsTarget target, int want)
+        {
+            if (!EnforceModeBits) return;
+            PosixAttributes posix = PosixOf(target.Served, target.Record);
+            bool directory = target.Record.Entry.Kind == FsEntryKindEnum.Directory;
+            if (!NfsPermissions.Allows(target.Who, posix.Uid, posix.Gid, posix.Mode, want, directory))
+                throw new UnauthorizedAccessException("Permission denied.");
+        }
+
+        // The attributes an object carries, or what it reports without a row of its own (the root, an implicit folder).
+        private PosixAttributes PosixOf(NfsServedExport served, NfsObjectRecord record)
+        {
+            Container container = served.Container;
+            if (record.Row == null)
+            {
+                return new PosixAttributes
+                {
+                    Mode = container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode,
+                    Uid = container.DefaultUid ?? _Settings.Files.DefaultUid,
+                    Gid = container.DefaultGid ?? _Settings.Files.DefaultGid,
+                    LinkCount = _DirectoryLinks,
+                    AccessedUtc = container.CreatedUtc,
+                    ModifiedUtc = container.CreatedUtc,
+                    ChangedUtc = container.CreatedUtc,
+                    BirthUtc = container.CreatedUtc
+                };
+            }
+            PosixAttributes? stored = record.Row.Posix;
+            if (stored != null) return stored;
+            PosixAttributes defaults = PosixAttributes.Defaults;
+            if (record.Entry.Kind == FsEntryKindEnum.Directory) defaults.Mode = container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode;
+            return defaults;
+        }
+
+        private async Task<NfsPathInfo> InfoOfAsync(NfsTarget target, CancellationToken token)
+        {
+            return await InfoOfAsync(target.Served, target.Record, token).ConfigureAwait(false);
+        }
+
+        private async Task<NfsPathInfo> InfoOfAsync(NfsServedExport served, NfsObjectRecord record, CancellationToken token)
+        {
+            FsEntry entry = record.Entry;
+            long objectId = entry.ObjectId > 0 ? entry.ObjectId : served.Container.RootObjectId;
+            string sourceId = NfsSourceId.ForObject(served.Export.Id, objectId);
+            PosixAttributes posix = PosixOf(served, record);
+            Extent? row = record.Row;
+            NfsPathKind kind;
+            ulong length;
+            switch (entry.Kind)
+            {
+                case FsEntryKindEnum.Directory:
+                    kind = NfsPathKind.Directory;
+                    length = _DirectorySizeBytes;
+                    break;
+                case FsEntryKindEnum.Symlink:
+                    kind = NfsPathKind.SymbolicLink;
+                    length = (ulong)Math.Max(0, row?.SizeBytes ?? 0);
+                    break;
+                default:
+                    kind = NfsPathKind.File;
+                    length = (ulong)Math.Max(0, row?.SizeBytes ?? 0);
+                    break;
+            }
+            DateTime fallback = row?.CreatedUtc ?? served.Container.CreatedUtc;
+            DateTime modified = posix.ModifiedUtc ?? fallback;
+            DateTime changed = posix.ChangedUtc ?? fallback;
+            DateTime accessed = posix.AccessedUtc ?? row?.LastUpdateUtc ?? fallback;
+            if (kind == NfsPathKind.File && _RecentWrites.TryGetValue(objectId, out long writtenTicks))
+            {
+                // Written UNSTABLE through this controller and maybe not committed yet: the size and times a client sees
+                // include its own writes (read-your-writes), as the write-back buffer serves its reads.
+                length = (ulong)Math.Max(0, await _Data.GetSizeAsync(objectId, token).ConfigureAwait(false));
+                DateTime written = new DateTime(writtenTicks, DateTimeKind.Utc);
+                if (written > modified) modified = written;
+                if (written > changed) changed = written;
+            }
+            _Owners[sourceId] = new NfsOwnerCacheEntry(posix.Uid, posix.Gid, Environment.TickCount64);
+            uint links = (uint)Math.Max(kind == NfsPathKind.Directory ? _DirectoryLinks : 1, posix.LinkCount);
+            return new NfsPathInfo(
+                sourceId,
+                kind,
+                length,
+                new DateTimeOffset(DateTime.SpecifyKind(accessed, DateTimeKind.Utc)),
+                new DateTimeOffset(DateTime.SpecifyKind(modified, DateTimeKind.Utc)),
+                new DateTimeOffset(DateTime.SpecifyKind(changed, DateTimeKind.Utc)),
+                (uint)(posix.Mode & NfsPermissions.ModeMask),
+                IdentityOf(served.Container.Id, objectId))
+            {
+                LinkCount = links,
+                FileId = (ulong)objectId
+            };
+        }
+
+        private static NfsPathInfo Missing(string sourceId)
+        {
+            return new NfsPathInfo(String.IsNullOrEmpty(sourceId) ? NfsSourceId.PseudoRoot : sourceId);
+        }
+
+        private void NoteWrite(long objectId)
+        {
+            _RecentWrites[objectId] = DateTime.UtcNow.Ticks;
+            if (_RecentWrites.Count <= _MaxRecentWrites) return;
+            long cutoff = DateTime.UtcNow.AddMilliseconds(-2.0 * _Settings.Files.WriteBackMaxAgeMs).Ticks;
+            foreach (KeyValuePair<long, long> pair in _RecentWrites)
+            {
+                if (pair.Value < cutoff) _RecentWrites.TryRemove(pair.Key, out _);
+            }
+        }
+
+        private void Forget(string sourceId)
+        {
+            _Owners.TryRemove(sourceId, out _);
+        }
+
+        #endregion
+    }
+}

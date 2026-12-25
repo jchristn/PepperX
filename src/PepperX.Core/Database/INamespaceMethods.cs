@@ -114,5 +114,27 @@ namespace PepperX.Core.Database
         /// <param name="token">Cancellation token.</param>
         /// <returns>Keys.</returns>
         Task<List<string>> KeysUnderAsync(string containerId, string folderPrefix, string? afterKey, int limit, CancellationToken token = default);
+
+        /// <summary>
+        /// Every live name of an object in a container, as full keys in byte order (FILE_PROTOCOLS_PLAN.md FP4.6): one for most
+        /// objects, more for a file with hard links. Empty when the object has no name there.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Keys.</returns>
+        Task<List<string>> NamesOfAsync(string containerId, long objectId, CancellationToken token = default);
+
+        /// <summary>
+        /// The path of an object's live name in a container (FP6: the filesystem API addresses objects by ID), built from the
+        /// entry tree, so it is current even while a folder rename's stored keys are being rewritten. The container's root folder
+        /// is the empty path. Null when the object has no live name in this container (it never existed, was removed, or
+        /// belongs to another container). An object with several names (hard links) answers its oldest.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The path without a trailing '/', or null.</returns>
+        Task<string?> PathOfAsync(string containerId, long objectId, CancellationToken token = default);
     }
 }

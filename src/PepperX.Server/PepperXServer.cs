@@ -18,6 +18,7 @@ namespace PepperX.Server
     using PepperX.Core.Helpers;
     using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Memory;
+    using PepperX.Core.Nfs;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -185,6 +186,51 @@ namespace PepperX.Server
         /// they open and close objects, and the deferred-delete reaper. Null until started.
         /// </summary>
         public FsHandleService? FileHandles { get; private set; }
+
+        /// <summary>
+        /// The file data path (FILE_PROTOCOLS_PLAN.md FP2): range reads and writes by object ID, the write-back buffer, and
+        /// commits. The NFS and SMB frontends write through it. Null until started.
+        /// </summary>
+        public FileDataService? FileData
+        {
+            get
+            {
+                return _FileData;
+            }
+        }
+
+        /// <summary>
+        /// The background compactor of piece lists (FILE_PROTOCOLS_PLAN.md FP2.5). Null until started.
+        /// </summary>
+        public FileCompactionService? Compactor
+        {
+            get
+            {
+                return _Compactor;
+            }
+        }
+
+        /// <summary>
+        /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8): create, link, remove, rename, setattr, and
+        /// readdir over the entry tree, as the file protocols see it. Null until started.
+        /// </summary>
+        public FsNamespaceService? Namespace { get; private set; }
+
+        /// <summary>
+        /// The node filesystem API (FILE_PROTOCOLS_PLAN.md FP6) over the namespace (FP3), the file data path (FP2), and the
+        /// protocol state (FP5). Null before start.
+        /// </summary>
+        public FileSystemApiService? FileSystem { get; private set; }
+
+        /// <summary>
+        /// NFS exports (FILE_PROTOCOLS_PLAN.md FP7), managed whether or not this node serves NFS. Null before start.
+        /// </summary>
+        public NfsExportService? NfsExports { get; private set; }
+
+        /// <summary>
+        /// The NFS frontend, when <c>Nfs.Enabled</c> is true. Null otherwise and before start.
+        /// </summary>
+        public NfsFrontend? Nfs { get; private set; }
 
         /// <summary>
         /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
@@ -475,6 +521,8 @@ namespace PepperX.Server
                 ContainerSnapshots.MemoryWrites = writes;
                 ContainerSnapshots.MemoryEngine = _DataTypes;
             }
+            // FP4.8: the namespace operations the file protocols use, over the same services as every object protocol.
+            Namespace = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes, Events = _Events, Jobs = StorageAdmin.JobHost, Reclaimer = deletes };
             SnapshotService snapshotsForJanitor = ContainerSnapshots;
             if (_Db.Snapshots != null)
             {
@@ -513,6 +561,18 @@ namespace PepperX.Server
             DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
             // Restoring a structured version (D10, V25) goes through the engine.
             writes.ValueEngine = _DataTypes;
+            // FP6: the filesystem API over the namespace by reference (FP3) and the file data path (FP2). A Memory-mode rename
+            // moves keys through the engine.
+            // One namespace service for the whole node (FP4.8 above).
+            FileSystem = new FileSystemApiService(_Db, Namespace, _FileData, _Settings, FileState, _NodeId);
+            FileState.Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
+            NfsExports = new NfsExportService(_Db, FileSystem, _Settings);
+            if (_Settings.Nfs.Enabled)
+            {
+                NfsRequestRecorder recorder = (operation, status, start, end, bytesIn, bytesOut, container, client) =>
+                    analyticsHost.RecordRequest(AnalyticsProtocolEnum.Nfs, operation, status, start, end, end, bytesIn, bytesOut, container, null, client);
+                Nfs = await NfsFrontend.StartAsync(_Settings, _Db, FileSystem, _FileData, NfsExports, FileState, _NodeId, recorder, _Logging, token).ConfigureAwait(false);
+            }
 
             if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart, dataTypeService);
 
@@ -558,6 +618,8 @@ namespace PepperX.Server
                 _WsHandler.Backups = Backups;
                 _WsHandler.Snapshots = ContainerSnapshots;
                 _WsHandler.Storage = StorageAdmin;
+                _WsHandler.Files = FileSystem;
+                _WsHandler.NfsExports = NfsExports;
                 _WsHandler.Memory = MemoryAdmin;
                 _WsHandler.Mode = _Mode;
                 _WsHandler.AttachAnalytics(analyticsHost);
@@ -572,6 +634,8 @@ namespace PepperX.Server
                 _McpHandler.Backups = Backups;
                 _McpHandler.Snapshots = ContainerSnapshots;
                 _McpHandler.Storage = StorageAdmin;
+                _McpHandler.Files = FileSystem;
+                _McpHandler.KeyRenames = _Db.KeyRenames;
                 _McpHandler.Memory = MemoryAdmin;
                 _McpHandler.AttachAnalytics(analyticsHost);
                 _AnalyticsGauges.Mcp = _McpHandler;
@@ -627,6 +691,11 @@ namespace PepperX.Server
             PubSub = null;
             _WsHandler?.Stop();
             _McpHandler?.Stop();
+            if (Nfs != null)
+            {
+                await Nfs.DisposeAsync().ConfigureAwait(false);
+                Nfs = null;
+            }
 
             if (Analytics != null)
             {
@@ -656,6 +725,7 @@ namespace PepperX.Server
             {
                 await FileState.DisposeAsync().ConfigureAwait(false);
                 FileState = null;
+                FileSystem = null;
             }
             if (StorageAdmin != null) await StorageAdmin.DisposeAsync().ConfigureAwait(false);
             if (_Maintenance != null)
@@ -827,7 +897,9 @@ namespace PepperX.Server
                 AdminOpenApi.Register(api);
                 AnalyticsOpenApi.Register(api);
                 SnapshotRoutes.RegisterOpenApi(api);
+                FileSystemOpenApi.Register(api);
                 api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
+                api.Tags.Add(new OpenApiTag { Name = "File sharing", Description = "NFS exports: the folders NFS clients mount, with client networks, read-only, and squash" });
                 api.Tags.Add(new OpenApiTag { Name = "Versioning", Description = "Object versioning: container versioning state and version retention, version listings, version reads, permanent version deletes, and restore" });
             });
 
@@ -843,6 +915,8 @@ namespace PepperX.Server
             if (StorageAdmin != null) new StorageRoutes(StorageAdmin).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
             new KeyRenameRoutes(_Db!).Register(_RestServer);
+            if (FileSystem != null) new FileSystemRoutes(FileSystem).Register(_RestServer);
+            if (NfsExports != null) new NfsExportRoutes(NfsExports).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);
 
             _RestServer.Start();
@@ -918,7 +992,7 @@ namespace PepperX.Server
                 context.Response.Headers.Add("Access-Control-Allow-Origin", "*");
             }
 
-            context.Response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD");
+            context.Response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD");
             context.Response.Headers.Add("Access-Control-Allow-Headers", AllowedHeaders(context.Request.Headers.Get("Access-Control-Request-Headers")));
             // Without this, browser code cannot read the PepperX response headers (only the CORS-safelisted
             // ones such as Content-Type are visible to fetch by default).
@@ -926,7 +1000,7 @@ namespace PepperX.Server
                 + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader + ", "
                 + Constants.ValueTypeHeader + ", " + Constants.MemberCountHeader + ", " + Constants.VersionHeader + ", "
                 + Constants.ObjectIdHeader + ", " + Constants.FileModeHeader + ", " + Constants.FileUidHeader + ", " + Constants.FileGidHeader + ", "
-                + Constants.FileMtimeHeader + ", " + Constants.ChangeCounterHeader + ", "
+                + Constants.FileMtimeHeader + ", " + Constants.ChangeCounterHeader + ", " + Constants.FileEofHeader + ", " + Constants.WriteVerifierHeader + ", "
                 + PepperX.Server.Api.ObjectVersions.VersionIdHeader + ", " + PepperX.Server.Api.ObjectVersions.DeleteMarkerHeader);
         }
 

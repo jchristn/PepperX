@@ -122,6 +122,24 @@ namespace PepperX.Core.Services
             ValidatePosix(posix, nameof(update));
             Extent? updated = await _Db.Extents.SetPosixAsync(container.Id, key, posix, token).ConfigureAwait(false);
             if (updated == null) throw new ObjectNotFoundException(containerName, key);
+            // FP4.4: an attribute change is a committed change, so it is announced as a metadata update, whatever protocol made it.
+            if (_Events != null && _Events.Active)
+            {
+                _Events.Publish(new PepperX.Core.Events.ObjectEvent
+                {
+                    EventType = ObjectEventTypeEnum.MetadataUpdated,
+                    ContainerId = container.Id,
+                    ContainerName = container.Name,
+                    Key = updated.Key,
+                    ExtentId = updated.Id,
+                    SizeBytes = updated.SizeBytes,
+                    ExpiresUtc = updated.ExpiresUtc,
+                    ValueType = ValueTypeEnum.String,
+                    Command = SetAttributesEventCommand,
+                    Version = updated.Version,
+                    TimestampUtc = DateTime.UtcNow
+                });
+            }
             if (syncManifest) await FlushManifestAsync(container.Id, updated.ObjectId, updated.Version, token).ConfigureAwait(false);
             return updated;
         }
@@ -152,6 +170,35 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        /// <summary>
+        /// Announce a change to a name that no write of content made (FILE_PROTOCOLS_PLAN.md FP4.4): a hard link gives an object
+        /// one more key (<c>Written</c>, created), and removing one of an object's names takes a key away (<c>Deleted</c>) while
+        /// the object lives on under its other names.
+        /// </summary>
+        /// <param name="eventType">Written or Deleted.</param>
+        /// <param name="container">Container.</param>
+        /// <param name="key">The full key of the name.</param>
+        /// <param name="row">The object's current row, or null when unknown.</param>
+        internal void AnnounceName(ObjectEventTypeEnum eventType, Container container, string key, Extent? row)
+        {
+            if (container == null) throw new ArgumentNullException(nameof(container));
+            if (_Events == null || !_Events.Active) return;
+            _Events.Publish(new PepperX.Core.Events.ObjectEvent
+            {
+                EventType = eventType,
+                ContainerId = container.Id,
+                ContainerName = container.Name,
+                Key = key,
+                ExtentId = row?.Id,
+                SizeBytes = row?.SizeBytes,
+                ExpiresUtc = row?.ExpiresUtc,
+                ValueType = row?.ValueType ?? ValueTypeEnum.String,
+                Version = row?.Version,
+                Created = eventType == ObjectEventTypeEnum.Written,
+                TimestampUtc = DateTime.UtcNow
+            });
+        }
 
         /// <summary>
         /// Commit a change to an object named by its ID (FILE_PROTOCOLS_PLAN.md FP2.1): the file data path's entry point. The
@@ -319,7 +366,12 @@ namespace PepperX.Core.Services
                     foreach (string oldId in result.ReclaimedIds) FinishOldExtent(oldId);
                     if (unlinked) return CommitResult(row, written, materialized, key, container);
                     _Cache.Get(container.Id)?.Remove(key);
-                    if (options.EventCommand != null && _Events != null && _Events.Active)
+                    if (options.KeepIdentity)
+                    {
+                        // FP4.4: a compaction changes where the bytes are, not what a client sees (same content, version, and
+                        // entity tag), so it is not announced: subscribers and RESP keyspace notifications see no write.
+                    }
+                    else if (options.EventCommand != null && _Events != null && _Events.Active)
                     {
                         _Events.Publish(new PepperX.Core.Events.ObjectEvent
                         {

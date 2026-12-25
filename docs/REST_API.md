@@ -35,6 +35,8 @@ and so on) looks like when you read or write it is described once, in
 - [Backups](#backups)
 - [Snapshots and clones](#snapshots-and-clones)
 - [Admin](#admin)
+- [Filesystem](#filesystem)
+- [NFS exports](#nfs-exports)
 - [Key renames](#key-renames)
 - [Storage](#storage)
 - [Jobs](#jobs)
@@ -813,8 +815,8 @@ key's current value and again, atomically, when the write commits:
 | `If-None-Match: *` | the key has no current value | `412 PreconditionFailed` |
 | `If-Match: <etag>` | the current value's ETag is one of those listed (`*` matches any value) | `412 PreconditionFailed`, or `404 NotFound` when the key has no current value |
 
-- **The ETag** is the one S3 reports: the MD5 of a string written in one part, quoted or not, and the ETag of the
-  JSON envelope for a structured value.
+- **The ETag** is the one S3 reports: the MD5 of a string written in one part, quoted or not, the change-counter
+  tag of content written in place, and the ETag of the JSON envelope for a structured value.
 - **`409 Conflict`** answers a write whose condition held when it was checked but not when it committed, because
   another write or delete of the key committed in between; read again and retry.
 - `If-None-Match` with an ETag rather than `*` is `501 NotImplemented`. With `nooverwrite` the headers are not
@@ -851,7 +853,7 @@ Response headers for a string:
 | `x-pepperx-object-id` | The object's ID, stable across overwrites and shared by every version. See [File attributes](#file-attributes) |
 | `x-pepperx-file-mode`, `x-pepperx-file-uid`, `x-pepperx-file-gid`, `x-pepperx-file-mtime` | The object's permission bits (four octal digits), owner, group, and modification time (ISO 8601 UTC) |
 | `x-pepperx-change-counter` | The object's change counter, which every change, attributes included, raises |
-| `ETag` | The object's ETag, quoted: the value S3 reports (the content MD5; the `digest-N` ETag of a multipart object; the SHA-256 of a legacy object with no MD5). See [Conditional reads](#conditional-reads) |
+| `ETag` | The object's ETag, quoted: the value S3 reports (the content MD5; the `digest-N` ETag of a multipart object; the change-counter tag of content written in place; the SHA-256 of a legacy object with no MD5). See [Conditional reads](#conditional-reads) |
 | `Last-Modified` | Time of the object's last write, as an HTTP date (whole seconds); the value S3 reports |
 | `x-pepperx-sha256` | SHA-256 of the payload |
 | `x-pepperx-md5` | MD5 of the payload (the S3 ETag is derived from this); absent on legacy objects |
@@ -893,6 +895,9 @@ evaluator serves both protocols; the precedence table is in [`S3_API.md`](S3_API
   when any entry does. Dates compare at whole seconds; an invalid date is ignored.
 - **The values are S3's.** A string's `ETag` is the stored S3 ETag (multipart) or the content MD5, and its
   `Last-Modified` the time its bytes were last written (an update of its metadata, labels, or tags does not move it).
+  Content written in place through the file data path (inline or a piece list) has a change-counter ETag instead,
+  32 hex digits and `-0`, which every content change moves and a metadata, tag, or file attribute change or a
+  compaction leaves ([S3_API.md, A note on ETags](S3_API.md#a-note-on-etags)).
   A structured value compares the ETag of the JSON body the read sends (the MD5 of the rendered envelope, what S3
   reports), so any change to the value changes it; `offset` and `count` change the body and so the ETag.
 - **A missing key** is `404` (and a delete marker's version ID `405`) whatever the conditions.
@@ -2716,6 +2721,96 @@ Run `Verify` first. `Rebuild` on a large deployment reads every extent header on
 
 In Memory mode this route answers `409 NotSupportedInMode`: a Memory-mode controller has no extent files or
 database to rebuild from.
+
+---
+
+## Filesystem
+
+Every container is also a folder tree, and `/v1.0/containers/{container}/fs` addresses it by path and by object ID:
+resolve a path, read and change attributes, list a folder by page, create, remove, rename, and link names, read and write
+bytes at an offset, and commit buffered writes. [FILESYSTEM_API.md](FILESYSTEM_API.md) is the full reference.
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/v1.0/containers/{container}/fs/resolve?path=` | Resolve a path to its entry and object |
+| `GET`, `PATCH` | `/v1.0/containers/{container}/fs/objects/{id}` | Read or change an object's attributes; truncate |
+| `GET` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | List a folder by page |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries/enumerate` | The same, with the query in the body |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | Create a file, folder, or link |
+| `DELETE` | `/v1.0/containers/{container}/fs/objects/{id}/entries?name=` | Remove a name |
+| `POST` | `/v1.0/containers/{container}/fs/rename` | Rename or move a name |
+| `POST` | `/v1.0/containers/{container}/fs/link` | Give a file another name (Durable mode) |
+| `GET`, `PUT` | `/v1.0/containers/{container}/fs/objects/{id}/data` | Read or write bytes by range |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/commit` | Commit buffered writes |
+
+`{id}` is an object ID or `root`.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/fs/objects/root/entries' \
+  -H 'Content-Type: application/json' -d '{"Path":"reports/2026","Kind":"Directory","CreateParents":true}'
+curl 'http://127.0.0.1:8000/v1.0/containers/shop/fs/objects/root/entries?maxResults=100&includeAttributes=true'
+```
+
+---
+
+## NFS exports
+
+An NFS export serves one folder of a container to the NFS clients in a list of networks; clients mount it as
+`host:/{Name}`. The routes need nothing from NFS itself, so exports can be prepared before `Nfs.Enabled` is turned on.
+See [NFS.md](NFS.md) for mounting, squash, mode bits, and the settings.
+
+| Method and path | What it does |
+|---|---|
+| `GET /v1.0/admin/nfs/exports` | List exports. Parameters: `container` (name), `prefix` (export name), `maxResults`, `skip`, `continuationToken` |
+| `POST /v1.0/admin/nfs/exports/enumerate` | The same list with the query as a JSON body (`ContainerName`, `Prefix`, `MaxResults`, `Skip`, `ContinuationToken`) |
+| `POST /v1.0/admin/nfs/exports` | Create an export: `201` |
+| `GET /v1.0/admin/nfs/exports/{id}` | Read an export |
+| `PUT /v1.0/admin/nfs/exports/{id}` | Replace an export (every field; omitted ones take their defaults): `200` |
+| `DELETE /v1.0/admin/nfs/exports/{id}` | Delete an export: `204` |
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1.0/admin/nfs/exports -H 'Content-Type: application/json' \
+  -d '{"Name":"team/docs","ContainerName":"shop","Path":"docs","ClientNetworks":["10.0.0.0/8"]}'
+```
+
+```json
+{
+  "Id": "nfx_mz9b1c2d_Ab3Cd5Ef7Gh",
+  "Name": "team/docs",
+  "ContainerName": "shop",
+  "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+  "Path": "docs",
+  "ObjectId": 5130,
+  "ClientNetworks": [ "10.0.0.0/8" ],
+  "ReadOnly": false,
+  "Squash": "Root",
+  "AnonymousUid": 65534,
+  "AnonymousGid": 65534,
+  "RequireTls": false,
+  "CreatedUtc": "2026-12-25T10:00:00.0000000Z",
+  "LastUpdateUtc": "2026-12-25T10:00:00.0000000Z",
+  "Warnings": []
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id` | Identifier, prefixed `nfx_` |
+| `Name` | What clients mount: 1 to 64 of letters, digits, `.`, `_`, `-`, with single `/` between parts. Unique ignoring case, and not a parent or child of another export's name |
+| `ContainerName`, `ContainerId` | The container |
+| `Path` | The folder's current path, empty for the root. In a request, the folder to export. The export follows the folder by `ObjectId` when it is renamed |
+| `ObjectId` | The folder's object ID (0 for the root) |
+| `ClientNetworks` | 1 to 64 CIDR ranges, IPv4 or IPv6; a bare address is stored as one host (`/32`, `/128`) |
+| `ReadOnly` | Clients may read but change nothing |
+| `Squash` | `Root` (default): uid 0 acts as the anonymous ids. `All`: everyone does. `None`: ids as sent |
+| `AnonymousUid`, `AnonymousGid` | Who squashed and AUTH_NONE callers act as: 0 to 4294967294, default 65534 |
+| `RequireTls` | Refuse clients without RPC-with-TLS; needs an `Nfs.Tls` certificate |
+| `LastClientAddress`, `LastClientUtc` | The last client that mounted it, and when; left out until one has |
+| `Warnings` | On create and replace only: an export open to any address, `Squash` `None`, or NFS off on the answering node |
+
+Errors: `400 BadRequest` for a malformed field (with `Context.Field`), `404` for a missing export, container, or folder,
+`409 NotADirectory` when `Path` is a file, and `409 Conflict` for a name taken or nesting with another export's, or
+`RequireTls` without a certificate. Under Warden every route is system-only.
 
 ---
 

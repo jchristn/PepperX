@@ -92,11 +92,11 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (FP3.1 to FP3.9 merged; FP3.10 to FP3.12 open) |
-| FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Not started |
+| FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25; FP4.9 gaps open) |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
-| FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Not started |
-| FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Not started |
-| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Not started |
+| FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.7 gaps open) |
+| FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | In progress (2026-12-25) |
+| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | In progress (2026-12-25) |
 | FP9 | NFS through Warden | FP7 | L | Not started |
 | FP10 | SMB through Warden | FP8 | L | Not started |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
@@ -115,6 +115,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP24 | Architecture document and block diagrams | FP0 | M | In progress (FP24.1 to FP24.3 and FP24.5 done 2026-12-23; FP24.4 and FP24.6 follow the milestones) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (draft merged 2026-12-23) |
+| FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Not started |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
 node). M3: L10, L11, FP9, FP10 (Warden). M4: FP15 to FP18. Each milestone ships alone behind its own enable flag,
@@ -236,6 +237,7 @@ interactive questions on 2026-12-23.
 | F24 | Open design questions from the FP26 draft (OQ1 to OQ29) and the FP20 and FP21 design passes | Open for the FP0.3 review. Until then the drafts' choices are the working design, and items build to them. | FP0.3 |
 | F25 | Folder rename cost: rewriting descendants' stored keys in the rename's transaction misses H-F5 | **Partly asynchronous** (2026-12-25): the authoritative entry update is synchronous; a durable, monitored background job renames descendants and completes after a restart. Readers resolve through entries meanwhile. | FP3.10 |
 | F26 | Unlink while open | **Deferred-delete table** (2026-12-25) keyed by object ID, released at last close or lease lapse by a reaper. | FP3.11 |
+| F27 | Tracking long-running and background backend work | **One unified job architecture for all background work** (2026-12-25). Every piece of work that outlives its request is a job: kinds from a registry, typed payloads, resumable cursors, progress, leases with takeover and fencing, restart recovery, retries, cancel, dedupe, parent and child jobs, one admin API, telemetry, one dashboard jobs page. Recurring maintenance is a schedule that enqueues job runs. Only sub-second liveness loops (heartbeats, lease renewal, event delivery, eviction, telemetry flushing) stay hosted services, registered in one place with health and telemetry. FP3.10 builds it; FP27 moves everything onto it. | FP3.10, FP27 |
 | F19 | Packing small writes from different objects into shared extents | **Deferred** (recommended 2026-12-23): inline content covers the smallest files; revisit if FP17 shows extent counts hurting. | FP2 |
 
 ## Library gates
@@ -913,7 +915,7 @@ Status: In progress (FP3.1 to FP3.9 merged 2026-12-25; FP3.10 to FP3.12 open) ·
 - [x] FP3.7 Readdir with stable cookies and `EnumerationResult<T>` paging; the byte-ordered depth-first walk for S3.
 - [x] FP3.8 Setattr; delete-marker entries and version history by object ID. (Unlink while open moved to FP3.11.)
 - [x] FP3.9 `FsNamespaceSuite`; `ListingOrderSuite` (the walk equals a sort of full keys, for adversarial names).
-- [ ] FP3.10 Partly asynchronous rename (F25): the entry update commits synchronously and is authoritative at once; the
+- [ ] FP3.10 Unified background-job framework (F27) and the partly asynchronous rename (F25) as its first new kind: the entry update commits synchronously and is authoritative at once; the
       descendants' stored keys are rewritten by a durable, monitored background job that resumes after a restart. Every
       reader resolves through entries while a job covers its path, so no reader sees a stale or missing name. Target H-F5:
       the rename call returns in under 50 ms at 100,000 descendants.
@@ -940,28 +942,39 @@ Log:
 
 ### FP4. Every object protocol on the model
 
-Status: Not started · Depends on: FP2, FP3 · Size: L
+Status: Done on branch (merged 2026-12-25; FP4.9 open) · Depends on: FP2, FP3 · Size: L
 
-- [ ] FP4.1 S3, REST, WebSocket, and MCP reads and writes through the content abstraction, with attributes exposed.
-- [ ] FP4.2 S3 and REST listings over the entry tree (FP3.7) with the contract unchanged; S3 `InvalidObjectName` for
+- [x] FP4.1 S3, REST, WebSocket, and MCP reads and writes through the content abstraction, with attributes exposed.
+- [x] FP4.2 S3 and REST listings over the entry tree (FP3.7) with the contract unchanged; S3 `InvalidObjectName` for
       keys that are not paths.
-- [ ] FP4.3 ETags and conditional requests for multi-piece content.
-- [ ] FP4.4 Events: an object event for every committed change, whatever protocol made it, carrying the full key
+- [x] FP4.3 ETags and conditional requests for multi-piece content.
+- [x] FP4.4 Events: an object event for every committed change, whatever protocol made it, carrying the full key
       built at commit (a directory rename emits one event for the directory, documented).
-- [ ] FP4.5 Snapshots and clones capture piece lists with no change to how they are made (`SNAPSHOTS.md`); the
+- [x] FP4.5 Snapshots and clones capture piece lists with no change to how they are made (`SNAPSHOTS.md`); the
       snapshot, clone, backup, and restore suites pass on multi-piece objects.
-- [ ] FP4.6 Backups and restores carry piece lists, attributes, and object IDs; the backup format version is raised and
+- [x] FP4.6 Backups and restores carry piece lists, attributes, and object IDs; the backup format version is raised and
       older backups restore unchanged (`BACKUPS.md`).
-- [ ] FP4.7 Object attributes on every product surface: REST models and OpenAPI, S3 metadata headers, WebSocket and
+- [x] FP4.7 Object attributes on every product surface: REST models and OpenAPI, S3 metadata headers, WebSocket and
       MCP responses, SDK models in C#, JavaScript, and Python, the node dashboard's object view, Postman, and docs.
-- [ ] FP4.8 `FsObjectViewSuite`; `ProtocolParitySuite`; the S3 client matrix against a container written over NFS.
+- [x] FP4.8 `FsObjectViewSuite`; `ProtocolParitySuite`; the S3 client matrix against a container written over NFS.
+
+- [ ] FP4.9 FP4 gaps: the REST freeform metadata object survives partial writes (a column on piece-list rows); a hard
+      link's other names appear in `ListObjectVersions`, the default REST listing, and key-order listing with `Skip`;
+      snapshot restores, rollbacks, and clones carry every name of a hard-linked object; write responses carry
+      `FileAttributes`; the Warden dashboard object view shows attributes; events carry the current name during an
+      asynchronous rename (with FP3.10).
 
 Acceptance: the S3 client matrix passes unchanged; a file written over NFS (after FP7) is listed and read over S3 at
 once; a snapshot taken during NFS writes restores the committed content.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP4.1 to FP4.8 merged (fp/fp4). Backup format 3 (names of hard links, object IDs kept when free), with a
+  0.6.0 backup fixture that restores unchanged. File-written content gets a change-counter ETag (`<32 hex>-0`), documented
+  in `S3_API.md`. Three Memory-mode bugs fixed: RESP reads of file-written content returned no bytes, snapshots left out
+  inline and piece-list objects, and rollback dropped a hard link's second name. The S3 client matrix (aws, mc, rclone,
+  s3cmd, boto3) passes against a file-written container; the NFS writer plugs in at FP7. Run: 3,193 cases, 3,124
+  passed, 66 skipped, 3 failed (two fixed, `T-CDEL-11` fails on the base too).
 
 ### FP5. Locks, opens, and share modes in PostgreSQL
 
@@ -981,21 +994,32 @@ Log:
 
 ### FP6. Node filesystem REST API, OpenAPI, Postman, SDKs
 
-Status: Not started · Depends on: FP2, FP3, FP5, FP21 · Size: L
+Status: Done on branch (merged 2026-12-25; FP6.7 open) · Depends on: FP2, FP3, FP5, FP21 · Size: L
 
-- [ ] FP6.1 Routes in [Node filesystem API](#node-filesystem-api) in a route registrar class, typed models.
-- [ ] FP6.2 Enumeration tests for the listing route (clamp at 1000, three pages by skip and token, `GET` equals
+- [x] FP6.1 Routes in [Node filesystem API](#node-filesystem-api) in a route registrar class, typed models.
+- [x] FP6.2 Enumeration tests for the listing route (clamp at 1000, three pages by skip and token, `GET` equals
       `POST .../enumerate`, empty page).
-- [ ] FP6.3 `docs/REST_API.md`, OpenAPI, Postman folder.
-- [ ] FP6.4 SDK methods in C#, JavaScript, Python with tests and README sections.
-- [ ] FP6.5 MCP tools for listing and reading files (paged), writing small files; `docs/MCP_API.md`.
-- [ ] FP6.6 WebSocket operations for the filesystem API, in `WsOperationEnum`, with tests.
+- [x] FP6.3 `docs/REST_API.md`, OpenAPI, Postman folder.
+- [x] FP6.4 SDK methods in C#, JavaScript, Python with tests and README sections.
+- [x] FP6.5 MCP tools for listing and reading files (paged), writing small files; `docs/MCP_API.md`.
+- [x] FP6.6 WebSocket operations for the filesystem API, in `WsOperationEnum`, with tests.
+
+- [ ] FP6.7 FP6 gaps: parent folder mtime and ctime change on create, link, and remove (Durable and Memory); listings in
+      name byte order in both modes per DX.md, with `EntryCount`; case-insensitive lookups in case-insensitive containers;
+      Memory-mode sparse writes past 2 GiB; symlink target length limit; `WriteBufferFull`, `ShareModeConflict`, and
+      `TooManyLinks` raised by the routes; a `GET` for grants; every ordering honored or refused; FIFO, device, and socket
+      kinds (pjdfstest's largest failure group).
 
 Acceptance: product checklist complete for REST, SDKs, Postman, and MCP.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP6.1 to FP6.6 merged (fp/fp6): /fs REST routes, 11 WebSocket operations, 5 MCP tools (55 in all), OpenAPI
+  tag `Files`, Postman `Files` folder (27 requests with tests), `docs/FILESYSTEM_API.md`, SDK file clients in C#, JS, and
+  Python with live tests in both modes, Warden rows for every operation. pjdfstest harness (`tests/files/pjdfstest`):
+  53.9% of 8,731 points pass in Durable, 53.3% in Memory; every failure has a recorded cause (mostly FIFO, device, and
+  socket kinds, and permission enforcement, which FP7 and F10 bring). After the merge: 169 cases across the FS, Warden,
+  MCP, listing, and backup-format suites, 160 passed, 9 skipped, 0 failed.
 
 ### FP7. NFS on a node
 
@@ -1372,6 +1396,51 @@ what protects it at each step; every walkthrough matches the built product.
 Log:
 
 - 2026-12-23: first draft in design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md
+
+### FP27. All background work on the unified job architecture
+
+Status: Not started · Depends on: FP3.10 · Size: L
+
+F27 sets one architecture for all background work. FP3.10 builds it (with storage jobs, folder renames, and deferred
+deletes as its first kinds); this item moves everything else in PepperX onto it, so that every backend operation that
+outlives its request, and every recurring maintenance pass, is visible as a job from start to completion.
+
+Inventory (from the code at `feature/v0.7.0`, 2026-12-25), by how each moves:
+
+- Finite work, becomes a job kind: clones and snapshot deletes (`SnapshotService`), backups and restores
+  (`BackupService`), container deletes, FLUSHDB and FLUSHALL sweeps, extent destruction (`TombstoneSweeper`), shard
+  deletion on storage nodes (`ShardDeleter`), extent reclaim (`ExtentReclaimer`), cleanup of abandoned writes
+  (`AbandonedWrites`), file compaction (`FileCompactionService`), the key-renames enumeration, health reads of every extent
+  (`StorageHealthService`), and data protection planning (`StorageMaintenance`, already on `storage_jobs`).
+- Recurring, becomes a schedule that enqueues job runs: the janitor passes (`JanitorService`: intent rows, retained
+  extents, backup retention, expired leases, FP5 file protocol state and grace periods), expiry sweeps
+  (`ExpirySweeperService`), version retention and lifecycle (`VersionRetentionService`), scheduled snapshots and
+  snapshot retention, structured snapshots and manifest passes (`ManifestWriterService`), and scrubs.
+- Liveness loops, stay hosted services but join one registry with health and telemetry: `NodeHeartbeatService`, lease
+  renewal (FP5 instances, job leases), `ObjectEventBus` and pub/sub delivery, WebSocket senders, Memory-mode eviction and
+  active expiry (`MemoryEvictor`, `MemoryActiveExpiry`), analytics and telemetry flushing (`AnalyticsFlushService`,
+  `TelemetryMonitorService`), cluster settings refresh, and request history capture.
+
+- [ ] FP27.1 Clones, snapshot deletes, backups, and restores run as jobs; their existing status routes, SDK methods, and
+      dashboard views read from the job and keep their contracts.
+- [ ] FP27.2 Container deletes, FLUSHDB and FLUSHALL sweeps, `TombstoneSweeper`, `ShardDeleter`, `ExtentReclaimer`, and
+      `AbandonedWrites` run as jobs with progress.
+- [ ] FP27.3 Compaction, the key-renames enumeration, and storage health reads run as jobs.
+- [ ] FP27.4 Recurring work runs as schedules that enqueue jobs: janitor passes, expiry, version retention and lifecycle,
+      snapshot schedules and retention, manifest passes, scrubs. Each schedule shows its last run, next run, and failures.
+- [ ] FP27.5 The liveness registry: every remaining hosted loop registered with health, last tick, and telemetry, shown
+      on the node dashboard.
+- [ ] FP27.6 Docs (`ARCHITECTURE.md`, `STORAGE.md`, `SNAPSHOTS.md`, `BACKUPS.md`, a new `JOBS.md`), dashboards in six
+      languages, SDKs, OpenAPI, Postman, and MCP tools show every kind in the one jobs view.
+- [ ] FP27.7 `JobKindsSuite`: each kind and each schedule survives a process kill mid-run and completes with exactly the
+      intended effect, in Durable and Memory mode; existing suites for every moved feature still pass.
+
+Acceptance: no background work in PepperX keeps its own status table, claim logic, or retry loop; the jobs view answers
+"what is the system doing, and will it finish?" for every node, after any restart.
+
+Log:
+
+- (none yet)
 
 ## Rollout
 

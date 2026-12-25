@@ -765,3 +765,25 @@ def test_live_attributes_are_kept_per_version(client: PepperXClient, container: 
     client.restore_version(container, "v.txt", first.version_id)
     restored = client.read_object_metadata(container, "v.txt")
     assert restored is not None and restored.user_metadata == {"rev": "1"} and restored.cache_control == "no-cache"
+
+
+def test_websocket_read_result_carries_etag_and_file_attributes() -> None:
+    """FP4.7: a WebSocket ObjectRead result carries the ETag (quoted here, as REST sends it) and the file attributes."""
+    from pepperx.websocket import _ws_read_result
+
+    result = _ws_read_result(
+        {
+            "DataBase64": base64.b64encode(b"abc").decode("ascii"),
+            "Result": {
+                "Etag": "000000000000004e0000000000000007-0",
+                "FileAttributes": {"ObjectId": 78, "Mode": "0755", "LinkCount": 2, "ChangeCounter": 7},
+            },
+        }
+    )
+    assert result.data == b"abc"
+    assert result.etag == '"000000000000004e0000000000000007-0"'
+    assert result.file_attributes is not None
+    assert result.file_attributes.object_id == 78
+    assert result.file_attributes.mode == "0755"
+    assert result.file_attributes.link_count == 2
+    assert _ws_read_result({"Result": {}}).file_attributes is None

@@ -270,7 +270,7 @@ namespace PepperX.Core.Analytics
 
         #region Private-Members
 
-        private const int ProtocolSlots = 7;
+        private const int ProtocolSlots = 8;
         private const long BaseBytes = 8192;
         private const long HandleBaseBytes = 48 + (24 + 3 * 8) + 64 + 16;
 

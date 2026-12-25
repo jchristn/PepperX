@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using NpgsqlTypes;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -162,6 +163,19 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // F26: an object unlinked while open has no 'Active' row and is read through its nameless one.
             if (containerId == null || key == null) return await ReadUnlinkedByObjectIdAsync(objectId, token).ConfigureAwait(false);
             Extent? extent = await ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+            if (extent != null && extent.ObjectId == objectId) return extent;
+
+            // FP6: a hard-linked file whose first name was removed keeps that name in object_key; it is found by a name it
+            // still has.
+            string? path = null;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_object_path(@oid, false);"))
+            {
+                cmd.Parameters.AddWithValue("oid", objectId);
+                object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                if (value is byte[] bytes) path = RedisKeyCodec.Decode(bytes);
+            }
+            if (path == null || path.Length == 0 || path.EndsWith('/') || String.Equals(path, key, StringComparison.Ordinal)) return null;
+            extent = await ReadActiveAsync(containerId, path, token).ConfigureAwait(false);
             return extent != null && extent.ObjectId == objectId ? extent : null;
         }
 
@@ -853,6 +867,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("id", id);
                 cmd.Parameters.AddWithValue("md5", md5);
                 return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<Extent?> MarkOrphanDeletingAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+
+            // The key of a row whose container is gone resolves to nothing (pepperx_resolve starts at the container's root
+            // object), so the row is reached by its identifier. The container check keeps this from touching a live one.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE id = @id AND state = 'Active' " +
+                "AND NOT EXISTS (SELECT 1 FROM containers c WHERE c.id = extents.container_id) RETURNING " + Columns + ";"))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (await reader.ReadAsync(token).ConfigureAwait(false)) return Converters.ReadExtent(reader);
+                    return null;
+                }
             }
         }
 

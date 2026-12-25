@@ -55,7 +55,17 @@ export type ApiError =
   /** A folder cannot move into itself or one of its descendants (409). */
   | 'RenameCycle'
   /** A case-insensitive container already holds a name that differs only in case (409). */
-  | 'NameCaseConflict';
+  | 'NameCaseConflict'
+  /** A file client holds a conflicting byte-range lock (409); thrown as `LockConflictError` with `holder`. */
+  | 'LockConflict'
+  /** A file client holds the name open and does not allow the access (409). */
+  | 'ShareModeConflict'
+  /** The file already has `Files.MaxLinkCount` names (409). */
+  | 'TooManyLinks'
+  /** The object ID no longer names anything (404); resolve the path again. */
+  | 'StaleObject'
+  /** The controller's write-back buffer is full (503, with `Retry-After`); thrown as `WriteBufferFullError`. */
+  | 'WriteBufferFull';
 
 /** The node's mode: `Durable` (PostgreSQL and extent files) or `Memory` (in memory, not persisted). */
 export type ServerMode = 'Durable' | 'Memory';
@@ -526,10 +536,16 @@ export interface ObjectReadResult {
   /** Version ID of the version read, from `x-pepperx-version-id`, or null when not reported. */
   versionId: string | null;
   /**
-   * The object's ETag, quoted, as REST sends it (the value S3 reports: the content MD5 of a string, or of a structured
-   * value's rendered envelope), or null when not reported (WebSocket reads).
+   * The object's ETag, quoted (the value S3 reports: the content MD5 of a string written whole, the multipart ETag, the
+   * change-counter tag of content written in place, or the MD5 of a structured value's rendered envelope). REST reads
+   * send it as a header; WebSocket reads of a string return it in the result, and the client quotes it.
    */
   etag?: string | null;
+  /**
+   * The string's file attributes (object ID, mode, owner, group, link count, times, change counter), as a WebSocket read
+   * returns them; null for a structured value and absent on REST reads (read them with `readObjectMetadata`).
+   */
+  fileAttributes?: FileAttributes | null;
   /** The time of the object's last write, from REST's `Last-Modified` (whole seconds), or null when not reported. */
   lastModifiedUtc?: Date | null;
   /**
@@ -1994,4 +2010,103 @@ export interface KeyRenameQuery extends EnumerationQuery {
   container?: string;
   /** Rule that renamed the key. */
   rule?: KeyRenameRule;
+}
+
+/**
+ * Which client users an NFS export maps to the anonymous user (`anonymousUid`, `anonymousGid`).
+ *
+ * - `None`: No user is mapped: root on a client acts as root in the export. The node warns when an export is saved
+ *   this way.
+ * - `Root`: Root (user 0) is mapped to the anonymous user; other users keep their IDs. The default.
+ * - `All`: Every user is mapped to the anonymous user.
+ */
+export type NfsSquash = 'None' | 'Root' | 'All';
+
+/** An NFS export: a folder of a container that NFS clients in the given networks mount as `host:/{name}`. */
+export interface NfsExport {
+  /** Identifier, prefixed `nfx_`. */
+  id: string;
+  /** Export name, unique on the controller ignoring case. Clients mount `host:/{name}`. */
+  name: string;
+  /** Name of the container the export belongs to. */
+  containerName: string;
+  /** Identifier of the container the export belongs to. */
+  containerId: string;
+  /**
+   * The exported folder's current path in the container, empty for the container root. Read-only: the export holds
+   * {@link objectId}, so it follows a later rename of the folder.
+   */
+  path: string;
+  /** Object ID of the exported folder, 0 for the container root. */
+  objectId: number;
+  /** CIDR ranges, IPv4 or IPv6, whose clients may mount the export. */
+  clientNetworks: string[];
+  /** When true, clients can read but not change anything. */
+  readOnly: boolean;
+  /** Which client users map to the anonymous user. */
+  squash: NfsSquash;
+  /** User ID that squashed users act as, 0 to 4294967294. */
+  anonymousUid: number;
+  /** Group ID that squashed users act as, 0 to 4294967294. */
+  anonymousGid: number;
+  /** When true, clients must mount over TLS. */
+  requireTls: boolean;
+  /** Address of the last client that mounted the export, or null when none has. Read-only. */
+  lastClientAddress: string | null;
+  /** When the last client mounted the export, or null when none has. Read-only. */
+  lastClientUtc: Date | null;
+  /** When the export was created. */
+  createdUtc: Date;
+  /** When the export last changed. */
+  lastUpdateUtc: Date;
+  /**
+   * Warnings about the saved export, for example that NFS is off on the controller, that any address can mount it, or
+   * that root is not squashed. Set only on the answers to create and update; null otherwise.
+   */
+  warnings: string[] | null;
+}
+
+/**
+ * An NFS export to create, or the whole new state of one to replace. Update is a full replace: a field left out is
+ * saved as its default, so start from {@link nfsExportToRequest} to change only some.
+ */
+export interface NfsExportRequest {
+  /**
+   * Export name. 1 to 64 of letters, digits, `.`, `_`, and `-`, with a single `/` between parts and none at either
+   * end. Unique on the controller ignoring case (409 Conflict).
+   */
+  name: string;
+  /** Name of the container to export; must exist (404 NotFound). */
+  containerName: string;
+  /** A folder in the container. Default `''`: the container root. Missing: 404 NotFound; a file: 409 NotADirectory. */
+  path?: string;
+  /**
+   * 1 to 64 CIDR ranges, IPv4 or IPv6; a bare address means /32 or /128. Empty or invalid: 400 BadRequest with
+   * `Context.Field`. `0.0.0.0/0` or `::/0` adds a warning.
+   */
+  clientNetworks: string[];
+  /** Default false. */
+  readOnly?: boolean;
+  /** Default `Root`; `None` adds a warning. */
+  squash?: NfsSquash;
+  /** 0 to 4294967294, default 65534. */
+  anonymousUid?: number;
+  /** 0 to 4294967294, default 65534. */
+  anonymousGid?: number;
+  /** Default false. True while the controller has no `Nfs.Tls` certificate is 409 Conflict. */
+  requireTls?: boolean;
+}
+
+/** Which NFS exports to list, ordered by name. Absent filters match everything. */
+export interface NfsExportQuery {
+  /** Maximum results per page, 1 to 1000. Default 100. */
+  maxResults?: number;
+  /** Records to skip. Mutually exclusive with `continuationToken`. */
+  skip?: number;
+  /** Continuation token from a previous page. */
+  continuationToken?: string | null;
+  /** Keep only exports of this container (by name). */
+  containerName?: string;
+  /** Keep only exports whose name starts with this prefix. */
+  prefix?: string;
 }

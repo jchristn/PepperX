@@ -108,7 +108,8 @@ namespace PepperX.Core.Services
             }
             if (record.IsSelfContained)
             {
-                // FP1.9: an export of format 2 carries the content, so the version's row is not needed.
+                // FP1.9: an export of format 2 carries the content, so the version's row is not needed; so does a Memory-mode
+                // snapshot, which holds the pieces' in-memory payloads (FP4.5).
                 Extent carried = new Extent
                 {
                     Id = record.ExtentId,
@@ -117,7 +118,7 @@ namespace PepperX.Core.Services
                     SizeBytes = record.SizeBytes,
                     ContentForm = record.ContentForm.Value,
                     InlineContent = record.InlineContent,
-                    StoredPieces = record.Pieces?.ConvertAll(p => p.ToContentPiece())
+                    StoredPieces = record.HeldPieces ?? record.Pieces?.ConvertAll(p => p.ToContentPiece())
                 };
                 return await OpenAsync(carried, offset, count, verify, token).ConfigureAwait(false);
             }

@@ -245,7 +245,7 @@ namespace Test.Shared.Suites.Warden
             Expect(OperationScopeMap.CloneFromSnapshot, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "a clone that names a snapshot");
             Expect(OperationScopeMap.ClassifyWebSocket("ContainerLineage"), ResourceTypeEnum.Container, OperationTypeEnum.Read, "WebSocket ContainerLineage");
 
-            // Every MCP tool PepperX lists (docs/MCP_API.md: exactly 50).
+            // Every MCP tool PepperX lists (docs/MCP_API.md: exactly 55).
             string[] tools = new string[]
             {
                 "pepperx_analytics", "pepperx_backup_create", "pepperx_backup_delete", "pepperx_backup_list", "pepperx_backup_read",
@@ -260,10 +260,11 @@ namespace Test.Shared.Suites.Warden
                 "pepperx_job_cancel", "pepperx_job_get", "pepperx_job_kinds", "pepperx_job_list", "pepperx_job_retry", "pepperx_job_schedule_list", "pepperx_job_schedule_run", "pepperx_job_schedule_update", "pepperx_job_summary", "pepperx_liveness_list",
                 "pepperx_snapshot_create", "pepperx_snapshot_list", "pepperx_snapshot_read", "pepperx_snapshot_object_list", "pepperx_snapshot_object_read",
                 "pepperx_snapshot_delete", "pepperx_snapshot_restore", "pepperx_snapshot_space", "pepperx_snapshot_schedule_list", "pepperx_snapshot_schedule_read",
-                "pepperx_clone_create", "pepperx_clone_read", "pepperx_container_lineage"
+                "pepperx_clone_create", "pepperx_clone_read", "pepperx_container_lineage",
+                "pepperx_file_list", "pepperx_file_stat", "pepperx_file_read", "pepperx_file_write", "pepperx_key_renames"
             };
-            Check.Equal(60, tools.Length, "tool count");
-            Check.Equal(60, OperationScopeMap.McpTools.Count, "the map has exactly the 60 tools");
+            Check.Equal(65, tools.Length, "tool count");
+            Check.Equal(65, OperationScopeMap.McpTools.Count, "the map has exactly the 65 tools");
             foreach (string tool in tools) Check.True(OperationScopeMap.ClassifyMcp("tools/call", tool).IsMapped, "MCP tool " + tool);
             Check.False(OperationScopeMap.ClassifyMcp("tools/call", "pepperx_nope").IsMapped, "unknown tool");
             Check.True(OperationScopeMap.ClassifyMcp("initialize", null).IsMapped, "initialize");

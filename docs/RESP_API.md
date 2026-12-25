@@ -1055,6 +1055,12 @@ by `Resp.NotifyKeyspaceEvents` (empty, which is off, by default) or at runtime b
   another protocol (a REST or S3 `PUT`, for example) notifies `set` for a string and `restore` for a
   structured value. A command sent through the REST, WebSocket, or MCP command interface notifies as
   it would over RESP.
+- Content written in place through the file data path notifies `set` for each committed change (a partial write, a
+  truncation), and `new` too when it creates the key; a new hard link notifies `new` and `set` for its name, and
+  removing one name of a hard-linked file `del` for that name. A file attribute change (mode, owner, times) and a
+  compaction notify nothing, as a metadata change does not.
+- A value written in place reads over RESP like any other: `GET`, `GETRANGE`, `STRLEN`, and the rest see the same bytes
+  as S3 and REST, holes as zero bytes.
 - Bloom, Cuckoo, Count-min, Top-K, t-digest, and vector set commands publish only `new`, when they
   create a key, as Redis does.
 - A rename made by a file operation (the `Renamed` object event, from a namespace rename over the file

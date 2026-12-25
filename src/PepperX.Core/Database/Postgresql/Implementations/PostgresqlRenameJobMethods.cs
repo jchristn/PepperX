@@ -9,7 +9,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Models;
 
     /// <summary>
-    /// <see cref="IRenameJobMethods"/> over the functions of migration 27 (FILE_PROTOCOLS_PLAN.md F25, F27). Thread-safe.
+    /// <see cref="IRenameJobMethods"/> over the functions of migration 28 (FILE_PROTOCOLS_PLAN.md F25, F27). Thread-safe.
     /// </summary>
     internal sealed class PostgresqlRenameJobMethods : IRenameJobMethods
     {

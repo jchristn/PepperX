@@ -247,6 +247,9 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(25, "File protocol state: instances, clients, opens, share reservations, locks, caching grants, grace", FileProtocolState()),
                 new SchemaMigration(PostgresqlNamespaceOpsSchema.MigrationVersion, "Namespace operations: entry cache, file operations, rename, listing walk", PostgresqlNamespaceOpsSchema.Migration()),
 
+                // FILE_PROTOCOLS_PLAN.md FP7.2. New tables only: NFS exports and the filehandle secret.
+                new SchemaMigration(PostgresqlNfsExportSchema.MigrationVersion, "NFS exports and the NFS filehandle secret", PostgresqlNfsExportSchema.Migration()),
+
                 // FILE_PROTOCOLS_PLAN.md F27, F25, FP3.10. storage_jobs becomes the table of every job kind (new columns and indexes,
                 // no data moved) and job_schedules holds recurring work; a folder rename records a job that rewrites the stored keys
                 // under the folder in the background, and readers resolve keys under an old prefix through the entry tree meanwhile.

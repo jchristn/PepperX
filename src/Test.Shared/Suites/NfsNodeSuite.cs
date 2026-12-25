@@ -1,0 +1,544 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Net;
+    using System.Net.Http;
+    using System.Net.Sockets;
+    using System.Text;
+    using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using OpenNFS.Client;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+    using PepperX.Core.Requests;
+    using PepperX.Core.Settings;
+    using Test.Shared.FileProtocols;
+    using Touchstone.Core;
+
+    /// <summary>
+    /// NFS on a node (FILE_PROTOCOLS_PLAN.md FP7), through the OpenNFS client against a node started in the test process:
+    /// export management over REST, mounting, data and COMMIT, cross-protocol reads, client networks, read-only, squash,
+    /// mode bits from AUTH_SYS, folder times, persistent handles across nodes, NLM locks on one node and across two, and
+    /// grace and reclaim after a node holding a lock dies. The Linux kernel client checks are in tests/files/linux-nfs.
+    /// </summary>
+    public static partial class NfsNodeSuite
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Suite ID.
+        /// </summary>
+        public const string SuiteId = "NfsNode";
+
+        /// <summary>
+        /// Cases skipped on the Memory target, with the reason.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            { "T-NFS-10", "Two nodes on one database exist only in Durable mode" },
+            { "T-NFS-12", "Two nodes on one database exist only in Durable mode" },
+            { "T-NFS-13", "Grace after a node dies needs two nodes on one database (Durable mode)" }
+        };
+
+        #endregion
+
+        #region Private-Members
+
+        private const string _Loopback = "127.0.0.1";
+        private const uint _User = 1000;
+        private const uint _Group = 1000;
+        private const uint _Other = 2000;
+        private const uint _Nobody = 65534;
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Build the suite (Durable target; retarget for Memory with <see cref="MemorySkips"/>).
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            NfsFileTreeWriter.EnsureRegistered();
+            List<TestCaseDescriptor> cases = new List<TestCaseDescriptor>
+            {
+                Case("T-NFS-01", "Exports over REST: create with warnings, list, read, replace, delete, and every validation error", ExportsRestAsync),
+                Case("T-NFS-02", "Mount, create, write UNSTABLE, COMMIT, read back, list, rename, and remove", MountReadWriteAsync),
+                Case("T-NFS-03", "Cross-protocol: an NFS write after COMMIT reads over REST; a REST write reads over NFS", CrossProtocolAsync),
+                Case("T-NFS-04", "Client networks: MOUNT refuses an address outside them; narrowing an export refuses a mounted client", ClientNetworksAsync),
+                Case("T-NFS-05", "A read-only export refuses writes and namespace changes with ROFS", ReadOnlyAsync),
+                Case("T-NFS-06", "Squash: Root maps root to the anonymous ids, All maps everyone, None keeps root", SquashAsync),
+                Case("T-NFS-07", "Mode bits from AUTH_SYS: search, create, read, chmod, chown, and sticky folders; off with Files.EnforceModeBits", ModeBitsAsync),
+                Case("T-NFS-08", "A folder's modification and change times move on create, remove, and rename", FolderTimesAsync),
+                Case("T-NFS-09", "Handles: a forged or truncated handle is refused; a removed object's handle is stale", HandlesAsync),
+                Case("T-NFS-10", "Handles are the same on another node on the same database, and survive an export rename", HandlesAcrossNodesAsync),
+                Case("T-NFS-11", "NLM locks on one node: a conflicting owner is denied, released locks are granted", LocksOneNodeAsync),
+                Case("T-NFS-12", "NLM locks conflict across two nodes on one database", LocksTwoNodesAsync),
+                Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
+                Case("T-NFS-14", "Hard links over NFS (Durable) or refused (Memory), and symbolic links", LinksAsync)
+            };
+            return new TestSuiteDescriptor(SuiteId, "NFS on a node (FP7)", cases);
+        }
+
+        #endregion
+
+        #region Private-Methods-Cases
+
+        private static async Task ExportsRestAsync(NfsNode n, CancellationToken ct)
+        {
+            HttpClient http = n.Server.Client;
+            JsonElement created = await SendAsync(http, HttpMethod.Post, "/v1.0/admin/nfs/exports", "{\"Name\":\"team/docs\",\"ContainerName\":\"" + n.Container + "\",\"Path\":\"docs\",\"ClientNetworks\":[\"0.0.0.0/0\",\"10.1.2.3\"],\"Squash\":\"None\"}", 201, "create", ct);
+            string id = created.GetProperty("Id").GetString()!;
+            Check.True(id.StartsWith("nfx_", StringComparison.Ordinal), "export id prefix");
+            Check.Equal("docs", created.GetProperty("Path").GetString(), "path");
+            Check.True(created.GetProperty("ObjectId").GetInt64() > 0, "folder object id");
+            Check.Equal("10.1.2.3/32", created.GetProperty("ClientNetworks")[1].GetString(), "a bare address is one host");
+            string warnings = created.GetProperty("Warnings").ToString();
+            Check.True(warnings.Contains("Any IPv4 address", StringComparison.Ordinal), "any-address warning");
+            Check.True(warnings.Contains("Squash is None", StringComparison.Ordinal), "squash warning");
+
+            JsonElement page = await SendAsync(http, HttpMethod.Get, "/v1.0/admin/nfs/exports?container=" + n.Container, null, 200, "list", ct);
+            Check.Equal(2, page.GetProperty("Objects").GetArrayLength(), "the case export and the new one");
+            JsonElement read = await SendAsync(http, HttpMethod.Get, "/v1.0/admin/nfs/exports/" + id, null, 200, "read", ct);
+            Check.True(!read.TryGetProperty("Warnings", out JsonElement warn) || warn.ValueKind == JsonValueKind.Null, "no warnings outside create and update");
+            JsonElement replaced = await SendAsync(http, HttpMethod.Put, "/v1.0/admin/nfs/exports/" + id, "{\"Name\":\"team/docs\",\"ContainerName\":\"" + n.Container + "\",\"Path\":\"docs\",\"ClientNetworks\":[\"10.0.0.0/8\"],\"ReadOnly\":true}", 200, "replace", ct);
+            Check.True(replaced.GetProperty("ReadOnly").GetBoolean(), "read-only after replace");
+            Check.Equal("Root", replaced.GetProperty("Squash").GetString(), "squash back to the default");
+
+            string c = n.Container;
+            await ErrorAsync(http, "{\"Name\":\"team\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 409, "Conflict", "an export name above another nests", ct);
+            await ErrorAsync(http, "{\"Name\":\"TEAM/DOCS\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 409, "Conflict", "names are unique ignoring case", ct);
+            await ErrorAsync(http, "{\"Name\":\"bad name\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 400, "BadRequest", "name characters", ct);
+            await ErrorAsync(http, "{\"Name\":\"x1\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[]}", 400, "BadRequest", "networks required", ct);
+            await ErrorAsync(http, "{\"Name\":\"x2\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"10.0.0.0/33\"]}", 400, "BadRequest", "bad prefix length", ct);
+            await ErrorAsync(http, "{\"Name\":\"x3\",\"ContainerName\":\"no-such-container-" + Guid.NewGuid().ToString("N") + "\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 404, null, "missing container", ct);
+            await ErrorAsync(http, "{\"Name\":\"x4\",\"ContainerName\":\"" + c + "\",\"Path\":\"nope\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 404, null, "missing folder", ct);
+            await ErrorAsync(http, "{\"Name\":\"x5\",\"ContainerName\":\"" + c + "\",\"Path\":\"docs/readme.txt\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 409, "NotADirectory", "a file is not a folder", ct);
+            await ErrorAsync(http, "{\"Name\":\"x6\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"10.0.0.0/8\"],\"RequireTls\":true}", 409, "Conflict", "TLS without a certificate", ct);
+            JsonElement field = await SendAsync(http, HttpMethod.Post, "/v1.0/admin/nfs/exports", "{\"Name\":\"x7\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"nonsense\"]}", 400, "field context", ct);
+            Check.Equal("ClientNetworks", field.GetProperty("Context").GetProperty("Field").GetString(), "Context.Field names the field");
+
+            await SendAsync(http, HttpMethod.Delete, "/v1.0/admin/nfs/exports/" + id, null, 204, "delete", ct);
+            await SendAsync(http, HttpMethod.Get, "/v1.0/admin/nfs/exports/" + id, null, 404, "read after delete", ct);
+        }
+
+        private static async Task MountReadWriteAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                Ok(await m.MakeDirectoryAsync("work", ct), "mkdir");
+                Ok(await m.CreateFileAsync("work/a.bin", ct), "create");
+                byte[] first = Encoding.ASCII.GetBytes("0123456789");
+                byte[] second = Encoding.ASCII.GetBytes("abcdef");
+                NfsTestResult w1 = await m.WriteAsync("work/a.bin", 0, first, OpenNfsWriteStability.Unstable, ct);
+                Ok(w1, "unstable write");
+                Check.Equal(OpenNfsWriteStability.Unstable, w1.Committed, "an UNSTABLE write is answered UNSTABLE");
+                Ok(await m.WriteAsync("work/a.bin", 10, second, OpenNfsWriteStability.Unstable, ct), "second write");
+                NfsTestResult size = await m.GetAttributesAsync("work/a.bin", ct);
+                Check.Equal(16UL, size.Attributes!.SizeBytes, "size includes uncommitted writes (read your writes)");
+                Ok(await m.CommitAsync("work/a.bin", ct), "commit");
+                NfsTestResult sync = await m.WriteAsync("work/a.bin", 16, Encoding.ASCII.GetBytes("!"), OpenNfsWriteStability.FileSync, ct);
+                Check.Equal(OpenNfsWriteStability.FileSync, sync.Committed, "FILE_SYNC is answered FILE_SYNC");
+                NfsTestResult read = await m.ReadAllAsync("work/a.bin", ct);
+                Check.Equal("0123456789abcdef!", Encoding.ASCII.GetString(read.Data!), "read back");
+                Ok(await m.CreateFileAsync("work/b.txt", ct), "second file");
+                Check.Equal("a.bin,b.txt", String.Join(",", (await m.ListAsync("work", ct)).Names!), "listing");
+                Ok(await m.RenameAsync("work/b.txt", "work/c.txt", ct), "rename");
+                Check.Equal("a.bin,c.txt", String.Join(",", (await m.ListAsync("work", ct)).Names!), "listing after rename");
+                Ok(await m.RemoveAsync("work/c.txt", ct), "remove");
+                Check.Equal(OpenNfsV3Status.NotEmpty, (await m.RemoveDirectoryAsync("work", ct)).Status, "a folder with a file is not empty");
+                Ok(await m.RemoveAsync("work/a.bin", ct), "remove last");
+                Ok(await m.RemoveDirectoryAsync("work", ct), "rmdir");
+                Check.Equal(OpenNfsV3Status.NoEntry, (await m.HandleAsync("work", ct)).Status, "gone");
+            }
+        }
+
+        private static async Task CrossProtocolAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                Ok(await m.MakeDirectoryAsync("x", ct), "mkdir");
+                Ok(await m.CreateFileAsync("x/from-nfs.txt", ct), "create");
+                Ok(await m.WriteAsync("x/from-nfs.txt", 0, Encoding.UTF8.GetBytes("written over NFS"), OpenNfsWriteStability.Unstable, ct), "write");
+                Ok(await m.CommitAsync("x/from-nfs.txt", ct), "commit");
+                string viaRest = await n.Server.Client.GetStringAsync("/v1.0/containers/" + n.Container + "/object?key=x/from-nfs.txt", ct);
+                Check.Equal("written over NFS", viaRest, "REST reads the committed NFS write");
+
+                await PutObjectAsync(n, "x/from-rest.txt", "written over REST", ct);
+                NfsTestResult read = await m.ReadAllAsync("x/from-rest.txt", ct);
+                Check.Equal("written over REST", Encoding.UTF8.GetString(read.Data!), "NFS reads the REST write");
+                NfsTestResult before = await m.GetAttributesAsync("x/from-rest.txt", ct);
+                await Task.Delay(20, ct);
+                await PutObjectAsync(n, "x/from-rest.txt", "WRITTEN OVER REST", ct);
+                NfsTestResult after = await m.GetAttributesAsync("x/from-rest.txt", ct);
+                Check.True(Later(after.Attributes!.ChangeTime, before.Attributes!.ChangeTime), "the change time moves when REST replaces the object (same size)");
+                Check.Equal("WRITTEN OVER REST", Encoding.UTF8.GetString((await m.ReadAllAsync("x/from-rest.txt", ct)).Data!), "NFS reads the replacement");
+            }
+        }
+
+        private static async Task ClientNetworksAsync(NfsNode n, CancellationToken ct)
+        {
+            NfsExport closed = await n.CreateExportAsync("closed", new List<string> { "10.9.0.0/16" }, NfsSquashEnum.None, false, String.Empty, ct);
+            Check.Equal(OpenNfsMountV3Status.AccessDenied, await NfsTestMount.TryMountAsync(_Loopback, n.NfsPort, n.MountPort, "/closed", ct), "MOUNT refuses an address outside the networks");
+            Check.Equal(OpenNfsMountV3Status.NoEntry, await NfsTestMount.TryMountAsync(_Loopback, n.NfsPort, n.MountPort, "/no-such-export", ct), "MOUNT of a missing export");
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                Ok(await m.CreateFileAsync("ok.txt", ct), "allowed before");
+                NfsExportRequest narrowed = new NfsExportRequest { Name = n.ExportName, ContainerName = n.Container, ClientNetworks = new List<string> { "192.0.2.0/24" }, Squash = NfsSquashEnum.None };
+                await n.Server.Server.NfsExports!.UpdateAsync(n.ExportId, narrowed, ct);
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await m.CreateFileAsync("refused.txt", ct)).Status, "a mounted client outside the new networks is refused");
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await m.GetAttributesAsync("ok.txt", ct)).Status, "reads too");
+            }
+            await n.Server.Server.NfsExports!.DeleteAsync(closed.Id, ct);
+        }
+
+        private static async Task ReadOnlyAsync(NfsNode n, CancellationToken ct)
+        {
+            await PutObjectAsync(n, "ro/file.txt", "keep", ct);
+            await n.CreateExportAsync("ro-export", new List<string> { _Loopback }, NfsSquashEnum.None, true, "ro", ct);
+            await using (NfsTestMount m = await NfsTestMount.MountAsync(_Loopback, n.NfsPort, n.MountPort, "/ro-export", 0, 0, ct))
+            {
+                Check.Equal("keep", Encoding.UTF8.GetString((await m.ReadAllAsync("file.txt", ct)).Data!), "reads work");
+                Check.Equal(OpenNfsV3Status.ReadOnlyFileSystem, (await m.WriteAsync("file.txt", 0, Encoding.UTF8.GetBytes("x"), OpenNfsWriteStability.FileSync, ct)).Status, "write");
+                Check.Equal(OpenNfsV3Status.ReadOnlyFileSystem, (await m.CreateFileAsync("new.txt", ct)).Status, "create");
+                Check.Equal(OpenNfsV3Status.ReadOnlyFileSystem, (await m.RemoveAsync("file.txt", ct)).Status, "remove");
+                Check.Equal(OpenNfsV3Status.ReadOnlyFileSystem, (await m.SetAttributesAsync("file.txt", new OpenNfsV3SetAttributes(mode: 420), ct)).Status, "chmod");
+            }
+        }
+
+        private static async Task SquashAsync(NfsNode n, CancellationToken ct)
+        {
+            await n.CreateExportAsync("sq-root", new List<string> { _Loopback }, NfsSquashEnum.Root, false, String.Empty, ct);
+            await n.CreateExportAsync("sq-all", new List<string> { _Loopback }, NfsSquashEnum.All, false, String.Empty, ct);
+            await using (NfsTestMount root = await NfsTestMount.MountAsync(_Loopback, n.NfsPort, n.MountPort, "/sq-root", 0, 0, ct))
+            {
+                // The container root belongs to root (0755 by default), so a squashed root cannot create there: use a folder
+                // anyone may write.
+                await using (NfsTestMount open = await n.MountAsync(0, 0, ct))
+                {
+                    Ok(await open.MakeDirectoryAsync("drop", ct), "mkdir");
+                    Ok(await open.SetAttributesAsync("drop", new OpenNfsV3SetAttributes(mode: 511), ct), "chmod 0777");
+                }
+                Ok(await root.CreateFileAsync("drop/by-root.txt", ct), "create as squashed root");
+                Check.Equal(_Nobody, await n.UidAsync("drop/by-root.txt", ct), "Root squash maps uid 0 to the anonymous uid");
+                await using (NfsTestMount user = await root.AsUserAsync(_Loopback, n.NfsPort, n.MountPort, _User, _Group, ct))
+                {
+                    Ok(await user.CreateFileAsync("drop/by-user.txt", ct), "create as a user");
+                    Check.Equal(_User, await n.UidAsync("drop/by-user.txt", ct), "Root squash keeps other users");
+                }
+            }
+            await using (NfsTestMount all = await NfsTestMount.MountAsync(_Loopback, n.NfsPort, n.MountPort, "/sq-all", _User, _Group, ct))
+            {
+                Ok(await all.CreateFileAsync("drop/by-all.txt", ct), "create with All squash");
+                Check.Equal(_Nobody, await n.UidAsync("drop/by-all.txt", ct), "All squash maps every user");
+            }
+            await using (NfsTestMount none = await n.MountAsync(0, 0, ct))
+            {
+                Ok(await none.CreateFileAsync("drop/by-real-root.txt", ct), "create with None");
+                Check.Equal(0U, await n.UidAsync("drop/by-real-root.txt", ct), "None keeps root");
+            }
+        }
+
+        private static async Task ModeBitsAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount root = await n.MountAsync(0, 0, ct))
+            await using (NfsTestMount user = await root.AsUserAsync(_Loopback, n.NfsPort, n.MountPort, _User, _Group, ct))
+            await using (NfsTestMount other = await root.AsUserAsync(_Loopback, n.NfsPort, n.MountPort, _Other, _Other, ct))
+            {
+                Ok(await root.MakeDirectoryAsync("locked", ct), "mkdir as root");
+                Ok(await root.SetAttributesAsync("locked", new OpenNfsV3SetAttributes(mode: 448), ct), "chmod 0700");
+                Ok(await root.CreateFileAsync("locked/secret.txt", ct), "file inside");
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await user.HandleAsync("locked/secret.txt", ct)).Status, "no search permission on the folder");
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await user.CreateFileAsync("top.txt", ct)).Status, "no write permission on the root folder");
+
+                Ok(await root.MakeDirectoryAsync("shared", ct), "mkdir shared");
+                Ok(await root.SetAttributesAsync("shared", new OpenNfsV3SetAttributes(mode: 511), ct), "chmod 0777");
+                Ok(await user.CreateFileAsync("shared/mine.txt", ct), "user creates in an open folder");
+                Check.Equal(_User, await n.UidAsync("shared/mine.txt", ct), "owned by the caller");
+                Check.Equal(_Group, await n.GidAsync("shared/mine.txt", ct), "in the caller's group");
+                Ok(await user.WriteAsync("shared/mine.txt", 0, Encoding.ASCII.GetBytes("private"), OpenNfsWriteStability.FileSync, ct), "owner writes");
+                Ok(await user.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(mode: 384), ct), "owner chmods 0600");
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await other.ReadAllAsync("shared/mine.txt", ct)).Status, "others cannot read 0600");
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await other.WriteAsync("shared/mine.txt", 0, Encoding.ASCII.GetBytes("x"), OpenNfsWriteStability.FileSync, ct)).Status, "others cannot write 0600");
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await other.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(mode: 511), ct)).Status, "only the owner chmods");
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await user.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(userId: _Other), ct)).Status, "only root gives a file away");
+                Ok(await root.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(userId: _Other), ct), "root chowns");
+                Check.Equal(_Other, await n.UidAsync("shared/mine.txt", ct), "new owner");
+                Check.Equal("private", Encoding.ASCII.GetString((await root.ReadAllAsync("shared/mine.txt", ct)).Data!), "root reads anything");
+
+                Ok(await root.SetAttributesAsync("shared", new OpenNfsV3SetAttributes(mode: 1023), ct), "chmod 1777 (sticky)");
+                Ok(await user.CreateFileAsync("shared/user2.txt", ct), "user file in a sticky folder");
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await other.RemoveAsync("shared/user2.txt", ct)).Status, "a sticky folder keeps others from removing");
+                Check.Equal(OpenNfsV3Status.AccessDenied, (await other.RenameAsync("shared/user2.txt", "shared/stolen.txt", ct)).Status, "or renaming");
+                Ok(await user.RemoveAsync("shared/user2.txt", ct), "the owner removes");
+
+                n.Server.Settings!.Files.EnforceModeBits = false;
+                try
+                {
+                    Ok(await other.ReadAllAsync("shared/mine.txt", ct), "Files.EnforceModeBits false: no checks");
+                }
+                finally
+                {
+                    n.Server.Settings!.Files.EnforceModeBits = true;
+                }
+            }
+        }
+
+        private static async Task FolderTimesAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                Ok(await m.MakeDirectoryAsync("t", ct), "mkdir");
+                Ok(await m.MakeDirectoryAsync("t2", ct), "mkdir target");
+                OpenNfsV3Attributes a0 = (await m.GetAttributesAsync("t", ct)).Attributes!;
+                await Task.Delay(1100, ct);
+                Ok(await m.CreateFileAsync("t/f.txt", ct), "create");
+                OpenNfsV3Attributes a1 = (await m.GetAttributesAsync("t", ct)).Attributes!;
+                Check.True(Later(a1.ModifyTime, a0.ModifyTime), "create moves the folder's mtime");
+                Check.True(Later(a1.ChangeTime, a0.ChangeTime), "and its ctime");
+                await Task.Delay(1100, ct);
+                OpenNfsV3Attributes t2before = (await m.GetAttributesAsync("t2", ct)).Attributes!;
+                Ok(await m.RenameAsync("t/f.txt", "t2/f.txt", ct), "rename across folders");
+                OpenNfsV3Attributes a2 = (await m.GetAttributesAsync("t", ct)).Attributes!;
+                OpenNfsV3Attributes t2after = (await m.GetAttributesAsync("t2", ct)).Attributes!;
+                Check.True(Later(a2.ModifyTime, a1.ModifyTime), "rename moves the source folder's mtime");
+                Check.True(Later(t2after.ModifyTime, t2before.ModifyTime), "and the target folder's");
+                await Task.Delay(1100, ct);
+                Ok(await m.RemoveAsync("t2/f.txt", ct), "remove");
+                OpenNfsV3Attributes t2gone = (await m.GetAttributesAsync("t2", ct)).Attributes!;
+                Check.True(Later(t2gone.ModifyTime, t2after.ModifyTime), "remove moves the folder's mtime");
+            }
+        }
+
+        private static async Task HandlesAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                NfsTestResult made = await m.CreateFileAsync("h.txt", ct);
+                Ok(made, "create");
+                byte[] handle = made.Handle!;
+                Check.Equal(36, handle.Length, "an object handle is 36 bytes");
+                OpenNfsV3GetAttributesResult good = await m.Client.Files.GetAttributesV3Async(handle, ct);
+                Check.True(good.IsSuccess, "the handle resolves");
+                byte[] forged = (byte[])handle.Clone();
+                forged[12] ^= 0x01;
+                Check.True(await RefusedAsync(m, forged, ct), "a handle with another object ID and the old tag is refused");
+                byte[] truncated = new byte[20];
+                Array.Copy(handle, truncated, truncated.Length);
+                Check.True(await RefusedAsync(m, truncated, ct), "a truncated handle is refused");
+                Ok(await m.RemoveAsync("h.txt", ct), "remove");
+                Check.True(await RefusedAsync(m, handle, ct), "a removed object's handle is stale");
+            }
+        }
+
+        private static async Task HandlesAcrossNodesAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(EnableNfs, ct))
+            {
+                NfsCluster c = await NfsCluster.CreateAsync(cluster, ct);
+                await using (NfsTestMount a = await NfsTestMount.MountAsync(_Loopback, cluster.SettingsA.Nfs.Port, cluster.SettingsA.Nfs.MountPort, "/" + c.ExportName, 0, 0, ct))
+                await using (NfsTestMount b = await NfsTestMount.MountAsync(_Loopback, cluster.SettingsB.Nfs.Port, cluster.SettingsB.Nfs.MountPort, "/" + c.ExportName, 0, 0, ct))
+                {
+                    Check.True(a.RootHandle.AsSpan().SequenceEqual(b.RootHandle), "both nodes answer the same root handle");
+                    NfsTestResult made = await a.CreateFileAsync("shared.txt", ct);
+                    Ok(made, "create on A");
+                    Ok(await a.WriteAsync("shared.txt", 0, Encoding.ASCII.GetBytes("from A"), OpenNfsWriteStability.FileSync, ct), "write on A");
+                    OpenNfsV3ReadResult read = await b.Client.Files.ReadV3Async(made.Handle!, 0, 100, ct);
+                    Check.Equal("from A", Encoding.ASCII.GetString(read.Data.ToArray()), "B reads A's handle");
+
+                    NfsExportRequest renamed = new NfsExportRequest { Name = c.ExportName + "-renamed", ContainerName = c.Container, ClientNetworks = new List<string> { _Loopback }, Squash = NfsSquashEnum.None };
+                    await cluster.NodeA.NfsExports!.UpdateAsync(c.ExportId, renamed, ct);
+                    OpenNfsV3GetAttributesResult after = await a.Client.Files.GetAttributesV3Async(made.Handle!, ct);
+                    Check.True(after.IsSuccess, "a handle survives renaming its export (the handle names the export by ID)");
+                }
+            }
+        }
+
+        private static async Task LocksOneNodeAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                NfsTestResult made = await m.CreateFileAsync("lock.bin", ct);
+                Ok(made, "create");
+                await using (NfsLockClient locks = await NfsLockClient.ConnectAsync(_Loopback, n.LockPort, ct))
+                {
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await locks.LockAsync(made.Handle!, "host-a", 1, 0, 100, true, false, ct), "first owner");
+                    Check.Equal(OpenNfsNlmV4Status.Denied, await locks.LockAsync(made.Handle!, "host-b", 2, 50, 100, true, false, ct), "an overlapping exclusive lock of another owner is denied");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await locks.LockAsync(made.Handle!, "host-b", 2, 100, 100, true, false, ct), "a range next to it is granted");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await locks.UnlockAsync(made.Handle!, "host-a", 1, 0, 100, ct), "unlock");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await locks.LockAsync(made.Handle!, "host-b", 2, 0, 100, true, false, ct), "granted once released");
+                }
+            }
+        }
+
+        private static async Task LocksTwoNodesAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(EnableNfs, ct))
+            {
+                NfsCluster c = await NfsCluster.CreateAsync(cluster, ct);
+                await using (NfsTestMount a = await NfsTestMount.MountAsync(_Loopback, cluster.SettingsA.Nfs.Port, cluster.SettingsA.Nfs.MountPort, "/" + c.ExportName, 0, 0, ct))
+                await using (NfsLockClient lockA = await NfsLockClient.ConnectAsync(_Loopback, cluster.SettingsA.Nfs.LockManagerPort, ct))
+                await using (NfsLockClient lockB = await NfsLockClient.ConnectAsync(_Loopback, cluster.SettingsB.Nfs.LockManagerPort, ct))
+                {
+                    NfsTestResult made = await a.CreateFileAsync("two.bin", ct);
+                    Ok(made, "create");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await lockA.LockAsync(made.Handle!, "client-a", 1, 0, 10, true, false, ct), "lock through A");
+                    Check.Equal(OpenNfsNlmV4Status.Denied, await lockB.LockAsync(made.Handle!, "client-b", 1, 0, 10, true, false, ct), "the same range through B is denied");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await lockB.LockAsync(made.Handle!, "client-b", 1, 10, 10, false, false, ct), "another range through B");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await lockA.UnlockAsync(made.Handle!, "client-a", 1, 0, 10, ct), "unlock through A");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await lockB.LockAsync(made.Handle!, "client-b", 1, 0, 10, true, false, ct), "granted through B once A released");
+                }
+            }
+        }
+
+        private static async Task GraceReclaimAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(EnableNfs, ct))
+            {
+                NfsCluster c = await NfsCluster.CreateAsync(cluster, ct);
+                byte[] handle;
+                await using (NfsTestMount a = await NfsTestMount.MountAsync(_Loopback, cluster.SettingsA.Nfs.Port, cluster.SettingsA.Nfs.MountPort, "/" + c.ExportName, 0, 0, ct))
+                {
+                    NfsTestResult made = await a.CreateFileAsync("grace.bin", ct);
+                    Ok(made, "create");
+                    handle = made.Handle!;
+                }
+                await using (NfsLockClient lockA = await NfsLockClient.ConnectAsync(_Loopback, cluster.SettingsA.Nfs.LockManagerPort, ct))
+                {
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await lockA.LockAsync(handle, "survivor", 7, 0, 10, true, false, ct), "lock through A");
+                }
+
+                // Node A dies: its instance lease lapses and is never renewed.
+                await NfsCluster.ExecAsync(cluster, "UPDATE fs_state_instances SET expires_utc = now() - interval '1 second' WHERE instance_id = 'node-a';", ct);
+                await cluster.NodeA.StopAsync();
+                PepperX.Core.FileState.FileStateMaintenanceResult pass = await cluster.NodeB.FileState!.RunMaintenanceAsync(ct);
+                Check.Equal(1, pass.NfsInstancesFailed, "the janitor on B sees A's lease lapsed and starts grace");
+
+                await using (NfsLockClient lockB = await NfsLockClient.ConnectAsync(_Loopback, cluster.SettingsB.Nfs.LockManagerPort, ct))
+                {
+                    Check.Equal(OpenNfsNlmV4Status.DeniedGracePeriod, await lockB.LockAsync(handle, "newcomer", 9, 20, 10, true, false, ct), "a new lock waits out the grace period");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await lockB.LockAsync(handle, "survivor", 7, 0, 10, true, true, ct), "the holder reclaims its lock through B");
+                }
+            }
+        }
+
+        private static async Task LinksAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                Ok(await m.MakeDirectoryAsync("l", ct), "mkdir");
+                Ok(await m.CreateFileAsync("l/orig.txt", ct), "create");
+                Ok(await m.WriteAsync("l/orig.txt", 0, Encoding.ASCII.GetBytes("linked"), OpenNfsWriteStability.FileSync, ct), "write");
+                Ok(await m.SymlinkAsync("l/soft", "orig.txt", ct), "symlink");
+                NfsTestResult soft = await m.HandleAsync("l/soft", ct);
+                OpenNfsV3ReadLinkResult target = await m.Client.Files.ReadLinkV3Async(soft.Handle!, ct);
+                Check.Equal("orig.txt", target.TargetPath, "readlink");
+                NfsTestResult hard = await m.LinkAsync("l/orig.txt", "l/hard.txt", ct);
+                if (n.Server.Target == TestTargetEnum.Durable)
+                {
+                    Ok(hard, "hard link");
+                    Check.Equal(2U, (await m.GetAttributesAsync("l/orig.txt", ct)).Attributes!.LinkCount, "two names");
+                    Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "same bytes");
+                    Ok(await m.RemoveAsync("l/orig.txt", ct), "remove one name");
+                    Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "the other name keeps the bytes");
+                }
+                else
+                {
+                    Check.False(hard.Ok, "Memory mode refuses hard links");
+                }
+            }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static TestCaseDescriptor Case(string id, string name, Func<NfsNode, CancellationToken, Task> body)
+        {
+            return new TestCaseDescriptor(SuiteId, id, id + " " + name, async ct =>
+            {
+                await using (NfsNode node = await NfsNode.StartAsync(ct).ConfigureAwait(false))
+                {
+                    await body(node, ct).ConfigureAwait(false);
+                }
+            });
+        }
+
+        internal static void EnableNfs(PepperXSettings settings)
+        {
+            settings.Nfs.Enabled = true;
+            settings.Nfs.Hostname = _Loopback;
+            settings.Nfs.Port = FreePort();
+            settings.Nfs.MountPort = FreePort();
+            settings.Nfs.LockManagerPort = FreePort();
+            settings.Nfs.RpcBindPort = 0;
+        }
+
+        internal static int FreePort()
+        {
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            return port;
+        }
+
+        private static void Ok(NfsTestResult result, string what)
+        {
+            if (!result.Ok) throw new InvalidOperationException(what + ": NFS answered " + result.Status + ".");
+        }
+
+        private static bool Later(OpenNfsV3Time after, OpenNfsV3Time before)
+        {
+            return after.Seconds > before.Seconds || (after.Seconds == before.Seconds && after.Nanoseconds > before.Nanoseconds);
+        }
+
+        private static async Task<bool> RefusedAsync(NfsTestMount m, byte[] handle, CancellationToken ct)
+        {
+            try
+            {
+                OpenNfsV3GetAttributesResult r = await m.Client.Files.GetAttributesV3Async(handle, ct).ConfigureAwait(false);
+                return !r.IsSuccess;
+            }
+            catch (OpenNfsV3StatusException)
+            {
+                return true;
+            }
+        }
+
+        internal static async Task PutObjectAsync(NfsNode n, string key, string text, CancellationToken token)
+        {
+            using (HttpContent content = new StringContent(text, Encoding.UTF8, "text/plain"))
+            {
+                HttpResponseMessage response = await n.Server.Client.PutAsync("/v1.0/containers/" + n.Container + "/object?key=" + Uri.EscapeDataString(key), content, token).ConfigureAwait(false);
+                if ((int)response.StatusCode >= 300) throw new InvalidOperationException("PUT object " + key + " answered " + (int)response.StatusCode);
+            }
+        }
+
+        private static async Task<JsonElement> SendAsync(HttpClient http, HttpMethod method, string path, string? body, int expect, string what, CancellationToken ct)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(method, path))
+            {
+                if (body != null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                using (HttpResponseMessage response = await http.SendAsync(request, ct).ConfigureAwait(false))
+                {
+                    string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    Check.Equal(expect, (int)response.StatusCode, what + " status (" + text + ")");
+                    if (String.IsNullOrWhiteSpace(text)) return default;
+                    using (JsonDocument doc = JsonDocument.Parse(text)) return doc.RootElement.Clone();
+                }
+            }
+        }
+
+        private static async Task ErrorAsync(HttpClient http, string body, int status, string? error, string what, CancellationToken ct)
+        {
+            JsonElement reply = await SendAsync(http, HttpMethod.Post, "/v1.0/admin/nfs/exports", body, status, what, ct).ConfigureAwait(false);
+            if (error != null) Check.Equal(error, reply.GetProperty("Error").GetString(), what + " error");
+        }
+
+        #endregion
+    }
+}

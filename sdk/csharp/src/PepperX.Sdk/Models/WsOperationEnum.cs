@@ -273,6 +273,39 @@ namespace PepperX.Sdk.Models
         SnapshotObjectList,
 
         /// <summary>Read object <c>Key</c> as snapshot <c>Snapshot</c> holds it.</summary>
-        SnapshotObjectRead
+        SnapshotObjectRead,
+
+        /// <summary>Resolve <c>Body.Path</c> in container <c>Container</c> to its folder, name, and object.</summary>
+        FileResolve,
+
+        /// <summary>Read the attributes of filesystem object <c>Body.ObjectId</c>.</summary>
+        FileObjectRead,
+
+        /// <summary>Set the attributes of filesystem object <c>Body.ObjectId</c>, truncate, or extend it.</summary>
+        FileAttributesUpdate,
+
+        /// <summary>List folder <c>Body.ObjectId</c> by page.</summary>
+        FileEntryList,
+
+        /// <summary>Create a file, folder, or link in folder <c>Body.ObjectId</c>.</summary>
+        FileEntryCreate,
+
+        /// <summary>Remove name <c>Body.Name</c> from folder <c>Body.ObjectId</c>.</summary>
+        FileEntryDelete,
+
+        /// <summary>Rename or move inside container <c>Container</c>.</summary>
+        FileRename,
+
+        /// <summary>Add a hard link to object <c>Body.ObjectId</c>.</summary>
+        FileLink,
+
+        /// <summary>Read bytes of file <c>Body.ObjectId</c> by offset; the bytes come back in <c>DataBase64</c>.</summary>
+        FileDataRead,
+
+        /// <summary>Write the envelope's <c>DataBase64</c> into file <c>Body.ObjectId</c> at an offset.</summary>
+        FileDataWrite,
+
+        /// <summary>Commit the buffered writes of file <c>Body.ObjectId</c>.</summary>
+        FileCommit
     }
 }

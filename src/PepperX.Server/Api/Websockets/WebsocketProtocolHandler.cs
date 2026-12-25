@@ -58,6 +58,16 @@ namespace PepperX.Server.Api.Websockets
         public StorageAdminServices? Storage { get; set; } = null;
 
         /// <summary>
+        /// The node filesystem API (FP6.6), or null when the node offers none; the File operations then answer 501.
+        /// </summary>
+        public FileSystemApiService? Files { get; set; } = null;
+
+        /// <summary>
+        /// NFS exports (FP7), for the NfsExport operations. Null answers them 501.
+        /// </summary>
+        public NfsExportService? NfsExports { get; set; } = null;
+
+        /// <summary>
         /// Memory surface for the <c>Memory</c>, <c>MemoryTopKeys</c>, and <c>MemoryUpdate</c> operations (M14-02),
         /// set by the host before <c>Start</c>; null answers them with 501.
         /// </summary>
@@ -417,6 +427,18 @@ namespace PepperX.Server.Api.Websockets
         private async Task<WsResponseEnvelope> DispatchAsync(Guid clientGuid, WsRequestEnvelope request)
         {
             CancellationToken ct = CancellationToken.None;
+
+            if (WsFileOperations.Handles(request.Operation))
+            {
+                if (Files == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "The filesystem API is not available on this node.");
+                return await new WsFileOperations(Files, _Serializer, _Settings.MaxMessageBytes).DispatchAsync(request, ct).ConfigureAwait(false);
+            }
+
+            if (WsNfsExportOperations.Handles(request.Operation))
+            {
+                if (NfsExports == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "NFS export management is not available on this node.");
+                return await new WsNfsExportOperations(NfsExports, _Serializer).DispatchAsync(request, ct).ConfigureAwait(false);
+            }
 
             switch (request.Operation)
             {
@@ -938,7 +960,10 @@ namespace PepperX.Server.Api.Websockets
                         ContentEncoding = handle.Extent.Attributes?.ContentEncoding,
                         ContentLanguage = handle.Extent.Attributes?.ContentLanguage,
                         CacheControl = handle.Extent.Attributes?.CacheControl,
-                        ExpiresHeader = handle.Extent.Attributes?.ExpiresHeader
+                        ExpiresHeader = handle.Extent.Attributes?.ExpiresHeader,
+                        // FP4.1, FP4.7: the entity tag S3 and REST report, and the file attributes, whatever the content form.
+                        Etag = S3.S3ProtocolHandler.ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256),
+                        FileAttributes = PepperX.Core.Models.FileAttributes.From(handle.Extent)
                     }, handle.Extent.Key));
                     response.DataBase64 = Convert.ToBase64String(ms.ToArray());
                     return response;

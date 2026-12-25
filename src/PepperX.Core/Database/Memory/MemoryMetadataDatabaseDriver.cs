@@ -113,6 +113,9 @@ namespace PepperX.Core.Database.Memory
         /// <inheritdoc />
         public IJobMethods? Jobs => _Jobs;
 
+        /// <inheritdoc />
+        public INfsExportMethods? NfsExports => _NfsExports;
+
         /// <summary>
         /// The store this driver adapts.
         /// </summary>
@@ -141,6 +144,7 @@ namespace PepperX.Core.Database.Memory
         private readonly MemoryMultipartMethods _Multipart;
         private readonly MemoryEventMethods _Events;
         private readonly MemorySnapshotMethods _Snapshots;
+        private readonly MemoryNfsExportMethods _NfsExports;
         private bool _Disposed = false;
 
         #endregion
@@ -167,6 +171,7 @@ namespace PepperX.Core.Database.Memory
             _Multipart = new MemoryMultipartMethods();
             _Events = new MemoryEventMethods();
             _Snapshots = new MemorySnapshotMethods(store);
+            _NfsExports = new MemoryNfsExportMethods(store);
         }
 
         #endregion

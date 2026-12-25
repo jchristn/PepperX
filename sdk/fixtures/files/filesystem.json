@@ -1,0 +1,209 @@
+{
+  "Description": "Node filesystem API (/v1.0/containers/{container}/fs): canonical response bodies from the models in src/PepperX.Core/Models/File*.cs and one error body for each code the filesystem routes raise. The C#, JavaScript, and Python unit tests all load it. The container in every sample is 'shop'.",
+  "fileObject": {
+    "ObjectId": 4182,
+    "ContainerName": "shop",
+    "Kind": "File",
+    "SizeBytes": 18634,
+    "ContentType": "text/csv",
+    "ETag": "\"c-43\"",
+    "VersionId": "null",
+    "FileAttributes": {
+      "ObjectId": 4182,
+      "Kind": "File",
+      "Mode": "0644",
+      "Uid": 1000,
+      "Gid": 1000,
+      "LinkCount": 1,
+      "AccessedUtc": "2026-12-23T10:14:02.1183327Z",
+      "ModifiedUtc": "2026-12-23T10:14:02.1183327Z",
+      "ChangedUtc": "2026-12-23T10:14:02.1183327Z",
+      "BirthUtc": "2026-12-22T08:00:11.0000000Z",
+      "ChangeCounter": 43,
+      "DosAttributes": ["Archive"]
+    },
+    "SymlinkTarget": null,
+    "ValueType": null
+  },
+  "fileEntryPage": {
+    "Success": true,
+    "MaxResults": 2,
+    "ContinuationToken": "bjpxMS1zdW1tYXJ5LnBkZg",
+    "EndOfResults": false,
+    "TotalRecords": 2,
+    "RecordsRemaining": 1,
+    "Objects": [
+      {
+        "Name": "drafts",
+        "NameBase64": null,
+        "Path": "reports/2026/drafts",
+        "ObjectId": 90,
+        "Kind": "Directory",
+        "Attributes": {
+          "ObjectId": 90,
+          "Kind": "Directory",
+          "Mode": "0755",
+          "Uid": 1000,
+          "Gid": 1000,
+          "LinkCount": 2,
+          "ModifiedUtc": "2026-12-23T08:01:00.0000000Z",
+          "ChangeCounter": 12,
+          "SizeBytes": 0,
+          "SymlinkTarget": null,
+          "ValueType": null
+        }
+      },
+      {
+        "Name": "q1-summary.pdf",
+        "NameBase64": null,
+        "Path": "reports/2026/q1-summary.pdf",
+        "ObjectId": 4180,
+        "Kind": "File",
+        "Attributes": {
+          "ObjectId": 4180,
+          "Kind": "File",
+          "Mode": "0644",
+          "Uid": 1000,
+          "Gid": 1000,
+          "LinkCount": 1,
+          "ModifiedUtc": "2026-12-23T10:11:40.0000000Z",
+          "ChangeCounter": 3,
+          "SizeBytes": 2516582,
+          "SymlinkTarget": null,
+          "ValueType": null
+        }
+      }
+    ]
+  },
+  "fileEntryLastPage": {
+    "Success": true,
+    "MaxResults": 2,
+    "ContinuationToken": null,
+    "EndOfResults": true,
+    "TotalRecords": 1,
+    "RecordsRemaining": 0,
+    "Objects": [
+      {
+        "Name": "q1.csv",
+        "NameBase64": null,
+        "Path": "reports/2026/q1.csv",
+        "ObjectId": 4182,
+        "Kind": "File",
+        "Attributes": null
+      }
+    ]
+  },
+  "resolution": {
+    "Path": "reports/2026/q1.csv",
+    "ParentId": 77,
+    "Name": "q1.csv",
+    "Object": {
+      "ObjectId": 4182,
+      "ContainerName": "shop",
+      "Kind": "File",
+      "SizeBytes": 18634,
+      "ContentType": "text/csv",
+      "ETag": "\"c-43\"",
+      "VersionId": "null",
+      "FileAttributes": {
+        "ObjectId": 4182,
+        "Kind": "File",
+        "Mode": "0644",
+        "Uid": 1000,
+        "Gid": 1000,
+        "LinkCount": 1,
+        "ModifiedUtc": "2026-12-23T10:14:02.1183327Z",
+        "ChangeCounter": 43
+      },
+      "SymlinkTarget": null,
+      "ValueType": null
+    }
+  },
+  "renameResult": {
+    "ObjectId": 77,
+    "ParentId": 1,
+    "Name": "archive",
+    "Path": "archive",
+    "ReplacedObjectId": null
+  },
+  "writeResult": {
+    "ObjectId": 4182,
+    "Offset": 8192,
+    "BytesWritten": 4096,
+    "SizeBytes": 12288,
+    "Committed": true,
+    "WriteVerifier": "6f1c0a9e5b2d4c37",
+    "ChangeCounter": 44,
+    "VersionId": "null"
+  },
+  "commitResponse": {
+    "ObjectId": 4182,
+    "Committed": true,
+    "WriteVerifier": "6f1c0a9e5b2d4c37",
+    "ChangeCounter": 45,
+    "VersionId": "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY",
+    "SizeBytes": 12288
+  },
+  "errors": {
+    "StaleObject": {
+      "Error": "StaleObject",
+      "Message": "Object 4182 no longer exists in container 'shop'. Resolve the path again.",
+      "StatusCode": 404,
+      "Context": { "ObjectId": 4182 }
+    },
+    "AlreadyExists": {
+      "Error": "AlreadyExists",
+      "Message": "'q1.csv' already exists in 'reports/2026' (object 4182). Choose another name, or pass Replace: true to rename over it.",
+      "StatusCode": 409,
+      "Context": { "Path": "reports/2026/q1.csv", "ObjectId": 4182 }
+    },
+    "NotADirectory": {
+      "Error": "NotADirectory",
+      "Message": "'reports/2026/q1.csv' is a file, so nothing can be inside it.",
+      "StatusCode": 409,
+      "Context": { "ResolvedPath": "reports/2026/q1.csv", "MissingName": "x" }
+    },
+    "IsADirectory": {
+      "Error": "IsADirectory",
+      "Message": "'reports/2026' is a folder. Read and write files; list a folder with GET .../fs/objects/{id}/entries.",
+      "StatusCode": 409,
+      "Context": { "Path": "reports/2026" }
+    },
+    "NotAFile": {
+      "Error": "NotAFile",
+      "Message": "'cart' is a structured value, read-only as a file. Change it over RESP or the value routes.",
+      "StatusCode": 409,
+      "Context": { "Path": "cart" }
+    },
+    "RenameCycle": {
+      "Error": "RenameCycle",
+      "Message": "Cannot move 'reports' into 'reports/2026/old', which is inside it.",
+      "StatusCode": 409
+    },
+    "NotEmpty": {
+      "Error": "NotEmpty",
+      "Message": "Folder 'reports/2026' is not empty. Remove its entries first.",
+      "StatusCode": 409
+    },
+    "LockConflict": {
+      "Error": "LockConflict",
+      "Message": "Bytes 0 to 4095 of 'reports/2026/q1.csv' are locked by client nfs-7f3a. Retry after the lock is released.",
+      "StatusCode": 409,
+      "Context": {
+        "Holder": {
+          "ClientId": "nfs-7f3a",
+          "Owner": "pid-4412",
+          "Offset": 0,
+          "Length": 4096,
+          "InstanceId": "warden-a"
+        }
+      }
+    },
+    "InvalidKey": {
+      "Error": "InvalidKey",
+      "Message": "Key 'reports//q1.csv' cannot be a file path: it has an empty part between two slashes; write 'a/b' or name the part.",
+      "StatusCode": 400,
+      "Context": { "Key": "reports//q1.csv", "Reason": "EmptyPart", "Part": "" }
+    }
+  }
+}

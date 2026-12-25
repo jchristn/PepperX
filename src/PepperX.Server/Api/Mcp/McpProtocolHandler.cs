@@ -30,7 +30,7 @@ namespace PepperX.Server.Api.Mcp
     /// Hosts the MCP protocol surface over Streamable HTTP (<c>/mcp</c>) and TCP JSON-RPC, exposing
     /// REST-equivalent operations as MCP tools built on Voltaic.
     /// </summary>
-    public sealed class McpProtocolHandler
+    public sealed partial class McpProtocolHandler
     {
         #region Public-Members
 
@@ -56,6 +56,16 @@ namespace PepperX.Server.Api.Mcp
         /// an error.
         /// </summary>
         public MemoryAdminService? Memory { get; set; } = null;
+
+        /// <summary>
+        /// The node filesystem API for the file tools (FP6.5), or null: the tools then answer an error.
+        /// </summary>
+        public FileSystemApiService? Files { get; set; } = null;
+
+        /// <summary>
+        /// The 0.7.0 key renames for <c>pepperx_key_renames</c> (F20), or null when the driver keeps none (Memory mode lists none).
+        /// </summary>
+        public PepperX.Core.Database.Interfaces.IKeyRenameMethods? KeyRenames { get; set; } = null;
 
         #endregion
 
@@ -230,6 +240,7 @@ namespace PepperX.Server.Api.Mcp
             RegisterSnapshotTools();
             RegisterStorageTools();
             RegisterMemoryTools();
+            RegisterFileTools();
             if (_Analytics != null)
             {
                 RegisterAnalyticsTool();
@@ -332,7 +343,7 @@ namespace PepperX.Server.Api.Mcp
                 return Ok(await _Expiry.UpdateAsync(a.Container ?? string.Empty, ObjectKey(a), req, ct).ConfigureAwait(false));
             });
 
-            Reg("pepperx_object_read", "Read an object, or with versionId one version of it (from pepperx_object_versions; a delete marker has no content and is an error). A string returns its bytes as dataBase64 (size-capped) with valueType String and its VersionId. A structured value (hash, list, set, sorted set, stream) returns valueType and value, its JSON envelope: {\"Type\",\"Encoding\",\"Count\",\"Value\",...}, members in a stable order, Count the total even when paged. Page a large value with offset and count. Encoding Base64 means every string in Value is base64. Send the same envelope back with pepperx_object_write to replace the value.", SchemaObjectRead(), async (a, ct) =>
+            Reg("pepperx_object_read", "Read an object, or with versionId one version of it (from pepperx_object_versions; a delete marker has no content and is an error). A string returns its bytes as dataBase64 (size-capped) with valueType String, its VersionId, its Etag (the entity tag S3 and REST report), and its FileAttributes (ObjectId, Mode, Uid, Gid, LinkCount, times, ChangeCounter). A structured value (hash, list, set, sorted set, stream) returns valueType and value, its JSON envelope: {\"Type\",\"Encoding\",\"Count\",\"Value\",...}, members in a stable order, Count the total even when paged. Page a large value with offset and count. Encoding Base64 means every string in Value is base64. Send the same envelope back with pepperx_object_write to replace the value.", SchemaObjectRead(), async (a, ct) =>
             {
                 string container = a.Container ?? string.Empty;
                 string key = ObjectKey(a);
@@ -365,12 +376,12 @@ namespace PepperX.Server.Api.Mcp
                     {
                         await handle.Payload.CopyToAsync(ms, ct).ConfigureAwait(false);
                         ObjectAttributes? attrs = handle.Extent.Attributes;
-                        return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(handle.Extent.Key), ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, handle.Extent.VersionId, UserMetadata = attrs?.UserMetadata, ContentDisposition = attrs?.ContentDisposition, ContentEncoding = attrs?.ContentEncoding, ContentLanguage = attrs?.ContentLanguage, CacheControl = attrs?.CacheControl, ExpiresHeader = attrs?.ExpiresHeader, DataBase64 = Convert.ToBase64String(ms.ToArray()) }, handle.Extent.Key));
+                        return Ok(KeyJson.WithKey(new { Key = KeyJson.Text(handle.Extent.Key), ExtentId = handle.Extent.Id, handle.Extent.SizeBytes, handle.Extent.Sha256, handle.Extent.ContentType, ValueType = ValueTypeEnum.String.ToString(), handle.Extent.Version, handle.Extent.VersionId, UserMetadata = attrs?.UserMetadata, ContentDisposition = attrs?.ContentDisposition, ContentEncoding = attrs?.ContentEncoding, ContentLanguage = attrs?.ContentLanguage, CacheControl = attrs?.CacheControl, ExpiresHeader = attrs?.ExpiresHeader, Etag = S3.S3ProtocolHandler.ResolveEtag(handle.Extent.Etag, handle.Extent.Md5, handle.Extent.Sha256), FileAttributes = PepperX.Core.Models.FileAttributes.From(handle.Extent), DataBase64 = Convert.ToBase64String(ms.ToArray()) }, handle.Extent.Key));
                     }
                 }
             });
 
-            Reg("pepperx_object_read_metadata", "Read an object's metadata (labels, tags, content type, size, expiry, VersionId, IsLatest, IsDeleteMarker, and when set UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, ChecksumAlgorithm, ChecksumValue, ChecksumType, and PartCount), or with versionId the metadata of that version or delete marker.", SchemaObjectVersioned("Version to describe, from pepperx_object_versions, or null for the null version. Omit for the current version."), async (a, ct) =>
+            Reg("pepperx_object_read_metadata", "Read an object's metadata (labels, tags, content type, size, expiry, VersionId, IsLatest, IsDeleteMarker, and when set UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, ExpiresHeader, ChecksumAlgorithm, ChecksumValue, ChecksumType, and PartCount, and for a string its FileAttributes), or with versionId the metadata of that version or delete marker.", SchemaObjectVersioned("Version to describe, from pepperx_object_versions, or null for the null version. Omit for the current version."), async (a, ct) =>
             {
                 string? versionId = ObjectVersions.Parse(a.VersionId);
                 ObjectMetadata? meta = versionId != null
@@ -516,7 +527,7 @@ namespace PepperX.Server.Api.Mcp
                 metric = Prop("string", "series: requests, errors, latency, or throughput. gauges: gauge names, comma-separated (for example Connections,ConnectionsPeak)."),
                 measure = Prop("string", "histogram: ttfb, total, requestBytes, or responseBytes."),
                 latency = Prop("string", "series latency: total (default) or ttfb."),
-                protocol = Prop("string", "Rest, S3, Resp, Websocket, McpHttp, McpTcp; comma-separated."),
+                protocol = Prop("string", "Rest, S3, Resp, Websocket, McpHttp, McpTcp, Nfs; comma-separated."),
                 operation = Prop("string", "Operation names, comma-separated (GET /v1.0/containers/{container}/object, ObjectRead, GET, HSET)."),
                 container = Prop("string", "Container name."),
                 containers = StringArray("Only these containers, at most 1000 names; names that match no container are skipped. Applies to series, breakdown, histogram, gauges (per-container gauges), slowRequests, topKeys, live (multipart uploads), and catalog (container list)."),

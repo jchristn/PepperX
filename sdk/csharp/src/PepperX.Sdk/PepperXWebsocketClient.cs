@@ -415,6 +415,8 @@ namespace PepperX.Sdk
                 ? new ObjectReadResult()
                 : JsonSerializer.Deserialize<ObjectReadResult>(response.Result.Value.GetRawText(), SdkJson.Options) ?? new ObjectReadResult();
             result.Data = String.IsNullOrEmpty(response.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(response.DataBase64);
+            // The server sends the ETag bare; quote it as REST does, so one value compares on both surfaces.
+            if (!String.IsNullOrEmpty(result.ETag) && !result.ETag.StartsWith("\"", StringComparison.Ordinal)) result.ETag = "\"" + result.ETag + "\"";
             return result;
         }
 
@@ -990,7 +992,12 @@ namespace PepperX.Sdk
             return SendAsync(operation, container, null, key, keyBase64, versionId, body, token);
         }
 
-        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? snapshot, string? key, string? keyBase64, string? versionId, object? body, CancellationToken token)
+        private Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? snapshot, string? key, string? keyBase64, string? versionId, object? body, CancellationToken token)
+        {
+            return SendAsync(operation, container, snapshot, key, keyBase64, versionId, body, null, token);
+        }
+
+        private async Task<WsResponseEnvelope> SendAsync(WsOperationEnum operation, string? container, string? snapshot, string? key, string? keyBase64, string? versionId, object? body, string? dataBase64, CancellationToken token)
         {
             if (!IsConnected) throw new InvalidOperationException("The client is not connected; call ConnectAsync first.");
 
@@ -1007,7 +1014,8 @@ namespace PepperX.Sdk
                 Key = key,
                 KeyBase64 = keyBase64,
                 VersionId = versionId,
-                Body = body
+                Body = body,
+                DataBase64 = dataBase64
             };
 
             byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(envelope, SdkJson.Options));

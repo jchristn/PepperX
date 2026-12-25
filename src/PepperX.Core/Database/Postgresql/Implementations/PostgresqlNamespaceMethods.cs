@@ -309,6 +309,45 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             return keys;
         }
 
+        /// <inheritdoc />
+        public async Task<List<string>> NamesOfAsync(string containerId, long objectId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            List<string> keys = new List<string>();
+            if (objectId <= 0) return keys;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT p.k FROM (SELECT pepperx_entry_path(e.entry_id) AS k FROM entries e WHERE e.container_id = @cid AND e.object_id = @oid AND NOT e.is_marker) p " +
+                "WHERE p.k IS NOT NULL ORDER BY p.k;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.AddWithValue("oid", objectId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) keys.Add(PostgresqlKeys.Read(reader, 0));
+                }
+            }
+            return keys;
+        }
+
+        /// <inheritdoc />
+        public async Task<string?> PathOfAsync(string containerId, long objectId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (objectId <= 0) return null;
+            // The root first; otherwise the oldest live entry of the object, which must be in this container.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT CASE WHEN c.root_object_id = @oid THEN ''::bytea ELSE (SELECT pepperx_object_path(@oid, false) FROM entries e " +
+                "WHERE e.object_id = @oid AND e.container_id = @cid AND NOT e.is_marker LIMIT 1) END FROM containers c WHERE c.id = @cid;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.AddWithValue("oid", objectId);
+                object? found = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                if (found == null || found is DBNull) return null;
+                string path = RedisKeyCodec.Decode((byte[])found);
+                return path.EndsWith('/') ? path.Substring(0, path.Length - 1) : path;
+            }
+        }
+
         #endregion
 
         #region Internal-Methods

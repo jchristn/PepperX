@@ -36,6 +36,12 @@ namespace PepperX.Core
         /// </summary>
         public const string FeatureContentForms = "content-forms";
 
+        /// <summary>
+        /// The longest symbolic link target, in bytes, that a restore reads back to mark a restored link (PATH_MAX, 4096): a link
+        /// is a string whose content is its target (FILE_PROTOCOLS_PLAN.md FP4.6).
+        /// </summary>
+        public const int MaxSymlinkTargetBytes = 4096;
+
         #endregion
 
         #region Identifier-Prefixes
@@ -89,6 +95,11 @@ namespace PepperX.Core
         /// Event subscription identifier prefix.
         /// </summary>
         public const string SubscriptionIdPrefix = "sub_";
+
+        /// <summary>
+        /// NFS export identifier prefix (FP7.2).
+        /// </summary>
+        public const string NfsExportIdPrefix = "nfx_";
 
         /// <summary>
         /// Backup identifier prefix.
@@ -228,6 +239,16 @@ namespace PepperX.Core
         /// Response header carrying the object's change counter (FP1.6).
         /// </summary>
         public const string ChangeCounterHeader = "x-pepperx-change-counter";
+
+        /// <summary>
+        /// Response header of a filesystem range read: <c>true</c> when the read reached the end of the file (FP6).
+        /// </summary>
+        public const string FileEofHeader = "x-pepperx-eof";
+
+        /// <summary>
+        /// Response header of a filesystem range read and write: the controller's write verifier (FP6).
+        /// </summary>
+        public const string WriteVerifierHeader = "x-pepperx-write-verifier";
 
         /// <summary>
         /// Response header carrying the payload SHA-256 (hex).

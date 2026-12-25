@@ -34,20 +34,37 @@ All notable changes to PepperX are documented here. The format follows
   [RESP_COMPATIBILITY.md](docs/RESP_COMPATIBILITY.md); the Redis comparison suites report those cases as known incompatibilities.
 - **Migration 26 (namespace operations) adds functions and moves no data.** It also lets a symbolic link's name resolve as the string
   holding its target, and lets a link's entry follow its object like a file's.
-- **Migration 27 (unified job table and schedules; partly asynchronous folder rename) adds columns, tables, indexes, functions, and a
+- **Migration 27 (NFS exports) adds two tables and moves no data**: `nfs_exports` (exports, keyed to the container and the exported
+  folder's object ID, deleted with the container) and `nfs_server` (the shared NFS filehandle secret, generated on first start).
+- **Migration 28 (unified job table and schedules; partly asynchronous folder rename) adds columns, tables, indexes, functions, and a
   trigger and moves no data**: `storage_jobs` gains the generic job columns (`tenant_id`, `object_id`, `payload`, `cursor_key`, `unit`,
   `units_done`, `units_total`, `purpose_key`, `cancel_requested`, `lease_epoch`, `schedule_id`), `kind` widens to 48 characters, the
   storage jobs' purpose index is limited to the data protection kinds, and new indexes serve claims and purpose keys; new tables
   `job_schedules` and `fs_rename_prefixes`; the catch-up and key-mapping functions (`pepperx_rename_catch_up`, `pepperx_key_now`); and
   the manifest trigger `trg_extents_manifest_rename`.
-- **Migration 28 (unlink while open) adds a table, two indexes, and three functions and moves no data**: `fs_deferred_deletes`, a
+- **Migration 29 (unlink while open) adds a table, two indexes, and three functions and moves no data**: `fs_deferred_deletes`, a
   partial unique index on `extents (object_id)` for the new `Unlinked` state, `pepperx_fs_has_opens`, `pepperx_fs_object_open`, and
   `pepperx_fs_defer_if_open`, and a trigger that keeps each unlinked object's `DeferredDelete` job.
-- **Migration 29 (symbolic links overwritten by content) adds an index and two statement triggers and moves no data.** A link's entry
+- **Migration 30 (symbolic links overwritten by content) adds an index and two statement triggers and moves no data.** A link's entry
   becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
 
 ### Added
 
+- **Filesystem API.** `/v1.0/containers/{container}/fs/...` routes work with a container as a tree of folders, files and symlinks:
+  resolve a path, stat and change attributes (`PATCH`), list a folder by page (`GET .../fs/objects/{id}/entries`) or as an enumeration,
+  create entries (optionally with parents), remove a name (a folder must be empty), rename (with `Replace`, which also needs
+  `Object:Delete`), hard links, ranged reads (`Range` or `offset` and `length`), positioned writes that report `x-pepperx-eof` and
+  `x-pepperx-write-verifier`, and commit. Locks, opens, share modes, delegations and client leases are reachable through system-only
+  state routes. New error codes `LockConflict`, `ShareModeConflict`, `TooManyLinks`, `StaleObject` and `WriteBufferFull`. Warden
+  authorizes every route against the container's object scopes. Documented in OpenAPI (tag `Files`) and
+  [FILESYSTEM_API.md](docs/FILESYSTEM_API.md).
+- **Filesystem over WebSockets**: 11 operations (`FileResolve` to `FileCommit`) with file bytes in `DataBase64`. See
+  [WEBSOCKETS_API.md](docs/WEBSOCKETS_API.md#filesystem).
+- **MCP file tools**: `pepperx_file_list`, `pepperx_file_stat`, `pepperx_file_read`, `pepperx_file_write` and `pepperx_key_renames`
+  (55 tools in all). See [MCP_API.md](docs/MCP_API.md#file-tools).
+- **SDK file methods** in the C#, JavaScript and Python SDKs (REST and WebSocket), with a shared fixture under `sdk/fixtures/files`.
+- **Postman `Files` folder** (27 requests with tests, run by the external client suite).
+- **pjdfstest harness** under `tests/files/pjdfstest` that runs the POSIX conformance cases against the filesystem API.
 - **Cluster-wide file protocol state** (internal; the NFS and SMB frontends are its users). Byte-range locks, opens and share
   reservations, NFS clients and delegations, SMB oplocks and file and directory leases are stored for the whole cluster in Durable mode
   (in process memory in Memory mode), keyed by object ID with the owning controller and a lease. A controller that stops renewing loses
@@ -247,9 +264,65 @@ All notable changes to PepperX are documented here. The format follows
   schedule, kinds and summary; Durable and Memory), `FsRenameJobSuite` on the framework (with a crash of a server process and a fenced
   stale worker), `StorageAdmin.Jobs` and `StorageAdmin.JobsMemory` (REST, WebSocket, and MCP), and `T-KSN-49` (the keyspace
   notifications of a `Renamed` event, Durable and Memory).
+- **Every object protocol on the storage model** (FP4). Content written in place through the file data path (inline or a piece
+  list) reads byte for byte over S3, REST, WebSockets, MCP, and RESP, ranges across pieces and holes included. WebSocket
+  `ObjectRead` and MCP `pepperx_object_read` of a string now return `Etag` and `FileAttributes`; the C#, JavaScript, and
+  Python SDK read results expose them (`ETag`/`FileAttributes`, `etag`/`fileAttributes`, `etag`/`file_attributes`). The
+  OpenAPI document describes `FileAttributes` and `ObjectMetadata` and the `x-pepperx-file-*` request headers. The node
+  dashboard's object view shows the ETag, link count, and change counter in all six languages.
+- **ETags for content written in place** (FP4.3): a tag of the object ID and change counter (32 hex digits and `-0`), the
+  same on every surface, moved by each content commit and left by attribute, tag, and metadata changes and by compaction.
+  `If-Match` and `If-None-Match` work with it on S3 and REST. Documented in `docs/S3_API.md` (A note on ETags).
+- **An event for every committed change** (FP4.4): file attribute changes publish `MetadataUpdated` (`Command` `setattr`), a
+  new hard link `Written` (created) for its name, removing one name of a hard-linked file `Deleted` for that name.
+  Compaction publishes nothing. RESP keyspace notifications follow (`set`, `new`, `del`).
+- **Backup export format 3** (FP4.6): records of files with hard links carry their other names (`Links`), and a restore brings
+  them back as one object; a restore gives each object the record's object ID when it is free, so a restore in place keeps
+  object IDs; symbolic links come back as links. Format 1 and 2 exports restore unchanged (`BackupFormatCompatibilitySuite`
+  restores a real 0.6.0 backup).
+- **FsObjectViewSuite and the file tree harness** (FP4.8): a container written as a file client writes it (folders, partial
+  writes, holes, truncation, modes, symbolic and hard links) by every registered writer is listed and read over every
+  protocol, with ETags, events, snapshots, clones, and backups, in Durable and Memory mode; `ProtocolParity` gains a
+  file-written case; `ExternalClient` cases T-EXT-140 to T-EXT-144 run aws, mc, rclone, s3cmd, and boto3 against such a
+  container. FP7 and FP8 register NFS and SMB writers with `FileTreeWriters.Register`. `PEPPERX_TEST_DOCKER_PREFIX` names
+  the external client containers.
+- **NFS on a node (FP7).** With `Nfs.Enabled`, a node serves NFS v3 (with MOUNT and NLM), v4.0, v4.1, and v4.2 on one port
+  (OpenNFS 0.3.1), plus its own rpcbind on port 111 (`Nfs.RpcBindPort`, 0 to turn it off) so plain v3 mounts and v3 locks work.
+  Exports (`/v1.0/admin/nfs/exports`, system-only under Warden) serve a container's folder to a list of CIDR networks, read-only
+  or not, with `Root`, `All`, or `None` squash and anonymous ids; v4 clients see a root that joins the exports. Files written over
+  NFS are objects over S3 and REST once committed or closed; UNSTABLE, FILE_SYNC, and COMMIT go through the write-back buffer with a
+  write verifier that changes on restart. Filehandles carry the export and object IDs under an HMAC tag whose secret is shared
+  through the database, so they work on every node and across restarts. Mode bits from AUTH_SYS are enforced
+  (`Files.EnforceModeBits`, live), including sticky folders, setgid folders, and chown rules. v3 and v4 locks, opens, and
+  share reservations live in the cluster's file state, so they conflict across nodes and with filesystem API locks; when a node
+  dies the others start a grace period and accept reclaims. RPC-with-TLS (`Nfs.Tls`), PROXY protocol v1 and v2 for NFS, MOUNT,
+  and NLM (`Nfs.ProxyProtocol`), analytics (protocol `Nfs`, one operation per procedure), and OpenNFS's OpenTelemetry meter and
+  traces. Settings with ranges and `PEPPERX_NFS_*` environment overrides, OpenAPI (tag `File sharing`), WebSocket operations
+  `NfsExportList` to `NfsExportDelete`, export methods in the C#, JavaScript, and Python SDKs, a Postman `File sharing` folder,
+  and dashboard **NFS exports** and **Settings > NFS** pages in six languages. See [NFS.md](docs/NFS.md).
+- **Linux kernel NFS harness** under `tests/files/linux-nfs`: mounts v3, v4.0, v4.1, and v4.2 in a privileged container, runs
+  file, lock, and S3 cross-protocol checks, untars and builds Lua, and runs pjdfstest over the real mount (56.6% of points in
+  Durable mode, against about 54% through the REST shim).
+- **Tests**: `NfsNode` (Durable, and Memory with skips) covers export CRUD, data and COMMIT, cross-protocol reads, client networks,
+  read-only, squash, mode bits, folder times, handles across two nodes, NLM locks on one node and across two, and grace and reclaim
+  after a node dies. An NFS writer is registered with `FileTreeWriters`, so the object view, protocol parity, and S3 client matrix
+  cases also run over trees written through NFS.
 
 ### Fixed
 
+- **A container delete could hang while clients wrote to the container.** A write that committed just before the
+  container row was deleted left a row that no key reaches any more (the container's entries go with it), so the sweep
+  after the delete found the row again and again. Such rows are now deleted by identifier, and a sweep that can make no
+  progress now stops with a warning instead of looping (T-CDEL-11).
+- **A folder's modification and change times now move** when an entry is created, linked, removed, or renamed in it, on every
+  file protocol and the filesystem API (FP7).
+- **A tag or metadata update of content written in place changed its ETag** to the MD5 of the rewritten object; it now
+  keeps the ETag, as for any other object (FP4.3).
+- **Memory mode: RESP reads of content written in place** returned zero bytes for inline and piece-list values; they now
+  read the content (FP4.1).
+- **Memory mode: snapshots of content written in place** left inline and piece-list objects out of the snapshot with a
+  warning; they now hold them, sharing the pieces' payloads (FP4.5).
+- **Rollback deleted a hard link's second name** of an object the snapshot holds; it now keeps it (FP4.5).
 - **Writes inside a long transaction (a script, MULTI) slowed down with every key they wrote** (regression in this release): a
   statement that finds a key's object compared each candidate row with the namespace lookup. The lookup now runs once per statement.
   A script that sets 1,000 strings and 1,000 hashes took about 31 s and now takes about 12 s (T-SRAC-15).
@@ -297,11 +370,16 @@ All notable changes to PepperX are documented here. The format follows
 
 - **A symbolic link overwritten over S3, REST, or RESP stayed a link** (FP3.12). A `PutObject`, a REST write, or a RESP `SET`,
   `APPEND`, or `SETRANGE` to a name that is a symbolic link now replaces it with an ordinary file in both modes: in Durable mode the
-  entry's kind 3 becomes 1 and its target is cleared (migration 29), and in both modes the `inode/symlink` content type no longer
+  entry's kind 3 becomes 1 and its target is cleared (migration 30), and in both modes the `inode/symlink` content type no longer
   carries over from the link. Changing a link's attributes or expiry keeps it a link.
 
 ### Documentation
 
+- **`docs/NFS.md`**: enabling NFS, exports, mounting v3 and v4 (with and without rpcbind), squash and mode bits, COMMIT, locks and
+  grace, filehandles, TLS, PROXY protocol, settings, Memory mode, and the known gaps from OpenNFS 0.3.1. `REST_API.md` gains an NFS
+  exports section.
+- `S3_API.md`, `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, `RESP_API.md`, `BACKUPS.md`, and `SNAPSHOTS.md` describe the
+  object view of file content: ETags, attributes on every surface, events, snapshot and clone capture, and backup format 3 (FP4).
 - **`docs/ARCHITECTURE.md` checked against the compose files, settings, and code (FP24.1).** It now describes object IDs, file
   attributes, the three content forms (single extent, piece list, inline), `content_pieces`, the manifest queue and `ObjectManifest`
   segments, the manifest writer, the cluster feature gate, and the rebuild step that restores piece lists from manifest segments.
