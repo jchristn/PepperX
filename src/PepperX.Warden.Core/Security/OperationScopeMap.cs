@@ -603,6 +603,14 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols", Admin("FileProtocolsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("PUT", _Tenant + "/file-protocols", Admin("FileProtocolsUpdate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
             Collection(r, _Tenant + "/credentials/{credentialGuid}/certificates", "certificateGuid", ResourceTypeEnum.Credential, "ClientCertificate", false);
+            Collection(r, _Tenant + "/kerberos-realms", "realmGuid", ResourceTypeEnum.Tenant, "KerberosRealm", false);
+            r.Add(new RouteTemplate("PUT", _Tenant + "/kerberos-realms/{realmGuid}/keytab", Admin("KerberosKeytabUpload", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/kerberos-realms/{realmGuid}/keytab", Admin("KerberosKeytabRemove", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/kerberos-realms/{realmGuid}/principals", Admin("KerberosPrincipalMapList", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/kerberos-realms/{realmGuid}/principals/enumerate", Admin("KerberosPrincipalMapEnumerate", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/kerberos-realms/{realmGuid}/principals", Admin("KerberosPrincipalMapCreate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/kerberos-realms/{realmGuid}/principals/{mapGuid}", Admin("KerberosPrincipalMapRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/kerberos-realms/{realmGuid}/principals/{mapGuid}", Admin("KerberosPrincipalMapDelete", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
 
             return Sort(r);
         }

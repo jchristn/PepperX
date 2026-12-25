@@ -12,7 +12,8 @@ namespace Test.Shared.Suites.Warden
 
     /// <summary>
     /// FP9 management surfaces on a running Warden: tenant file-protocol settings (FP9.2b) with the system's limits and
-    /// their audit records, POSIX ids of users and credentials (FP9.3), and client certificates on credentials (FP9.2).
+    /// their audit records, POSIX ids of users and credentials (FP9.3), client certificates on credentials (FP9.2), and Kerberos
+    /// realms with keytabs and principal mappings (FP9.2a).
     /// </summary>
     public static class WardenFileProtocolSuite
     {
@@ -33,6 +34,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "TenantSettings", p + ": a tenant starts with NFS off; its administrator enables it with a method the system allows, never without one, and each change is audited; members read but cannot change it", _ => TenantSettingsAsync()),
                     new TestCaseDescriptor(_SuiteId, "PosixIds", p + ": users and credentials get per-tenant POSIX ids on create (a user its own group, a credential its owner's), administrators set them within range and without clashes, older records get them on first use, and concurrent allocation keeps one", _ => PosixIdsAsync()),
                     new TestCaseDescriptor(_SuiteId, "ClientCertificates", p + ": a tenant administrator registers client certificates on credentials (certificate only, pinned by thumbprint, unique in the system, not expired), renames, disables, and removes them, each audited; a system administrator's credential is out of reach; a credential's delete takes its certificates", _ => ClientCertificatesAsync()),
+                    new TestCaseDescriptor(_SuiteId, "KerberosRealms", p + ": a tenant registers a realm no other tenant has, stores a keytab with an AES nfs/ key (encrypted, never returned), maps principals explicitly or by rule, and resolution refuses unknown, disabled, and unmapped principals; each change is audited", _ => KerberosRealmsAsync()),
                     new TestCaseDescriptor(_SuiteId, "SystemLimits", p + ": a method the system does not allow cannot be turned on, and one it stops allowing stops being in force without losing the tenant's choice", _ => SystemLimitsAsync())
                 });
         }
@@ -205,6 +207,88 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.ClientCertificateRegistered, 2).ConfigureAwait(false), "registrations audited");
                 Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.ClientCertificateUpdated, 1).ConfigureAwait(false), "update audited");
                 Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.ClientCertificateRemoved, 1).ConfigureAwait(false), "removal audited");
+            }
+        }
+
+        private static async Task KerberosRealmsAsync()
+        {
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+            {
+                string a = await f.CreateTenantAsync("krb-a").ConfigureAwait(false);
+                string b = await f.CreateTenantAsync("krb-b").ConfigureAwait(false);
+                await f.CreateUserAsync(a, "admin@krb.test", false, true).ConfigureAwait(false);
+                Dictionary<string, string> admin = await f.LoginAsync(a, "admin@krb.test").ConfigureAwait(false);
+                string alice = await f.CreateUserAsync(a, "alice@krb.test").ConfigureAwait(false);
+                string bob = await f.CreateUserAsync(a, "bob@alpha.test").ConfigureAwait(false);
+                string realms = "/v1.0/tenants/" + a + "/kerberos-realms";
+
+                ManagementAnswer created = await f.ExpectAsync(HttpMethod.Put, realms, admin, Json(new { realm = "alpha.test", kdcs = new[] { "kdc.alpha.test:88" } }), 201, "realm registered").ConfigureAwait(false);
+                Check.Equal("ALPHA.TEST", created.Get("realm"), "stored in upper case");
+                Check.Equal("explicit", created.Get("mappingRule"), "explicit mappings by default");
+                Check.False(created.Json.GetProperty("hasKeytab").GetBoolean(), "no keytab yet");
+                string realmId = created.Get("id")!;
+                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + b + "/kerberos-realms", f.AdminKeyHeaders, Json(new { realm = "ALPHA.TEST" }), 409, "a realm belongs to one tenant").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, realms, admin, Json(new { realm = "not a realm" }), 400, "an invalid name").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, realms, admin, Json(new { realm = "BETA.TEST", mappingRule = "nameAtDomain" }), 400, "nameAtDomain needs a domain").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, realms + "/" + realmId, admin, Json(new { realm = "GAMMA.TEST" }), 400, "a realm's name never changes").ConfigureAwait(false);
+                ManagementAnswer ruled = await f.ExpectAsync(HttpMethod.Put, realms + "/" + realmId, admin, Json(new { mappingRule = "nameAtDomain", mappingDomain = "Alpha.Test" }), 200, "mapping rule set").ConfigureAwait(false);
+                Check.Equal("alpha.test", ruled.Get("mappingDomain"), "domain normalized");
+
+                string keytabPath = realms + "/" + realmId + "/keytab";
+                await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = "bm90IGEga2V5dGFi" }), 400, "garbage is refused").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(TestKeytab.Build(new TestKeytabEntry("ALPHA.TEST", "nfs/warden.alpha.test", 23, 2))) }), 400, "an RC4-only keytab is refused").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(TestKeytab.Build(new TestKeytabEntry("ALPHA.TEST", "host/warden.alpha.test", 18, 2))) }), 400, "a keytab without nfs/ is refused").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(TestKeytab.Build(new TestKeytabEntry("BETA.TEST", "nfs/warden.beta.test", 18, 2))) }), 400, "a keytab of another realm is refused").ConfigureAwait(false);
+                byte[] keytab = TestKeytab.Build(new TestKeytabEntry("ALPHA.TEST", "nfs/warden.alpha.test", 18, 3), new TestKeytabEntry("ALPHA.TEST", "nfs/warden.alpha.test", 17, 3), new TestKeytabEntry("ALPHA.TEST", "nfs/warden.alpha.test", 23, 3));
+                ManagementAnswer stored = await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(keytab) }), 200, "keytab stored").ConfigureAwait(false);
+                Check.True(stored.Json.GetProperty("hasKeytab").GetBoolean(), "has a keytab");
+                Check.Equal(3, stored.Json.GetProperty("keytabEntries").GetArrayLength(), "three keys listed");
+                Check.Equal("aes256-cts-hmac-sha1-96", stored.Json.GetProperty("keytabEntries")[0].GetProperty("encryptionTypeName").GetString(), "named enctype");
+                Check.Equal(3L, stored.Json.GetProperty("keytabEntries")[0].GetProperty("keyVersion").GetInt64(), "kvno");
+                Check.False(stored.Json.GetProperty("keytabEntries")[2].GetProperty("supported").GetBoolean(), "RC4 is listed as unsupported");
+                Check.False(stored.Text.Contains("keytabEncrypted", StringComparison.OrdinalIgnoreCase), "the keytab never leaves the server");
+                Check.False(stored.Text.Contains(Convert.ToBase64String(keytab), StringComparison.Ordinal), "nor its bytes");
+                KerberosRealm? record = await f.Server.Database!.KerberosRealms.ReadAsync(a, realmId).ConfigureAwait(false);
+                Check.True(record?.KeytabEncrypted != null && !record.KeytabEncrypted.Contains(Convert.ToBase64String(keytab), StringComparison.Ordinal), "stored encrypted");
+                PepperX.Warden.Core.Services.KerberosRealmService service = new PepperX.Warden.Core.Services.KerberosRealmService(f.Server.Database, f.Server.ManagementRoutes!.Secrets);
+                Check.Equal(Convert.ToBase64String(keytab), Convert.ToBase64String(service.Keytab(record!)!), "and decrypts to the upload");
+
+                string principals = realms + "/" + realmId + "/principals";
+                ManagementAnswer mapped = await f.ExpectAsync(HttpMethod.Put, principals, admin, Json(new { principal = "alice", userId = alice }), 201, "principal mapped").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, principals, admin, Json(new { principal = "host/client1.alpha.test", userId = alice }), 201, "machine principal mapped").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, principals, admin, Json(new { principal = "alice", userId = bob }), 409, "a principal is mapped once").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, principals, admin, Json(new { principal = "alice@ALPHA.TEST", userId = alice }), 400, "the realm is not part of the principal").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, principals, admin, Json(new { principal = "carol", userId = "usr_missing" }), 404, "an unknown user").ConfigureAwait(false);
+                ManagementAnswer listed = await f.ExpectAsync(HttpMethod.Get, principals, admin, null, 200, "mappings listed").ConfigureAwait(false);
+                Check.Equal(2L, listed.Json.GetProperty("totalRecords").GetInt64(), "two mappings");
+
+                KerberosResolution r1 = await service.ResolveAsync("ALPHA.TEST", "alice").ConfigureAwait(false);
+                Check.True(r1.Mapped && r1.User!.Id == alice && r1.Realm!.TenantId == a, "an explicit mapping names the user and the tenant");
+                KerberosResolution r2 = await service.ResolveAsync("alpha.test", "bob").ConfigureAwait(false);
+                Check.True(r2.Mapped && r2.User!.Id == bob, "the rule maps bob to bob@alpha.test");
+                KerberosResolution r3 = await service.ResolveAsync("ALPHA.TEST", "host/client2.alpha.test").ConfigureAwait(false);
+                Check.False(r3.Mapped, "an unmapped machine principal maps to no one");
+                KerberosResolution r4 = await service.ResolveAsync("ALPHA.TEST", "carol").ConfigureAwait(false);
+                Check.False(r4.Mapped, "a principal without a user maps to no one: " + r4.Refusal);
+                KerberosResolution r5 = await service.ResolveAsync("OTHER.TEST", "alice").ConfigureAwait(false);
+                Check.True(!r5.Mapped && r5.Realm == null, "an unknown realm");
+                await f.ExpectAsync(HttpMethod.Put, realms + "/" + realmId, admin, Json(new { active = false }), 200, "realm disabled").ConfigureAwait(false);
+                Check.False((await service.ResolveAsync("ALPHA.TEST", "alice").ConfigureAwait(false)).Mapped, "a disabled realm maps no one");
+
+                await f.ExpectAsync(HttpMethod.Delete, principals + "/" + mapped.Get("id"), admin, null, 204, "mapping removed").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Delete, keytabPath, admin, null, 204, "keytab removed").ConfigureAwait(false);
+                ManagementAnswer bare = await f.ExpectAsync(HttpMethod.Get, realms + "/" + realmId, admin, null, 200, "read").ConfigureAwait(false);
+                Check.False(bare.Json.GetProperty("hasKeytab").GetBoolean(), "no keytab");
+                await f.ExpectAsync(HttpMethod.Delete, realms + "/" + realmId, admin, null, 204, "realm deleted").ConfigureAwait(false);
+                Check.True(await f.Server.Database.KerberosRealms.ReadMapByPrincipalAsync(realmId, "host/client1.alpha.test").ConfigureAwait(false) == null, "its mappings went with it");
+
+                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosRealmCreated, 1).ConfigureAwait(false), "created audited");
+                Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosRealmUpdated, 2).ConfigureAwait(false), "updates audited");
+                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosKeytabUploaded, 1).ConfigureAwait(false), "keytab upload audited");
+                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosKeytabRemoved, 1).ConfigureAwait(false), "keytab removal audited");
+                Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosPrincipalMapped, 2).ConfigureAwait(false), "mappings audited");
+                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosPrincipalUnmapped, 1).ConfigureAwait(false), "unmapping audited");
+                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosRealmDeleted, 1).ConfigureAwait(false), "deletion audited");
             }
         }
 

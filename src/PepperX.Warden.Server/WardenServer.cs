@@ -558,6 +558,7 @@ namespace PepperX.Warden.Server
                 new ContainerRoutes(_Api).Register(_Management);
                 new ProtectionPolicyRoutes(_Api).Register(_Management);
                 new FileProtocolRoutes(_Api).Register(_Management);
+                new KerberosRoutes(_Api).Register(_Management);
                 new SettingsRoutes(_Api).Register(_Management);
                 new ProxyRoutes(_Api).Register(_Management);
                 List<string> unmapped = _Api.UnmappedRoutes();
@@ -583,7 +584,7 @@ namespace PepperX.Warden.Server
             new string[] { "Audit", "Audit records" },
             new string[] { "Containers", "The container registry, RESP indexes, findings, adopt, and release" },
             new string[] { "Protection Policies", "Which tenants may choose which protection policy" },
-            new string[] { "File Protocols", "Whether a tenant offers NFS and how its clients authenticate" },
+            new string[] { "File Protocols", "Whether a tenant offers NFS, how its clients authenticate, and its Kerberos realms" },
             new string[] { "Settings", "Settings and restart" },
             new string[] { "Proxy", "PepperX nodes, node drain, and Warden replicas" },
             new string[] { "Request History", "Captured requests and summaries" }
@@ -597,7 +598,7 @@ namespace PepperX.Warden.Server
                 typeof(Account), typeof(Administrator), typeof(Tenant), typeof(User), typeof(Credential), typeof(AuthSession), typeof(UserRole),
                 typeof(Permission), typeof(RolePermissionMap), typeof(UserRoleAssignment), typeof(UserRoleMap), typeof(CredentialScopeAssignment),
                 typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding), typeof(ProxyNode), typeof(WardenInstance), typeof(TenantProtectionPolicy),
-                typeof(ClientCertificate)
+                typeof(ClientCertificate), typeof(KerberosRealm), typeof(KerberosPrincipalMap)
             };
             foreach (Type type in listed)
             {
@@ -614,7 +615,7 @@ namespace PepperX.Warden.Server
                 typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface),
                 typeof(ProtectionPolicyPublicationRequest), typeof(ProtectionPolicyPublicationResponse),
                 typeof(TenantFileProtocols), typeof(NfsTenantSettings), typeof(FileProtocolLimits), typeof(TenantFileProtocolsRequest), typeof(NfsTenantSettingsRequest),
-                typeof(ClientCertificateRequest)
+                typeof(ClientCertificateRequest), typeof(KerberosRealmRequest), typeof(KerberosKeytabRequest), typeof(KerberosPrincipalMapRequest), typeof(KerberosKeytabEntry)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
             SettingsRoutes.AddSchemas(schemas);
