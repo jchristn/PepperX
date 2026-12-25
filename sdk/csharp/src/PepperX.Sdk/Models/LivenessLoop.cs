@@ -24,7 +24,7 @@ namespace PepperX.Sdk.Models
         public LivenessStateEnum State { get; set; } = LivenessStateEnum.Healthy;
 
         /// <summary>
-        /// Milliseconds between ticks the loop expects.
+        /// Milliseconds between ticks the loop expects; 0 for a loop that waits for events.
         /// </summary>
         public long ExpectedIntervalMs { get; set; } = 0;
 

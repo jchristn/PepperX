@@ -760,8 +760,7 @@ check `state`. After `timeoutMs`, when you give one, it rejects with an `Error` 
 `enumerate...` methods return one page and take a query. `allStorageNodes`, `allStorageVolumes`, `allStorageJobs`,
 `allJobs`, `allRebalanceMoves`, `allUnreadableObjects`, and `allOrphanShards` read every page.
 
-Every background job, whatever its kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the storage kinds `Repair`, `Drain`,
-`Reprotect`, `Rebalance`, `OrphanPurge`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+Every background job, whatever its kind (`Backup`, `Clone`, `ContainerDelete`, `Rename`, and the others of `GET /v1.0/admin/jobs/kinds`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
 `listJobs` sends a `JobQuery` (`kind`, `state`, `container`, `tenantId`, `parentJobId`, `scheduleId`, and the paging fields) in the
 query string, `enumerateJobs` sends it as a body, and `allJobs` reads every page. `readJob` reads one (null when there is none),
 `cancelJob` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `retryJob` queues a `Failed` one

@@ -519,12 +519,12 @@ objects by age is done with per-object expiry or a container's default TTL inste
 
 ### The sweep
 
-A background service, the version retention sweep, applies the settings. Every
+A schedule, `version-retention`, applies the settings. Every
 `Storage.VersionRetentionSweepIntervalSeconds` (default 300, clamped to 10 to 86,400; environment
 `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS`) it walks the containers that have retention set,
 permanently deletes the noncurrent versions and lone delete markers their settings expire, in batches,
-and logs a debug line per pass. It runs in both modes. In Durable mode one controller runs each pass (the
-controllers elect it with a database advisory lock), and a version is never claimed twice. Removal is
+and logs a debug line per pass. It runs in both modes. One controller runs each pass, as a `VersionRetention` job
+([JOBS.md](JOBS.md)), another one finishes it if that controller dies, and a version is never claimed twice. Removal is
 therefore not to the second: a version becomes eligible when its days are up and is removed on the
 next pass after that.
 

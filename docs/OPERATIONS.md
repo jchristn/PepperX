@@ -168,7 +168,7 @@ curl -s -H 'Authorization: Bearer sbadmin' http://127.0.0.1:9000/_sb/v1.0/origin
 ```
 
 Controllers send a heartbeat every `Cluster.HeartbeatIntervalSeconds` (5). A controller with no heartbeat for
-`Cluster.NodeDeadAfterSeconds` (60) is listed as dead until the janitor removes it. The dashboard's
+`Cluster.NodeDeadAfterSeconds` (60) is listed as dead until the `cluster-cleanup` schedule removes it. The dashboard's
 Capacity view shows the same list.
 
 ---
@@ -644,7 +644,7 @@ never deleted automatically ([STORAGE.md](STORAGE.md#files-without-a-database-re
 keeps nothing on disk.
 
 `FLUSHDB`, `FLUSHALL`, and transactions that delete more than 64 keys reply when the keys are deleted in PostgreSQL. The controller then
-removes the files and rows in the background, about 4,000 a second. If it stops meanwhile, the janitor of any controller goes on. With
+removes the files and rows in the background as a `TombstoneSweep` job, about 4,000 a second. If it stops meanwhile, any controller goes on. With
 fewer keys the files are removed before the reply, except that of a value that somebody still reads: it goes after the last reader.
 
 **Deleted keys can come back in a rebuild from files.** Only PostgreSQL knows that a key is deleted while its file still exists. If

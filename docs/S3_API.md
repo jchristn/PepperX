@@ -427,7 +427,7 @@ Semantics:
 - **Expiry.** An upload that is never completed or aborted is reclaimed after the container's
   `MultipartUploadExpiryDays` when set, otherwise the system-wide `S3.MultipartUploadExpiryDays`
   (default 7). A full `rehydrate --mode Rebuild` abandons in-flight uploads (they have no object yet);
-  their staged parts are then reclaimed by the janitor.
+  their staged parts are then reclaimed by the `multipart-expiry` schedule.
 - In-progress uploads are also visible over REST at
   `GET /v1.0/containers/{container}/multipart-uploads` (see [`REST_API.md`](REST_API.md#multipart-uploads)).
 

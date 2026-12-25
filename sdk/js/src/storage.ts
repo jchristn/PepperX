@@ -809,7 +809,7 @@ export interface StorageJobQuery extends EnumerationQuery {
 export interface Job {
   /** Identifier, prefix job_. */
   id: string;
-  /** The kind, one of the registry's: for example `Rename`, `DeferredDelete`, `ExpirySweep`, `Repair`, `Drain`. */
+  /** The kind, one of the registry's: for example `Backup`, `Clone`, `ContainerDelete`, `Rename`, `Repair`. */
   kind: string;
   /** State. */
   state: JobState;
@@ -1006,7 +1006,7 @@ export interface LivenessLoop {
   description: string;
   /** Health. */
   state: LivenessState;
-  /** Milliseconds between ticks the loop expects. */
+  /** Milliseconds between ticks the loop expects; 0 for a loop that waits for events. */
   expectedIntervalMs: number;
   /** When it registered. */
   registeredUtc: Date;

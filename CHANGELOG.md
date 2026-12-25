@@ -52,6 +52,12 @@ All notable changes to PepperX are documented here. The format follows
   becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
 - **Migration 32 (container root folder attributes) adds a table and moves no data**: `fs_root_attributes`, one row per container
   whose root folder's attributes changed, deleted with the container.
+- **Migration 35 (background work as jobs) adds a column and two indexes and moves no data**: `storage_jobs.rerun`, an index on `clones`
+  by source snapshot, and one on `extents` for files stored in pieces (built while the migration runs, so a large table takes time).
+- **Work in progress during the upgrade.** A backup that the old version was taking has no job; it is marked `Failed` after
+  `Backups.StaleCreatingSeconds`, and a clone after `Snapshots.StaleJobSeconds`. A container that the old version was deleting is
+  still there with the objects it had left: delete it again.
+- **A client that disconnects no longer stops a backup, a restore, or a container delete.** They are jobs: cancel the job instead.
 - **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
   `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
@@ -59,6 +65,20 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **All background work runs as jobs** (FP27, decision F27; [JOBS.md](docs/JOBS.md)). New kinds: `Backup`, `Restore`, `BackupDelete`,
+  `Clone`, `SnapshotDelete`, `ContainerDelete`, `TombstoneSweep`, `ShardDelete`, `Compaction`, `StorageHealth`, `ClusterCleanup`,
+  `HistoryPrune`, `MultipartExpiry`, `ExtentCleanup`, `UnreferencedFiles`, `BackupRetention`, `SnapshotSchedule`,
+  `SnapshotMaintenance`, `VersionRetention`, `ManifestPass`, `StructuredSnapshotPickup`, and `AnalyticsRetention`. When a controller
+  dies, another one finishes its work: a backup, a restore, a clone, or a container delete goes on from where it was. The routes, SDK
+  methods, and dashboard pages of these features are unchanged and read their progress from the job.
+- **Sixteen schedules** instead of the janitor's timer (FP27.4): `cluster-cleanup`, `history-prune`, `multipart-expiry`,
+  `extent-cleanup`, `tombstone-sweep`, `shard-delete`, `unreferenced-files`, `backup-retention`, `snapshot-maintenance`,
+  `version-retention`, `manifest-pass`, `structured-snapshot-pickup`, `compaction-scan`, `storage-health`, `analytics-retention`, and
+  `expiry-sweep`. Each runs once for the cluster and shows its last run, next run, and failures. A run that failed for good is
+  retried at the schedule's next turn; before, it kept the schedule from running again.
+- **Every hosted loop reports its health** (FP27.5): heartbeat, leases, event and message delivery, write-back, analytics, storage
+  node probes, and the others are in `GET /v1.0/admin/jobs/liveness`. A loop that waits for events has `ExpectedIntervalMs` 0.
+- **One query looks for due jobs** of every kind on each controller every `Jobs.PollMs`, instead of one per kind.
 - **SMB on a controller** (FP8, [docs/SMB.md](docs/SMB.md)). `Smb.Enabled` starts an SMB 2.0.2 to 3.1.1 listener (OpenCIFS,
   NTLMv2, signing, SMB 3.x encryption) that serves shares of containers or folders to Windows, macOS, and Linux clients. Files are the
   same objects every other protocol reads and writes. Share modes, byte-range locks, delete-on-close, oplocks, and file leases hold

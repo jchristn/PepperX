@@ -351,13 +351,13 @@ Background jobs of every kind, their schedules, and the controller's hosted loop
 
 | Tool | Required | Notes |
 |---|---|---|
-| `pepperx_job_list` | | `kind` (`Rename`, `DeferredDelete`, `ExpirySweep`, `Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`), `state` (`Queued`, `Running`, `Completed`, `Failed`, `Cancelled`), `container` (name), `parentJobId`, `scheduleId`, `maxResults`, `skip`, `continuationToken`. Newest first: open jobs, and finished ones for `Jobs.RetentionHours` |
+| `pepperx_job_list` | | `kind` (one of `pepperx_job_kinds`), `state` (`Queued`, `Running`, `Completed`, `Failed`, `Cancelled`), `container` (name), `parentJobId`, `scheduleId`, `maxResults`, `skip`, `continuationToken`. Newest first: open jobs, and finished ones for `Jobs.RetentionHours` |
 | `pepperx_job_get` | `id` | One job: state, progress, payload, lease, `Error` |
-| `pepperx_job_cancel` | `id` | Returns the job. A tool error (`Conflict`) for a kind that cannot be cancelled (`Rename`, `DeferredDelete`, `Repair`) or a job already `Completed` or `Cancelled` |
+| `pepperx_job_cancel` | `id` | Returns the job. A tool error (`Conflict`) for a kind that cannot be cancelled (`Rename` or `BackupDelete`, for example) or a job already `Completed` or `Cancelled` |
 | `pepperx_job_retry` | `id` | Queues a `Failed` job again from its last committed batch and returns it. A tool error (`Conflict`) for a job that is not `Failed` |
 | `pepperx_job_summary` | | No arguments. `Pending`, `Failed`, and `LagSeconds` (age of the oldest open job), and the same per kind |
 | `pepperx_job_kinds` | | No arguments. The registry: each kind's unit, whether it can be cancelled or retried, its concurrency here, and `Storage` |
-| `pepperx_job_schedule_list` | | No arguments. Every schedule (today `expiry-sweep`): interval or cron, next and last run, and the last result |
+| `pepperx_job_schedule_list` | | No arguments. Every [schedule](JOBS.md#schedules): interval or cron, next and last run, and the last result |
 | `pepperx_job_schedule_update` | `schedule` | `schedule` is the schedule's name or `jsc_` identifier. `enabled`, `intervalSeconds` (1 to 2592000), `cron` (five fields, UTC), `reset` (alone: back to the defaults its settings give). Give at least one; not `intervalSeconds` with `cron`. Returns the schedule |
 | `pepperx_job_schedule_run` | `schedule` | Fires the schedule now (its next run stays) and returns the job it enqueued, or the run still open |
 | `pepperx_liveness_list` | | No arguments. This controller's hosted loops that are not jobs (`jobs.scheduler`, `jobs.monitor`, `files.handle-lease`, ...): `State` (`Healthy`, `Degraded`, `Stalled`, `Stopped`), `SecondsSinceTick`, `LastError` |
@@ -688,8 +688,8 @@ work on a Memory-mode controller too and describe its one in-process storage nod
 ## Jobs
 
 Ten tools show and steer background jobs of every kind: `Rename` (a folder rename's rewrite of the stored keys under it), `DeferredDelete`
-(an object unlinked while open, freed once no handle holds it), `ExpirySweep` (a pass of the expiry sweep), and the storage kinds
-(`Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`). They are the MCP form of the REST [jobs](REST_API.md#jobs) routes, with the
+(an object unlinked while open, freed once no handle holds it), backups, restores, clones, deletes, compaction, cleanup, and retention
+([every kind](JOBS.md#kinds)), and the storage kinds (`Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`). They are the MCP form of the REST [jobs](REST_API.md#jobs) routes, with the
 same results, and work in Durable and Memory mode (a Memory-mode controller renames synchronously, so it has no `Rename` jobs).
 
 Start with `pepperx_job_summary`. `Pending` counts open jobs, `LagSeconds` is the age of the oldest, and a `Failed` count above zero means

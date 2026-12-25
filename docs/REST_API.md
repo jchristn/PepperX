@@ -412,7 +412,7 @@ so a full `rehydrate --mode Rebuild` preserves it. See
 ### `PUT /v1.0/containers/{container}/multipart-expiry`
 
 Assign or clear the container's multipart-upload expiry: the number of days an initiated multipart
-upload may sit incomplete before the janitor reclaims it. At initiate time the server stamps each
+upload may sit incomplete before the `multipart-expiry` schedule reclaims it. At initiate time the server stamps each
 upload's expiry using the container's value when set, otherwise the system-wide
 `S3.MultipartUploadExpiryDays`.
 
@@ -431,7 +431,7 @@ curl -X PUT http://127.0.0.1:8000/v1.0/containers/foo/multipart-expiry \
 | `Days` | int or null | Days before an incomplete upload expires, `1` to `365`, or `null` to clear the override and inherit `S3.MultipartUploadExpiryDays` |
 
 Returns `200` with the updated container; `404` if the container does not exist. Only uploads
-initiated after the change take the new window, because the janitor purges by each upload's stamped
+initiated after the change take the new window, because the schedule purges by each upload's stamped
 `ExpiresUtc`.
 
 ### `PUT /v1.0/containers/{container}/default-ttl`
@@ -2319,7 +2319,7 @@ snapshot, and backup sections.
 | `KeysByType` | Live keys by value type, both modes; types with no keys are absent |
 | `Memory` | Memory mode: the same report as [`GET /v1.0/admin/memory`](#get-v10adminmemory). `null` in Durable mode |
 | `Snapshots` | Not container snapshots: this section is the structured-value snapshot writer's (the typed copy of each hash, list, set, and so on that Durable mode writes after a change). Durable mode: structured-value snapshot lag (D7). `DelaySeconds` is `Storage.StructuredSnapshotDelaySeconds`; `Dirty` values await a snapshot; `Stale` values have a snapshot older than their last change. `Applicable: false` in Memory mode |
-| `Backups` | Durable mode: backup count, referenced, `Retained`, `Pending`, and snapshot extents, and the unreferenced files the janitor has reported. `Applicable: false` in Memory mode. See [`BACKUPS.md`](BACKUPS.md) |
+| `Backups` | Durable mode: backup count, referenced, `Retained`, `Pending`, and snapshot extents, and the unreferenced files last counted. `Applicable: false` in Memory mode. See [`BACKUPS.md`](BACKUPS.md) |
 | `ContainerSnapshots` | Container [snapshots](#snapshots-and-clones) (the feature whose settings are the `Snapshots` section of the settings file): `SnapshotCount`, `ReadySnapshots`, `ExclusiveBytes`, `ReferencedExtents`, `ClonesCopying`, and `EnabledSchedules`. `Applicable: false` when `Snapshots.Enabled` is false. In Memory mode `ExclusiveBytes` is every byte the snapshots hold, since each copy is charged against `MaxMemoryBytes` |
 
 ### `GET /v1.0/admin/nodes`
@@ -2340,7 +2340,7 @@ Membership and liveness of the controllers. [`GET /v1.0/admin/cluster`](#cluster
 ```
 
 A controller is considered dead after `Cluster.NodeDeadAfterSeconds` without a heartbeat (60 by default).
-Dead controllers stay listed until the janitor reaps them, which is deliberate: a controller that vanished is
+Dead controllers stay listed until the `cluster-cleanup` schedule removes them, which is deliberate: a controller that vanished is
 something an operator should see, not something that should silently disappear.
 
 ### `GET /v1.0/admin/settings`
@@ -3453,6 +3453,28 @@ manage the schedules that enqueue recurring jobs, and report the liveness of eac
 | `Rename` | `keys` | no | Rewrites the stored keys under a renamed folder. Every folder rename with names under it shows as a `Rename` job ([STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs)) |
 | `DeferredDelete` | `objects` | no | Frees an object whose last name went while a file client held it open, once no live handle holds it |
 | `ExpirySweep` | `objects` | yes | One pass of the expiry sweep, enqueued by the `expiry-sweep` schedule. A cancelled pass is picked up by the next run |
+| `Backup` | `objects` | yes | Takes a backup. [BACKUPS.md](BACKUPS.md) |
+| `Restore` | `objects` | yes | Restores a backup's objects into containers |
+| `BackupDelete` | `extents` | no | Frees the export and the extents of a deleted backup |
+| `Clone` | `objects` | yes | Copies a snapshot into a new container. Not retried: delete the container and clone again. [SNAPSHOTS.md](SNAPSHOTS.md) |
+| `SnapshotDelete` | `extents` | no | Frees the manifest and the extents of a deleted snapshot |
+| `ContainerDelete` | `objects` | yes | Deletes a container's objects, versions, and uploads, then the container |
+| `TombstoneSweep` | `extents` | no | Destroys deleted extents: after `FLUSHDB` and `FLUSHALL`, and what a stopped controller left |
+| `ShardDelete` | `shards` | no | Deletes the shards of destroyed extents from their storage nodes |
+| `Compaction` | `files` | yes | Rewrites a file's many small pieces as few large ones. [STORAGE.md](STORAGE.md) |
+| `StorageHealth` | `reads` | yes | Reads whether every extent is safe, once for the cluster |
+| `ClusterCleanup` | `records` | yes | Clears what stopped controllers leave: read leases, their own records, file protocol state |
+| `HistoryPrune` | `records` | yes | Deletes request history past `RequestHistory.RetentionDays` |
+| `MultipartExpiry` | `uploads` | yes | Deletes multipart uploads nobody completed, and staged parts without an upload |
+| `ExtentCleanup` | `extents` | yes | Destroys the content of writes that never committed, and retained content nothing refers to |
+| `UnreferencedFiles` | `files` | yes | Counts extents without a database row. Deletes nothing |
+| `BackupRetention` | `backups` | yes | Deletes expired backups |
+| `SnapshotSchedule` | `snapshots` | yes | Takes the snapshot a snapshot schedule asks for and applies its keep rules |
+| `SnapshotMaintenance` | `snapshots` | yes | Starts due snapshot schedules, deletes expired snapshots, and measures `ExclusiveBytes` |
+| `VersionRetention` | `versions` | yes | Deletes the versions that containers' retention settings no longer keep. [VERSIONING.md](VERSIONING.md) |
+| `ManifestPass` | `records` | yes | Writes queued manifest records to storage |
+| `StructuredSnapshotPickup` | `values` | yes | Writes the storage copies of structured values that a stopped controller did not write |
+| `AnalyticsRetention` | `records` | yes | Deletes analytics data past its retention |
 | `Repair` | `extents` | no | Restores the shards an extent lost |
 | `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge` | `extents` | yes | The other [storage jobs](#storage-jobs) |
 
@@ -3539,7 +3561,7 @@ A `Rename` job that is running:
 | Field | Meaning |
 |---|---|
 | `Id` | Identifier, prefix `job_` |
-| `Kind` | `Rename`, `DeferredDelete`, `ExpirySweep`, or a storage kind: `Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge` |
+| `Kind` | One of the kinds above |
 | `State` | `Queued`, `Running`, `Completed`, `Failed`, or `Cancelled` |
 | `Priority` | Higher runs first among the due jobs of a kind |
 | `ParentJobId` | The job this one belongs to (a storage job's single extents), or null |
@@ -3551,7 +3573,7 @@ A `Rename` job that is running:
 | `NodeId` | The node the job is about, if any: for a storage job, the storage node |
 | `Payload` | The kind's own parameters and results (below) |
 | `Cursor` | Where the job resumes, base64, opaque. Saved after each batch, so a controller that takes the job over goes on from the last committed batch |
-| `Unit` | What the units count: `keys`, `objects`, or `extents` |
+| `Unit` | What the units count, as in the table of kinds |
 | `UnitsDone`, `UnitsTotal` | Units done, and in all (0 when the kind does not know in advance) |
 | `BytesDone`, `BytesTotal` | Bytes done, and in all (0 when the kind does not count bytes or does not know in advance) |
 | `Progress` | Fraction done, 0 to 1, from the units (or bytes) done and in all; 0 when the total is not known, 1 once `Completed` |
@@ -3569,6 +3591,14 @@ A `Rename` job that is running:
 | `Rename` | `OldPrefixBase64`, `NewPrefixBase64` (the folder's path before and after its latest move, base64, each ending in `/`), `Moves` (how many times the folder moved while the job was open; each move restarts the job with the newest prefixes), `Rewritten` (stored keys rewritten: current rows, versions, and delete markers, so it can exceed `UnitsDone`), `Batches` |
 | `DeferredDelete` | `KeyBase64` (the object's last name), `SizeBytes` |
 | `ExpirySweep` | `Expired` (objects the pass reclaimed) |
+| `Backup`, `BackupDelete` | `BackupId`, `Name`; for `Backup` also `IncludeVersions` |
+| `Restore` | `BackupId`, `Request`, `Targets`, `Result` (the counts so far) |
+| `Clone` | `SourceContainer`, `SnapshotId`, `Snapshot`, `DropSnapshot`, `Failed` |
+| `SnapshotDelete` | `SnapshotId`, `Name`, `Expired` |
+| `ContainerDelete` | `Container`, `Force` |
+| `SnapshotSchedule` | `Schedule`, `Name` (of the snapshot), and `Error` when the run was refused |
+| `StorageHealth` | `Health` (the storage health), `Seconds` |
+| `UnreferencedFiles` | `Files`, `Bytes` |
 | Storage kinds | `Reason`, `FailedExtents`, and when they apply `VolumeId`, `PolicyId`, `RebalancePlanId`, `ExtentId` ([Storage jobs](#storage-jobs) has the values) |
 
 The list takes the [usual parameters](#listing-and-paging) and the filters `kind`, `state`, `container` (name), `tenantId`,
@@ -3578,10 +3608,11 @@ PascalCase: `Kind`, `State`, `Container`, `TenantId`, `ParentJobId`, `ScheduleId
 `Ordering`, `CreatedAfterUtc`, `CreatedBeforeUtc`.
 
 Open jobs (`Queued`, `Running`, `Failed`) stay listed until they finish. A `Completed` or `Cancelled` job stays listed for
-`Jobs.RetentionHours` (default 168) and is then removed; reading it afterwards is `404 NotFound`.
+`Jobs.RetentionHours` (default 168) and is then removed; reading it afterwards is `404 NotFound`. A schedule's run that found nothing
+to do is removed after an hour.
 
 `cancel` answers the job. A queued or failed job is `Cancelled` at once; a running one gets `CancelRequested` and its controller stops
-it after the batch in hand. A kind that cannot be cancelled (`Rename`, `DeferredDelete`, `Repair`: each would leave its work half
+it after the batch in hand. A kind that cannot be cancelled (`Rename` or `BackupDelete`, for example: each would leave its work half
 done) and a job that is already `Completed` or `Cancelled` are `409 Conflict`. `retry` queues a `Failed` job again from its last
 committed batch, with `Attempts` back at 0, and answers `202` with the job. A job that is not `Failed` is `409 Conflict` ("only a
 Failed job is retried. A Queued or Running job goes on by itself."). A storage job follows the storage rules instead: `retry` also
@@ -3656,8 +3687,9 @@ open job is not a fault; a lag that grows while no batch completes is ([STORAGE.
 
 A schedule enqueues an ordinary job of its kind every interval, or at each time its cron expression names, once for the whole cluster
 (whichever controller looks first; each looks every `Jobs.SchedulerIntervalMs`). A schedule that is due while its last run is still open
-does not enqueue a second one and counts the miss in `Skipped`. Schedules come from the kinds and their settings: today there is one,
-`expiry-sweep`, which runs a pass of the expiry sweep every `Expiry.SweepIntervalSeconds` while `Expiry.SweeperEnabled` is on.
+does not enqueue a second one and counts the miss in `Skipped`. If that run is `Failed`, it is queued again. Schedules come from
+the kinds and their settings: [JOBS.md](JOBS.md#schedules) lists them. For example, `expiry-sweep` runs a pass of the expiry sweep every
+`Expiry.SweepIntervalSeconds` while `Expiry.SweeperEnabled` is on.
 
 ```bash
 curl 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules'
@@ -3740,7 +3772,7 @@ stays as it was. When a run is still open, that run is returned instead of a new
 ### Liveness
 
 `GET /v1.0/admin/jobs/liveness` lists this controller's hosted loops that are not jobs (the job scheduler and monitor, the file
-protocols' handle lease renewal, and the like), each as it last reported itself. Each controller answers for its own loops only.
+protocols' handle lease renewal, and [others](JOBS.md#liveness-loops)), each as it last reported itself. Each controller answers for its own loops only.
 
 ```json
 [
@@ -3775,7 +3807,7 @@ protocols' handle lease renewal, and the like), each as it last reported itself.
 |---|---|
 | `Name`, `Description` | The loop, unique on the controller (`jobs.scheduler`, `jobs.monitor`, `files.handle-lease`, ...), and what it does |
 | `State` | `Healthy` (ticked within its expected interval, and its last tick did not fail), `Degraded` (its last tick failed, or it has not ticked for more than two expected intervals), `Stalled` (no tick for three expected intervals or more), or `Stopped` (its service was disposed) |
-| `ExpectedIntervalMs` | Milliseconds between ticks the loop expects |
+| `ExpectedIntervalMs` | Milliseconds between ticks the loop expects. 0 for a loop that waits for events: it is `Healthy` however long nothing comes |
 | `RegisteredUtc`, `LastTickUtc` | When it registered, and when it last ticked (null if never) |
 | `SecondsSinceTick` | Seconds since its last tick, or since it registered when it never ticked. Also the gauge `pepperx.liveness.seconds_since_tick` |
 | `Ticks`, `Failures`, `LastError` | Ticks since it registered, ticks that failed, and the last failure's message (cleared by a tick that succeeds) |

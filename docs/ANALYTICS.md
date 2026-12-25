@@ -265,7 +265,7 @@ when usage is flat or shrinking.
 | Counted against `MaxMemoryBytes` | No. Analytics can never cause an eviction or an `OOM` refusal | Not applicable |
 | Reported as | `AnalyticsBytes` and `AnalyticsMaxBytes` in `GET /v1.0/admin/memory`, beside the request-history counts; `StoredBytes` and `MaxBytes` in the catalog | `StoredBytes` in the catalog |
 | Restart | Lost, like the data | Kept. A controller reads back its own open buckets on start, so a restart mid-hour neither drops nor double counts |
-| Pruning | By the bound and by retention | The janitor deletes each tier's buckets past its retention, and slow requests past `SlowRequestRetentionDays` |
+| Pruning | By the bound and by retention | The `analytics-retention` schedule deletes each tier's buckets past its retention, and slow requests past `SlowRequestRetentionDays` |
 
 Sizing in Memory mode: 50 active series at about 350 bytes a row is about 27 MB for 26 hours of
 1-minute buckets, and the coarser tiers add under 10 MB. The default 64 MiB covers a typical controller.

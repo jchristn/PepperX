@@ -215,7 +215,7 @@ client's next uncached read.
 Every controller with `Smb.Enabled` serves every share. Put them behind DNS or a TCP load balancer that keeps a client on
 one controller (SMB is one long TCP connection). Each listener registers an instance in the shared state store and renews
 it every third of `Files.LockLeaseSeconds`. When a controller dies its opens, locks, oplocks, and leases stay until that
-lease lapses, then another controller's janitor releases them, and clients reconnecting elsewhere can open the files.
+lease lapses, then the `cluster-cleanup` schedule releases them, and clients reconnecting elsewhere can open the files.
 Set `Smb.AccountKey` the same on every controller.
 
 ## Memory mode

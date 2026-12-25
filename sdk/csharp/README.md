@@ -816,8 +816,7 @@ check `State`. It throws `TimeoutException` after `timeout`, when you give one.
 `Enumerate...Async` methods return one page and take a query (`StorageNodeQuery`, `StorageVolumeQuery`, `StorageJobQuery`, ...).
 `AllStorageNodesAsync`, `AllStorageVolumesAsync`, `AllStorageJobsAsync`, `AllJobsAsync`, `AllRebalanceMovesAsync`, `AllUnreadableObjectsAsync`, and `AllOrphanShardsAsync` read every page.
 
-Every background job, whatever its kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the storage kinds `Repair`, `Drain`,
-`Reprotect`, `Rebalance`, `OrphanPurge`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+Every background job, whatever its kind (`Backup`, `Clone`, `ContainerDelete`, `Rename`, and the others of `GET /v1.0/admin/jobs/kinds`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
 `ListJobsAsync` sends a `JobQuery` (`Kind`, `State`, `Container`, `TenantId`, `ParentJobId`, `ScheduleId`, and the paging fields) in
 the query string, `EnumerateJobsAsync` sends it as a body, and `AllJobsAsync` reads every page. `ReadJobAsync` reads one (null when
 there is none), `CancelJobAsync` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `RetryJobAsync`

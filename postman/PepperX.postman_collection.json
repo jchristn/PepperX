@@ -25069,7 +25069,8 @@
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
                       "const kinds = pm.response.json();",
                       "pm.test('Is an array of kinds', function () { pm.expect(kinds).to.be.an('array'); kinds.forEach(function (k) { pm.expect(k.Kind).to.be.a('string'); pm.expect(k.Cancellable).to.be.a('boolean'); pm.expect(k.Storage).to.be.a('boolean'); }); });",
-                      "pm.test('A rename cannot be cancelled', function () { const r = kinds.find(function (k) { return k.Kind === 'Rename'; }); if (r) { pm.expect(r.Cancellable).to.eql(false); } });"
+                      "pm.test('A rename cannot be cancelled', function () { const r = kinds.find(function (k) { return k.Kind === 'Rename'; }); if (r) { pm.expect(r.Cancellable).to.eql(false); } });",
+                      "pm.test('Backups, clones, and deletes are kinds', function () { const names = kinds.map(function (k) { return k.Kind; }); pm.expect(names).to.include.members(['Clone', 'SnapshotDelete', 'ContainerDelete', 'ClusterCleanup']); });"
                     ]
                   }
                 }
@@ -25881,7 +25882,8 @@
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
                       "const loops = pm.response.json();",
-                      "pm.test('Is an array of loops', function () { pm.expect(loops).to.be.an('array'); loops.forEach(function (l) { pm.expect(l.Name).to.be.a('string'); pm.expect(['Healthy', 'Degraded', 'Stalled', 'Stopped']).to.include(l.State); }); });"
+                      "pm.test('Is an array of loops', function () { pm.expect(loops).to.be.an('array'); loops.forEach(function (l) { pm.expect(l.Name).to.be.a('string'); pm.expect(['Healthy', 'Degraded', 'Stalled', 'Stopped']).to.include(l.State); }); });",
+                      "pm.test('A loop has an interval, or 0 when it waits for events', function () { loops.forEach(function (l) { pm.expect(l.ExpectedIntervalMs).to.be.at.least(0); }); pm.expect(loops.map(function (l) { return l.Name; })).to.include('jobs.scheduler'); });"
                     ]
                   }
                 }

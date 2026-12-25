@@ -324,7 +324,7 @@ higher limit or a quieter time for its schedule.
 
 The copy in step 4 runs against a fixed view of the data and takes as long as the metadata needs; only the fence holds
 writers back. While a capture of a container runs, the reclaimer keeps every extent of that container, so nothing the
-snapshot's instant includes is destroyed before its entry exists; the janitor releases what it kept afterward.
+snapshot's instant includes is destroyed before its entry exists; the `extent-cleanup` schedule releases what it kept afterward.
 
 A node that stops responding in the moment it holds the fence keeps the container's writers waiting until PostgreSQL
 notices that its connection is gone, or until their own timeouts.
@@ -347,7 +347,7 @@ ends up holding a full second copy.
 | Figure | Where | Meaning |
 |---|---|---|
 | `TotalBytes` | The snapshot record | The logical size of the snapshot's current objects |
-| `ExclusiveBytes` | The snapshot record | What deleting this snapshot would free: extents no other snapshot, backup, or live object holds. Computed by the janitor at most every `Snapshots.ExclusiveBytesIntervalSeconds` (default 3600), up to ten snapshots per pass; `null` until first computed, with `ExclusiveBytesUtc` saying when |
+| `ExclusiveBytes` | The snapshot record | What deleting this snapshot would free: extents no other snapshot, backup, or live object holds. Computed by the `snapshot-maintenance` schedule at most every `Snapshots.ExclusiveBytesIntervalSeconds` (default 3600), up to ten snapshots per pass; `null` until first computed, with `ExclusiveBytesUtc` saying when |
 | `SnapshotExclusiveBytes` | `GET /v1.0/containers/{c}/snapshot-space` | Bytes only the container's snapshots hold: what deleting every one of them would free |
 | `SharedBytes` | `GET /v1.0/containers/{c}/snapshot-space` | Bytes the container's snapshots share with live data (current objects, noncurrent versions, and current structured snapshot files) |
 | `LiveBytes` | `GET /v1.0/containers/{c}/snapshot-space` | The container's live bytes |
@@ -496,6 +496,9 @@ Polling `GET /v1.0/containers/{clone}/clone` is the main way to wait; each SDK w
 record when `Ready` and throws on `Failed` or a timeout. `Wait: true` is bounded by the client's timeout; a client that
 gives up leaves the copy running, and a retry of the clone answers `409 Conflict` because the container exists.
 
+**A clone is a job** (`Clone`, [JOBS.md](JOBS.md)). If the controller copying it dies, another one goes on from the last page. Cancelling
+the job marks the clone `Failed`; delete its container.
+
 **What is copied.** Every current object of the snapshot, with its labels, tags, attributes, and absolute expiry (keys
 already past it are left out). A string keeps its metadata object; in Durable mode a structured value does not, as in a
 [backup restore](BACKUPS.md#limitations-and-recorded-deviations). Strings are written into new files of the clone's own, whose headers
@@ -571,20 +574,20 @@ Schedule names are 1 to 64 letters, digits, `.`, `_`, or `-`, and start with a l
 `<schedule>-<yyyyMMdd-HHmmss>` and then applies the keep rules to that schedule's snapshots only. The rules combine: a
 snapshot any rule keeps is kept, and the rest of the schedule's snapshots are deleted. With no keep rule, every snapshot
 the schedule takes stays until its own expiry or deletion; leave the rules out to keep everything. A manual snapshot is never pruned by a schedule. A run that
-fails records `LastError` on the schedule (`GET .../snapshot-schedules/{name}`), and the next run comes at the next
-cron time. Runs missed while no controller was running are taken as one run, at the next maintenance pass. Deleting a schedule leaves the snapshots it took.
+fails records `LastError` on the schedule (`GET .../snapshot-schedules/{name}`). If a limit or a setting refused it, the next run comes at the
+next cron time; after any other error the run is tried again after a pause, under the same name, and a run that comes due meanwhile joins it. Runs missed while no controller was running are taken as one run, at the next maintenance pass. Deleting a schedule leaves the snapshots it took.
 
 A `PUT` replaces a schedule of the same name, keep rules included; `"CreateOnly": true` refuses instead (`409 Conflict`). To
 see what a change of keep rules would delete, `POST` the same body to `.../snapshot-schedules/{name}/preview`: it saves
 nothing and names the snapshots the next run would delete, with the least space that frees.
 
-**Who runs them.** Schedules, keep rules, and expiry run in the janitor's snapshot maintenance, every
-`Cluster.JanitorIntervalSeconds`, on every controller. In Durable mode each due run is claimed in PostgreSQL, so exactly
-one controller takes it. The same pass marks `Failed` the captures and clone copies whose controller stopped (after
+**Who runs them.** The `snapshot-maintenance` schedule runs every `Cluster.JanitorIntervalSeconds`, once for the cluster, and starts a
+`SnapshotSchedule` job for each schedule that is due. If the controller dies, another one finishes the run: there is one snapshot of
+it. The same pass deletes expired snapshots, marks `Failed` the captures whose controller stopped (after
 `Snapshots.StaleJobSeconds`, default 900) and refreshes `ExclusiveBytes`. With `Snapshots.Enabled` false, schedules do
 not run, but expiry still does.
 
-**Deleting** a snapshot removes its entries and manifest; the reclaimer then destroys the extents that nothing else holds.
+**Deleting** a snapshot removes its entries and manifest; a `SnapshotDelete` job then destroys the extents that nothing else holds.
 
 ---
 
