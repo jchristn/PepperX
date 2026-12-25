@@ -16,7 +16,7 @@ namespace Test.Shared.Suites
     /// remove, rename, links, byte ranges, commit, validation, errors, and the internal state routes. Runs in Durable and
     /// Memory mode; Memory skips what it does not keep.
     /// </summary>
-    public static class FsApiSuite
+    public static partial class FsApiSuite
     {
         #region Public-Members
 
@@ -415,6 +415,7 @@ namespace Test.Shared.Suites
                 })
             };
 
+            cases.InsertRange(7, ListingCases());
             return new TestSuiteDescriptor(SuiteId, "Node filesystem REST API (FP6)", cases);
         }
 
