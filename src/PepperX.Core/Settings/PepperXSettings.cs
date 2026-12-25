@@ -138,6 +138,21 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// The unified job framework: leases, polling, retries, retention, and schedules (FILE_PROTOCOLS_PLAN.md F27). Never null.
+        /// </summary>
+        public JobsSettings Jobs
+        {
+            get
+            {
+                return _Jobs;
+            }
+            set
+            {
+                _Jobs = value ?? new JobsSettings();
+            }
+        }
+
+        /// <summary>
         /// NFS on a node (FP7): listeners, versions, TLS, PROXY protocol, limits, and the grace period after a node holding
         /// NFS state fails. Never null.
         /// </summary>
@@ -317,6 +332,7 @@ namespace PepperX.Core.Settings
         private BackupSettings _Backups = new BackupSettings();
         private SnapshotSettings _Snapshots = new SnapshotSettings();
         private FilesSettings _Files = new FilesSettings();
+        private JobsSettings _Jobs = new JobsSettings();
         private NfsSettings _Nfs = new NfsSettings();
         private SmbSettings _Smb = new SmbSettings();
         private NotificationSettings _Notifications = new NotificationSettings();
@@ -419,6 +435,7 @@ namespace PepperX.Core.Settings
             if (!_Backups.Validate(out error)) return false;
             if (!_Snapshots.Validate(out error)) return false;
             if (!_Files.Validate(out error)) return false;
+            if (!_Jobs.Validate(out error)) return false;
             if (!_Nfs.Validate(out error)) return false;
             if (!ValidateNfsPorts(out error)) return false;
             if (!_Smb.Validate(out error)) return false;

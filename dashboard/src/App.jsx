@@ -25,6 +25,7 @@ import ContainerLineageView from '@views/ContainerLineageView.jsx';
 import ContainerSnapshotsView from '@views/ContainerSnapshotsView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
 import HomeView from '@views/HomeView.jsx';
+import JobsView from '@views/JobsView.jsx';
 import KeyRenamesView from '@views/KeyRenamesView.jsx';
 import NfsExportsView from '@views/NfsExportsView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
@@ -97,6 +98,7 @@ export default function App() {
           </Route>
           <Route path="cluster" element={<ClusterView />} />
           <Route path="cluster/storage-nodes/:id" element={<StorageNodeView />} />
+          <Route path="jobs" element={<JobsView />} />
           <Route path="storage" element={<SectionLayout section={SECTIONS.storage} />}>
             <Route index element={<Navigate to={tabPath('storage', 'overview')} replace />} />
             <Route path="overview" element={<StorageOverviewView />} />

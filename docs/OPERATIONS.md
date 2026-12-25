@@ -116,7 +116,8 @@ change settings in it by hand. Storage nodes have their own file and variables
 | `PEPPERX_REST_TRUSTED_PROXIES`, `PEPPERX_S3_TRUSTED_PROXIES`, `PEPPERX_WS_TRUSTED_PROXIES`, `PEPPERX_MCP_HTTP_TRUSTED_PROXIES` | `Rest.TrustedProxies`, `S3.TrustedProxies`, `Websocket.TrustedProxies`, `Mcp.HttpTrustedProxies` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#forwarded-client-addresses-on-http)) |
 | `PEPPERX_TELEMETRY_ENABLED`, `PEPPERX_TELEMETRY_OTLP_ENDPOINT`, `PEPPERX_TELEMETRY_OTLP_PROTOCOL` | `Telemetry.*` ([TELEMETRY.md](TELEMETRY.md)) |
 | `PEPPERX_ANALYTICS_ENABLED` | `Analytics.Enabled` ([ANALYTICS.md](ANALYTICS.md)) |
-| `PEPPERX_EXPIRY_SWEEPER_ENABLED`, `PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS`, `PEPPERX_EXPIRY_SWEEP_BATCH_SIZE` | `Expiry.*` |
+| `PEPPERX_EXPIRY_SWEEPER_ENABLED`, `PEPPERX_EXPIRY_SWEEP_INTERVAL_SECONDS`, `PEPPERX_EXPIRY_SWEEP_BATCH_SIZE` | `Expiry.*`: the defaults of the `expiry-sweep` schedule and the size of a sweep batch ([JOBS.md](JOBS.md#schedules)) |
+| `PEPPERX_JOBS_LEASE_SECONDS`, `PEPPERX_JOBS_POLL_MS`, `PEPPERX_JOBS_MAX_ATTEMPTS`, `PEPPERX_JOBS_BACKOFF_BASE_SECONDS`, `PEPPERX_JOBS_BACKOFF_MAX_SECONDS`, `PEPPERX_JOBS_RETENTION_HOURS`, `PEPPERX_JOBS_SCHEDULER_INTERVAL_MS`, `PEPPERX_JOBS_SUMMARY_INTERVAL_SECONDS` | `Jobs.*`: leases, retries, retention, and the scheduler of background jobs ([JOBS.md](JOBS.md#settings)) |
 | `PEPPERX_NOTIFICATIONS_ENABLED` | `Notifications.Enabled` |
 | `PEPPERX_RESP_SCRIPTING_*` | `Resp.Scripting.*`: whether Lua scripts run, on which protocols, and their limits ([RESP_API.md](RESP_API.md#settings-and-limits) lists the variables) |
 | `PEPPERX_BACKUP_RETENTION_DAYS`, `PEPPERX_BACKUP_MAX_BACKUPS` | `Backups.*` ([BACKUPS.md](BACKUPS.md)) |

@@ -383,11 +383,15 @@ await using (PepperXWebsocketClient client = new PepperXWebsocketClient("ws://12
 }
 ```
 
-Event types are `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` for
+Event types are `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, `Modified`, and `Renamed` for
 objects, and `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for a
 container's snapshots and clones. A few things to know:
 
 - Delivery is at-most-once with no replay, and events fan out across every controller in the cluster.
+- `Renamed` is one event per rename, also for a folder with everything under it: `Key` is the new key and `PreviousKey`
+  the old one (a folder's keys end in `/`). A previous key that is not valid UTF-8 arrives as `PreviousKey` null with
+  `PreviousKeyBase64`; `PreviousKeyBytes` gives the bytes either way. A rename that replaced a target also sends
+  `Deleted` for the target.
 - `SubscribeAsync` returns before the subscription's first notification arrives.
 - Subscriptions end when the connection closes. A connection holds at most 32 subscriptions by
   default, and `SubscribeAsync` throws a `BadRequest` when notifications are disabled on the controller.
@@ -580,16 +584,14 @@ List<byte[]?> exact = keys.AsBytesList();
 ```
 
 **The empty key.** On the command interface, `""` is the empty key and null means a keyless command,
-so `ExecuteCommandAsync("app", "", "SET", "v")` sets the empty key and `ExecuteCommandAsync("app",
-null, "DBSIZE")` runs without a key. Both clients send the key in the request body (REST) or the
-envelope and body (WebSockets), so `""` is never dropped. The REST, WebSocket, S3, and MCP object
-operations cannot address the empty key: the server refuses it with a `PepperXException` whose
-message is "The empty key is reachable only over RESP and the command interface." Listings still
-return it as `Key` `""`.
+so `ExecuteCommandAsync("app", null, "DBSIZE")` runs without a key. Both clients send the key in the
+request body (REST) or the envelope and body (WebSockets), so `""` is never dropped. Keys must be file
+paths (F15), so the server refuses the empty key on every protocol: `ExecuteCommandAsync("app", "",
+"SET", "v")` fails with `InvalidKey`, and the REST, WebSocket, S3, and MCP object operations refuse it
+with a `PepperXException` whose message is "Keys must be file paths, so the empty key is refused on
+every protocol."
 
 ```csharp
-await client.ExecuteCommandAsync("app", "", "SET", "first");
-string? value = (await client.ExecuteCommandAsync("app", "", "GET")).AsString();
 await client.ReadObjectAsync("app", "");   // throws PepperXException (400)
 ```
 
@@ -812,7 +814,31 @@ Console.WriteLine(done.State == StorageJobStateEnum.Completed ? "drained" : "sto
 check `State`. It throws `TimeoutException` after `timeout`, when you give one.
 
 `Enumerate...Async` methods return one page and take a query (`StorageNodeQuery`, `StorageVolumeQuery`, `StorageJobQuery`, ...).
-`AllStorageNodesAsync`, `AllStorageVolumesAsync`, `AllStorageJobsAsync`, `AllRebalanceMovesAsync`, `AllUnreadableObjectsAsync`, and `AllOrphanShardsAsync` read every page.
+`AllStorageNodesAsync`, `AllStorageVolumesAsync`, `AllStorageJobsAsync`, `AllJobsAsync`, `AllRebalanceMovesAsync`, `AllUnreadableObjectsAsync`, and `AllOrphanShardsAsync` read every page.
+
+Every background job, whatever its kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the storage kinds `Repair`, `Drain`,
+`Reprotect`, `Rebalance`, `OrphanPurge`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+`ListJobsAsync` sends a `JobQuery` (`Kind`, `State`, `Container`, `TenantId`, `ParentJobId`, `ScheduleId`, and the paging fields) in
+the query string, `EnumerateJobsAsync` sends it as a body, and `AllJobsAsync` reads every page. `ReadJobAsync` reads one (null when
+there is none), `CancelJobAsync` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `RetryJobAsync`
+queues a `Failed` one again (409 `Conflict` for any other state). `ReadJobSummaryAsync` returns `Pending`, `Failed`, `LagSeconds`, and
+the same for each kind; `ListJobKindsAsync` lists the kind registry (`JobKindInfo`). `ListJobSchedulesAsync`, `ReadJobScheduleAsync`,
+`UpdateJobScheduleAsync` (a `JobScheduleUpdateRequest`: `Enabled`, `IntervalSeconds` or `Cron`, or `Reset` alone), and
+`RunJobScheduleAsync` manage the schedules by identifier or name; `ListLivenessLoopsAsync` lists the liveness loops of the controller.
+The WebSocket client has the same methods (operations `JobList`, `JobRead`, `JobCancel`, `JobRetry`, `JobSummary`, `JobKindList`,
+`JobScheduleList`, `JobScheduleRead`, `JobScheduleUpdate`, `JobScheduleRun`, `LivenessList`).
+
+```csharp
+JobSummary summary = await client.ReadJobSummaryAsync();
+if (summary.Failed > 0)
+{
+    await foreach (Job job in client.AllJobsAsync(new JobQuery { State = JobStateEnum.Failed }))
+        await client.RetryJobAsync(job.Id);
+}
+
+await client.UpdateJobScheduleAsync("expiry-sweep", new JobScheduleUpdateRequest { IntervalSeconds = 600 });
+Job run = await client.RunJobScheduleAsync("expiry-sweep");
+```
 
 ```csharp
 StorageVolumeQuery full = new StorageVolumeQuery { MinFillPercent = 80, FullestFirst = true };

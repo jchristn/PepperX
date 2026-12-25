@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.DataTypes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -18,8 +19,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     {
         #region Private-Members
 
+        private const string _UniqueViolation = "23505";
+        private const string _DeadlockDetected = "40P01";
         private const string _EntryColumns = "e.entry_id, e.object_id, e.name, e.kind, e.symlink_target";
         private readonly NpgsqlDataSource _DataSource;
+
+        private const string _RootColumns = "mode, uid, gid, dos_attributes, accessed_utc, modified_utc, changed_utc, change_counter";
 
         #endregion
 
@@ -144,7 +149,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
             try
             {
-                await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_rename(@cid, @src, @dst);"))
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_rename(@cid, @src, @dst, false);"))
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
@@ -155,6 +160,92 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
             {
                 throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<ExtentCurrentDeleteResult> RenameReplacingAsync(string containerId, string sourcePath, string targetPath, bool targetIsDirectory, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (sourcePath == null) throw new ArgumentNullException(nameof(sourcePath));
+            if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
+            ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
+            string targetKey = targetIsDirectory ? targetPath + "/" : targetPath;
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                try
+                {
+                    // The target's key lock, as a delete of it takes, then its removal and the rename in the same transaction.
+                    await PostgresqlExtentMethods.LockKeyAsync(connection, tx, containerId, targetKey, token).ConfigureAwait(false);
+                    ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, containerId, token).ConfigureAwait(false);
+                    bool unlinked = false;
+                    if (!targetIsDirectory)
+                    {
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pepperx_fs_unlink_name(@cid, @key);", connection, tx))
+                        {
+                            cmd.Parameters.AddWithValue("cid", containerId);
+                            cmd.Parameters.Add(PostgresqlKeys.Param("key", targetPath));
+                            unlinked = (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+                        }
+                    }
+
+                    if (!unlinked && !PostgresqlVersioning.IsVersioned(versioning))
+                    {
+                        // F26: a target a file client holds open is unlinked (its content stays for the handle), not tombstoned.
+                        Extent? removed = null;
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand(PostgresqlExtentMethods.TombstoneSql(false, true), connection, tx))
+                        {
+                            cmd.Parameters.AddWithValue("cid", containerId);
+                            cmd.Parameters.Add(PostgresqlKeys.Param("key", targetKey));
+                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                            {
+                                if (await reader.ReadAsync(token).ConfigureAwait(false)) removed = Converters.ReadExtent(reader);
+                            }
+                        }
+                        if (removed != null)
+                        {
+                            result.Found = true;
+                            result.Deferred = removed.State == ExtentStateEnum.Unlinked;
+                            if (!result.Deferred) result.Reclaimed.Add(removed);
+                            await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, containerId, -1, -removed.SizeBytes, token).ConfigureAwait(false);
+                        }
+                    }
+                    else if (!unlinked)
+                    {
+                        VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
+                            connection, tx, containerId, targetKey, versioning, RetireScopeEnum.LiveOnly, false, false, true, token).ConfigureAwait(false);
+                        if (outcome.ActiveCount > 0)
+                            await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, containerId, -outcome.ActiveCount, -outcome.ActiveBytes, token).ConfigureAwait(false);
+                        PostgresqlVersioning.Record(outcome, versioning);
+                        result.Found = outcome.ActiveCount > 0;
+                        result.Noncurrent = outcome.Retired.Count > 0 ? outcome.Retired[0] : null;
+                        result.Reclaimed = outcome.AllReclaimed();
+                        result.Marker = outcome.Marker;
+                    }
+                    else
+                    {
+                        result.Found = true;
+                    }
+
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pepperx_fs_rename(@cid, @src, @dst, true);", connection, tx))
+                    {
+                        cmd.Parameters.AddWithValue("cid", containerId);
+                        cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
+                        cmd.Parameters.Add(PostgresqlKeys.Param("dst", targetPath));
+                        await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    }
+                    await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                    return result;
+                }
+                catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
+                {
+                    throw PostgresqlNamespaceErrors.Translate(ex, null)!;
+                }
+                catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected)
+                {
+                    throw new PepperX.Core.Exceptions.ConcurrentModificationException("A concurrent change to '" + RedisKeyCodec.Display(targetPath) + "' occurred; retry the rename.");
+                }
             }
         }
 
@@ -260,6 +351,62 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
         }
 
+        /// <inheritdoc />
+        public async Task<FsRootAttributes?> ReadRootAttributesAsync(string containerId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + _RootColumns + " FROM fs_root_attributes WHERE container_id = @cid;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    return await reader.ReadAsync(token).ConfigureAwait(false) ? ReadRoot(reader) : null;
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<FsRootAttributes> UpdateRootAttributesAsync(string containerId, FsRootAttributes update, DateTime nowUtc, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "INSERT INTO fs_root_attributes AS r (container_id, mode, uid, gid, dos_attributes, accessed_utc, modified_utc, changed_utc, change_counter) " +
+                "SELECT c.id, @mode, @uid, @gid, @dos, @atime, @mtime, @now, 1 FROM containers c WHERE c.id = @cid " +
+                "ON CONFLICT (container_id) DO UPDATE SET mode = COALESCE(@mode, r.mode), uid = COALESCE(@uid, r.uid), gid = COALESCE(@gid, r.gid), " +
+                "dos_attributes = COALESCE(@dos, r.dos_attributes), accessed_utc = COALESCE(@atime, r.accessed_utc), modified_utc = COALESCE(@mtime, r.modified_utc), " +
+                "changed_utc = @now, change_counter = r.change_counter + 1 RETURNING " + _RootColumns + ";"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(new NpgsqlParameter("mode", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)update.Mode ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("uid", NpgsqlTypes.NpgsqlDbType.Bigint) { Value = (object?)update.Uid ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("gid", NpgsqlTypes.NpgsqlDbType.Bigint) { Value = (object?)update.Gid ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("dos", NpgsqlTypes.NpgsqlDbType.Integer) { Value = (object?)update.DosAttributes ?? DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("atime", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = update.AccessedUtc.HasValue ? Utc(update.AccessedUtc.Value) : DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("mtime", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = update.ModifiedUtc.HasValue ? Utc(update.ModifiedUtc.Value) : DBNull.Value });
+                cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) throw new ContainerNotFoundException(containerId);
+                    return ReadRoot(reader);
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task TouchRootAsync(string containerId, DateTime nowUtc, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "INSERT INTO fs_root_attributes AS r (container_id, modified_utc, changed_utc, change_counter) SELECT c.id, @now, @now, 1 FROM containers c WHERE c.id = @cid " +
+                "ON CONFLICT (container_id) DO UPDATE SET modified_utc = GREATEST(r.modified_utc, @now), changed_utc = GREATEST(r.changed_utc, @now), change_counter = r.change_counter + 1;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
         #endregion
 
         #region Internal-Methods
@@ -281,6 +428,31 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 SymlinkTarget = reader.IsDBNull(4) ? null : RedisKeyCodec.Decode(reader.GetFieldValue<byte[]>(4)),
                 Path = path
             };
+        }
+
+        #endregion
+
+
+        #region Private-Methods
+
+        private static FsRootAttributes ReadRoot(NpgsqlDataReader reader)
+        {
+            return new FsRootAttributes
+            {
+                Mode = reader.IsDBNull(0) ? null : reader.GetInt32(0),
+                Uid = reader.IsDBNull(1) ? null : reader.GetInt64(1),
+                Gid = reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                DosAttributes = reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                AccessedUtc = reader.IsDBNull(4) ? null : DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc),
+                ModifiedUtc = reader.IsDBNull(5) ? null : DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc),
+                ChangedUtc = reader.IsDBNull(6) ? null : DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc),
+                ChangeCounter = reader.GetInt64(7)
+            };
+        }
+
+        private static DateTime Utc(DateTime value)
+        {
+            return value.Kind == DateTimeKind.Utc ? value : DateTime.SpecifyKind(value.ToUniversalTime(), DateTimeKind.Utc);
         }
 
         #endregion

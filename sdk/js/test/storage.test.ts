@@ -20,7 +20,7 @@ import {
   storageQueryToWire,
 } from '../src/index.js';
 import type { StorageVolumeQuery, WebSocketLike } from '../src/index.js';
-import { settingsUpdateToWire, toContainer, toServerSettings } from '../src/mappers.js';
+import { settingsUpdateToWire, toContainer, toObjectEvent, toServerSettings } from '../src/mappers.js';
 
 interface Call {
   Name: string;
@@ -28,11 +28,13 @@ interface Call {
   Container?: string;
   Type?: string;
   Request?: Record<string, any>;
+  Query?: Record<string, any>;
   Rest: { Method: string; Path: string };
   Websocket: { Operation: string; Body?: Record<string, any> };
   Status: number;
   Returns?: string;
   Page?: boolean;
+  Array?: boolean;
   MissingIsNull?: boolean;
   MissingIsFalse?: boolean;
 }
@@ -52,7 +54,7 @@ function argumentsOf(call: Call): unknown[] {
   const args: unknown[] = [];
   if (call.Container) args.push(call.Container);
   if (call.Id) args.push(call.Id);
-  if (call.Type) args.push(Object.fromEntries(Object.entries(call.Request!).map(([name, value]) => [camel(name), value])));
+  if (call.Type) args.push(Object.fromEntries(Object.entries((call.Request ?? call.Query)!).map(([name, value]) => [camel(name), value])));
   else if (call.Request) args.push(call.Request.TolerancePercent);
   if (call.Rest.Path.includes('confirmDataLoss')) args.push({ confirmDataLoss: true });
   return args;
@@ -62,9 +64,10 @@ function invoke(client: PepperXStorageClient, call: Call): Promise<any> {
   return (client as any)[camel(call.Name)](...argumentsOf(call));
 }
 
-function answerOf(call: Call): Record<string, any> | null {
+function answerOf(call: Call): Record<string, any> | Record<string, any>[] | null {
   if (!call.Returns) return null;
   const record = FIXTURE.Records[call.Returns];
+  if (call.Array) return [record];
   return call.Page ? { Success: true, MaxResults: 25, EndOfResults: true, TotalRecords: 1, Objects: [record] } : record;
 }
 
@@ -74,7 +77,11 @@ function checkRecord(value: Record<string, any>, record: Record<string, any>): v
   for (const [name, expected] of Object.entries(record)) {
     const actual = value[camel(name)];
     if (actual instanceof Date) expect(actual).toEqual(new Date(expected));
-    else if (expected && typeof expected === 'object' && !Array.isArray(expected) && !name.endsWith('Context') && name !== 'StorageSettings') {
+    else if (Array.isArray(expected) && expected.length > 0 && typeof expected[0] === 'object') {
+      expect(actual, name).toHaveLength(expected.length);
+      expected.forEach((item, index) => checkRecord(actual[index], item));
+    }
+    else if (expected && typeof expected === 'object' && !Array.isArray(expected) && !name.endsWith('Context') && name !== 'StorageSettings' && name !== 'Payload') {
       checkRecord(actual, expected);
     } else expect(actual, name).toEqual(expected);
   }
@@ -82,7 +89,10 @@ function checkRecord(value: Record<string, any>, record: Record<string, any>): v
 
 function checkResult(call: Call, result: any): void {
   if (!call.Returns) expect(result).toBe(true);
-  else checkRecord(call.Page ? result.objects[0] : result, FIXTURE.Records[call.Returns]);
+  else if (call.Array) {
+    expect(result).toHaveLength(1);
+    checkRecord(result[0], FIXTURE.Records[call.Returns]);
+  } else checkRecord(call.Page ? result.objects[0] : result, FIXTURE.Records[call.Returns]);
 }
 
 interface Captured {
@@ -258,5 +268,26 @@ describe('distributed storage settings', () => {
       DistributedRepairConcurrency: 8,
       DistributedScrubIntervalHours: 24,
     });
+  });
+});
+
+describe('Renamed events (events-renamed.json)', () => {
+  const EVENTS = JSON.parse(readFileSync(new URL('../../fixtures/objects/events-renamed.json', import.meta.url), 'utf-8')) as {
+    Events: Array<{
+      Name: string;
+      Event: Record<string, any>;
+      ExpectedKeyHex: string;
+      ExpectedPreviousKey: string | null;
+      ExpectedPreviousKeyHex: string | null;
+    }>;
+  };
+  const hex = (bytes: Uint8Array | null): string | null => (bytes == null ? null : Buffer.from(bytes).toString('hex'));
+
+  it.each(EVENTS.Events.map((item) => [item.Name, item] as const))('%s', (_name, item) => {
+    const event = toObjectEvent(item.Event);
+    expect(event.eventType).toBe(item.Event.EventType);
+    expect(hex(event.keyBytes)).toBe(item.ExpectedKeyHex);
+    expect(event.previousKey).toBe(item.ExpectedPreviousKey);
+    expect(hex(event.previousKeyBytes)).toBe(item.ExpectedPreviousKeyHex);
   });
 });

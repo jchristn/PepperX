@@ -23,6 +23,13 @@ from .models import (
     ContainerProtectionRequest,
     EnumerationQuery,
     EnumerationResult,
+    Job,
+    JobKindInfo,
+    JobQuery,
+    JobSchedule,
+    JobScheduleUpdateRequest,
+    JobSummary,
+    LivenessLoop,
     OrphanPurgeRequest,
     OrphanShard,
     OrphanShardQuery,
@@ -521,6 +528,117 @@ class StorageMethods:
             if job.state in _ENDED:
                 return job
             time.sleep(_next_delay(job, deadline, timeout, poll_interval))
+
+    def list_jobs(self, query: JobQuery | None = None) -> EnumerationResult[Job]:
+        """List jobs of every kind with the filters in the query string (``GET /v1.0/admin/jobs``). Without
+        ``parent_job_id``, only jobs that are not a part of another are listed. Over WebSockets it is ``JobList``."""
+        query = query or JobQuery()
+        return _page(
+            self._storage(
+                _StorageRequest(
+                    "GET", "/v1.0/admin/jobs" + query.to_query_string(), "JobList", websocket_body=query.to_wire()
+                )
+            ),
+            Job.from_wire,
+        )
+
+    def enumerate_jobs(self, query: JobQuery | None = None) -> EnumerationResult[Job]:
+        """List jobs of every kind (``POST /v1.0/admin/jobs/enumerate``). Unknown members are refused with 400."""
+        return _page(
+            self._storage(
+                _StorageRequest("POST", "/v1.0/admin/jobs/enumerate", "JobList", body=(query or JobQuery()).to_wire())
+            ),
+            Job.from_wire,
+        )
+
+    def iterate_jobs(self, query: JobQuery | None = None) -> Iterator[Job]:
+        """Every job that matches the query, across pages. The query is not modified."""
+        page = replace(query) if query else JobQuery()
+        while True:
+            result = self.enumerate_jobs(page)
+            yield from result.objects
+            if not _next_page(page, result):
+                return
+
+    def read_job(self, id: str) -> Job | None:
+        """Read a job of any kind, or None when it does not exist (``GET /v1.0/admin/jobs/{id}``)."""
+        data = self._storage(
+            _StorageRequest("GET", f"/v1.0/admin/jobs/{_segment(id)}", "JobRead", key=id), missing=True
+        )
+        return None if data is None else Job.from_wire(data)
+
+    def cancel_job(self, id: str) -> Job:
+        """Cancel a job (``POST /v1.0/admin/jobs/{id}/cancel``). A running job stops after the batch in hand. Raises
+        :class:`PepperXError` with 404 when there is no such job, and 409 ``Conflict`` when its kind cannot be cancelled
+        or it is already Completed or Cancelled."""
+        return Job.from_wire(
+            self._storage(_StorageRequest("POST", f"/v1.0/admin/jobs/{_segment(id)}/cancel", "JobCancel", key=id))
+        )
+
+    def retry_job(self, id: str) -> Job:
+        """Queue a Failed job again, from where it stopped (``POST /v1.0/admin/jobs/{id}/retry``; 202 Accepted).
+        Raises :class:`PepperXError` with 404 when there is no such job, and 409 ``Conflict`` when it is not Failed."""
+        return Job.from_wire(
+            self._storage(_StorageRequest("POST", f"/v1.0/admin/jobs/{_segment(id)}/retry", "JobRetry", key=id))
+        )
+
+    def read_job_summary(self) -> JobSummary:
+        """Read the open jobs at a glance (``GET /v1.0/admin/jobs/summary``): pending, failed, lag, and each kind."""
+        return JobSummary.from_wire(self._storage(_StorageRequest("GET", "/v1.0/admin/jobs/summary", "JobSummary")))
+
+    def list_job_kinds(self) -> list[JobKindInfo]:
+        """List the job kinds of the registry (``GET /v1.0/admin/jobs/kinds``)."""
+        data = self._storage(_StorageRequest("GET", "/v1.0/admin/jobs/kinds", "JobKindList"))
+        return [JobKindInfo.from_wire(item) for item in data or []]
+
+    def list_job_schedules(self) -> list[JobSchedule]:
+        """List the job schedules (``GET /v1.0/admin/jobs/schedules``)."""
+        data = self._storage(_StorageRequest("GET", "/v1.0/admin/jobs/schedules", "JobScheduleList"))
+        return [JobSchedule.from_wire(item) for item in data or []]
+
+    def read_job_schedule(self, id_or_name: str) -> JobSchedule | None:
+        """Read a job schedule by identifier (jsc_) or name, or None when it does not exist
+        (``GET /v1.0/admin/jobs/schedules/{idOrName}``)."""
+        data = self._storage(
+            _StorageRequest(
+                "GET", f"/v1.0/admin/jobs/schedules/{_segment(id_or_name)}", "JobScheduleRead", key=id_or_name
+            ),
+            missing=True,
+        )
+        return None if data is None else JobSchedule.from_wire(data)
+
+    def update_job_schedule(self, id_or_name: str, request: JobScheduleUpdateRequest) -> JobSchedule:
+        """Change a job schedule (``PUT /v1.0/admin/jobs/schedules/{idOrName}``): enable or disable it, set its interval
+        or its cron expression, or return it to its defaults. Raises :class:`PepperXError` with 400 when the change is
+        empty, gives both an interval and a cron expression, or a value is malformed or out of range, and 404 when there
+        is no such schedule."""
+        return JobSchedule.from_wire(
+            self._storage(
+                _StorageRequest(
+                    "PUT",
+                    f"/v1.0/admin/jobs/schedules/{_segment(id_or_name)}",
+                    "JobScheduleUpdate",
+                    key=id_or_name,
+                    body=request.to_wire(),
+                )
+            )
+        )
+
+    def run_job_schedule(self, id_or_name: str) -> Job:
+        """Run a job schedule now (``POST /v1.0/admin/jobs/schedules/{idOrName}/run``; 202 Accepted): the job it
+        enqueued."""
+        return Job.from_wire(
+            self._storage(
+                _StorageRequest(
+                    "POST", f"/v1.0/admin/jobs/schedules/{_segment(id_or_name)}/run", "JobScheduleRun", key=id_or_name
+                )
+            )
+        )
+
+    def list_liveness_loops(self) -> list[LivenessLoop]:
+        """List the liveness loops of the controller that answers (``GET /v1.0/admin/jobs/liveness``)."""
+        data = self._storage(_StorageRequest("GET", "/v1.0/admin/jobs/liveness", "LivenessList"))
+        return [LivenessLoop.from_wire(item) for item in data or []]
 
     def create_rebalance_plan(self, tolerance_percent: int | None = None) -> RebalancePlan:
         """Work out how to even out the volumes (``POST /v1.0/admin/storage/rebalance/plans``). Nothing moves. Read the
@@ -1046,6 +1164,120 @@ class AsyncStorageMethods:
             if job.state in _ENDED:
                 return job
             await asyncio.sleep(_next_delay(job, deadline, timeout, poll_interval))
+
+    async def list_jobs(self, query: JobQuery | None = None) -> EnumerationResult[Job]:
+        """List jobs of every kind with the filters in the query string (``GET /v1.0/admin/jobs``). Without
+        ``parent_job_id``, only jobs that are not a part of another are listed. Over WebSockets it is ``JobList``."""
+        query = query or JobQuery()
+        return _page(
+            await self._storage(
+                _StorageRequest(
+                    "GET", "/v1.0/admin/jobs" + query.to_query_string(), "JobList", websocket_body=query.to_wire()
+                )
+            ),
+            Job.from_wire,
+        )
+
+    async def enumerate_jobs(self, query: JobQuery | None = None) -> EnumerationResult[Job]:
+        """List jobs of every kind (``POST /v1.0/admin/jobs/enumerate``). Unknown members are refused with 400."""
+        return _page(
+            await self._storage(
+                _StorageRequest("POST", "/v1.0/admin/jobs/enumerate", "JobList", body=(query or JobQuery()).to_wire())
+            ),
+            Job.from_wire,
+        )
+
+    async def iterate_jobs(self, query: JobQuery | None = None) -> AsyncIterator[Job]:
+        """Every job that matches the query, across pages. The query is not modified."""
+        page = replace(query) if query else JobQuery()
+        while True:
+            result = await self.enumerate_jobs(page)
+            for item in result.objects:
+                yield item
+            if not _next_page(page, result):
+                return
+
+    async def read_job(self, id: str) -> Job | None:
+        """Read a job of any kind, or None when it does not exist (``GET /v1.0/admin/jobs/{id}``)."""
+        data = await self._storage(
+            _StorageRequest("GET", f"/v1.0/admin/jobs/{_segment(id)}", "JobRead", key=id), missing=True
+        )
+        return None if data is None else Job.from_wire(data)
+
+    async def cancel_job(self, id: str) -> Job:
+        """Cancel a job (``POST /v1.0/admin/jobs/{id}/cancel``). A running job stops after the batch in hand. Raises
+        :class:`PepperXError` with 404 when there is no such job, and 409 ``Conflict`` when its kind cannot be cancelled
+        or it is already Completed or Cancelled."""
+        return Job.from_wire(
+            await self._storage(_StorageRequest("POST", f"/v1.0/admin/jobs/{_segment(id)}/cancel", "JobCancel", key=id))
+        )
+
+    async def retry_job(self, id: str) -> Job:
+        """Queue a Failed job again, from where it stopped (``POST /v1.0/admin/jobs/{id}/retry``; 202 Accepted).
+        Raises :class:`PepperXError` with 404 when there is no such job, and 409 ``Conflict`` when it is not Failed."""
+        return Job.from_wire(
+            await self._storage(_StorageRequest("POST", f"/v1.0/admin/jobs/{_segment(id)}/retry", "JobRetry", key=id))
+        )
+
+    async def read_job_summary(self) -> JobSummary:
+        """Read the open jobs at a glance (``GET /v1.0/admin/jobs/summary``): pending, failed, lag, and each kind."""
+        return JobSummary.from_wire(
+            await self._storage(_StorageRequest("GET", "/v1.0/admin/jobs/summary", "JobSummary"))
+        )
+
+    async def list_job_kinds(self) -> list[JobKindInfo]:
+        """List the job kinds of the registry (``GET /v1.0/admin/jobs/kinds``)."""
+        data = await self._storage(_StorageRequest("GET", "/v1.0/admin/jobs/kinds", "JobKindList"))
+        return [JobKindInfo.from_wire(item) for item in data or []]
+
+    async def list_job_schedules(self) -> list[JobSchedule]:
+        """List the job schedules (``GET /v1.0/admin/jobs/schedules``)."""
+        data = await self._storage(_StorageRequest("GET", "/v1.0/admin/jobs/schedules", "JobScheduleList"))
+        return [JobSchedule.from_wire(item) for item in data or []]
+
+    async def read_job_schedule(self, id_or_name: str) -> JobSchedule | None:
+        """Read a job schedule by identifier (jsc_) or name, or None when it does not exist
+        (``GET /v1.0/admin/jobs/schedules/{idOrName}``)."""
+        data = await self._storage(
+            _StorageRequest(
+                "GET", f"/v1.0/admin/jobs/schedules/{_segment(id_or_name)}", "JobScheduleRead", key=id_or_name
+            ),
+            missing=True,
+        )
+        return None if data is None else JobSchedule.from_wire(data)
+
+    async def update_job_schedule(self, id_or_name: str, request: JobScheduleUpdateRequest) -> JobSchedule:
+        """Change a job schedule (``PUT /v1.0/admin/jobs/schedules/{idOrName}``): enable or disable it, set its interval
+        or its cron expression, or return it to its defaults. Raises :class:`PepperXError` with 400 when the change is
+        empty, gives both an interval and a cron expression, or a value is malformed or out of range, and 404 when there
+        is no such schedule."""
+        return JobSchedule.from_wire(
+            await self._storage(
+                _StorageRequest(
+                    "PUT",
+                    f"/v1.0/admin/jobs/schedules/{_segment(id_or_name)}",
+                    "JobScheduleUpdate",
+                    key=id_or_name,
+                    body=request.to_wire(),
+                )
+            )
+        )
+
+    async def run_job_schedule(self, id_or_name: str) -> Job:
+        """Run a job schedule now (``POST /v1.0/admin/jobs/schedules/{idOrName}/run``; 202 Accepted): the job it
+        enqueued."""
+        return Job.from_wire(
+            await self._storage(
+                _StorageRequest(
+                    "POST", f"/v1.0/admin/jobs/schedules/{_segment(id_or_name)}/run", "JobScheduleRun", key=id_or_name
+                )
+            )
+        )
+
+    async def list_liveness_loops(self) -> list[LivenessLoop]:
+        """List the liveness loops of the controller that answers (``GET /v1.0/admin/jobs/liveness``)."""
+        data = await self._storage(_StorageRequest("GET", "/v1.0/admin/jobs/liveness", "LivenessList"))
+        return [LivenessLoop.from_wire(item) for item in data or []]
 
     async def create_rebalance_plan(self, tolerance_percent: int | None = None) -> RebalancePlan:
         """Work out how to even out the volumes (``POST /v1.0/admin/storage/rebalance/plans``). Nothing moves. Read the

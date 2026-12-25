@@ -200,6 +200,39 @@ namespace PepperX.Sdk.Models
         /// <summary>Stop storage job <c>Key</c>.</summary>
         StorageJobCancel,
 
+        /// <summary>List jobs of every kind (body: an optional <c>JobQuery</c>).</summary>
+        JobList,
+
+        /// <summary>Read job <c>Key</c>.</summary>
+        JobRead,
+
+        /// <summary>Cancel job <c>Key</c>.</summary>
+        JobCancel,
+
+        /// <summary>Queue Failed job <c>Key</c> again.</summary>
+        JobRetry,
+
+        /// <summary>Read the open jobs by kind and their lag.</summary>
+        JobSummary,
+
+        /// <summary>List the job kinds of the registry.</summary>
+        JobKindList,
+
+        /// <summary>List the job schedules.</summary>
+        JobScheduleList,
+
+        /// <summary>Read job schedule <c>Key</c> (identifier or name).</summary>
+        JobScheduleRead,
+
+        /// <summary>Change job schedule <c>Key</c> (identifier or name).</summary>
+        JobScheduleUpdate,
+
+        /// <summary>Run job schedule <c>Key</c> (identifier or name) now.</summary>
+        JobScheduleRun,
+
+        /// <summary>List the liveness loops of the controller.</summary>
+        LivenessList,
+
         /// <summary>Work out a rebalance plan.</summary>
         RebalancePlanCreate,
 

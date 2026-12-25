@@ -60,6 +60,14 @@ namespace PepperX.Core.Enums
         /// version itself. Invisible to reads, listing, search, and counters, like <see cref="Retained"/>; kept while any
         /// piece references it and reclaimed by the janitor's retained scan when its last reference goes.
         /// </summary>
-        Piece
+        Piece,
+        /// <summary>
+        /// FILE_PROTOCOLS_PLAN.md F26: the current version of an object whose last name was removed while a file client held it
+        /// open. It has no name, so it is invisible to every key-based read, listing, search, <c>SCAN</c>, version listing, and
+        /// counter, exactly like <see cref="Deleting"/>; it stays readable and writable by its object ID through the open handles
+        /// and keeps its content (pieces, extents) until the last handle closes or the owning controller's lease lapses, when the
+        /// deferred-delete reaper moves it to <see cref="Deleting"/>. At most one row per object.
+        /// </summary>
+        Unlinked
     }
 }

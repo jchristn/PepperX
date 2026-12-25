@@ -6,7 +6,7 @@ data-type commands, as tool calls without anyone writing an integration. Built o
 
 This document describes PepperX 0.6.0, which is alpha software.
 
-Two transports, both serving the same 55 tools:
+Two transports, both serving the same 65 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -28,6 +28,7 @@ Two transports, both serving the same 55 tools:
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
 - [Storage](#storage-1)
+- [Jobs](#jobs-1)
 - [File tools](#file-tools)
 - [Arguments and results](#arguments-and-results)
 - [Limits](#limits)
@@ -250,9 +251,9 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 Every object tool that takes `key` also takes `keyBase64`, the key bytes in base64 (standard or URL-safe
 alphabet), for a key that is not valid UTF-8; with both, they must name the same bytes. The schemas
 require only `container` and declare `key` and `keyBase64` as string or `null`; a call with neither is a
-tool error (`key or keyBase64 is required.`). The object tools cannot address the empty key `""` and refuse
-it with a tool error (`The empty key is reachable only over RESP and the command interface.`); use
-`pepperx_command` for it, as the `key` description says. See
+tool error (`key or keyBase64 is required.`). The object tools refuse the empty key `""` with a tool error
+(`Keys must be file paths, so the empty key is refused on every protocol.`); since 0.7.0 (F15)
+`pepperx_command` refuses a write to it too, as RESP does. See
 [binary keys and the empty key](#binary-keys-and-the-empty-key).
 
 ### Object attributes
@@ -343,6 +344,24 @@ All four are read-only. See [Storage](#storage-1).
 | `pepperx_storage_policy_list` | | `maxResults`, `skip`, `continuationToken`. Protection policies |
 | `pepperx_storage_job_list` | | `kind` (`Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`), `state` (`Queued`, `Running`, `Completed`, `Failed`, `Cancelled`), `maxResults`, `skip`, `continuationToken`. Newest first |
 
+### Jobs
+
+Background jobs of every kind, their schedules, and the controller's hosted loops. Four of them change things: `pepperx_job_cancel`,
+`pepperx_job_retry`, `pepperx_job_schedule_update`, and `pepperx_job_schedule_run`. See [Jobs](#jobs-1).
+
+| Tool | Required | Notes |
+|---|---|---|
+| `pepperx_job_list` | | `kind` (`Rename`, `DeferredDelete`, `ExpirySweep`, `Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`), `state` (`Queued`, `Running`, `Completed`, `Failed`, `Cancelled`), `container` (name), `parentJobId`, `scheduleId`, `maxResults`, `skip`, `continuationToken`. Newest first: open jobs, and finished ones for `Jobs.RetentionHours` |
+| `pepperx_job_get` | `id` | One job: state, progress, payload, lease, `Error` |
+| `pepperx_job_cancel` | `id` | Returns the job. A tool error (`Conflict`) for a kind that cannot be cancelled (`Rename`, `DeferredDelete`, `Repair`) or a job already `Completed` or `Cancelled` |
+| `pepperx_job_retry` | `id` | Queues a `Failed` job again from its last committed batch and returns it. A tool error (`Conflict`) for a job that is not `Failed` |
+| `pepperx_job_summary` | | No arguments. `Pending`, `Failed`, and `LagSeconds` (age of the oldest open job), and the same per kind |
+| `pepperx_job_kinds` | | No arguments. The registry: each kind's unit, whether it can be cancelled or retried, its concurrency here, and `Storage` |
+| `pepperx_job_schedule_list` | | No arguments. Every schedule (today `expiry-sweep`): interval or cron, next and last run, and the last result |
+| `pepperx_job_schedule_update` | `schedule` | `schedule` is the schedule's name or `jsc_` identifier. `enabled`, `intervalSeconds` (1 to 2592000), `cron` (five fields, UTC), `reset` (alone: back to the defaults its settings give). Give at least one; not `intervalSeconds` with `cron`. Returns the schedule |
+| `pepperx_job_schedule_run` | `schedule` | Fires the schedule now (its next run stays) and returns the job it enqueued, or the run still open |
+| `pepperx_liveness_list` | | No arguments. This controller's hosted loops that are not jobs (`jobs.scheduler`, `jobs.monitor`, `files.handle-lease`, ...): `State` (`Healthy`, `Degraded`, `Stalled`, `Stopped`), `SecondsSinceTick`, `LastError` |
+
 ### Files
 
 By path, as an agent reasons in paths. See [File tools](#file-tools).
@@ -359,7 +378,7 @@ Objects carry `ExpiresUtc` in write results and metadata when they have an expir
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 55 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 65 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
@@ -488,13 +507,12 @@ Keys are byte strings, as in Redis, and follow the REST rules
   `pepperx_command`, and in each `watch` and `commands` entry of `pepperx_transaction`. `key` and
   `keyBase64` that name different keys, or `keyBase64` that is not valid base64, fail with a tool error.
 - Results that carry such a key have `Key` null and `KeyBase64` with its bytes.
-- `pepperx_command` and `pepperx_transaction` accept the empty key as `"key": ""`; an absent or null
-  `key` means a keyless command. The object tools refuse `""` with a tool error that points to
-  `pepperx_command`.
+- `"key": ""` on `pepperx_command` and `pepperx_transaction` names the empty key; an absent or null
+  `key` means a keyless command. Keys must be file paths (F15), so a command that writes the empty key
+  is refused (`InvalidKey`), and the object tools refuse `""` with a tool error.
 
 ```json
 { "container": "app", "keyBase64": "dXNlcjr/AA==", "command": "GET" }
-{ "container": "app", "key": "", "command": "SET", "arguments": ["v"] }
 ```
 
 ---
@@ -663,7 +681,39 @@ to pass on as it is. When it is not `Healthy`, `pepperx_cluster` with `role` `St
 ```
 
 The results have the shapes of [`REST_API.md`](REST_API.md#storage), one page at a time as described under [Paging](#paging). All four
-work on a Memory-mode controller too, and describe its one in-process storage node.
+work on a Memory-mode controller too and describe its one in-process storage node.
+
+---
+
+## Jobs
+
+Ten tools show and steer background jobs of every kind: `Rename` (a folder rename's rewrite of the stored keys under it), `DeferredDelete`
+(an object unlinked while open, freed once no handle holds it), `ExpirySweep` (a pass of the expiry sweep), and the storage kinds
+(`Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge`). They are the MCP form of the REST [jobs](REST_API.md#jobs) routes, with the
+same results, and work in Durable and Memory mode (a Memory-mode controller renames synchronously, so it has no `Rename` jobs).
+
+Start with `pepperx_job_summary`. `Pending` counts open jobs, `LagSeconds` is the age of the oldest, and a `Failed` count above zero means
+a job stopped after repeated errors; `pepperx_job_list` with `state` `Failed` shows its `Error`, and `pepperx_job_retry` queues it again.
+A folder rename moves the folder at once and leaves a `Rename` job behind: names are correct on every protocol while it runs, so an open
+job is not a fault ([STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs)).
+
+```json
+{ "name": "pepperx_job_list", "arguments": { "kind": "Rename", "state": "Failed" } }
+{ "name": "pepperx_job_retry", "arguments": { "id": "job_mxw2b7q1_Hc0uT4mZp2s" } }
+```
+
+Schedules enqueue recurring jobs once for the cluster. `pepperx_job_schedule_update` changes one by name or `jsc_` identifier:
+`intervalSeconds` and `cron` replace each other, and `reset` alone returns it to its settings.
+
+```json
+{ "name": "pepperx_job_schedule_update", "arguments": { "schedule": "expiry-sweep", "cron": "30 2 * * *" } }
+{ "name": "pepperx_job_schedule_run", "arguments": { "schedule": "expiry-sweep" } }
+```
+
+An unknown job or schedule is a tool error (`NotFound`). A cancel of a kind that cannot be cancelled or of a finished job, and a retry
+of a job that is not `Failed`, are tool errors (`Conflict`); a storage job follows the [storage job](REST_API.md#storage-jobs) rules. A bad
+filter, cron expression, or interval is a tool error (`BadRequest`). `pepperx_liveness_list` answers for the controller that serves the
+call.
 
 ---
 
@@ -842,7 +892,7 @@ tool error (`NotFound: The container does not exist.`). Warden needs `tools/call
 
 **`tools/list` shows only what you could call.** Tools no grant of yours could ever permit are removed, and the
 system administrator tools (`pepperx_stats`, `pepperx_nodes`, `pepperx_memory_*`, `pepperx_cluster`,
-`pepperx_storage_*`) appear only for system administrators. A principal with no role sees an empty list.
+`pepperx_storage_*`, `pepperx_job_*`, `pepperx_liveness_list`) appear only for system administrators. A principal with no role sees an empty list.
 
 **Lists and searches are narrowed.** `pepperx_container_list` and `pepperx_container_enumerate` are answered by
 Warden from its own records (counts and sizes come from the controller) and show only containers you can read; they take

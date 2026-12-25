@@ -44,6 +44,7 @@ import SnapshotsPage from './warden/views/dataPlane/SnapshotsPage.jsx';
 import CapacityPage from './warden/views/dataPlane/CapacityPage.jsx';
 import ClientsPage from './warden/views/dataPlane/ClientsPage.jsx';
 import { ClusterPage, StorageNodePage } from './warden/views/dataPlane/ClusterPages.jsx';
+import JobsPage from './warden/views/dataPlane/JobsPage.jsx';
 import NodeSettingsPage from './warden/views/dataPlane/NodeSettingsPage.jsx';
 import {
   StorageJobsPage,
@@ -108,6 +109,7 @@ export const PAGES = {
   storagePolicies: StoragePoliciesPage,
   storageJobs: StorageJobsPage,
   storageRebalance: StorageRebalancePage,
+  jobs: JobsPage,
   explorer: ApiExplorerView,
   proxy: ProxyView,
   settings: SettingsView,
@@ -193,6 +195,7 @@ export default function App() {
           <Route path="/node/*" element={<ContainerRedirect />} />
           <Route path="/cluster/*" element={<ContainerRedirect />} />
           <Route path="/storage/*" element={<ContainerRedirect />} />
+          <Route path="/jobs" element={<ContainerRedirect />} />
           <Route path="/analytics" element={<ContainerRedirect />} />
           <Route path="/analytics/:tab" element={<ContainerRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />

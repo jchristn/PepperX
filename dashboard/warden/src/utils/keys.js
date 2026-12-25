@@ -11,7 +11,7 @@
 import { bytesToBase64, utf8OrNull } from './valueTypes.js';
 
 /** The server's refusal of the empty key on object routes (D40). */
-export const EMPTY_KEY_MESSAGE = 'The empty key is reachable only over RESP and the command interface.';
+export const EMPTY_KEY_MESSAGE = 'Keys must be file paths, so the empty key is refused on every protocol.';
 
 /**
  * Bytes of a base64 string in the standard or URL-safe alphabet, padding optional. Returns null when the
@@ -242,7 +242,7 @@ export function encodeArguments(byteArgs) {
 
 /**
  * Gate an action that needs a REST object route: the empty key cannot be addressed there (D40), so the
- * action is disabled with a tooltip pointing to the command console. Returns `{ disabled, title }` to
+ * action is disabled with a tooltip saying keys must be file paths (F15). Returns `{ disabled, title }` to
  * spread onto an ActionMenu item or a button (empty for any other key).
  */
 export function emptyKeyGate(ref, t) {

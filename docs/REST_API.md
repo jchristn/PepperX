@@ -40,6 +40,7 @@ and so on) looks like when you read or write it is described once, in
 - [Key renames](#key-renames)
 - [SMB shares and accounts](#smb-shares-and-accounts)
 - [Storage](#storage)
+- [Jobs](#jobs)
 - [Memory (Memory mode)](#memory-memory-mode)
 - [Request history](#request-history)
 - [Analytics](#analytics)
@@ -120,13 +121,14 @@ value returns:
 ```json
 {
   "Error": "BadRequest",
-  "Message": "The empty key is reachable only over RESP and the command interface.",
+  "Message": "Keys must be file paths, so the empty key is refused on every protocol.",
   "StatusCode": 400
 }
 ```
 
-Use [`/command`](#post-v10containerscontainercommandkeykey) with `"Key": ""` to read, write, or delete
-it. Listings and searches still return it, as `"Key": ""`.
+Since 0.7.0 (F15) the empty key is refused on every protocol, RESP and the command interface included:
+it cannot be a file path. The upgrade renamed an empty key stored by 0.6.x to `_` and recorded it in
+`GET /v1.0/admin/key-renames`, so listings and searches no longer return it.
 
 **Order.** Listings ordered by key (`KeyAscending`, `KeyDescending`) use unsigned byte order in both
 modes, as Redis and PostgreSQL `bytea` do: uppercase sorts before lowercase, and `""` sorts first. The
@@ -1173,10 +1175,11 @@ individually; that is set over RESP or the [command interface](#command-interfac
 - **Clock.** In Durable mode expiry is evaluated against the PostgreSQL server's clock, which all
   controllers share, so controllers never disagree about it. In Memory mode it is evaluated against the controller's
   own UTC clock with millisecond precision.
-- **Cleanup.** In Durable mode a background sweeper on every controller (`Expiry.SweepIntervalSeconds`,
-  default 10; `Expiry.SweepBatchSize`, default 500) deletes expired objects, expired hash fields and
-  set members, and time-series samples past retention. Controllers claim work with `FOR UPDATE SKIP LOCKED`,
-  so any number can sweep at once without removing anything twice. A read that was already streaming
+- **Cleanup.** In Durable mode the `expiry-sweep` schedule runs a sweep pass as an `ExpirySweep` job once for
+  the cluster every `Expiry.SweepIntervalSeconds` (default 10; `Expiry.SweepBatchSize`, default 500), and the pass
+  deletes expired objects, expired hash fields and set members, and time-series samples past retention
+  ([JOBS.md](JOBS.md#schedules)). Each batch claims its rows with `FOR UPDATE SKIP LOCKED`, so a pass that a crash
+  interrupts is safe to run again. A read that was already streaming
   an object when it expired finishes normally. In Memory mode expired keys are removed lazily on
   access and by an active sampler every `Storage.Memory.ActiveExpiryIntervalMs` (default 100).
 - **Counters.** In Durable mode a container's `ObjectCount` and `TotalBytes` still include expired
@@ -1533,9 +1536,9 @@ multi-key commands (`SMOVE`, `ZUNIONSTORE`, `LMOVE`, `RENAME`) are ordinary argu
 the same container.
 
 **Binary keys and the empty key.** A key that is not valid UTF-8 goes in `KeyBase64` or
-`?keyBase64=`. The empty key is `"Key": ""` (or `"KeyBase64": ""`, or an empty `?keyBase64=`), which the
-command interface accepts, unlike the object routes. An empty `?key=` means no key, so it never names
-the empty key:
+`?keyBase64=`. The empty key is `"Key": ""` (or `"KeyBase64": ""`, or an empty `?keyBase64=`); since 0.7.0 (F15) a
+command that writes it is refused with `400 InvalidKey`, as on every protocol, and a read finds nothing.
+An empty `?key=` means no key, so it never names the empty key:
 
 ```bash
 curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command' \
@@ -1555,11 +1558,10 @@ UTF-8 does.
 container-wide `KEYS`, `SCAN`, `DBSIZE`, `RANDOMKEY`, and `FLUSHDB` take no key: omit `?key=`, and
 `Arguments` is the whole argument list. Sending a key with one of them is a `400`.
 
-**The empty key.** Send it in the body as `"Key": ""`; an empty `?key=` means no key. The empty
-key is reachable only over RESP and the command interface (`/command`, `/transaction`, and their
-WebSocket and MCP equivalents): the object routes refuse `key=` with an empty value with `400`
-`BadRequest` and "The empty key is reachable only over RESP and the command interface."; object
-listings show it as `"Key": ""`.
+**The empty key.** `"Key": ""` in the body names the empty key; an empty `?key=` means no key. Keys
+must be file paths (F15), so the empty key is refused on every protocol: a command that writes it fails
+with `400 InvalidKey` here and over RESP, and the object routes refuse `key=` with an empty value with
+`400` `BadRequest` and "Keys must be file paths, so the empty key is refused on every protocol."
 
 ```bash
 curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command' \
@@ -2970,6 +2972,7 @@ Members and query parameters that these routes do not know are refused with `400
 | `GET /v1.0/admin/storage/jobs`, `POST .../enumerate` | [Storage jobs](#storage-jobs) |
 | `GET /v1.0/admin/storage/jobs/{id}` | One job |
 | `POST /v1.0/admin/storage/jobs/{id}/retry`, `/cancel` | `202`, `200`; the job |
+| `GET /v1.0/admin/jobs`, `POST .../enumerate` | [Jobs of every kind](#jobs), the storage jobs included |
 | `GET /v1.0/admin/storage/unreadable`, `POST .../enumerate` | [Objects that cannot be read](#unreadable-objects) |
 | `GET /v1.0/admin/storage/orphans`, `POST .../enumerate` | [Files without a database row](#orphan-shards) |
 | `POST /v1.0/admin/storage/orphans/purge` | `202` with the job that deletes them |
@@ -3004,6 +3007,7 @@ body. Both return the [enumeration response](#response).
 | `storage/volumes` | `storageNodeId`, `state`, `health`, `minFillPercent` (0 to 100), and `fullestFirst` (bool), which replaces `ordering`. Retired ones are left out unless `state=Retired` |
 | `storage/policies` | `scheme`, `isDefault` |
 | `storage/jobs` | `kind`, `state`, `storageNodeId`, `container`, `parentJobId` |
+| `jobs` ([Jobs](#jobs)) | `kind`, `state`, `container` (name), `tenantId`, `parentJobId`, `scheduleId` |
 | `storage/unreadable` | `container`, `isLost` |
 | `storage/orphans` | `storageNodeId`, `volumeId`, `extentId`. The creation filters and orderings apply to `LastWriteUtc` |
 | `storage/rebalance/plans` | `state` |
@@ -3323,6 +3327,8 @@ rebalance. Their single extents are jobs too, listed with `parentJobId`.
 `retry` queues what a `Failed` or `Cancelled` job did not finish. `cancel` stops a `Reprotect` or `OrphanPurge` job. A drain is
 stopped with `undrain`, a rebalance through its plan, and a repair cannot be cancelled; those are `409 Conflict`.
 
+The [jobs routes](#jobs) list and read these jobs too, beside the other kinds, and pass their cancel and retry here.
+
 ### Unreadable objects
 
 `GET /v1.0/admin/storage/unreadable` names the data behind `Extents.Unavailable` and `Extents.Lost` of the
@@ -3433,6 +3439,349 @@ curl 'http://127.0.0.1:8000/v1.0/admin/storage/rebalance/plans/rbp_mz1kc5ta_Gm2X
 Only one plan may be `Running` or `Paused` at a time. A move has `Id`, `PlanId`, `ExtentId`, `ShardIndex`, `SourceVolumeId`,
 `DestinationVolumeId`, `SizeBytes`, `State` (`Pending`, `Running`, `Completed`, `Failed`, `Skipped`), and after a failure `Error`,
 `ErrorCode`, and `ErrorContext`, as a job has.
+
+---
+
+## Jobs
+
+Background work that outlives a request runs as a **job**: a row in the metadata database that any controller may claim, work on in
+batches, and hand over. These routes list the jobs of every kind, show the summary and the registry of kinds, cancel and retry jobs,
+manage the schedules that enqueue recurring jobs, and report the liveness of each controller's hosted loops that are not jobs.
+
+| Kind | Unit | Cancellable | What it does |
+|---|---|:---:|---|
+| `Rename` | `keys` | no | Rewrites the stored keys under a renamed folder. Every folder rename with names under it shows as a `Rename` job ([STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs)) |
+| `DeferredDelete` | `objects` | no | Frees an object whose last name went while a file client held it open, once no live handle holds it |
+| `ExpirySweep` | `objects` | yes | One pass of the expiry sweep, enqueued by the `expiry-sweep` schedule. A cancelled pass is picked up by the next run |
+| `Repair` | `extents` | no | Restores the shards an extent lost |
+| `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge` | `extents` | yes | The other [storage jobs](#storage-jobs) |
+
+The storage kinds (`Repair` to `OrphanPurge`) are the data protection jobs. They are listed and read here beside the others, and keep
+their own routes under `/v1.0/admin/storage/jobs` with their own fields. Their cancel and retry here are passed to the storage job
+service, so the rules of [Storage jobs](#storage-jobs) apply.
+
+Every route below is for system administrators (through Warden, global administrators only). They work in Durable and Memory mode. A
+Memory-mode controller keeps its jobs and schedules in memory, gone when it stops, and renames folders synchronously, so it has no
+`Rename` jobs.
+
+| Route | Answers |
+|---|---|
+| `GET /v1.0/admin/jobs`, `POST .../enumerate` | A page of jobs of every kind, newest first |
+| `GET /v1.0/admin/jobs/summary` | [Open jobs by kind](#job-summary), the lag, and this controller's rates |
+| `GET /v1.0/admin/jobs/kinds` | The [registry of kinds](#job-kinds), an array |
+| `GET /v1.0/admin/jobs/{id}` | One job |
+| `POST /v1.0/admin/jobs/{id}/cancel` | `200`; the job |
+| `POST /v1.0/admin/jobs/{id}/retry` | `202`; the job, `Queued` again |
+| `GET /v1.0/admin/jobs/schedules` | Every [schedule](#job-schedules), an array, by name |
+| `GET /v1.0/admin/jobs/schedules/{idOrName}` | One schedule, by its `jsc_` identifier or its name |
+| `PUT /v1.0/admin/jobs/schedules/{idOrName}` | Change a schedule; the schedule |
+| `POST /v1.0/admin/jobs/schedules/{idOrName}/run` | `202`; the job the schedule enqueued |
+| `GET /v1.0/admin/jobs/liveness` | This controller's [hosted loops](#liveness), an array |
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs?kind=Rename&state=Failed'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/jobs/enumerate' -H 'Content-Type: application/json' \
+  -d '{"Container":"reports","State":"Running","MaxResults":100}'
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs/summary'
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs/job_mxw2b7q1_Hc0uT4mZp2s'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/jobs/job_mxw2b7q1_Hc0uT4mZp2s/retry'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/jobs/job_mz3c8d1e_Lp6Ws2Xa4Qb/cancel'
+```
+
+### The job record
+
+A `Rename` job that is running:
+
+```json
+{
+  "Id": "job_mxw2b7q1_Hc0uT4mZp2s",
+  "Kind": "Rename",
+  "State": "Running",
+  "Priority": 0,
+  "ParentJobId": null,
+  "ScheduleId": null,
+  "PurposeKey": null,
+  "TenantId": null,
+  "ContainerId": "ctr_mxw29d0a_Q1kLr8vN3fe",
+  "ContainerName": "reports",
+  "ObjectId": 4211,
+  "NodeId": null,
+  "Payload": {
+    "OldPrefixBase64": "MjAyNi9kcmFmdHMv",
+    "NewPrefixBase64": "MjAyNi9maW5hbC8=",
+    "Moves": 1,
+    "Rewritten": 41250,
+    "Batches": 41
+  },
+  "Cursor": "cTMvc3VtbWFyeS5wZGY=",
+  "Unit": "keys",
+  "UnitsDone": 41000,
+  "UnitsTotal": 0,
+  "BytesDone": 0,
+  "BytesTotal": 0,
+  "Progress": 0,
+  "OwnerNodeId": "nod_mz1k4b8x_8Dnwa5RlgVv",
+  "LeaseExpiresUtc": "2026-12-25T10:02:41.000000Z",
+  "LeaseEpoch": 1,
+  "Attempts": 0,
+  "NextAttemptUtc": "2026-12-25T10:02:04.000000Z",
+  "Error": null,
+  "ErrorCode": null,
+  "CancelRequested": false,
+  "Cancellable": false,
+  "CreatedUtc": "2026-12-25T10:02:04.000000Z",
+  "StartedUtc": "2026-12-25T10:02:04.000000Z",
+  "LastUpdateUtc": "2026-12-25T10:02:11.000000Z",
+  "CompletedUtc": null
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id` | Identifier, prefix `job_` |
+| `Kind` | `Rename`, `DeferredDelete`, `ExpirySweep`, or a storage kind: `Repair`, `Drain`, `Reprotect`, `Rebalance`, `OrphanPurge` |
+| `State` | `Queued`, `Running`, `Completed`, `Failed`, or `Cancelled` |
+| `Priority` | Higher runs first among the due jobs of a kind |
+| `ParentJobId` | The job this one belongs to (a storage job's single extents), or null |
+| `ScheduleId` | The `jsc_` identifier of the schedule whose run this is, or null |
+| `PurposeKey` | What the job is for, unique among the open jobs of its kind: a second request for the same purpose gets the open job back. Null when the kind does not deduplicate |
+| `TenantId` | Always null today |
+| `ContainerId`, `ContainerName` | The container the job is about, if any; `ContainerName` while the container exists |
+| `ObjectId` | The object the job is about, if any: for `Rename` the moved folder, for `DeferredDelete` the unlinked object |
+| `NodeId` | The node the job is about, if any: for a storage job, the storage node |
+| `Payload` | The kind's own parameters and results (below) |
+| `Cursor` | Where the job resumes, base64, opaque. Saved after each batch, so a controller that takes the job over goes on from the last committed batch |
+| `Unit` | What the units count: `keys`, `objects`, or `extents` |
+| `UnitsDone`, `UnitsTotal` | Units done, and in all (0 when the kind does not know in advance) |
+| `BytesDone`, `BytesTotal` | Bytes done, and in all (0 when the kind does not count bytes or does not know in advance) |
+| `Progress` | Fraction done, 0 to 1, from the units (or bytes) done and in all; 0 when the total is not known, 1 once `Completed` |
+| `OwnerNodeId`, `LeaseExpiresUtc` | The controller that holds the job, and when its lease lapses unless renewed (`Jobs.LeaseSeconds`, default 30); another controller takes the job over after that |
+| `LeaseEpoch` | Incremented on every claim. A controller's writes carry the epoch it claimed, so one whose lease was taken over cannot write over its successor's progress |
+| `Attempts` | Failed attempts since the job was created or last retried. At `Jobs.MaxAttempts` (default 10) the job is `Failed` |
+| `NextAttemptUtc` | When the job may run next: after a failed attempt, the backoff (from `Jobs.BackoffBaseSeconds`, doubling, up to `Jobs.BackoffMaxSeconds`) |
+| `Error`, `ErrorCode` | The last failure, as text and as a code |
+| `CancelRequested` | A cancel was asked for while the job ran; its controller stops it after the batch in hand |
+| `Cancellable` | Whether a cancel would be accepted now: the kind can be cancelled and the job is not `Completed` or `Cancelled` |
+| `CreatedUtc`, `StartedUtc`, `LastUpdateUtc`, `CompletedUtc` | When it was created, first claimed, last changed, and finished |
+
+| Kind | `Payload` |
+|---|---|
+| `Rename` | `OldPrefixBase64`, `NewPrefixBase64` (the folder's path before and after its latest move, base64, each ending in `/`), `Moves` (how many times the folder moved while the job was open; each move restarts the job with the newest prefixes), `Rewritten` (stored keys rewritten: current rows, versions, and delete markers, so it can exceed `UnitsDone`), `Batches` |
+| `DeferredDelete` | `KeyBase64` (the object's last name), `SizeBytes` |
+| `ExpirySweep` | `Expired` (objects the pass reclaimed) |
+| Storage kinds | `Reason`, `FailedExtents`, and when they apply `VolumeId`, `PolicyId`, `RebalancePlanId`, `ExtentId` ([Storage jobs](#storage-jobs) has the values) |
+
+The list takes the [usual parameters](#listing-and-paging) and the filters `kind`, `state`, `container` (name), `tenantId`,
+`parentJobId`, and `scheduleId`. It has no name to sort by, so the `Key` orderings, `prefix`, and `suffix` are `400`, as is a member
+the query does not have. A `container` that does not exist answers an empty page. `POST .../enumerate` takes the same names in
+PascalCase: `Kind`, `State`, `Container`, `TenantId`, `ParentJobId`, `ScheduleId`, `MaxResults`, `Skip`, `ContinuationToken`,
+`Ordering`, `CreatedAfterUtc`, `CreatedBeforeUtc`.
+
+Open jobs (`Queued`, `Running`, `Failed`) stay listed until they finish. A `Completed` or `Cancelled` job stays listed for
+`Jobs.RetentionHours` (default 168) and is then removed; reading it afterwards is `404 NotFound`.
+
+`cancel` answers the job. A queued or failed job is `Cancelled` at once; a running one gets `CancelRequested` and its controller stops
+it after the batch in hand. A kind that cannot be cancelled (`Rename`, `DeferredDelete`, `Repair`: each would leave its work half
+done) and a job that is already `Completed` or `Cancelled` are `409 Conflict`. `retry` queues a `Failed` job again from its last
+committed batch, with `Attempts` back at 0, and answers `202` with the job. A job that is not `Failed` is `409 Conflict` ("only a
+Failed job is retried. A Queued or Running job goes on by itself."). A storage job follows the storage rules instead: `retry` also
+takes a `Cancelled` one, and a drain, rebalance, or repair is `409 Conflict` to `cancel`.
+
+### Job summary
+
+`GET /v1.0/admin/jobs/summary` counts the cluster's open jobs by kind. It lists every kind this controller has a handler for, with
+zeros when it has no open jobs, and any other kind that has open jobs:
+
+```json
+{
+  "Pending": 3,
+  "Failed": 1,
+  "LagSeconds": 7.4,
+  "Kinds": [
+    { "Kind": "DeferredDelete", "Queued": 1, "Running": 0, "Failed": 0, "LagSeconds": 2.1, "UnitsPerSecond": 0 },
+    { "Kind": "ExpirySweep", "Queued": 0, "Running": 0, "Failed": 0, "LagSeconds": 0, "UnitsPerSecond": 0 },
+    { "Kind": "Rename", "Queued": 0, "Running": 1, "Failed": 1, "LagSeconds": 7.4, "UnitsPerSecond": 5860.2 }
+  ],
+  "TimestampUtc": "2026-12-25T10:02:11.000000Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Pending` | Open jobs of every kind: `Queued`, `Running`, and `Failed` |
+| `Failed` | Jobs that gave up and wait for a retry |
+| `LagSeconds` | Age of the oldest open job of any kind, in seconds; 0 when there is none |
+| `Kinds` | Per kind, in kind order: `Queued`, `Running`, `Failed`, `LagSeconds` (age of its oldest open job), and `UnitsPerSecond` (a moving average of the units this controller's workers did; other controllers report their own) |
+| `TimestampUtc` | When it was read |
+
+For `Rename` jobs, `LagSeconds` is how far stored keys lag behind names. Names are correct on every protocol while a job runs, so an
+open job is not a fault; a lag that grows while no batch completes is ([STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs)).
+
+### Job kinds
+
+`GET /v1.0/admin/jobs/kinds` is the registry: one entry for each kind, the storage kinds included.
+
+```json
+[
+  {
+    "Kind": "Rename",
+    "Description": "Rewrites the stored keys under a renamed folder, so that readers of stored keys need no catch-up (F25).",
+    "Unit": "keys",
+    "Cancellable": false,
+    "Retryable": true,
+    "Concurrency": 2,
+    "Storage": false
+  },
+  {
+    "Kind": "Drain",
+    "Description": "Moves every shard off a storage node or volume that is being retired.",
+    "Unit": "extents",
+    "Cancellable": true,
+    "Retryable": true,
+    "Concurrency": 0,
+    "Storage": true
+  }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `Kind`, `Description`, `Unit` | The kind, what its jobs do, and what its units count |
+| `Cancellable` | Whether its jobs may be cancelled |
+| `Retryable` | Whether a failed job of the kind may be retried |
+| `Concurrency` | How many jobs of the kind this controller runs at once, from the kind's own setting (for `Rename`, `Files.RenameWorkers`). 0: none here. The storage kinds report 0 and run on their own workers |
+| `Storage` | A data protection kind, which also has its routes under `/v1.0/admin/storage/jobs` |
+
+### Job schedules
+
+A schedule enqueues an ordinary job of its kind every interval, or at each time its cron expression names, once for the whole cluster
+(whichever controller looks first; each looks every `Jobs.SchedulerIntervalMs`). A schedule that is due while its last run is still open
+does not enqueue a second one and counts the miss in `Skipped`. Schedules come from the kinds and their settings: today there is one,
+`expiry-sweep`, which runs a pass of the expiry sweep every `Expiry.SweepIntervalSeconds` while `Expiry.SweeperEnabled` is on.
+
+```bash
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules'
+curl 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep'
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep/run'
+```
+
+```json
+{
+  "Id": "jsc_mz0a1b2c_Ek5Rt7Yu9Io",
+  "Name": "expiry-sweep",
+  "Kind": "ExpirySweep",
+  "Description": "Runs a pass of the expiry sweep every Expiry.SweepIntervalSeconds, once for the cluster.",
+  "Enabled": true,
+  "IntervalSeconds": 10,
+  "Cron": null,
+  "Overridden": false,
+  "Payload": null,
+  "NextRunUtc": "2026-12-25T10:02:10.000000Z",
+  "LastRunUtc": "2026-12-25T10:02:00.000000Z",
+  "LastJobId": "job_mz3c8d1e_Lp6Ws2Xa4Qb",
+  "LastResult": "Completed",
+  "LastError": null,
+  "LastCompletedUtc": "2026-12-25T10:02:01.000000Z",
+  "Runs": 8640,
+  "Failures": 0,
+  "Skipped": 0,
+  "CreatedUtc": "2026-12-24T10:00:00.000000Z",
+  "LastUpdateUtc": "2026-12-25T10:02:01.000000Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id`, `Name` | Identifier (prefix `jsc_`) and unique name. Either one names the schedule in the routes |
+| `Kind`, `Description` | The kind of job each run is, and what the schedule does |
+| `Enabled` | Whether it fires |
+| `IntervalSeconds`, `Cron` | Seconds between runs (measured from when the last run was enqueued), or a five-field cron expression in UTC. A schedule has one or the other; the other is null |
+| `Overridden` | An operator changed the interval, cron expression, or enabled flag from the defaults its settings give. A changed schedule keeps the operator's values across restarts |
+| `Payload` | The payload each run gets |
+| `NextRunUtc`, `LastRunUtc` | When it fires next, and when it last fired |
+| `LastJobId` | The job its last firing enqueued |
+| `LastResult`, `LastError`, `LastCompletedUtc` | How its last finished run ended (`Completed`, `Failed`, or `Cancelled`; null when none has finished), the error of its last run that failed, and when its last run finished |
+| `Runs`, `Failures`, `Skipped` | Times it fired, runs that failed, and times it was due while its last run was still open |
+| `CreatedUtc`, `LastUpdateUtc` | Created, last changed |
+
+`PUT /v1.0/admin/jobs/schedules/{idOrName}` changes a schedule. Every field is optional, but give at least one:
+
+| Field | Meaning |
+|---|---|
+| `Enabled` | Whether it fires |
+| `IntervalSeconds` | Seconds between runs, 1 to 2592000 (30 days). Replaces a cron expression |
+| `Cron` | A five-field cron expression in UTC: minute (0 to 59), hour (0 to 23), day of month (1 to 31), month (1 to 12), day of week (0 to 7, 0 and 7 both Sunday). Each field is `*`, a number, a range `a-b`, any of those with a step `/n`, or a comma-separated list of them. When both day fields are restricted, a day matching either matches. Replaces an interval |
+| `Reset` | `true` returns the schedule to the defaults its settings give (`Overridden` becomes false). Alone: with any other field it is `400` |
+
+`IntervalSeconds` and `Cron` together are `400`, as are an interval out of range, a cron expression that does not parse (the message
+says why), and a body with none of the fields. The next run is computed again from now, and the answer is the schedule afterwards.
+
+```bash
+# Sweep every five minutes
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep' -H 'Content-Type: application/json' \
+  -d '{"IntervalSeconds":300}'
+
+# Sweep at 02:30 UTC every day
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep' -H 'Content-Type: application/json' \
+  -d '{"Cron":"30 2 * * *"}'
+
+# Stop it
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep' -H 'Content-Type: application/json' \
+  -d '{"Enabled":false}'
+
+# Back to the settings
+curl -X PUT 'http://127.0.0.1:8000/v1.0/admin/jobs/schedules/expiry-sweep' -H 'Content-Type: application/json' \
+  -d '{"Reset":true}'
+```
+
+`POST .../run` fires the schedule now and answers `202` with the job it enqueued, whose `ScheduleId` names the schedule. Its next run
+stays as it was. When a run is still open, that run is returned instead of a new one.
+
+### Liveness
+
+`GET /v1.0/admin/jobs/liveness` lists this controller's hosted loops that are not jobs (the job scheduler and monitor, the file
+protocols' handle lease renewal, and the like), each as it last reported itself. Each controller answers for its own loops only.
+
+```json
+[
+  {
+    "Name": "files.handle-lease",
+    "Description": "Renews this controller's file handle lease and removes handles whose lease lapsed (F26).",
+    "State": "Healthy",
+    "ExpectedIntervalMs": 30000,
+    "RegisteredUtc": "2026-12-25T08:00:00.000000Z",
+    "LastTickUtc": "2026-12-25T10:02:08.000000Z",
+    "SecondsSinceTick": 3.1,
+    "Ticks": 870,
+    "Failures": 0,
+    "LastError": null
+  },
+  {
+    "Name": "jobs.scheduler",
+    "Description": "Fires due job schedules (once for the cluster).",
+    "State": "Healthy",
+    "ExpectedIntervalMs": 1000,
+    "RegisteredUtc": "2026-12-25T08:00:00.000000Z",
+    "LastTickUtc": "2026-12-25T10:02:11.000000Z",
+    "SecondsSinceTick": 0.2,
+    "Ticks": 7571,
+    "Failures": 0,
+    "LastError": null
+  }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `Name`, `Description` | The loop, unique on the controller (`jobs.scheduler`, `jobs.monitor`, `files.handle-lease`, ...), and what it does |
+| `State` | `Healthy` (ticked within its expected interval, and its last tick did not fail), `Degraded` (its last tick failed, or it has not ticked for more than two expected intervals), `Stalled` (no tick for three expected intervals or more), or `Stopped` (its service was disposed) |
+| `ExpectedIntervalMs` | Milliseconds between ticks the loop expects |
+| `RegisteredUtc`, `LastTickUtc` | When it registered, and when it last ticked (null if never) |
+| `SecondsSinceTick` | Seconds since its last tick, or since it registered when it never ticked. Also the gauge `pepperx.liveness.seconds_since_tick` |
+| `Ticks`, `Failures`, `LastError` | Ticks since it registered, ticks that failed, and the last failure's message (cleared by a tick that succeeds) |
+
+An unknown job ID or schedule is `404 NotFound`. A malformed filter, a bad cron expression, or an interval out of range is
+`400 BadRequest`.
 
 ---
 
@@ -3726,17 +4075,17 @@ Some errors also have `Context`, an object with the values behind the message.
 
 | `Error` | HTTP | Meaning |
 |---|---|---|
-| `BadRequest` | 400 | Malformed request or failed validation, including key sources that name different keys, invalid base64, and the empty key on an object route ("The empty key is reachable only over RESP and the command interface.") |
+| `BadRequest` | 400 | Malformed request or failed validation, including a [job](#jobs) filter, cron expression, or schedule interval that is not valid, key sources that name different keys, invalid base64, and the empty key on an object route ("Keys must be file paths, so the empty key is refused on every protocol.") |
 | `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
 | `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, or transaction control, or scripting that the controller does not allow) |
 | `InvalidVersioningTransition` | 400 | A container that has been versioned was asked to return to `Unversioned` |
 | `InvalidKey` | 400 | The key cannot be a file path: an empty part between two slashes, a leading `/`, a `.` or `..` part, a NUL byte, a part over 255 bytes, a folder that is a file (or the reverse), or content under a key ending in `/`. Every protocol refuses such a key at write. `Context` has `Key`, `Reason`, and `Part`; see [File-path errors](#file-path-errors) |
-| `NotFound` | 404 | No such container, object, index, backup, or record, or no such route |
+| `NotFound` | 404 | No such container, object, index, backup, or record (including a [job](#jobs) or job schedule that does not exist, or a finished job removed after `Jobs.RetentionHours`), or no such route |
 | `SnapshotNotFound` | 404 | No such [snapshot](#snapshots-and-clones) of the container, or no snapshot with that identifier |
 | `NoSuchVersion` | 404 | The key has no version with the `versionId` given |
 | `MethodNotAllowed` | 405 | `versionId` names a delete marker, which has no content to read or restore (`x-pepperx-delete-marker: true`) |
-| `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed) |
+| `Conflict` | 409 | Already exists, or a concurrent modification conflict (including a [conditional write](#conditional-writes) whose key changed before it committed), or a job that is not in a state the action applies to (a storage job retry or cancel, a cancel of a [job](#jobs) whose kind cannot be cancelled or that is already `Completed` or `Cancelled`, a retry of a job that is not `Failed`) |
 | `NotEmpty` | 409 | Container still holds objects and `force` was not set |
 | `AlreadyExists` | 409 | The name already exists in its folder. Choose another name, or rename with `Replace` |
 | `NotADirectory` | 409 | A path goes through a file as if it were a folder |
@@ -3883,7 +4232,7 @@ token and health routes, and every refusal). On a response forwarded from a cont
 replaced by Warden's, so a browser sees one set; the headers the controller exposes (`ETag`, `x-pepperx-*`, and the
 rest) stay exposed.
 
-**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, cluster, storage, settings, functions, memory, restart, rehydrate,
+**System administrators only.** The `/v1.0/admin/*` routes (stats, nodes, cluster, storage, jobs, settings, functions, memory, restart, rehydrate,
 controller-wide analytics: `gauges`, `live`, `catalog`, and clearing analytics), request history
 (`/v1.0/api/request-history`), and a backup without a `Container` are for Warden's system administrators; they are
 forwarded unchanged and show backend names. The per-container analytics views (`series`, `breakdown`, `histogram`,

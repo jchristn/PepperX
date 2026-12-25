@@ -398,6 +398,19 @@ namespace PepperX.Core.Services
             if (u.FilesWriteBackMaxAgeMs.HasValue) Range("FilesWriteBackMaxAgeMs", u.FilesWriteBackMaxAgeMs.Value, Settings.FilesSettings.MinWriteBackAgeMs, Settings.FilesSettings.MaxWriteBackAgeMs);
             if (u.FilesCompactionMaxBytesPerSecond.HasValue) Range("FilesCompactionMaxBytesPerSecond", u.FilesCompactionMaxBytesPerSecond.Value, 0L, Settings.FilesSettings.MaxCompactionBytesPerSecond);
             if (u.FilesLockLeaseSeconds.HasValue) Range("FilesLockLeaseSeconds", u.FilesLockLeaseSeconds.Value, Settings.FilesSettings.MinLockLeaseSeconds, Settings.FilesSettings.MaxLockLeaseSeconds);
+            if (u.FilesRenameBatchKeys.HasValue) Range("FilesRenameBatchKeys", u.FilesRenameBatchKeys.Value, Settings.FilesSettings.MinRenameBatchKeys, Settings.FilesSettings.MaxRenameBatchKeys);
+            if (u.FilesRenameWorkers.HasValue) Range("FilesRenameWorkers", u.FilesRenameWorkers.Value, 0, Settings.FilesSettings.MaxRenameWorkers);
+            if (u.FilesDeferredDeleteIntervalSeconds.HasValue) Range("FilesDeferredDeleteIntervalSeconds", u.FilesDeferredDeleteIntervalSeconds.Value, Settings.FilesSettings.MinDeferredDeleteIntervalSeconds, Settings.FilesSettings.MaxDeferredDeleteIntervalSeconds);
+            if (u.FilesDeferredDeleteBatchSize.HasValue) Range("FilesDeferredDeleteBatchSize", u.FilesDeferredDeleteBatchSize.Value, Settings.FilesSettings.MinDeferredDeleteBatchSize, Settings.FilesSettings.MaxDeferredDeleteBatchSize);
+            if (u.FilesDeferredDeleteWorkers.HasValue) Range("FilesDeferredDeleteWorkers", u.FilesDeferredDeleteWorkers.Value, 0, Settings.FilesSettings.MaxDeferredDeleteWorkers);
+            if (u.JobsLeaseSeconds.HasValue) Range("JobsLeaseSeconds", u.JobsLeaseSeconds.Value, Settings.JobsSettings.MinLeaseSeconds, Settings.JobsSettings.MaxLeaseSeconds);
+            if (u.JobsPollMs.HasValue) Range("JobsPollMs", u.JobsPollMs.Value, Settings.JobsSettings.MinPollMs, Settings.JobsSettings.MaxPollMs);
+            if (u.JobsMaxAttempts.HasValue) Range("JobsMaxAttempts", u.JobsMaxAttempts.Value, Settings.JobsSettings.MinMaxAttempts, Settings.JobsSettings.MaxMaxAttempts);
+            if (u.JobsBackoffBaseSeconds.HasValue) Range("JobsBackoffBaseSeconds", u.JobsBackoffBaseSeconds.Value, Settings.JobsSettings.MinBackoffBaseSeconds, Settings.JobsSettings.MaxBackoffBaseSeconds);
+            if (u.JobsBackoffMaxSeconds.HasValue) Range("JobsBackoffMaxSeconds", u.JobsBackoffMaxSeconds.Value, Settings.JobsSettings.MinBackoffMaxSeconds, Settings.JobsSettings.MaxBackoffMaxSeconds);
+            if (u.JobsRetentionHours.HasValue) Range("JobsRetentionHours", u.JobsRetentionHours.Value, Settings.JobsSettings.MinRetentionHours, Settings.JobsSettings.MaxRetentionHours);
+            if (u.JobsSchedulerIntervalMs.HasValue) Range("JobsSchedulerIntervalMs", u.JobsSchedulerIntervalMs.Value, Settings.JobsSettings.MinSchedulerIntervalMs, Settings.JobsSettings.MaxSchedulerIntervalMs);
+            if (u.JobsSummaryIntervalSeconds.HasValue) Range("JobsSummaryIntervalSeconds", u.JobsSummaryIntervalSeconds.Value, Settings.JobsSettings.MinSummaryIntervalSeconds, Settings.JobsSettings.MaxSummaryIntervalSeconds);
             if (u.NfsGracePeriodSeconds.HasValue) Range("NfsGracePeriodSeconds", u.NfsGracePeriodSeconds.Value, Settings.NfsSettings.MinGracePeriodSeconds, Settings.NfsSettings.MaxGracePeriodSeconds);
             if (u.NfsPort.HasValue) Range("NfsPort", u.NfsPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
             if (u.NfsMountPort.HasValue) Range("NfsMountPort", u.NfsMountPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
@@ -664,6 +677,25 @@ namespace PepperX.Core.Services
             Add(u.NfsTrustedProxies != null, "Nfs.ProxyProtocol.TrustedProxies", false, live, restart);
             Add(u.NfsMaxConnections.HasValue, "Nfs.MaxConnections", false, live, restart);
             Add(u.NfsMaxIoBytes.HasValue, "Nfs.MaxIoBytes", false, live, restart);
+
+            // F25: the rename job handler reads the batch size before each batch; its number of workers is fixed when the controller starts.
+            Add(u.FilesRenameBatchKeys.HasValue, "Files.RenameBatchKeys", true, live, restart);
+            Add(u.FilesRenameWorkers.HasValue, "Files.RenameWorkers", false, live, restart);
+
+            // Deferred-delete jobs (F26) read the interval on every look; their number of workers is fixed when the controller starts.
+            Add(u.FilesDeferredDeleteIntervalSeconds.HasValue, "Files.DeferredDeleteIntervalSeconds", true, live, restart);
+            Add(u.FilesDeferredDeleteBatchSize.HasValue, "Files.DeferredDeleteBatchSize", true, live, restart);
+            Add(u.FilesDeferredDeleteWorkers.HasValue, "Files.DeferredDeleteWorkers", false, live, restart);
+
+            // The job framework (F27) reads its settings on every claim, wait, and pass.
+            Add(u.JobsLeaseSeconds.HasValue, "Jobs.LeaseSeconds", true, live, restart);
+            Add(u.JobsPollMs.HasValue, "Jobs.PollMs", true, live, restart);
+            Add(u.JobsMaxAttempts.HasValue, "Jobs.MaxAttempts", true, live, restart);
+            Add(u.JobsBackoffBaseSeconds.HasValue, "Jobs.BackoffBaseSeconds", true, live, restart);
+            Add(u.JobsBackoffMaxSeconds.HasValue, "Jobs.BackoffMaxSeconds", true, live, restart);
+            Add(u.JobsRetentionHours.HasValue, "Jobs.RetentionHours", true, live, restart);
+            Add(u.JobsSchedulerIntervalMs.HasValue, "Jobs.SchedulerIntervalMs", true, live, restart);
+            Add(u.JobsSummaryIntervalSeconds.HasValue, "Jobs.SummaryIntervalSeconds", true, live, restart);
 
             // The SMB listener reads these when it starts; guest access and password length apply to the next connection or change.
             Add(u.SmbEnabled.HasValue, "Smb.Enabled", false, live, restart);

@@ -113,6 +113,11 @@ namespace PepperX.Core.Responses
         public long ManifestVersionsRestored { get; set; } = 0;
 
         /// <summary>
+        /// Objects given the key of their last rename record (FILE_PROTOCOLS_PLAN.md FP3.12).
+        /// </summary>
+        public long ManifestRenamesApplied { get; set; } = 0;
+
+        /// <summary>
         /// Rows given new object IDs because a file written before 0.7.0 got an ID another object's file names.
         /// </summary>
         public long ObjectIdsRepaired { get; set; } = 0;

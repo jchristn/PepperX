@@ -235,7 +235,7 @@ The controllers, the storage nodes, and the protection of stored data. The desig
 | `/storage/overview` | `StorageOverviewView` | `storage/health`, `storage/nodes`, `storage/policies`, `storage/orphans` | delete files without a record |
 | `/storage/volumes` | `VolumesView` | `storage/volumes` | drain, cancel drain, return to service, retire a volume |
 | `/storage/policies` (`?edit=ID`) | `PoliciesView` | `storage/policies` | create, edit, make default, delete, re-protect |
-| `/storage/jobs` (`?job=ID`) | `StorageJobsView` | `storage/jobs` | retry, cancel |
+| `/storage/jobs` (`?job=ID`) | `StorageJobsView` | `storage/jobs` | retry, cancel; links to `/jobs` |
 | `/storage/rebalance` | `RebalanceView` | `storage/rebalance/plans` | new dry run |
 | `/storage/rebalance/:id` | `RebalancePlanView` | the plan and its moves | execute, pause, resume, cancel, discard, retry |
 
@@ -251,6 +251,30 @@ the space left and used on disk, and Settings has the Storage nodes card.
   5 seconds while work is in progress and no dialog is open. Health that could not be loaded reads "Cannot
   tell", never healthy.
 - **Memory mode shows the same pages read-only**: no create buttons, and the menu entries say why they are off.
+
+---
+
+## Jobs
+
+`/jobs` (`JobsView`, FP3.10) shows every background job of every kind in one place: folder renames, deferred deletes,
+expiry sweeps, and the data protection kinds (repair, drain, re-protect, rebalance, file cleanup). It reads
+`/v1.0/admin/jobs` (list, with `kind`, `state`, and `container` filters and server paging), `/jobs/summary`,
+`/jobs/kinds`, `/jobs/schedules`, and `/jobs/liveness`; `?job=ID` opens one job (`/jobs/{id}`).
+
+- Summary: pending (queued, running, or failed), failed, and the lag, then the same per kind with units per second and
+  a totals row. A kind's name filters the list to it.
+- Jobs: kind, state, progress in units done of total (keys, objects, or extents), container, attempts, created.
+- Detail: progress in units and bytes, the payload as JSON, the lease owner (`OwnerNodeId`), lease epoch and expiry,
+  attempts and the next one, error and error code, schedule and parent job, and the timestamps. Cancel
+  (`/jobs/{id}/cancel`, after a confirmation) is enabled only when the job is `Cancellable`; Retry (`/jobs/{id}/retry`)
+  only when it is Failed. A data protection job links to its page under Storage jobs, which keeps the failed extents.
+- Schedules: on or off (a checkbox, `PUT /jobs/schedules/{id}` with `Enabled`), the timing (an interval in seconds
+  from 1 to 2,592,000 or a cron expression, never both), Reset to defaults when the schedule was changed, Run now
+  (`/jobs/schedules/{id}/run`), last result, last run, next run, runs, and failures.
+- Liveness: each loop's state, last tick, time since it, ticks, failures, and last error.
+
+Storage jobs and Jobs link to each other. Home lists failed jobs of every kind under Needs attention (from the job
+summary), with a link to `/jobs?state=Failed`; a controller without the jobs routes keeps the failed storage jobs line.
 
 ---
 

@@ -119,7 +119,8 @@
     "storageVolumes": "卷",
     "storagePolicies": "策略",
     "storageJobs": "作业",
-    "storageRebalance": "重新平衡"
+    "storageRebalance": "重新平衡",
+    "jobs": "作业"
   },
   "auth": {
     "restoring": "正在恢复你的会话",
@@ -1285,7 +1286,8 @@
     "wardenSettingsLink": "Warden 设置",
     "clusterNote": "Warden 后面的控制器和存储节点，由所有租户共用。要停止客户端到某个控制器的流量，请使用代理页面：",
     "storageNote": "所有租户共用存储。此处的更改会影响所有租户。",
-    "proxyLink": "代理"
+    "proxyLink": "代理",
+    "jobsNote": "作业、计划和循环属于控制器，服务于所有租户。此处的更改会影响所有租户。"
   },
   "capacity": {
     "nodeNote": "这些数据是整个 PepperX、所有租户的数据，容器以后端名称（wx-）显示。“租户”视图显示 Warden 为顶栏中所选租户统计的数据。",

@@ -340,7 +340,7 @@ class AsyncPepperXWebsocketClient(
         if_none_match: str | None = None,
     ) -> ObjectWriteResult:
         """Write an object. A key is ``str`` or ``bytes``; a key that is not valid UTF-8 travels as the
-        envelope's ``KeyBase64``. Object operations refuse the empty key (use :meth:`execute_command`).
+        envelope's ``KeyBase64``. The server refuses the empty key on every protocol.
 
         Pass at most one of ``ttl_seconds``, ``expires_utc``, and ``no_expiry``; with none, the
         container's default TTL applies, if it has one.

@@ -16,6 +16,7 @@ namespace PepperX.Server
     using PepperX.Core.Events;
     using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Memory;
     using PepperX.Core.Nfs;
     using PepperX.Core.Services;
@@ -180,6 +181,12 @@ namespace PepperX.Server
         /// mode. Null until started.
         /// </summary>
         public FileStateService? FileState { get; private set; }
+
+        /// <summary>
+        /// Open handles by object ID and unlink while open (FILE_PROTOCOLS_PLAN.md F26): the API the NFS and SMB hosts call when
+        /// they open and close objects, and the deferred-delete reaper. Null until started.
+        /// </summary>
+        public FsHandleService? FileHandles { get; private set; }
 
         /// <summary>
         /// The file data path (FILE_PROTOCOLS_PLAN.md FP2): range reads and writes by object ID, the write-back buffer, and
@@ -447,6 +454,8 @@ namespace PepperX.Server
             _Compactor = new FileCompactionService(_Db, _Storage, writes, _Settings, _Logging);
             writes.PieceListCommitted = _Compactor.Enqueue;
             _Compactor.Start();
+            // F26: open handles by object ID, and the reaper that frees objects unlinked while open after their last close.
+            FileHandles = new FsHandleService(_Db, deletes, _Settings, _NodeId, _FileData, null, _Logging);
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
             ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache) { Files = _Settings.Files };
             SearchService search = new SearchService(_Db);
@@ -474,6 +483,9 @@ namespace PepperX.Server
                 _Maintenance.Start();
             }
             StorageAdmin = new StorageAdminServices(_Db, _Storage, _Settings, _NodeId, containers, _Maintenance, _MemoryStore, _Logging);
+            // F26: the handle lease loop is a liveness loop; each object unlinked while open is a DeferredDelete job.
+            FileHandles.Start(StorageAdmin.Liveness);
+            if (FileHandles.Available) StorageAdmin.JobHost.Register(new DeferredDeleteJobHandler(FileHandles, _Settings));
 
             // Object version retention (V4) runs in both modes; in Durable mode one node runs each pass.
             _Retention = new VersionRetentionService(_Db, deletes, _Settings, _Logging);
@@ -496,8 +508,9 @@ namespace PepperX.Server
                     _Snapshots.Start();
                 }
 
+                // F27: the sweep runs as ExpirySweep jobs that the expiry-sweep schedule enqueues, once for the cluster.
                 _Sweeper = new ExpirySweeperService(_Db, deletes, _Settings, _Events, _Logging, _Snapshots);
-                _Sweeper.Start();
+                StorageAdmin.JobHost.Register(new ExpirySweepJobHandler(_Sweeper));
 
                 if (_Db is PostgresqlMetadataDatabaseDriver pg && _Db.StructuredValues != null)
                 {
@@ -505,6 +518,10 @@ namespace PepperX.Server
                     _DataTypes = DurableEngine;
                 }
             }
+
+            // F27: every job kind is registered; run their workers and the scheduler on this controller. A job a stopped
+            // controller held is taken over when its lease lapses.
+            StorageAdmin.JobHost.Start();
 
             // Backups (D37): constructed in both modes so every surface answers; in Memory mode each operation is
             // refused with NotSupportedInMode.
@@ -523,7 +540,7 @@ namespace PepperX.Server
                 ContainerSnapshots.MemoryEngine = _DataTypes;
             }
             // FP4.8: the namespace operations the file protocols use, over the same services as every object protocol.
-            Namespace = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes };
+            Namespace = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes, Events = _Events, Jobs = StorageAdmin.JobHost, Reclaimer = deletes };
             SnapshotService snapshotsForJanitor = ContainerSnapshots;
             if (_Db.Snapshots != null)
             {
@@ -766,8 +783,12 @@ namespace PepperX.Server
                 Analytics = null;
             }
 
+            // The job host stops first: its workers use the sweep and the handle service.
+            if (StorageAdmin != null) await StorageAdmin.JobHost.DisposeAsync().ConfigureAwait(false);
             _Sweeper?.Dispose();
             _Compactor?.Dispose();
+            FileHandles?.Dispose();
+            FileHandles = null;
             _FileData?.Dispose();
             _ManifestWriter?.Dispose();
             _Retention?.Dispose();

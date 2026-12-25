@@ -1094,7 +1094,8 @@ namespace PepperX.Core.Memory.Engine
             Extent prior = old.Metadata;
             if (prior.LabelsIfAny != null) metadata.Labels = new List<string>(prior.LabelsIfAny);
             if (prior.TagsIfAny != null) metadata.Tags = new Dictionary<string, string>(prior.TagsIfAny);
-            metadata.ContentType = prior.ContentType;
+            // FP3.12: content written to a symbolic link makes it an ordinary file, so the link's content type does not carry over.
+            if (!IsSymlink(prior)) metadata.ContentType = prior.ContentType;
             metadata.Attributes = ObjectAttributes.ForChangedPayload(prior.Attributes);
             metadata.HasMetadataObject = prior.HasMetadataObject;
             object? metadataObject = old.MetadataObject;
@@ -1131,6 +1132,8 @@ namespace PepperX.Core.Memory.Engine
                 entry.Metadata.Attributes = ObjectAttributes.ForChangedPayload(entry.Metadata.Attributes);
                 entry.Metadata.Etag = null;
             }
+            // FP3.12: content written to a symbolic link makes it an ordinary file.
+            if (value.ValueType == ValueTypeEnum.String && IsSymlink(entry.Metadata)) entry.Metadata.ContentType = Constants.OctetStreamContentType;
             if (oldType != value.ValueType)
             {
                 container.AdjustTypeCount(oldType, -1);
@@ -1141,6 +1144,16 @@ namespace PepperX.Core.Memory.Engine
             entry.Metadata.SizeBytes = newSize;
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
             if (newSize != oldSize) container.AdjustCounters(0, newSize - oldSize);
+        }
+
+        /// <summary>
+        /// Whether metadata is that of a symbolic link (FILE_PROTOCOLS_PLAN.md FP3.5): a string with the link content type.
+        /// </summary>
+        /// <param name="metadata">Metadata.</param>
+        /// <returns>True for a link.</returns>
+        internal static bool IsSymlink(Extent metadata)
+        {
+            return String.Equals(metadata.ContentType, PepperX.Core.Database.Memory.MemoryNamespaceMethods.SymlinkContentType, StringComparison.Ordinal);
         }
 
         /// <summary>

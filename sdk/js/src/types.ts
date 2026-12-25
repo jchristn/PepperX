@@ -1047,6 +1047,9 @@ export interface ObjectExpiryResult {
  * - `CloneCreated`: A clone was created and started copying.
  * - `CloneReady`: A clone finished copying; `sizeBytes` is the bytes copied.
  * - `CloneFailed`: A clone's copy failed, leaving a partial container to delete; `sizeBytes` is the bytes copied.
+ * - `Renamed`: A name moved to another path in its container (a file, link, structured value, or a folder with
+ *   everything under it). `key` is the new key and `previousKey` the old one; a folder's keys end in `/`. One event for
+ *   a folder, not one for each name under it. A rename that replaced a target also publishes `Deleted` for the target.
  *
  * An event type this SDK does not know arrives as its string, never dropped.
  */
@@ -1063,6 +1066,7 @@ export type ObjectEventType =
   | 'CloneCreated'
   | 'CloneReady'
   | 'CloneFailed'
+  | 'Renamed'
   | (string & {});
 
 /** A change to an object, delivered to WebSocket subscribers. */
@@ -1102,6 +1106,13 @@ export interface ObjectEvent {
    * snapshot copied. `key` also holds it, for older clients.
    */
   snapshotId: string | null;
+  /**
+   * On a `Renamed` event, the key the name had before the rename (a folder's ends in `/`), or null when it is not valid
+   * UTF-8 (its bytes are then in `previousKeyBytes`). Null on every other event.
+   */
+  previousKey: string | null;
+  /** The previous key's bytes on a `Renamed` event: from `PreviousKeyBase64` for a non-text key, otherwise the UTF-8 of `previousKey`. */
+  previousKeyBytes: Uint8Array | null;
 }
 
 /** Selects which events a subscription receives. Every field is optional; omitted fields match all. */

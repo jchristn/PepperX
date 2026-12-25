@@ -86,6 +86,17 @@ namespace PepperX.Core.Database.Interfaces
         Task<bool> ApplyAttributesAsync(string versionRowId, PosixAttributes? posix, long changeCounter, CancellationToken token = default);
 
         /// <summary>
+        /// Rebuild: give an object the key of its last rename record (FP3.12), with its versions and delete markers, unless another
+        /// object holds the key.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <param name="objectId">Object.</param>
+        /// <param name="key">The key the record names.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the object took the key.</returns>
+        Task<bool> ApplyRenameAsync(string containerId, long objectId, string key, CancellationToken token = default);
+
+        /// <summary>
         /// Rebuild: move the object ID sequence past every object ID in use, and give rows whose object ID was allocated
         /// during the rebuild (files written before 0.7.0) new ones when that ID is also another object's.
         /// </summary>

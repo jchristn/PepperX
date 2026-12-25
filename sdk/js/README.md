@@ -466,12 +466,13 @@ Helpers: `formatKey` (redis-cli quoted form for display), `keyOf` (the key to pa
 `keyToBytes`, `keyBytesToText` (null when not valid UTF-8), `isTextKey`, `isEmptyKey`, `readKey`,
 `keyToWire`, `keyToQuery`, and `EMPTY_KEY_MESSAGE`.
 
-Where the empty key works: the command interface (`executeCommand`, `executeCommandRequest`,
-`executeTransaction`, the convenience wrappers) over REST and WebSockets. The object methods
-(`writeObject`, `readObject`, `readObjectMetadata`, `updateExpiry`, `deleteObject`, `readValue`,
-`writeValue`, and their WebSocket forms) cannot address it: the server answers 400 with
-"The empty key is reachable only over RESP and the command interface." and the SDK raises a
-`PepperXError` carrying that message. Listings still return the empty key, as `key: ""`.
+Keys must be file paths (F15), so the server refuses the empty key on every protocol. On the
+command interface (`executeCommand`, `executeCommandRequest`, `executeTransaction`, the convenience
+wrappers) `""` still names it, distinct from a keyless command, and a command that writes it fails
+with `InvalidKey`. The object methods (`writeObject`, `readObject`, `readObjectMetadata`,
+`updateExpiry`, `deleteObject`, `readValue`, `writeValue`, and their WebSocket forms) get a 400 with
+"Keys must be file paths, so the empty key is refused on every protocol." and the SDK raises a
+`PepperXError` carrying that message.
 
 Over the command interface, replies that hold keys (`SCAN`, `KEYS`, `FT.SEARCH` ids) arrive base64
 when any key in them is binary; read them with `asBytes()`.
@@ -757,7 +758,26 @@ console.log(done.state === 'Completed' ? 'drained' : `stopped: ${done.error}`);
 check `state`. After `timeoutMs`, when you give one, it rejects with an `Error` named `TimeoutError`.
 
 `enumerate...` methods return one page and take a query. `allStorageNodes`, `allStorageVolumes`, `allStorageJobs`,
-`allRebalanceMoves`, `allUnreadableObjects`, and `allOrphanShards` read every page.
+`allJobs`, `allRebalanceMoves`, `allUnreadableObjects`, and `allOrphanShards` read every page.
+
+Every background job, whatever its kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the storage kinds `Repair`, `Drain`,
+`Reprotect`, `Rebalance`, `OrphanPurge`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+`listJobs` sends a `JobQuery` (`kind`, `state`, `container`, `tenantId`, `parentJobId`, `scheduleId`, and the paging fields) in the
+query string, `enumerateJobs` sends it as a body, and `allJobs` reads every page. `readJob` reads one (null when there is none),
+`cancelJob` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `retryJob` queues a `Failed` one
+again (409 `Conflict` for any other state). `readJobSummary` returns `pending`, `failed`, `lagSeconds`, and the same for each kind;
+`listJobKinds` lists the kind registry. `listJobSchedules`, `readJobSchedule`, `updateJobSchedule` (`enabled`, `intervalSeconds` or
+`cron`, or `reset` alone), and `runJobSchedule` manage the schedules by identifier or name; `listLivenessLoops` lists the liveness
+loops of the controller. The WebSocket client has the same methods.
+
+```ts
+const summary = await client.readJobSummary();
+if (summary.failed > 0) {
+  for await (const job of client.allJobs({ state: 'Failed' })) await client.retryJob(job.id);
+}
+await client.updateJobSchedule('expiry-sweep', { intervalSeconds: 600 });
+const run = await client.runJobSchedule('expiry-sweep');
+```
 
 ```ts
 for await (const volume of client.allStorageVolumes({ minFillPercent: 80, fullestFirst: true })) {
@@ -1000,7 +1020,10 @@ Subscribe a connection to object changes and receive them as listener callbacks.
 `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` (a command
 changed a structured value in place; `event.command` names it, for example `hset`, and
 `event.valueType` and `event.version` describe the result), and for a container's snapshots and clones
-`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`. Every filter field is optional, including
+`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`, and
+`Renamed`: one event per rename, also for a folder with everything under it, with `key` the new key and `previousKey`
+the old one (a folder's keys end in `/`; `previousKeyBytes` holds the bytes, also when the old key is not valid UTF-8).
+A rename that replaced a target also sends `Deleted` for the target. Every filter field is optional, including
 `valueTypes`, which limits events to keys of the listed value types.
 
 ```ts

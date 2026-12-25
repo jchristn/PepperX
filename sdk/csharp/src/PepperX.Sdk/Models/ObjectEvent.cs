@@ -40,6 +40,25 @@ namespace PepperX.Sdk.Models
             }
         }
 
+        /// <summary>For <see cref="ObjectEventTypeEnum.Renamed"/>, the key the name had before the rename (a folder's ends in
+        /// '/'); otherwise null. Null too for a binary previous key, which <see cref="PreviousKeyBase64"/> carries.</summary>
+        public string? PreviousKey { get; set; } = null;
+
+        /// <summary>Standard base64 of the previous key bytes when that key is not valid UTF-8; otherwise null.</summary>
+        public string? PreviousKeyBase64 { get; set; } = null;
+
+        /// <summary>The previous key bytes of a <see cref="ObjectEventTypeEnum.Renamed"/> event, from
+        /// <see cref="PreviousKeyBase64"/> when present and otherwise from <see cref="PreviousKey"/>; null when neither is
+        /// set.</summary>
+        [JsonIgnore]
+        public byte[]? PreviousKeyBytes
+        {
+            get
+            {
+                return PepperXKey.FromWire(PreviousKey, PreviousKeyBase64);
+            }
+        }
+
         /// <summary>Identifier of the extent backing the key after the change. May be null.</summary>
         public string? ExtentId { get; set; } = null;
 

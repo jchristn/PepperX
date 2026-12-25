@@ -32,7 +32,7 @@ Grafana dashboard to the services already drawn in `docs/ARCHITECTURE.md`.
 |---|---|---|
 | Controller listeners | REST 8000, S3 8001, WebSockets 8002, MCP 8003 and 8004, RESP 6379 | The same, plus NFS 2049 (NFSv3, 4.0, 4.1, 4.2 on one port), MOUNT 20048 for NFSv3, and SMB 445 (2.0.2 to 3.1.1), each behind its own `Enabled` flag, off by default (F4, F5, F13) |
 | Storage nodes | Port 8010, shards and system extents | Unchanged. NFS and SMB never run on a storage node |
-| PostgreSQL | Metadata, structured values, shard locations, coordination | Also the entry tree (`entries`), file protocol state (`fs_locks`, `fs_share_reservations`, `fs_opens`, caching grants), exports, shares, and `key_renames`. `content_pieces` and `manifest_queue` already shipped with FP1 |
+| PostgreSQL | Metadata, structured values, shard locations, coordination | Also the entry tree (`entries`), file protocol state (`fs_locks`, `fs_share_reservations`, `fs_opens`, caching grants), deferred deletes of files unlinked while open (`fs_deferred_deletes`), exports, shares, and `key_renames`. `content_pieces` and `manifest_queue` already shipped with FP1 |
 | Controller memory | Object cache, MCP sessions | Also the entry cache, the write-back buffer, the read cache, and the NFS write verifier |
 | Switchboard (scale-out) | HTTP round robin; RESP and MCP over TCP least connections | Also NFS and MOUNT by source-address hash, SMB by least connections, with PROXY protocol v2 toward the controllers (FP18.1) |
 | Warden | Terminates RESP and MCP over TCP, relays HTTP | Also terminates NFS and SMB itself (OpenNFS and OpenCIFS in `DataPlane/Nfs` and `DataPlane/Smb`) and calls the controllers' filesystem API (FP9, FP10) |
@@ -475,7 +475,7 @@ flowchart TB
     subgraph pg["PostgreSQL"]
         locks["fs_locks<br/>object_id, owner, client, range, type,<br/>owning controller, lease expiry"]
         shares["fs_share_reservations<br/>NFSv4 OPEN share and deny, SMB share access"]
-        opens["fs_opens<br/>keeps an unlinked file's content until the last close"]
+        opens["fs_opens, fs_deferred_deletes<br/>keep an unlinked file's content until the last close"]
         grants["caching grants<br/>NFS delegations, SMB oplocks, file and directory leases"]
         nodes["nodes: heartbeats"]
         notify["LISTEN/NOTIFY<br/>ObjectEventBus fan-out"]

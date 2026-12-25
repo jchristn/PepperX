@@ -38,6 +38,8 @@ namespace Test.Shared.Suites
             "pepperx_memory_stats", "pepperx_memory_top_keys", "pepperx_memory_update", "pepperx_analytics",
             "pepperx_container_set_versioning", "pepperx_container_set_retention", "pepperx_object_versions", "pepperx_object_restore_version",
             "pepperx_cluster", "pepperx_storage_health", "pepperx_storage_policy_list", "pepperx_storage_job_list",
+            "pepperx_job_cancel", "pepperx_job_get", "pepperx_job_kinds", "pepperx_job_list", "pepperx_job_retry",
+            "pepperx_job_schedule_list", "pepperx_job_schedule_run", "pepperx_job_schedule_update", "pepperx_job_summary", "pepperx_liveness_list",
             "pepperx_file_list", "pepperx_file_stat", "pepperx_file_read", "pepperx_file_write", "pepperx_key_renames"
         };
 

@@ -527,7 +527,13 @@ export function toObjectEvent(data: Record<string, any>): ObjectEvent {
     version: data.Version ?? null,
     reason: data.Reason ?? null,
     snapshotId: data.SnapshotId ?? null,
+    ...previousKey(data),
   };
+}
+
+function previousKey(data: Record<string, any>): { previousKey: string | null; previousKeyBytes: Uint8Array | null } {
+  const fields = readKey(data, 'PreviousKey');
+  return { previousKey: fields.key, previousKeyBytes: fields.keyBytes };
 }
 
 /** Map a node. */

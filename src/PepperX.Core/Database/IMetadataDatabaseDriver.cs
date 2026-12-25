@@ -107,6 +107,18 @@ namespace PepperX.Core.Database
         IStorageJobMethods? StorageJobs => null;
 
         /// <summary>
+        /// Background jobs of every kind and the schedules that enqueue recurring ones (FILE_PROTOCOLS_PLAN.md F27). Both modes
+        /// have it; null only in drivers that run no jobs.
+        /// </summary>
+        IJobMethods? Jobs => null;
+
+        /// <summary>
+        /// The database side of the <c>Rename</c> job kind (FILE_PROTOCOLS_PLAN.md F25). Null in Memory mode, where a rename is
+        /// synchronous.
+        /// </summary>
+        IRenameJobMethods? RenameJobs => null;
+
+        /// <summary>
         /// Rebalance plans. Null in Memory mode.
         /// </summary>
         IRebalanceMethods? Rebalance => null;
@@ -145,6 +157,12 @@ namespace PepperX.Core.Database
         /// Namespace methods (FP3): names, links, and folders.
         /// </summary>
         INamespaceMethods? Namespace => null;
+
+        /// <summary>
+        /// Unlink while open (FILE_PROTOCOLS_PLAN.md F26): open handles by object ID and deferred deletes, or null where file
+        /// protocol hosts cannot hold objects open.
+        /// </summary>
+        IDeferredDeleteMethods? DeferredDeletes => null;
 
         /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.

@@ -7,12 +7,14 @@ namespace Test.Shared.Suites
     using System.Net.Http;
     using System.Reflection;
     using System.Text;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using Amazon.S3;
     using Amazon.S3.Model;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
+    using PepperX.Server.Api.Resp;
     using Touchstone.Core;
 
     /// <summary>
@@ -353,6 +355,20 @@ namespace Test.Shared.Suites
                 Expect(await p.RunAsync("HSET", "h", "f", "v").ConfigureAwait(false), "HSET creates", "KS h new", "KE new h", "KS h hset", "KE hset h");
                 Expect(await p.RunAsync("RENAME", "k", "k2").ConfigureAwait(false), "RENAME", "KS k2 new", "KE new k2", "KS k rename_from", "KE rename_from k", "KS k2 rename_to", "KE rename_to k2");
                 Expect(await p.RunAsync("COPY", "h", "h2").ConfigureAwait(false), "COPY", "KS h2 new", "KE new h2", "KS h2 copy_to", "KE copy_to h2");
+            }));
+
+            cases.Add(Case("T-KSN-49", "A Renamed event (a file or folder moved in the entry tree, FP3.10) notifies like RENAME, once for a folder", "KEAn", async (p, server, ct) =>
+            {
+                await p.RunAsync("SET", "seed", "v").ConfigureAwait(false);
+                string containerId;
+                using (HttpResponseMessage read = await server.Client.GetAsync("/v1.0/containers/resp13", ct).ConfigureAwait(false))
+                using (JsonDocument body = JsonDocument.Parse(await read.Content.ReadAsStringAsync(ct).ConfigureAwait(false)))
+                    containerId = body.RootElement.GetProperty("Id").GetString()!;
+                server.Server.Events!.Publish(new ObjectEvent { EventType = ObjectEventTypeEnum.Renamed, ContainerId = containerId, ContainerName = "resp13", Key = "docs/final/", PreviousKey = "docs/draft/" });
+                Expect(await p.EventsAsync().ConfigureAwait(false), "a folder rename", "KS docs/final/ new", "KE new docs/final/", "KS docs/draft/ rename_from", "KE rename_from docs/draft/", "KS docs/final/ rename_to", "KE rename_to docs/final/");
+                List<ObjectEvent> split = RespKeyspaceNotifier.SplitRename(new ObjectEvent { EventType = ObjectEventTypeEnum.Renamed, Key = "b", PreviousKey = "a" });
+                Check.Equal("a rename_from b rename_to", split[0].Key + " " + split[0].Command + " " + split[1].Key + " " + split[1].Command, "the two keys of a rename");
+                Check.Equal(0, RespKeyspaceNotifier.SplitRename(new ObjectEvent { EventType = ObjectEventTypeEnum.Written, Key = "b" }).Count, "not a rename");
             }));
 
             cases.Add(new TestCaseDescriptor(SuiteId, "T-KSN-32", "T-KSN-32: A write on one node notifies a subscriber on the other (2N)", async ct =>

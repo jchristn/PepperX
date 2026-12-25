@@ -20,7 +20,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     /// expired entry met on any access path is removed on the spot (lazy expiry) and reported once through
     /// <see cref="MemoryStore.EntryRemoved"/>.
     /// </summary>
-    public sealed class MemoryExtentMethods : IExtentMethods
+    public sealed partial class MemoryExtentMethods : IExtentMethods
     {
         #region Private-Members
 
@@ -95,6 +95,9 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Extent? hinted = await ReadActiveAsync(hint.ContainerId, hint.Key, token).ConfigureAwait(false);
                 if (hinted != null && hinted.ObjectId == objectId) return hinted;
             }
+            // F26: an object unlinked while open has no name and is read through its unlinked row.
+            Extent? unlinked = _Store.Unlinked.GetRow(objectId);
+            if (unlinked != null) return unlinked;
             // The hint is stale (a rename moved the object without a commit under its ID): look through the entries.
             foreach (MemoryContainer container in _Store.GetContainers())
             {
@@ -362,24 +365,48 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (posix == null) throw new ArgumentNullException(nameof(posix));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
-            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
+            while (!_Store.IsLinkedName(container, key))
             {
-                MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
-                if (entry == null || entry.Metadata.ValueType != ValueTypeEnum.String) return null;
-                DateTime now = _Store.Clock.UtcNow;
-                PosixAttributes updated = (entry.Metadata.Posix ?? PosixAttributes.Defaults).Clone();
-                updated.Mode = posix.Mode;
-                updated.Uid = posix.Uid;
-                updated.Gid = posix.Gid;
-                updated.DosAttributes = posix.DosAttributes;
-                if (posix.AccessedUtc.HasValue) updated.AccessedUtc = posix.AccessedUtc;
-                if (posix.ModifiedUtc.HasValue) updated.ModifiedUtc = posix.ModifiedUtc;
-                updated.ChangedUtc = now;
-                if (!updated.BirthUtc.HasValue) updated.BirthUtc = entry.Metadata.CreatedUtc;
-                entry.Metadata.Posix = PosixAttributes.NullIfDefault(updated);
-                entry.Metadata.LastUpdateUtc = now;
-                return entry.ToExtent();
+                using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
+                {
+                    if (_Store.IsLinkedName(container, key)) continue;
+                    return SetPosixLocked(container, key, posix);
+                }
             }
+
+            // One name of a linked object (FP3.12): the attributes are the object's, so every name changes in the same step.
+            await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+            try
+            {
+                Extent? changed = SetPosixLocked(container, key, posix);
+                MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
+                if (changed != null && entry != null) _Store.MirrorAttributes(container, entry);
+                return changed;
+            }
+            finally
+            {
+                container.Gate.ExitWrite();
+            }
+        }
+
+        // The body of SetPosixAsync, with the key's stripe or the container's gate (write side) held.
+        private Extent? SetPosixLocked(MemoryContainer container, string key, PosixAttributes posix)
+        {
+            MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
+            if (entry == null || entry.Metadata.ValueType != ValueTypeEnum.String) return null;
+            DateTime now = _Store.Clock.UtcNow;
+            PosixAttributes updated = (entry.Metadata.Posix ?? PosixAttributes.Defaults).Clone();
+            updated.Mode = posix.Mode;
+            updated.Uid = posix.Uid;
+            updated.Gid = posix.Gid;
+            updated.DosAttributes = posix.DosAttributes;
+            if (posix.AccessedUtc.HasValue) updated.AccessedUtc = posix.AccessedUtc;
+            if (posix.ModifiedUtc.HasValue) updated.ModifiedUtc = posix.ModifiedUtc;
+            updated.ChangedUtc = now;
+            if (!updated.BirthUtc.HasValue) updated.BirthUtc = entry.Metadata.CreatedUtc;
+            entry.Metadata.Posix = PosixAttributes.NullIfDefault(updated);
+            entry.Metadata.LastUpdateUtc = now;
+            return entry.ToExtent();
         }
 
         /// <summary>
@@ -490,48 +517,31 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             if (newExtent == null) throw new ArgumentNullException(nameof(newExtent));
             MemoryContainer container = RequireContainer(newExtent.ContainerId);
-            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, newExtent.Key, token).ConfigureAwait(false))
+            while (!_Store.IsLinkedName(container, newExtent.Key))
+            {
+                using (MemoryKeyLock held = await _Store.LockKeyAsync(container, newExtent.Key, token).ConfigureAwait(false))
+                {
+                    // A link made before the stripe was taken: the write goes through the gate below instead.
+                    if (_Store.IsLinkedName(container, newExtent.Key)) continue;
+                    RequirePresent(container);
+                    return ReplaceLocked(container, newExtent, condition);
+                }
+            }
+
+            // One name of a linked object (FP3.12): every name gets the new content in the same step, under the gate.
+            await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+            try
             {
                 RequirePresent(container);
-                ExtentReplaceResult result = new ExtentReplaceResult();
-                MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
-
-                // S13.1: a conditional write commits only if the key's live current entry is still the one its condition
-                // was evaluated against (or there still is none), checked under the key's stripe lock.
-                RequireCondition(old, newExtent.Key, condition);
-                result.Replaced = old != null;
-                AssignIdentity(container, newExtent, old);
-                ResolveMemoryPieces(newExtent);
-
-                // A new extent marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
-                // keeps the version ID): the old entry is replaced outright, nothing becomes noncurrent.
-                bool sameVersion = container.IsVersioned()
-                    && old != null
-                    && !old.IsExpiredAt(_Store.Clock.UtcNow)
-                    && newExtent.RewritesCurrentVersion
-                    && String.Equals(old.Metadata.VersionId, newExtent.VersionId, StringComparison.Ordinal);
-                if (!container.IsVersioned() || sameVersion)
-                {
-                    MemoryEntry entry = Insert(container, newExtent, old, sameVersion);
-                    CopyBack(entry, newExtent);
-                    ReleaseDataRecords(newExtent);
-                    if (old != null) result.ReclaimedIds.Add(old.ExtentId);
-                    return result;
-                }
-
-                // Versioned (V2, D10): the old value, string or structured, stays as a noncurrent version; a suspended
-                // container's null version is replaced outright.
-                MemoryEntry prepared = Prepare(newExtent);
-                if (old != null)
-                {
-                    _Store.SupersedeEntry(container, old);
-                    if (old.Metadata.State == ExtentStateEnum.Noncurrent) result.Noncurrent = old.ToExtent();
-                }
-
-                _Store.CommitEntry(container, prepared);
-                CopyBack(prepared, newExtent);
-                ReleaseDataRecords(newExtent);
+                ExtentReplaceResult result = ReplaceLocked(container, newExtent, condition);
+                MemoryEntry? written = _Store.GetEntryIncludingExpired(container, newExtent.Key);
+                // The other names leave the old content in this same step, so it is reclaimed as for a single name.
+                if (written != null) _Store.MirrorLinks(container, written);
                 return result;
+            }
+            finally
+            {
+                container.Gate.ExitWrite();
             }
         }
 
@@ -554,6 +564,27 @@ namespace PepperX.Core.Database.Memory.Implementations
                 return result;
             }
 
+            // One name of a linked object (FP3.12): only that name goes, under the gate; the content stays the other names'.
+            if (_Store.IsLinkedName(container, key))
+            {
+                await container.Gate.EnterWriteAsync(token).ConfigureAwait(false);
+                try
+                {
+                    MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
+                    RequireCondition(entry, key, condition);
+                    if (entry != null && _Store.RemoveName(container, key))
+                    {
+                        result.Found = true;
+                        result.Marker = NewestMarker(container, key);
+                        return result;
+                    }
+                }
+                finally
+                {
+                    container.Gate.ExitWrite();
+                }
+            }
+
             if (!container.IsVersioned() && condition != null)
             {
                 using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
@@ -562,21 +593,19 @@ namespace PepperX.Core.Database.Memory.Implementations
                     RequireCondition(entry, key, condition);
                     if (entry == null) return result;
                     if (liveOnly && _Store.ExpireIfDue(container, entry)) return result;
-                    Extent? tomb = _Store.TombstoneEntry(container, entry);
-                    if (tomb == null) return result;
-                    result.Found = true;
-                    result.Reclaimed.Add(tomb);
-                    return result;
+                    return RemoveOrUnlink(container, entry, result);
                 }
             }
 
             if (!container.IsVersioned())
             {
-                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-                if (tomb == null) return result;
-                result.Found = true;
-                result.Reclaimed.Add(tomb);
-                return result;
+                using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
+                {
+                    MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
+                    if (entry == null) return result;
+                    if (liveOnly && _Store.ExpireIfDue(container, entry)) return result;
+                    return RemoveOrUnlink(container, entry, result);
+                }
             }
 
             using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
@@ -945,13 +974,57 @@ namespace PepperX.Core.Database.Memory.Implementations
 
         #region Private-Methods
 
+        // The body of a replace, with the key's stripe or the container's gate (write side) held.
+        private ExtentReplaceResult ReplaceLocked(MemoryContainer container, Extent newExtent, ObjectWriteCondition? condition)
+        {
+            ExtentReplaceResult result = new ExtentReplaceResult();
+            MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
+
+            // S13.1: a conditional write commits only if the key's live current entry is still the one its condition
+            // was evaluated against (or there still is none), checked under the key's stripe lock.
+            RequireCondition(old, newExtent.Key, condition);
+            result.Replaced = old != null;
+            AssignIdentity(container, newExtent, old);
+            ResolveMemoryPieces(newExtent);
+
+            // A new extent marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
+            // keeps the version ID): the old entry is replaced outright, nothing becomes noncurrent.
+            bool sameVersion = container.IsVersioned()
+                && old != null
+                && !old.IsExpiredAt(_Store.Clock.UtcNow)
+                && newExtent.RewritesCurrentVersion
+                && String.Equals(old.Metadata.VersionId, newExtent.VersionId, StringComparison.Ordinal);
+            if (!container.IsVersioned() || sameVersion)
+            {
+                MemoryEntry entry = Insert(container, newExtent, old, sameVersion);
+                CopyBack(entry, newExtent);
+                ReleaseDataRecords(newExtent);
+                if (old != null) result.ReclaimedIds.Add(old.ExtentId);
+                return result;
+            }
+
+            // Versioned (V2, D10): the old value, string or structured, stays as a noncurrent version; a suspended
+            // container's null version is replaced outright.
+            MemoryEntry prepared = Prepare(newExtent);
+            if (old != null)
+            {
+                _Store.SupersedeEntry(container, old);
+                if (old.Metadata.State == ExtentStateEnum.Noncurrent) result.Noncurrent = old.ToExtent();
+            }
+
+            _Store.CommitEntry(container, prepared);
+            CopyBack(prepared, newExtent);
+            ReleaseDataRecords(newExtent);
+            return result;
+        }
+
         private Extent? ReadById(string id)
         {
             MemoryEntry? entry = _Store.GetEntryById(id);
             if (entry != null && !entry.Removed) return entry.ToExtent();
             MemoryVersion? version = _Store.GetVersionById(id);
             if (version != null && !version.Dropped) return VersionExtent(version);
-            return _Store.GetTombstone(id);
+            return _Store.GetTombstone(id) ?? _Store.Unlinked.GetRowById(id);
         }
 
         /// <summary>

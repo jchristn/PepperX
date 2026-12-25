@@ -18,7 +18,9 @@ namespace PepperX.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// Background worker that reclaims expired objects. Each pass claims expired rows in batches (atomically
+    /// The expiry sweep, which reclaims expired objects. It has no timer of its own: the <c>expiry-sweep</c> schedule
+    /// (FILE_PROTOCOLS_PLAN.md F27) runs a pass as an <c>ExpirySweep</c> job every
+    /// <see cref="ExpirySettings.SweepIntervalSeconds"/>, once for the cluster. Each pass claims expired rows in batches (atomically
     /// moving them to the Deleting state and releasing their container counters), then destroys each claimed
     /// extent's file and row, publishing an <c>Expired</c> event for it. Expired objects are already invisible
     /// to readers before the sweeper runs; the sweeper only reclaims space.
@@ -53,8 +55,6 @@ namespace PepperX.Core.Services
         private readonly LoggingModule? _Logging;
         private readonly Dictionary<string, string> _ContainerNames = new Dictionary<string, string>();
         private readonly object _NamesLock = new object();
-        private Timer? _Timer;
-        private int _Running;
         private bool _Disposed;
 
         #endregion
@@ -86,17 +86,6 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Public-Methods
-
-        /// <summary>
-        /// Start periodic sweeping at <see cref="ExpirySettings.SweepIntervalSeconds"/>. Does nothing when the
-        /// sweeper is disabled.
-        /// </summary>
-        public void Start()
-        {
-            if (!_Settings.SweeperEnabled) return;
-            int intervalMs = _Settings.SweepIntervalSeconds * 1000;
-            _Timer = new Timer(_ => Tick(), null, intervalMs, intervalMs);
-        }
 
         /// <summary>
         /// Run one sweep pass now: claim and reclaim expired objects until a batch comes back short or
@@ -299,39 +288,17 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Stop periodic sweeping.
+        /// Release the sweep. A pass already running finishes.
         /// </summary>
         public void Dispose()
         {
             if (_Disposed) return;
-            _Timer?.Dispose();
-            _Timer = null;
             _Disposed = true;
         }
 
         #endregion
 
         #region Private-Methods
-
-        private void Tick()
-        {
-            if (Interlocked.CompareExchange(ref _Running, 1, 0) != 0) return;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await RunOnceAsync(CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _Logging?.Warn(_Header + "sweep pass failed: " + ex.Message);
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref _Running, 0);
-                }
-            });
-        }
 
         /// <summary>
         /// Remove one hash's expired fields, or one set's expired members (by the candidate's value type), under its

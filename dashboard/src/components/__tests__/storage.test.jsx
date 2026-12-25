@@ -56,6 +56,7 @@ import Verdict from '../storage/Verdict.jsx';
 import ClusterView from '../../views/ClusterView.jsx';
 import PoliciesView from '../../views/PoliciesView.jsx';
 import StorageNodeView from '../../views/StorageNodeView.jsx';
+import StorageJobsView from '../../views/StorageJobsView.jsx';
 import StorageOverviewView from '../../views/StorageOverviewView.jsx';
 import VolumesView from '../../views/VolumesView.jsx';
 
@@ -280,6 +281,25 @@ describe('Home', () => {
     const degraded = health({ Status: 'Degraded', Extents: { ...health().Extents, Degraded: 1 } });
     expect(storageAttention(t, formatters, glance({ health: degraded, failedJobs: 2 })).map((item) => item.to)).toEqual(['/storage/jobs?state=Failed']);
     expect(storageAttention(t, formatters, glance())[0]).toMatchObject({ to: '/cluster/storage-nodes/stn_b' });
+  });
+});
+
+describe('failed jobs under Needs attention', () => {
+  const glance = (fields = {}) => ({ nodes: [], controllers: [], health: health(), volumes: [], failedJobs: 2, jobs: [], ...fields });
+
+  it('counts failed jobs of every kind from the job summary and links to the Jobs page', () => {
+    const items = storageAttention(t, {}, glance({ jobSummary: { Pending: 4, Failed: 3, LagSeconds: 0, Kinds: [] } }));
+    expect(items).toEqual([{ key: 'storage-jobs', message: '3 background jobs failed.', to: '/jobs?state=Failed' }]);
+    expect(storageAttention(t, {}, glance({ jobSummary: { Pending: 0, Failed: 0, LagSeconds: 0, Kinds: [] } }))).toEqual([]);
+  });
+
+  it('falls back to the failed storage jobs without the job summary', () => {
+    expect(storageAttention(t, {}, glance())).toEqual([{ key: 'storage-jobs', message: '2 storage jobs failed.', to: '/storage/jobs?state=Failed' }]);
+  });
+
+  it('links the Storage jobs page to the Jobs page', async () => {
+    renderWith(fakeClient(), <StorageJobsView />);
+    expect(await screen.findByRole('link', { name: 'All jobs, including folder renames and expiry sweeps' })).toHaveAttribute('href', '/jobs');
   });
 });
 

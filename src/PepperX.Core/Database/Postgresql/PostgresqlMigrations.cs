@@ -251,7 +251,21 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlNfsExportSchema.MigrationVersion, "NFS exports and the NFS filehandle secret", PostgresqlNfsExportSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP8.2: SMB shares and accounts of the controllers.
-                new SchemaMigration(28, "SMB shares and accounts", SmbSharesAndAccounts())
+                new SchemaMigration(28, "SMB shares and accounts", SmbSharesAndAccounts()),
+
+                // FILE_PROTOCOLS_PLAN.md F27, F25, FP3.10. storage_jobs becomes the table of every job kind (new columns and indexes,
+                // no data moved) and job_schedules holds recurring work; a folder rename records a job that rewrites the stored keys
+                // under the folder in the background, and readers resolve keys under an old prefix through the entry tree meanwhile.
+                new SchemaMigration(PostgresqlRenameJobSchema.MigrationVersion, "Unified job table and schedules; partly asynchronous folder rename as its first kind", PostgresqlRenameJobSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP3.11 (F26). Additive: the deferred-delete table, the 'Unlinked' row index, and the deferral functions.
+                new SchemaMigration(PostgresqlDeferredDeleteSchema.MigrationVersion, "Unlink while open: deferred deletes keyed by object ID", PostgresqlDeferredDeleteSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP3.12. A symbolic link overwritten by content becomes a file. Moves no data.
+                new SchemaMigration(PostgresqlSymlinkSchema.MigrationVersion, "Symbolic links overwritten by content become files", PostgresqlSymlinkSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP3.12. New table only: the container root folder's attributes, so its times move like any folder's.
+                new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration())
             };
         }
 

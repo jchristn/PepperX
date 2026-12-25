@@ -174,8 +174,8 @@ namespace PepperX.Core.Services
             if (attributes.Any())
             {
                 if (entry.Kind == FsEntryKindEnum.Structured) throw NotAFile(container, entry);
-                if (entry.Path.Length == 0) throw new ArgumentException("The root folder of a container has no attributes of its own; change them on its files and folders.");
-                await _Namespace.SetAttributesAsync(container.Name, entry.Path, attributes, token).ConfigureAwait(false);
+                if (entry.Path.Length == 0) await _Namespace.SetRootAttributesAsync(container.Name, attributes, token).ConfigureAwait(false);
+                else await _Namespace.SetAttributesAsync(container.Name, entry.Path, attributes, token).ConfigureAwait(false);
             }
 
             FsEntry after = await LocateAsync(container, entry.ObjectId, token).ConfigureAwait(false);

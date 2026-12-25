@@ -286,7 +286,10 @@ A WebSocket connection can subscribe to object events across the whole cluster: 
 `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified`. A command that changes a
 structured value in place raises `Modified`, with `event.command` naming it and `event.value_type`
 and `event.version` set. Snapshots and clones raise `SnapshotCreated`, `SnapshotDeleted`,
-`SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. Every filter is optional. Delivery is at-most-once with no replay, and
+`SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. A rename raises one
+`Renamed` event, also for a folder with everything under it: `event.key` is the new key and `event.previous_key` the old
+one (a folder's keys end in `/`; `event.previous_key_bytes` holds the bytes, also when the old key is not valid UTF-8). A
+rename that replaced a target also raises `Deleted` for the target. Every filter is optional. Delivery is at-most-once with no replay, and
 subscriptions end when the connection closes.
 
 ```python
@@ -493,9 +496,10 @@ A key is a byte string, as in Redis. Every method that takes a key accepts `str`
 - `""` is the empty key on the command interface (REST `/command` and `/transaction`, WebSocket
   `Command` and `Transaction`), sent as `"Key": ""`. `None` means a keyless command. The SDK never
   turns one into the other.
-- The REST, S3, WebSocket, and MCP object operations cannot address the empty key. The server
-  refuses it with a 400 error whose message is `pepperx.EMPTY_KEY_MESSAGE` ("The empty key is
-  reachable only over RESP and the command interface."). Use `execute_command` for it.
+- Keys must be file paths (F15), so the server refuses the empty key on every protocol. The REST,
+  S3, WebSocket, and MCP object operations answer a 400 error whose message is
+  `pepperx.EMPTY_KEY_MESSAGE` ("Keys must be file paths, so the empty key is refused on every
+  protocol."); a command that writes it fails with `InvalidKey`.
 
 Models that carry a key (`ObjectMetadata`, `ObjectWriteResult`, `ObjectExpiryResult`, `ObjectEvent`,
 `TopKeyEntry`, `ValueReadResult`) have `key` and `key_bytes`. For a text key `key` is the text and
@@ -737,7 +741,29 @@ print("drained" if done.state is StorageJobState.COMPLETED else f"stopped: {done
 state, so check `state`. It raises `TimeoutError` after `timeout` seconds, when you give one.
 
 `enumerate_...` methods return one page and take a query. `iterate_storage_nodes`, `iterate_storage_volumes`,
-`iterate_storage_jobs`, `iterate_rebalance_moves`, `iterate_unreadable_objects`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
+`iterate_storage_jobs`, `iterate_jobs`, `iterate_rebalance_moves`, `iterate_unreadable_objects`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
+
+Every background job, whatever its kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the storage kinds `Repair`, `Drain`,
+`Reprotect`, `Rebalance`, `OrphanPurge`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+`list_jobs` sends a `JobQuery` (`kind`, `state`, `container`, `tenant_id`, `parent_job_id`, `schedule_id`, and the paging fields) in
+the query string, `enumerate_jobs` sends it as a body, and `iterate_jobs` reads every page. `read_job` reads one (None when there is
+none), `cancel_job` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `retry_job` queues a `FAILED`
+one again (409 `Conflict` for any other state). `read_job_summary` returns `pending`, `failed`, `lag_seconds`, and the same for each
+kind; `list_job_kinds` lists the kind registry. `list_job_schedules`, `read_job_schedule`, `update_job_schedule` (a
+`JobScheduleUpdateRequest`: `enabled`, `interval_seconds` or `cron`, or `reset` alone), and `run_job_schedule` manage the schedules
+by identifier or name; `list_liveness_loops` lists the liveness loops of the controller. The async and WebSocket clients have the
+same methods.
+
+```python
+from pepperx import JobQuery, JobScheduleUpdateRequest, JobState
+
+summary = client.read_job_summary()
+if summary.failed:
+    for job in client.iterate_jobs(JobQuery(state=JobState.FAILED)):
+        client.retry_job(job.id)
+client.update_job_schedule("expiry-sweep", JobScheduleUpdateRequest(interval_seconds=600))
+run = client.run_job_schedule("expiry-sweep")
+```
 
 ```python
 from pepperx.models import StorageVolumeQuery

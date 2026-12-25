@@ -92,7 +92,54 @@ namespace Test.Shared.Suites
                         }, ct).ConfigureAwait(false);
                     }),
 
-                    Case("CheckpointRetires", "A checkpoint retires earlier segments and a rebuild still restores the object", async ct =>
+                    Case("RebuildFollowsRenames", "FP3.12: a database rebuilt after file and folder renames restores every object under its new name", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "dir/pieces", 0, "piece list", null, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "dir/sub/header", "header only", ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "file", "a file", ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "neighbor", "stays", ct).ConfigureAwait(false);
+                            // A whole-object write of a new key carries no object ID in its header, so a rebuild gives it a new one; the
+                            // piece list's object ID comes from its manifest record and is kept.
+                            Dictionary<string, long> ids = new Dictionary<string, long>(StringComparer.Ordinal);
+                            ids["moved/pieces"] = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "dir/pieces", ct).ConfigureAwait(false);
+                            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+
+                            await stack.Namespace.RenameAsync(c, "file", "renamed", false, ct).ConfigureAwait(false);
+                            await stack.Namespace.RenameAsync(c, "dir", "moved", false, ct).ConfigureAwait(false);
+                            await stack.Jobs.RunPendingAsync(PepperX.Core.Jobs.JobKinds.Rename, ct).ConfigureAwait(false);
+                            Check.True(await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false) > 0, "the rename records are written");
+
+                            await DurableTestHelper.WithFreshDriverAsync(async target =>
+                            {
+                                TestStorage.Close(root);
+                                await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(target, root, "rebuild", null, ct).ConfigureAwait(false);
+                                RehydrationReport report = await new RehydrationService(target, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct).ConfigureAwait(false);
+                                Check.True(report.ManifestRenamesApplied >= 3, "rename records applied (" + report.ManifestRenamesApplied + ")");
+                                Dictionary<string, string> expected = new Dictionary<string, string>(StringComparer.Ordinal)
+                                {
+                                    { "moved/pieces", "piece list" },
+                                    { "moved/sub/header", "header only" },
+                                    { "renamed", "a file" },
+                                    { "neighbor", "stays" }
+                                };
+                                foreach (KeyValuePair<string, string> pair in expected)
+                                {
+                                    await using (PepperX.Core.Storage.ExtentPayloadStream s = await OpenAsync(target, storage, cid, pair.Key, ct).ConfigureAwait(false))
+                                        Check.Equal(pair.Value, await UnifiedStorageSuite.DrainAsync(s, ct).ConfigureAwait(false), pair.Key + " under its new name");
+                                }
+                                foreach (KeyValuePair<string, long> pair in ids)
+                                    Check.Equal(pair.Value, (await target.Extents.ReadActiveAsync(cid, pair.Key, ct).ConfigureAwait(false))!.ObjectId, pair.Key + " keeps its object ID");
+                                foreach (string old in new string[] { "dir/pieces", "dir/sub/header", "file" })
+                                    Check.True(await target.Extents.ReadActiveAsync(cid, old, ct).ConfigureAwait(false) == null, "nothing at the old name " + old);
+                            }, ct).ConfigureAwait(false);
+                        }, ct).ConfigureAwait(false);
+                    }),
+
+                    Case("CheckpointRetires","A checkpoint retires earlier segments and a rebuild still restores the object", async ct =>
                     {
                         await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
                         {

@@ -119,7 +119,8 @@
     "storageVolumes": "Volumes",
     "storagePolicies": "Politiques",
     "storageJobs": "Tâches",
-    "storageRebalance": "Rééquilibrage"
+    "storageRebalance": "Rééquilibrage",
+    "jobs": "Tâches"
   },
   "auth": {
     "restoring": "Restauration de votre session",
@@ -1285,7 +1286,8 @@
     "wardenSettingsLink": "Paramètres de Warden",
     "clusterNote": "Les contrôleurs et les nœuds de stockage derrière Warden, tous locataires confondus. Pour arrêter le trafic des clients vers un contrôleur, utilisez la page Proxy :",
     "storageNote": "Le stockage est partagé par tous les locataires. Toute modification faite ici les concerne tous.",
-    "proxyLink": "Proxy"
+    "proxyLink": "Proxy",
+    "jobsNote": "Les tâches, planifications et boucles appartiennent aux contrôleurs et servent tous les locataires. Les modifications ici les concernent tous."
   },
   "capacity": {
     "nodeNote": "Ces chiffres couvrent tout PepperX, tous locataires confondus, et désignent les conteneurs par leur nom de backend (wx-). La vue Locataire montre ce que Warden compte pour le locataire choisi dans la barre supérieure.",

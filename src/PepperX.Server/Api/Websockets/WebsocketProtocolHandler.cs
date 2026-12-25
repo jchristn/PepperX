@@ -828,6 +828,39 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.StorageJobCancel:
                     return Ok(request, await storage.Jobs.CancelAsync(RequireStorageId(request), ct).ConfigureAwait(false));
 
+                case WsOperationEnum.JobList:
+                    return Ok(request, await storage.JobAdmin.EnumerateAsync(Bind<JobQuery>(request.Body) ?? new JobQuery(), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.JobRead:
+                    return Ok(request, await storage.JobAdmin.ReadAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.JobCancel:
+                    return Ok(request, await storage.JobAdmin.CancelAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.JobRetry:
+                    return Ok(request, await storage.JobAdmin.RetryAsync(RequireStorageId(request), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.JobSummary:
+                    return Ok(request, await storage.JobAdmin.SummaryAsync(ct).ConfigureAwait(false));
+
+                case WsOperationEnum.JobKindList:
+                    return Ok(request, storage.JobAdmin.ListKinds());
+
+                case WsOperationEnum.JobScheduleList:
+                    return Ok(request, await storage.JobAdmin.ListSchedulesAsync(ct).ConfigureAwait(false));
+
+                case WsOperationEnum.JobScheduleRead:
+                    return Ok(request, await storage.JobAdmin.ReadScheduleAsync(RequireStorageId(request), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.JobScheduleUpdate:
+                    return Ok(request, await storage.JobAdmin.UpdateScheduleAsync(RequireStorageId(request), Bind<JobScheduleUpdateRequest>(request.Body) ?? throw new ArgumentException("Body is required: Enabled, IntervalSeconds, Cron, or Reset."), ct).ConfigureAwait(false));
+
+                case WsOperationEnum.JobScheduleRun:
+                    return Ok(request, await storage.JobAdmin.RunScheduleNowAsync(RequireStorageId(request), ct).ConfigureAwait(false), 202);
+
+                case WsOperationEnum.LivenessList:
+                    return Ok(request, storage.JobAdmin.ListLiveness());
+
                 case WsOperationEnum.RebalancePlanCreate:
                     return Ok(request, await storage.Jobs.CreatePlanAsync(Bind<RebalancePlanRequest>(request.Body) ?? new RebalancePlanRequest(), ct).ConfigureAwait(false), 202);
 

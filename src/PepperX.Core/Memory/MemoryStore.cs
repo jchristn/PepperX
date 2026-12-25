@@ -27,7 +27,7 @@ namespace PepperX.Core.Memory
     /// lock-free. This type is thread-safe.
     /// </para>
     /// </summary>
-    public sealed class MemoryStore : IDisposable
+    public sealed partial class MemoryStore : IDisposable
     {
         #region Public-Members
 
@@ -50,6 +50,12 @@ namespace PepperX.Core.Memory
         /// must not wait on key stripes.
         /// </summary>
         public event EventHandler<MemoryFieldsExpiredEventArgs>? SetMembersExpired;
+
+        /// <summary>
+        /// Unlink while open (FILE_PROTOCOLS_PLAN.md F26): open handles by object ID and objects whose last name went while one
+        /// was open.
+        /// </summary>
+        public MemoryUnlinkedObjects Unlinked { get; } = new MemoryUnlinkedObjects();
 
         /// <summary>
         /// The clock used for expiry, the LRU clock, and the LFU decay.
@@ -1849,7 +1855,43 @@ namespace PepperX.Core.Memory
             MemoryEntry? live = GetEntryById(extentId);
             if (live != null && !live.Removed) return live;
             MemoryVersion? version = GetVersionById(extentId);
-            return version?.Entry;
+            // F26: the value of an object unlinked while open lives in its removed entry until the object is freed.
+            return version?.Entry ?? (String.IsNullOrEmpty(extentId) ? null : Unlinked.GetEntryByRowId(extentId));
+        }
+
+        /// <summary>
+        /// Remove a key's entry whose object a file client holds open (FILE_PROTOCOLS_PLAN.md F26): the name goes as a delete's
+        /// does, and the object stays, as an <c>Unlinked</c> row in <see cref="Unlinked"/>, with its payload kept. Caller holds
+        /// the key's stripe.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <returns>A copy of the unlinked row, or null when the entry was already gone.</returns>
+        public Extent? UnlinkEntry(MemoryContainer container, MemoryEntry entry)
+        {
+            if (entry == null) throw new ArgumentNullException(nameof(entry));
+            Extent row = entry.ToExtent();
+            if (!RemoveEntry(container, entry, MemoryRemovalReasonEnum.Deleted, false, true)) return null;
+            row.State = ExtentStateEnum.Unlinked;
+            row.LastUpdateUtc = _Clock.UtcNow;
+            Unlinked.Add(new MemoryUnlinkedObject(row, entry, entry.Key, new DateTimeOffset(DateTime.SpecifyKind(_Clock.UtcNow, DateTimeKind.Utc))));
+            return CopyExtent(row);
+        }
+
+        /// <summary>
+        /// Tombstone a row of an unlinked object (a replaced version, or a freed object), so the delete service reclaims it as it
+        /// reclaims any tombstone (F26).
+        /// </summary>
+        /// <param name="row">The row.</param>
+        /// <returns>A copy of the tombstone.</returns>
+        public Extent TombstoneUnlinked(Extent row)
+        {
+            if (row == null) throw new ArgumentNullException(nameof(row));
+            Extent tomb = CopyExtent(row);
+            tomb.State = ExtentStateEnum.Deleting;
+            tomb.LastUpdateUtc = _Clock.UtcNow;
+            _Deleting[tomb.Id] = tomb;
+            return CopyExtent(tomb);
         }
 
         /// <summary>

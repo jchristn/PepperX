@@ -946,6 +946,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // (ExtentReferenceQueries.Referenced), so every string the snapshot sees can still be referenced in it.
             // The references are written on a connection of their own: in the REPEATABLE READ transaction, the foreign key check of
             // an object overwritten since the instant is a serialization failure.
+            // F25: a backup records stored keys; the open rename jobs of its scope run to the end first.
+            await PostgresqlRenameCatchUp.EnsureAsync(_DataSource, backup.ContainerId, null, null, token).ConfigureAwait(false);
             await using (NpgsqlConnection referencing = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = (await PostgresqlSnapshotMethods.BeginFencedAsync(connection, backup.ContainerId, backup.ContainerName, _FenceStallMs, token).ConfigureAwait(false)).Transaction)

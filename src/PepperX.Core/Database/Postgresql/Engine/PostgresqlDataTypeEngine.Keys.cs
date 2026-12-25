@@ -256,6 +256,8 @@ namespace PepperX.Core.Database.Postgresql
                 KeyListResult result = new KeyListResult();
                 bool all = request.Pattern.Length == 1 && request.Pattern[0] == (byte)'*';
                 byte[]? after = null;
+                // F25: KEYS reads stored keys in order; a move's rename job runs to the end first.
+                await PostgresqlRenameCatchUp.EnsureAsync(s.Connection, s.Transaction, context.Container.Id, null, null, token).ConfigureAwait(false);
                 while (true)
                 {
                     int read = 0;
@@ -291,6 +293,7 @@ namespace PepperX.Core.Database.Postgresql
             return RunAsync(context, Array.Empty<string>(), async s =>
             {
                 long from = Random.Shared.NextInt64(0, (long)UInt32.MaxValue + 1);
+                await PostgresqlRenameCatchUp.EnsureAsync(s.Connection, s.Transaction, context.Container.Id, null, null, token).ConfigureAwait(false);
                 string? key = await FirstScanKeyAsync(s, context.Container, from, token).ConfigureAwait(false);
                 if (key == null && from > 0) key = await FirstScanKeyAsync(s, context.Container, 0, token).ConfigureAwait(false);
                 return new KeyRandomResult { Key = key };

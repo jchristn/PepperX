@@ -945,10 +945,16 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                     byte[] afterKey = Array.Empty<byte>();
                     long afterSeq = long.MaxValue;
+                    // F25: while a rename job of the container is open, a stored key under an old prefix is entered under the name it
+                    // has in this snapshot's entry tree; the capture still pages on the stored key.
+                    bool moving = await ScalarLongAsync(connection, tx, "SELECT pepperx_renaming(@cid)::int;", cmd => cmd.Parameters.AddWithValue("cid", snapshot.ContainerId), token).ConfigureAwait(false) > 0;
+                    string captureColumns = moving
+                        ? PostgresqlBackupMethods.PrefixedColumns().Replace("e.object_key,", "pepperx_key_now(e.container_id, e.object_id, e.object_key) AS object_key,", StringComparison.Ordinal)
+                        : PostgresqlBackupMethods.PrefixedColumns();
                     while (true)
                     {
                         List<CaptureRow> page = new List<CaptureRow>();
-                        await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + PostgresqlBackupMethods.PrefixedColumns() + SnapshotQueries.CapturePageWhere, connection, tx))
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + captureColumns + ", e.object_key AS stored_key" + SnapshotQueries.CapturePageWhere, connection, tx))
                         {
                             cmd.Parameters.AddWithValue("cid", snapshot.ContainerId);
                             cmd.Parameters.Add(new NpgsqlParameter("k", NpgsqlDbType.Bytea) { Value = afterKey });
@@ -1037,7 +1043,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         await sink.OnProgressAsync(planned, processed, token).ConfigureAwait(false);
 
                         CaptureRow last = page[page.Count - 1];
-                        afterKey = RedisKeyCodec.Encode(last.Row.Key);
+                        afterKey = last.StoredKey;
                         afterSeq = last.Row.VersionSequence;
                         if (page.Count < pageSize) break;
                     }
@@ -1484,9 +1490,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
             internal string? SnapshotLocation { get; private set; } = null;
 
+            internal byte[] StoredKey { get; private set; } = Array.Empty<byte>();
+
             internal static CaptureRow Read(NpgsqlDataReader reader)
             {
                 CaptureRow row = new CaptureRow { Row = Converters.ReadExtent(reader) };
+                row.StoredKey = reader.GetFieldValue<byte[]>(reader.GetOrdinal("stored_key"));
                 int snapId = reader.GetOrdinal("snap_id");
                 if (!reader.IsDBNull(snapId))
                 {

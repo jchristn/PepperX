@@ -35,10 +35,10 @@ namespace PepperX.Core.Services
         #region Public-Members
 
         /// <summary>
-        /// The refusal the object operations of REST, S3, WebSockets, and MCP return for the empty key (D40), which
-        /// only RESP and the command interface can address.
+        /// The refusal the object operations of REST, S3, WebSockets, and MCP return for the empty key. Keys must be file paths
+        /// (FILE_PROTOCOLS_PLAN.md F15), so the empty key is refused on every protocol, RESP and the command interface included.
         /// </summary>
-        public static string EmptyKeyMessage => "The empty key is reachable only over RESP and the command interface.";
+        public static string EmptyKeyMessage => "Keys must be file paths, so the empty key is refused on every protocol.";
 
         /// <summary>
         /// The <c>Command</c> of the <c>MetadataUpdated</c> event a change of file attributes publishes (FILE_PROTOCOLS_PLAN.md
@@ -1259,8 +1259,8 @@ namespace PepperX.Core.Services
 
         private void ValidateKey(string key, bool allowEmpty)
         {
-            // The engine path (RESP and the command interface) allows the empty key (D40); the object operations do
-            // not, and their protocol handlers refuse it first with EmptyKeyMessage.
+            // The engine path (RESP and the command interface) refuses the empty key through the key rules (F15); the object
+            // operations refuse it here, after their protocol handlers, with EmptyKeyMessage.
             if (key == null) throw new ArgumentNullException(nameof(key));
             if (key.Length == 0 && !allowEmpty) throw new ArgumentException(EmptyKeyMessage);
             if (RedisKeyCodec.GetByteCount(key) > _StorageSettings.MaxKeyBytes)

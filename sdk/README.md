@@ -175,7 +175,9 @@ volumes, protection policies, jobs, unreadable objects, orphan shards, and rebal
 | Protection policies | `CreateProtectionPolicyAsync` and friends | `create_protection_policy` and friends | `createProtectionPolicy` and friends |
 | Protection of a container | `ReadContainerProtectionAsync`, `SetContainerProtectionAsync` | `read_container_protection`, `set_container_protection` | `readContainerProtection`, `setContainerProtection` |
 | Policy at container create | `ContainerCreateRequest.ProtectionPolicyId`, `Volatile` | `protection_policy_id=`, `volatile=` | `createContainer(name, tags, { protectionPolicyId, volatile })` |
-| Jobs, and waiting for one | `ReadStorageJobAsync`, `WaitForStorageJobAsync` | `read_storage_job`, `wait_for_storage_job` | `readStorageJob`, `waitForStorageJob` |
+| Storage jobs, and waiting for one | `ReadStorageJobAsync`, `WaitForStorageJobAsync` | `read_storage_job`, `wait_for_storage_job` | `readStorageJob`, `waitForStorageJob` |
+| Jobs of every kind (`/v1.0/admin/jobs`): list, enumerate, read, cancel, retry, summary, kinds | `ListJobsAsync`, `EnumerateJobsAsync`, `AllJobsAsync`, `ReadJobAsync`, `CancelJobAsync`, `RetryJobAsync`, `ReadJobSummaryAsync`, `ListJobKindsAsync` | `list_jobs`, `enumerate_jobs`, `iterate_jobs`, `read_job`, `cancel_job`, `retry_job`, `read_job_summary`, `list_job_kinds` | `listJobs`, `enumerateJobs`, `allJobs`, `readJob`, `cancelJob`, `retryJob`, `readJobSummary`, `listJobKinds` |
+| Job schedules and liveness loops | `ListJobSchedulesAsync`, `ReadJobScheduleAsync`, `UpdateJobScheduleAsync`, `RunJobScheduleAsync`, `ListLivenessLoopsAsync` | `list_job_schedules`, `read_job_schedule`, `update_job_schedule`, `run_job_schedule`, `list_liveness_loops` | `listJobSchedules`, `readJobSchedule`, `updateJobSchedule`, `runJobSchedule`, `listLivenessLoops` |
 | Unreadable objects | `EnumerateUnreadableObjectsAsync` | `enumerate_unreadable_objects` | `enumerateUnreadableObjects` |
 | Orphan shards | `EnumerateOrphanShardsAsync`, `PurgeOrphanShardsAsync` | `enumerate_orphan_shards`, `purge_orphan_shards` | `enumerateOrphanShards`, `purgeOrphanShards` |
 | Rebalancing | `CreateRebalancePlanAsync` and friends | `create_rebalance_plan` and friends | `createRebalancePlan` and friends |
@@ -184,6 +186,14 @@ volumes, protection policies, jobs, unreadable objects, orphan shards, and rebal
 
 The offline tests in each SDK share [`fixtures/storage/storage.json`](fixtures/storage/storage.json): every call with its REST request,
 its WebSocket message, and a record of each type.
+
+A folder rename moves the folder at once; a background job of kind `Rename` then gives the stored keys under it the new
+prefix (it is listed with the other jobs under `/v1.0/admin/jobs`; a Failed job is retried by hand). The rename publishes one
+`Renamed` object event: `Key` is the new key and `PreviousKey` the old one (a folder's keys end in `/`; a previous key
+that is not valid UTF-8 comes as `PreviousKeyBase64`). Each SDK models it: `ObjectEventTypeEnum.Renamed` with
+`PreviousKey`, `PreviousKeyBase64`, and `PreviousKeyBytes` in C#, `ObjectEventType.RENAMED` with `previous_key` and
+`previous_key_bytes` in Python, and `'Renamed'` with `previousKey` and `previousKeyBytes` in JavaScript. The offline tests
+share [`fixtures/objects/events-renamed.json`](fixtures/objects/events-renamed.json).
 
 ## Snapshots and clones
 

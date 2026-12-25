@@ -119,7 +119,8 @@
     "storageVolumes": "Volumes",
     "storagePolicies": "Richtlinien",
     "storageJobs": "Aufträge",
-    "storageRebalance": "Neuverteilung"
+    "storageRebalance": "Neuverteilung",
+    "jobs": "Aufträge"
   },
   "auth": {
     "restoring": "Ihre Sitzung wird wiederhergestellt",
@@ -1285,7 +1286,8 @@
     "wardenSettingsLink": "Warden-Einstellungen",
     "clusterNote": "Die Controller und Speicherknoten hinter Warden, über alle Mandanten hinweg. Den Client-Verkehr zu einem Controller halten Sie auf der Proxy-Seite an:",
     "storageNote": "Alle Mandanten teilen sich den Speicher. Änderungen hier betreffen alle.",
-    "proxyLink": "Proxy"
+    "proxyLink": "Proxy",
+    "jobsNote": "Aufträge, Zeitpläne und Schleifen gehören den Controllern und dienen allen Mandanten. Änderungen hier betreffen alle."
   },
   "capacity": {
     "nodeNote": "Diese Werte gelten für ganz PepperX über alle Mandanten und nennen Container mit ihren Backend-Namen (wx-). Die Ansicht Mandant zeigt, was Warden für den in der oberen Leiste gewählten Mandanten zählt.",

@@ -29,8 +29,8 @@ const utf8Encoder = new TextEncoder();
 const strictDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-/** The message the server returns when an object route is given the empty key. */
-export const EMPTY_KEY_MESSAGE = 'The empty key is reachable only over RESP and the command interface.';
+/** The message the server returns when an object route is given the empty key: keys must be file paths, so it is refused on every protocol. */
+export const EMPTY_KEY_MESSAGE = 'Keys must be file paths, so the empty key is refused on every protocol.';
 
 /** Whether a value is a key given as bytes. */
 export function isKeyBytes(key: unknown): key is Uint8Array {

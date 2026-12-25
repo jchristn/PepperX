@@ -1,7 +1,10 @@
-/** Work that PepperX does in the background: what runs, what waits and why, and what failed. */
+/**
+ * The data protection jobs (repair, drains, re-protection, rebalancing, file cleanup): what runs, what waits and why,
+ * and what failed, with the extents a job could not do. Every other kind of job is on the Jobs page, which links here.
+ */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
@@ -111,7 +114,14 @@ export default function StorageJobsView() {
   };
 
   return (
-    <StoragePage title={t('storage.jobs.title')} subtitle={t('storage.jobs.subtitle')} live={live} storageKey="storage.jobs" paused={paused}>
+    <StoragePage
+      title={t('storage.jobs.title')}
+      subtitle={t('storage.jobs.subtitle')}
+      live={live}
+      storageKey="storage.jobs"
+      paused={paused}
+      actions={<Link to="/jobs">{t('storage.jobs.allJobsLink')}</Link>}
+    >
       {data && data.page.totalCount === 0 && !list.isFiltered ? (
         <EmptyState icon={<ActivityIcon size={22} />} title={t('storage.jobs.emptyTitle')} message={t('storage.jobs.empty')} />
       ) : (
