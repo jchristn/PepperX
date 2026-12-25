@@ -15,6 +15,8 @@
 #   PX_DOCKER_PREFIX  Prefix for the container and the NuGet cache volume.
 #                     Default: px-warden-nfs
 #   PX_TEST_IMAGE     SDK image. Default: mcr.microsoft.com/dotnet/sdk:10.0
+#   PEPPERX_TEST_DB_* Passed on when set, for suites that need PostgreSQL (use
+#                     host.docker.internal for a database on this host).
 #   PX_RESULTS        Results JSON written on the host.
 #                     Default: ./warden-nfs-suite-results.json
 # Exits with the test run's exit code (0 when every case passed).
@@ -44,7 +46,8 @@ mkdir -p "$results_dir"
 results_dir=$(CDPATH= cd -- "$results_dir" && pwd)
 results_file=$(basename "$results")
 
-docker run --name "$name" \
+docker run --name "$name" --add-host host.docker.internal:host-gateway \
+  --env PEPPERX_TEST_DB_HOST --env PEPPERX_TEST_DB_PORT --env PEPPERX_TEST_DB_USER --env PEPPERX_TEST_DB_PASSWORD --env PEPPERX_TEST_DB_NAME \
   --volume "$repo_root/src:/repo/src:ro" \
   --volume "$repo_root/sdk/csharp:/repo/sdk/csharp:ro" \
   --volume "$volume:/root/.nuget/packages" \

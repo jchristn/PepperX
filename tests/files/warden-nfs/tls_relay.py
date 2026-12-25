@@ -12,7 +12,8 @@ It also answers rpcbind (portmapper v2 GETPORT, rpcbind v3 and v4 GETADDR, over 
 on its own address, so the kernel's lock manager finds NLM at the relay.
 
 Usage:
-  tls_relay.py --listen ADDR --server ADDR --cert FILE --key FILE [--ports 2049,20048,32803] [--rpcbind-port 111]
+  tls_relay.py --listen ADDR --server ADDR [--cert FILE --key FILE] [--ca FILE --server-name NAME]
+               [--ports 2049,20048,32803] [--rpcbind-port 111]
 
 Exits when killed. Logs one line per connection to stderr.
 """
@@ -230,19 +231,24 @@ def main():
     parser = argparse.ArgumentParser(description="RPC-with-TLS relay for the Linux kernel NFS client")
     parser.add_argument("--listen", required=True, help="address the kernel connects to")
     parser.add_argument("--server", required=True, help="Warden's address")
-    parser.add_argument("--server-name", default="localhost", help="name expected in Warden's certificate (not verified)")
-    parser.add_argument("--cert", required=True, help="client certificate PEM")
-    parser.add_argument("--key", required=True, help="client private key PEM")
+    parser.add_argument("--server-name", default="localhost", help="name expected in the server's certificate (verified with --ca)")
+    parser.add_argument("--ca", help="CA certificate PEM; when given, the server's certificate and name are verified")
+    parser.add_argument("--cert", help="client certificate PEM")
+    parser.add_argument("--key", help="client private key PEM")
     parser.add_argument("--ports", default="2049,20048,32803", help="NFS, MOUNT, and NLM ports, in that order")
     parser.add_argument("--rpcbind-port", type=int, default=111, help="rpcbind port on the listen address, 0 for none")
     args = parser.parse_args()
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE
+    if args.ca:
+        context.load_verify_locations(args.ca)
+    else:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
     context.set_alpn_protocols(["sunrpc"])
-    context.load_cert_chain(args.cert, args.key)
+    if args.cert:
+        context.load_cert_chain(args.cert, args.key)
 
     port_list = [int(p) for p in args.ports.split(",")]
     ports = {"address": args.listen}

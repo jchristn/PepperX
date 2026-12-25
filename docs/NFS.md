@@ -197,6 +197,8 @@ RPC-with-TLS (RFC 9289) encrypts NFS traffic. It does not map identities.
 2. To refuse clients without TLS everywhere, set `Nfs.Tls.Required`. To refuse them for one export, set that export's
    `RequireTls`.
 
+TLS is TLS 1.3 only, as the RFC requires. .NET on macOS does not offer it, so a node on macOS cannot serve NFS over TLS.
+
 ## Behind a load balancer (PROXY protocol)
 
 Set `Nfs.ProxyProtocol.Enabled` and list the load balancers in `Nfs.ProxyProtocol.TrustedProxies` (CIDR). The node then
@@ -228,6 +230,8 @@ at the next start. The dashboard's **Settings > NFS** page shows each setting wi
 | `Nfs.ProxyProtocol.Enabled`, `TrustedProxies` | `NfsProxyProtocolEnabled`, `NfsTrustedProxies` | `PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES` | off | Restart |
 | `Nfs.ProxyProtocol.HeaderTimeoutMs` | `NfsProxyProtocolHeaderTimeoutMs` | none | 100 to 60000, 5000: how long a PROXY header may take to arrive | Restart |
 | `Files.EnforceModeBits` | `FilesEnforceModeBits` | `PEPPERX_FILES_ENFORCE_MODE_BITS` | true | Live |
+| `Files.MaxLinkCount` | `FilesMaxLinkCount` | `PEPPERX_FILES_MAX_LINK_COUNT` | 65000 | Live |
+| `Files.MaxSymlinkDepth` | `FilesMaxSymlinkDepth` | `PEPPERX_FILES_MAX_SYMLINK_DEPTH` | 40 | Live |
 
 The API neither accepts nor shows `Nfs.FileHandleSecret`: settings and request history are readable by administrators, and the
 secret signs every file handle. `pepperx.json` does not hold it either. Set it in the environment.
@@ -261,6 +265,9 @@ NFS works in Memory mode with these differences:
 These come from OpenNFS 0.3.1 or are not built yet.
 
 - **Special files.** FIFOs, device nodes, and sockets cannot be created (`NFS3ERR_NOTSUPP`, `NFS4ERR_NOTSUPP`).
+  Those made through the [filesystem API](FILESYSTEM_API.md) show as empty files.
+- **A full write-back buffer.** A WRITE the node refuses because storage does not take its buffered writes
+  (`Files.WriteBackMaxBytes`) is `NFS3ERR_IO` or `NFS4ERR_IO`; OpenNFS offers the host no "try again later".
 - **NFSv3 owners.** v3 attributes always report owner and group 0. OpenNFS 0.3.1 does not pass the host's uid and gid
   into `fattr3`. The node stores and enforces the real owner, and v4 reports it.
 - **ACCESS.** OpenNFS answers ACCESS by itself and grants every right. The client may then allow an open that the node
@@ -290,3 +297,7 @@ These come from OpenNFS 0.3.1 or are not built yet.
 - **Kernel client:** `tests/files/linux-nfs` mounts with the Linux kernel client (v3, v4.0, v4.1, v4.2). It runs
   file, lock, and cross-protocol checks, a source build, and pjdfstest over the real mount. See its README for how to
   run it and the current results.
+- **TLS:** `T-NFS-16` checks NFSv3, MOUNT, and NLM over TLS with a certificate the client verifies, that cleartext
+  cannot mount an export with `RequireTls`, and that a client refuses a certificate it does not trust. It needs Linux:
+  `tests/files/warden-nfs/run-suite-in-linux.sh NfsNode NfsNodeMemory`. `tests/files/linux-nfs/run.sh --tls-ca` runs the
+  kernel client checks over TLS on v4.0, v4.1, and v4.2.

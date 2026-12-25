@@ -2,7 +2,7 @@
 
 | File | What it is |
 |---|---|
-| `run-suite-in-linux.sh`, `.bat` | Runs the WardenNfs suite in a Linux .NET SDK container. The client certificate cases need TLS 1.3, which .NET on macOS does not offer |
+| `run-suite-in-linux.sh`, `.bat` | Runs the WardenNfs suite, or the suites named, in a Linux .NET SDK container. Set `PEPPERX_TEST_DB_*` for suites that need PostgreSQL. The client certificate cases need TLS 1.3, which .NET on macOS does not offer |
 | `run.sh`, `run.bat` | Builds the image and runs the kernel client checks in one privileged container |
 | `Dockerfile`, `entrypoint.sh` | The image: builds the test runner and runs the WardenNfsKernel suite, which starts a node and Warden |
 | `run-inside.sh` | The checks |

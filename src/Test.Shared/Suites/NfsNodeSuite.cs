@@ -2,20 +2,24 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using System.Linq;
     using System.Net;
     using System.Net.Http;
     using System.Net.Sockets;
+    using System.Security.Cryptography.X509Certificates;
     using System.Text;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Client;
+    using OpenNFS.Rpc.Transport.Tls;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Settings;
     using Test.Shared.FileProtocols;
+    using Test.Shared.Suites.Warden;
     using Touchstone.Core;
 
     /// <summary>
@@ -80,7 +84,8 @@ namespace Test.Shared.Suites
                 Case("T-NFS-12", "NLM locks conflict across two nodes on one database", LocksTwoNodesAsync),
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
-                Case("T-NFS-15", "Settings over REST: Hostname and the PROXY header timeout are set, shown, and checked; the filehandle secret is neither", SettingsRestAsync)
+                Case("T-NFS-15", "Settings over REST: Hostname and the PROXY header timeout are set, shown, and checked; the filehandle secret is neither", SettingsRestAsync),
+                new TestCaseDescriptor(SuiteId, "T-NFS-16", "T-NFS-16 RPC-with-TLS with a certificate the client verifies: MOUNT, NFS, and NLM work, cleartext cannot mount an export with RequireTls, and an untrusted certificate is refused", TlsAsync, skipReason: WardenNfsFixture.TlsSkip)
             };
             return new TestSuiteDescriptor(SuiteId, "NFS on a node (FP7)", cases);
         }
@@ -447,6 +452,76 @@ namespace Test.Shared.Suites
                     Check.Equal(OpenNfsNlmV4Status.Granted, await lockB.LockAsync(handle, "survivor", 7, 0, 10, true, true, ct), "the holder reclaims its lock through B");
                 }
             }
+        }
+
+        private static async Task TlsAsync(CancellationToken ct)
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "px-nfs-tls-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WardenNfsCertificates.WriteServer(directory, out string certificateFile, out string keyFile);
+                await using (NfsNode n = await NfsNode.StartAsync(settings =>
+                {
+                    EnableNfs(settings);
+                    settings.Nfs.Tls.PemCertificateFile = certificateFile;
+                    settings.Nfs.Tls.PemPrivateKeyFile = keyFile;
+                }, ct))
+                using (X509Certificate2 trusted = X509Certificate2.CreateFromPemFile(certificateFile, keyFile))
+                using (X509Certificate2 stranger = WardenNfsCertificates.NewClient("stranger"))
+                {
+                    string name = "tls" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    await n.Server.Server.NfsExports!.CreateAsync(new NfsExportRequest
+                    {
+                        Name = name,
+                        ContainerName = n.Container,
+                        ClientNetworks = new List<string> { _Loopback },
+                        Squash = NfsSquashEnum.None,
+                        RequireTls = true
+                    }, ct);
+
+                    await using (NfsTestMount m = await NfsTestMount.MountAsync(_Loopback, n.NfsPort, n.MountPort, "/" + name, 0, 0, Verifying(trusted), ct))
+                    {
+                        Ok(await m.CreateFileAsync("tls.txt", ct), "create over TLS");
+                        Ok(await m.WriteAsync("tls.txt", 0, Encoding.ASCII.GetBytes("sealed"), OpenNfsWriteStability.FileSync, ct), "write over TLS");
+                        Check.Equal("sealed", Encoding.ASCII.GetString((await m.ReadAllAsync("tls.txt", ct)).Data!), "read over TLS");
+                        NfsTestResult handle = await m.HandleAsync("tls.txt", ct);
+                        await using (NfsLockClient locks = await NfsLockClient.ConnectAsync(_Loopback, n.LockPort, Verifying(trusted), ct))
+                        {
+                            Check.Equal(OpenNfsNlmV4Status.Granted, await locks.LockAsync(handle.Handle!, "client-a", 1, 0, 10, true, false, ct), "a lock over TLS");
+                            Check.Equal(OpenNfsNlmV4Status.Granted, await locks.UnlockAsync(handle.Handle!, "client-a", 1, 0, 10, ct), "unlock over TLS");
+                        }
+
+                        // The same handle over cleartext: the export refuses the call, not only MOUNT.
+                        await using (NfsTestMount plain = await NfsTestMount.AttachAsync(_Loopback, n.NfsPort, n.MountPort, "/" + name, m.RootHandle, null, ct))
+                        {
+                            NfsTestResult refused = await plain.ReadAllAsync("tls.txt", ct);
+                            Check.False(refused.Ok, "a cleartext read of an export with RequireTls is refused");
+                        }
+                    }
+
+                    Check.True(await NfsTestMount.TryMountAsync(_Loopback, n.NfsPort, n.MountPort, "/" + name, ct) != OpenNfsMountV3Status.Ok, "a cleartext MOUNT is refused");
+                    Check.Equal(OpenNfsMountV3Status.Ok, await NfsTestMount.TryMountAsync(_Loopback, n.NfsPort, n.MountPort, "/" + n.ExportName, ct), "an export without RequireTls still takes cleartext");
+                    await Check.ThrowsAsync<Exception>(() => NfsTestMount.TryMountAsync(_Loopback, n.NfsPort, n.MountPort, "/" + name, Verifying(stranger), ct), "a client that does not trust the certificate ends the handshake");
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
+        }
+
+        /// <summary>
+        /// Client TLS options that verify the server certificate: its name, and its chain up to the root given.
+        /// </summary>
+        private static RpcTlsClientOptions Verifying(X509Certificate2 root)
+        {
+            X509ChainPolicy policy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.CustomRootTrust,
+                RevocationMode = X509RevocationMode.NoCheck
+            };
+            policy.CustomTrustStore.Add(root);
+            return new RpcTlsClientOptions("localhost") { ServerCertificateChainPolicy = policy };
         }
 
         private static async Task LinksAsync(NfsNode n, CancellationToken ct)
