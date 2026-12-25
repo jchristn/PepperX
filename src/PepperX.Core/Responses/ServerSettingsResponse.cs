@@ -202,6 +202,11 @@ namespace PepperX.Core.Responses
         public PepperX.Core.Settings.NfsSettings Nfs { get; set; } = new PepperX.Core.Settings.NfsSettings();
 
         /// <summary>
+        /// SMB settings (FILE_PROTOCOLS_PLAN.md FP8.4), without the account key.
+        /// </summary>
+        public SmbSettingsView Smb { get; set; } = new SmbSettingsView();
+
+        /// <summary>
         /// The <c>Resp.Scripting</c> settings: Lua scripts and functions.
         /// </summary>
         public ScriptingSettingsView Scripting
@@ -364,6 +369,7 @@ namespace PepperX.Core.Responses
                 Snapshots = settings.Snapshots.Clone(),
                 Files = settings.Files.Clone(),
                 Nfs = settings.Nfs.Clone(),
+                Smb = SmbSettingsView.FromSettings(settings.Smb),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
                 Scripting = ScriptingSettingsView.FromSettings(settings.Resp.Scripting),
@@ -379,6 +385,7 @@ namespace PepperX.Core.Responses
             ret.Protocols.Add(new ProtocolEndpoint("MCP", settings.Mcp.Enabled, settings.Mcp.Hostname, settings.Mcp.HttpPort, "http"));
             ret.Protocols.Add(new ProtocolEndpoint("NFS", settings.Nfs.Enabled, settings.Nfs.Hostname, settings.Nfs.Port, "nfs"));
             ret.Protocols.Add(new ProtocolEndpoint("MOUNT", settings.Nfs.Enabled && settings.Nfs.EnableV3, settings.Nfs.Hostname, settings.Nfs.MountPort, "mount"));
+            ret.Protocols.Add(new ProtocolEndpoint("SMB", settings.Smb.Enabled, settings.Smb.Hostname, settings.Smb.Port, "smb"));
 
             return ret;
         }

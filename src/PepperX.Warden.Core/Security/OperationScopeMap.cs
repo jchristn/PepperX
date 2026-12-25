@@ -770,6 +770,20 @@ namespace PepperX.Warden.Core.Security
             // F20: the keys the namespace migration renamed, across every container (tenants are denied).
             r.Add(new RouteTemplate("GET", "/v1.0/admin/key-renames", SystemOnly("KeyRenameRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/key-renames/enumerate", SystemOnly("KeyRenameRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            // FP8.2: SMB shares and accounts belong to the node operator (tenants are denied).
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/smb/shares", SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/smb/shares/enumerate", SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/smb/shares/{id}", SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/smb/shares", SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/smb/shares/{id}", SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/smb/shares/{id}", SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/smb/accounts", SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/smb/accounts/enumerate", SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/smb/accounts/{name}", SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/smb/accounts", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/smb/accounts/{name}", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/smb/accounts/{name}", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/smb/accounts/{name}/password", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
 
             // FP7: NFS exports serve a container to the network under AUTH_SYS, outside Warden's credentials, so only the
             // system principal manages them (tenants are denied).
@@ -977,6 +991,17 @@ namespace PepperX.Warden.Core.Security
             d["FileDataRead"] = Authorized("FileDataRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["FileDataWrite"] = Authorized("FileDataWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["FileCommit"] = Authorized("FileCommit", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["SmbShareList"] = SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["SmbShareRead"] = SystemOnly("SmbShareRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["SmbShareCreate"] = SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbShareUpdate"] = SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbShareDelete"] = SystemOnly("SmbShareWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbAccountList"] = SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["SmbAccountRead"] = SystemOnly("SmbAccountRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["SmbAccountCreate"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbAccountUpdate"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbAccountDelete"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["SmbAccountSetPassword"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["Subscribe"] = Authorized("ChannelSubscribe", ResourceTypeEnum.Channel, OperationTypeEnum.Read);
             d["Unsubscribe"] = AuthenticatedOnly("ChannelUnsubscribe");
             d["Command"] = Payload("Command", "container");

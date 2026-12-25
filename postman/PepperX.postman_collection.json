@@ -498,6 +498,26 @@
       "key": "nfsExportId",
       "value": "",
       "description": "Captured automatically by File sharing > Create NFS export."
+    },
+    {
+      "key": "smbAccountName",
+      "value": ""
+    },
+    {
+      "key": "smbShareId",
+      "value": ""
+    },
+    {
+      "key": "smbFolderId",
+      "value": ""
+    },
+    {
+      "key": "smbAllowGuest",
+      "value": ""
+    },
+    {
+      "key": "smbMinPasswordLength",
+      "value": ""
     }
   ],
   "item": [
@@ -35557,7 +35577,7 @@
         },
         {
           "name": "File sharing",
-          "description": "NFS exports on the controller (/v1.0/admin/nfs/exports): create, list by container, enumerate by prefix, read, replace, delete, and the BadRequest an invalid CIDR range draws on purpose. Exports work while NFS is off; the create and update answers carry Warnings that say so. Works in {{container}}-sharing and deletes it at the end. Uses nfsExportId.",
+          "description": "NFS exports on the controller (/v1.0/admin/nfs/exports): create, list by container, enumerate by prefix, read, replace, delete, and the BadRequest an invalid CIDR range draws on purpose. Exports work while NFS is off; the create and update answers carry Warnings that say so. Works in {{container}}-sharing and deletes it at the end. Uses nfsExportId.\n\nSMB shares and SMB accounts (docs/SMB.md, the SMB shares and accounts section of docs/REST_API.md): read the Smb settings, create, list, read, replace, and delete an account and a share, set and generate a password, and the refusals Conflict, BadRequest, NotFound, and NotADirectory provoked on purpose. Shares and accounts work whether or not Smb.Enabled is set, in Durable and Memory mode. Works in {{container}}-smb and deletes it, the share, and the account at the end. Uses smbAccountName (from {{container}}, unless the environment sets it), smbShareId, smbFolderId, smbAllowGuest, and smbMinPasswordLength.",
           "item": [
             {
               "name": "Create the sharing container",
@@ -36003,6 +36023,2229 @@
               },
               "response": [],
               "id": "d56202d0-9497-5210-ac80-bbdbdef4ca3a"
+            },
+            {
+              "name": "Read the SMB settings",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "function setVar(name, value) { pm.collectionVariables.set(name, value); if (pm.environment.has(name)) { pm.environment.set(name, value); } }",
+                      "if (!pm.environment.get('smbAccountName')) {",
+                      "  const base = String(pm.variables.get('container') || 'postman').replace(/[^A-Za-z0-9._-]/g, '-');",
+                      "  setVar('smbAccountName', (base + '-smb').slice(-32));",
+                      "}"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"Smb block\", function () { pm.expect(s.Smb).to.include.keys([\"Enabled\", \"Hostname\", \"Port\", \"MinDialect\", \"MaxDialect\", \"EffectiveServerName\", \"AllowGuest\", \"GuestUid\", \"GuestGid\", \"MinAccountPasswordLength\", \"MaxConnections\", \"AccountKeySet\", \"Accounts\"]); pm.expect(s.Smb).to.not.have.property(\"AccountKey\"); });",
+                      "pm.test(\"SMB protocol entry agrees\", function () { const p = s.Protocols.find(function (x) { return x.Name === \"SMB\"; }); pm.expect(p.Scheme).to.eql(\"smb\"); pm.expect(p.Enabled).to.eql(s.Smb.Enabled); pm.expect(p.Port).to.eql(s.Smb.Port); });",
+                      "pm.collectionVariables.set(\"smbAllowGuest\", String(s.Smb.AllowGuest));",
+                      "pm.collectionVariables.set(\"smbMinPasswordLength\", String(s.Smb.MinAccountPasswordLength));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "description": "The Smb block of the settings (never the account key; AccountKeySet says whether one is set; ServerName is left out while it is not set) and the SMB entry in Protocols, with scheme smb. Shares and accounts work whether or not Smb.Enabled is set. Also picks the SMB account name this folder uses, smbAccountName, from {{container}}, unless the environment sets it."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Protocols\": [\n    {\n      \"Name\": \"REST\",\n      \"Enabled\": true,\n      \"Hostname\": \"*\",\n      \"Port\": 8000,\n      \"Scheme\": \"http\"\n    },\n    {\n      \"Name\": \"SMB\",\n      \"Enabled\": false,\n      \"Hostname\": \"*\",\n      \"Port\": 445,\n      \"Scheme\": \"smb\"\n    }\n  ],\n  \"Smb\": {\n    \"Enabled\": false,\n    \"Hostname\": \"*\",\n    \"Port\": 445,\n    \"MinDialect\": \"2.0.2\",\n    \"MaxDialect\": \"3.1.1\",\n    \"EffectiveServerName\": \"PEPPERX1\",\n    \"AllowGuest\": false,\n    \"GuestUid\": 65534,\n    \"GuestGid\": 65534,\n    \"MinAccountPasswordLength\": 12,\n    \"MaxConnections\": 1024,\n    \"AccountKeySet\": false,\n    \"Accounts\": []\n  }\n}"
+                }
+              ],
+              "id": "2b47967b-9fd4-5c6f-ad27-9bd4e56c460e"
+            },
+            {
+              "name": "Create the file sharing container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers"
+                  ]
+                },
+                "description": "Creates {{container}}-smb, the container this folder shares, so the other folders keep theirs.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-smb\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "558fd4eb-fc0b-5090-87a3-3b6b34e42fc6"
+            },
+            {
+              "name": "Create a folder to share",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.test(\"A folder\", function () { pm.expect(pm.response.json().Kind).to.eql(\"Directory\"); });",
+                      "pm.collectionVariables.set(\"smbFolderId\", pm.response.json().ObjectId);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-smb/fs/objects/root/entries",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-smb",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ]
+                },
+                "description": "Create projects/2026 with its parents through the filesystem API. A share can name the container root (Path empty) or a folder; it holds the folder's object ID, so it follows a rename.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Path\": \"projects/2026\",\n  \"Kind\": \"Directory\",\n  \"CreateParents\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "6af90b6c-1ebc-52f6-9e6d-fd4401335996"
+            },
+            {
+              "name": "Create a file in the folder",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-smb/fs/objects/{{smbFolderId}}/entries",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-smb",
+                    "fs",
+                    "objects",
+                    "{{smbFolderId}}",
+                    "entries"
+                  ]
+                },
+                "description": "A file to show that a share must name a folder (see Create a share on a file).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"readme.txt\",\n  \"Kind\": \"File\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "e819a9e5-4210-5bdc-8b61-808ab4b860b9"
+            },
+            {
+              "name": "Create an SMB account",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "const a = pm.response.json();",
+                      "pm.test(\"The account\", function () { pm.expect(a).to.include.keys([\"Name\", \"Uid\", \"Gid\", \"Groups\", \"HasPassword\", \"PasswordSetUtc\", \"Source\", \"CreatedUtc\", \"LastUpdateUtc\"]); pm.expect(a.Name).to.eql(pm.variables.get(\"smbAccountName\")); pm.expect(a.Source).to.eql(\"Api\"); });",
+                      "pm.test(\"Has a password, which is not returned\", function () { pm.expect(a.HasPassword).to.eql(true); pm.expect(a.PasswordSetUtc).to.be.a(\"string\"); pm.expect(a).to.not.have.property(\"Password\"); });",
+                      "pm.test(\"IDs as given\", function () { pm.expect([a.Uid, a.Gid, a.Groups]).to.eql([1000, 1000, [2000]]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts"
+                  ]
+                },
+                "description": "Create an SMB account: Name (1 to 32 of letters, digits, '.', '_', '-', unique ignoring case), Uid and Gid (default 65534) that files are created with, Groups (at most 32), and Password (at least Smb.MinAccountPasswordLength characters, 12 by default). Without Password the account cannot sign in until one is set. The server keeps the NT one-way function value, never the password, and returns neither. 201 with the account.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{smbAccountName}}\",\n  \"Uid\": 1000,\n  \"Gid\": 1000,\n  \"Groups\": [\n    2000\n  ],\n  \"Password\": \"correct horse battery\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "201 Created",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Name\": \"{{smbAccountName}}\",\n  \"Uid\": 1000,\n  \"Gid\": 1000,\n  \"Groups\": [\n    2000\n  ],\n  \"Password\": \"correct horse battery\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Created",
+                  "code": 201,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Name\": \"telemetry-smb\",\n  \"Uid\": 1000,\n  \"Gid\": 1000,\n  \"Groups\": [\n    2000\n  ],\n  \"HasPassword\": true,\n  \"PasswordSetUtc\": \"2026-12-23T10:22:00.0000000Z\",\n  \"Source\": \"Api\",\n  \"CreatedUtc\": \"2026-12-23T10:22:00.0000000Z\",\n  \"LastUpdateUtc\": \"2026-12-23T10:22:00.0000000Z\"\n}"
+                },
+                {
+                  "name": "409 Conflict",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Name\": \"{{smbAccountName}}\",\n  \"Uid\": 1000,\n  \"Gid\": 1000,\n  \"Groups\": [\n    2000\n  ],\n  \"Password\": \"correct horse battery\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Conflict",
+                  "code": 409,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"Conflict\",\n  \"Message\": \"Account 'backup' is defined in Smb.Accounts. Change it in pepperx.json or the environment and restart.\",\n  \"StatusCode\": 409\n}"
+                }
+              ],
+              "id": "93dc4597-780f-50d7-8888-63ef5a032686"
+            },
+            {
+              "name": "Create an SMB account that exists (409)",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set('smbAccountNameUpper', String(pm.variables.get('smbAccountName')).toUpperCase());"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
+                      "pm.test(\"Error is Conflict\", function () { pm.expect(pm.response.json().Error).to.eql(\"Conflict\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts"
+                  ]
+                },
+                "description": "Refused on purpose: account names are unique ignoring case, so the upper-case name is taken. An account defined in Smb.Accounts is refused the same way.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{smbAccountNameUpper}}\",\n  \"Password\": \"correct horse battery\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "689a3975-e646-5e14-a587-ee46707af1ef"
+            },
+            {
+              "name": "Create an SMB account with a short password (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Context names Password\", function () { pm.expect(pm.response.json().Context.Field).to.eql(\"Password\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts"
+                  ]
+                },
+                "description": "Refused on purpose: the password is shorter than Smb.MinAccountPasswordLength. Context.Field names the field.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{smbAccountName}}x\",\n  \"Password\": \"short\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Name\": \"{{smbAccountName}}x\",\n  \"Password\": \"short\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The SMB password must be at least 12 characters.\",\n  \"StatusCode\": 400,\n  \"Context\": {\n    \"Field\": \"Password\"\n  }\n}"
+                }
+              ],
+              "id": "2cf701d2-713c-5ff9-83cf-d844141e1052"
+            },
+            {
+              "name": "List SMB accounts",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"Is a page\", function () { pm.expect(p.Objects).to.be.an(\"array\"); pm.expect(p).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });",
+                      "pm.test(\"Lists the account\", function () { pm.expect(p.Objects.map(function (a) { return a.Name; })).to.include(pm.variables.get(\"smbAccountName\")); });",
+                      "pm.test(\"Only Api accounts\", function () { p.Objects.forEach(function (a) { pm.expect(a.Source).to.eql(\"Api\"); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts?prefix={{smbAccountName}}&source=Api&maxResults=100",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts"
+                  ],
+                  "query": [
+                    {
+                      "key": "prefix",
+                      "value": "{{smbAccountName}}",
+                      "description": "Only names starting with this, ignoring case."
+                    },
+                    {
+                      "key": "source",
+                      "value": "Api",
+                      "description": "Only Api or Settings accounts."
+                    },
+                    {
+                      "key": "maxResults",
+                      "value": "100",
+                      "description": "Records on the page, 1 to 1000. Default 100."
+                    },
+                    {
+                      "key": "continuationToken",
+                      "value": "",
+                      "description": "Token from the previous page.",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "SMB accounts ordered by name, ignoring case: those from Smb.Accounts (Source Settings) and those made here (Source Api). Filter with source and prefix; page with maxResults, skip, or continuationToken."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts?prefix={{smbAccountName}}&source=Api&maxResults=100",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts"
+                      ],
+                      "query": [
+                        {
+                          "key": "prefix",
+                          "value": "{{smbAccountName}}",
+                          "description": "Only names starting with this, ignoring case."
+                        },
+                        {
+                          "key": "source",
+                          "value": "Api",
+                          "description": "Only Api or Settings accounts."
+                        },
+                        {
+                          "key": "maxResults",
+                          "value": "100",
+                          "description": "Records on the page, 1 to 1000. Default 100."
+                        },
+                        {
+                          "key": "continuationToken",
+                          "value": "",
+                          "description": "Token from the previous page.",
+                          "disabled": true
+                        }
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Name\": \"telemetry-smb\",\n      \"Uid\": 1000,\n      \"Gid\": 1000,\n      \"Groups\": [\n        2000\n      ],\n      \"HasPassword\": true,\n      \"PasswordSetUtc\": \"2026-12-23T10:22:00.0000000Z\",\n      \"Source\": \"Api\",\n      \"CreatedUtc\": \"2026-12-23T10:22:00.0000000Z\",\n      \"LastUpdateUtc\": \"2026-12-23T10:22:00.0000000Z\"\n    }\n  ]\n}"
+                }
+              ],
+              "id": "bb619063-aeb5-58ca-84a9-1b7bec241905"
+            },
+            {
+              "name": "Enumerate SMB accounts",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"Finds the account by prefix\", function () { pm.expect(p.Objects.length).to.eql(1); pm.expect(p.Objects[0].Name).to.eql(pm.variables.get(\"smbAccountName\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts",
+                    "enumerate"
+                  ]
+                },
+                "description": "The same list with the query in the body: Source, Prefix, MaxResults, Skip, ContinuationToken.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Prefix\": \"{{smbAccountName}}\",\n  \"Source\": \"Api\",\n  \"MaxResults\": 10\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/enumerate",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts",
+                        "enumerate"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Prefix\": \"{{smbAccountName}}\",\n  \"Source\": \"Api\",\n  \"MaxResults\": 10\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Name\": \"telemetry-smb\",\n      \"Uid\": 1000,\n      \"Gid\": 1000,\n      \"Groups\": [\n        2000\n      ],\n      \"HasPassword\": true,\n      \"PasswordSetUtc\": \"2026-12-23T10:22:00.0000000Z\",\n      \"Source\": \"Api\",\n      \"CreatedUtc\": \"2026-12-23T10:22:00.0000000Z\",\n      \"LastUpdateUtc\": \"2026-12-23T10:22:00.0000000Z\"\n    }\n  ]\n}"
+                }
+              ],
+              "id": "8caa1431-73ee-55d9-a1a1-8ceeae6372fd"
+            },
+            {
+              "name": "Read an SMB account",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"The account\", function () { pm.expect(pm.response.json()).to.include.keys([\"Name\", \"Uid\", \"Gid\", \"Groups\", \"HasPassword\", \"PasswordSetUtc\", \"Source\", \"CreatedUtc\", \"LastUpdateUtc\"]); pm.expect(pm.response.json().HasPassword).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts",
+                    "{{smbAccountName}}"
+                  ]
+                },
+                "description": "Read an account by name, ignoring case. 404 when there is none."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts",
+                        "{{smbAccountName}}"
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Name\": \"telemetry-smb\",\n  \"Uid\": 1000,\n  \"Gid\": 1000,\n  \"Groups\": [\n    2000\n  ],\n  \"HasPassword\": true,\n  \"PasswordSetUtc\": \"2026-12-23T10:22:00.0000000Z\",\n  \"Source\": \"Api\",\n  \"CreatedUtc\": \"2026-12-23T10:22:00.0000000Z\",\n  \"LastUpdateUtc\": \"2026-12-23T10:22:00.0000000Z\"\n}"
+                }
+              ],
+              "id": "de9c6cc5-4b59-5fec-9fff-09d61f1302d8"
+            },
+            {
+              "name": "Update an SMB account",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const a = pm.response.json();",
+                      "pm.test(\"New IDs\", function () { pm.expect([a.Uid, a.Gid, a.Groups]).to.eql([1001, 1001, [2000, 2001]]); });",
+                      "pm.test(\"The password stays\", function () { pm.expect(a.HasPassword).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts",
+                    "{{smbAccountName}}"
+                  ]
+                },
+                "description": "Replace the account's Uid, Gid, and Groups; a field left out takes its default. The password is kept; change it with PUT .../password. Name may repeat the name in the path; accounts cannot be renamed. An account from Smb.Accounts is 409 Conflict.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Uid\": 1001,\n  \"Gid\": 1001,\n  \"Groups\": [\n    2000,\n    2001\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts",
+                        "{{smbAccountName}}"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Uid\": 1001,\n  \"Gid\": 1001,\n  \"Groups\": [\n    2000,\n    2001\n  ]\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Name\": \"telemetry-smb\",\n  \"Uid\": 1001,\n  \"Gid\": 1001,\n  \"Groups\": [\n    2000,\n    2001\n  ],\n  \"HasPassword\": true,\n  \"PasswordSetUtc\": \"2026-12-23T10:22:00.0000000Z\",\n  \"Source\": \"Api\",\n  \"CreatedUtc\": \"2026-12-23T10:22:00.0000000Z\",\n  \"LastUpdateUtc\": \"2026-12-23T10:23:00.0000000Z\"\n}"
+                }
+              ],
+              "id": "5c8a5337-0c2d-5ede-a90d-1c409413ab06"
+            },
+            {
+              "name": "Update an SMB account with a password (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Names the password route\", function () { pm.expect(pm.response.json().Message).to.include(\"/password\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts",
+                    "{{smbAccountName}}"
+                  ]
+                },
+                "description": "Refused on purpose: an update does not take Password. The message names the password route.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Uid\": 1001,\n  \"Password\": \"correct horse battery\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "02bddcdf-e29a-5de0-bc10-ed6cc1e1a9e1"
+            },
+            {
+              "name": "Set an SMB account password",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"When it was set, not the password\", function () { pm.expect(r.Name).to.eql(pm.variables.get(\"smbAccountName\")); pm.expect(r.PasswordSetUtc).to.be.a(\"string\"); pm.expect(r).to.not.have.property(\"Password\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}/password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts",
+                    "{{smbAccountName}}",
+                    "password"
+                  ]
+                },
+                "description": "Set the password (at least Smb.MinAccountPasswordLength characters). The answer says when; it does not repeat the password.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Password\": \"another long password\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}/password",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts",
+                        "{{smbAccountName}}",
+                        "password"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Password\": \"another long password\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Name\": \"telemetry-smb\",\n  \"PasswordSetUtc\": \"2026-12-23T10:23:00.0000000Z\"\n}"
+                }
+              ],
+              "id": "243a9f9e-9d96-5900-a27f-139041956b85"
+            },
+            {
+              "name": "Generate an SMB account password",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"The generated password\", function () { pm.expect(r.Password).to.be.a(\"string\"); pm.expect(r.Password.length).to.be.at.least(Number(pm.variables.get(\"smbMinPasswordLength\") || 12)); pm.expect(r.PasswordSetUtc).to.be.a(\"string\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}/password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts",
+                    "{{smbAccountName}}",
+                    "password"
+                  ]
+                },
+                "description": "Generate a password with {\"Generate\": true}. The password is in this answer once and never again.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Generate\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}/password",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts",
+                        "{{smbAccountName}}",
+                        "password"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Generate\": true\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Name\": \"telemetry-smb\",\n  \"Password\": \"q7Vt-mN4c-Zr8w-Kd2p\",\n  \"PasswordSetUtc\": \"2026-12-23T10:23:00.0000000Z\"\n}"
+                }
+              ],
+              "id": "6174ab5c-a22c-5d87-928a-74dd8f78045d"
+            },
+            {
+              "name": "Set and generate a password at once (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}/password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts",
+                    "{{smbAccountName}}",
+                    "password"
+                  ]
+                },
+                "description": "Refused on purpose: give Password, or Generate: true, not both.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Password\": \"another long password\",\n  \"Generate\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}/password",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts",
+                        "{{smbAccountName}}",
+                        "password"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Password\": \"another long password\",\n  \"Generate\": true\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"Give Password, or Generate: true, not both.\",\n  \"StatusCode\": 400,\n  \"Context\": {\n    \"Field\": \"Password\"\n  }\n}"
+                }
+              ],
+              "id": "ee646e69-d84b-5f56-855f-ab90a0404f85"
+            },
+            {
+              "name": "Create an SMB share",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "const s = pm.response.json();",
+                      "function setVar(name, value) { pm.collectionVariables.set(name, value); if (pm.environment.has(name)) { pm.environment.set(name, value); } }",
+                      "setVar(\"smbShareId\", s.Id);",
+                      "pm.test(\"The share\", function () { pm.expect(s).to.include.keys([\"Id\", \"Name\", \"ContainerName\", \"ContainerId\", \"Path\", \"FolderObjectId\", \"ClientNetworks\", \"ReadOnly\", \"GuestAccess\", \"Encryption\", \"WriteThroughAlways\", \"CreatedUtc\", \"LastUpdateUtc\"]); pm.expect(s.Id).to.match(/^shr_/); });",
+                      "pm.test(\"The folder and its object ID\", function () { pm.expect(s.Path).to.eql(\"projects/2026\"); pm.expect(s.FolderObjectId).to.eql(pm.collectionVariables.get(\"smbFolderId\")); });",
+                      "pm.test(\"Only the account\", function () { pm.expect(s.Accounts).to.eql([pm.variables.get(\"smbAccountName\")]); });",
+                      "pm.test(\"Warnings, when present, are text\", function () { if (s.Warnings !== undefined) { pm.expect(s.Warnings).to.be.an(\"array\").that.is.not.empty; } });",
+                      "pm.test(\"Memory mode warns that the share is lost on restart\", function () { if (pm.variables.get(\"serverMode\") === \"Memory\") { pm.expect(s.Warnings.join(\" \")).to.include(\"Memory mode\"); } });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares"
+                  ]
+                },
+                "description": "Share a folder of a container with SMB clients on the networks in ClientNetworks (1 to 64 CIDR ranges). Name (default the container name) is 1 to 80 characters, unique ignoring case; clients connect to \\\\server\\Name. Accounts null lets every account in; a list lets only those in, and each must exist. GuestAccess is None, ReadOnly, or ReadWrite; Encryption is Preferred, Required (refuses SMB 2 dialects and guests), or Off. Warnings says when clients cannot connect yet (SMB off, guests off) or when the share is lost on restart (Memory mode). Captures smbShareId.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-smb\",\n  \"ContainerName\": \"{{container}}-smb\",\n  \"Path\": \"projects/2026\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\"\n  ],\n  \"ReadOnly\": false,\n  \"Accounts\": [\n    \"{{smbAccountName}}\"\n  ],\n  \"GuestAccess\": \"None\",\n  \"Encryption\": \"Preferred\",\n  \"WriteThroughAlways\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "201 Created",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/shares",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "shares"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Name\": \"{{container}}-smb\",\n  \"ContainerName\": \"{{container}}-smb\",\n  \"Path\": \"projects/2026\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\"\n  ],\n  \"ReadOnly\": false,\n  \"Accounts\": [\n    \"{{smbAccountName}}\"\n  ],\n  \"GuestAccess\": \"None\",\n  \"Encryption\": \"Preferred\",\n  \"WriteThroughAlways\": false\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Created",
+                  "code": 201,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"shr_mz9k3c4d_Hq2Lm9XvB7e\",\n  \"Name\": \"telemetry-smb\",\n  \"ContainerName\": \"telemetry-smb\",\n  \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n  \"Path\": \"projects/2026\",\n  \"FolderObjectId\": 4180,\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\"\n  ],\n  \"ReadOnly\": false,\n  \"Accounts\": [\n    \"telemetry-smb\"\n  ],\n  \"GuestAccess\": \"None\",\n  \"Encryption\": \"Preferred\",\n  \"WriteThroughAlways\": false,\n  \"CreatedUtc\": \"2026-12-23T10:21:00.0000000Z\",\n  \"LastUpdateUtc\": \"2026-12-23T10:21:00.0000000Z\",\n  \"Warnings\": [\n    \"SMB is off on this controller (Smb.Enabled is false). The share is saved; clients can connect after Smb.Enabled is set to true and the controller restarts.\"\n  ]\n}"
+                }
+              ],
+              "id": "337e62a6-ff49-5fb0-8e33-09da19fdae23"
+            },
+            {
+              "name": "Create a share with a name that is taken (409)",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set('smbShareNameUpper', pm.variables.replaceIn('{{container}}-smb').toUpperCase());"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
+                      "pm.test(\"Error is Conflict\", function () { pm.expect(pm.response.json().Error).to.eql(\"Conflict\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares"
+                  ]
+                },
+                "description": "Refused on purpose: share names are unique on the controller ignoring case.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{smbShareNameUpper}}\",\n  \"ContainerName\": \"{{container}}-smb\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "8c1eda33-b8cf-51c1-a3d9-cf1dd143dd7a"
+            },
+            {
+              "name": "Create a share on a missing folder (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Error is NotFound\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotFound\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares"
+                  ]
+                },
+                "description": "Refused on purpose: Path must name a folder that exists. A missing container or account is 404 too.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-smb-missing\",\n  \"ContainerName\": \"{{container}}-smb\",\n  \"Path\": \"no/such/folder\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "458dbbe7-8651-5418-9b91-05b6343f2787"
+            },
+            {
+              "name": "Create a share on a file (409)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
+                      "pm.test(\"Error is NotADirectory\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotADirectory\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares"
+                  ]
+                },
+                "description": "Refused on purpose: Path names a file. A share names a folder.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-smb-file\",\n  \"ContainerName\": \"{{container}}-smb\",\n  \"Path\": \"projects/2026/readme.txt\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "45970f4c-cd82-50c0-9ee5-ce89c9550d10"
+            },
+            {
+              "name": "Create a share without client networks (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
+                      "pm.test(\"Context names ClientNetworks\", function () { pm.expect(pm.response.json().Context.Field).to.eql(\"ClientNetworks\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares"
+                  ]
+                },
+                "description": "Refused on purpose: ClientNetworks needs 1 to 64 CIDR ranges. Context.Field names the field.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-smb-nonet\",\n  \"ContainerName\": \"{{container}}-smb\",\n  \"ClientNetworks\": []\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "66230186-06f4-519d-bfa1-a099bf835d9a"
+            },
+            {
+              "name": "List SMB shares",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"Is a page\", function () { pm.expect(p.Objects).to.be.an(\"array\"); pm.expect(p).to.include.keys([\"MaxResults\", \"EndOfResults\", \"TotalRecords\", \"RecordsRemaining\"]); });",
+                      "pm.test(\"Only the share of the container\", function () { pm.expect(p.Objects.map(function (s) { return s.Id; })).to.eql([pm.variables.get(\"smbShareId\")]); });",
+                      "pm.test(\"No warnings in a list\", function () { p.Objects.forEach(function (s) { pm.expect(s).to.not.have.property(\"Warnings\"); }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares?container={{container}}-smb&maxResults=100",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares"
+                  ],
+                  "query": [
+                    {
+                      "key": "container",
+                      "value": "{{container}}-smb",
+                      "description": "Only shares of this container (name)."
+                    },
+                    {
+                      "key": "prefix",
+                      "value": "",
+                      "description": "Only names starting with this, ignoring case.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "maxResults",
+                      "value": "100",
+                      "description": "Records on the page, 1 to 1000. Default 100."
+                    },
+                    {
+                      "key": "continuationToken",
+                      "value": "",
+                      "description": "Token from the previous page.",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "SMB shares ordered by name, ignoring case. Filter with container and prefix; page with maxResults, skip, or continuationToken."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/shares?container={{container}}-smb&maxResults=100",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "shares"
+                      ],
+                      "query": [
+                        {
+                          "key": "container",
+                          "value": "{{container}}-smb",
+                          "description": "Only shares of this container (name)."
+                        },
+                        {
+                          "key": "prefix",
+                          "value": "",
+                          "description": "Only names starting with this, ignoring case.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "maxResults",
+                          "value": "100",
+                          "description": "Records on the page, 1 to 1000. Default 100."
+                        },
+                        {
+                          "key": "continuationToken",
+                          "value": "",
+                          "description": "Token from the previous page.",
+                          "disabled": true
+                        }
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Id\": \"shr_mz9k3c4d_Hq2Lm9XvB7e\",\n      \"Name\": \"telemetry-smb\",\n      \"ContainerName\": \"telemetry-smb\",\n      \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n      \"Path\": \"projects/2026\",\n      \"FolderObjectId\": 4180,\n      \"ClientNetworks\": [\n        \"10.0.4.0/24\"\n      ],\n      \"ReadOnly\": false,\n      \"Accounts\": [\n        \"telemetry-smb\"\n      ],\n      \"GuestAccess\": \"None\",\n      \"Encryption\": \"Preferred\",\n      \"WriteThroughAlways\": false,\n      \"CreatedUtc\": \"2026-12-23T10:21:00.0000000Z\",\n      \"LastUpdateUtc\": \"2026-12-23T10:21:00.0000000Z\"\n    }\n  ]\n}"
+                }
+              ],
+              "id": "9abff2c2-b529-584f-9356-54e6df348212"
+            },
+            {
+              "name": "Enumerate SMB shares",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Finds the share\", function () { pm.expect(pm.response.json().Objects.map(function (s) { return s.Id; })).to.eql([pm.variables.get(\"smbShareId\")]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares",
+                    "enumerate"
+                  ]
+                },
+                "description": "The same list with the query in the body: Container, Prefix, MaxResults, Skip, ContinuationToken.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Container\": \"{{container}}-smb\",\n  \"MaxResults\": 10\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/shares/enumerate",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "shares",
+                        "enumerate"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Container\": \"{{container}}-smb\",\n  \"MaxResults\": 10\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Id\": \"shr_mz9k3c4d_Hq2Lm9XvB7e\",\n      \"Name\": \"telemetry-smb\",\n      \"ContainerName\": \"telemetry-smb\",\n      \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n      \"Path\": \"projects/2026\",\n      \"FolderObjectId\": 4180,\n      \"ClientNetworks\": [\n        \"10.0.4.0/24\"\n      ],\n      \"ReadOnly\": false,\n      \"Accounts\": [\n        \"telemetry-smb\"\n      ],\n      \"GuestAccess\": \"None\",\n      \"Encryption\": \"Preferred\",\n      \"WriteThroughAlways\": false,\n      \"CreatedUtc\": \"2026-12-23T10:21:00.0000000Z\",\n      \"LastUpdateUtc\": \"2026-12-23T10:21:00.0000000Z\"\n    }\n  ]\n}"
+                }
+              ],
+              "id": "44c145a2-b6f2-537c-9422-64d459821f84"
+            },
+            {
+              "name": "Read an SMB share",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"The share\", function () { pm.expect(s.Id).to.eql(pm.variables.get(\"smbShareId\")); pm.expect(s.Path).to.eql(\"projects/2026\"); });",
+                      "pm.test(\"No client yet: LastClientAddress and LastClientUtc are null or left out\", function () { pm.expect(s.LastClientAddress == null).to.eql(true); pm.expect(s.LastClientUtc == null).to.eql(true); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares/{{smbShareId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares",
+                    "{{smbShareId}}"
+                  ]
+                },
+                "description": "Read a share by ID, with the folder's current path and the last client that connected (LastClientAddress, LastClientUtc). Fields that are null, such as those two before a client connects or Accounts when every account may connect, are left out of the answer."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/shares/{{smbShareId}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "shares",
+                        "{{smbShareId}}"
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"shr_mz9k3c4d_Hq2Lm9XvB7e\",\n  \"Name\": \"telemetry-smb\",\n  \"ContainerName\": \"telemetry-smb\",\n  \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n  \"Path\": \"projects/2026\",\n  \"FolderObjectId\": 4180,\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\"\n  ],\n  \"ReadOnly\": false,\n  \"Accounts\": [\n    \"telemetry-smb\"\n  ],\n  \"GuestAccess\": \"None\",\n  \"Encryption\": \"Preferred\",\n  \"WriteThroughAlways\": false,\n  \"CreatedUtc\": \"2026-12-23T10:21:00.0000000Z\",\n  \"LastUpdateUtc\": \"2026-12-23T10:21:00.0000000Z\"\n}"
+                },
+                {
+                  "name": "404 Not Found",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/shares/{{smbShareId}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "shares",
+                        "{{smbShareId}}"
+                      ]
+                    }
+                  },
+                  "status": "Not Found",
+                  "code": 404,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"NotFound\",\n  \"Message\": \"SMB share 'shr_mz9k3c4d_Hq2Lm9XvB7e' does not exist.\",\n  \"StatusCode\": 404\n}"
+                }
+              ],
+              "id": "ab0fd7db-cfed-5fd1-b0c9-22a48b9e997e"
+            },
+            {
+              "name": "Update an SMB share",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"Replaced\", function () { pm.expect([s.ReadOnly, s.GuestAccess, s.WriteThroughAlways, s.Path]).to.eql([true, \"ReadOnly\", true, \"\"]); });",
+                      "pm.test(\"Every account: Accounts is null or left out\", function () { pm.expect(s.Accounts == null).to.eql(true); });",
+                      "pm.test(\"Guests off warns\", function () { if (pm.variables.get(\"smbAllowGuest\") === \"false\") { pm.expect(s.Warnings.join(\" \")).to.include(\"Smb.AllowGuest\"); } });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares/{{smbShareId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares",
+                    "{{smbShareId}}"
+                  ]
+                },
+                "description": "Replace the share: a field left out takes its default, so leaving Accounts out lets every account in. Connected clients see a changed ReadOnly, WriteThroughAlways, or folder at their next request; a new name or access rule applies to the next connection. Guest access is saved even while Smb.AllowGuest is false, with a warning.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"{{container}}-smb\",\n  \"ContainerName\": \"{{container}}-smb\",\n  \"Path\": \"\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\",\n    \"fd00:4::/64\"\n  ],\n  \"ReadOnly\": true,\n  \"GuestAccess\": \"ReadOnly\",\n  \"WriteThroughAlways\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/shares/{{smbShareId}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "shares",
+                        "{{smbShareId}}"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Name\": \"{{container}}-smb\",\n  \"ContainerName\": \"{{container}}-smb\",\n  \"Path\": \"\",\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\",\n    \"fd00:4::/64\"\n  ],\n  \"ReadOnly\": true,\n  \"GuestAccess\": \"ReadOnly\",\n  \"WriteThroughAlways\": true\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Id\": \"shr_mz9k3c4d_Hq2Lm9XvB7e\",\n  \"Name\": \"telemetry-smb\",\n  \"ContainerName\": \"telemetry-smb\",\n  \"ContainerId\": \"ctr_mry4fbo6_4XrvQxXgOey\",\n  \"Path\": \"\",\n  \"FolderObjectId\": 4100,\n  \"ClientNetworks\": [\n    \"10.0.4.0/24\",\n    \"fd00:4::/64\"\n  ],\n  \"ReadOnly\": true,\n  \"GuestAccess\": \"ReadOnly\",\n  \"Encryption\": \"Preferred\",\n  \"WriteThroughAlways\": true,\n  \"CreatedUtc\": \"2026-12-23T10:21:00.0000000Z\",\n  \"LastUpdateUtc\": \"2026-12-23T10:24:00.0000000Z\",\n  \"Warnings\": [\n    \"SMB is off on this controller (Smb.Enabled is false). The share is saved; clients can connect after Smb.Enabled is set to true and the controller restarts.\",\n    \"Guests cannot connect to 'telemetry-smb' while Smb.AllowGuest is false. The setting is saved and applies once Smb.AllowGuest is true.\"\n  ]\n}"
+                }
+              ],
+              "id": "c64a8fbd-9fde-5b7f-9acd-8b2cb6278bd8"
+            },
+            {
+              "name": "Read a missing SMB share (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Error is NotFound\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotFound\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares/shr_missing",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares",
+                    "shr_missing"
+                  ]
+                },
+                "description": "A share ID that names nothing is 404 NotFound. The SDKs return null."
+              },
+              "response": [],
+              "id": "8d121170-19bb-555f-a4fb-f5820d0c2d22"
+            },
+            {
+              "name": "Delete the SMB share",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares/{{smbShareId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares",
+                    "{{smbShareId}}"
+                  ]
+                },
+                "description": "Delete the share. The files stay. Connected clients get STATUS_NETWORK_NAME_DELETED at their next request. 204."
+              },
+              "response": [
+                {
+                  "name": "204 No Content",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/shares/{{smbShareId}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "shares",
+                        "{{smbShareId}}"
+                      ]
+                    }
+                  },
+                  "status": "No Content",
+                  "code": 204,
+                  "_postman_previewlanguage": "text",
+                  "header": [],
+                  "body": ""
+                }
+              ],
+              "id": "8a6cd633-80a2-52ad-9996-3f1c1e802a61"
+            },
+            {
+              "name": "Delete the SMB share again (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Error is NotFound\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotFound\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/shares/{{smbShareId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "shares",
+                    "{{smbShareId}}"
+                  ]
+                },
+                "description": "The share is gone: 404 NotFound. The SDKs return false."
+              },
+              "response": [],
+              "id": "fcf76d0d-065c-5c73-8d8b-c9bd97705eb2"
+            },
+            {
+              "name": "Delete the SMB account",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts",
+                    "{{smbAccountName}}"
+                  ]
+                },
+                "description": "Delete the account. Sessions already signed in keep working until they end; shares that list it keep the name. An account from Smb.Accounts is 409 Conflict. 204."
+              },
+              "response": [
+                {
+                  "name": "204 No Content",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts",
+                        "{{smbAccountName}}"
+                      ]
+                    }
+                  },
+                  "status": "No Content",
+                  "code": 204,
+                  "_postman_previewlanguage": "text",
+                  "header": [],
+                  "body": ""
+                },
+                {
+                  "name": "409 Conflict",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "smb",
+                        "accounts",
+                        "{{smbAccountName}}"
+                      ]
+                    }
+                  },
+                  "status": "Conflict",
+                  "code": 409,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"Conflict\",\n  \"Message\": \"Account 'backup' is defined in Smb.Accounts. Change it in pepperx.json or the environment and restart.\",\n  \"StatusCode\": 409\n}"
+                }
+              ],
+              "id": "71c20aa9-12b1-5899-8536-ad6c341723df"
+            },
+            {
+              "name": "Read the deleted SMB account (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"Error is NotFound\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotFound\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/smb/accounts/{{smbAccountName}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "smb",
+                    "accounts",
+                    "{{smbAccountName}}"
+                  ]
+                },
+                "description": "The account is gone: 404 NotFound. The SDKs return null."
+              },
+              "response": [],
+              "id": "49ef9dd1-f251-5938-bc45-4244aff29c76"
+            },
+            {
+              "name": "Delete the file sharing container",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is one of 200, 204\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 204]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-smb?force=true",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-smb"
+                  ],
+                  "query": [
+                    {
+                      "key": "force",
+                      "value": "true",
+                      "description": "Delete the contents too."
+                    }
+                  ]
+                },
+                "description": "DESTRUCTIVE. Deletes {{container}}-smb with everything in it."
+              },
+              "response": [],
+              "id": "5e482ca3-4164-5a54-8a88-a56062457841"
             }
           ],
           "id": "22e2f645-18d3-5ba4-a9ec-f5cb976e1b6d"

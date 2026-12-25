@@ -116,6 +116,9 @@ namespace PepperX.Core.Database.Memory
         /// <inheritdoc />
         public INfsExportMethods? NfsExports => _NfsExports;
 
+        /// <inheritdoc />
+        public ISmbMethods? Smb => _Smb;
+
         /// <summary>
         /// The store this driver adapts.
         /// </summary>
@@ -145,6 +148,7 @@ namespace PepperX.Core.Database.Memory
         private readonly MemoryEventMethods _Events;
         private readonly MemorySnapshotMethods _Snapshots;
         private readonly MemoryNfsExportMethods _NfsExports;
+        private readonly MemorySmbMethods _Smb = new MemorySmbMethods();
         private bool _Disposed = false;
 
         #endregion

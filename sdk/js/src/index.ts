@@ -433,6 +433,34 @@ export type {
   WaitForStorageJobOptions,
 } from './storage.js';
 
+// File sharing: SMB shares and accounts
+export {
+  PepperXSmbClient,
+  smbAccountQueryToWire,
+  smbAccountRequestToWire,
+  smbSettingsUpdateNames,
+  smbShareQueryToWire,
+  smbShareRequestToWire,
+  toSmbAccount,
+  toSmbAccountPasswordResult,
+  toSmbSettings,
+  toSmbShare,
+} from './smb.js';
+export type {
+  SmbAccount,
+  SmbAccountPasswordResult,
+  SmbAccountQuery,
+  SmbAccountRequest,
+  SmbAccountSource,
+  SmbEncryption,
+  SmbGuestAccess,
+  SmbSettings,
+  SmbSettingsUpdate,
+  SmbShare,
+  SmbShareQuery,
+  SmbShareRequest,
+} from './smb.js';
+
 // Analytics (M25)
 export {
   analyticsParams,

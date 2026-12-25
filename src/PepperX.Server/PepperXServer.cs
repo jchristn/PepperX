@@ -21,6 +21,7 @@ namespace PepperX.Server
     using PepperX.Core.Nfs;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
+    using PepperX.Core.Smb;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Distributed;
     using PepperX.Core.Telemetry;
@@ -231,6 +232,23 @@ namespace PepperX.Server
         /// The NFS frontend, when <c>Nfs.Enabled</c> is true. Null otherwise and before start.
         /// </summary>
         public NfsFrontend? Nfs { get; private set; }
+
+        /// <summary>
+        /// SMB accounts (FILE_PROTOCOLS_PLAN.md FP8.2, F9): settings accounts and API accounts. Null before start, and when the
+        /// metadata driver keeps no SMB records.
+        /// </summary>
+        public SmbAccountService? SmbAccounts { get; private set; }
+
+        /// <summary>
+        /// SMB shares (FP8.2). Managed over the API whether or not SMB is on. Null before start, and when the metadata driver
+        /// keeps no SMB records.
+        /// </summary>
+        public SmbShareService? SmbShares { get; private set; }
+
+        /// <summary>
+        /// The SMB listener (FP8.1), or null when <c>Smb.Enabled</c> is false or before start.
+        /// </summary>
+        public SmbFrontend? Smb { get; private set; }
 
         /// <summary>
         /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
@@ -573,6 +591,13 @@ namespace PepperX.Server
                     analyticsHost.RecordRequest(AnalyticsProtocolEnum.Nfs, operation, status, start, end, end, bytesIn, bytesOut, container, null, client);
                 Nfs = await NfsFrontend.StartAsync(_Settings, _Db, FileSystem, _FileData, NfsExports, FileState, _NodeId, recorder, _Logging, token).ConfigureAwait(false);
             }
+            if (_Db.Smb != null)
+            {
+                // FP8.2: accounts and shares are records whether or not SMB listens, so they can be prepared before it is on.
+                SmbAccounts = new SmbAccountService(_Db, _Settings, _Logging);
+                await SmbAccounts.InitializeAsync(token).ConfigureAwait(false);
+                SmbShares = new SmbShareService(_Db, FileSystem, SmbAccounts, _Settings, _Logging);
+            }
 
             if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart, dataTypeService);
 
@@ -620,6 +645,9 @@ namespace PepperX.Server
                 _WsHandler.Storage = StorageAdmin;
                 _WsHandler.Files = FileSystem;
                 _WsHandler.NfsExports = NfsExports;
+                _WsHandler.SmbShares = SmbShares;
+                _WsHandler.SmbAccounts = SmbAccounts;
+                _WsHandler.SmbFrontend = () => Smb;
                 _WsHandler.Memory = MemoryAdmin;
                 _WsHandler.Mode = _Mode;
                 _WsHandler.AttachAnalytics(analyticsHost);
@@ -641,6 +669,17 @@ namespace PepperX.Server
                 _AnalyticsGauges.Mcp = _McpHandler;
                 _McpHandler.Start();
                 _Logging.Info(_Header + "MCP listeners started on ports " + _Settings.Mcp.HttpPort + " (HTTP) and " + _Settings.Mcp.TcpPort + " (TCP)");
+            }
+
+            if (_Settings.Smb.Enabled)
+            {
+                if (SmbAccounts == null || SmbShares == null) throw new InvalidOperationException("SMB needs a metadata driver that keeps SMB shares and accounts.");
+                IExtentStorageDriver capacity = _Storage;
+                Smb = new SmbFrontend(_Db, FileSystem, Namespace, _FileData, FileState, SmbShares, SmbAccounts, _Settings, _NodeId, _Logging);
+                Smb.Recorder = analyticsHost.Recorder;
+                Smb.CapacitySource = t => capacity.GetCapacityAsync(t);
+                await Smb.StartAsync(token).ConfigureAwait(false);
+                _AnalyticsGauges.Smb = Smb;
             }
 
             await analyticsHost.StartAsync(token).ConfigureAwait(false);
@@ -671,6 +710,27 @@ namespace PepperX.Server
         }
 
         /// <summary>
+        /// Make another SMB listener over this controller's shares, accounts, and file services, with its own SMB settings
+        /// (port, dialects, guest). For tests and tools that need a listener whether or not <c>Smb.Enabled</c> is set; the
+        /// caller starts and stops it. The server must be started.
+        /// </summary>
+        /// <param name="settings">Settings the listener reads; only the <c>Smb</c> section differs from the server's in practice.</param>
+        /// <returns>The listener, not started.</returns>
+        /// <exception cref="InvalidOperationException">The server is not started, or its metadata driver keeps no SMB records.</exception>
+        public SmbFrontend CreateSmbFrontend(PepperXSettings settings)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            if (_Db == null || FileSystem == null || Namespace == null || _FileData == null || FileState == null || _Storage == null)
+                throw new InvalidOperationException("Start the server before making an SMB listener.");
+            if (SmbShares == null || SmbAccounts == null) throw new InvalidOperationException("SMB needs a metadata driver that keeps SMB shares and accounts.");
+            IExtentStorageDriver capacity = _Storage;
+            SmbFrontend frontend = new SmbFrontend(_Db, FileSystem, Namespace, _FileData, FileState, SmbShares, SmbAccounts, settings, _NodeId, _Logging);
+            frontend.Recorder = Analytics?.Recorder;
+            frontend.CapacitySource = t => capacity.GetCapacityAsync(t);
+            return frontend;
+        }
+
+        /// <summary>
         /// Stop the listeners and dispose dependencies.
         /// </summary>
         /// <returns>Task.</returns>
@@ -695,6 +755,18 @@ namespace PepperX.Server
             {
                 await Nfs.DisposeAsync().ConfigureAwait(false);
                 Nfs = null;
+            }
+            if (Smb != null)
+            {
+                try
+                {
+                    await Smb.StopAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _Logging.Warn(_Header + "SMB stop failed: " + ex.Message);
+                }
+                Smb = null;
             }
 
             if (Analytics != null)
@@ -898,6 +970,7 @@ namespace PepperX.Server
                 AnalyticsOpenApi.Register(api);
                 SnapshotRoutes.RegisterOpenApi(api);
                 FileSystemOpenApi.Register(api);
+                SmbRoutes.RegisterOpenApi(api);
                 api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
                 api.Tags.Add(new OpenApiTag { Name = "File sharing", Description = "NFS exports: the folders NFS clients mount, with client networks, read-only, and squash" });
                 api.Tags.Add(new OpenApiTag { Name = "Versioning", Description = "Object versioning: container versioning state and version retention, version listings, version reads, permanent version deletes, and restore" });
@@ -915,6 +988,7 @@ namespace PepperX.Server
             if (StorageAdmin != null) new StorageRoutes(StorageAdmin).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
             new KeyRenameRoutes(_Db!).Register(_RestServer);
+            if (SmbShares != null && SmbAccounts != null) new SmbRoutes(SmbShares, SmbAccounts, () => Smb).Register(_RestServer);
             if (FileSystem != null) new FileSystemRoutes(FileSystem).Register(_RestServer);
             if (NfsExports != null) new NfsExportRoutes(NfsExports).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);

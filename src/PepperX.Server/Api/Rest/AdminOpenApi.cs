@@ -197,6 +197,34 @@ namespace PepperX.Server.Api.Rest
                 ReadOnly = false,
                 Squash = "Root"
             });
+            Add(s, typeof(SmbShare), "An SMB share (FILE_PROTOCOLS_PLAN.md FP8.2): a container, or a folder in it, offered to SMB clients on given networks. Warnings appears on create and update only.", new
+            {
+                Id = "shr_mz9k3c4d_Hq2Lm9XvB7e",
+                Name = "shop",
+                ContainerName = "shop",
+                ContainerId = "ctr_mry4fbo6_4XrvQxXgOey",
+                Path = "",
+                FolderObjectId = 4096,
+                ClientNetworks = new string[] { "10.0.4.0/24" },
+                ReadOnly = false,
+                Accounts = new string[] { "alice", "bob" },
+                GuestAccess = "None",
+                Encryption = "Preferred",
+                WriteThroughAlways = false,
+                LastClientAddress = "10.0.4.17",
+                LastClientUtc = "2026-12-23T10:40:00.0000000Z",
+                CreatedUtc = "2026-12-23T10:21:00.0000000Z",
+                LastUpdateUtc = "2026-12-23T10:21:00.0000000Z"
+            });
+            Add(s, typeof(EnumerationResult<SmbShare>), "A page of SMB shares, ordered by name ignoring case.", null, "SmbShareList");
+            Add(s, typeof(SmbShareRequest), "Create or replace an SMB share. A field left out takes its default.", new { Name = "shop", ContainerName = "shop", Path = "", ClientNetworks = new string[] { "10.0.4.0/24" }, ReadOnly = false, Accounts = new string[] { "alice", "bob" }, GuestAccess = "None", Encryption = "Preferred", WriteThroughAlways = false });
+            Add(s, typeof(SmbShareQuery), "A query of SMB shares.", new { Container = "shop", MaxResults = 100 });
+            Add(s, typeof(SmbAccount), "An SMB account. Neither the password nor its NT one-way function value is returned.", new { Name = "alice", Uid = 1000, Gid = 1000, Groups = new long[] { 2000 }, HasPassword = true, PasswordSetUtc = "2026-12-23T10:22:00.0000000Z", Source = "Api", CreatedUtc = "2026-12-23T10:22:00.0000000Z", LastUpdateUtc = "2026-12-23T10:22:00.0000000Z" });
+            Add(s, typeof(EnumerationResult<SmbAccount>), "A page of SMB accounts, ordered by name ignoring case.", null, "SmbAccountList");
+            Add(s, typeof(SmbAccountRequest), "Create or replace an SMB account. Password is taken on create only.", new { Name = "alice", Uid = 1000, Gid = 1000, Groups = new long[] { 2000 }, Password = "correct horse battery" });
+            Add(s, typeof(SmbAccountQuery), "A query of SMB accounts.", new { Source = "Api", MaxResults = 100 });
+            Add(s, typeof(SmbAccountPasswordRequest), "Set an SMB account's password: Password, or Generate true.", new { Generate = true });
+            Add(s, typeof(SmbAccountPasswordResult), "When the password was set; Password only when it was generated.", new { Name = "alice", Password = "q7Vt-mN4c-Zr8w-Kd2p", PasswordSetUtc = "2026-12-23T10:23:00.0000000Z" });
             Add(s, typeof(ProtectionPolicyQuery), "A query of protection policies.", new { Scheme = "ErasureCoding" });
             Add(s, typeof(StorageJobQuery), "A query of storage jobs.", new { Kind = "Repair", State = "Running" });
             Add(s, typeof(RebalancePlanQuery), "A query of rebalance plans.", new { State = "Ready" });

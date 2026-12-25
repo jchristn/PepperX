@@ -1,0 +1,973 @@
+namespace Test.Shared.Suites
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using System.Net;
+    using System.Net.Http;
+    using System.Net.Sockets;
+    using System.Text;
+    using System.Text.Json;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using OpenCIFS.Client;
+    using OpenCIFS.Protocol;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+    using PepperX.Core.Settings;
+    using PepperX.Core.Smb;
+    using PepperX.Server;
+    using Test.Shared.FileProtocols;
+    using Touchstone.Core;
+    using FileAttributes = OpenCIFS.Protocol.FileAttributes;
+
+    /// <summary>
+    /// SMB on a controller (FILE_PROTOCOLS_PLAN.md FP8.5): the listener, shares and accounts over REST, a Windows-style
+    /// copy, rename, and edit of a tree through a real SMB client, DOS attributes and Windows times, case-insensitive
+    /// containers, share modes, byte-range locks, delete-on-close, guest and account access, F22 durability (buffered
+    /// writes, FLUSH and close commit, WriteThroughAlways), cross-protocol visibility with the object API, the SMB file tree
+    /// writer, and two controllers on one database (share modes, oplock breaks, and a killed controller's state released
+    /// after its lease).
+    /// </summary>
+    public static class SmbNodeSuite
+    {
+        #region Public-Members
+
+        /// <summary>
+        /// Cases skipped on the Memory target, with the reason.
+        /// </summary>
+        public static IReadOnlyDictionary<string, string> MemorySkips { get; } = new Dictionary<string, string>
+        {
+            { "ShareModeAcrossNodes", "Two controllers on one database exist only in Durable mode" },
+            { "OplockBreakAcrossNodes", "Two controllers on one database exist only in Durable mode" },
+            { "KilledNodeReleases", "Two controllers on one database exist only in Durable mode" },
+            { "SharesSurviveRestart", "Memory mode keeps shares in memory; they are lost on restart by design (F6)" }
+        };
+
+        #endregion
+
+        #region Private-Members
+
+        private const string _SuiteId = "SmbNode";
+        private const string _User = "alice";
+        private const string _Password = "correct-horse-battery";
+        private const string _Loopback = "127.0.0.0/8";
+        private const string _Json = "application/json";
+        private const int _MinimumLeaseSeconds = 15;
+
+        #endregion
+
+        #region Public-Methods
+
+        /// <summary>
+        /// Build the suite (Durable target; retarget for Memory with <see cref="MemorySkips"/>).
+        /// </summary>
+        /// <returns>Suite descriptor.</returns>
+        public static TestSuiteDescriptor Build()
+        {
+            return new TestSuiteDescriptor(
+                suiteId: _SuiteId,
+                displayName: "File protocols: SMB on a controller",
+                cases: new List<TestCaseDescriptor>
+                {
+                    Case("ListenerAndSettings", "The listener starts, logs, and shows in the settings and protocol list", ListenerAndSettingsAsync),
+                    Case("ShareRoutes", "Shares over REST: create, read, list, update, delete, and validation", ShareRoutesAsync),
+                    Case("AccountRoutes", "Accounts over REST: create, password, generate, read, list, delete; no hash returned", AccountRoutesAsync),
+                    Case("SettingsValidation", "SMB settings: ranges, dialect order, environment overrides, and live or restart", SettingsValidationAsync),
+                    Case("CopyRenameEditTree", "A client copies, renames, edits, lists, and deletes a tree", CopyRenameEditTreeAsync),
+                    Case("DosAttributesAndTimes", "DOS attributes and Windows times map to object attributes", DosAttributesAndTimesAsync),
+                    Case("CaseInsensitiveContainer", "A case-insensitive container answers names in any case; a sensitive one does not", CaseInsensitiveContainerAsync),
+                    Case("ShareModes", "Share modes conflict between two clients", ShareModesAsync),
+                    Case("ByteRangeLocks", "Byte-range locks conflict between two clients and release on close", ByteRangeLocksAsync),
+                    Case("DeleteOnClose", "Delete-on-close and delete-pending remove the file at the last close", DeleteOnCloseAsync),
+                    Case("FlushCommits", "A flushed write is visible to the object API before close (F22)", FlushCommitsAsync),
+                    Case("WriteThroughAlways", "A WriteThroughAlways share commits every write (F22)", WriteThroughAlwaysAsync),
+                    Case("ObjectWriteVisible", "An object written over REST reads back over SMB", ObjectWriteVisibleAsync),
+                    Case("GuestAccess", "Guests: refused by default, read-only or read-write per share", GuestAccessAsync),
+                    Case("AccessRefusals", "Wrong password, unlisted account, outside ClientNetworks, and read-only shares are refused", AccessRefusalsAsync),
+                    Case("ShareRevoked", "A deleted share answers STATUS_NETWORK_NAME_DELETED to connected clients", ShareRevokedAsync),
+                    Case("NamedStreamsRefused", "Alternate data streams are refused (no named streams)", NamedStreamsRefusedAsync),
+                    Case("OwnerFromAccount", "Files a session creates are owned by its account's uid and gid", OwnerFromAccountAsync),
+                    Case("AnalyticsRecorded", "SMB commands and connections reach analytics", AnalyticsRecordedAsync),
+                    Case("TreeWriter", "The SMB file tree writer writes a container read back by the services", TreeWriterAsync),
+                    Case("SharesSurviveRestart", "Shares and accounts survive a restart and the account still signs in", SharesSurviveRestartAsync),
+                    Case("ShareModeAcrossNodes", "A share mode on one controller refuses an open on another", ShareModeAcrossNodesAsync),
+                    Case("OplockBreakAcrossNodes", "An open on one controller breaks a batch oplock held through another", OplockBreakAcrossNodesAsync),
+                    Case("KilledNodeReleases", "A killed controller's opens are released after its instance lease", KilledNodeReleasesAsync)
+                });
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static TestCaseDescriptor Case(string caseId, string displayName, Func<CancellationToken, Task> body)
+        {
+            return new TestCaseDescriptor(_SuiteId, caseId, caseId + " " + displayName, body);
+        }
+
+        // One controller with SMB on a free loopback port and an account; guest optional.
+        private static async Task<RestTestServer> StartAsync(bool guest, CancellationToken token, Action<PepperXSettings>? more = null)
+        {
+            RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, false, false, false, settings =>
+            {
+                settings.Smb.Enabled = true;
+                settings.Smb.Hostname = "127.0.0.1";
+                settings.Smb.Port = FreePort();
+                settings.Smb.AllowGuest = guest;
+                more?.Invoke(settings);
+            }, token).ConfigureAwait(false);
+            try
+            {
+                await server.Server.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _User, Uid = 1000, Gid = 1000, Password = _Password }, token).ConfigureAwait(false);
+                return server;
+            }
+            catch
+            {
+                await server.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        private static int Port(RestTestServer server)
+        {
+            return server.Settings!.Smb.Port;
+        }
+
+        private static async Task<string> NewContainerAsync(HttpClient http, bool insensitive, CancellationToken token)
+        {
+            string name = "smb-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            string body = "{\"Name\":\"" + name + "\"" + (insensitive ? ",\"NameCase\":\"Insensitive\"" : String.Empty) + "}";
+            using (HttpContent content = new StringContent(body, Encoding.UTF8, _Json))
+            {
+                HttpResponseMessage response = await http.PutAsync("/v1.0/containers", content, token).ConfigureAwait(false);
+                if ((int)response.StatusCode >= 300) throw new InvalidOperationException("Container create answered " + (int)response.StatusCode + ": " + await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+            }
+            return name;
+        }
+
+        private static async Task<SmbShare> NewShareAsync(PepperXServer server, string container, CancellationToken token, Action<SmbShareRequest>? configure = null)
+        {
+            SmbShareRequest request = new SmbShareRequest
+            {
+                Name = container,
+                ContainerName = container,
+                ClientNetworks = new List<string> { _Loopback },
+                Accounts = new List<string> { _User }
+            };
+            configure?.Invoke(request);
+            SmbShare share = await server.SmbShares!.CreateAsync(request, token).ConfigureAwait(false);
+            if (server.Smb != null) await server.Smb.RefreshAsync(token).ConfigureAwait(false);
+            return share;
+        }
+
+        private static Task<SmbTestClient> ConnectAsync(RestTestServer server, string share, CancellationToken token)
+        {
+            return SmbTestClient.ConnectAsync(Port(server), share, _User, _Password, token);
+        }
+
+        private static async Task<FsApiReply> SendAsync(HttpClient http, HttpMethod method, string path, string? json, CancellationToken token)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(method, path))
+            {
+                if (json != null) request.Content = new StringContent(json, Encoding.UTF8, _Json);
+                HttpResponseMessage response = await http.SendAsync(request, token).ConfigureAwait(false);
+                return await FsApiReply.FromAsync(response, token).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<byte[]?> GetObjectAsync(HttpClient http, string container, string key, CancellationToken token)
+        {
+            HttpResponseMessage response = await http.GetAsync("/v1.0/containers/" + container + "/object?key=" + Uri.EscapeDataString(key), token).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            if ((int)response.StatusCode >= 300) throw new InvalidOperationException("GET object " + key + " answered " + (int)response.StatusCode);
+            return await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+        }
+
+        private static async Task PutObjectAsync(HttpClient http, string container, string key, byte[] data, CancellationToken token)
+        {
+            using (ByteArrayContent content = new ByteArrayContent(data))
+            {
+                HttpResponseMessage response = await http.PutAsync("/v1.0/containers/" + container + "/object?key=" + Uri.EscapeDataString(key), content, token).ConfigureAwait(false);
+                if ((int)response.StatusCode >= 300) throw new InvalidOperationException("PUT object " + key + " answered " + (int)response.StatusCode);
+            }
+        }
+
+        private static async Task ExpectStatusAsync(Func<Task> action, NtStatus expected, string what)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (OpenCifsStatusException ex)
+            {
+                Check.Equal(expected, ex.Status, what);
+                return;
+            }
+            catch (OpenCifsClientException ex)
+            {
+                Check.True(ex.Message.Contains(expected.ToString(), StringComparison.OrdinalIgnoreCase) || ex.ToString().Contains(expected.ToString(), StringComparison.OrdinalIgnoreCase), what + ": expected " + expected + ", got " + ex.GetType().Name + ": " + ex.Message);
+                return;
+            }
+            throw new InvalidOperationException(what + ": expected " + expected + ", but it succeeded.");
+        }
+
+        private static async Task ExpectFailureAsync(Func<Task> action, string what)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (OpenCifsClientException)
+            {
+                return;
+            }
+            throw new InvalidOperationException(what + ": expected a failure, but it succeeded.");
+        }
+
+        private static byte[] Bytes(string text)
+        {
+            return Encoding.UTF8.GetBytes(text);
+        }
+
+        private static string Text(byte[]? data)
+        {
+            return data == null ? "<missing>" : Encoding.UTF8.GetString(data);
+        }
+
+        private static int FreePort()
+        {
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            return port;
+        }
+
+        private static async Task ListenerAndSettingsAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            Check.NotNull(server.Server.Smb, "the server runs an SMB listener");
+            Check.True(server.Server.Smb!.IsRunning, "the listener is running");
+            string log = await System.IO.File.ReadAllTextAsync(server.LogPath, ct).ConfigureAwait(false);
+            Check.True(log.Contains("SMB listening on 127.0.0.1:" + Port(server) + " (dialects 2.0.2 to 3.1.1, guest off, 1 accounts)", StringComparison.Ordinal)
+                || log.Contains("SMB listening on 127.0.0.1:" + Port(server), StringComparison.Ordinal), "the start is logged");
+
+            FsApiReply settings = (await SendAsync(server.Client, HttpMethod.Get, "/v1.0/admin/settings", null, ct).ConfigureAwait(false)).Expect(200, "settings");
+            JsonElement smb = settings.Json.GetProperty("Smb");
+            Check.True(smb.GetProperty("Enabled").GetBoolean(), "Smb.Enabled shows");
+            Check.Equal(Port(server), smb.GetProperty("Port").GetInt32(), "Smb.Port shows");
+            Check.False(settings.Body.Contains("AccountKey\":\"", StringComparison.Ordinal), "the account key is never shown");
+            JsonElement endpoint = settings.Json.GetProperty("Protocols").EnumerateArray().First(p => p.GetProperty("Name").GetString() == "SMB");
+            Check.Equal("smb", endpoint.GetProperty("Scheme").GetString(), "the SMB endpoint has scheme smb");
+            Check.True(endpoint.GetProperty("Enabled").GetBoolean(), "the SMB endpoint is enabled");
+
+            // Without Smb.Enabled no listener runs, but shares and accounts are still managed.
+            await using RestTestServer off = await RestTestServer.StartAsync(TestTarget.Current, false, false, false, false, null, ct).ConfigureAwait(false);
+            Check.True(off.Server.Smb == null, "no listener when SMB is off");
+            Check.NotNull(off.Server.SmbShares, "shares are managed when SMB is off");
+        }
+
+        private static async Task ShareRoutesAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            HttpClient http = server.Client;
+            string container = await NewContainerAsync(http, false, ct).ConfigureAwait(false);
+            await server.Server.Namespace!.CreateAsync(container, "projects", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+            await server.Server.Namespace!.CreateAsync(container, "note.txt", new FsCreateRequest { Kind = FsEntryKindEnum.File }, ct).ConfigureAwait(false);
+
+            FsApiReply created = (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares",
+                "{\"Name\":\"Projects\",\"ContainerName\":\"" + container + "\",\"Path\":\"projects\",\"ClientNetworks\":[\"127.0.0.0/8\"],\"Accounts\":[\"alice\"]}", ct).ConfigureAwait(false)).Expect(201, "create share");
+            string id = created.Str("Id")!;
+            Check.True(id.StartsWith("shr_", StringComparison.Ordinal), "share IDs start with shr_");
+            Check.Equal("projects", created.Str("Path"), "the share path");
+            Check.Equal("Preferred", created.Str("Encryption"), "encryption defaults to Preferred");
+            Check.Equal("None", created.Str("GuestAccess"), "guest access defaults to None");
+
+            (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/shares/" + id, null, ct).ConfigureAwait(false)).Expect(200, "read share");
+            FsApiReply list = (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/shares?container=" + container, null, ct).ConfigureAwait(false)).Expect(200, "list shares");
+            Check.Equal(1, list.Json.GetProperty("Objects").GetArrayLength(), "one share in the container");
+            FsApiReply enumerate = (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares/enumerate", "{\"Prefix\":\"proj\"}", ct).ConfigureAwait(false)).Expect(200, "enumerate shares");
+            Check.Equal(1, enumerate.Json.GetProperty("Objects").GetArrayLength(), "the prefix ignores case");
+
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"PROJECTS\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"127.0.0.0/8\"]}", ct).ConfigureAwait(false)).ExpectError(409, "Conflict", "a name taken ignoring case");
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"x\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"not-a-network\"]}", ct).ConfigureAwait(false)).Expect(400, "a bad network");
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"x\",\"ContainerName\":\"" + container + "\"}", ct).ConfigureAwait(false)).Expect(400, "no networks");
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"x\",\"ContainerName\":\"no-such-container-x\",\"ClientNetworks\":[\"127.0.0.0/8\"]}", ct).ConfigureAwait(false)).Expect(404, "a missing container");
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"x\",\"ContainerName\":\"" + container + "\",\"Path\":\"note.txt\",\"ClientNetworks\":[\"127.0.0.0/8\"]}", ct).ConfigureAwait(false)).ExpectError(409, "NotADirectory", "a file as the share folder");
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"x\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"127.0.0.0/8\"],\"Accounts\":[\"nobody-here\"]}", ct).ConfigureAwait(false)).Expect(404, "an unknown account");
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"bad/name\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"127.0.0.0/8\"]}", ct).ConfigureAwait(false)).Expect(400, "a bad name");
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"x\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"127.0.0.0/8\"],\"Bogus\":1}", ct).ConfigureAwait(false)).Expect(400, "an unknown field");
+
+            FsApiReply open = (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"wide\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"0.0.0.0/0\"],\"GuestAccess\":\"ReadOnly\"}", ct).ConfigureAwait(false)).Expect(201, "a share open to every address");
+            Check.True(open.Body.Contains("Warnings", StringComparison.Ordinal), "warnings for an open network and guests off");
+
+            FsApiReply updated = (await SendAsync(http, HttpMethod.Put, "/v1.0/admin/smb/shares/" + id,
+                "{\"Name\":\"Projects\",\"ContainerName\":\"" + container + "\",\"Path\":\"projects\",\"ClientNetworks\":[\"127.0.0.0/8\"],\"ReadOnly\":true,\"WriteThroughAlways\":true}", ct).ConfigureAwait(false)).Expect(200, "update share");
+            Check.True(updated.Json.GetProperty("ReadOnly").GetBoolean(), "ReadOnly updated");
+            Check.True(updated.Json.GetProperty("WriteThroughAlways").GetBoolean(), "WriteThroughAlways updated");
+
+            // The share follows its folder through a rename.
+            await server.Server.Namespace!.RenameAsync(container, "projects", "work", false, ct).ConfigureAwait(false);
+            FsApiReply moved = (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/shares/" + id, null, ct).ConfigureAwait(false)).Expect(200, "read after rename");
+            Check.Equal("work", moved.Str("Path"), "the share path follows a folder rename");
+
+            (await SendAsync(http, HttpMethod.Delete, "/v1.0/admin/smb/shares/" + id, null, ct).ConfigureAwait(false)).Expect(204, "delete share");
+            (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/shares/" + id, null, ct).ConfigureAwait(false)).Expect(404, "deleted share");
+
+            // A share goes with its container.
+            FsApiReply doomed = (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"doomed\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"127.0.0.0/8\"]}", ct).ConfigureAwait(false)).Expect(201, "share to be orphaned");
+            await SendAsync(http, HttpMethod.Delete, "/v1.0/containers/" + container + "?force=true", null, ct).ConfigureAwait(false);
+            bool gone = await TestWait.UntilAsync(async () => (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/shares/" + doomed.Str("Id"), null, ct).ConfigureAwait(false)).Status == 404, ct).ConfigureAwait(false);
+            Check.True(gone, "a share goes when its container is deleted");
+        }
+
+        private static async Task AccountRoutesAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            HttpClient http = server.Client;
+            FsApiReply created = (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/accounts", "{\"Name\":\"Bob\",\"Uid\":1001,\"Gid\":1001,\"Groups\":[2000],\"Password\":\"a-long-password-1\"}", ct).ConfigureAwait(false)).Expect(201, "create account");
+            Check.True(created.Json.GetProperty("HasPassword").GetBoolean(), "HasPassword");
+            Check.Equal("Api", created.Str("Source"), "Source Api");
+            Check.False(created.Body.Contains("Hash", StringComparison.OrdinalIgnoreCase) || created.Body.Contains("a-long-password-1", StringComparison.Ordinal), "no password or hash returned");
+
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/accounts", "{\"Name\":\"BOB\",\"Password\":\"a-long-password-1\"}", ct).ConfigureAwait(false)).ExpectError(409, "Conflict", "a name taken ignoring case");
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/accounts", "{\"Name\":\"carol\",\"Password\":\"short\"}", ct).ConfigureAwait(false)).Expect(400, "a short password");
+            (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/accounts", "{\"Name\":\"bad name\",\"Password\":\"a-long-password-1\"}", ct).ConfigureAwait(false)).Expect(400, "a bad name");
+            (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/accounts/bob", null, ct).ConfigureAwait(false)).Expect(200, "read ignoring case");
+
+            FsApiReply generated = (await SendAsync(http, HttpMethod.Put, "/v1.0/admin/smb/accounts/bob/password", "{\"Generate\":true}", ct).ConfigureAwait(false)).Expect(200, "generate a password");
+            string password = generated.Str("Password")!;
+            Check.True(password.Length >= 12, "a generated password is long");
+            (await SendAsync(http, HttpMethod.Put, "/v1.0/admin/smb/accounts/bob/password", "{}", ct).ConfigureAwait(false)).Expect(400, "neither password nor generate");
+            FsApiReply set = (await SendAsync(http, HttpMethod.Put, "/v1.0/admin/smb/accounts/bob/password", "{\"Password\":\"another-long-one\"}", ct).ConfigureAwait(false)).Expect(200, "set a password");
+            Check.True(set.Str("Password") == null, "a set password is not echoed");
+
+            FsApiReply updated = (await SendAsync(http, HttpMethod.Put, "/v1.0/admin/smb/accounts/bob", "{\"Uid\":2001,\"Gid\":2001}", ct).ConfigureAwait(false)).Expect(200, "update account");
+            Check.Equal(2001L, updated.Json.GetProperty("Uid").GetInt64(), "uid updated");
+
+            FsApiReply list = (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/accounts", null, ct).ConfigureAwait(false)).Expect(200, "list accounts");
+            Check.Equal(2, list.Json.GetProperty("Objects").GetArrayLength(), "alice and bob");
+
+            // The new password signs in, the old one does not.
+            string container = await NewContainerAsync(http, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct, r => r.Accounts = new List<string> { "bob" }).ConfigureAwait(false);
+            await using (SmbTestClient bob = await SmbTestClient.ConnectAsync(Port(server), container, "bob", "another-long-one", ct).ConfigureAwait(false))
+            {
+                await bob.Share.Files.WriteAllBytesAsync("hello.txt", Bytes("hi"), ct).ConfigureAwait(false);
+            }
+            await ExpectFailureAsync(async () => { await using SmbTestClient old = await SmbTestClient.ConnectAsync(Port(server), container, "bob", password, ct).ConfigureAwait(false); }, "the replaced password").ConfigureAwait(false);
+
+            (await SendAsync(http, HttpMethod.Delete, "/v1.0/admin/smb/accounts/bob", null, ct).ConfigureAwait(false)).Expect(204, "delete account");
+            (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/accounts/bob", null, ct).ConfigureAwait(false)).Expect(404, "deleted account");
+        }
+
+        private static Task SettingsValidationAsync(CancellationToken ct)
+        {
+            SmbSettings smb = new SmbSettings { MinDialect = "3.1.1", MaxDialect = "2.1" };
+            Check.False(smb.Validate(out string? error), "min above max is refused");
+            Check.True(error != null && error.Contains("Smb.MinDialect 3.1.1 is above Smb.MaxDialect 2.1", StringComparison.Ordinal), "the dialect message names both");
+            smb = new SmbSettings { MinDialect = "1.0" };
+            Check.False(smb.Validate(out _), "SMB 1 is refused");
+            smb = new SmbSettings();
+            smb.Port = 0;
+            Check.True(smb.Port >= 1, "Port is clamped to 1 to 65535");
+            smb.MinAccountPasswordLength = 2;
+            Check.Equal(SmbSettings.MinPasswordLengthFloor, smb.MinAccountPasswordLength, "the password length floor");
+            Check.Equal("PEPPERX_SMB_ACCOUNT_PASSWORD_SCAN_DEPT", SmbSettings.PasswordVariable("scan.dept"), "the password variable name");
+
+            string[] names = new string[] { "PEPPERX_SMB_ENABLED", "PEPPERX_SMB_PORT", "PEPPERX_SMB_MAX_DIALECT", "PEPPERX_SMB_ALLOW_GUEST", "PEPPERX_SMB_ACCOUNTS" };
+            Dictionary<string, string?> previous = names.ToDictionary(n => n, Environment.GetEnvironmentVariable);
+            try
+            {
+                Environment.SetEnvironmentVariable("PEPPERX_SMB_ENABLED", "true");
+                Environment.SetEnvironmentVariable("PEPPERX_SMB_PORT", "24245");
+                Environment.SetEnvironmentVariable("PEPPERX_SMB_MAX_DIALECT", "3.0.2");
+                Environment.SetEnvironmentVariable("PEPPERX_SMB_ALLOW_GUEST", "true");
+                Environment.SetEnvironmentVariable("PEPPERX_SMB_ACCOUNTS", "scanner:1500:1500:2000;2001");
+                PepperXSettings settings = new PepperXSettings();
+                SettingsManager.ApplyEnvironmentOverrides(settings);
+                Check.True(settings.Smb.Enabled, "PEPPERX_SMB_ENABLED");
+                Check.Equal(24245, settings.Smb.Port, "PEPPERX_SMB_PORT");
+                Check.Equal("3.0.2", settings.Smb.MaxDialect, "PEPPERX_SMB_MAX_DIALECT");
+                Check.True(settings.Smb.AllowGuest, "PEPPERX_SMB_ALLOW_GUEST");
+                Check.Equal(1, settings.Smb.Accounts.Count, "PEPPERX_SMB_ACCOUNTS");
+                Check.Equal(1500L, settings.Smb.Accounts[0].Uid, "account uid");
+                Check.Equal(2, settings.Smb.Accounts[0].Groups.Count, "account groups");
+                Environment.SetEnvironmentVariable("PEPPERX_SMB_PORT", "70000");
+                Check.Throws<ArgumentException>(() => SettingsManager.ApplyEnvironmentOverrides(new PepperXSettings()), "an out-of-range port in the environment is refused");
+            }
+            finally
+            {
+                foreach (KeyValuePair<string, string?> pair in previous) Environment.SetEnvironmentVariable(pair.Key, pair.Value);
+            }
+            return Task.CompletedTask;
+        }
+
+        private static async Task CopyRenameEditTreeAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+
+            // Copy a tree in.
+            await client.Share.Directories.CreateAsync("docs", ct).ConfigureAwait(false);
+            await client.Share.Directories.CreateAsync("docs\\2026", ct).ConfigureAwait(false);
+            byte[] big = new byte[3 * 1024 * 1024 + 17];
+            new Random(8).NextBytes(big);
+            await client.Share.Files.WriteAllBytesAsync("docs\\2026\\report.bin", big, ct).ConfigureAwait(false);
+            await client.Share.Files.WriteAllBytesAsync("docs\\readme.txt", Bytes("first draft"), ct).ConfigureAwait(false);
+            await client.Share.Files.WriteAllBytesAsync("empty.txt", new byte[0], ct).ConfigureAwait(false);
+
+            byte[] back = await client.Share.Files.ReadAllBytesAsync("docs\\2026\\report.bin", ct).ConfigureAwait(false);
+            Check.True(back.AsSpan().SequenceEqual(big), "a 3 MiB file reads back the same over SMB");
+            byte[]? viaRest = await GetObjectAsync(server.Client, container, "docs/2026/report.bin", ct).ConfigureAwait(false);
+            Check.True(viaRest != null && viaRest.AsSpan().SequenceEqual(big), "the same bytes over the object API after close");
+
+            // Edit in place: a write in the middle, then an append, the way an editor saves a range.
+            await client.WriteAtAsync("docs\\readme.txt", 6, Bytes("DRAFT"), ct).ConfigureAwait(false);
+            await client.WriteAtAsync("docs\\readme.txt", 11, Bytes(" v2"), ct).ConfigureAwait(false);
+            Check.Equal("first DRAFT v2", Text(await client.Share.Files.ReadAllBytesAsync("docs\\readme.txt", ct).ConfigureAwait(false)), "edits in place");
+
+            // Rename a file, replace an existing one, and rename a folder with files in it.
+            await client.Share.Files.RenameAsync("docs\\readme.txt", "docs\\README.md", false, ct).ConfigureAwait(false);
+            await client.Share.Files.WriteAllBytesAsync("docs\\old.md", Bytes("old"), ct).ConfigureAwait(false);
+            await ExpectStatusAsync(() => client.Share.Files.RenameAsync("docs\\README.md", "docs\\old.md", false, ct), NtStatus.ObjectNameCollision, "rename onto an existing name without replace").ConfigureAwait(false);
+            await client.Share.Files.RenameAsync("docs\\README.md", "docs\\old.md", true, ct).ConfigureAwait(false);
+            Check.Equal("first DRAFT v2", Text(await client.Share.Files.ReadAllBytesAsync("docs\\old.md", ct).ConfigureAwait(false)), "replace-if-exists renames over");
+            await client.Share.Directories.RenameAsync("docs\\2026", "docs\\archive", false, ct).ConfigureAwait(false);
+            Check.True(await client.Share.Metadata.ExistsAsync("docs\\archive\\report.bin", ct).ConfigureAwait(false), "a renamed folder keeps its files");
+            Check.True(await GetObjectAsync(server.Client, container, "docs/archive/report.bin", ct).ConfigureAwait(false) != null, "the object key follows the rename");
+
+            // List.
+            OpenCifsClientDirectoryEntry[] entries = await client.Share.Directories.EnumerateAsync("docs", null, ct).ConfigureAwait(false);
+            string[] names = entries.Select(e => e.FileName).Where(n => n != "." && n != "..").OrderBy(n => n, StringComparer.Ordinal).ToArray();
+            Check.Equal("archive,old.md", String.Join(",", names), "the folder lists its entries");
+            OpenCifsClientDirectoryEntry archive = entries.First(e => e.FileName == "archive");
+            Check.True(archive.IsDirectory, "a folder lists as a directory");
+            OpenCifsClientFileMetadata meta = await client.Share.Metadata.GetAttributesAsync("docs\\archive\\report.bin", ct).ConfigureAwait(false);
+            Check.Equal((ulong)big.Length, meta.EndOfFile, "the size");
+
+            // Truncate, delete a file, refuse to delete a folder that is not empty, then delete it.
+            await client.Share.Files.SetLengthAsync("docs\\old.md", 5, ct).ConfigureAwait(false);
+            Check.Equal("first", Text(await client.Share.Files.ReadAllBytesAsync("docs\\old.md", ct).ConfigureAwait(false)), "truncated");
+            await ExpectStatusAsync(() => client.Share.Directories.DeleteAsync("docs\\archive", ct), NtStatus.DirectoryNotEmpty, "a folder that is not empty").ConfigureAwait(false);
+            await client.Share.Files.DeleteAsync("docs\\archive\\report.bin", ct).ConfigureAwait(false);
+            await client.Share.Directories.DeleteAsync("docs\\archive", ct).ConfigureAwait(false);
+            Check.False(await client.Share.Metadata.ExistsAsync("docs\\archive", ct).ConfigureAwait(false), "the folder is gone");
+            Check.True(await GetObjectAsync(server.Client, container, "docs/archive/report.bin", ct).ConfigureAwait(false) == null, "the object is gone");
+            await ExpectStatusAsync(() => client.Share.Files.ReadAllBytesAsync("nope.txt", ct), NtStatus.ObjectNameNotFound, "a missing file").ConfigureAwait(false);
+            string tooLong = String.Join("\\", Enumerable.Repeat(new string('d', 200), 6));
+            await ExpectStatusAsync(() => client.Share.Files.WriteAllBytesAsync(tooLong, Bytes("x"), ct), NtStatus.ObjectNameInvalid, "a path longer than Storage.MaxKeyBytes is a bad name, not a full disk").ConfigureAwait(false);
+        }
+
+        private static async Task DosAttributesAndTimesAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await client.Share.Files.WriteAllBytesAsync("a.txt", Bytes("x"), ct).ConfigureAwait(false);
+
+            DateTime written = new DateTime(2024, 3, 4, 5, 6, 7, DateTimeKind.Utc);
+            DateTime accessed = new DateTime(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            await client.Share.Metadata.SetBasicInfoAsync("a.txt", FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive, null, accessed, written, null, ct).ConfigureAwait(false);
+            OpenCifsClientFileMetadata meta = await client.Share.Metadata.GetAttributesAsync("a.txt", ct).ConfigureAwait(false);
+            Check.True((meta.FileAttributes & FileAttributes.Hidden) != 0, "Hidden kept");
+            Check.True((meta.FileAttributes & FileAttributes.System) != 0, "System kept");
+            Check.Equal(written, meta.LastWriteTimeUtc, "the last write time");
+            Check.Equal(accessed, meta.LastAccessTimeUtc, "the last access time");
+            Check.True(meta.CreationTimeUtc.HasValue, "a creation time");
+
+            FileResolution resolved = await server.Server.FileSystem!.ResolveAsync(container, "a.txt", false, ct).ConfigureAwait(false);
+            List<string> dos = resolved.Object.FileAttributes?.DosAttributes ?? new List<string>();
+            Check.True(dos.Contains("Hidden") && dos.Contains("System"), "the object attributes carry the DOS names: " + String.Join(",", dos));
+            Check.Equal(written, resolved.Object.FileAttributes?.ModifiedUtc, "the object modified time is the Windows last write time");
+
+            // Read-only refuses writes until cleared.
+            await client.Share.Metadata.SetBasicInfoAsync("a.txt", FileAttributes.ReadOnly, null, null, null, null, ct).ConfigureAwait(false);
+            meta = await client.Share.Metadata.GetAttributesAsync("a.txt", ct).ConfigureAwait(false);
+            Check.True((meta.FileAttributes & FileAttributes.ReadOnly) != 0, "ReadOnly kept");
+            Check.True((meta.FileAttributes & FileAttributes.Hidden) == 0, "setting attributes replaces them");
+            await client.Share.Metadata.SetBasicInfoAsync("a.txt", FileAttributes.Normal, null, null, null, null, ct).ConfigureAwait(false);
+
+            // Folders report as directories, and the attributes survive a write.
+            await client.Share.Directories.CreateAsync("dir", ct).ConfigureAwait(false);
+            OpenCifsClientFileMetadata dir = await client.Share.Metadata.GetAttributesAsync("dir", ct).ConfigureAwait(false);
+            Check.True(dir.IsDirectory && (dir.FileAttributes & FileAttributes.Directory) != 0, "a folder has the directory attribute");
+        }
+
+        private static async Task CaseInsensitiveContainerAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string insensitive = await NewContainerAsync(server.Client, true, ct).ConfigureAwait(false);
+            string sensitive = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, insensitive, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, sensitive, ct).ConfigureAwait(false);
+
+            await using (SmbTestClient client = await ConnectAsync(server, insensitive, ct).ConfigureAwait(false))
+            {
+                await client.Share.Directories.CreateAsync("Reports", ct).ConfigureAwait(false);
+                await client.Share.Files.WriteAllBytesAsync("Reports\\Q1.txt", Bytes("q1"), ct).ConfigureAwait(false);
+                Check.Equal("q1", Text(await client.Share.Files.ReadAllBytesAsync("REPORTS\\q1.TXT", ct).ConfigureAwait(false)), "any case opens the file");
+                await client.Share.Files.WriteAllBytesAsync("reports\\q1.txt", Bytes("Q1!"), ct).ConfigureAwait(false);
+                OpenCifsClientDirectoryEntry[] entries = await client.Share.Directories.EnumerateAsync("Reports", null, ct).ConfigureAwait(false);
+                string[] names = entries.Select(e => e.FileName).Where(n => n != "." && n != "..").ToArray();
+                Check.Equal("Q1.txt", String.Join(",", names), "an overwrite in another case keeps one name, as first written");
+                await client.Share.Files.RenameAsync("Reports\\Q1.txt", "Reports\\q1.txt", false, ct).ConfigureAwait(false);
+                entries = await client.Share.Directories.EnumerateAsync("Reports", null, ct).ConfigureAwait(false);
+                names = entries.Select(e => e.FileName).Where(n => n != "." && n != "..").ToArray();
+                Check.Equal("q1.txt", String.Join(",", names), "a rename that changes only case is allowed");
+            }
+
+            await using (SmbTestClient client = await ConnectAsync(server, sensitive, ct).ConfigureAwait(false))
+            {
+                await client.Share.Files.WriteAllBytesAsync("Name.txt", Bytes("a"), ct).ConfigureAwait(false);
+                await ExpectStatusAsync(() => client.Share.Files.ReadAllBytesAsync("NAME.TXT", ct), NtStatus.ObjectNameNotFound, "a case-sensitive container does not fold names").ConfigureAwait(false);
+                await client.Share.Files.WriteAllBytesAsync("NAME.TXT", Bytes("b"), ct).ConfigureAwait(false);
+                Check.Equal("a", Text(await client.Share.Files.ReadAllBytesAsync("Name.txt", ct).ConfigureAwait(false)), "two names that differ in case are two files");
+            }
+        }
+
+        private static async Task ShareModesAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient a = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await a.Share.Files.WriteAllBytesAsync("locked.docx", Bytes("doc"), ct).ConfigureAwait(false);
+
+            OpenCifsClientOpenHandle held = await a.OpenAsync("locked.docx", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await ExpectStatusAsync(() => b.OpenAsync("locked.docx", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "an exclusive open refuses another").ConfigureAwait(false);
+            await a.Connection.CloseAsync(held, false, ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle after = await b.OpenAsync("locked.docx", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await b.Connection.CloseAsync(after, false, ct).ConfigureAwait(false);
+
+            // Shared reads coexist; a writer is refused while a reader denies write.
+            OpenCifsClientOpenHandle reader = await a.OpenAsync("locked.docx", SmbTestClient.ReadOnly, 0x1U, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle reader2 = await b.OpenAsync("locked.docx", SmbTestClient.ReadOnly, 0x1U, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await ExpectStatusAsync(() => b.OpenAsync("locked.docx", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "a writer while readers deny write").ConfigureAwait(false);
+            await a.Connection.CloseAsync(reader, false, ct).ConfigureAwait(false);
+            await b.Connection.CloseAsync(reader2, false, ct).ConfigureAwait(false);
+        }
+
+        private static async Task ByteRangeLocksAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient a = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await a.Share.Files.WriteAllBytesAsync("db.dat", new byte[4096], ct).ConfigureAwait(false);
+
+            OpenCifsClientOpenHandle ha = await a.OpenAsync("db.dat", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle hb = await b.OpenAsync("db.dat", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await a.Connection.LockAsync(ha, new Smb2LockElement[] { new Smb2LockElement { Offset = 0, Length = 100, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct).ConfigureAwait(false);
+            await ExpectStatusAsync(() => b.Connection.LockAsync(hb, new Smb2LockElement[] { new Smb2LockElement { Offset = 50, Length = 10, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct), NtStatus.LockNotGranted, "an overlapping lock").ConfigureAwait(false);
+            await b.Connection.LockAsync(hb, new Smb2LockElement[] { new Smb2LockElement { Offset = 200, Length = 10, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct).ConfigureAwait(false);
+            await ExpectStatusAsync(() => b.Connection.WriteAsync(hb, new byte[] { 1 }, 10, ct), NtStatus.FileLockConflict, "a write into another's locked range").ConfigureAwait(false);
+            await a.Connection.CloseAsync(ha, false, ct).ConfigureAwait(false);
+            await b.Connection.LockAsync(hb, new Smb2LockElement[] { new Smb2LockElement { Offset = 50, Length = 10, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct).ConfigureAwait(false);
+            await b.Connection.CloseAsync(hb, false, ct).ConfigureAwait(false);
+        }
+
+        private static async Task DeleteOnCloseAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient a = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+
+            // A temporary file with delete-on-close.
+            OpenCifsClientOpenHandle temp = await a.OpenAsync("~$temp.tmp", SmbTestClient.ReadWrite | 0x00010000U, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct, Smb2OplockLevel.None, Smb2CreateOptions.NonDirectoryFile | Smb2CreateOptions.DeleteOnClose).ConfigureAwait(false);
+            await a.Connection.WriteAsync(temp, Bytes("scratch"), 0, ct).ConfigureAwait(false);
+            Check.True(await b.Share.Metadata.ExistsAsync("~$temp.tmp", ct).ConfigureAwait(false), "visible while open");
+            await a.Connection.CloseAsync(temp, false, ct).ConfigureAwait(false);
+            Check.False(await b.Share.Metadata.ExistsAsync("~$temp.tmp", ct).ConfigureAwait(false), "gone at close");
+            Check.True(await GetObjectAsync(server.Client, container, "~$temp.tmp", ct).ConfigureAwait(false) == null, "no object left");
+
+            // Delete-pending set on an open: the file goes at the last close.
+            await a.Share.Files.WriteAllBytesAsync("pending.txt", Bytes("p"), ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle first = await a.OpenAsync("pending.txt", SmbTestClient.ReadWrite | 0x00010000U, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle second = await b.OpenAsync("pending.txt", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await a.Connection.SetDeletePendingAsync(first, true, ct).ConfigureAwait(false);
+            await a.Connection.CloseAsync(first, false, ct).ConfigureAwait(false);
+            await b.Connection.CloseAsync(second, false, ct).ConfigureAwait(false);
+            Check.False(await a.Share.Metadata.ExistsAsync("pending.txt", ct).ConfigureAwait(false), "gone after the last close");
+        }
+
+        private static async Task FlushCommitsAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct, s => s.Files.WriteBackMaxAgeMs = PepperX.Core.Settings.FilesSettings.MaxWriteBackAgeMs).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+
+            OpenCifsClientOpenHandle open = await client.OpenAsync("ledger.csv", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct).ConfigureAwait(false);
+            await client.Connection.WriteAsync(open, Bytes("a,b,c\n"), 0, ct).ConfigureAwait(false);
+            byte[]? before = await GetObjectAsync(server.Client, container, "ledger.csv", ct).ConfigureAwait(false);
+            Check.True(before == null || before.Length == 0, "a buffered write is not committed before FLUSH (F22): saw " + Text(before));
+            await client.Connection.FlushAsync(open, ct).ConfigureAwait(false);
+            Check.Equal("a,b,c\n", Text(await GetObjectAsync(server.Client, container, "ledger.csv", ct).ConfigureAwait(false)), "FLUSH commits before it answers");
+
+            await client.Connection.WriteAsync(open, Bytes("d,e,f\n"), 6, ct).ConfigureAwait(false);
+            await client.Connection.CloseAsync(open, false, ct).ConfigureAwait(false);
+            Check.Equal("a,b,c\nd,e,f\n", Text(await GetObjectAsync(server.Client, container, "ledger.csv", ct).ConfigureAwait(false)), "close commits before it answers");
+
+            // An open with FILE_WRITE_THROUGH commits each write.
+            OpenCifsClientOpenHandle through = await client.OpenAsync("journal.log", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct, Smb2OplockLevel.None, Smb2CreateOptions.NonDirectoryFile | Smb2CreateOptions.WriteThrough).ConfigureAwait(false);
+            await client.Connection.WriteAsync(through, Bytes("entry"), 0, ct).ConfigureAwait(false);
+            Check.Equal("entry", Text(await GetObjectAsync(server.Client, container, "journal.log", ct).ConfigureAwait(false)), "a write-through open commits each write");
+            await client.Connection.CloseAsync(through, false, ct).ConfigureAwait(false);
+        }
+
+        private static async Task WriteThroughAlwaysAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct, s => s.Files.WriteBackMaxAgeMs = PepperX.Core.Settings.FilesSettings.MaxWriteBackAgeMs).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct, r => r.WriteThroughAlways = true).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle open = await client.OpenAsync("safe.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct).ConfigureAwait(false);
+            await client.Connection.WriteAsync(open, Bytes("committed"), 0, ct).ConfigureAwait(false);
+            Check.Equal("committed", Text(await GetObjectAsync(server.Client, container, "safe.txt", ct).ConfigureAwait(false)), "WriteThroughAlways commits without FLUSH");
+            await client.Connection.CloseAsync(open, false, ct).ConfigureAwait(false);
+        }
+
+        private static async Task ObjectWriteVisibleAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await PutObjectAsync(server.Client, container, "inbox/order-1.json", Bytes("{\"id\":1}"), ct).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            Check.Equal("{\"id\":1}", Text(await client.Share.Files.ReadAllBytesAsync("inbox\\order-1.json", ct).ConfigureAwait(false)), "an object written over REST reads over SMB");
+            OpenCifsClientDirectoryEntry[] entries = await client.Share.Directories.EnumerateAsync("inbox", null, ct).ConfigureAwait(false);
+            Check.True(entries.Any(e => e.FileName == "order-1.json"), "and lists");
+
+            // A replace over REST is seen by the next SMB read.
+            await PutObjectAsync(server.Client, container, "inbox/order-1.json", Bytes("{\"id\":2}"), ct).ConfigureAwait(false);
+            Check.Equal("{\"id\":2}", Text(await client.Share.Files.ReadAllBytesAsync("inbox\\order-1.json", ct).ConfigureAwait(false)), "a replaced object reads anew");
+
+            // The filesystem API sees an SMB write after close.
+            await client.Share.Files.WriteAllBytesAsync("inbox\\order-2.json", Bytes("{\"id\":3}"), ct).ConfigureAwait(false);
+            FileResolution resolved = await server.Server.FileSystem!.ResolveAsync(container, "inbox/order-2.json", false, ct).ConfigureAwait(false);
+            Check.Equal(8L, resolved.Object.SizeBytes, "the filesystem API sees the committed size");
+        }
+
+        private static async Task GuestAccessAsync(CancellationToken ct)
+        {
+            // Guests off: a guest session is refused.
+            await using (RestTestServer closed = await StartAsync(false, ct).ConfigureAwait(false))
+            {
+                string c = await NewContainerAsync(closed.Client, false, ct).ConfigureAwait(false);
+                await NewShareAsync(closed.Server, c, ct, r => r.GuestAccess = SmbGuestAccessEnum.ReadWrite).ConfigureAwait(false);
+                await ExpectFailureAsync(async () => { await using SmbTestClient g = await SmbTestClient.ConnectAsync(Port(closed), c, null, null, ct).ConfigureAwait(false); }, "a guest with Smb.AllowGuest off").ConfigureAwait(false);
+            }
+
+            await using RestTestServer server = await StartAsync(true, ct).ConfigureAwait(false);
+            string readOnly = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            string readWrite = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            string none = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, readOnly, ct, r => { r.GuestAccess = SmbGuestAccessEnum.ReadOnly; r.Accounts = null; }).ConfigureAwait(false);
+            await NewShareAsync(server.Server, readWrite, ct, r => { r.GuestAccess = SmbGuestAccessEnum.ReadWrite; r.Accounts = null; r.Encryption = SmbEncryptionEnum.Off; }).ConfigureAwait(false);
+            await NewShareAsync(server.Server, none, ct, r => r.Accounts = null).ConfigureAwait(false);
+            await PutObjectAsync(server.Client, readOnly, "public.txt", Bytes("open"), ct).ConfigureAwait(false);
+
+            await using (SmbTestClient guest = await SmbTestClient.ConnectAsync(Port(server), readOnly, null, null, ct).ConfigureAwait(false))
+            {
+                Check.Equal("open", Text(await guest.Share.Files.ReadAllBytesAsync("public.txt", ct).ConfigureAwait(false)), "a guest reads a read-only guest share");
+                await ExpectStatusAsync(() => guest.Share.Files.WriteAllBytesAsync("new.txt", Bytes("x"), ct), NtStatus.AccessDenied, "a guest cannot write a read-only guest share").ConfigureAwait(false);
+            }
+            await using (SmbTestClient guest = await SmbTestClient.ConnectAsync(Port(server), readWrite, null, null, ct).ConfigureAwait(false))
+            {
+                await guest.Share.Files.WriteAllBytesAsync("drop.txt", Bytes("dropped"), ct).ConfigureAwait(false);
+            }
+            FileResolution dropped = await server.Server.FileSystem!.ResolveAsync(readWrite, "drop.txt", false, ct).ConfigureAwait(false);
+            Check.Equal(server.Settings!.Smb.GuestUid, dropped.Object.FileAttributes?.Uid ?? -1, "a guest's file is owned by Smb.GuestUid");
+            await ExpectFailureAsync(async () => { await using SmbTestClient g = await SmbTestClient.ConnectAsync(Port(server), none, null, null, ct).ConfigureAwait(false); }, "a guest on a share without guest access").ConfigureAwait(false);
+            string log = await System.IO.File.ReadAllTextAsync(server.LogPath, ct).ConfigureAwait(false);
+            Check.False(log.Contains("unknown account 'guest'", StringComparison.OrdinalIgnoreCase), "a guest sign-in is not logged as a refused account");
+        }
+
+        private static async Task AccessRefusalsAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            string other = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            string far = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            string readOnly = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await server.Server.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = "mallory", Password = "mallory-password" }, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, other, ct, r => r.Accounts = new List<string> { "mallory" }).ConfigureAwait(false);
+            await NewShareAsync(server.Server, far, ct, r => r.ClientNetworks = new List<string> { "10.99.0.0/16" }).ConfigureAwait(false);
+            await NewShareAsync(server.Server, readOnly, ct, r => r.ReadOnly = true).ConfigureAwait(false);
+            await PutObjectAsync(server.Client, readOnly, "fixed.txt", Bytes("fixed"), ct).ConfigureAwait(false);
+
+            await ExpectFailureAsync(async () => { await using SmbTestClient c = await SmbTestClient.ConnectAsync(Port(server), container, _User, "wrong-password-here", ct).ConfigureAwait(false); }, "a wrong password").ConfigureAwait(false);
+            await ExpectFailureAsync(async () => { await using SmbTestClient c = await SmbTestClient.ConnectAsync(Port(server), container, "nobody", "whatever-password", ct).ConfigureAwait(false); }, "an unknown user").ConfigureAwait(false);
+            await ExpectFailureAsync(async () => { await using SmbTestClient c = await ConnectAsync(server, other, ct).ConfigureAwait(false); }, "an account the share does not list").ConfigureAwait(false);
+            await ExpectFailureAsync(async () => { await using SmbTestClient c = await ConnectAsync(server, far, ct).ConfigureAwait(false); }, "an address outside ClientNetworks").ConfigureAwait(false);
+            await ExpectFailureAsync(async () => { await using SmbTestClient c = await ConnectAsync(server, "no-such-share", ct).ConfigureAwait(false); }, "an unknown share").ConfigureAwait(false);
+            await using (SmbTestClient c = await ConnectAsync(server, readOnly, ct).ConfigureAwait(false))
+            {
+                Check.Equal("fixed", Text(await c.Share.Files.ReadAllBytesAsync("fixed.txt", ct).ConfigureAwait(false)), "a read-only share reads");
+                await ExpectStatusAsync(() => c.Share.Files.WriteAllBytesAsync("fixed.txt", Bytes("changed"), ct), NtStatus.AccessDenied, "a read-only share refuses writes").ConfigureAwait(false);
+                await ExpectStatusAsync(() => c.Share.Files.DeleteAsync("fixed.txt", ct), NtStatus.AccessDenied, "a read-only share refuses deletes").ConfigureAwait(false);
+            }
+            string log = await System.IO.File.ReadAllTextAsync(server.LogPath, ct).ConfigureAwait(false);
+            Check.True(log.Contains("SMB session from", StringComparison.Ordinal) && log.Contains("refused", StringComparison.Ordinal), "refusals are logged");
+        }
+
+        private static async Task ShareRevokedAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            SmbShare share = await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await client.Share.Files.WriteAllBytesAsync("a.txt", Bytes("a"), ct).ConfigureAwait(false);
+            (await SendAsync(server.Client, HttpMethod.Delete, "/v1.0/admin/smb/shares/" + share.Id, null, ct).ConfigureAwait(false)).Expect(204, "delete the share");
+            await ExpectStatusAsync(() => client.Share.Files.ReadAllBytesAsync("a.txt", ct), NtStatus.NetworkNameDeleted, "a connected client after the share is deleted").ConfigureAwait(false);
+            Check.True(await GetObjectAsync(server.Client, container, "a.txt", ct).ConfigureAwait(false) != null, "the files stay");
+        }
+
+        private static async Task NamedStreamsRefusedAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await client.Share.Files.WriteAllBytesAsync("photo.jpg", Bytes("jpeg"), ct).ConfigureAwait(false);
+            await ExpectFailureAsync(() => client.Share.Files.WriteAllBytesAsync("photo.jpg:Zone.Identifier", Bytes("[ZoneTransfer]"), ct), "a named stream").ConfigureAwait(false);
+            Check.Equal("jpeg", Text(await client.Share.Files.ReadAllBytesAsync("photo.jpg", ct).ConfigureAwait(false)), "the file is untouched");
+        }
+
+        private static async Task OwnerFromAccountAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await client.Share.Directories.CreateAsync("mine", ct).ConfigureAwait(false);
+            await client.Share.Files.WriteAllBytesAsync("mine\\file.txt", Bytes("x"), ct).ConfigureAwait(false);
+            FileResolution file = await server.Server.FileSystem!.ResolveAsync(container, "mine/file.txt", false, ct).ConfigureAwait(false);
+            FileResolution folder = await server.Server.FileSystem!.ResolveAsync(container, "mine", false, ct).ConfigureAwait(false);
+            Check.Equal(1000L, file.Object.FileAttributes?.Uid ?? -1, "a file is owned by the account uid");
+            Check.Equal(1000L, folder.Object.FileAttributes?.Uid ?? -1, "a folder is owned by the account uid");
+        }
+
+        private static async Task AnalyticsRecordedAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await client.Share.Files.WriteAllBytesAsync("a.txt", Bytes("abc"), ct).ConfigureAwait(false);
+            await client.Share.Files.ReadAllBytesAsync("a.txt", ct).ConfigureAwait(false);
+            Check.True(server.Server.Smb!.ActiveConnectionCount >= 1, "an open connection counts");
+            Check.True(server.Server.Analytics != null, "analytics runs");
+            PepperX.Core.Analytics.AnalyticsSeriesHandle write = server.Server.Analytics!.Recorder.GetSeries(AnalyticsProtocolEnum.Smb, "WRITE");
+            Check.False(write.IsOverflow, "the SMB WRITE series exists");
+            Check.Equal(AnalyticsProtocolEnum.Smb, write.Protocol, "the series is SMB");
+        }
+
+        private static async Task TreeWriterAsync(CancellationToken ct)
+        {
+            // A server without Smb.Enabled: the writer starts its own listener.
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, false, false, false, null, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await using (IFileTreeWriter? writer = SmbFileTreeWriter.Create(server))
+            {
+                Check.NotNull(writer, "an SMB writer for a server with SMB records");
+                Check.True(FileTreeWriters.All(server).Exists(w => w.Name == "smb"), "the SMB writer is registered");
+                await writer!.MakeDirectoryAsync(container, "a", ct).ConfigureAwait(false);
+                await writer.MakeDirectoryAsync(container, "a/b", ct).ConfigureAwait(false);
+                await writer.WriteAsync(container, "a/b/one.txt", 0, Bytes("hello"), ct).ConfigureAwait(false);
+                await writer.WriteAsync(container, "a/b/one.txt", 10, Bytes("tail"), ct).ConfigureAwait(false);
+                await writer.WriteAsync(container, "a/two.txt", 0, Bytes("12345678"), ct).ConfigureAwait(false);
+                await writer.TruncateAsync(container, "a/two.txt", 3, ct).ConfigureAwait(false);
+                await writer.WriteAsync(container, "a/gone.txt", 0, Bytes("x"), ct).ConfigureAwait(false);
+                await writer.RemoveAsync(container, "a/gone.txt", ct).ConfigureAwait(false);
+            }
+            byte[]? one = await GetObjectAsync(server.Client, container, "a/b/one.txt", ct).ConfigureAwait(false);
+            Check.True(one != null && one.Length == 14 && Text(one).StartsWith("hello", StringComparison.Ordinal) && one[7] == 0, "a write past the end leaves a hole of zeros");
+            Check.Equal("123", Text(await GetObjectAsync(server.Client, container, "a/two.txt", ct).ConfigureAwait(false)), "truncated");
+            Check.True(await GetObjectAsync(server.Client, container, "a/gone.txt", ct).ConfigureAwait(false) == null, "removed");
+            List<SmbShare> left = await server.Server.SmbShares!.ListAsync(ct).ConfigureAwait(false);
+            Check.Equal(0, left.Count, "the writer removes its shares");
+        }
+
+        private static async Task SharesSurviveRestartAsync(CancellationToken ct)
+        {
+            string dbName = await PostgresTestFixture.CreateDatabaseAsync(ct).ConfigureAwait(false);
+            string root = StorageTestHelper.NewRoot();
+            string logPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pepperx-smb-" + Guid.NewGuid().ToString("N") + ".log");
+            using SyslogLogging.LoggingModule logging = new SyslogLogging.LoggingModule(logPath, SyslogLogging.FileLoggingMode.SingleLogFile, false);
+            try
+            {
+                PepperXSettings settings = new PepperXSettings();
+                settings.Database = TestEnvironment.SettingsFor(dbName);
+                TestStorage.HostInProcess(settings, root);
+                settings.Rest.Hostname = "127.0.0.1";
+                settings.Rest.Port = FreePort();
+                settings.S3.Enabled = false;
+                settings.Websocket.Enabled = false;
+                settings.Smb.Enabled = true;
+                settings.Smb.Hostname = "127.0.0.1";
+                settings.Smb.Port = FreePort();
+                PepperXServer first = new PepperXServer(settings, logging);
+                await first.StartAsync(ct).ConfigureAwait(false);
+                string container = "smb-restart";
+                try
+                {
+                    await CreateContainerAsync(settings, container, ct).ConfigureAwait(false);
+                    await first.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _User, Password = _Password }, ct).ConfigureAwait(false);
+                    await NewShareAsync(first, container, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await first.StopAsync().ConfigureAwait(false);
+                }
+                PepperXServer second = new PepperXServer(settings, logging);
+                await second.StartAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    Check.Equal(1, (await second.SmbShares!.ListAsync(ct).ConfigureAwait(false)).Count, "the share survives a restart");
+                    await using SmbTestClient client = await SmbTestClient.ConnectAsync(settings.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+                    await client.Share.Files.WriteAllBytesAsync("after.txt", Bytes("restart"), ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await second.StopAsync().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await PostgresTestFixture.DropDatabaseAsync(dbName).ConfigureAwait(false);
+                StorageTestHelper.Cleanup(root);
+            }
+        }
+
+        private static async Task CreateContainerAsync(PepperXSettings settings, string container, CancellationToken ct)
+        {
+            using (HttpClient http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + settings.Rest.Port) })
+            using (HttpContent content = new StringContent("{\"Name\":\"" + container + "\"}", Encoding.UTF8, _Json))
+            {
+                HttpResponseMessage response = await http.PutAsync("/v1.0/containers", content, ct).ConfigureAwait(false);
+                if ((int)response.StatusCode >= 300) throw new InvalidOperationException("Container create answered " + (int)response.StatusCode);
+            }
+        }
+
+        private static Task<TwoNodeCluster> TwoNodesAsync(CancellationToken ct)
+        {
+            return TwoNodeCluster.StartAsync(settings =>
+            {
+                settings.Smb.Enabled = true;
+                settings.Smb.Hostname = "127.0.0.1";
+                settings.Smb.Port = FreePort();
+                settings.Files.LockLeaseSeconds = _MinimumLeaseSeconds;
+            }, ct);
+        }
+
+        private static async Task<string> TwoNodeShareAsync(TwoNodeCluster cluster, CancellationToken ct)
+        {
+            string container = "smb-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            await CreateContainerAsync(cluster.SettingsA, container, ct).ConfigureAwait(false);
+            await cluster.NodeA.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _User, Password = _Password }, ct).ConfigureAwait(false);
+            await NewShareAsync(cluster.NodeA, container, ct).ConfigureAwait(false);
+            // Node B learns of the share at its next refresh; refresh now.
+            await cluster.NodeB.Smb!.RefreshAsync(ct).ConfigureAwait(false);
+            return container;
+        }
+
+        private static async Task ShareModeAcrossNodesAsync(CancellationToken ct)
+        {
+            await using TwoNodeCluster cluster = await TwoNodesAsync(ct).ConfigureAwait(false);
+            string container = await TwoNodeShareAsync(cluster, ct).ConfigureAwait(false);
+            await using SmbTestClient a = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await a.Share.Files.WriteAllBytesAsync("budget.xlsx", Bytes("cells"), ct).ConfigureAwait(false);
+            Check.Equal("cells", Text(await b.Share.Files.ReadAllBytesAsync("budget.xlsx", ct).ConfigureAwait(false)), "node B reads what node A wrote");
+
+            OpenCifsClientOpenHandle held = await a.OpenAsync("budget.xlsx", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await ExpectStatusAsync(() => b.OpenAsync("budget.xlsx", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "an exclusive open on node A refuses node B").ConfigureAwait(false);
+            await a.Connection.CloseAsync(held, false, ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle after = await b.OpenAsync("budget.xlsx", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await ExpectStatusAsync(() => a.OpenAsync("budget.xlsx", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "and the other way").ConfigureAwait(false);
+            await b.Connection.CloseAsync(after, false, ct).ConfigureAwait(false);
+
+            // Byte-range locks across controllers.
+            OpenCifsClientOpenHandle ha = await a.OpenAsync("budget.xlsx", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle hb = await b.OpenAsync("budget.xlsx", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await a.Connection.LockAsync(ha, new Smb2LockElement[] { new Smb2LockElement { Offset = 0, Length = 10, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct).ConfigureAwait(false);
+            await ExpectStatusAsync(() => b.Connection.LockAsync(hb, new Smb2LockElement[] { new Smb2LockElement { Offset = 5, Length = 1, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct), NtStatus.LockNotGranted, "a lock on node A refuses node B").ConfigureAwait(false);
+            await a.Connection.CloseAsync(ha, false, ct).ConfigureAwait(false);
+            await b.Connection.CloseAsync(hb, false, ct).ConfigureAwait(false);
+        }
+
+        private static async Task OplockBreakAcrossNodesAsync(CancellationToken ct)
+        {
+            await using TwoNodeCluster cluster = await TwoNodesAsync(ct).ConfigureAwait(false);
+            string container = await TwoNodeShareAsync(cluster, ct).ConfigureAwait(false);
+            await using SmbTestClient a = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await a.Share.Files.WriteAllBytesAsync("cached.txt", Bytes("v1"), ct).ConfigureAwait(false);
+
+            OpenCifsClientOpenHandle held = await a.OpenAsync("cached.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct, Smb2OplockLevel.Batch).ConfigureAwait(false);
+            Check.True(held.OplockLevel == Smb2OplockLevel.Batch || held.OplockLevel == Smb2OplockLevel.Exclusive, "node A grants a batch or exclusive oplock: " + held.OplockLevel);
+
+            // Node B's open waits while node A's client is asked to give the oplock up.
+            Task<OpenCifsClientOpenHandle> open = b.OpenAsync("cached.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct);
+            using (CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                wait.CancelAfter(TimeSpan.FromSeconds(30));
+                OpenCifsClientOplockBreakNotification notice = await a.Connection.WaitForOplockBreakAsync(wait.Token).ConfigureAwait(false);
+                Check.True(notice.NewOplockLevel == Smb2OplockLevel.LevelII || notice.NewOplockLevel == Smb2OplockLevel.None, "the break lowers the oplock: " + notice.NewOplockLevel);
+            }
+            OpenCifsClientOpenHandle second = await open.ConfigureAwait(false);
+            await b.Connection.CloseAsync(second, false, ct).ConfigureAwait(false);
+            await a.Connection.CloseAsync(held, false, ct).ConfigureAwait(false);
+        }
+
+        private static async Task KilledNodeReleasesAsync(CancellationToken ct)
+        {
+            await using TwoNodeCluster cluster = await TwoNodesAsync(ct).ConfigureAwait(false);
+            string container = await TwoNodeShareAsync(cluster, ct).ConfigureAwait(false);
+            SmbTestClient a = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            await a.Share.Files.WriteAllBytesAsync("held.txt", Bytes("held"), ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle held = await a.OpenAsync("held.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await ExpectStatusAsync(() => b.OpenAsync("held.txt", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "held by node A").ConfigureAwait(false);
+
+            // Kill node A's SMB: it stops reaching the shared state, and its controller stops renewing leases.
+            DateTime killed = DateTime.UtcNow;
+            await cluster.NodeA.Smb!.AbortAsync().ConfigureAwait(false);
+            await cluster.NodeA.FileState!.DisposeAsync().ConfigureAwait(false);
+            await a.DisposeAsync().ConfigureAwait(false);
+            await ExpectStatusAsync(() => b.OpenAsync("held.txt", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "still held before the lease lapses").ConfigureAwait(false);
+
+            // After the lease, node B's janitor releases node A's state.
+            await TestWait.UntilUtcAsync(killed.AddSeconds(_MinimumLeaseSeconds + 1), ct).ConfigureAwait(false);
+            bool released = await TestWait.UntilAsync(async () =>
+            {
+                await cluster.NodeB.FileState!.RunMaintenanceAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    OpenCifsClientOpenHandle open = await b.OpenAsync("held.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                    await b.Connection.CloseAsync(open, false, ct).ConfigureAwait(false);
+                    return true;
+                }
+                catch (OpenCifsClientException)
+                {
+                    return false;
+                }
+            }, ct, TimeSpan.FromSeconds(_MinimumLeaseSeconds * 2)).ConfigureAwait(false);
+            Check.True(released, "node A's exclusive open is released after its instance lease");
+            Check.Equal("held", Text(await b.Share.Files.ReadAllBytesAsync("held.txt", ct).ConfigureAwait(false)), "the data is intact");
+        }
+
+        #endregion
+    }
+}

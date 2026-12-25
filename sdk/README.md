@@ -275,6 +275,35 @@ JavaScript), plus an every-page helper (`AllNfsExportsAsync`, `iterate_nfs_expor
 replace; create and update answers carry `Warnings`. The offline tests in each SDK share
 [fixtures/files/nfs-exports.json](fixtures/files/nfs-exports.json).
 
+## File sharing
+
+Every SDK manages the controller's SMB shares and SMB accounts over REST and WebSocket
+([REST_API.md](../docs/REST_API.md#smb-shares-and-accounts), [SMB.md](../docs/SMB.md)). They work whether or not
+`Smb.Enabled` is set. Shares are addressed by ID (`shr_...`); accounts by name, ignoring case.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| Shares: create, list, read, replace, delete | `CreateSmbShareAsync`, `EnumerateSmbSharesAsync`, `ReadSmbShareAsync`, `UpdateSmbShareAsync`, `DeleteSmbShareAsync` | `create_smb_share`, `enumerate_smb_shares`, `read_smb_share`, `update_smb_share`, `delete_smb_share` | `createSmbShare`, `enumerateSmbShares`, `readSmbShare`, `updateSmbShare`, `deleteSmbShare` |
+| Accounts: create, list, read, replace, delete | `CreateSmbAccountAsync`, `EnumerateSmbAccountsAsync`, `ReadSmbAccountAsync`, `UpdateSmbAccountAsync`, `DeleteSmbAccountAsync` | `create_smb_account`, `enumerate_smb_accounts`, `read_smb_account`, `update_smb_account`, `delete_smb_account` | `createSmbAccount`, `enumerateSmbAccounts`, `readSmbAccount`, `updateSmbAccount`, `deleteSmbAccount` |
+| Passwords | `SetSmbAccountPasswordAsync(name, password)`, `GenerateSmbAccountPasswordAsync(name)` | `set_smb_account_password`, `generate_smb_account_password` | `setSmbAccountPassword`, `generateSmbAccountPassword` |
+| Every page | `AllSmbSharesAsync`, `AllSmbAccountsAsync` | `iterate_smb_shares`, `iterate_smb_accounts` | `allSmbShares`, `allSmbAccounts` |
+| Settings | `ServerSettings.Smb`; `SettingsUpdateRequest.SmbEnabled` and the other `Smb*` fields | `ServerSettings.smb`; `SettingsUpdateRequest.smb_enabled` and friends | `ServerSettings.smb`; `smbEnabled` and friends in `updateSettings` |
+
+- **Updates replace.** `UpdateSmbShare` replaces the whole share: a field left out takes its default (for example
+  `Accounts` null, every account). `UpdateSmbAccount` replaces `Uid`, `Gid`, and `Groups`, keeps the password, and
+  refuses `Password`; change it with the password methods.
+- **Passwords are never read back.** The account shows `HasPassword` and `PasswordSetUtc` only. A generated password is
+  in the answer of `GenerateSmbAccountPassword` once; a set password is not returned.
+- **Warnings.** A created or replaced share carries `Warnings` when clients cannot connect yet (SMB off, guests off,
+  encryption that keeps guests out) or when the share is lost on restart (Memory mode).
+- **Accounts from `Smb.Accounts`** list with source `Settings`; changing or deleting one is `409 Conflict`.
+- Reads return null and deletes false for a 404. Over WebSocket the operations are `SmbShareList`, `SmbShareCreate`,
+  `SmbShareRead`, `SmbShareUpdate`, `SmbShareDelete`, `SmbAccountList`, `SmbAccountCreate`, `SmbAccountRead`,
+  `SmbAccountUpdate`, `SmbAccountDelete`, and `SmbAccountSetPassword`, with the share ID or account name in `Key`.
+
+The offline tests in each SDK share [`fixtures/files/smb.json`](fixtures/files/smb.json): every call with its REST
+request, its WebSocket message, and a record of each type.
+
 ## Running the SDK tests
 
 Each SDK has unit tests that need no server, live tests against a running controller, and Warden tests that

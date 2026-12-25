@@ -2,7 +2,8 @@
  * Connect a client (M16-10): what this node's mode means for a client, where each protocol listens,
  * and copyable snippets for hashes, streams, transactions, and pub/sub in common Redis clients, plus
  * the REST command endpoint with curl. S3 snippets (S23.5) follow the node's S3 settings: virtual-hosted addressing
- * when `S3.BaseDomains` is set, the checksum default, and presigned downloads.
+ * when `S3.BaseDomains` is set, the checksum default, and presigned downloads. The SMB card (design/files/UX.md U4)
+ * follows the Endpoints card: commands per client for a share, built from the SMB listener settings.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -11,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton from '@components/CopyButton.jsx';
+import SmbConnectCard from '@components/smb/SmbConnectCard.jsx';
 import { CURL_TOPICS, SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '@utils/snippets.js';
 import { S3_SNIPPET_LANGUAGES, S3_SNIPPET_TOPICS, s3Endpoint, s3Snippets } from '@utils/s3Snippets.js';
 
@@ -47,6 +49,7 @@ export default function ClientsView() {
   const { client, endpoint, mode } = useApp();
 
   const [settings, setSettings] = useState(null);
+  const [settingsFailed, setSettingsFailed] = useState(false);
   const [containers, setContainers] = useState([]);
   const [container, setContainer] = useState('');
   const [language, setLanguage] = useState('redisCli');
@@ -54,7 +57,16 @@ export default function ClientsView() {
 
   useEffect(() => {
     if (!client) return;
-    client.serverSettings().then(setSettings).catch(() => setSettings(null));
+    client
+      .serverSettings()
+      .then((value) => {
+        setSettings(value);
+        setSettingsFailed(false);
+      })
+      .catch(() => {
+        setSettings(null);
+        setSettingsFailed(true);
+      });
     client
       .enumerateContainers({ pageSize: 100 })
       .then((result) => {
@@ -109,6 +121,9 @@ export default function ClientsView() {
         </dl>
         <p className="field-hint card-padded">{t('clients.respDatabases')}</p>
       </Card>
+
+      {/* A controller from before SMB has no Smb block: no card. */}
+      {settings?.Smb || settingsFailed ? <SmbConnectCard settings={settings} settingsFailed={settingsFailed} /> : null}
 
       <Card
         title={t('clients.snippets')}

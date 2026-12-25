@@ -38,6 +38,7 @@ and so on) looks like when you read or write it is described once, in
 - [Filesystem](#filesystem)
 - [NFS exports](#nfs-exports)
 - [Key renames](#key-renames)
+- [SMB shares and accounts](#smb-shares-and-accounts)
 - [Storage](#storage)
 - [Jobs](#jobs)
 - [Memory (Memory mode)](#memory-memory-mode)
@@ -2813,6 +2814,29 @@ Errors: `400 BadRequest` for a malformed field (with `Context.Field`), `404` for
 `RequireTls` without a certificate. Under Warden every route is system-only.
 
 ---
+
+## SMB shares and accounts
+
+Shares offer a container, or a folder in it, to SMB clients; accounts are the user names and passwords they sign in with.
+The routes work whether or not `Smb.Enabled` is set. Fields, rules, examples, and behaviour are in [SMB.md](SMB.md#rest-routes).
+
+| Route | |
+|---|---|
+| `GET /v1.0/admin/smb/shares` | List shares by name, ignoring case (`container`, `prefix`, `maxResults`, `skip`, `continuationToken`) |
+| `POST /v1.0/admin/smb/shares/enumerate` | The same with the query in the body |
+| `POST /v1.0/admin/smb/shares` | Create a share (`201`); `Warnings` says when clients cannot connect yet |
+| `GET /v1.0/admin/smb/shares/{id}` | Read a share, with its folder's current path and the last client |
+| `PUT /v1.0/admin/smb/shares/{id}` | Replace a share |
+| `DELETE /v1.0/admin/smb/shares/{id}` | Delete a share (`204`); the files stay |
+| `GET /v1.0/admin/smb/accounts` | List accounts by name (`source` Api or Settings, `prefix`, paging) |
+| `POST /v1.0/admin/smb/accounts/enumerate` | The same with the query in the body |
+| `POST /v1.0/admin/smb/accounts` | Create an account (`201`) |
+| `GET /v1.0/admin/smb/accounts/{name}` | Read an account (no password or hash is ever returned) |
+| `PUT /v1.0/admin/smb/accounts/{name}` | Replace an account's `Uid`, `Gid`, and `Groups` |
+| `DELETE /v1.0/admin/smb/accounts/{name}` | Delete an account (`204`) |
+| `PUT /v1.0/admin/smb/accounts/{name}/password` | `{ "Password": "..." }`, or `{ "Generate": true }` to get one back once |
+
+Accounts from `Smb.Accounts` answer `409 Conflict` to a change. A field error is `400 BadRequest` with `Context.Field`.
 
 ## Key renames
 

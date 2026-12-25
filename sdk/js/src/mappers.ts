@@ -3,6 +3,7 @@
  */
 
 import { analyticsSettingsUpdateNames, toAnalyticsSettings } from './analytics.js';
+import { smbSettingsUpdateNames, toSmbSettings } from './smb-settings.js';
 import { readKey } from './keys.js';
 import type {
   Backup,
@@ -756,6 +757,7 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
       inProcessVolumes: dist.InProcessVolumes ?? [],
     },
     analytics: toAnalyticsSettings(d.Analytics),
+    smb: toSmbSettings(d.Smb),
     appliedLive: d.AppliedLive ?? [],
     restartRequired: d.RestartRequired ?? [],
     warnings: d.Warnings ?? [],
@@ -845,6 +847,7 @@ const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
   distributedScrubIntervalHours: 'DistributedScrubIntervalHours',
   distributedScrubBytesPerSecond: 'DistributedScrubBytesPerSecond',
   ...analyticsSettingsUpdateNames,
+  ...smbSettingsUpdateNames,
 };
 
 /** The server's name of a setting, from that name or from the field of a {@link SettingsUpdateRequest}. */

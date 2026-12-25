@@ -44,6 +44,12 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// NFS (NFSv3, MOUNT, NLM, and NFSv4.x), one operation per NFS procedure (FP7.5).
         /// </summary>
-        Nfs = 7
+        Nfs = 7,
+
+        /// <summary>
+        /// SMB file operations (FILE_PROTOCOLS_PLAN.md FP8), named by SMB command: CREATE, READ, WRITE, FLUSH, CLOSE,
+        /// QUERY_INFO, SET_INFO, QUERY_DIRECTORY, DELETE, IOCTL.
+        /// </summary>
+        Smb = 8
     }
 }
