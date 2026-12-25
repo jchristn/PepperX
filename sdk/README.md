@@ -112,7 +112,8 @@ expose a refused field's name (`DataPlane.S3Protocol.BaseDomains`), and filter a
 For NFS through Warden, the management clients also read and update a tenant's file-protocol settings
 (`/v1.0/tenants/{tenantGuid}/file-protocols`), manage TLS client certificates on credentials, Kerberos realms with
 their keytabs (given as bytes, sent base64) and principal mappings, carry `posixUid` and `posixGid` on users and
-credentials, and type the `files` and `dataPlane.nfs` settings sections.
+credentials, and type the `files` and `dataPlane.nfs` settings sections. For SMB through Warden they set the tenant's SMB
+settings, set and remove users' SMB passwords, and type `dataPlane.smb`.
 
 ## Analytics
 

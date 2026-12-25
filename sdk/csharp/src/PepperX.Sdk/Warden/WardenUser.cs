@@ -65,6 +65,11 @@ namespace PepperX.Sdk.Warden
         public long? PosixGid { get; set; } = null;
 
         /// <summary>
+        /// When the user's SMB password was last set, UTC, or null when it has none. The password is never returned.
+        /// </summary>
+        public DateTime? SmbPasswordSetUtc { get; set; } = null;
+
+        /// <summary>
         /// Creation time, UTC.
         /// </summary>
         public DateTime? CreatedUtc { get; set; } = null;

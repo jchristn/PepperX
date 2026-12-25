@@ -1291,6 +1291,22 @@ settings with `getFilesSettings()`, `updateFilesSettings()`, `getNfsSettings()`,
 `nfs` protocol and the `clientCertificate` and `kerberos` auth schemes for NFS, and the file-protocol event types
 (`fileProtocolsUpdated`, `clientCertificateRegistered`, `kerberosRealmCreated`, `posixIdsChanged`, and so on).
 
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, or both. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. Kerberos over SMB is not available yet.
+
+```ts
+await admin.updateSmbSettings({ enabled: true, serverHostnames: ['files.example.com'] });   // needs a restart
+await acme.fileProtocols.update({ smb: { enabled: true, accessKey: true, password: true, encryption: 'required' } });
+const updated = await acme.users.setSmbPassword(user.id, smbPassword);   // 12 to 256 characters, not the login password
+await acme.users.removeSmbPassword(user.id);
+```
+
+The SMB password is never returned; `smbPasswordSetUtc` on the user says when it was set. Changing or removing it ends the
+SMB sessions made with it. `updateFilesSettings({ allowedSmbMethods })` limits what tenants may turn on. Audit records use
+the `smb` protocol and the `ntlmAccessKey` and `ntlmSmbPassword` auth schemes.
+
 ### Errors
 
 Failures throw `WardenError`, a `PepperXError` subclass with `code` (Warden's error code, such as

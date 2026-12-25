@@ -61,9 +61,9 @@ export type WardenPublicationScope = 'none' | 'all' | 'tenants' | (string & {});
 export type WardenContainerState = 'provisioning' | 'active' | 'deleting' | (string & {});
 
 /** The protocol a request arrived on. */
-export type WardenProtocol = 'management' | 'rest' | 's3' | 'webSocket' | 'mcpHttp' | 'mcpTcp' | 'resp' | 'nfs' | (string & {});
+export type WardenProtocol = 'management' | 'rest' | 's3' | 'webSocket' | 'mcpHttp' | 'mcpTcp' | 'resp' | 'nfs' | 'smb' | (string & {});
 
-/** How a request authenticated, for example `accessKeySignature`, or `clientCertificate` and `kerberos` on NFS. */
+/** How a request authenticated, for example `accessKeySignature`, `clientCertificate` and `kerberos` on NFS, or `ntlmAccessKey` and `ntlmSmbPassword` on SMB. */
 export type WardenAuthScheme =
   | 'bearerToken'
   | 'xToken'
@@ -73,6 +73,8 @@ export type WardenAuthScheme =
   | 'adminApiKey'
   | 'clientCertificate'
   | 'kerberos'
+  | 'ntlmAccessKey'
+  | 'ntlmSmbPassword'
   | (string & {});
 
 /** Whether a tenant accepts an NFS authentication method: not at all, as one choice, or as the only one. */
@@ -83,6 +85,15 @@ export type WardenKerberosFlavor = 'krb5' | 'krb5i' | 'krb5p' | (string & {});
 
 /** An NFS authentication method a system can allow: mutual TLS with a client certificate, or Kerberos. */
 export type WardenNfsAuthMethod = 'tls' | 'kerberos' | (string & {});
+
+/**
+ * An SMB sign-in method a system can allow: a credential's access key and secret key, a user's ID and SMB password, or
+ * Kerberos (not available in this version of Warden).
+ */
+export type WardenSmbAuthMethod = 'accessKey' | 'password' | 'kerberos' | (string & {});
+
+/** A tenant's encryption policy for SMB 3. SMB 2 sessions are signed and never encrypted. */
+export type WardenSmbEncryption = 'off' | 'preferred' | 'required' | (string & {});
 
 /**
  * How a Kerberos principal without an explicit mapping finds its user: never (`explicit`), by the user whose email is
@@ -176,6 +187,8 @@ export type WardenAuditEventType =
   | 'kerberosPrincipalMapped'
   | 'kerberosPrincipalUnmapped'
   | 'posixIdsChanged'
+  | 'smbPasswordSet'
+  | 'smbPasswordRemoved'
   | (string & {});
 
 // ------------------------------------------------------------------------------------- paging
@@ -368,6 +381,8 @@ export interface WardenUser {
   posixUid?: number | null;
   /** POSIX gid; null until allocated. */
   posixGid?: number | null;
+  /** When the user's SMB password was last set; null when it has none. The password is never returned. */
+  smbPasswordSetUtc?: Date | null;
   isProtected: boolean;
   active: boolean;
   createdUtc: Date;
@@ -692,6 +707,20 @@ export interface WardenNfsTenantSettings {
   kerberosFlavors: WardenKerberosFlavor[];
 }
 
+/** A tenant's SMB settings. Guest and anonymous sessions are never accepted. */
+export interface WardenSmbTenantSettings {
+  /** Whether the tenant offers SMB. Default false. */
+  enabled: boolean;
+  /** Access key as the user name, secret key as the password. */
+  accessKey: boolean;
+  /** User ID as the user name, SMB password as the password. */
+  password: boolean;
+  /** Refused by Warden while `system.smbKerberosAvailable` is false. */
+  kerberos: boolean;
+  /** Default `required`. */
+  encryption: WardenSmbEncryption;
+}
+
 /** What the system allows for file protocols (read-only). */
 export interface WardenFileProtocolLimits {
   /** Whether Warden's NFS listener is enabled (`dataPlane.nfs.enabled`). */
@@ -701,12 +730,24 @@ export interface WardenFileProtocolLimits {
   /** The host names clients mount. */
   nfsHostnames: string[];
   nfsPort: number;
+  /** Whether Warden's SMB listener is enabled (`dataPlane.smb.enabled`). */
+  smbListening: boolean;
+  /** The SMB sign-in methods a tenant may turn on (`files.allowedSmbMethods`). */
+  allowedSmbMethods: WardenSmbAuthMethod[];
+  /** Whether this version of Warden can accept Kerberos over SMB. */
+  smbKerberosAvailable: boolean;
+  /** The host names SMB clients connect to. */
+  smbHostnames: string[];
+  smbPort: number;
+  /** The lowest SMB dialect accepted, for example `2.0.2`. */
+  smbMinDialect: string;
 }
 
 /** A tenant's file-protocol settings (`GET /v1.0/tenants/{tenantId}/file-protocols`). */
 export interface WardenTenantFileProtocols {
   tenantId: string;
   nfs: WardenNfsTenantSettings;
+  smb: WardenSmbTenantSettings;
   /** What the system allows; read-only. */
   system?: WardenFileProtocolLimits | null;
   createdUtc: Date;
@@ -722,9 +763,16 @@ export interface WardenNfsTenantSettingsRequest {
   kerberosMinimumFlavor?: WardenKerberosFlavor;
 }
 
+/**
+ * A change to a tenant's SMB settings: fields left unset keep their values. Turning SMB on needs `accessKey` or
+ * `password`.
+ */
+export type WardenSmbTenantSettingsRequest = Partial<WardenSmbTenantSettings>;
+
 /** Body of `PUT /v1.0/tenants/{tenantId}/file-protocols`. */
 export interface WardenTenantFileProtocolsRequest {
   nfs?: WardenNfsTenantSettingsRequest;
+  smb?: WardenSmbTenantSettingsRequest;
 }
 
 /** A TLS client certificate registered on a credential, for NFS over RPC-with-TLS. */
@@ -1031,6 +1079,8 @@ export type WardenS3ProtocolSettingsUpdate = Partial<WardenS3ProtocolSettings>;
 export interface WardenFilesSettings {
   /** The NFS methods tenants may turn on. Default `["tls", "kerberos"]`. */
   allowedNfsMethods: WardenNfsAuthMethod[];
+  /** The SMB sign-in methods tenants may turn on. Default `["accessKey", "password"]`. */
+  allowedSmbMethods: WardenSmbAuthMethod[];
   /** Enforce POSIX mode bits on NFS. Default false. */
   enforceModeBits: boolean;
   /** First POSIX id allocated to users and credentials, 1000 to 2147483646. Default 100000. */
@@ -1096,6 +1146,34 @@ export interface WardenNfsSettings {
 export type WardenNfsSettingsUpdate = Partial<Omit<WardenNfsSettings, 'proxyProtocol'>> & {
   proxyProtocol?: Partial<WardenProxyProtocolSettings>;
 };
+
+/**
+ * The SMB listener's settings (`dataPlane.smb` in `GET /v1.0/settings`). Changes need a restart, except
+ * `serverHostnames`, which applies live.
+ */
+export interface WardenSmbSettings {
+  /** Default false. */
+  enabled: boolean;
+  /** Address to bind. Default `*`. */
+  hostname: string;
+  /** The host names clients connect to (live). */
+  serverHostnames: string[];
+  /** Default 445, the only port Windows connects to. */
+  port: number;
+  /** `2.0.2` (default), `2.1`, `3.0`, `3.0.2`, or `3.1.1`. */
+  minDialect: string;
+  /** Default `3.1.1`. */
+  maxDialect: string;
+  /** Default 1024. */
+  maxConnections: number;
+  /** Default 30000. */
+  nodeTimeoutMs: number;
+  /** Default 64. */
+  nodeConnections: number;
+}
+
+/** A change to the SMB listener's settings: only the fields set are sent. */
+export type WardenSmbSettingsUpdate = Partial<WardenSmbSettings>;
 
 /** One refused field of a `400 InvalidSettings` answer (`details[]`). */
 export interface WardenFieldError {

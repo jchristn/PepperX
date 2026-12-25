@@ -1393,6 +1393,24 @@ lists its keytab's entries (`KeytabEntries`) but never the keytab itself. Users 
 `PosixGid`, the ids NFS clients see as owners; Warden allocates them on create, and `WardenUserRequest` and
 `WardenCredentialRequest` may set them (1000 to 2147483646, not 65534, a uid unique in the tenant).
 
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, or both. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. Kerberos over SMB is not available yet.
+
+```csharp
+await admin.UpdateSmbListenerSettingsAsync(new WardenSmbListenerSettings { Enabled = true, ServerHostnames = new List<string> { "files.example.com" } });   // needs a restart
+await acme.FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest
+{
+    Smb = new WardenSmbTenantSettingsRequest { Enabled = true, AccessKey = true, Password = true, Encryption = WardenSmbEncryptionEnum.Required }
+});
+WardenUser updated = await acme.Users.SetSmbPasswordAsync(user.Id, smbPassword);   // 12 to 256 characters, not the login password
+await acme.Users.RemoveSmbPasswordAsync(user.Id);
+```
+
+The SMB password is never returned; `WardenUser.SmbPasswordSetUtc` says when it was set. Changing or removing it ends the SMB
+sessions made with it. `WardenFilesSettings.AllowedSmbMethods` limits what tenants may turn on.
+
 ### Credentials
 
 Creating or rotating a credential returns its secret key once; afterwards only `SecretKeyLast4` is

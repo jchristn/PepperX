@@ -1383,6 +1383,25 @@ System administrators read and change the system side with `get_files_settings` 
 `update_nfs_settings` (`dataPlane.nfs`, `WardenNfsListenerSettings`; a restart applies every field but
 `server_hostnames`).
 
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, or both. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. Kerberos over SMB is not available yet.
+
+```python
+from pepperx import WardenSmbListenerSettings, WardenSmbTenantSettingsRequest, WardenTenantFileProtocolsRequest
+
+admin.update_smb_settings(WardenSmbListenerSettings(enabled=True, server_hostnames=["files.example.com"]))  # restart
+acme.file_protocols.update(WardenTenantFileProtocolsRequest(
+    smb=WardenSmbTenantSettingsRequest(enabled=True, access_key=True, password=True, encryption="required")
+))
+updated = acme.users.set_smb_password(user.id, smb_password)  # 12 to 256 characters, not the login password
+acme.users.remove_smb_password(user.id)
+```
+
+The SMB password is never returned; `smb_password_set_utc` on the user says when it was set. Changing or removing it ends
+the SMB sessions made with it. `WardenFilesSettings.allowed_smb_methods` limits what tenants may turn on.
+
 The client also covers `audit` (`delete_matching`, `prune`), `request_history` (`summary`,
 `delete_matching`), `container_findings`, `get_settings`, `update_settings`, `restart`, and the
 token helpers (`issue_token`, `refresh_token`, `validate_token`, `token_details`, `logout`, and the
