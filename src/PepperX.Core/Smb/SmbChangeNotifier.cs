@@ -115,13 +115,24 @@ namespace PepperX.Core.Smb
             foreach (SmbFileSystem fileSystem in _Frontend.FileSystems)
             {
                 if (fileSystem.Revoked || !String.Equals(fileSystem.SharedStateVolumeId, evt.ContainerId, StringComparison.Ordinal)) continue;
-                // The clients of the share the change was made through have heard of it from OpenCIFS.
-                if (change.SmbShareId != null && String.Equals(change.SmbShareId, fileSystem.Share.Id, StringComparison.Ordinal)) continue;
+                // The clients of the share the change was made through have heard of it from OpenCIFS, except of folders that went with
+                // their last name, which OpenCIFS does not know of.
+                bool own = change.SmbShareId != null && String.Equals(change.SmbShareId, fileSystem.Share.Id, StringComparison.Ordinal);
+                bool removes = evt.EventType == ObjectEventTypeEnum.Deleted || evt.EventType == ObjectEventTypeEnum.Expired || evt.EventType == ObjectEventTypeEnum.Renamed;
+                if (own && !removes) continue;
+                if (removes) gone ??= await GoneFoldersAsync(names, evt.ContainerId, PathOf(evt.PreviousKey ?? evt.Key), token).ConfigureAwait(false);
+                if (own && gone!.Count == 0) continue;
                 string? prefix = await fileSystem.FolderPathAsync(token).ConfigureAwait(false);
                 if (prefix == null) continue;
                 string? path = IsName(evt.Key, evt.KeyBase64) ? SharePath(fileSystem.Share.Name, prefix, PathOf(evt.Key)) : null;
                 bool folder = evt.Key.EndsWith('/');
                 bool told = true;
+
+                if (own)
+                {
+                    foreach (string above in gone!) TellFolder(fileSystem, prefix, above, FileNotifyAction.Removed);
+                    continue;
+                }
 
                 switch (evt.EventType)
                 {
@@ -132,6 +143,7 @@ namespace PepperX.Core.Smb
                         else if (previous != null) _Internals.NameChanged(previous, wasFolder, FileNotifyAction.Removed);
                         else if (path != null) _Internals.NameChanged(path, folder, FileNotifyAction.Added);
                         else told = false;
+                        foreach (string above in gone!) TellFolder(fileSystem, prefix, above, FileNotifyAction.Removed);
                         break;
 
                     case ObjectEventTypeEnum.Deleted:
@@ -145,8 +157,7 @@ namespace PepperX.Core.Smb
                         if (folder) folderLeft ??= await names.LookupAsync(evt.ContainerId, PathOf(evt.Key), token).ConfigureAwait(false) != null;
                         if (folderLeft == true) _Internals.Modified(path, _AttributeFilter);
                         else _Internals.NameChanged(path, folder, FileNotifyAction.Removed);
-                        gone ??= await GoneFoldersAsync(names, evt.ContainerId, PathOf(evt.Key), token).ConfigureAwait(false);
-                        foreach (string above in gone) TellFolder(fileSystem, prefix, above, FileNotifyAction.Removed);
+                        foreach (string above in gone!) TellFolder(fileSystem, prefix, above, FileNotifyAction.Removed);
                         break;
 
                     case ObjectEventTypeEnum.MetadataUpdated:

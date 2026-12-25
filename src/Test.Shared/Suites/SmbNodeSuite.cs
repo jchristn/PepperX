@@ -1287,6 +1287,13 @@ namespace Test.Shared.Suites
                 await client.Share.Files.DeleteAsync("mine.txt", ct).ConfigureAwait(false);
                 await PutObjectAsync(server.Client, container, "last.txt", Bytes("1"), ct).ConfigureAwait(false);
             }, ct, "Added last.txt").ConfigureAwait(false);
+            if (TestTarget.Current == TestTargetEnum.Durable)
+            {
+                // In Durable mode a folder without a key of its own goes with its last name (a Memory-mode folder a client has seen stays).
+                await PutObjectAsync(server.Client, container, "brief/a.txt", Bytes("1"), ct).ConfigureAwait(false);
+                await watcher.ExpectAsync("a client's delete of a folder's last file", () => client.Share.Files.DeleteAsync("brief\\a.txt", ct), ct, "Removed brief\\a.txt", "Removed brief").ConfigureAwait(false);
+            }
+
             Check.Equal(1, seen.Count(line => line == "Added mine.txt"), "one Added: " + String.Join(", ", seen));
             Check.Equal(1, seen.Count(line => line == "Removed mine.txt"), "one Removed: " + String.Join(", ", seen));
         }
