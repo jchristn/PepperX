@@ -737,8 +737,8 @@ The password a user's SMB clients sign in with, beside the user ID ([WARDEN_SMB.
 
 | Route | Needs | Answers |
 |---|---|---|
-| `PUT /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password` | An administrator of the tenant | User; the body is `{ "password": "..." }` |
-| `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password` | An administrator of the tenant | `204`, also when there was none |
+| `PUT /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password` | `User:Admin` | User; the body is `{ "password": "..." }` |
+| `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password` | `User:Admin` | `204`, also when there was none |
 
 The password has 12 to 256 characters and must differ from the login password (`400 BadRequest`). It is never returned: the user
 shows `smbPasswordSetUtc`. Changing or removing it ends the SMB sessions that used it. Audited as `SmbPasswordSet` and
