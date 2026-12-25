@@ -6,6 +6,7 @@ namespace Test.Shared.Suites.Warden
     using System.Net;
     using System.Net.Http;
     using System.Net.Sockets;
+    using System.Reflection;
     using System.Text;
     using System.Text.Json.Nodes;
     using System.Threading;
@@ -15,6 +16,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Server.Api.Websockets;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Server.DataPlane.Nfs;
     using Touchstone.Core;
 
     /// <summary>
@@ -73,7 +75,7 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "Detects", "The gate reports an operation on each surface that the map does not cover", _ => DetectsAsync()),
-                    new TestCaseDescriptor(_SuiteId, "Covered", "Every REST route, WebSocket operation, MCP tool, and RESP command PepperX exposes has a reachable row in the operation scope map", CoveredAsync)
+                    new TestCaseDescriptor(_SuiteId, "Covered", "Every REST route, WebSocket operation, MCP tool, and RESP command PepperX exposes, and every method of Warden's NFS file system, has a reachable row in the operation scope map", CoveredAsync)
                 });
         }
 
@@ -91,6 +93,7 @@ namespace Test.Shared.Suites.Warden
             EvaluateWebSocket(surface, gaps);
             EvaluateMcp(surface, gaps);
             EvaluateResp(surface, gaps);
+            EvaluateNfs(surface, gaps);
             EvaluatePayloadRows(gaps);
             return gaps;
         }
@@ -125,6 +128,7 @@ namespace Test.Shared.Suites.Warden
             surface.WebSocketOperations.Add("CoverageProbe");
             surface.McpTools.Add("pepperx_coverage_probe");
             surface.RespCommands.Add("coverageprobe");
+            surface.NfsMethods.Add("CoverageProbeAsync");
             List<CoverageGap> gaps = Evaluate(surface);
 
             Check.True(Has(gaps, "REST", "GET /v1.0/coverage-probe/{id}"), "unmapped REST route reported");
@@ -132,6 +136,8 @@ namespace Test.Shared.Suites.Warden
             Check.True(Has(gaps, "WebSocket", "CoverageProbe"), "unmapped WebSocket operation reported");
             Check.True(Has(gaps, "MCP", "pepperx_coverage_probe"), "unmapped MCP tool reported");
             Check.True(Has(gaps, "RESP", "coverageprobe"), "unmapped RESP command reported");
+            Check.True(Has(gaps, "NFS", "CoverageProbeAsync"), "an NFS file system method with no operation row is reported");
+            Check.True(Has(gaps, "NFS", "ReadFileAsync"), "an NFS operation row for a method the file system does not implement is reported");
             Check.True(Has(gaps, "WebSocket", "ObjectRead"), "a map row PepperX does not expose is reported");
             Check.True(Has(gaps, "MCP", "pepperx_object_read"), "an MCP tool row PepperX does not list is reported");
             Check.True(Has(gaps, "REST", "GET /v1.0/containers/{container}/object"), "a REST row PepperX does not serve is reported");
@@ -150,12 +156,14 @@ namespace Test.Shared.Suites.Warden
                 foreach (WsOperationEnum op in Enum.GetValues<WsOperationEnum>()) surface.WebSocketOperations.Add(op.ToString());
                 await ReadMcpToolsAsync(server.McpTcpPort, surface, token).ConfigureAwait(false);
                 await ReadRespCommandsAsync(server.RespPort, surface, token).ConfigureAwait(false);
+                ReadNfsMethods(surface);
 
                 // A surface that reads as empty would pass vacuously.
                 Check.True(surface.RestOperations.Count > 40, "OpenAPI lists the REST routes (" + surface.RestOperations.Count + ")");
                 Check.True(surface.WebSocketOperations.Count > 20, "WsOperationEnum has operations (" + surface.WebSocketOperations.Count + ")");
                 Check.True(surface.McpTools.Count > 20, "tools/list lists tools (" + surface.McpTools.Count + ")");
                 Check.True(surface.RespCommands.Count > 200, "the catalog and COMMAND LIST list commands (" + surface.RespCommands.Count + ")");
+                Check.True(surface.NfsMethods.Count > 20, "Warden's NFS file system implements the OpenNFS interfaces (" + surface.NfsMethods.Count + ")");
                 List<CoverageGap> gaps = Evaluate(surface);
                 Check.True(gaps.Count == 0, Describe(gaps));
             }
@@ -391,6 +399,50 @@ namespace Test.Shared.Suites.Warden
             foreach (string key in OperationScopeMap.RespServerCommands.Keys)
             {
                 if (!exposed.Contains(key)) gaps.Add(new CoverageGap("RESP", key, "map row names a command or subcommand PepperX does not accept (not in the P3 catalog or COMMAND LIST); it is unreachable (stale or misspelled)"));
+            }
+        }
+
+        private static void ReadNfsMethods(PepperXSurface surface)
+        {
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Type contract in typeof(WardenNfsFileSystem).GetInterfaces())
+            {
+                if (contract.Namespace == null || !contract.Namespace.StartsWith("OpenNFS", StringComparison.Ordinal)) continue;
+                foreach (MethodInfo method in contract.GetMethods())
+                {
+                    if (seen.Add(method.Name)) surface.NfsMethods.Add(method.Name);
+                }
+            }
+        }
+
+        private static void EvaluateNfs(PepperXSurface surface, List<CoverageGap> gaps)
+        {
+            HashSet<string> implemented = new HashSet<string>(surface.NfsMethods, StringComparer.Ordinal);
+            HashSet<string> used = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string method in surface.NfsMethods)
+            {
+                IReadOnlyList<string>? operations;
+                if (!WardenNfsOperations.ByMethod.TryGetValue(method, out operations))
+                {
+                    gaps.Add(new CoverageGap("NFS", method, "WardenNfsOperations.ByMethod does not say which operations it authorizes"));
+                    continue;
+                }
+
+                foreach (string operation in operations)
+                {
+                    used.Add(operation);
+                    if (!OperationScopeMap.ClassifyNfs(operation).IsMapped) gaps.Add(new CoverageGap("NFS", method + " " + operation, "no row in OperationScopeMap.BuildNfs; the operation is denied (D6)"));
+                }
+            }
+
+            foreach (string method in WardenNfsOperations.ByMethod.Keys)
+            {
+                if (!implemented.Contains(method)) gaps.Add(new CoverageGap("NFS", method, "WardenNfsOperations.ByMethod names a method the file system does not implement (stale or misspelled)"));
+            }
+
+            foreach (string operation in OperationScopeMap.NfsOperations.Keys)
+            {
+                if (implemented.Count > 0 && !used.Contains(operation)) gaps.Add(new CoverageGap("NFS", operation, "OperationScopeMap.BuildNfs has a row no file system method authorizes; it is unreachable"));
             }
         }
 
