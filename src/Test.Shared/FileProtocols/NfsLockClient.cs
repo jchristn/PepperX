@@ -5,6 +5,7 @@ namespace Test.Shared.FileProtocols
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Client;
+    using OpenNFS.Rpc.Transport.Tls;
 
     /// <summary>
     /// NLM v4 (NFSv3 byte-range locks) against a PepperX node's lock manager port, for tests (FP7). The owner of a lock
@@ -33,13 +34,27 @@ namespace Test.Shared.FileProtocols
         /// <param name="lockPort">NLM port.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The client.</returns>
-        public static async Task<NfsLockClient> ConnectAsync(string host, int lockPort, CancellationToken token)
+        public static Task<NfsLockClient> ConnectAsync(string host, int lockPort, CancellationToken token)
         {
-            OpenNfsClient client = new OpenNfsClientBuilder()
+            return ConnectAsync(host, lockPort, null, token);
+        }
+
+        /// <summary>
+        /// Connect to a lock manager, over RPC-with-TLS when <paramref name="tls"/> is given (with its client certificate, if any).
+        /// </summary>
+        /// <param name="host">Server address.</param>
+        /// <param name="lockPort">NLM port.</param>
+        /// <param name="tls">TLS options, or null for cleartext.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The client.</returns>
+        public static async Task<NfsLockClient> ConnectAsync(string host, int lockPort, RpcTlsClientOptions? tls, CancellationToken token)
+        {
+            OpenNfsClientBuilder builder = new OpenNfsClientBuilder()
                 .WithServer(host, lockPort)
                 .WithAuthSysCredentials(new OpenNfsAuthSysCredentials("pepperx-test", 0, 0))
-                .WithResponseTimeout(TimeSpan.FromSeconds(30))
-                .Build();
+                .WithResponseTimeout(TimeSpan.FromSeconds(30));
+            if (tls != null) builder = builder.WithTls(tls);
+            OpenNfsClient client = builder.Build();
             await client.ConnectAsync(token).ConfigureAwait(false);
             return new NfsLockClient(client);
         }

@@ -11,6 +11,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server;
+    using OpenNFS.Server.State;
     using PepperX.Core.Nfs;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
@@ -167,6 +168,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 .UseAttributeMutation(FileSystem)
                 .UseIdMapper(FileSystem)
                 .UseWriteVerifierProvider(FileSystem)
+                .UseLocking(FileSystem)
+                .UseStateSettings(new NfsStateSettings { LockConflictScope = NfsStateConflictScope.AllInstances })
                 .WithServerIdentity(new OpenNfsServerIdentity(_ServerName + "-" + Environment.MachineName, _ServerMinorId, _ServerScope));
             string tls = "off";
             if (nfs.TlsConfigured)

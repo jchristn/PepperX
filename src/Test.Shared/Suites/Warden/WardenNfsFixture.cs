@@ -205,6 +205,17 @@ namespace Test.Shared.Suites.Warden
         }
 
         /// <summary>
+        /// Connect to Warden's NLM port over TLS with a client certificate.
+        /// </summary>
+        /// <param name="certificate">Client certificate, or null for TLS without one.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The lock client.</returns>
+        public Task<NfsLockClient> LockClientAsync(X509Certificate2? certificate, CancellationToken token)
+        {
+            return NfsLockClient.ConnectAsync(Host, Harness.Server.Nfs!.LockManagerPort, Tls(certificate), token);
+        }
+
+        /// <summary>
         /// The exports listed over TLS with a client certificate.
         /// </summary>
         /// <param name="certificate">Client certificate, or null.</param>

@@ -1,0 +1,69 @@
+namespace PepperX.Warden.Server.DataPlane.Nfs
+{
+    using System;
+    using System.IO;
+    using System.Threading.Tasks;
+    using OpenNFS.Server;
+    using OpenNFS.Server.Abstractions.Capabilities;
+    using OpenNFS.Server.Requests;
+    using OpenNFS.Server.Responses;
+
+    /// <summary>
+    /// Byte-range locks: who may take one. OpenNFS asks here first, for NLM (NFSv3) and for NFSv4 LOCK, LOCKT, and LOCKU, and
+    /// its state store then decides conflicts between the callers this grants.
+    /// </summary>
+    public sealed partial class WardenNfsFileSystem : INfsLocking
+    {
+        private const int _NfsV4 = 4;
+
+        /// <summary>
+        /// Authorize a lock call: taking a lock, shared or exclusive, can hold up writers, so LOCK is <c>Object:Update</c>;
+        /// LOCKT (test) and LOCKU (unlock and cancel) are <c>Object:Read</c>, so a caller whose role was narrowed can still
+        /// release what it holds.
+        /// </summary>
+        /// <param name="request">Request.</param>
+        /// <returns>
+        /// Granted when the caller may make the call. An NLM caller that may not gets <c>Failed</c>, because NLM has no status
+        /// for a refusal and a kernel client retries an unlock that ends in an RPC error forever; an object that is gone, or is
+        /// in another tenant's container, is <c>StaleFileHandle</c>.
+        /// </returns>
+        /// <exception cref="UnauthorizedAccessException">An NFSv4 caller may not make the call.</exception>
+        public async Task<NfsLockResponse> ProcessLockAsync(NfsLockRequest request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            string operation = LockOperation(request.Operation);
+            try
+            {
+                return await RunAsync(operation, request.Caller, async principal =>
+                {
+                    await ResolveAsync(request.Target.SourcePath, principal, request.Caller, operation, request.CancellationToken).ConfigureAwait(false);
+                    return new NfsLockResponse(NfsLockDisposition.Granted);
+                }).ConfigureAwait(false);
+            }
+            catch (FileNotFoundException)
+            {
+                return new NfsLockResponse(NfsLockDisposition.StaleFileHandle);
+            }
+            catch (UnauthorizedAccessException) when (request.Caller?.ProtocolVersion != _NfsV4)
+            {
+                return new NfsLockResponse(NfsLockDisposition.Failed);
+            }
+        }
+
+        private static string LockOperation(NfsLockOperation operation)
+        {
+            switch (operation)
+            {
+                case NfsLockOperation.Lock:
+                    return "LOCK";
+                case NfsLockOperation.Test:
+                    return "LOCKT";
+                case NfsLockOperation.Unlock:
+                case NfsLockOperation.Cancel:
+                    return "LOCKU";
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(operation), operation, "Unknown lock operation.");
+            }
+        }
+    }
+}

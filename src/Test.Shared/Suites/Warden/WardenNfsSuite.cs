@@ -52,7 +52,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "MutualTls", "A registered client certificate mounts its tenant's containers over RPC-with-TLS, lists only those, and creates, writes, commits, reads, renames, links, lists, and removes through to the node", MutualTlsAsync, null, tls),
                     new TestCaseDescriptor(_SuiteId, "Roles", "Roles decide: a viewer mounts and reads but its writes are refused and audited; a credential scoped to one container lists and mounts only that one", RolesAsync, null, tls),
                     new TestCaseDescriptor(_SuiteId, "TenantPolicy", "A tenant without NFS, with certificates off, or requiring Kerberos refuses a certificate caller; an unregistered or disabled certificate is refused; each refusal is audited", TenantPolicyAsync, null, tls),
-                    new TestCaseDescriptor(_SuiteId, "CrossTenant", "Another tenant's export is not listed and cannot be mounted by name, backend name, or ID, and its file handles answer STALE", CrossTenantAsync, null, tls)
+                    new TestCaseDescriptor(_SuiteId, "CrossTenant", "Another tenant's export is not listed and cannot be mounted by name, backend name, or ID, and its file handles answer STALE", CrossTenantAsync, null, tls),
+                    new TestCaseDescriptor(_SuiteId, "Locks", "NLM locks need an identity and Object:Update: two editors conflict and release; a viewer, another tenant, and a caller without a certificate are refused and leave no lock behind", LocksAsync, null, tls)
                 });
         }
 
@@ -89,9 +90,9 @@ namespace Test.Shared.Suites.Warden
         private static Task ScopeMapAsync()
         {
             Expect("MOUNT", ResourceTypeEnum.Container, OperationTypeEnum.Read);
-            foreach (string op in new[] { "GETATTR", "LOOKUP", "LOOKUPP", "READDIR", "READ", "READLINK", "GETOWNER" }) Expect(op, ResourceTypeEnum.Object, OperationTypeEnum.Read);
+            foreach (string op in new[] { "GETATTR", "LOOKUP", "LOOKUPP", "READDIR", "READ", "READLINK", "GETOWNER", "LOCKT", "LOCKU" }) Expect(op, ResourceTypeEnum.Object, OperationTypeEnum.Read);
             foreach (string op in new[] { "CREATE", "MKDIR", "SYMLINK", "LINK" }) Expect(op, ResourceTypeEnum.Object, OperationTypeEnum.Create);
-            foreach (string op in new[] { "WRITE", "COMMIT", "SETATTR", "SETOWNER", "RENAME" }) Expect(op, ResourceTypeEnum.Object, OperationTypeEnum.Update);
+            foreach (string op in new[] { "WRITE", "COMMIT", "SETATTR", "SETOWNER", "RENAME", "LOCK" }) Expect(op, ResourceTypeEnum.Object, OperationTypeEnum.Update);
             foreach (string op in new[] { "REMOVE", "RMDIR" }) Expect(op, ResourceTypeEnum.Object, OperationTypeEnum.Delete);
             Check.False(OperationScopeMap.ClassifyNfs("CHMOD").IsMapped, "an unknown operation is unmapped (denied)");
             Check.False(OperationScopeMap.ClassifyNfs(null).IsMapped, "no operation is unmapped");
@@ -200,6 +201,71 @@ namespace Test.Shared.Suites.Warden
                 // Over TLS without a certificate there is still no identity.
                 Check.Equal(0, (await f.ExportsAsync(null, ct).ConfigureAwait(false)).Count, "TLS without a client certificate shows nothing");
             }
+        }
+
+        private static async Task LocksAsync(CancellationToken ct)
+        {
+            await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(null, ct).ConfigureAwait(false))
+            {
+                WardenHarness h = f.Harness;
+                Tenant a = await h.TenantAsync("nfs-a", ct).ConfigureAwait(false);
+                Tenant b = await h.TenantAsync("nfs-b", ct).ConfigureAwait(false);
+                CredentialSecret admin = await h.CredentialAsync(a.Id, "admin@nfs-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                CredentialSecret editor = await h.CredentialAsync(a.Id, "editor@nfs-a.example", BuiltInRoles.Editor, null, ct).ConfigureAwait(false);
+                CredentialSecret viewer = await h.CredentialAsync(a.Id, "viewer@nfs-a.example", BuiltInRoles.Viewer, null, ct).ConfigureAwait(false);
+                CredentialSecret other = await h.CredentialAsync(b.Id, "admin@nfs-b.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                await CreateContainerAsync(h, admin, "shop", ct).ConfigureAwait(false);
+                await WriteAsync(h, admin, "shop", "ledger.txt", "ledger", ct).ConfigureAwait(false);
+                await f.NfsAsync(a.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                await f.NfsAsync(b.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                X509Certificate2 editorCert = (await f.RegisterAsync(editor.Credential, "editor", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 viewerCert = (await f.RegisterAsync(viewer.Credential, "viewer", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 otherCert = (await f.RegisterAsync(other.Credential, "other", ct).ConfigureAwait(false)).Key;
+                byte[] handle;
+                await using (NfsTestMount m = await f.MountAsync("/shop", editorCert, ct).ConfigureAwait(false))
+                {
+                    NfsTestResult file = await m.HandleAsync("ledger.txt", ct).ConfigureAwait(false);
+                    Ok(file, "lookup");
+                    handle = file.Handle!;
+                }
+
+                await using (NfsLockClient locks = await f.LockClientAsync(editorCert, ct).ConfigureAwait(false))
+                await using (NfsLockClient viewing = await f.LockClientAsync(viewerCert, ct).ConfigureAwait(false))
+                await using (NfsLockClient foreign = await f.LockClientAsync(otherCert, ct).ConfigureAwait(false))
+                await using (NfsLockClient anonymous = await f.LockClientAsync(null, ct).ConfigureAwait(false))
+                {
+                    long before = await h.FailuresAsync(viewer.Credential.Id, ct).ConfigureAwait(false);
+                    Check.Equal(OpenNfsNlmV4Status.Failed, await viewing.LockAsync(handle, "viewer", 1, 0, 100, true, false, ct).ConfigureAwait(false), "a viewer cannot lock");
+                    await h.ExpectAuditedAsync(viewer.Credential.Id, before, "a viewer's lock", ct).ConfigureAwait(false);
+                    Check.Equal(OpenNfsNlmV4Status.StaleFileHandle, await foreign.LockAsync(handle, "foreign", 1, 0, 100, true, false, ct).ConfigureAwait(false), "another tenant's handle is stale");
+                    await RefusedAsync(() => anonymous.LockAsync(handle, "nobody", 1, 0, 100, true, false, ct), "a caller without a certificate cannot lock").ConfigureAwait(false);
+
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await locks.LockAsync(handle, "host-a", 1, 0, 100, true, false, ct).ConfigureAwait(false), "an editor locks; the refused callers left nothing");
+                    Check.Equal(OpenNfsNlmV4Status.Denied, await locks.LockAsync(handle, "host-b", 2, 50, 100, true, false, ct).ConfigureAwait(false), "an overlapping lock of another owner is denied");
+                    await RefusedAsync(() => anonymous.UnlockAsync(handle, "host-a", 1, 0, 100, ct), "a caller without a certificate cannot release it").ConfigureAwait(false);
+                    Check.Equal(OpenNfsNlmV4Status.Denied, await locks.LockAsync(handle, "host-b", 2, 50, 100, true, false, ct).ConfigureAwait(false), "still held");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await locks.UnlockAsync(handle, "host-a", 1, 0, 100, ct).ConfigureAwait(false), "unlock");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await locks.LockAsync(handle, "host-b", 2, 50, 100, true, false, ct).ConfigureAwait(false), "granted once released");
+                }
+            }
+        }
+
+        // OpenNFS 0.3.1 reads the file's attributes before it asks the lock handler, and answers the RPC with SYSTEM_ERR when the
+        // file system refuses the caller there; either answer is a refusal (FILE_PROTOCOLS_PLAN.md L12).
+        private static async Task RefusedAsync(Func<Task<OpenNfsNlmV4Status>> call, string what)
+        {
+            OpenNfsNlmV4Status status;
+            try
+            {
+                status = await call().ConfigureAwait(false);
+            }
+            catch (OpenNfsClientException ex)
+            {
+                Check.True(ex.GetBaseException().Message.Contains("SYSTEM_ERR", StringComparison.Ordinal), what + ": " + ex.GetBaseException().Message);
+                return;
+            }
+
+            Check.Equal(OpenNfsNlmV4Status.Failed, status, what);
         }
 
         private static async Task RolesAsync(CancellationToken ct)

@@ -74,6 +74,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             // INfsDirectoryPaging.
             d["ReadDirectoryPageAsync"] = new[] { "READDIR" };
 
+            // INfsLocking: NLM and NFSv4 locks.
+            d["ProcessLockAsync"] = new[] { "LOCK", "LOCKT", "LOCKU" };
+
             // INfsIdMapper.
             d["GetIdentityAsync"] = new[] { "GETOWNER" };
             d["SetIdentityAsync"] = new[] { "SETOWNER" };

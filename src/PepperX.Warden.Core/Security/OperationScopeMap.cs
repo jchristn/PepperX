@@ -61,8 +61,9 @@ namespace PepperX.Warden.Core.Security
         /// NFS version and for MOUNT: reads and lookups are <c>Object:Read</c>; creating a name or a link is
         /// <c>Object:Create</c>; writes, commits, attribute and owner changes, and renames are <c>Object:Update</c>; removing a
         /// name is <c>Object:Delete</c>, and so is a rename onto an existing name (<see cref="NfsRenameReplace"/>); mounting a
-        /// container is <c>Container:Read</c>. Locks, opens, delegations, and sessions are protocol state that OpenNFS keeps
-        /// without asking the file system, on objects the caller already reached through these operations. Never null.
+        /// container is <c>Container:Read</c>. Taking a byte-range lock is <c>Object:Update</c>, because it can hold up writers;
+        /// testing and releasing one is <c>Object:Read</c>. Opens, delegations, and sessions are protocol state that OpenNFS
+        /// keeps without asking the file system, on objects the caller already reached through these operations. Never null.
         /// </summary>
         public static IReadOnlyDictionary<string, OperationScope> NfsOperations => _Nfs.Value;
 
@@ -1033,11 +1034,11 @@ namespace PepperX.Warden.Core.Security
         {
             Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
             d["MOUNT"] = Authorized("Nfs:MOUNT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
-            foreach (string read in new string[] { "GETATTR", "LOOKUP", "LOOKUPP", "READDIR", "READ", "READLINK", "GETOWNER" })
+            foreach (string read in new string[] { "GETATTR", "LOOKUP", "LOOKUPP", "READDIR", "READ", "READLINK", "GETOWNER", "LOCKT", "LOCKU" })
                 d[read] = Authorized("Nfs:" + read, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             foreach (string create in new string[] { "CREATE", "MKDIR", "SYMLINK", "LINK" })
                 d[create] = Authorized("Nfs:" + create, ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
-            foreach (string update in new string[] { "WRITE", "COMMIT", "SETATTR", "SETOWNER", "RENAME" })
+            foreach (string update in new string[] { "WRITE", "COMMIT", "SETATTR", "SETOWNER", "RENAME", "LOCK" })
                 d[update] = Authorized("Nfs:" + update, ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             foreach (string delete in new string[] { "REMOVE", "RMDIR" })
                 d[delete] = Authorized("Nfs:" + delete, ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
