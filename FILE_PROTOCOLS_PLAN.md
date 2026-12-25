@@ -115,6 +115,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP24 | Architecture document and block diagrams | FP0 | M | In progress (FP24.1 to FP24.3 and FP24.5 done 2026-12-23; FP24.4 and FP24.6 follow the milestones) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (draft merged 2026-12-23) |
+| FP27 | Every long-running backend job on the unified framework: clones, backups, restores, container and FLUSHDB sweeps, tombstone sweeps, compaction, key-renames enumeration | FP3.10 | M | Not started |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
 node). M3: L10, L11, FP9, FP10 (Warden). M4: FP15 to FP18. Each milestone ships alone behind its own enable flag,
@@ -236,6 +237,7 @@ interactive questions on 2026-12-23.
 | F24 | Open design questions from the FP26 draft (OQ1 to OQ29) and the FP20 and FP21 design passes | Open for the FP0.3 review. Until then the drafts' choices are the working design, and items build to them. | FP0.3 |
 | F25 | Folder rename cost: rewriting descendants' stored keys in the rename's transaction misses H-F5 | **Partly asynchronous** (2026-12-25): the authoritative entry update is synchronous; a durable, monitored background job renames descendants and completes after a restart. Readers resolve through entries meanwhile. | FP3.10 |
 | F26 | Unlink while open | **Deferred-delete table** (2026-12-25) keyed by object ID, released at last close or lease lapse by a reaper. | FP3.11 |
+| F27 | Tracking long-running backend work | **One unified job framework** (2026-12-25) for every backend update and delete job: kinds from a registry, typed payloads, resumable cursors, progress, leases with takeover, restart recovery, retries, cancel, parent and child jobs, one admin API, telemetry, and one dashboard page. Storage jobs, renames, and deferred deletes first; the rest move in FP27. | FP3.10, FP27 |
 | F19 | Packing small writes from different objects into shared extents | **Deferred** (recommended 2026-12-23): inline content covers the smallest files; revisit if FP17 shows extent counts hurting. | FP2 |
 
 ## Library gates
@@ -733,6 +735,24 @@ Log:
   ID. F5, F6, F10, and F20 were then answered, and then F7, F8, F9, and F11 (with F13's caching part); that added
   library gates L8 to L11. F13's ports were adopted as the standard defaults. Every decision is now answered. FP0.4 superseded: the library work shipped in 0.3.0.
 
+### FP27. Every long-running backend job on the unified framework
+
+Status: Not started · Depends on: FP3.10 · Size: M
+
+- [ ] FP27.1 Clones, backups, and restores run as jobs; their existing status routes read from the job and keep their
+      contracts.
+- [ ] FP27.2 Container deletes, FLUSHDB and FLUSHALL sweeps, and the tombstone sweeper run as jobs with progress.
+- [ ] FP27.3 Compaction (FP2.5) and the key-renames enumeration run as jobs.
+- [ ] FP27.4 The dashboards, SDKs, and docs show every kind in the one jobs view; per-feature progress views link to it.
+- [ ] FP27.5 `JobKindsSuite`: each kind survives a restart mid-run and completes, in Durable and Memory mode.
+
+Acceptance: every backend operation that outlives its request is visible as a job from start to completion, through
+any controller, after any restart.
+
+Log:
+
+- (none yet)
+
 ### L1. OpenNFS: caller identity in every request
 
 Status: Done (OpenNFS 0.3.0, 2026-12-23) · Depends on: FP0, FP21 · Size: M
@@ -913,7 +933,7 @@ Status: In progress (FP3.1 to FP3.9 merged 2026-12-25; FP3.10 to FP3.12 open) ·
 - [x] FP3.7 Readdir with stable cookies and `EnumerationResult<T>` paging; the byte-ordered depth-first walk for S3.
 - [x] FP3.8 Setattr; delete-marker entries and version history by object ID. (Unlink while open moved to FP3.11.)
 - [x] FP3.9 `FsNamespaceSuite`; `ListingOrderSuite` (the walk equals a sort of full keys, for adversarial names).
-- [ ] FP3.10 Partly asynchronous rename (F25): the entry update commits synchronously and is authoritative at once; the
+- [ ] FP3.10 Unified background-job framework (F27) and the partly asynchronous rename (F25) as its first new kind: the entry update commits synchronously and is authoritative at once; the
       descendants' stored keys are rewritten by a durable, monitored background job that resumes after a restart. Every
       reader resolves through entries while a job covers its path, so no reader sees a stale or missing name. Target H-F5:
       the rename call returns in under 50 ms at 100,000 descendants.
