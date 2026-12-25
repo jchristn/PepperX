@@ -197,6 +197,11 @@ namespace PepperX.Core.Responses
         public PepperX.Core.Settings.FilesSettings Files { get; set; } = new PepperX.Core.Settings.FilesSettings();
 
         /// <summary>
+        /// The <c>Nfs</c> section: NFS on this controller. The filehandle secret is never shown.
+        /// </summary>
+        public PepperX.Core.Settings.NfsSettings Nfs { get; set; } = new PepperX.Core.Settings.NfsSettings();
+
+        /// <summary>
         /// The <c>Resp.Scripting</c> settings: Lua scripts and functions.
         /// </summary>
         public ScriptingSettingsView Scripting
@@ -358,6 +363,7 @@ namespace PepperX.Core.Responses
                 Distributed = DistributedStorageSettingsView.FromSettings(settings.Storage.Distributed),
                 Snapshots = settings.Snapshots.Clone(),
                 Files = settings.Files.Clone(),
+                Nfs = settings.Nfs.Clone(),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
                 Scripting = ScriptingSettingsView.FromSettings(settings.Resp.Scripting),
@@ -371,6 +377,8 @@ namespace PepperX.Core.Responses
             ret.Protocols.Add(new ProtocolEndpoint("RESP", settings.Resp.Enabled, settings.Rest.Hostname, settings.Resp.Port, "redis"));
             ret.Protocols.Add(new ProtocolEndpoint("WebSockets", settings.Websocket.Enabled, settings.Websocket.Hostname, settings.Websocket.Port, "ws"));
             ret.Protocols.Add(new ProtocolEndpoint("MCP", settings.Mcp.Enabled, settings.Mcp.Hostname, settings.Mcp.HttpPort, "http"));
+            ret.Protocols.Add(new ProtocolEndpoint("NFS", settings.Nfs.Enabled, settings.Nfs.Hostname, settings.Nfs.Port, "nfs"));
+            ret.Protocols.Add(new ProtocolEndpoint("MOUNT", settings.Nfs.Enabled && settings.Nfs.EnableV3, settings.Nfs.Hostname, settings.Nfs.MountPort, "mount"));
 
             return ret;
         }
