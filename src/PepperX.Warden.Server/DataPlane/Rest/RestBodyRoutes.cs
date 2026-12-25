@@ -40,7 +40,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 "/v1.0/containers/{container}/snapshot-schedules/enumerate",
                 "/v1.0/snapshots/enumerate",
                 "/v1.0/containers/{container}/snapshots/{snapshot}/clone",
-                "/v1.0/containers/{container}/clone"
+                "/v1.0/containers/{container}/clone",
+                "/v1.0/containers/{container}/fs/rename"
             };
             return routes;
         }
@@ -69,6 +70,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 case "SnapshotRestore":
                 case "CloneFromSnapshot":
                 case "CloneFromContainer":
+                case "FileRename":
                     return true;
                 default:
                     return false;

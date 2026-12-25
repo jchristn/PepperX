@@ -180,6 +180,12 @@ namespace PepperX.Server
         public FileStateService? FileState { get; private set; }
 
         /// <summary>
+        /// The node filesystem API (FILE_PROTOCOLS_PLAN.md FP6) over the namespace (FP3), the file data path (FP2), and the
+        /// protocol state (FP5). Null before start.
+        /// </summary>
+        public FileSystemApiService? FileSystem { get; private set; }
+
+        /// <summary>
         /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
         /// keeps them it refuses every operation.
         /// </summary>
@@ -496,6 +502,10 @@ namespace PepperX.Server
             DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
             // Restoring a structured version (D10, V25) goes through the engine.
             writes.ValueEngine = _DataTypes;
+            // FP6: the filesystem API over the namespace by reference (FP3) and the file data path (FP2). A Memory-mode rename
+            // moves keys through the engine.
+            FsNamespaceService names = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes };
+            FileSystem = new FileSystemApiService(_Db, names, _FileData, _Settings, FileState, _NodeId);
 
             if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart, dataTypeService);
 
@@ -635,6 +645,7 @@ namespace PepperX.Server
             {
                 await FileState.DisposeAsync().ConfigureAwait(false);
                 FileState = null;
+                FileSystem = null;
             }
             if (StorageAdmin != null) await StorageAdmin.DisposeAsync().ConfigureAwait(false);
             if (_Maintenance != null)
@@ -806,6 +817,7 @@ namespace PepperX.Server
                 AdminOpenApi.Register(api);
                 AnalyticsOpenApi.Register(api);
                 SnapshotRoutes.RegisterOpenApi(api);
+                FileSystemOpenApi.Register(api);
                 api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
                 api.Tags.Add(new OpenApiTag { Name = "Versioning", Description = "Object versioning: container versioning state and version retention, version listings, version reads, permanent version deletes, and restore" });
             });
@@ -822,6 +834,7 @@ namespace PepperX.Server
             if (StorageAdmin != null) new StorageRoutes(StorageAdmin).Register(_RestServer);
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
             new KeyRenameRoutes(_Db!).Register(_RestServer);
+            if (FileSystem != null) new FileSystemRoutes(FileSystem).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);
 
             _RestServer.Start();
@@ -897,7 +910,7 @@ namespace PepperX.Server
                 context.Response.Headers.Add("Access-Control-Allow-Origin", "*");
             }
 
-            context.Response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD");
+            context.Response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD");
             context.Response.Headers.Add("Access-Control-Allow-Headers", AllowedHeaders(context.Request.Headers.Get("Access-Control-Request-Headers")));
             // Without this, browser code cannot read the PepperX response headers (only the CORS-safelisted
             // ones such as Content-Type are visible to fetch by default).
@@ -905,7 +918,7 @@ namespace PepperX.Server
                 + Constants.ExtentIdHeader + ", " + Constants.Sha256Header + ", " + Constants.Md5Header + ", " + Constants.ObjectAvailableHeader + ", " + Constants.ExpiresUtcHeader + ", "
                 + Constants.ValueTypeHeader + ", " + Constants.MemberCountHeader + ", " + Constants.VersionHeader + ", "
                 + Constants.ObjectIdHeader + ", " + Constants.FileModeHeader + ", " + Constants.FileUidHeader + ", " + Constants.FileGidHeader + ", "
-                + Constants.FileMtimeHeader + ", " + Constants.ChangeCounterHeader + ", "
+                + Constants.FileMtimeHeader + ", " + Constants.ChangeCounterHeader + ", " + Constants.FileEofHeader + ", " + Constants.WriteVerifierHeader + ", "
                 + PepperX.Server.Api.ObjectVersions.VersionIdHeader + ", " + PepperX.Server.Api.ObjectVersions.DeleteMarkerHeader);
         }
 
