@@ -91,6 +91,12 @@ namespace PepperX.Warden.Server
         public AuthorizationEvaluator? Authorization { get; private set; } = null;
 
         /// <summary>
+        /// Tenant file-protocol settings (FP9.2b), shared by the management API and the NFS data plane. Created by
+        /// <see cref="RunAsync"/> with the authorization version monitor; null before then.
+        /// </summary>
+        public FileProtocolService? FileProtocols { get; private set; } = null;
+
+        /// <summary>
         /// The audit service (W6.1, W6.2), created by <see cref="RunAsync"/> with the database. Null before then.
         /// Authentication, authorization, and the container namespace record their events through it.
         /// </summary>
@@ -367,6 +373,7 @@ namespace PepperX.Warden.Server
             Authentication = BuildAuthentication(Database, _AuthzMonitor);
             _Resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
             Authorization = new AuthorizationEvaluator(_Resolver, Audit != null ? new AuditAuthorizationSink(Audit) : null, _Logging);
+            FileProtocols = new FileProtocolService(Database, FileProtocolLimitsNow, _AuthzMonitor);
             if (_Settings.Bootstrap.Enabled) await SeedFirstRunAsync(Database, token).ConfigureAwait(false);
             StartNamespace(Database, Authorization);
             UseNamespaceResolvers(Authorization);
@@ -542,6 +549,7 @@ namespace PepperX.Warden.Server
                 new AuditRoutes(_Api).Register(_Management);
                 new ContainerRoutes(_Api).Register(_Management);
                 new ProtectionPolicyRoutes(_Api).Register(_Management);
+                new FileProtocolRoutes(_Api).Register(_Management);
                 new SettingsRoutes(_Api).Register(_Management);
                 new ProxyRoutes(_Api).Register(_Management);
                 List<string> unmapped = _Api.UnmappedRoutes();
@@ -567,6 +575,7 @@ namespace PepperX.Warden.Server
             new string[] { "Audit", "Audit records" },
             new string[] { "Containers", "The container registry, RESP indexes, findings, adopt, and release" },
             new string[] { "Protection Policies", "Which tenants may choose which protection policy" },
+            new string[] { "File Protocols", "Whether a tenant offers NFS and how its clients authenticate" },
             new string[] { "Settings", "Settings and restart" },
             new string[] { "Proxy", "PepperX nodes, node drain, and Warden replicas" },
             new string[] { "Request History", "Captured requests and summaries" }
@@ -594,7 +603,8 @@ namespace PepperX.Warden.Server
                 typeof(UserRoleMapRequest), typeof(CredentialScopeAssignmentRequest), typeof(ContainerAdoptRequest), typeof(RespIndexRequest),
                 typeof(AuditPruneRequest), typeof(TenantNukeRequest), typeof(CredentialSecret), typeof(EffectivePermissionsResponse), typeof(TenantNukeResult),
                 typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface),
-                typeof(ProtectionPolicyPublicationRequest), typeof(ProtectionPolicyPublicationResponse)
+                typeof(ProtectionPolicyPublicationRequest), typeof(ProtectionPolicyPublicationResponse),
+                typeof(TenantFileProtocols), typeof(NfsTenantSettings), typeof(FileProtocolLimits), typeof(TenantFileProtocolsRequest), typeof(NfsTenantSettingsRequest)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
             SettingsRoutes.AddSchemas(schemas);
@@ -610,6 +620,7 @@ namespace PepperX.Warden.Server
             api.RespIndexes = _ContainerRespIndexes;
             if (_ContainerBackend is IBackendPolicyClient policies) api.Publications = new ProtectionPublicationService(database, policies);
             api.Reconciler = _ContainerReconciler;
+            api.FileProtocols = FileProtocols;
             if (_ContainerBackend != null) api.TenantNuke = new TenantNukeService(database, _ContainerBackend, _ContainerNamespace, Audit, _AuthzMonitor, _Logging);
             if (_Settings.DataPlane.Resp.Enabled)
             {
@@ -622,6 +633,16 @@ namespace PepperX.Warden.Server
             api.SettingsFilePath = SettingsFilePath;
             api.RequestRestart = RequestRestart;
             return api;
+        }
+
+        private FileProtocolLimits FileProtocolLimitsNow()
+        {
+            FileProtocolLimits limits = new FileProtocolLimits();
+            limits.NfsListening = _Settings.DataPlane.Nfs.Enabled;
+            limits.AllowedNfsMethods = new List<NfsAuthMethodEnum>(_Settings.Files.AllowedNfsMethods);
+            limits.NfsHostnames = _Settings.DataPlane.Nfs.ServerHostnames.Count > 0 ? new List<string>(_Settings.DataPlane.Nfs.ServerHostnames) : new List<string> { System.Net.Dns.GetHostName() };
+            limits.NfsPort = _Settings.DataPlane.Nfs.Port;
+            return limits;
         }
 
         private void RequestRestart()

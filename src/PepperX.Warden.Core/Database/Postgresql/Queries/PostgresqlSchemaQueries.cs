@@ -24,7 +24,39 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
                 new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
                 new SchemaMigration(3, "Protection policies published to tenants", Version3()),
-                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4())
+                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
+                new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5())
+            };
+        }
+
+        private static List<string> Version5()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS tenantfileprotocols (\n    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    tenantguid VARCHAR(64) NOT NULL,\n    nfsenabled BOOLEAN NOT NULL DEFAULT FALSE,\n    nfstls VARCHAR(16) NOT NULL,\n    nfskerberos VARCHAR(16) NOT NULL,\n    nfskerberosminimum VARCHAR(16) NOT NULL,\n    createdutc TIMESTAMP NOT NULL,\n    lastupdateutc TIMESTAMP NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_tenantfileprotocols_tenant ON tenantfileprotocols (tenantguid)",
+                "CREATE TABLE IF NOT EXISTS posixidcounters (\n    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    tenantguid VARCHAR(64) NOT NULL,\n    nextid BIGINT NOT NULL,\n    createdutc TIMESTAMP NOT NULL,\n    lastupdateutc TIMESTAMP NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_posixidcounters_tenant ON posixidcounters (tenantguid)",
+                "CREATE TABLE IF NOT EXISTS clientcertificates (\n    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    credentialguid VARCHAR(64) NOT NULL,\n    userguid VARCHAR(64) NOT NULL,\n    name VARCHAR(256) NOT NULL,\n    thumbprint VARCHAR(64) NOT NULL,\n    subject VARCHAR(1024) NULL,\n    issuer VARCHAR(1024) NULL,\n    serialnumber VARCHAR(128) NULL,\n    notbeforeutc TIMESTAMP NOT NULL,\n    notafterutc TIMESTAMP NOT NULL,\n    certificatepem TEXT NULL,\n    active BOOLEAN NOT NULL DEFAULT TRUE,\n    lastusedutc TIMESTAMP NULL,\n    createdutc TIMESTAMP NOT NULL,\n    lastupdateutc TIMESTAMP NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_clientcertificates_guid ON clientcertificates (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_clientcertificates_thumbprint ON clientcertificates (thumbprint)",
+                "CREATE INDEX IF NOT EXISTS ix_clientcertificates_tenant_created ON clientcertificates (tenantguid, createdutc, id)",
+                "CREATE INDEX IF NOT EXISTS ix_clientcertificates_credential ON clientcertificates (tenantguid, credentialguid, createdutc, id)",
+                "CREATE TABLE IF NOT EXISTS kerberosrealms (\n    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    realm VARCHAR(255) NOT NULL,\n    kdcs TEXT NULL,\n    mappingrule VARCHAR(32) NOT NULL,\n    mappingdomain VARCHAR(255) NULL,\n    keytabencrypted TEXT NULL,\n    keytabentries TEXT NULL,\n    keytabuploadedutc TIMESTAMP NULL,\n    active BOOLEAN NOT NULL DEFAULT TRUE,\n    createdutc TIMESTAMP NOT NULL,\n    lastupdateutc TIMESTAMP NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_kerberosrealms_guid ON kerberosrealms (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_kerberosrealms_realm ON kerberosrealms (realm)",
+                "CREATE INDEX IF NOT EXISTS ix_kerberosrealms_tenant_created ON kerberosrealms (tenantguid, createdutc, id)",
+                "CREATE TABLE IF NOT EXISTS kerberosprincipalmaps (\n    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    tenantguid VARCHAR(64) NOT NULL,\n    realmguid VARCHAR(64) NOT NULL,\n    principal VARCHAR(512) NOT NULL,\n    userguid VARCHAR(64) NOT NULL,\n    createdutc TIMESTAMP NOT NULL,\n    lastupdateutc TIMESTAMP NOT NULL\n)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_kerberosprincipalmaps_guid ON kerberosprincipalmaps (guid)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_kerberosprincipalmaps_principal ON kerberosprincipalmaps (realmguid, principal)",
+                "CREATE INDEX IF NOT EXISTS ix_kerberosprincipalmaps_realm_created ON kerberosprincipalmaps (tenantguid, realmguid, createdutc, id)",
+                "CREATE INDEX IF NOT EXISTS ix_kerberosprincipalmaps_user ON kerberosprincipalmaps (tenantguid, userguid)",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS posixuid BIGINT NULL",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS posixgid BIGINT NULL",
+                "CREATE INDEX IF NOT EXISTS ix_users_tenant_posixuid ON users (tenantguid, posixuid)",
+                "ALTER TABLE credentials ADD COLUMN IF NOT EXISTS posixuid BIGINT NULL",
+                "ALTER TABLE credentials ADD COLUMN IF NOT EXISTS posixgid BIGINT NULL",
+                "CREATE INDEX IF NOT EXISTS ix_credentials_tenant_posixuid ON credentials (tenantguid, posixuid)"
             };
         }
 

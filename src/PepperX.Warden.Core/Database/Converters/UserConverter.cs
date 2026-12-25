@@ -33,6 +33,8 @@ namespace PepperX.Warden.Core.Database.Converters
             obj.Active = RowReader.GetBoolean(row, "active");
             obj.CreatedUtc = RowReader.GetDateTime(row, "createdutc");
             obj.LastUpdateUtc = RowReader.GetDateTime(row, "lastupdateutc");
+            obj.PosixUid = RowReader.GetNullableInt64(row, "posixuid");
+            obj.PosixGid = RowReader.GetNullableInt64(row, "posixgid");
             return obj;
         }
 
@@ -60,7 +62,9 @@ namespace PepperX.Warden.Core.Database.Converters
                 .With("isprotected", obj.IsProtected)
                 .With("active", obj.Active)
                 .With("createdutc", obj.CreatedUtc)
-                .With("lastupdateutc", obj.LastUpdateUtc);
+                .With("lastupdateutc", obj.LastUpdateUtc)
+                .With("posixuid", obj.PosixUid)
+                .With("posixgid", obj.PosixGid);
         }
     }
 }

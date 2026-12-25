@@ -80,6 +80,8 @@ namespace PepperX.Warden.Core.Database.Mysql.Implementations
             batch.Add(new SqlStatement(MysqlUserQueries.Cascade5).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(MysqlUserQueries.Cascade6).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(MysqlUserQueries.Cascade7).With("guid", id).With("tenantguid", tenantId));
+            batch.Add(new SqlStatement(MysqlUserQueries.Cascade8).With("guid", id).With("tenantguid", tenantId));
+            batch.Add(new SqlStatement(MysqlUserQueries.Cascade9).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(MysqlUserQueries.Delete).With("guid", id).With("tenantguid", tenantId));
             batch.Add(MysqlAuthzVersionQueries.IncrementStatement(existing.TenantId));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);

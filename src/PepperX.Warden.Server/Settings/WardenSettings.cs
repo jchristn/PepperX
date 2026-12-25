@@ -85,6 +85,12 @@ namespace PepperX.Warden.Server.Settings
         public ScriptingSettings Scripting { get { return _Scripting; } set { _Scripting = value ?? new ScriptingSettings(); } }
 
         /// <summary>
+        /// File protocols through Warden, system-wide: the NFS methods tenants may use, mode bits, and the POSIX id range
+        /// (FILE_PROTOCOLS_PLAN.md FP9). Live. Never null.
+        /// </summary>
+        public FilesSettings Files { get { return _Files; } set { _Files = value ?? new FilesSettings(); } }
+
+        /// <summary>
         /// Settings paths set by environment variables (for example <c>Database.Type</c>), reported by the settings
         /// API. Not stored in the file. Never null.
         /// </summary>
@@ -106,5 +112,6 @@ namespace PepperX.Warden.Server.Settings
         private ShutdownSettings _Shutdown = new ShutdownSettings();
         private BootstrapSettings _Bootstrap = new BootstrapSettings();
         private ScriptingSettings _Scripting = new ScriptingSettings();
+        private FilesSettings _Files = new FilesSettings();
     }
 }

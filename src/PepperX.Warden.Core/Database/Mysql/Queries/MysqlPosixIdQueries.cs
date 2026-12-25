@@ -1,0 +1,33 @@
+namespace PepperX.Warden.Core.Database.Mysql.Queries
+{
+    /// <summary>
+    /// Mysql SQL for <c>posixidcounters</c> and the POSIX columns of <c>users</c> and <c>credentials</c> (FILE_PROTOCOLS_PLAN.md FP9). Parameters are named after columns.
+    /// </summary>
+    public static class MysqlPosixIdQueries
+    {
+        /// <summary>
+        /// Take the tenant's next counter value (read back with <see cref="Current"/> in the same transaction).
+        /// </summary>
+        public const string Next = "INSERT INTO posixidcounters (tenantguid, nextid, createdutc, lastupdateutc) VALUES (@tenantguid, 1, @now, @now) AS incoming ON DUPLICATE KEY UPDATE nextid = posixidcounters.nextid + 1, lastupdateutc = incoming.lastupdateutc";
+
+        /// <summary>
+        /// The tenant's counter.
+        /// </summary>
+        public const string Current = "SELECT nextid FROM posixidcounters WHERE tenantguid = @tenantguid";
+
+        /// <summary>
+        /// Users and credentials of a tenant with a uid.
+        /// </summary>
+        public const string UidHolders = "SELECT guid FROM users WHERE tenantguid = @tenantguid AND posixuid = @uid UNION ALL SELECT guid FROM credentials WHERE tenantguid = @tenantguid AND posixuid = @uid";
+
+        /// <summary>
+        /// Set a user's ids.
+        /// </summary>
+        public const string SetUser = "UPDATE users SET posixuid = @posixuid, posixgid = @posixgid WHERE tenantguid = @tenantguid AND guid = @guid";
+
+        /// <summary>
+        /// Set a credential's ids.
+        /// </summary>
+        public const string SetCredential = "UPDATE credentials SET posixuid = @posixuid, posixgid = @posixgid WHERE tenantguid = @tenantguid AND guid = @guid";
+    }
+}

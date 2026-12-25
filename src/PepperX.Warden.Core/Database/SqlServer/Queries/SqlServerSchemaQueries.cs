@@ -26,7 +26,39 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
                 new SchemaMigration(1, "Initial schema: identity, RBAC, audit, request history, containers, sessions, leases", Version1()),
                 new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
                 new SchemaMigration(3, "Protection policies published to tenants", Version3()),
-                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4())
+                new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
+                new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5())
+            };
+        }
+
+        private static List<string> Version5()
+        {
+            return new List<string>
+            {
+                "IF OBJECT_ID(N'tenantfileprotocols', N'U') IS NULL CREATE TABLE tenantfileprotocols (\n    id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n    tenantguid NVARCHAR(64) NOT NULL,\n    nfsenabled BIT NOT NULL DEFAULT 0,\n    nfstls NVARCHAR(16) NOT NULL,\n    nfskerberos NVARCHAR(16) NOT NULL,\n    nfskerberosminimum NVARCHAR(16) NOT NULL,\n    createdutc DATETIME2(7) NOT NULL,\n    lastupdateutc DATETIME2(7) NOT NULL\n)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_tenantfileprotocols_tenant' AND object_id = OBJECT_ID(N'tenantfileprotocols')) CREATE UNIQUE INDEX ux_tenantfileprotocols_tenant ON tenantfileprotocols (tenantguid)",
+                "IF OBJECT_ID(N'posixidcounters', N'U') IS NULL CREATE TABLE posixidcounters (\n    id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n    tenantguid NVARCHAR(64) NOT NULL,\n    nextid BIGINT NOT NULL,\n    createdutc DATETIME2(7) NOT NULL,\n    lastupdateutc DATETIME2(7) NOT NULL\n)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_posixidcounters_tenant' AND object_id = OBJECT_ID(N'posixidcounters')) CREATE UNIQUE INDEX ux_posixidcounters_tenant ON posixidcounters (tenantguid)",
+                "IF OBJECT_ID(N'clientcertificates', N'U') IS NULL CREATE TABLE clientcertificates (\n    id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n    guid NVARCHAR(64) NOT NULL,\n    tenantguid NVARCHAR(64) NOT NULL,\n    credentialguid NVARCHAR(64) NOT NULL,\n    userguid NVARCHAR(64) NOT NULL,\n    name NVARCHAR(256) NOT NULL,\n    thumbprint NVARCHAR(64) NOT NULL,\n    subject NVARCHAR(1024) NULL,\n    issuer NVARCHAR(1024) NULL,\n    serialnumber NVARCHAR(128) NULL,\n    notbeforeutc DATETIME2(7) NOT NULL,\n    notafterutc DATETIME2(7) NOT NULL,\n    certificatepem NVARCHAR(MAX) NULL,\n    active BIT NOT NULL DEFAULT 1,\n    lastusedutc DATETIME2(7) NULL,\n    createdutc DATETIME2(7) NOT NULL,\n    lastupdateutc DATETIME2(7) NOT NULL\n)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_clientcertificates_guid' AND object_id = OBJECT_ID(N'clientcertificates')) CREATE UNIQUE INDEX ux_clientcertificates_guid ON clientcertificates (guid)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_clientcertificates_thumbprint' AND object_id = OBJECT_ID(N'clientcertificates')) CREATE UNIQUE INDEX ux_clientcertificates_thumbprint ON clientcertificates (thumbprint)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_clientcertificates_tenant_created' AND object_id = OBJECT_ID(N'clientcertificates')) CREATE INDEX ix_clientcertificates_tenant_created ON clientcertificates (tenantguid, createdutc, id)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_clientcertificates_credential' AND object_id = OBJECT_ID(N'clientcertificates')) CREATE INDEX ix_clientcertificates_credential ON clientcertificates (tenantguid, credentialguid, createdutc, id)",
+                "IF OBJECT_ID(N'kerberosrealms', N'U') IS NULL CREATE TABLE kerberosrealms (\n    id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n    guid NVARCHAR(64) NOT NULL,\n    tenantguid NVARCHAR(64) NOT NULL,\n    realm NVARCHAR(255) NOT NULL,\n    kdcs NVARCHAR(MAX) NULL,\n    mappingrule NVARCHAR(32) NOT NULL,\n    mappingdomain NVARCHAR(255) NULL,\n    keytabencrypted NVARCHAR(MAX) NULL,\n    keytabentries NVARCHAR(MAX) NULL,\n    keytabuploadedutc DATETIME2(7) NULL,\n    active BIT NOT NULL DEFAULT 1,\n    createdutc DATETIME2(7) NOT NULL,\n    lastupdateutc DATETIME2(7) NOT NULL\n)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_kerberosrealms_guid' AND object_id = OBJECT_ID(N'kerberosrealms')) CREATE UNIQUE INDEX ux_kerberosrealms_guid ON kerberosrealms (guid)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_kerberosrealms_realm' AND object_id = OBJECT_ID(N'kerberosrealms')) CREATE UNIQUE INDEX ux_kerberosrealms_realm ON kerberosrealms (realm)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_kerberosrealms_tenant_created' AND object_id = OBJECT_ID(N'kerberosrealms')) CREATE INDEX ix_kerberosrealms_tenant_created ON kerberosrealms (tenantguid, createdutc, id)",
+                "IF OBJECT_ID(N'kerberosprincipalmaps', N'U') IS NULL CREATE TABLE kerberosprincipalmaps (\n    id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n    guid NVARCHAR(64) NOT NULL,\n    tenantguid NVARCHAR(64) NOT NULL,\n    realmguid NVARCHAR(64) NOT NULL,\n    principal NVARCHAR(512) COLLATE Latin1_General_100_BIN2 NOT NULL,\n    userguid NVARCHAR(64) NOT NULL,\n    createdutc DATETIME2(7) NOT NULL,\n    lastupdateutc DATETIME2(7) NOT NULL\n)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_kerberosprincipalmaps_guid' AND object_id = OBJECT_ID(N'kerberosprincipalmaps')) CREATE UNIQUE INDEX ux_kerberosprincipalmaps_guid ON kerberosprincipalmaps (guid)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_kerberosprincipalmaps_principal' AND object_id = OBJECT_ID(N'kerberosprincipalmaps')) CREATE UNIQUE INDEX ux_kerberosprincipalmaps_principal ON kerberosprincipalmaps (realmguid, principal)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_kerberosprincipalmaps_realm_created' AND object_id = OBJECT_ID(N'kerberosprincipalmaps')) CREATE INDEX ix_kerberosprincipalmaps_realm_created ON kerberosprincipalmaps (tenantguid, realmguid, createdutc, id)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_kerberosprincipalmaps_user' AND object_id = OBJECT_ID(N'kerberosprincipalmaps')) CREATE INDEX ix_kerberosprincipalmaps_user ON kerberosprincipalmaps (tenantguid, userguid)",
+                "IF COL_LENGTH(N'users', N'posixuid') IS NULL ALTER TABLE users ADD posixuid BIGINT NULL",
+                "IF COL_LENGTH(N'users', N'posixgid') IS NULL ALTER TABLE users ADD posixgid BIGINT NULL",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_users_tenant_posixuid' AND object_id = OBJECT_ID(N'users')) CREATE INDEX ix_users_tenant_posixuid ON users (tenantguid, posixuid)",
+                "IF COL_LENGTH(N'credentials', N'posixuid') IS NULL ALTER TABLE credentials ADD posixuid BIGINT NULL",
+                "IF COL_LENGTH(N'credentials', N'posixgid') IS NULL ALTER TABLE credentials ADD posixgid BIGINT NULL",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_credentials_tenant_posixuid' AND object_id = OBJECT_ID(N'credentials')) CREATE INDEX ix_credentials_tenant_posixuid ON credentials (tenantguid, posixuid)"
             };
         }
 

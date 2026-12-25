@@ -77,6 +77,10 @@ namespace PepperX.Warden.Core.Database.SqlServer
             ContainerRespIndexes = new SqlServerContainerRespIndexMethods(this);
             ProtectionPolicyPublications = new SqlServerProtectionPolicyPublicationMethods(this);
             Ownership = new SqlServerOwnershipMethods(this);
+            TenantFileProtocols = new SqlServerTenantFileProtocolMethods(this);
+            PosixIds = new SqlServerPosixIdMethods(this);
+            ClientCertificates = new SqlServerClientCertificateMethods(this);
+            KerberosRealms = new SqlServerKerberosRealmMethods(this);
         }
 
         /// <inheritdoc />

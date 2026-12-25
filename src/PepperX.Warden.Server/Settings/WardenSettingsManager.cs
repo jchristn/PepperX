@@ -130,6 +130,16 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_MAX_DURATION_MS", "Scripting.MaxDurationMs", v => settings.Scripting.MaxDurationMs = ParseInt(v));
             Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_AUDIT_FUNCTION_SOURCE", "Scripting.AuditFunctionSource", v => settings.Scripting.AuditFunctionSource = ParseBool(v));
             Apply(settings, read, "PEPPERX_WARDEN_SCRIPTING_ALLOW_LOG", "Scripting.AllowLog", v => settings.Scripting.AllowLog = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_ENABLED", "DataPlane.Nfs.Enabled", v => settings.DataPlane.Nfs.Enabled = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_PORT", "DataPlane.Nfs.Port", v => settings.DataPlane.Nfs.Port = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_MOUNT_PORT", "DataPlane.Nfs.MountPort", v => settings.DataPlane.Nfs.MountPort = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_LOCK_MANAGER_PORT", "DataPlane.Nfs.LockManagerPort", v => settings.DataPlane.Nfs.LockManagerPort = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_RPCBIND_PORT", "DataPlane.Nfs.RpcBindPort", v => settings.DataPlane.Nfs.RpcBindPort = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_SERVER_HOSTNAMES", "DataPlane.Nfs.ServerHostnames", v => settings.DataPlane.Nfs.ServerHostnames = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_TLS_CERTIFICATE", "DataPlane.Nfs.PemCertificateFile", v => settings.DataPlane.Nfs.PemCertificateFile = v);
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_TLS_KEY", "DataPlane.Nfs.PemPrivateKeyFile", v => settings.DataPlane.Nfs.PemPrivateKeyFile = v);
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_CLIENT_CA", "DataPlane.Nfs.ClientCaPemFile", v => settings.DataPlane.Nfs.ClientCaPemFile = v);
+            Apply(settings, read, "PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS", "Files.AllowedNfsMethods", v => settings.Files.AllowedNfsMethods = ParseNfsMethods(v));
             string? bootstrapPassword = read("PEPPERX_WARDEN_BOOTSTRAP_PASSWORD");
             if (bootstrapPassword != null && bootstrapPassword.Length == 0)
             {
@@ -298,6 +308,20 @@ namespace PepperX.Warden.Server.Settings
             int parsed;
             if (!Int32.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)) throw new ArgumentException("must be a whole number");
             return parsed;
+        }
+
+        private static List<NfsAuthMethodEnum> ParseNfsMethods(string value)
+        {
+            List<NfsAuthMethodEnum> methods = new List<NfsAuthMethodEnum>();
+            foreach (string part in value.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                NfsAuthMethodEnum method;
+                if (String.Equals(part, "none", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Enum.TryParse(part, true, out method) || !Enum.IsDefined(method)) throw new ArgumentException("must list Tls, Kerberos, or none");
+                if (!methods.Contains(method)) methods.Add(method);
+            }
+
+            return methods;
         }
 
         private static bool ParseBool(string value)

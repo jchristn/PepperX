@@ -96,5 +96,23 @@ namespace PepperX.Warden.Core.Helpers
         /// </summary>
         /// <returns>The ID.</returns>
         public static string OwnershipId() { return Generate("own_"); }
+
+        /// <summary>
+        /// New client certificate ID (<c>ccr_</c>).
+        /// </summary>
+        /// <returns>The ID.</returns>
+        public static string ClientCertificateId() { return Generate("ccr_"); }
+
+        /// <summary>
+        /// New Kerberos realm ID (<c>krb_</c>).
+        /// </summary>
+        /// <returns>The ID.</returns>
+        public static string KerberosRealmId() { return Generate("krb_"); }
+
+        /// <summary>
+        /// New Kerberos principal mapping ID (<c>kpm_</c>).
+        /// </summary>
+        /// <returns>The ID.</returns>
+        public static string KerberosPrincipalMapId() { return Generate("kpm_"); }
     }
 }
