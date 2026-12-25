@@ -337,6 +337,20 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// The WebSocket endpoints Warden connects to directly (the nodes' object events): every listed node's, or
+        /// <see cref="NodeHostname"/> on <see cref="WebsocketsPort"/>.
+        /// </summary>
+        /// <returns>The endpoints. Never null or empty.</returns>
+        /// <exception cref="WardenConfigurationException">The node list is invalid.</exception>
+        public NodeEndpointList WebsocketEndpoints()
+        {
+            if (!HasNodeList()) return NodeEndpointList.Single(NodeHostname, WebsocketsPort);
+            List<NodeEndpoint> endpoints = new List<NodeEndpoint>();
+            foreach (BackendNode node in ResolvedNodes()) endpoints.Add(new NodeEndpoint(node.Hostname, node.WebsocketsPort));
+            return new NodeEndpointList(endpoints);
+        }
+
+        /// <summary>
         /// The RESP endpoints Warden calls directly (the shared state store): every listed node's, or
         /// <see cref="NodeHostname"/> on <see cref="RespPort"/>.
         /// </summary>

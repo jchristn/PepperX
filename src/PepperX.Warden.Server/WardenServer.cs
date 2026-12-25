@@ -303,6 +303,8 @@ namespace PepperX.Warden.Server
         private SharedStoreAuthzChannel? _AuthzChannel = null;
         private RestNodeClient? _RestNode = null;
         private NfsNodeClient? _NfsNode = null;
+        private WardenNfsFileSystem? _NfsFileSystem = null;
+        private NodeEventFeed? _NodeEvents = null;
         private RestScripts? _RestScripts = null;
         private SharedStoreContainerChannel? _ContainerChannel = null;
         private EffectivePermissionResolver? _Resolver = null;
@@ -942,7 +944,10 @@ namespace PepperX.Warden.Server
             KerberosRealmService kerberos = new KerberosRealmService(Database, new SecretProtector(secretKey));
             WardenNfsAuthenticator auth = new WardenNfsAuthenticator(Database, Authentication, FileProtocols, PosixIds, kerberos, Audit, _AuthzMonitor, () => _Settings.DataPlane.Nfs.RequireTls, _Logging);
             _NfsNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), nfs.NodeConnections, TimeSpan.FromMilliseconds(nfs.NodeTimeoutMs));
-            WardenNfsFileSystem fileSystem = new WardenNfsFileSystem(auth, Authorization, Database, _NfsNode, new WardenNfsHandleCodec(secretKey), () => _Settings.DataPlane.Nfs, () => _Settings.Files, _AuthzMonitor, _Logging);
+            _NodeEvents = new NodeEventFeed(_Settings.Backend.WebsocketEndpoints(), _Logging);
+            WardenNfsFileSystem fileSystem = new WardenNfsFileSystem(auth, Authorization, Database, _NfsNode, new WardenNfsHandleCodec(secretKey), () => _Settings.DataPlane.Nfs, () => _Settings.Files, _AuthzMonitor, _Logging, _NodeEvents);
+            _NfsFileSystem = fileSystem;
+            _NodeEvents.Start();
             Nfs = await WardenNfsFrontend.StartAsync(fileSystem, auth, nfs, _Logging, token).ConfigureAwait(false);
         }
 
@@ -951,6 +956,10 @@ namespace PepperX.Warden.Server
             WardenNfsFrontend? nfs = Nfs;
             Nfs = null;
             if (nfs != null) await nfs.DisposeAsync().ConfigureAwait(false);
+            if (_NodeEvents != null) await _NodeEvents.DisposeAsync().ConfigureAwait(false);
+            _NodeEvents = null;
+            _NfsFileSystem?.Dispose();
+            _NfsFileSystem = null;
             _NfsNode?.Dispose();
             _NfsNode = null;
         }
