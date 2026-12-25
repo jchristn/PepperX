@@ -39,5 +39,17 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>True while a rename job of the container is open (or its prefixes are not yet released).</returns>
         Task<bool> IsMovingAsync(string containerId, CancellationToken token = default);
+
+        /// <summary>
+        /// The current name of an object whose stored key may be stale: the key itself, unless it lies under an old prefix of an
+        /// open move of its container, in which case the object's path through the entry tree. One index probe when the
+        /// container has no move.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="storedKey">The key stored in the object's row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The current full key.</returns>
+        Task<string> CurrentKeyAsync(string containerId, long objectId, string storedKey, CancellationToken token = default);
     }
 }

@@ -4,6 +4,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
@@ -72,6 +73,21 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 return (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<string> CurrentKeyAsync(string containerId, long objectId, string storedKey, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (storedKey == null) throw new ArgumentNullException(nameof(storedKey));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_key_now(@cid, @oid, @k);"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.AddWithValue("oid", objectId);
+                cmd.Parameters.AddWithValue("k", RedisKeyCodec.Encode(storedKey));
+                object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return value is byte[] bytes ? RedisKeyCodec.Decode(bytes) : storedKey;
             }
         }
 

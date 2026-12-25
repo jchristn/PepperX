@@ -318,6 +318,43 @@ namespace Test.Shared.Suites
                         Check.True(renamed, "Renamed published");
                     }),
 
+                    DbTest.StackCase(SuiteId, "EventsCarryCurrentNames", "Writes by object ID and attribute changes under a moving folder publish events with the new name before the job reaches the row (FP4.9)", async (stack, ct) =>
+                    {
+                        ConcurrentQueue<ObjectEvent> events = new ConcurrentQueue<ObjectEvent>();
+                        stack.Events.AddObserver(e => events.Enqueue(e));
+                        Tree tree = await TreeAsync(stack, false, ct).ConfigureAwait(false);
+                        string c = tree.Container;
+                        await stack.Namespace.RenameAsync(c, "a", "b", false, ct).ConfigureAwait(false);
+                        long oid = tree.ObjectIds["a/z"];
+                        Check.Equal(1L, await CountAsync(stack, "SELECT count(*) FROM extents WHERE container_id = @p0 AND object_key = @p1 AND state = 'Active';", ct, tree.ContainerId, Encoding.UTF8.GetBytes("a/z")).ConfigureAwait(false), "the row still has its old stored key");
+                        while (events.TryDequeue(out ObjectEvent? _)) { }
+
+                        await stack.FileData.WriteAsync(oid, 0, Encoding.UTF8.GetBytes("Z"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                        await stack.Namespace.SetAttributesAsync(c, "b/z", new PepperX.Core.Models.FileAttributes { Mode = "0600" }, ct).ConfigureAwait(false);
+                        int seen = 0;
+                        foreach (ObjectEvent e in events)
+                        {
+                            if (e.ContainerName != c) continue;
+                            if (e.EventType != ObjectEventTypeEnum.Written && e.EventType != ObjectEventTypeEnum.MetadataUpdated) continue;
+                            Check.Equal("b/z", e.Key, e.EventType + " under the new name");
+                            seen++;
+                        }
+                        Check.True(seen >= 2, "a write and an attribute change were published (" + seen + ")");
+
+                        // Once the job has rewritten the row, the stored key is the name and no lookup is needed.
+                        await stack.Jobs.RunPendingAsync(JobKinds.Rename, ct).ConfigureAwait(false);
+                        while (events.TryDequeue(out ObjectEvent? _)) { }
+                        await stack.FileData.WriteAsync(oid, 0, Encoding.UTF8.GetBytes("Y"), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+                        bool after = false;
+                        foreach (ObjectEvent e in events)
+                        {
+                            if (e.ContainerName != c || e.EventType != ObjectEventTypeEnum.Written) continue;
+                            Check.Equal("b/z", e.Key, "written after the job");
+                            after = true;
+                        }
+                        Check.True(after, "a write after the job was published");
+                    }),
+
                     DbTest.StackCase(SuiteId, "AtomicReplace", "Rename with replace removes the target and moves the source in one transaction, in both versioning states (FP3.12)", async (stack, ct) =>
                     {
                         ConcurrentQueue<ObjectEvent> events = new ConcurrentQueue<ObjectEvent>();

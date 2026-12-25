@@ -826,6 +826,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key. On snapshot and clone events, the snapshot's name |
 | `Version` | The key's version after the change, when known |
 | `Created` | `true` on the first event of a new key |
+| `Key` | The key's current name. A change made by object ID (a write or truncation through the file data path, an attribute change) under a folder that was just renamed names the object by its new path, even while the folder's rename job is still rewriting stored keys |
 | `PreviousKey`, `PreviousKeyBase64` | Set on `Renamed` only: the key before the rename. For a key that is not valid UTF-8, `PreviousKey` is null and `PreviousKeyBase64` holds its bytes |
 | `BackupId` | Set on backup events only |
 | `SnapshotId` | Set on snapshot and clone events only: the snapshot's identifier (the C#, JavaScript, and Python SDKs expose it as `SnapshotId` / `snapshotId` / `snapshot_id`, and an event type an SDK does not know parses as unknown instead of being dropped) |

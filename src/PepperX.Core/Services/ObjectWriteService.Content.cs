@@ -130,7 +130,7 @@ namespace PepperX.Core.Services
                     EventType = ObjectEventTypeEnum.MetadataUpdated,
                     ContainerId = container.Id,
                     ContainerName = container.Name,
-                    Key = updated.Key,
+                    Key = EventKey(key, updated.Key),
                     ExtentId = updated.Id,
                     SizeBytes = updated.SizeBytes,
                     ExpiresUtc = updated.ExpiresUtc,
@@ -261,6 +261,22 @@ namespace PepperX.Core.Services
             }
         }
 
+        // An event names an object by its current name (FP4.9, F25). A row found by object ID carries its stored key, which can
+        // lag behind a folder rename until the rename job reaches it; only then is the entry tree asked. A key the caller gave
+        // is already current.
+        private async Task<string> CurrentKeyAsync(Container container, long objectId, string storedKey, CancellationToken token)
+        {
+            if (objectId <= 0 || _Db.RenameJobs == null) return storedKey;
+            return await _Db.RenameJobs.CurrentKeyAsync(container.Id, objectId, storedKey, token).ConfigureAwait(false);
+        }
+
+        // The caller's key is current; the stored key differs from it only in case (a case-insensitive container keeps the
+        // spelling of the first write) or because a rename job has not reached the row yet.
+        private static string EventKey(string requested, string stored)
+        {
+            return String.Equals(requested, stored, StringComparison.OrdinalIgnoreCase) ? stored : requested;
+        }
+
         /// <summary>
         /// The current string row of an object, by its ID.
         /// </summary>
@@ -373,12 +389,13 @@ namespace PepperX.Core.Services
                     }
                     else if (options.EventCommand != null && _Events != null && _Events.Active)
                     {
+                        string eventKey = await CurrentKeyAsync(container, objectId, key, token).ConfigureAwait(false);
                         _Events.Publish(new PepperX.Core.Events.ObjectEvent
                         {
                             EventType = ObjectEventTypeEnum.Written,
                             ContainerId = container.Id,
                             ContainerName = container.Name,
-                            Key = key,
+                            Key = eventKey,
                             ExtentId = row.Id,
                             SizeBytes = row.SizeBytes,
                             ExpiresUtc = row.ExpiresUtc,
@@ -388,9 +405,10 @@ namespace PepperX.Core.Services
                             TimestampUtc = DateTime.UtcNow
                         });
                     }
-                    else
+                    else if (_Events != null && _Events.Active)
                     {
-                        _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, row.Id, row.SizeBytes, row.ExpiresUtc);
+                        string eventKey = await CurrentKeyAsync(container, objectId, key, token).ConfigureAwait(false);
+                        _Events.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, eventKey, row.Id, row.SizeBytes, row.ExpiresUtc);
                     }
                     if (row.ContentForm == ContentFormEnum.Pieces && !options.KeepIdentity) PieceListCommitted?.Invoke(row.ObjectId);
                     // F21: inline content lives only in the row and its manifest record, so the record is on the storage nodes
