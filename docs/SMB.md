@@ -164,6 +164,9 @@ net use S: \\pepperx.example.com\shop /user:alice *
 
 `smbclient //pepperx.example.com/shop -U alice -m SMB3` lists and copies without mounting.
 
+A guest signs in with the user name `guest` and any password (`smbclient //pepperx.example.com/shop -U 'guest%'`), on a
+share with guest access while `Smb.AllowGuest` is true.
+
 ## Durability
 
 SMB on PepperX follows the rules a Windows file server follows (F22):
@@ -303,5 +306,6 @@ source (connections, sessions, commands, storage calls) are exported with the co
   (share modes, oplock breaks, and a killed controller's opens released after its lease).
 - The SMB file tree writer (`smb` in `FileTreeWriters`) seeds containers for the object-view and client-matrix suites
   through an SMB client.
-- `tests/files/smb/` runs smbtorture, `mount.cifs` with pjdfstest, and `smbclient` in Docker against a controller, with
-  the expected failures and their reasons.
+- `tests/files/smb/` runs smbtorture, `mount.cifs` with pjdfstest, `smbclient`, and cross-protocol checks in Docker
+  against a controller, with the expected failures and their reasons. Its README lists the latest results and the known
+  gaps (no SMB2 replay flag in OpenCIFS 0.3.1, 64 credits, allocation size not kept, parent folder times).
