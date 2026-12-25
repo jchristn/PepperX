@@ -1939,7 +1939,8 @@ namespace PepperX.Core.Database.Postgresql
             string? etag = null;
             if (carryFrom != null && carryFrom.ValueType == ValueTypeEnum.String)
             {
-                contentType = carryFrom.ContentType;
+                // FP3.12: content written to a symbolic link makes it an ordinary file, so the link's content type does not carry over.
+                if (!String.Equals(carryFrom.ContentType, PostgresqlSymlinkSchema.SymlinkContentType, StringComparison.Ordinal)) contentType = carryFrom.ContentType;
                 Extent carried = carryFrom;
                 if (_StagedById.TryGetValue(carryFrom.Id, out StagedObjectWrite? prior))
                 {

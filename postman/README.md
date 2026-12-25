@@ -85,8 +85,8 @@ later folders depend on.
   and `KeyBase64` naming different bytes and invalid base64 refused with `400` (the same bytes in both
   are accepted), the empty key with `"Key": ""` and a null `Key` running keyless, a transaction watching a binary key (committed and aborted), object
   write, read, and metadata with `?keyBase64=` (standard and URL-safe) and with `?key=` octets
-  (`bo%2F%FF`), the object routes refusing the empty key with `400` ("The empty key is reachable only
-  over RESP and the command interface."), and a listing showing `Key` null plus `KeyBase64` and
+  (`bo%2F%FF`), the object routes refusing the empty key with `400` ("Keys must be file paths, so the empty
+  key is refused on every protocol."), and a listing showing `Key` null plus `KeyBase64` and
   `"Key": ""`. The folder deletes the keys it writes. It needs a server with binary key support
   (0.2.0, Phase M24); an older build fails these requests.
 - **Versioning**: object versioning in its own container, `{{container}}-versions` (see

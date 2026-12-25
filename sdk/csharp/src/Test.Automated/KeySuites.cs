@@ -37,7 +37,7 @@ namespace PepperX.Sdk.Test.Automated
 
         #region Private-Members
 
-        private const string EmptyKeyMessage = "The empty key is reachable only over RESP and the command interface.";
+        private const string EmptyKeyMessage = "Keys must be file paths, so the empty key is refused on every protocol.";
 
         private static readonly JsonSerializerOptions _Json = new JsonSerializerOptions
         {

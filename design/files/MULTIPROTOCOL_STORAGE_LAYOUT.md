@@ -397,22 +397,29 @@ attributes and `content_form` `None`. A symlink is an object whose inline conten
 
 ```sql
 CREATE TABLE entries (
-    entry_id     bigint      PRIMARY KEY DEFAULT nextval('entry_id_seq'),
-    container_id varchar(64) NOT NULL,
-    parent_id    bigint      NOT NULL,          -- object ID of the directory, or the container's root_object_id
-    name         bytea       NOT NULL,          -- one path component, 1 to 255 bytes, no '/' and no NUL
-    kind         smallint    NOT NULL,          -- File, Directory, Symlink, Structured, DeleteMarker
-    object_id    bigint      NOT NULL,
-    sort_name    bytea       GENERATED ALWAYS AS (CASE WHEN kind = 1 THEN name || '\x2f'::bytea ELSE name END) STORED,
-    folded_name  bytea,                         -- case-insensitive containers only (F14)
-    is_explicit  boolean     NOT NULL DEFAULT true,
-    created_utc  timestamptz NOT NULL DEFAULT now()
+    entry_id       bigint      PRIMARY KEY DEFAULT nextval('entry_id_seq'),
+    container_id   varchar(64) NOT NULL,
+    parent_id      bigint      NOT NULL,        -- object ID of the directory, or the container's root_object_id
+    name           bytea       NOT NULL,        -- one path component, 1 to 255 bytes, no '/' and no NUL
+    kind           smallint    NOT NULL,        -- 1 File, 2 Directory, 3 Symlink, 4 Structured
+    is_marker      boolean     NOT NULL DEFAULT false,  -- a marker entry a versioned container leaves (6.12)
+    object_id      bigint      NOT NULL,
+    sort_name      bytea       GENERATED ALWAYS AS (CASE WHEN kind = 2 THEN name || '\x2f'::bytea ELSE name END) STORED,
+    folded_name    bytea,                       -- case-insensitive containers only (F14)
+    symlink_target bytea,                       -- kind 3 only
+    created_utc    timestamptz NOT NULL DEFAULT now(),
+    CHECK (kind BETWEEN 1 AND 4)
 );
-CREATE UNIQUE INDEX ux_entries_name   ON entries (container_id, parent_id, name);
+CREATE UNIQUE INDEX ux_entries_live   ON entries (container_id, parent_id, name) WHERE NOT is_marker;
+CREATE UNIQUE INDEX ux_entries_marker ON entries (container_id, parent_id, name, (kind = 2)) WHERE is_marker;
 CREATE INDEX        ix_entries_order  ON entries (container_id, parent_id, sort_name);
-CREATE INDEX        ix_entries_object ON entries (container_id, object_id);
-CREATE UNIQUE INDEX ux_entries_folded ON entries (container_id, parent_id, folded_name) WHERE folded_name IS NOT NULL;
+CREATE INDEX        ix_entries_object ON entries (object_id, entry_id);
+CREATE UNIQUE INDEX ux_entries_folded ON entries (container_id, parent_id, folded_name) WHERE folded_name IS NOT NULL AND NOT is_marker;
 ```
+
+The kind numbers are `PostgresqlNamespaceSchema.KindFile` (1), `KindDirectory` (2), `KindSymlink` (3), and
+`KindStructured` (4). A delete marker is not a kind: it is the `is_marker` flag on an entry of the kind the name had,
+because the keys `a` and `a/` are different S3 keys and each can have a history under the same name.
 
 - One name in one directory refers to one object. Two entries for the same object are a hard link; `nlink` counts them.
   A directory has exactly one entry.
@@ -423,14 +430,14 @@ CREATE UNIQUE INDEX ux_entries_folded ON entries (container_id, parent_id, folde
 - A case-insensitive container fills `folded_name` and its unique index refuses two names that differ only in case, on
   every protocol (F14).
 - `entry_id` is the NFS `READDIR` cookie ([7.3](#73-nfs-read-and-readdir)).
-- `DeleteMarker` entries are what a versioned container leaves under a name that was deleted or renamed away
-  ([6.12](#612-delete)).
+- Marker entries (`is_marker` true) are what a versioned container leaves under a name that was deleted
+  ([6.12](#612-delete)). They are never listed as live names and never block a new live name.
 
 **Implicit and explicit directories.** Writing `a/b/c.txt` over S3 when `a` does not exist creates the directories `a`
 and `a/b` as objects with entries, because a file needs a parent. S3 clients do not expect those directories to appear
 as objects of their own, and they do not today: a listing of a bucket filled by an S3 sync client shows only the files.
-So a directory created that way has `is_explicit` false and never appears as a key in an object listing; it is removed
-again when an object-protocol delete leaves it empty, as S3 "folders" vanish. A directory created by `mkdir`, by SMB, by
+So a directory created that way has an entry but no `extents` row of its own (no key `dir/`), and never appears as a
+key in an object listing; it is removed again when an object-protocol delete leaves it empty, as S3 "folders" vanish. A directory created by `mkdir`, by SMB, by
 the filesystem API, or by an S3 `PutObject` of a zero-byte key ending in `/` is explicit: it is listed as `dir/` with
 size 0, as such keys are today, and it stays until it is removed. When a file protocol removes the last entry of an
 implicit directory, the directory becomes explicit instead of vanishing, so a file client never sees its directory
@@ -445,15 +452,16 @@ A key is resolved one component at a time from the root.
 **Warm:** each controller keeps an entry cache keyed by `(container_id, parent_id, name)`. A hit costs a dictionary
 lookup per component. The cache is invalidated through `ObjectEventBus` whenever an entry changes on any controller.
 
-**Cold:** one query resolves the whole path, one indexed probe of `ux_entries_name` per component:
+**Cold:** one query resolves the whole path, one indexed probe of `ux_entries_live` per component:
 
 ```sql
 WITH RECURSIVE walk (depth, object_id, kind) AS (
-    SELECT 0, c.root_object_id, 1::smallint FROM containers c WHERE c.id = @cid
+    SELECT 0, c.root_object_id, 2::smallint FROM containers c WHERE c.id = @cid
   UNION ALL
     SELECT w.depth + 1, e.object_id, e.kind
     FROM walk w
     JOIN entries e ON e.container_id = @cid AND e.parent_id = w.object_id AND e.name = (@parts::bytea[])[w.depth + 1]
+        AND NOT e.is_marker
     WHERE w.depth < cardinality(@parts::bytea[])
 )
 SELECT w.depth, w.object_id, w.kind, v.*
@@ -721,7 +729,7 @@ sequenceDiagram
 |---|---|
 | Intent | `extents` `ext_mz3a1a10_Qf4Rp8Lt2Wn` (`ext_q`): `Pending`, container `ctr_P` |
 | Shards | Three shard files of `ext_q`, each with the PXE1 header (`Role` `Object`, `ObjectId` 2002, `Key` `reports/q4.pdf`, `ChangeCounter` 1, POSIX defaults), 1,048,576 payload bytes, one shard chunk with its CRC32C |
-| Commit | `extents` row for directory 2001: `Active`, `value_type` `Directory`, `content_form` `None`, mode 0755. `entries` (root, `reports`, Directory, 2001, `is_explicit` false). `entries` (2001, `q4.pdf`, File, 2002). `ext_q` becomes `Active`, `object_id` 2002, `content_form` `Extent`, `size_bytes` 1,048,576, `md5`, `sha256`, mode 0644. `manifest_queue`: one record for directory 2001 |
+| Commit | `extents` row for directory 2001: `Active`, `value_type` `Directory`, `content_form` `None`, mode 0755. `entries` (root, `reports`, Directory, 2001; implicit: no key `reports/`). `entries` (2001, `q4.pdf`, File, 2002). `ext_q` becomes `Active`, `object_id` 2002, `content_form` `Extent`, `size_bytes` 1,048,576, `md5`, `sha256`, mode 0644. `manifest_queue`: one record for directory 2001 |
 | Not written | No piece rows. No manifest record for 2002: its extent header is its record |
 
 That is today's write with two additions: the directory rows the first key in `reports` needs, and the entry. A second
@@ -1197,10 +1205,11 @@ copies could end up depending on an extent kept once, or in RAM. **Open for FP0.
    clients rename an open file to `.nfsXXXX` themselves and remove it later. As built (FP3.11), the version row moves to
    a state of its own, `Unlinked`, rather than staying `Active`: see [6.12.1](#6121-unlink-while-open-as-built).
 
-**In a versioned container**, deleting the last entry leaves a `DeleteMarker` entry under the name, still pointing at the
+**In a versioned container**, deleting the last entry leaves a marker entry (`is_marker`) under the name, still pointing at the
 object, and adds a delete-marker version row to the object, as today, so `ListObjectVersions` and
 `GetObject?versionId=` by the old key keep working, and a later `PutObject` to the key continues the object's history.
-Renaming a file away leaves a `DeleteMarker` entry the same way.
+Renaming a file away moves its versions and markers with it (FP3.8): its history is listed under the new name and
+nothing is left under the old one.
 
 **Open for FP0.3 review (OQ15):** the plan's rule that versions follow the object and marker entries point at it
 leaves four cases unsaid. This draft decides them as follows:
@@ -1384,9 +1393,9 @@ The full keys in S3 byte order are `a-b`, `a.txt`, `a/c`, `a0`, `img/`, `z/y/x.t
 entries at a time through `ix_entries_order`:
 
 ```sql
-SELECT name, kind, object_id, is_explicit
+SELECT name, kind, object_id
 FROM entries
-WHERE container_id = @cid AND parent_id = @dir AND sort_name > @after AND kind <> 4  -- not DeleteMarker
+WHERE container_id = @cid AND parent_id = @dir AND sort_name > @after AND NOT is_marker
 ORDER BY sort_name
 LIMIT @n;
 ```
@@ -1406,7 +1415,7 @@ LIMIT @n;
   directory of the path after the component, from the deepest up.
 - A prefix that ends inside a name selects a `sort_name` range in the deepest directory it names.
 - A delimiter other than `/` walks the tree and rolls up as `S3ProtocolHandler` does today.
-- `ListObjectVersions` walks the same way, including `DeleteMarker` entries, and lists each object's version rows.
+- `ListObjectVersions` walks the same way, including marker entries (`is_marker`), and lists each object's version rows.
 
 **What it costs.** A page costs one query per directory the walk enters. For a flat container (one directory, a million
 keys) a page is one query, about what it costs today. For a deep, narrow tree (many directories of a few files each) a
@@ -1476,7 +1485,7 @@ leases as above. The version row is kept (`Retained`) as long as the snapshot ex
 Listing a snapshot is today's key-ordered scan of `snapshot_entries`, which is already in byte order because it stores
 full keys. NFS `.snapshot` and SMB Previous Versions (FP25) resolve a path to a full key and read the same entry.
 
-**An old version.** `GET ...?versionId=` resolves the key to its entry (live or `DeleteMarker`), the entry to the
+**An old version.** `GET ...?versionId=` resolves the key to its entry (live or a marker), the entry to the
 object, and the object to the version row with that `version_id`. A `Noncurrent` row keeps its own pieces, so an old
 version of a file edited over NFS reads exactly as it was committed, sharing every unchanged range with the current one.
 

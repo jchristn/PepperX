@@ -16,7 +16,8 @@ namespace Test.Shared.Suites
     /// overlong and a surrogate encoding, a truncated sequence, valid two- to four-byte characters, and whitespace).
     /// Since 0.7.0 a key is a file path (FILE_PROTOCOLS_PLAN.md F15) and cannot hold NUL, so the scripts that wrote keys
     /// holding NUL use <c>\x1f</c> in its place; T-BIN-13 checks that NUL keys are refused. T-BIN-45B (NOGROUP errors for
-    /// missing keys) and T-BIN-60 (COMMAND GETKEYS) still name NUL keys, since neither writes them.
+    /// missing keys) and T-BIN-60 (COMMAND GETKEYS) still name NUL keys: F15 refuses a key at write, and neither case writes
+    /// one, so PepperX answers exactly as Redis does in both modes (FP3.12 ran both against redis:8.12.1, RESP2 and RESP3).
     /// Memory mode is binary-correct after M24-02; Durable mode after M24-04, which stores keys as <c>bytea</c>.
     /// T-BIN-94 (M24-13) runs the differential fuzzer with its binary key alphabet over every fixed seed.
     /// </summary>

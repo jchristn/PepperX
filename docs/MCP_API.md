@@ -249,9 +249,9 @@ The smoke test in [`docker/smoke/smoke.py`](../docker/smoke/smoke.py) shows the 
 Every object tool that takes `key` also takes `keyBase64`, the key bytes in base64 (standard or URL-safe
 alphabet), for a key that is not valid UTF-8; with both, they must name the same bytes. The schemas
 require only `container` and declare `key` and `keyBase64` as string or `null`; a call with neither is a
-tool error (`key or keyBase64 is required.`). The object tools cannot address the empty key `""` and refuse
-it with a tool error (`The empty key is reachable only over RESP and the command interface.`); use
-`pepperx_command` for it, as the `key` description says. See
+tool error (`key or keyBase64 is required.`). The object tools refuse the empty key `""` with a tool error
+(`Keys must be file paths, so the empty key is refused on every protocol.`); since 0.7.0 (F15)
+`pepperx_command` refuses a write to it too, as RESP does. See
 [binary keys and the empty key](#binary-keys-and-the-empty-key).
 
 ### Object attributes
@@ -475,13 +475,12 @@ Keys are byte strings, as in Redis, and follow the REST rules
   `pepperx_command`, and in each `watch` and `commands` entry of `pepperx_transaction`. `key` and
   `keyBase64` that name different keys, or `keyBase64` that is not valid base64, fail with a tool error.
 - Results that carry such a key have `Key` null and `KeyBase64` with its bytes.
-- `pepperx_command` and `pepperx_transaction` accept the empty key as `"key": ""`; an absent or null
-  `key` means a keyless command. The object tools refuse `""` with a tool error that points to
-  `pepperx_command`.
+- `"key": ""` on `pepperx_command` and `pepperx_transaction` names the empty key; an absent or null
+  `key` means a keyless command. Keys must be file paths (F15), so a command that writes the empty key
+  is refused (`InvalidKey`), and the object tools refuse `""` with a tool error.
 
 ```json
 { "container": "app", "keyBase64": "dXNlcjr/AA==", "command": "GET" }
-{ "container": "app", "key": "", "command": "SET", "arguments": ["v"] }
 ```
 
 ---

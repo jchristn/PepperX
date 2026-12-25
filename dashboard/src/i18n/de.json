@@ -1053,7 +1053,7 @@
     "binaryHint": "Dieser Schlüssel ist kein gültiger UTF-8-Text. Er wird in der Anführungszeichenform von redis-cli angezeigt und über sein Base64 (keyBase64) adressiert.",
     "empty": "leerer Schlüssel",
     "emptyHint": "Der leere Schlüssel \"\" ist ein gültiger Schlüssel, erreichbar über RESP und die Befehlsschnittstelle.",
-    "emptyActionHint": "Der leere Schlüssel ist nur über RESP und die Befehlsschnittstelle erreichbar. Verwenden Sie die Befehlskonsole, die \"Key\": \"\" sendet.",
+    "emptyActionHint": "Schlüssel müssen Dateipfade sein, daher wird der leere Schlüssel von jedem Protokoll abgelehnt.",
     "openConsole": "In der Konsole öffnen",
     "consoleHint": "Schlüssel und Argumente wie in redis-cli in Anführungszeichen setzen: \"\\xff\\x00\" sendet Rohbytes und \"\" ist der leere Schlüssel."
   },

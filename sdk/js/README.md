@@ -466,12 +466,13 @@ Helpers: `formatKey` (redis-cli quoted form for display), `keyOf` (the key to pa
 `keyToBytes`, `keyBytesToText` (null when not valid UTF-8), `isTextKey`, `isEmptyKey`, `readKey`,
 `keyToWire`, `keyToQuery`, and `EMPTY_KEY_MESSAGE`.
 
-Where the empty key works: the command interface (`executeCommand`, `executeCommandRequest`,
-`executeTransaction`, the convenience wrappers) over REST and WebSockets. The object methods
-(`writeObject`, `readObject`, `readObjectMetadata`, `updateExpiry`, `deleteObject`, `readValue`,
-`writeValue`, and their WebSocket forms) cannot address it: the server answers 400 with
-"The empty key is reachable only over RESP and the command interface." and the SDK raises a
-`PepperXError` carrying that message. Listings still return the empty key, as `key: ""`.
+Keys must be file paths (F15), so the server refuses the empty key on every protocol. On the
+command interface (`executeCommand`, `executeCommandRequest`, `executeTransaction`, the convenience
+wrappers) `""` still names it, distinct from a keyless command, and a command that writes it fails
+with `InvalidKey`. The object methods (`writeObject`, `readObject`, `readObjectMetadata`,
+`updateExpiry`, `deleteObject`, `readValue`, `writeValue`, and their WebSocket forms) get a 400 with
+"Keys must be file paths, so the empty key is refused on every protocol." and the SDK raises a
+`PepperXError` carrying that message.
 
 Over the command interface, replies that hold keys (`SCAN`, `KEYS`, `FT.SEARCH` ids) arrive base64
 when any key in them is binary; read them with `asBytes()`.

@@ -1053,7 +1053,7 @@
     "binaryHint": "Esta clave no es texto UTF-8 válido. Se muestra en la forma entrecomillada de redis-cli y se direcciona por su base64 (keyBase64).",
     "empty": "clave vacía",
     "emptyHint": "La clave vacía \"\" es una clave válida, accesible por RESP y la interfaz de comandos.",
-    "emptyActionHint": "La clave vacía solo es accesible por RESP y la interfaz de comandos. Use la consola de comandos, que envía \"Key\": \"\".",
+    "emptyActionHint": "Las claves deben ser rutas de archivo, por lo que la clave vacía se rechaza en todos los protocolos.",
     "openConsole": "Abrir en la consola",
     "consoleHint": "Entrecomille claves y argumentos como en redis-cli: \"\\xff\\x00\" envía bytes sin procesar y \"\" es la clave vacía."
   },

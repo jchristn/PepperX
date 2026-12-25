@@ -27,7 +27,7 @@ namespace PepperX.Core.Memory
     /// lock-free. This type is thread-safe.
     /// </para>
     /// </summary>
-    public sealed class MemoryStore : IDisposable
+    public sealed partial class MemoryStore : IDisposable
     {
         #region Public-Members
 

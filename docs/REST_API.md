@@ -117,13 +117,14 @@ value returns:
 ```json
 {
   "Error": "BadRequest",
-  "Message": "The empty key is reachable only over RESP and the command interface.",
+  "Message": "Keys must be file paths, so the empty key is refused on every protocol.",
   "StatusCode": 400
 }
 ```
 
-Use [`/command`](#post-v10containerscontainercommandkeykey) with `"Key": ""` to read, write, or delete
-it. Listings and searches still return it, as `"Key": ""`.
+Since 0.7.0 (F15) the empty key is refused on every protocol, RESP and the command interface included:
+it cannot be a file path. The upgrade renamed an empty key stored by 0.6.x to `_` and recorded it in
+`GET /v1.0/admin/key-renames`, so listings and searches no longer return it.
 
 **Order.** Listings ordered by key (`KeyAscending`, `KeyDescending`) use unsigned byte order in both
 modes, as Redis and PostgreSQL `bytea` do: uppercase sorts before lowercase, and `""` sorts first. The
@@ -1527,9 +1528,9 @@ multi-key commands (`SMOVE`, `ZUNIONSTORE`, `LMOVE`, `RENAME`) are ordinary argu
 the same container.
 
 **Binary keys and the empty key.** A key that is not valid UTF-8 goes in `KeyBase64` or
-`?keyBase64=`. The empty key is `"Key": ""` (or `"KeyBase64": ""`, or an empty `?keyBase64=`), which the
-command interface accepts, unlike the object routes. An empty `?key=` means no key, so it never names
-the empty key:
+`?keyBase64=`. The empty key is `"Key": ""` (or `"KeyBase64": ""`, or an empty `?keyBase64=`); since 0.7.0 (F15) a
+command that writes it is refused with `400 InvalidKey`, as on every protocol, and a read finds nothing.
+An empty `?key=` means no key, so it never names the empty key:
 
 ```bash
 curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command' \
@@ -1549,11 +1550,10 @@ UTF-8 does.
 container-wide `KEYS`, `SCAN`, `DBSIZE`, `RANDOMKEY`, and `FLUSHDB` take no key: omit `?key=`, and
 `Arguments` is the whole argument list. Sending a key with one of them is a `400`.
 
-**The empty key.** Send it in the body as `"Key": ""`; an empty `?key=` means no key. The empty
-key is reachable only over RESP and the command interface (`/command`, `/transaction`, and their
-WebSocket and MCP equivalents): the object routes refuse `key=` with an empty value with `400`
-`BadRequest` and "The empty key is reachable only over RESP and the command interface."; object
-listings show it as `"Key": ""`.
+**The empty key.** `"Key": ""` in the body names the empty key; an empty `?key=` means no key. Keys
+must be file paths (F15), so the empty key is refused on every protocol: a command that writes it fails
+with `400 InvalidKey` here and over RESP, and the object routes refuse `key=` with an empty value with
+`400` `BadRequest` and "Keys must be file paths, so the empty key is refused on every protocol."
 
 ```bash
 curl -X POST 'http://127.0.0.1:8000/v1.0/containers/users/command' \
@@ -3607,7 +3607,7 @@ Some errors also have `Context`, an object with the values behind the message.
 
 | `Error` | HTTP | Meaning |
 |---|---|---|
-| `BadRequest` | 400 | Malformed request or failed validation, including key sources that name different keys, invalid base64, and the empty key on an object route ("The empty key is reachable only over RESP and the command interface.") |
+| `BadRequest` | 400 | Malformed request or failed validation, including key sources that name different keys, invalid base64, and the empty key on an object route ("Keys must be file paths, so the empty key is refused on every protocol.") |
 | `InvalidValueEnvelope` | 400 | A structured-value envelope is malformed: bad JSON, an unknown `Type`, duplicate hash fields or set members, decreasing stream ids, bad base64, a non-numeric score. The message names the problem and the JSON path |
 | `CommandError` | 400 | A command on the command interface returned a Redis error; the message is the Redis text verbatim (`WRONGTYPE ...`, `ERR syntax error`, `EXECABORT ...`) |
 | `CommandNotAllowed` | 400 | The command does not run on the command interface (blocking, pub/sub, connection, server, or transaction control, or scripting that the controller does not allow) |

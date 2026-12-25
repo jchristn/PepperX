@@ -248,7 +248,9 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlNamespaceOpsSchema.MigrationVersion, "Namespace operations: entry cache, file operations, rename, listing walk", PostgresqlNamespaceOpsSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP3.11 (F26). Additive: the deferred-delete table, the 'Unlinked' row index, and the deferral functions.
-                new SchemaMigration(PostgresqlDeferredDeleteSchema.MigrationVersion, "Unlink while open: deferred deletes keyed by object ID", PostgresqlDeferredDeleteSchema.Migration())
+                new SchemaMigration(PostgresqlDeferredDeleteSchema.MigrationVersion, "Unlink while open: deferred deletes keyed by object ID", PostgresqlDeferredDeleteSchema.Migration()),
+                // FILE_PROTOCOLS_PLAN.md FP3.12. A symbolic link overwritten by content becomes a file. Moves no data.
+                new SchemaMigration(PostgresqlSymlinkSchema.MigrationVersion, "Symbolic links overwritten by content become files", PostgresqlSymlinkSchema.Migration())
             };
         }
 

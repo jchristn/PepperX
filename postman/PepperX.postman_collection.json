@@ -28818,7 +28818,7 @@
                     "exec": [
                       "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
                       "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
-                      "pm.test(\"Points to the command interface\", function () { pm.expect(pm.response.json().Message).to.eql(\"The empty key is reachable only over RESP and the command interface.\"); });"
+                      "pm.test(\"States that keys must be file paths\", function () { pm.expect(pm.response.json().Message).to.eql(\"Keys must be file paths, so the empty key is refused on every protocol.\"); });"
                     ]
                   }
                 }
@@ -28858,7 +28858,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The empty key is reachable only over RESP and the command interface.\",\n  \"StatusCode\": 400\n}",
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"Keys must be file paths, so the empty key is refused on every protocol.\",\n  \"StatusCode\": 400\n}",
                   "originalRequest": {
                     "method": "GET",
                     "header": [],
@@ -28895,7 +28895,7 @@
                     "exec": [
                       "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
                       "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
-                      "pm.test(\"Points to the command interface\", function () { pm.expect(pm.response.json().Message).to.eql(\"The empty key is reachable only over RESP and the command interface.\"); });"
+                      "pm.test(\"States that keys must be file paths\", function () { pm.expect(pm.response.json().Message).to.eql(\"Keys must be file paths, so the empty key is refused on every protocol.\"); });"
                     ]
                   }
                 }
@@ -28949,7 +28949,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The empty key is reachable only over RESP and the command interface.\",\n  \"StatusCode\": 400\n}",
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"Keys must be file paths, so the empty key is refused on every protocol.\",\n  \"StatusCode\": 400\n}",
                   "originalRequest": {
                     "method": "PUT",
                     "header": [
@@ -29000,7 +29000,7 @@
                     "exec": [
                       "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
                       "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
-                      "pm.test(\"Points to the command interface\", function () { pm.expect(pm.response.json().Message).to.eql(\"The empty key is reachable only over RESP and the command interface.\"); });"
+                      "pm.test(\"States that keys must be file paths\", function () { pm.expect(pm.response.json().Message).to.eql(\"Keys must be file paths, so the empty key is refused on every protocol.\"); });"
                     ]
                   }
                 }
@@ -29041,7 +29041,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The empty key is reachable only over RESP and the command interface.\",\n  \"StatusCode\": 400\n}",
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"Keys must be file paths, so the empty key is refused on every protocol.\",\n  \"StatusCode\": 400\n}",
                   "originalRequest": {
                     "method": "GET",
                     "header": [],
@@ -29079,7 +29079,7 @@
                     "exec": [
                       "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
                       "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });",
-                      "pm.test(\"Points to the command interface\", function () { pm.expect(pm.response.json().Message).to.eql(\"The empty key is reachable only over RESP and the command interface.\"); });"
+                      "pm.test(\"States that keys must be file paths\", function () { pm.expect(pm.response.json().Message).to.eql(\"Keys must be file paths, so the empty key is refused on every protocol.\"); });"
                     ]
                   }
                 }
@@ -29119,7 +29119,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"The empty key is reachable only over RESP and the command interface.\",\n  \"StatusCode\": 400\n}",
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"Message\": \"Keys must be file paths, so the empty key is refused on every protocol.\",\n  \"StatusCode\": 400\n}",
                   "originalRequest": {
                     "method": "DELETE",
                     "header": [],

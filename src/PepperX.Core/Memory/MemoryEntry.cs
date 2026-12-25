@@ -216,7 +216,7 @@ namespace PepperX.Core.Memory
         #region Private-Members
 
         private readonly string _ContainerId;
-        private readonly string _Key;
+        private string _Key;
         private readonly Extent _Metadata;
         private MemoryValue _Value;
         private long _ExpiresAtMs = 0;
@@ -354,6 +354,21 @@ namespace PepperX.Core.Memory
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Give the entry a new key (FILE_PROTOCOLS_PLAN.md FP3.12, a Memory rename in place). The caller holds the container's gate
+        /// on the write side, has taken the entry out of the container's key indexes, and puts it back under the new key.
+        /// </summary>
+        /// <param name="key">New key.</param>
+        /// <returns>The change in base bytes, which the caller charges.</returns>
+        internal long Rekey(string key)
+        {
+            long before = _BaseBytes;
+            _Key = key;
+            _Metadata.Key = key;
+            _BaseBytes = MemoryAccountant.EntryBaseBytes(_Key, _Metadata.LabelsIfAny, _Metadata.TagsIfAny, _MetadataObjectBytes, _Metadata.Attributes);
+            return _BaseBytes - before;
+        }
 
         internal void SetValue(MemoryValue value)
         {

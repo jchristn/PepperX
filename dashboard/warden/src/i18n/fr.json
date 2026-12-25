@@ -956,7 +956,7 @@
     "binaryHint": "Cette clé n'est pas du texte UTF-8 valide. Elle est affichée sous la forme entre guillemets de redis-cli et adressée par son base64 (keyBase64).",
     "empty": "clé vide",
     "emptyHint": "La clé vide \"\" est une clé valide, accessible par RESP et l'interface de commandes.",
-    "emptyActionHint": "La clé vide n'est accessible que par RESP et l'interface de commandes. Utilisez la console de commandes, qui envoie \"Key\": \"\".",
+    "emptyActionHint": "Les clés doivent être des chemins de fichier : la clé vide est donc refusée par tous les protocoles.",
     "openConsole": "Ouvrir dans la console",
     "consoleHint": "Mettez les clés et les arguments entre guillemets comme dans redis-cli : \"\\xff\\x00\" envoie des octets bruts et \"\" est la clé vide."
   },

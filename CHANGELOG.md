@@ -37,6 +37,8 @@ All notable changes to PepperX are documented here. The format follows
 - **Migration 28 (unlink while open) adds a table, two indexes, and three functions and moves no data**: `fs_deferred_deletes`, a
   partial unique index on `extents (object_id)` for the new `Unlinked` state, `pepperx_fs_has_opens`, `pepperx_fs_object_open`, and
   `pepperx_fs_defer_if_open`.
+- **Migration 29 (symbolic links overwritten by content) adds an index and two statement triggers and moves no data.** A link's entry
+  becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
 
 ### Added
 
@@ -88,12 +90,12 @@ All notable changes to PepperX are documented here. The format follows
   file, a folder (the zero-byte key `path/`, mode `Files.DefaultDirectoryMode`), or a symbolic link (a string holding its target,
   content type `inode/symlink`); hard link (Durable mode; the object's `nlink` counts its names); remove (a name of an object with other
   names goes alone, the last deletes the object); and rmdir of an empty folder. Errors: `AlreadyExists`, `NotFound`, `NotADirectory`,
-  `IsADirectory`, `NotAFile`, `NotEmpty`. Memory mode offers all but hard links.
+  `IsADirectory`, `NotAFile`, `NotEmpty`. Memory mode offers them all (hard links since FP3.12).
 - **Rename and readdir** (FP3.6, FP3.7, internal for the file protocols): a rename moves one entry (a folder takes everything under it,
   the objects keep their IDs), refuses a move into the moved folder (`RenameCycle`) and a taken name unless replacing (a file over a
   file, a folder over an empty folder), and locks the folders involved in object ID order. The current rows of the moved objects take
   the new keys in the same transaction, so every reader by key and the search change log see the new names at once. Readdir pages a
-  folder by entry ID, a cookie a rename or a new name never moves. Memory mode renames key by key.
+  folder by entry ID, a cookie a rename or a new name never moves. Memory mode renames in place (FP3.12).
 - **Setattr and history by object** (FP3.8, internal): change a name's mode, owner, group, times, and Windows attributes (an implicit
   folder gets its own key `path/` first). A rename moves the object's versions and delete markers with its name, so
   `ListObjectVersions` shows an object's whole history under its current name, and a write to a deleted name continues the object.
@@ -159,6 +161,14 @@ All notable changes to PepperX are documented here. The format follows
 - **FsDataSuite** (FP2.9): file data path tests on Durable and Memory, including the FP2 acceptance measurements (write amplification
   of sequential 4 KiB writes, a 4 KiB write into a large object, two controllers writing one object with the compactor running). Sizes
   can be raised for one-off runs with `PEPPERX_FSDATA_SEQUENTIAL_BYTES`, `PEPPERX_FSDATA_LARGE_OBJECT_BYTES`, and `PEPPERX_FSDATA_SYNC_BYTES`.
+- **Memory mode hard links** (FP3.12): a hard link is a second key holding the same object, with the same object ID, content, and
+  attributes. A write or a setattr through one name reaches every name in the same step, `nlink` counts the names, and removing one name
+  (by unlink or an S3 or REST delete) keeps the object under the others. A structured value or a folder cannot have another name
+  (`NotAFile`, `IsADirectory`). A RESP command that gives a linked key a new value (`SET`) gives it a new object, which leaves the group.
+- **Memory mode renames in place** (FP3.12): a file, or a folder with everything under it, moves in one pass under the container's gate,
+  with each key's versions and delete markers (the history lists under the new name, as in Durable mode). A rename that replaces a file
+  or an empty folder is one step, so no reader sees neither name. A folder of 100,000 names renames in about 0.1 s. A folder holding a
+  time series still renames key by key through the data type engine.
 
 ### Fixed
 
@@ -200,6 +210,17 @@ All notable changes to PepperX are documented here. The format follows
 - **Memory mode keeps file attributes across content commits.** A range write, resize, or inline write in Memory mode dropped a
   chmod or owner change and the birth time; the replaced version's attributes now carry over as they do in Durable mode.
 - RESP reads of a string stored inline or as a piece list (written by a range write or a file protocol) no longer fail in Durable mode.
+
+- **The empty-key message described the rule before F15.** The REST, WebSocket, and MCP object operations said the empty key was
+  "reachable only over RESP and the command interface", which has not been true since keys became file paths. The message is now
+  "Keys must be file paths, so the empty key is refused on every protocol." (`ObjectWriteService.EmptyKeyMessage`, the SDK constants
+  `EMPTY_KEY_MESSAGE`, both dashboards' hint in all six languages, Postman, and the docs), and the MCP object tools' `key` description
+  no longer points to `pepperx_command` for it.
+
+- **A symbolic link overwritten over S3, REST, or RESP stayed a link** (FP3.12). A `PutObject`, a REST write, or a RESP `SET`,
+  `APPEND`, or `SETRANGE` to a name that is a symbolic link now replaces it with an ordinary file in both modes: in Durable mode the
+  entry's kind 3 becomes 1 and its target is cleared (migration 29), and in both modes the `inode/symlink` content type no longer
+  carries over from the link. Changing a link's attributes or expiry keeps it a link.
 
 ### Documentation
 

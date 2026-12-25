@@ -31,6 +31,10 @@ namespace Test.Shared.Suites
         /// </summary>
         public const string SuiteId = "FsNamespace";
 
+        private const int _ReplaceRounds = 200;
+        private const int _DefaultRenameSize = 1000;
+        private const int _RenameFanOut = 100;
+
         /// <summary>
         /// Cases that read the entry tree or the database itself, skipped when the suite runs in Memory mode.
         /// </summary>
@@ -40,9 +44,7 @@ namespace Test.Shared.Suites
             { "KeyRenamePlan", "Memory mode keeps nothing to migrate" },
             { "KeyRenameApply", "Memory mode keeps nothing to migrate" },
             { "EntryCacheHits", "Memory mode has no entry cache: its key index is the namespace" },
-            { "EntryCacheStale", "Memory mode has no entry cache: its key index is the namespace" },
-            { "HardLinks", "Memory mode keeps one name per object, so it refuses hard links" },
-            { "HistoryFollowsRename", "Memory mode renames key by key: a versioned rename keeps the old name's history under it (V11)" }
+            { "EntryCacheStale", "Memory mode has no entry cache: its key index is the namespace" }
         };
 
         #endregion
@@ -310,9 +312,28 @@ namespace Test.Shared.Suites
                         Check.Equal("shared", await ReadTextAsync(stack, c, "d/b", ct).ConfigureAwait(false), "the new name reads the content");
                         await RefusedWithAsync(ApiErrorEnum.AlreadyExists, () => stack.Namespace.LinkAsync(c, "a", "d/b", ct)).ConfigureAwait(false);
                         await RefusedWithAsync(ApiErrorEnum.IsADirectory, () => stack.Namespace.LinkAsync(c, "d", "e", ct)).ConfigureAwait(false);
+                        Check.Equal(2, await LinkCountAsync(stack, c, "a", ct).ConfigureAwait(false), "nlink counts both names");
+                        Check.Equal(2, await LinkCountAsync(stack, c, "d/b", ct).ConfigureAwait(false), "nlink, the other name");
+
+                        // FP3.12: a write through one name is the object's, so every name reads it; so are its attributes.
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/b", "rewritten", ct).ConfigureAwait(false);
+                        Check.Equal("rewritten", await ReadTextAsync(stack, c, "a", ct).ConfigureAwait(false), "a write through one name shows through the other");
+                        Check.Equal(first.ObjectId, (await stack.Namespace.LookupAsync(c, "a", ct).ConfigureAwait(false))!.ObjectId, "still one object");
+                        await stack.Namespace.SetAttributesAsync(c, "a", new PepperX.Core.Models.FileAttributes { Mode = "0640" }, ct).ConfigureAwait(false);
+                        ObjectMetadata linked = (await stack.Reads.ReadMetadataAsync(c, "d/b", ct).ConfigureAwait(false))!;
+                        Check.Equal(Convert.ToInt32("640", 8), linked.Posix!.Mode, "the attributes are shared");
+
+                        // A structured value and a folder cannot have another name.
+                        PepperX.Core.DataTypes.IDataTypeEngine engine = stack.DataTypes ?? stack.CreateEngine();
+                        PepperX.Core.Models.Container container = (await stack.Db.Containers.ReadByNameAsync(c, ct).ConfigureAwait(false))!;
+                        PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(new PepperX.Core.DataTypes.Engine.DataTypeContainer(container.Id, container.Name));
+                        await engine.HashSetAsync(context, new PepperX.Core.DataTypes.Hashes.HashSetRequest { Key = "h", Fields = new List<PepperX.Core.DataTypes.Envelopes.HashFieldEntry> { new PepperX.Core.DataTypes.Envelopes.HashFieldEntry(System.Text.Encoding.UTF8.GetBytes("f"), System.Text.Encoding.UTF8.GetBytes("v")) } }, ct).ConfigureAwait(false);
+                        await RefusedWithAsync(ApiErrorEnum.NotAFile, () => stack.Namespace.LinkAsync(c, "h", "h2", ct)).ConfigureAwait(false);
+
                         await stack.Namespace.RemoveAsync(c, "a", ct).ConfigureAwait(false);
                         Check.True(await stack.Namespace.LookupAsync(c, "a", ct).ConfigureAwait(false) == null, "the first name is gone");
-                        Check.Equal("shared", await ReadTextAsync(stack, c, "d/b", ct).ConfigureAwait(false), "the other name keeps the object");
+                        Check.Equal("rewritten", await ReadTextAsync(stack, c, "d/b", ct).ConfigureAwait(false), "the other name keeps the object");
+                        Check.Equal(1, await LinkCountAsync(stack, c, "d/b", ct).ConfigureAwait(false), "nlink after one name went");
                         await stack.Namespace.RemoveAsync(c, "d/b", ct).ConfigureAwait(false);
                         Check.True(await stack.Namespace.LookupAsync(c, "d/b", ct).ConfigureAwait(false) == null, "the last name deletes the object");
                     }),
@@ -365,6 +386,78 @@ namespace Test.Shared.Suites
                         await RefusedWithAsync(ApiErrorEnum.NotEmpty, () => stack.Namespace.RenameAsync(c, "empty", "d", true, ct)).ConfigureAwait(false);
                         await stack.Namespace.RenameAsync(c, "d", "empty", true, ct).ConfigureAwait(false);
                         Check.Equal("x", await ReadTextAsync(stack, c, "empty/sub/f", ct).ConfigureAwait(false), "a folder replaced an empty folder");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "RenameReplaceAtomic", "Memory mode: a rename that replaces a file or an empty folder never shows neither name (FP3.12, F25)", async (stack, ct) =>
+                    {
+                        if (!(stack.Db.Namespace is PepperX.Core.Database.Memory.MemoryNamespaceMethods)) return;
+                        string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "t", "first", ct).ConfigureAwait(false);
+                        int missing = 0;
+                        int reads = 0;
+                        using (CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                        {
+                            Task reader = Task.Run(async () =>
+                            {
+                                while (!stop.IsCancellationRequested)
+                                {
+                                    if (await stack.Namespace.LookupAsync(c, "t", ct).ConfigureAwait(false) == null) Interlocked.Increment(ref missing);
+                                    Interlocked.Increment(ref reads);
+                                }
+                            });
+                            for (int i = 0; i < _ReplaceRounds; i++)
+                            {
+                                string source = "s" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                                await UnifiedStorageSuite.WriteAsync(stack, c, source, source, ct).ConfigureAwait(false);
+                                await stack.Namespace.RenameAsync(c, source, "t", true, ct).ConfigureAwait(false);
+                            }
+                            stop.Cancel();
+                            await reader.ConfigureAwait(false);
+                        }
+                        Check.Equal(0, missing, "lookups that saw neither name, of " + reads);
+                        Check.Equal("s" + (_ReplaceRounds - 1).ToString(System.Globalization.CultureInfo.InvariantCulture), await ReadTextAsync(stack, c, "t", ct).ConfigureAwait(false), "the last source holds the name");
+
+                        // A folder replaces an empty folder in the same step; its history moves with it in a versioned container.
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "f/a", "a", ct).ConfigureAwait(false);
+                        await stack.Namespace.CreateAsync(c, "g", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+                        await stack.Namespace.RenameAsync(c, "f", "g", true, ct).ConfigureAwait(false);
+                        Check.Equal("a", await ReadTextAsync(stack, c, "g/a", ct).ConfigureAwait(false), "the folder took the name");
+                        Check.Equal("g/a,t", String.Join(",", await ListAllAsync(stack, c, null, ct).ConfigureAwait(false)), "no trace of the empty folder or the old name");
+
+                        // A linked name renamed stays linked; renaming onto another name of the same object changes nothing.
+                        FsEntry linked = await stack.Namespace.LinkAsync(c, "t", "u", ct).ConfigureAwait(false);
+                        await stack.Namespace.RenameAsync(c, "u", "g/u", false, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "t", "through t", ct).ConfigureAwait(false);
+                        Check.Equal("through t", await ReadTextAsync(stack, c, "g/u", ct).ConfigureAwait(false), "the renamed link still shows writes");
+                        await stack.Namespace.RenameAsync(c, "g/u", "t", true, ct).ConfigureAwait(false);
+                        Check.Equal(linked.ObjectId, (await stack.Namespace.LookupAsync(c, "g/u", ct).ConfigureAwait(false))!.ObjectId, "both names stay");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "RenameLargeFolder", "Memory mode renames a folder of many names in one pass; set PEPPERX_RENAME_SIZES to time larger ones (FP3.12)", async (stack, ct) =>
+                    {
+                        if (!(stack.Db.Namespace is PepperX.Core.Database.Memory.MemoryNamespaceMethods)) return;
+                        string? sizes = Environment.GetEnvironmentVariable("PEPPERX_RENAME_SIZES");
+                        List<int> counts = new List<int>();
+                        foreach (string size in (String.IsNullOrEmpty(sizes) ? _DefaultRenameSize.ToString(System.Globalization.CultureInfo.InvariantCulture) : sizes).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            counts.Add(Int32.Parse(size, System.Globalization.CultureInfo.InvariantCulture));
+                        foreach (int count in counts)
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            for (int i = 0; i < count; i++)
+                            {
+                                string name = "big/" + (i % _RenameFanOut).ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                                await UnifiedStorageSuite.WriteAsync(stack, c, name, "x", ct).ConfigureAwait(false);
+                            }
+                            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+                            await stack.Namespace.RenameAsync(c, "big", "moved", false, ct).ConfigureAwait(false);
+                            clock.Stop();
+                            Console.WriteLine("RenameLargeFolder: " + count + " descendants renamed in " + clock.Elapsed.TotalMilliseconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " ms");
+                            Check.True(await stack.Namespace.LookupAsync(c, "big", ct).ConfigureAwait(false) == null, "the old folder is gone");
+                            Check.Equal("x", await ReadTextAsync(stack, c, "moved/0/0", ct).ConfigureAwait(false), "a moved name reads");
+                            int expected = (count + _RenameFanOut - 1) / _RenameFanOut;
+                            Check.Equal(expected, (await ListAllAsync(stack, c, "moved/0/", ct).ConfigureAwait(false)).Count, "listing under the new name");
+                            await stack.Containers.DeleteAsync(c, true, ct).ConfigureAwait(false);
+                        }
                     }),
 
                     DbTest.StackCase(SuiteId, "ReadDirectoryPages", "Readdir pages with stable cookies while the folder changes (FP3.7)", async (stack, ct) =>
@@ -491,6 +584,48 @@ namespace Test.Shared.Suites
                         }
                     }),
 
+                    Http("SymlinkOverwrittenIsFile", "An S3 or RESP write of content to a symbolic link replaces it with an ordinary file (FP3.12)", async (server, ct) =>
+                    {
+                        string bucket = "nslink";
+                        string resp = server.Settings!.Resp.ContainerPrefix + "0";
+                        using (AmazonS3Client s3 = S3For(server))
+                        using (RespPushClient client = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
+                        {
+                            await s3.PutBucketAsync(bucket, ct).ConfigureAwait(false);
+                            Check.Equal("+OK\r\n", await client.CommandAsync("SET", "seed", "x").ConfigureAwait(false), "the RESP container exists");
+                            await using (NamespaceProbe names = await NamespaceProbe.OpenAsync(server, ct).ConfigureAwait(false))
+                            {
+                                // S3: a PutObject over a link, with and without a content type.
+                                await names.LinkAsync(bucket, "l1", "target-one", ct).ConfigureAwait(false);
+                                Check.Equal(FsEntryKindEnum.Symlink, await names.KindAsync(bucket, "l1", ct).ConfigureAwait(false), "l1 is a link");
+                                await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "l1", ContentBody = "plain bytes" }, ct).ConfigureAwait(false);
+                                Check.Equal(FsEntryKindEnum.File, await names.KindAsync(bucket, "l1", ct).ConfigureAwait(false), "S3 PutObject made l1 a file");
+                                Check.True(await names.TargetAsync(bucket, "l1", ct).ConfigureAwait(false) == null, "l1 has no target");
+                                await names.LinkAsync(bucket, "l2", "target-two", ct).ConfigureAwait(false);
+                                await s3.PutObjectAsync(new PutObjectRequest { BucketName = bucket, Key = "l2", ContentBody = "{}", ContentType = "application/json" }, ct).ConfigureAwait(false);
+                                Check.Equal(FsEntryKindEnum.File, await names.KindAsync(bucket, "l2", ct).ConfigureAwait(false), "S3 PutObject with a content type made l2 a file");
+                                GetObjectResponse read = await s3.GetObjectAsync(bucket, "l2", ct).ConfigureAwait(false);
+                                Check.Equal("application/json", read.Headers.ContentType, "the new content type");
+                                read.Dispose();
+
+                                // RESP: SET and APPEND over a link.
+                                await names.LinkAsync(resp, "r1", "target-three", ct).ConfigureAwait(false);
+                                Check.Equal(FsEntryKindEnum.Symlink, await names.KindAsync(resp, "r1", ct).ConfigureAwait(false), "r1 is a link");
+                                Check.Equal("+OK\r\n", await client.CommandAsync("SET", "r1", "value").ConfigureAwait(false), "SET over the link");
+                                Check.Equal(FsEntryKindEnum.File, await names.KindAsync(resp, "r1", ct).ConfigureAwait(false), "RESP SET made r1 a file");
+                                await names.LinkAsync(resp, "r2", "t", ct).ConfigureAwait(false);
+                                Check.Equal(":2\r\n", await client.CommandAsync("APPEND", "r2", "x").ConfigureAwait(false), "APPEND to the link");
+                                Check.Equal(FsEntryKindEnum.File, await names.KindAsync(resp, "r2", ct).ConfigureAwait(false), "RESP APPEND made r2 a file");
+                                Check.Equal("$2\r\ntx\r\n", await client.CommandAsync("GET", "r2").ConfigureAwait(false), "the appended bytes");
+
+                                // A change of attributes keeps a link a link.
+                                await names.LinkAsync(resp, "r3", "t3", ct).ConfigureAwait(false);
+                                Check.Equal(":1\r\n", await client.CommandAsync("EXPIRE", "r3", "1000").ConfigureAwait(false), "EXPIRE on the link");
+                                Check.Equal(FsEntryKindEnum.Symlink, await names.KindAsync(resp, "r3", ct).ConfigureAwait(false), "an expiry does not make r3 a file");
+                            }
+                        }
+                    }),
+
                     Http("RespInvalidKey", "RESP refuses a key that cannot be a path with ERR invalid key", async (server, ct) =>
                     {
                         using (RespPushClient client = await RespPushClient.ConnectAsync(server.RespPort, ct).ConfigureAwait(false))
@@ -573,6 +708,12 @@ namespace Test.Shared.Suites
                 Check.Equal(ApiErrorEnum.NameCaseConflict, ex.ErrorType, "error type for '" + key + "'");
                 Check.Equal(409, ex.StatusCode, "status");
             }
+        }
+
+        private static async Task<int> LinkCountAsync(ServiceStack stack, string container, string key, CancellationToken ct)
+        {
+            ObjectMetadata metadata = (await stack.Reads.ReadMetadataAsync(container, key, ct).ConfigureAwait(false)) ?? throw new InvalidOperationException("No object at '" + key + "'.");
+            return metadata.Posix?.LinkCount ?? 1;
         }
 
         private static async Task<string> ReadTextAsync(ServiceStack stack, string container, string key, CancellationToken ct)

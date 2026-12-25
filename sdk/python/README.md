@@ -493,9 +493,10 @@ A key is a byte string, as in Redis. Every method that takes a key accepts `str`
 - `""` is the empty key on the command interface (REST `/command` and `/transaction`, WebSocket
   `Command` and `Transaction`), sent as `"Key": ""`. `None` means a keyless command. The SDK never
   turns one into the other.
-- The REST, S3, WebSocket, and MCP object operations cannot address the empty key. The server
-  refuses it with a 400 error whose message is `pepperx.EMPTY_KEY_MESSAGE` ("The empty key is
-  reachable only over RESP and the command interface."). Use `execute_command` for it.
+- Keys must be file paths (F15), so the server refuses the empty key on every protocol. The REST,
+  S3, WebSocket, and MCP object operations answer a 400 error whose message is
+  `pepperx.EMPTY_KEY_MESSAGE` ("Keys must be file paths, so the empty key is refused on every
+  protocol."); a command that writes it fails with `InvalidKey`.
 
 Models that carry a key (`ObjectMetadata`, `ObjectWriteResult`, `ObjectExpiryResult`, `ObjectEvent`,
 `TopKeyEntry`, `ValueReadResult`) have `key` and `key_bytes`. For a text key `key` is the text and

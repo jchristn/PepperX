@@ -878,8 +878,8 @@ namespace PepperX.Server.Api.Mcp
 
         private static string ObjectKey(McpToolArgs a)
         {
-            // key or keyBase64 (M24.6); the object tools cannot address the empty key (D40), pepperx_command and
-            // pepperx_transaction can.
+            // key or keyBase64 (M24.6); the empty key is refused on every protocol (F15), and the object tools refuse it
+            // here with the message every object surface uses.
             string? key = RequestKeys.Resolve(a.Key, a.KeyBase64);
             if (key == null) throw new ArgumentException("key or keyBase64 is required.");
             if (key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
@@ -978,7 +978,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop()
                 },
                 "container");
@@ -990,7 +990,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     versionId = new { type = new[] { "string", "null" }, description = versionIdDescription }
                 },
@@ -1057,7 +1057,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     dataBase64 = Prop("string", "Payload, base64-encoded. Omit for an empty object."),
                     contentType = Prop("string", "MIME type of the payload, for example application/json."),
@@ -1086,7 +1086,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     offset = new { type = "integer", minimum = 0, description = "Structured values: members to skip. Ignored for strings." },
                     count = new { type = "integer", minimum = 0, description = "Structured values: members to return. Ignored for strings." },
@@ -1164,7 +1164,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     ttlSeconds = Prop("integer", "Expire the object this many seconds from now. Zero or less expires it immediately."),
                     expiresUtc = Prop("string", "Expire the object at this ISO 8601 UTC time. A past time expires it immediately."),
@@ -1179,7 +1179,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     labels = StringArray("Complete replacement label list. Omit to leave labels unchanged."),
                     tags = StringMap("Complete replacement tag map. Omit to leave tags unchanged."),

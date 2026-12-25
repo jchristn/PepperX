@@ -192,7 +192,7 @@ describe('key references', () => {
     expect(emptyKeyGate('', t)).toEqual({ disabled: true, title: 'keys.emptyActionHint' });
     expect(emptyKeyGate(BINARY_ROW, t)).toEqual({});
     expect(emptyKeyGate('a', t)).toEqual({});
-    expect(EMPTY_KEY_MESSAGE).toBe('The empty key is reachable only over RESP and the command interface.');
+    expect(EMPTY_KEY_MESSAGE).toBe('Keys must be file paths, so the empty key is refused on every protocol.');
   });
 });
 
@@ -385,7 +385,7 @@ describe('ObjectValueModal and the empty key', () => {
     });
     const valueTab = await screen.findByRole('tab', { name: 'Value' });
     expect(valueTab).toBeDisabled();
-    expect(valueTab).toHaveAttribute('title', expect.stringContaining('command console'));
+    expect(valueTab).toHaveAttribute('title', expect.stringContaining('file paths'));
     expect(screen.getByRole('tab', { name: 'Console' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Download/ })).toBeDisabled();
@@ -450,7 +450,7 @@ describe('Listings with binary and empty keys', () => {
     expect(byName['Open in console']).not.toBeDisabled();
     expect(byName.View).toBeDisabled();
     expect(byName.Delete).toBeDisabled();
-    expect(byName.View).toHaveAttribute('title', expect.stringContaining('RESP and the command interface'));
+    expect(byName.View).toHaveAttribute('title', expect.stringContaining('refused on every protocol'));
     fireEvent.keyDown(document, { key: 'Escape' });
 
     // Opening the binary row reads its metadata by keyBase64.

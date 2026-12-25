@@ -233,7 +233,8 @@ What it means for commands:
 - **Writes and renames** to such a key (`SET`, `HSET`, `RPUSH`, `RENAME`, `COPY`, `RESTORE`, the `STORE` forms, and
   every other command that creates a key) fail with the error and change nothing.
 - **Reads** of such a key (`GET`, `EXISTS`, `TYPE`, `TTL`, and the rest) find nothing, as for a missing key, because
-  no such key can exist.
+  no such key can exist. Errors that name such a key reply as Redis does (an `XREADGROUP` on a missing NUL key answers
+  `NOGROUP` with the key bytes up to the NUL), and `COMMAND GETKEYS` returns the key bytes, since neither writes a key.
 - Keys made only of other bytes keep working as in Redis: invalid UTF-8, control bytes other than NUL, spaces, `:`,
   and any other character, as long as each `/`-separated part is a valid name.
 - Keys stored by 0.6.x that broke these rules were renamed by the upgrade and are listed by

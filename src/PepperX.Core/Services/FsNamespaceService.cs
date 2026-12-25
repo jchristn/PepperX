@@ -129,7 +129,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Give a file one more name (FP3.5). Durable mode only.
+        /// Give a file one more name (FP3.5; Memory mode FP3.12).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="sourcePath">Path of the file.</param>
@@ -186,7 +186,7 @@ namespace PepperX.Core.Services
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
             if (entry.Kind != FsEntryKindEnum.Directory) throw NotADirectory(path);
             if (await Names.HasChildrenAsync(container.Id, path, token).ConfigureAwait(false))
-                throw new PepperXException(ApiErrorEnum.NotEmpty, 409, "Folder '" + RedisKeyCodec.Display(path) + "' is not empty. Remove its entries first.");
+                throw NotEmpty(path);
             // An explicit folder is its zero-byte key; an implicit one with no names left is already gone.
             await _Deletes.DeleteAsync(containerName, path + "/", token).ConfigureAwait(false);
         }
@@ -194,9 +194,9 @@ namespace PepperX.Core.Services
         /// <summary>
         /// Move a name to a new path (FP3.6): a file, link, structured value, or a folder with everything under it. The target's
         /// folder must exist. An existing target fails with AlreadyExists unless <paramref name="replace"/> is set; then a file
-        /// replaces a file and a folder replaces an empty folder (the target is removed first, so a reader can see neither name
-        /// for that moment in Memory mode and between the two statements in Durable mode). A replaced file that a file client
-        /// holds open is unlinked, not freed, as <see cref="RemoveAsync"/> leaves it (F26).
+        /// replaces a file and a folder replaces an empty folder. Memory mode does this in one step under the container's gate
+        /// (FP3.12); Durable mode removes the target first, so a reader can see neither name between the two statements. A replaced
+        /// file that a file client holds open is unlinked, not freed, as <see cref="RemoveAsync"/> leaves it (F26).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="sourcePath">Path of the name.</param>
@@ -214,8 +214,13 @@ namespace PepperX.Core.Services
             FsEntry source = await Names.LookupAsync(container.Id, sourcePath, token).ConfigureAwait(false) ?? throw NotFound(sourcePath);
             if (String.Equals(sourcePath, targetPath, StringComparison.Ordinal)) return source;
             if (source.Kind == FsEntryKindEnum.Directory && targetPath.StartsWith(sourcePath + "/", StringComparison.Ordinal))
-                throw new PepperXException(ApiErrorEnum.RenameCycle, 409, "Cannot move '" + RedisKeyCodec.Display(sourcePath) + "' into '" + RedisKeyCodec.Display(targetPath) + "', which is inside it.");
+                throw RenameCycle(sourcePath, targetPath);
             await RequireFolderAsync(container.Id, ParentOf(targetPath), token).ConfigureAwait(false);
+
+            // Memory mode (FP3.12): one step under the container's gate, replace included; key by key only for a time series.
+            MemoryNamespaceMethods? memory = Names as MemoryNamespaceMethods;
+            if (memory != null && await memory.RenameAsync(container.Id, sourcePath, targetPath, replace, token).ConfigureAwait(false))
+                return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
 
             FsEntry? target = await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false);
             if (target != null)
@@ -361,22 +366,32 @@ namespace PepperX.Core.Services
             return Convert.ToString(mode, _OctalBase).PadLeft(_ModeDigits, '0');
         }
 
-        private static PepperXException NotFound(string path)
+        internal static PepperXException NotFound(string path)
         {
             return new PepperXException(ApiErrorEnum.NotFound, 404, "'" + RedisKeyCodec.Display(path) + "' was not found.");
         }
 
-        private static PepperXException AlreadyExists(string path)
+        internal static PepperXException AlreadyExists(string path)
         {
             return new PepperXException(ApiErrorEnum.AlreadyExists, 409, "'" + RedisKeyCodec.Display(path) + "' already exists. Choose another name.");
         }
 
-        private static PepperXException NotADirectory(string path)
+        internal static PepperXException NotADirectory(string path)
         {
             return new PepperXException(ApiErrorEnum.NotADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is a file, so nothing can be inside it.");
         }
 
-        private static PepperXException IsADirectory(string path)
+        internal static PepperXException NotEmpty(string path)
+        {
+            return new PepperXException(ApiErrorEnum.NotEmpty, 409, "Folder '" + RedisKeyCodec.Display(path) + "' is not empty. Remove its entries first.");
+        }
+
+        internal static PepperXException RenameCycle(string sourcePath, string targetPath)
+        {
+            return new PepperXException(ApiErrorEnum.RenameCycle, 409, "Cannot move '" + RedisKeyCodec.Display(sourcePath) + "' into '" + RedisKeyCodec.Display(targetPath) + "', which is inside it.");
+        }
+
+        internal static PepperXException IsADirectory(string path)
         {
             return new PepperXException(ApiErrorEnum.IsADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is a folder. Remove it with rmdir once it is empty.");
         }

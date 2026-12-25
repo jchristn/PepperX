@@ -471,7 +471,8 @@ namespace PepperX.Core.Services
                 State = ExtentStateEnum.Active,
                 SizeBytes = size,
                 Sha256 = String.Empty,
-                ContentType = options.ContentType ?? current?.ContentType,
+                // FP3.12: content written to a symbolic link makes it an ordinary file, so the link's content type does not carry over.
+                ContentType = options.ContentType ?? (current != null && String.Equals(current.ContentType, PepperX.Core.Database.Memory.MemoryNamespaceMethods.SymlinkContentType, StringComparison.Ordinal) ? null : current?.ContentType),
                 StorageDriver = _Storage.Type,
                 StorageLocation = String.Empty,
                 ValueType = ValueTypeEnum.String,

@@ -580,16 +580,14 @@ List<byte[]?> exact = keys.AsBytesList();
 ```
 
 **The empty key.** On the command interface, `""` is the empty key and null means a keyless command,
-so `ExecuteCommandAsync("app", "", "SET", "v")` sets the empty key and `ExecuteCommandAsync("app",
-null, "DBSIZE")` runs without a key. Both clients send the key in the request body (REST) or the
-envelope and body (WebSockets), so `""` is never dropped. The REST, WebSocket, S3, and MCP object
-operations cannot address the empty key: the server refuses it with a `PepperXException` whose
-message is "The empty key is reachable only over RESP and the command interface." Listings still
-return it as `Key` `""`.
+so `ExecuteCommandAsync("app", null, "DBSIZE")` runs without a key. Both clients send the key in the
+request body (REST) or the envelope and body (WebSockets), so `""` is never dropped. Keys must be file
+paths (F15), so the server refuses the empty key on every protocol: `ExecuteCommandAsync("app", "",
+"SET", "v")` fails with `InvalidKey`, and the REST, WebSocket, S3, and MCP object operations refuse it
+with a `PepperXException` whose message is "Keys must be file paths, so the empty key is refused on
+every protocol."
 
 ```csharp
-await client.ExecuteCommandAsync("app", "", "SET", "first");
-string? value = (await client.ExecuteCommandAsync("app", "", "GET")).AsString();
 await client.ReadObjectAsync("app", "");   // throws PepperXException (400)
 ```
 

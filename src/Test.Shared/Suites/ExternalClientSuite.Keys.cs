@@ -68,7 +68,7 @@ namespace Test.Shared.Suites
             {
                 string ct = await RestContainerAsync(c);
                 string o = "/v1.0/containers/" + ct + "/object";
-                string message = "The empty key is reachable only over RESP and the command interface.";
+                string message = "Keys must be file paths, so the empty key is refused on every protocol.";
                 string[][] routes = new string[][]
                 {
                     new string[] { "PUT", o + "?key=" }, new string[] { "GET", o + "?key=" }, new string[] { "DELETE", o + "?key=" },
