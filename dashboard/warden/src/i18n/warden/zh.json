@@ -224,7 +224,8 @@
     "setRespIndex": "设置 RESP 索引",
     "reconcile": "立即协调",
     "s3Connect": "S3 连接",
-    "clientCertificates": "客户端证书"
+    "clientCertificates": "客户端证书",
+    "smbPassword": "SMB 密码"
   },
   "confirm": {
     "deleteTitle": "删除{{noun}}？",
@@ -340,7 +341,8 @@
     "statusDescription": "状态说明",
     "details": "详细信息",
     "posixUid": "POSIX 用户 ID",
-    "posixGid": "POSIX 组 ID"
+    "posixGid": "POSIX 组 ID",
+    "smbPassword": "SMB 密码设置时间"
   },
   "help": {
     "accountId": "此租户所属的账户。留空则使用默认账户。",
@@ -382,7 +384,9 @@
       "accessKeySignature": "访问密钥签名",
       "adminApiKey": "管理 API 密钥",
       "clientCertificate": "客户端证书",
-      "kerberos": "Kerberos"
+      "kerberos": "Kerberos",
+      "ntlmAccessKey": "SMB 上的访问密钥（NTLMv2）",
+      "ntlmSmbPassword": "SMB 密码（NTLMv2）"
     },
     "permissionType": {
       "permit": "允许",
@@ -436,7 +440,8 @@
       "mcpHttp": "基于 HTTP 的 MCP",
       "mcpTcp": "基于 TCP 的 MCP",
       "resp": "RESP",
-      "nfs": "NFS"
+      "nfs": "NFS",
+      "smb": "SMB"
     },
     "authenticationResult": {
       "none": "无",
@@ -548,7 +553,9 @@
       "kerberosKeytabRemoved": "已移除密钥表",
       "kerberosPrincipalMapped": "已映射 Kerberos 主体",
       "kerberosPrincipalUnmapped": "已取消映射 Kerberos 主体",
-      "posixIdsChanged": "已更改 POSIX ID"
+      "posixIdsChanged": "已更改 POSIX ID",
+      "smbPasswordSet": "已设置 SMB 密码",
+      "smbPasswordRemoved": "已移除 SMB 密码"
     },
     "fileAuthMode": {
       "off": "关闭",
@@ -568,6 +575,16 @@
     "nfsMethod": {
       "tls": "双向 TLS",
       "kerberos": "Kerberos"
+    },
+    "smbMethod": {
+      "accessKey": "访问密钥",
+      "password": "SMB 密码",
+      "kerberos": "Kerberos (SMB)"
+    },
+    "smbEncryption": {
+      "off": "关闭（仅签名）",
+      "preferred": "客户端支持时",
+      "required": "必需"
     }
   },
   "pages": {
@@ -775,7 +792,7 @@
       "cardTitle": "租户 {{tenant}} 的 S3"
     },
     "fileProtocols": {
-      "summary": "租户的 NFS 客户端如何通过 Warden 接入：使用客户端证书的双向 TLS、Kerberos，或两者兼用。从不接受仅使用 AUTH_SYS。"
+      "summary": "租户的 NFS 和 SMB 客户端如何通过 Warden 接入。NFS 接受双向 TLS 的客户端证书、Kerberos，或两者兼用，从不接受仅使用 AUTH_SYS；SMB 接受访问密钥或 SMB 密码，从不接受来宾。"
     },
     "kerberosRealms": {
       "title": "Kerberos 领域",
@@ -902,8 +919,8 @@
     },
     "sectionHelp": {
       "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要控制器的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用控制器自身的限制。",
-      "files": "适用于所有租户的 NFS。allowedNfsMethods 列出租户可以开启的方式（tls、kerberos）；未列出的方式对所有租户都会被拒绝。enforceModeBits 除检查 Warden 的权限外还检查 POSIX 模式位。posixIdFirst 和 posixIdLast 是新用户和新凭据分配 POSIX ID 的范围（1000 至 2147483646）。此处的每个字段都会立即生效。",
-      "dataPlane": "Warden 的监听器。dataPlane.nfs 是 NFS 监听器：其主机名、端口、NFS 版本、证书文件和限制需要重启才能生效；serverHostnames 立即生效。rpcBindPort 设为 0 会关闭端口映射器。"
+      "files": "适用于所有租户的 NFS 和 SMB。allowedNfsMethods 列出租户可以开启的方式（tls、kerberos）；未列出的方式对所有租户都会被拒绝。enforceModeBits 除检查 Warden 的权限外还检查 POSIX 模式位。posixIdFirst 和 posixIdLast 是新用户和新凭据分配 POSIX ID 的范围（1000 至 2147483646）。此处的每个字段都会立即生效。allowedSmbMethods 列出租户可以开启的 SMB 登录方式（accessKey、password）。",
+      "dataPlane": "Warden 的监听器。dataPlane.nfs 是 NFS 监听器：其主机名、端口、NFS 版本、证书文件和限制需要重启才能生效；serverHostnames 立即生效。rpcBindPort 设为 0 会关闭端口映射器。dataPlane.smb 是 SMB 监听器：其端口、SMB 版本和限制需要重启才能生效；serverHostnames 立即生效。"
     },
     "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。",
     "s3": {
@@ -1591,5 +1608,58 @@
     "kerberosOff": "此租户的 Kerberos 已关闭。",
     "mount": "挂载",
     "bothRequired": "租户要求两种方式，因此 Kerberos 挂载也在双向 TLS 内进行。"
+  },
+  "smb": {
+    "title": "SMB",
+    "help": "默认关闭，由您开启。Windows、macOS 和 Linux 客户端将租户的容器作为共享打开。从不接受来宾和匿名会话，并且每个会话都会签名。",
+    "enabled": "为此租户开启 SMB",
+    "discard": "放弃 SMB 更改",
+    "save": "保存 SMB 设置",
+    "listenerOff": "Warden 的 SMB 监听器已关闭（dataPlane.smb.enabled），因此还没有客户端可以连接。系统管理员可以在 系统 > 设置 中开启。",
+    "needsMethod": "要开启 SMB，请先开启访问密钥或 SMB 密码。",
+    "accessKeyHelp": "访问密钥是用户名，其私密密钥是密码。该凭据必须可以对请求签名。",
+    "accessKeyNotAllowed": "系统不允许 SMB 使用访问密钥（files.allowedSmbMethods）。系统管理员可以在 系统 > 设置 中允许。",
+    "passwordNotAllowed": "系统不允许 SMB 密码（files.allowedSmbMethods）。系统管理员可以在 系统 > 设置 中允许。",
+    "kerberosHelp": "客户端出示下方某个领域的票据，该票据映射到租户的一个用户。",
+    "kerberosNotAllowed": "此版本的 Warden 尚不能接受 SMB 上的 Kerberos。",
+    "encryption": "加密（SMB 3）",
+    "encryptionHelp": "SMB 2 客户端无法加密：其会话有签名，但网络上的任何人都可以读取。",
+    "listener": "SMB 监听器",
+    "allowedMethods": "租户可以使用的 SMB 登录方式",
+    "hostnames": "SMB 客户端连接的主机名",
+    "port": "SMB 端口",
+    "minDialect": "最低 SMB 版本",
+    "openSettings": "打开文件协议",
+    "off": "此租户的 SMB 已关闭。租户管理员可以在 访问 > 文件协议 中开启。",
+    "connectHelp": "将租户的容器作为共享打开。共享名就是容器名。",
+    "notReadable": "您无法查看租户的 SMB 设置，因此显示两种登录方式。请向租户管理员询问租户使用哪一种。",
+    "container": "共享（容器）",
+    "containerHelp": "连接之后创建的容器会在重新连接后出现。",
+    "signIn": "登录方式",
+    "host": "SMB 主机名",
+    "otherPort": "SMB 端口是 {{port}}，不是 445。大多数 Windows 版本只连接端口 445。",
+    "asksPassword": "每条命令都会询问密码。",
+    "client": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux (cifs-utils)",
+      "smbclient": "smbclient"
+    },
+    "passwordTitle": "{{name}} 的 SMB 密码",
+    "userName": "用户名：",
+    "passwordSetOn": "设置于 {{date}}。",
+    "passwordNone": "此用户没有 SMB 密码。",
+    "newPassword": "新的 SMB 密码",
+    "passwordLength": "{{min}} 到 {{max}} 个字符，并且不能是登录密码。",
+    "repeatPassword": "再次输入 SMB 密码",
+    "passwordMismatch": "两次输入的密码不同。",
+    "savePassword": "设置 SMB 密码",
+    "removePassword": "移除 SMB 密码",
+    "removePasswordTitle": "移除 {{name}} 的 SMB 密码？",
+    "removePasswordMessage": "使用它登录的 SMB 会话将结束。登录密码和访问密钥仍然有效。",
+    "passwordSaved": "SMB 密码已设置。",
+    "passwordRemoved": "SMB 密码已移除。",
+    "passwordHelp": "用户 ID 是用户名，用户的 SMB 密码是密码。由管理员在 访问 > 用户 中设置。",
+    "passwordDialogHelp": "SMB 客户端使用用户 ID 和此密码登录。它与登录密码不同，并且不会再次显示。"
   }
 }

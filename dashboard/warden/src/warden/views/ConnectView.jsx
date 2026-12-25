@@ -8,6 +8,7 @@
  * domains, if any, come from the administrator. Either read failing leaves the page working in path-style.
  *
  * FP9: an NFS card below (`NfsConnect`) shows how to mount the tenant's containers with mutual TLS or Kerberos.
+ * FP10: an SMB card (`SmbConnect`) shows how to open them as shares.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -16,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import NfsConnect from '../components/NfsConnect.jsx';
+import SmbConnect from '../components/SmbConnect.jsx';
 import S3Connect, { S3DocsLink } from '../components/S3Connect.jsx';
 import { DEFAULT_REGION, S3_DOC_ANCHORS } from '../s3.js';
 
@@ -70,6 +72,7 @@ export default function ConnectView() {
         ) : null}
       </Card>
       <NfsConnect api={api} tenantId={tenantId} allows={allows} />
+      <SmbConnect api={api} tenantId={tenantId} allows={allows} whoami={whoami} />
     </div>
   );
 }
