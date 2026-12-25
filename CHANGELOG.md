@@ -59,6 +59,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **`NfsHostname` and `NfsProxyProtocolHeaderTimeoutMs` in `PUT /v1.0/admin/settings`** (FP7.7): the address the NFS listeners bind and
+  the time a PROXY header may take to arrive, 100 to 60000 ms. Both apply at the next start. The NFS filehandle secret stays off the
+  API and is set only with `PEPPERX_NFS_FILE_HANDLE_SECRET`.
 - **SMB on a controller** (FP8, [docs/SMB.md](docs/SMB.md)). `Smb.Enabled` starts an SMB 2.0.2 to 3.1.1 listener (OpenCIFS,
   NTLMv2, signing, SMB 3.x encryption) that serves shares of containers or folders to Windows, macOS, and Linux clients. Files are the
   same objects every other protocol reads and writes. Share modes, byte-range locks, delete-on-close, oplocks, and file leases hold

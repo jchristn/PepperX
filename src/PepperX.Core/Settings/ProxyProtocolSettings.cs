@@ -37,6 +37,16 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Smallest <see cref="HeaderTimeoutMs"/>.
+        /// </summary>
+        public const int MinHeaderTimeoutMs = 100;
+
+        /// <summary>
+        /// Largest <see cref="HeaderTimeoutMs"/>.
+        /// </summary>
+        public const int MaxHeaderTimeoutMs = 60000;
+
+        /// <summary>
         /// Milliseconds allowed for a header to finish once its first bytes arrive; a connection that does not finish
         /// in time is closed. Clamped to the range 100 to 60,000. Default 5000.
         /// </summary>
@@ -48,7 +58,7 @@ namespace PepperX.Core.Settings
             }
             set
             {
-                _HeaderTimeoutMs = Math.Clamp(value, 100, 60000);
+                _HeaderTimeoutMs = Math.Clamp(value, MinHeaderTimeoutMs, MaxHeaderTimeoutMs);
             }
         }
 

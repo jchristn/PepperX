@@ -206,27 +206,31 @@ their own address, and no header from them is trusted. The relay covers the NFS,
 
 ## Settings
 
-Every setting can be set in `pepperx.json`, from the environment, and through `PUT /v1.0/admin/settings`. Out-of-range
-values are clamped. Settings marked Restart take effect at the next start. The dashboard's **Settings > NFS** page
-shows each setting with its Live or Restart badge.
+Settings are set in `pepperx.json`, from the environment, or through `PUT /v1.0/admin/settings` with the field in the API
+column. Out-of-range values are clamped in the file and refused with `400` by the API. Settings marked Restart take effect
+at the next start. The dashboard's **Settings > NFS** page shows each setting with its Live or Restart badge.
 
-| Setting | Environment | Range, default | |
-|---|---|---|---|
-| `Nfs.Enabled` | `PEPPERX_NFS_ENABLED` | false | Restart |
-| `Nfs.Hostname` | `PEPPERX_NFS_HOSTNAME` | `*` or an IP address | Restart |
-| `Nfs.Port` | `PEPPERX_NFS_PORT` | 1 to 65535, 2049 | Restart |
-| `Nfs.MountPort` | `PEPPERX_NFS_MOUNT_PORT` | 1 to 65535, 20048 | Restart |
-| `Nfs.LockManagerPort` | `PEPPERX_NFS_LOCK_MANAGER_PORT` | 1 to 65535, 32803 | Restart |
-| `Nfs.RpcBindPort` | `PEPPERX_NFS_RPCBIND_PORT` | 0 (off) to 65535, 111 | Restart |
-| `Nfs.EnableV3`, `EnableV40`, `EnableV41`, `EnableV42` | `PEPPERX_NFS_ENABLE_V3` and so on | true | Restart |
-| `Nfs.GracePeriodSeconds` | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` | 15 to 600, 90 | Live |
-| `Nfs.MaxConnections` | `PEPPERX_NFS_MAX_CONNECTIONS` | 1 to 65536, 1024 | Restart |
-| `Nfs.MaxIoBytes` | `PEPPERX_NFS_MAX_IO_BYTES` | 65536 to 4194304, 1048576 (`rsize` and `wsize`) | Restart |
-| `Nfs.FileHandleSecret` | `PEPPERX_NFS_FILE_HANDLE_SECRET` | base64 of 32 bytes, generated | Restart |
-| `Nfs.Tls.PemCertificateFile`, `PemPrivateKeyFile` | `PEPPERX_NFS_TLS_PEM_CERTIFICATE_FILE`, `..._PRIVATE_KEY_FILE` | none | Restart |
-| `Nfs.Tls.Required` | `PEPPERX_NFS_TLS_REQUIRED` | false | Restart |
-| `Nfs.ProxyProtocol.Enabled`, `TrustedProxies` | `PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES` | off | Restart |
-| `Files.EnforceModeBits` | `PEPPERX_FILES_ENFORCE_MODE_BITS` | true | Live |
+| Setting | API | Environment | Range, default | |
+|---|---|---|---|---|
+| `Nfs.Enabled` | `NfsEnabled` | `PEPPERX_NFS_ENABLED` | false | Restart |
+| `Nfs.Hostname` | `NfsHostname` | `PEPPERX_NFS_HOSTNAME` | `*` (every IPv4 address), an IP address, or a host name | Restart |
+| `Nfs.Port` | `NfsPort` | `PEPPERX_NFS_PORT` | 1 to 65535, 2049 | Restart |
+| `Nfs.MountPort` | `NfsMountPort` | `PEPPERX_NFS_MOUNT_PORT` | 1 to 65535, 20048 | Restart |
+| `Nfs.LockManagerPort` | `NfsLockManagerPort` | `PEPPERX_NFS_LOCK_MANAGER_PORT` | 1 to 65535, 32803 | Restart |
+| `Nfs.RpcBindPort` | `NfsRpcBindPort` | `PEPPERX_NFS_RPCBIND_PORT` | 0 (off) to 65535, 111 | Restart |
+| `Nfs.EnableV3`, `EnableV40`, `EnableV41`, `EnableV42` | `NfsEnableV3`, `NfsEnableV40`, and so on | `PEPPERX_NFS_ENABLE_V3` and so on | true | Restart |
+| `Nfs.GracePeriodSeconds` | `NfsGracePeriodSeconds` | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` | 15 to 600, 90 | Live |
+| `Nfs.MaxConnections` | `NfsMaxConnections` | `PEPPERX_NFS_MAX_CONNECTIONS` | 1 to 65536, 1024 | Restart |
+| `Nfs.MaxIoBytes` | `NfsMaxIoBytes` | `PEPPERX_NFS_MAX_IO_BYTES` | 65536 to 4194304, 1048576 (`rsize` and `wsize`) | Restart |
+| `Nfs.FileHandleSecret` | none | `PEPPERX_NFS_FILE_HANDLE_SECRET` | base64 of 32 bytes, generated | Restart |
+| `Nfs.Tls.PemCertificateFile`, `PemPrivateKeyFile` | `NfsTlsPemCertificateFile`, `NfsTlsPemPrivateKeyFile` | `PEPPERX_NFS_TLS_PEM_CERTIFICATE_FILE`, `..._PRIVATE_KEY_FILE` | none | Restart |
+| `Nfs.Tls.Required` | `NfsTlsRequired` | `PEPPERX_NFS_TLS_REQUIRED` | false | Restart |
+| `Nfs.ProxyProtocol.Enabled`, `TrustedProxies` | `NfsProxyProtocolEnabled`, `NfsTrustedProxies` | `PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES` | off | Restart |
+| `Nfs.ProxyProtocol.HeaderTimeoutMs` | `NfsProxyProtocolHeaderTimeoutMs` | none | 100 to 60000, 5000: how long a PROXY header may take to arrive | Restart |
+| `Files.EnforceModeBits` | `FilesEnforceModeBits` | `PEPPERX_FILES_ENFORCE_MODE_BITS` | true | Live |
+
+The API neither accepts nor shows `Nfs.FileHandleSecret`: settings and request history are readable by administrators, and the
+secret signs every file handle. `pepperx.json` does not hold it either. Set it in the environment.
 
 The node refuses to start in these cases:
 

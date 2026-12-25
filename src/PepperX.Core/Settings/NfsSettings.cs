@@ -363,6 +363,19 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Whether a value can be <see cref="Hostname"/>: blank or <c>*</c> (every IPv4 address), an IP address, or a host name.
+        /// The name is not resolved here.
+        /// </summary>
+        /// <param name="hostname">Value.</param>
+        /// <returns>True when it can.</returns>
+        public static bool IsListenHostname(string? hostname)
+        {
+            if (String.IsNullOrWhiteSpace(hostname)) return true;
+            string value = hostname.Trim();
+            return value == "*" || value == "+" || Uri.CheckHostName(value) != UriHostNameType.Unknown;
+        }
+
+        /// <summary>
         /// Copy the section.
         /// </summary>
         /// <returns>A copy.</returns>

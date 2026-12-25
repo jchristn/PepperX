@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Net;
     using System.Net.Http;
     using System.Net.Sockets;
@@ -78,7 +79,8 @@ namespace Test.Shared.Suites
                 Case("T-NFS-11", "NLM locks on one node: a conflicting owner is denied, released locks are granted", LocksOneNodeAsync),
                 Case("T-NFS-12", "NLM locks conflict across two nodes on one database", LocksTwoNodesAsync),
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
-                Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync)
+                Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
+                Case("T-NFS-15", "Settings over REST: Hostname and the PROXY header timeout are set, shown, and checked; the filehandle secret is neither", SettingsRestAsync)
             };
             return new TestSuiteDescriptor(SuiteId, "NFS on a node (FP7)", cases);
         }
@@ -123,6 +125,28 @@ namespace Test.Shared.Suites
 
             await SendAsync(http, HttpMethod.Delete, "/v1.0/admin/nfs/exports/" + id, null, 204, "delete", ct);
             await SendAsync(http, HttpMethod.Get, "/v1.0/admin/nfs/exports/" + id, null, 404, "read after delete", ct);
+        }
+
+        private static async Task SettingsRestAsync(NfsNode n, CancellationToken ct)
+        {
+            HttpClient http = n.Server.Client;
+            const string path = "/v1.0/admin/settings";
+            JsonElement updated = await SendAsync(http, HttpMethod.Put, path, "{\"NfsHostname\":\"localhost\",\"NfsProxyProtocolHeaderTimeoutMs\":2500}", 200, "update", ct);
+            List<string?> restart = updated.GetProperty("RestartRequired").EnumerateArray().Select(e => e.GetString()).ToList();
+            Check.True(restart.Contains("Nfs.Hostname") && restart.Contains("Nfs.ProxyProtocol.HeaderTimeoutMs"), "both apply at the next start");
+
+            JsonElement nfs = (await SendAsync(http, HttpMethod.Get, path, null, 200, "read", ct)).GetProperty("Nfs");
+            Check.Equal("localhost", nfs.GetProperty("Hostname").GetString(), "Hostname shows");
+            Check.Equal(2500, nfs.GetProperty("ProxyProtocol").GetProperty("HeaderTimeoutMs").GetInt32(), "HeaderTimeoutMs shows");
+            Check.False(nfs.TryGetProperty("FileHandleSecret", out JsonElement _), "the filehandle secret is not shown");
+
+            await SendAsync(http, HttpMethod.Put, path, "{\"NfsHostname\":\"\"}", 200, "an empty host name", ct);
+            nfs = (await SendAsync(http, HttpMethod.Get, path, null, 200, "read again", ct)).GetProperty("Nfs");
+            Check.Equal("*", nfs.GetProperty("Hostname").GetString(), "an empty host name is every address");
+            Check.Equal(2500, nfs.GetProperty("ProxyProtocol").GetProperty("HeaderTimeoutMs").GetInt32(), "the timeout is left alone");
+
+            foreach (string body in new string[] { "{\"NfsHostname\":\"not a host\"}", "{\"NfsProxyProtocolHeaderTimeoutMs\":99}", "{\"NfsProxyProtocolHeaderTimeoutMs\":60001}", "{\"NfsFileHandleSecret\":\"x\"}" })
+                await SendAsync(http, HttpMethod.Put, path, body, 400, body, ct);
         }
 
         private static async Task MountReadWriteAsync(NfsNode n, CancellationToken ct)

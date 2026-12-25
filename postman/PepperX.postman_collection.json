@@ -36025,6 +36025,252 @@
               "id": "d56202d0-9497-5210-ac80-bbdbdef4ca3a"
             },
             {
+              "name": "Read the NFS settings",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"Nfs block\", function () { pm.expect(s.Nfs).to.include.keys([\"Enabled\", \"Hostname\", \"Port\", \"ProxyProtocol\"]); pm.expect(s.Nfs).to.not.have.property(\"FileHandleSecret\"); });",
+                      "pm.collectionVariables.set(\"origNfsHostname\", s.Nfs.Hostname);",
+                      "pm.collectionVariables.set(\"origNfsHeaderTimeoutMs\", String(s.Nfs.ProxyProtocol.HeaderTimeoutMs));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "description": "The Nfs block of the settings. The filehandle secret is never shown."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Nfs\": {\n    \"Enabled\": false,\n    \"Hostname\": \"*\",\n    \"Port\": 2049,\n    \"ProxyProtocol\": {\n      \"Enabled\": false,\n      \"TrustedProxies\": [],\n      \"HeaderTimeoutMs\": 5000\n    }\n  }\n}"
+                }
+              ],
+              "id": "bd43a915-dfda-5947-9d87-4e74b0595d37"
+            },
+            {
+              "name": "Update the NFS address and PROXY header timeout",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"Both apply at the next start\", function () { pm.expect(s.RestartRequired).to.include.members([\"Nfs.Hostname\", \"Nfs.ProxyProtocol.HeaderTimeoutMs\"]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"NfsHostname\": \"{{origNfsHostname}}\",\n  \"NfsProxyProtocolHeaderTimeoutMs\": {{origNfsHeaderTimeoutMs}}\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Sends the values the request before read, so nothing changes."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"NfsHostname\": \"{{origNfsHostname}}\",\n  \"NfsProxyProtocolHeaderTimeoutMs\": {{origNfsHeaderTimeoutMs}}\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"AppliedLive\": [],\n  \"RestartRequired\": [\n    \"Nfs.Hostname\",\n    \"Nfs.ProxyProtocol.HeaderTimeoutMs\"\n  ],\n  \"Warnings\": []\n}"
+                }
+              ],
+              "id": "250078a6-456c-5056-a4b1-56bbc4bdcf80"
+            },
+            {
+              "name": "Set the PROXY header timeout out of range (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Names the field\", function () { pm.expect(pm.response.json().Message).to.include(\"NfsProxyProtocolHeaderTimeoutMs\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"NfsProxyProtocolHeaderTimeoutMs\": 99\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "100 to 60000 ms."
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"NfsProxyProtocolHeaderTimeoutMs\": 99\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"StatusCode\": 400,\n  \"Message\": \"NfsProxyProtocolHeaderTimeoutMs: 99 is out of range; use 100 to 60000.\"\n}"
+                }
+              ],
+              "id": "a47440c3-0963-5511-9cc1-93614d863cc6"
+            },
+            {
               "name": "Read the SMB settings",
               "event": [
                 {

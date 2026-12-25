@@ -531,6 +531,12 @@ namespace PepperX.Core.Requests
         public bool? NfsEnabled { get; set; } = null;
 
         /// <summary>
+        /// <c>Nfs.Hostname</c>: the address the NFS listeners bind. <c>*</c> (or an empty string) for every IPv4 address, an IP
+        /// address, or a host name. Restart.
+        /// </summary>
+        public string? NfsHostname { get; set; } = null;
+
+        /// <summary>
         /// <c>Nfs.Port</c>: 1 to 65535. Restart.
         /// </summary>
         public int? NfsPort { get; set; } = null;
@@ -594,6 +600,11 @@ namespace PepperX.Core.Requests
         /// <c>Nfs.ProxyProtocol.TrustedProxies</c>: addresses or CIDR ranges allowed to send a PROXY header. Restart.
         /// </summary>
         public List<string>? NfsTrustedProxies { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.ProxyProtocol.HeaderTimeoutMs</c>: time a PROXY header may take to arrive, 100 to 60000 ms. Restart.
+        /// </summary>
+        public int? NfsProxyProtocolHeaderTimeoutMs { get; set; } = null;
 
         /// <summary>
         /// <c>Nfs.MaxConnections</c>: 1 to 65536. Restart.
@@ -887,6 +898,7 @@ namespace PepperX.Core.Requests
             if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
             if (FilesEnforceModeBits.HasValue) settings.Files.EnforceModeBits = FilesEnforceModeBits.Value;
             if (NfsEnabled.HasValue) settings.Nfs.Enabled = NfsEnabled.Value;
+            if (NfsHostname != null) settings.Nfs.Hostname = NfsHostname;
             if (NfsPort.HasValue) settings.Nfs.Port = NfsPort.Value;
             if (NfsMountPort.HasValue) settings.Nfs.MountPort = NfsMountPort.Value;
             if (NfsLockManagerPort.HasValue) settings.Nfs.LockManagerPort = NfsLockManagerPort.Value;
@@ -900,6 +912,7 @@ namespace PepperX.Core.Requests
             if (NfsTlsRequired.HasValue) settings.Nfs.Tls.Required = NfsTlsRequired.Value;
             if (NfsProxyProtocolEnabled.HasValue) settings.Nfs.ProxyProtocol.Enabled = NfsProxyProtocolEnabled.Value;
             if (NfsTrustedProxies != null) settings.Nfs.ProxyProtocol.TrustedProxies = new List<string>(NfsTrustedProxies);
+            if (NfsProxyProtocolHeaderTimeoutMs.HasValue) settings.Nfs.ProxyProtocol.HeaderTimeoutMs = NfsProxyProtocolHeaderTimeoutMs.Value;
             if (NfsMaxConnections.HasValue) settings.Nfs.MaxConnections = NfsMaxConnections.Value;
             if (NfsMaxIoBytes.HasValue) settings.Nfs.MaxIoBytes = NfsMaxIoBytes.Value;
             if (SmbEnabled.HasValue) settings.Smb.Enabled = SmbEnabled.Value;

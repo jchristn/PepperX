@@ -2543,6 +2543,9 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 | `SnapshotsCaptureAttempts` | `Snapshots.CaptureAttempts` | 1 to 10 | Live |
 | `SnapshotsCloneCopyBatchSize` | `Snapshots.CloneCopyBatchSize` | 10 to 10,000 | Live |
 | `SnapshotsExclusiveBytesIntervalSeconds` | `Snapshots.ExclusiveBytesIntervalSeconds` | 60 to 86,400 | Live |
+| `NfsHostname` | `Nfs.Hostname` | `*`, an IP address, or a host name | Restart |
+| `NfsProxyProtocolHeaderTimeoutMs` | `Nfs.ProxyProtocol.HeaderTimeoutMs` | 100 to 60,000 | Restart |
+| Other `Nfs...`, `Smb...` | `Nfs`, `Smb` | [NFS.md](NFS.md#settings), [SMB.md](SMB.md) | |
 | `SnapshotsStaleJobSeconds` | `Snapshots.StaleJobSeconds` | 60 to 86,400; a capture or clone whose node stopped is marked failed after this long | Live |
 
 A value out of range is refused with `400` naming the field, for example

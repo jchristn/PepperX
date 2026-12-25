@@ -412,10 +412,13 @@ namespace PepperX.Core.Services
             if (u.JobsSchedulerIntervalMs.HasValue) Range("JobsSchedulerIntervalMs", u.JobsSchedulerIntervalMs.Value, Settings.JobsSettings.MinSchedulerIntervalMs, Settings.JobsSettings.MaxSchedulerIntervalMs);
             if (u.JobsSummaryIntervalSeconds.HasValue) Range("JobsSummaryIntervalSeconds", u.JobsSummaryIntervalSeconds.Value, Settings.JobsSettings.MinSummaryIntervalSeconds, Settings.JobsSettings.MaxSummaryIntervalSeconds);
             if (u.NfsGracePeriodSeconds.HasValue) Range("NfsGracePeriodSeconds", u.NfsGracePeriodSeconds.Value, Settings.NfsSettings.MinGracePeriodSeconds, Settings.NfsSettings.MaxGracePeriodSeconds);
+            if (u.NfsHostname != null && !Settings.NfsSettings.IsListenHostname(u.NfsHostname)) Fail("NfsHostname", "use *, an IP address, or a host name");
             if (u.NfsPort.HasValue) Range("NfsPort", u.NfsPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
             if (u.NfsMountPort.HasValue) Range("NfsMountPort", u.NfsMountPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
             if (u.NfsLockManagerPort.HasValue) Range("NfsLockManagerPort", u.NfsLockManagerPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
             if (u.NfsRpcBindPort.HasValue) Range("NfsRpcBindPort", u.NfsRpcBindPort.Value, 0, Settings.NfsSettings.MaxPort);
+            if (u.NfsProxyProtocolHeaderTimeoutMs.HasValue)
+                Range("NfsProxyProtocolHeaderTimeoutMs", u.NfsProxyProtocolHeaderTimeoutMs.Value, Settings.ProxyProtocolSettings.MinHeaderTimeoutMs, Settings.ProxyProtocolSettings.MaxHeaderTimeoutMs);
             if (u.NfsMaxConnections.HasValue) Range("NfsMaxConnections", u.NfsMaxConnections.Value, Settings.NfsSettings.MinConnections, Settings.NfsSettings.MaxConnectionsLimit);
             if (u.NfsMaxIoBytes.HasValue) Range("NfsMaxIoBytes", u.NfsMaxIoBytes.Value, Settings.NfsSettings.MinIoBytes, Settings.NfsSettings.MaxIoBytesLimit);
             if (NfsChanged(u))
@@ -662,6 +665,7 @@ namespace PepperX.Core.Services
             Add(u.NfsGracePeriodSeconds.HasValue, "Nfs.GracePeriodSeconds", true, live, restart);
             Add(u.FilesEnforceModeBits.HasValue, "Files.EnforceModeBits", true, live, restart);
             Add(u.NfsEnabled.HasValue, "Nfs.Enabled", false, live, restart);
+            Add(u.NfsHostname != null, "Nfs.Hostname", false, live, restart);
             Add(u.NfsPort.HasValue, "Nfs.Port", false, live, restart);
             Add(u.NfsMountPort.HasValue, "Nfs.MountPort", false, live, restart);
             Add(u.NfsLockManagerPort.HasValue, "Nfs.LockManagerPort", false, live, restart);
@@ -675,6 +679,7 @@ namespace PepperX.Core.Services
             Add(u.NfsTlsRequired.HasValue, "Nfs.Tls.Required", false, live, restart);
             Add(u.NfsProxyProtocolEnabled.HasValue, "Nfs.ProxyProtocol.Enabled", false, live, restart);
             Add(u.NfsTrustedProxies != null, "Nfs.ProxyProtocol.TrustedProxies", false, live, restart);
+            Add(u.NfsProxyProtocolHeaderTimeoutMs.HasValue, "Nfs.ProxyProtocol.HeaderTimeoutMs", false, live, restart);
             Add(u.NfsMaxConnections.HasValue, "Nfs.MaxConnections", false, live, restart);
             Add(u.NfsMaxIoBytes.HasValue, "Nfs.MaxIoBytes", false, live, restart);
 
