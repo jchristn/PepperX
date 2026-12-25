@@ -1,14 +1,18 @@
 namespace PepperX.Core.Services
 {
     using System;
+    using System.Buffers.Binary;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Diagnostics;
+    using System.Globalization;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -43,6 +47,11 @@ namespace PepperX.Core.Services
         private long _BytesWritten = 0;
         private long _Compactions = 0;
         private bool _Disposed = false;
+        private JobHostService? _Jobs = null;
+        private LivenessHandle? _Live = null;
+        private readonly ServiceJobHandler _Handler;
+        private const int _ScanSeconds = 3600;
+        private const int _ScanBatch = 100;
 
         #endregion
 
@@ -64,6 +73,12 @@ namespace PepperX.Core.Services
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging;
             _Content = new ContentResolver(db, storage);
+            _Handler = new ServiceJobHandler(
+                new JobKindInfo { Kind = JobKinds.Compaction, Description = "Rewrites a file's many small pieces as few large ones.", Unit = "files", Cancellable = true },
+                _ => 1, (context, token) => context.Job.ObjectId.HasValue ? RunOneAsync(context, null, token) : RunScanAsync(context, token), null, settings => new JobScheduleDefinition[]
+                {
+                    new JobScheduleDefinition { Name = "compaction-scan", Kind = JobKinds.Compaction, Description = "Looks for files still in many pieces, whose controller stopped before it compacted them.", IntervalSeconds = _ScanSeconds, Enabled = settings.Files.CompactionMaxBytesPerSecond > 0 }
+                });
         }
 
         #endregion
@@ -71,13 +86,28 @@ namespace PepperX.Core.Services
         #region Public-Methods
 
         /// <summary>
-        /// Start compacting queued objects in the background.
+        /// Run each compaction as a job on a controller's job host, and register the kind with it.
         /// </summary>
-        public void Start()
+        /// <param name="jobs">Job host.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>
+        public void UseJobs(JobHostService jobs)
+        {
+            ArgumentNullException.ThrowIfNull(jobs);
+            _Jobs = jobs;
+            jobs.RegisterOnce(_Handler);
+        }
+
+        /// <summary>
+        /// Start watching for queued objects that have gone quiet. The queue is in this controller's memory, because every commit
+        /// of a file restarts its wait; the compaction itself is a job.
+        /// </summary>
+        /// <param name="liveness">Registry that shows the loop, or null.</param>
+        public void Start(LivenessRegistry? liveness = null)
         {
             if (_Disposed) throw new ObjectDisposedException(nameof(FileCompactionService));
             if (_Timer != null) return;
             int interval = CheckIntervalMs();
+            _Live = liveness?.Register("compaction.queue", "Waits until files written in pieces have gone quiet, then has them compacted.", TimeSpan.FromMilliseconds(interval));
             _Timer = new Timer(_ => Tick(), null, interval, interval);
         }
 
@@ -120,7 +150,13 @@ namespace PepperX.Core.Services
         /// <param name="objectId">Object ID.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>What was done.</returns>
-        public async Task<FileCompactionResult> CompactAsync(long objectId, CancellationToken token = default)
+        public Task<FileCompactionResult> CompactAsync(long objectId, CancellationToken token = default)
+        {
+            return CompactAsync(objectId, null, token);
+        }
+
+        // "committed" is told the bytes of each commit.
+        private async Task<FileCompactionResult> CompactAsync(long objectId, Func<long, Task>? committedBytes, CancellationToken token)
         {
             FileCompactionResult result = new FileCompactionResult { ObjectId = objectId };
             bool first = true;
@@ -207,6 +243,7 @@ namespace PepperX.Core.Services
                 result.PiecesAfter = committed.PieceCount;
                 Interlocked.Add(ref _BytesWritten, committed.DataBytesWritten);
                 FileDataTelemetry.RecordCompaction("Compacted", committed.DataBytesWritten);
+                if (committedBytes != null) await committedBytes(committed.DataBytesWritten).ConfigureAwait(false);
 
                 // Pace: a batch of N bytes takes at least N / rate seconds.
                 double minimumMs = batchBytes * 1000.0 / rate;
@@ -240,7 +277,7 @@ namespace PepperX.Core.Services
                     if (!_Pending.TryRemove(entry)) continue;
                     try
                     {
-                        FileCompactionResult result = await CompactAsync(entry.Key, token).ConfigureAwait(false);
+                        FileCompactionResult result = await CompactAsJobAsync(entry.Key, token).ConfigureAwait(false);
                         if (result.Status == FileCompactionStatusEnum.Compacted) compacted++;
                         if (result.Status == FileCompactionStatusEnum.Conflict) _Pending.TryAdd(entry.Key, Stopwatch.GetTimestamp());
                     }
@@ -271,6 +308,7 @@ namespace PepperX.Core.Services
             _Disposed = true;
             _Timer?.Dispose();
             _Timer = null;
+            _Live?.Dispose();
             _Stop.Cancel();
             _Stop.Dispose();
         }
@@ -330,6 +368,75 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
+        // Most files that go quiet need no compaction, and get no job.
+        private async Task<FileCompactionResult> CompactAsJobAsync(long objectId, CancellationToken token)
+        {
+            if (_Jobs == null || !await IsWorthwhileAsync(objectId, token).ConfigureAwait(false)) return await CompactAsync(objectId, null, token).ConfigureAwait(false);
+            FileCompactionResult? result = null;
+            ServiceJobHandler handler = new ServiceJobHandler(_Handler.Describe(_Settings), _ => 1, (context, ct) => RunOneAsync(context, done => result = done, ct));
+            JobCreate create = new JobCreate { Kind = JobKinds.Compaction, PurposeKey = objectId.ToString(CultureInfo.InvariantCulture), ObjectId = objectId, Unit = "files", UnitsTotal = 1 };
+            JobRun run = await _Jobs.RunHereAsync(create, handler, token).ConfigureAwait(false);
+            run.ThrowUnlessCompleted();
+            // Another controller compacted it when there is no result here.
+            return result ?? new FileCompactionResult { ObjectId = objectId, Status = FileCompactionStatusEnum.NotNeeded };
+        }
+
+        private async Task<bool> IsWorthwhileAsync(long objectId, CancellationToken token)
+        {
+            try
+            {
+                Extent current = await _Writes.RequireObjectAsync(objectId, token).ConfigureAwait(false);
+                if (current.ContentForm != ContentFormEnum.Pieces) return false;
+                Container? container = await _Db.Containers.ReadByIdAsync(current.ContainerId, token).ConfigureAwait(false);
+                if (container == null) return false;
+                return WindowsToRewrite(await _Content.PiecesOfAsync(current, token).ConfigureAwait(false), container.PieceBytes, FilesSettings.CompactionBatchBytes).Count > 0;
+            }
+            catch (ObjectNotFoundException)
+            {
+                return false;
+            }
+        }
+
+        // Every commit replaces the version it read, and only that one, so a compaction that is started again goes on from what is
+        // there, and one that was taken over commits nothing over the other's work.
+        private async Task<JobStepResult> RunOneAsync(JobStepContext context, Action<FileCompactionResult>? done, CancellationToken token)
+        {
+            await context.CheckpointAsync("compaction-started").ConfigureAwait(false);
+            FileCompactionResult result = await CompactAsync(context.Job.ObjectId!.Value, async bytes =>
+            {
+                await context.ReportAsync(0, null, bytes, token).ConfigureAwait(false);
+                await context.CheckpointAsync("compaction-commit").ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
+            done?.Invoke(result);
+            return JobStepResult.Done(1);
+        }
+
+        private async Task<JobStepResult> RunScanAsync(JobStepContext context, CancellationToken token)
+        {
+            await context.CheckpointAsync("compaction-scan").ConfigureAwait(false);
+            long after = context.Cursor == null ? 0 : BinaryPrimitives.ReadInt64BigEndian(context.Cursor);
+            IReadOnlyList<long> found = await _Db.Extents.ListPiecedObjectsAsync(after, TimeSpan.FromMilliseconds(_Settings.Files.WriteBackMaxAgeMs), _ScanBatch, token).ConfigureAwait(false);
+            long compacted = 0;
+            foreach (long objectId in found)
+            {
+                try
+                {
+                    FileCompactionResult result = await CompactAsync(objectId, bytes => context.ReportAsync(0, null, bytes, token), token).ConfigureAwait(false);
+                    if (result.Status == FileCompactionStatusEnum.Compacted) compacted++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException && ex is not JobLeaseLostException)
+                {
+                    // For example a file whose storage nodes are down: the next scan tries it again, and the others must not wait for it.
+                    _Logging?.Warn(_Header + "compaction of object " + objectId + " failed: " + ex.Message);
+                }
+                after = objectId;
+            }
+            if (found.Count < _ScanBatch) return JobStepResult.Done(compacted);
+            byte[] cursor = new byte[sizeof(long)];
+            BinaryPrimitives.WriteInt64BigEndian(cursor, after);
+            return JobStepResult.More(cursor, compacted);
+        }
+
         // The data ranges of a window: pieces clipped to it and merged where they touch. Holes stay holes.
         private static List<long[]> DataIn(IReadOnlyList<ContentPiece> pieces, long start, long end)
         {
@@ -386,12 +493,14 @@ namespace PepperX.Core.Services
                 try
                 {
                     await CompactDueAsync(token).ConfigureAwait(false);
+                    _Live?.Tick();
                 }
                 catch (OperationCanceledException)
                 {
                 }
                 catch (Exception ex)
                 {
+                    _Live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "compaction pass failed: " + ex.Message);
                 }
                 finally

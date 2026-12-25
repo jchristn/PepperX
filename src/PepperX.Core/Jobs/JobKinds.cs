@@ -29,6 +29,122 @@ namespace PepperX.Core.Jobs
         public const string ExpirySweep = "ExpirySweep";
 
         /// <summary>
+        /// The capture of one backup and its export.
+        /// </summary>
+        public const string Backup = "Backup";
+
+        /// <summary>
+        /// The restore of one backup into containers.
+        /// </summary>
+        public const string Restore = "Restore";
+
+        /// <summary>
+        /// Frees the export and extents of a deleted backup.
+        /// </summary>
+        public const string BackupDelete = "BackupDelete";
+
+        /// <summary>
+        /// The copy of a snapshot into a new container.
+        /// </summary>
+        public const string Clone = "Clone";
+
+        /// <summary>
+        /// Frees the manifest and extents of a deleted snapshot.
+        /// </summary>
+        public const string SnapshotDelete = "SnapshotDelete";
+
+        /// <summary>
+        /// Deletes a container: its objects, versions, and uploads, then the container itself and its manifest.
+        /// </summary>
+        public const string ContainerDelete = "ContainerDelete";
+
+        /// <summary>
+        /// Destroys deleted extents in batches: after FLUSHDB and FLUSHALL, and what a stopped controller left.
+        /// </summary>
+        public const string TombstoneSweep = "TombstoneSweep";
+
+        /// <summary>
+        /// Deletes the shards of destroyed extents from their storage nodes.
+        /// </summary>
+        public const string ShardDelete = "ShardDelete";
+
+        /// <summary>
+        /// Rewrites one file's many small pieces as few large ones; the scheduled run looks for files that still need it.
+        /// </summary>
+        public const string Compaction = "Compaction";
+
+        /// <summary>
+        /// Reads whether every extent is safe, once for the cluster.
+        /// </summary>
+        public const string StorageHealth = "StorageHealth";
+
+        /// <summary>
+        /// Clears what stopped controllers leave: read leases, their own records, and file protocol state.
+        /// </summary>
+        public const string ClusterCleanup = "ClusterCleanup";
+
+        /// <summary>
+        /// Deletes request history past its retention.
+        /// </summary>
+        public const string HistoryPrune = "HistoryPrune";
+
+        /// <summary>
+        /// Deletes multipart uploads that nobody completed, and staged parts without an upload.
+        /// </summary>
+        public const string MultipartExpiry = "MultipartExpiry";
+
+        /// <summary>
+        /// Destroys the content of writes that never committed, and retained content nothing refers to any more.
+        /// </summary>
+        public const string ExtentCleanup = "ExtentCleanup";
+
+        /// <summary>
+        /// Counts extent files without a database row. Deletes nothing.
+        /// </summary>
+        public const string UnreferencedFiles = "UnreferencedFiles";
+
+        /// <summary>
+        /// Deletes backups past their retention.
+        /// </summary>
+        public const string BackupRetention = "BackupRetention";
+
+        /// <summary>
+        /// Takes the snapshot a snapshot schedule asks for and applies the schedule's keep rules.
+        /// </summary>
+        public const string SnapshotSchedule = "SnapshotSchedule";
+
+        /// <summary>
+        /// Starts due snapshot schedules, deletes expired snapshots, and measures what snapshots alone keep.
+        /// </summary>
+        public const string SnapshotMaintenance = "SnapshotMaintenance";
+
+        /// <summary>
+        /// Deletes the object versions and delete markers that containers' retention settings no longer keep.
+        /// </summary>
+        public const string VersionRetention = "VersionRetention";
+
+        /// <summary>
+        /// Writes queued manifest records to storage.
+        /// </summary>
+        public const string ManifestPass = "ManifestPass";
+
+        /// <summary>
+        /// Writes the storage copies of structured values that a stopped controller did not write.
+        /// </summary>
+        public const string StructuredSnapshotPickup = "StructuredSnapshotPickup";
+
+        /// <summary>
+        /// Deletes analytics data past its retention.
+        /// </summary>
+        public const string AnalyticsRetention = "AnalyticsRetention";
+
+        /// <summary>
+        /// Minutes a completed run of a schedule that had nothing to do stays listed, so that frequent schedules do not fill the job
+        /// table. The schedule itself keeps its last run and result.
+        /// </summary>
+        public const int IdleRunRetentionMinutes = 60;
+
+        /// <summary>
         /// Longest kind name the job table holds.
         /// </summary>
         public const int MaxKindLength = 48;

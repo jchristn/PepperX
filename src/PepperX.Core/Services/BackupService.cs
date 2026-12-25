@@ -1,11 +1,13 @@
 namespace PepperX.Core.Services
 {
     using System;
-    using System.Collections.Concurrent;
+    using System.Buffers.Binary;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.IO;
     using System.Text;
+    using System.Text.Json;
+    using System.Text.Json.Nodes;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Caching;
@@ -18,6 +20,8 @@ namespace PepperX.Core.Services
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -79,6 +83,7 @@ namespace PepperX.Core.Services
         private readonly IExtentStorageDriver _Storage;
         private readonly FunctionBackupService? _Functions = null;
         private readonly BackupSettings _Settings;
+        private readonly PepperXSettings _AllSettings;
         private readonly ContainerService _Containers;
         private readonly ObjectDeleteService _Deletes;
         private readonly ContainerCacheManager _Cache;
@@ -87,7 +92,12 @@ namespace PepperX.Core.Services
         private readonly string? _NodeId;
         private readonly LoggingModule? _Logging;
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
-        private readonly ConcurrentDictionary<string, Task> _Running = new ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
+        private const int _RestoreBatchSize = 200;
+        // Requests run their own jobs; a worker only takes over what a stopped controller left, and retries.
+        private const int _WorkersPerKind = 1;
+        private readonly JobHostService _Jobs;
+        private readonly ServiceJobHandler _BackupJobs;
+        private readonly ServiceJobHandler _DeleteJobs;
         private TimeSpan _ProgressInterval = TimeSpan.FromSeconds(1);
 
         #endregion
@@ -107,14 +117,16 @@ namespace PepperX.Core.Services
         /// <param name="events">Event bus, or null.</param>
         /// <param name="nodeId">This node's identifier, or null.</param>
         /// <param name="logging">Optional logging module.</param>
+        /// <param name="jobs">The controller's job host, or null to run this service's jobs in its own calls only.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public BackupService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, ContainerService containers, ObjectDeleteService deletes, ContainerCacheManager cache, StructuredSnapshotWriter? snapshots = null, ObjectEventBus? events = null, string? nodeId = null, LoggingModule? logging = null)
+        public BackupService(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, ContainerService containers, ObjectDeleteService deletes, ContainerCacheManager cache, StructuredSnapshotWriter? snapshots = null, ObjectEventBus? events = null, string? nodeId = null, LoggingModule? logging = null, JobHostService? jobs = null)
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _Content = new ContentResolver(db, storage);
             _Settings = settings.Backups;
+            _AllSettings = settings;
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
             _Deletes = deletes ?? throw new ArgumentNullException(nameof(deletes));
             _Cache = cache ?? throw new ArgumentNullException(nameof(cache));
@@ -123,6 +135,19 @@ namespace PepperX.Core.Services
             _NodeId = nodeId;
             if (db.Functions != null) _Functions = new FunctionBackupService(db.Functions, storage);
             _Logging = logging;
+            _Jobs = jobs ?? new JobHostService(db, settings, String.IsNullOrEmpty(nodeId) ? Environment.MachineName : nodeId, null, logging);
+            _BackupJobs = new ServiceJobHandler(
+                new JobKindInfo { Kind = JobKinds.Backup, Description = "Takes a backup: captures its scope at one moment and writes the export.", Unit = "objects", Cancellable = true },
+                _ => _WorkersPerKind, RunBackupStepAsync, EndBackupAsync);
+            _DeleteJobs = new ServiceJobHandler(
+                new JobKindInfo { Kind = JobKinds.BackupDelete, Description = "Frees the export and extents of a deleted backup.", Unit = "extents" },
+                _ => _WorkersPerKind, (context, ct) => RunDeleteStepAsync(context, null, ct));
+            if (db.Backups != null)
+            {
+                _Jobs.RegisterOnce(_BackupJobs);
+                _Jobs.RegisterOnce(_DeleteJobs);
+                _Jobs.RegisterOnce(RestoreHandler(null));
+            }
         }
 
         #endregion
@@ -139,8 +164,10 @@ namespace PepperX.Core.Services
         /// <exception cref="ContainerNotFoundException">The named container does not exist.</exception>
         public async Task<Backup> CreateAsync(BackupCreateRequest request, CancellationToken token = default)
         {
-            Backup backup = await BeginAsync(request, token).ConfigureAwait(false);
-            return await RunCaptureAsync(backup, token).ConfigureAwait(false);
+            (Backup backup, JobCreateResult job) = await BeginAsync(request, token).ConfigureAwait(false);
+            JobRun run = await _Jobs.StartHere(job, _BackupJobs).WaitAsync(token).ConfigureAwait(false);
+            run.ThrowUnlessCompleted();
+            return await ReadAsync(backup.Id, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -152,23 +179,8 @@ namespace PepperX.Core.Services
         /// <returns>The backup record.</returns>
         public async Task<Backup> StartAsync(BackupCreateRequest request, CancellationToken token = default)
         {
-            Backup backup = await BeginAsync(request, token).ConfigureAwait(false);
-            Task run = Task.Run(async () =>
-            {
-                try
-                {
-                    await RunCaptureAsync(backup, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _Logging?.Warn(_Header + "backup " + backup.Id + " failed: " + ex.Message);
-                }
-                finally
-                {
-                    _Running.TryRemove(backup.Id, out Task? _);
-                }
-            });
-            _Running[backup.Id] = run;
+            (Backup backup, JobCreateResult job) = await BeginAsync(request, token).ConfigureAwait(false);
+            _ = _Jobs.StartHere(job, _BackupJobs);
             return backup;
         }
 
@@ -176,19 +188,9 @@ namespace PepperX.Core.Services
         /// Wait for every backup started with <see cref="StartAsync"/> to finish.
         /// </summary>
         /// <returns>Task.</returns>
-        public async Task WaitForRunningAsync()
+        public Task WaitForRunningAsync()
         {
-            foreach (KeyValuePair<string, Task> entry in _Running)
-            {
-                try
-                {
-                    await entry.Value.ConfigureAwait(false);
-                }
-                catch (Exception)
-                {
-                    // Logged by the run itself.
-                }
-            }
+            return _Jobs.WaitForRunsAsync();
         }
 
         /// <summary>
@@ -264,17 +266,23 @@ namespace PepperX.Core.Services
         {
             IBackupMethods backups = Require();
             if (String.IsNullOrWhiteSpace(id)) throw new BackupNotFoundException(id ?? String.Empty);
-            if (_Running.ContainsKey(id)) throw new PepperXException(ApiErrorEnum.Conflict, 409, "Backup '" + id + "' is still being taken.");
+            Job? open = await _Db.Jobs!.ReadOpenAsync(JobKinds.Backup, id, token).ConfigureAwait(false);
+            if (open != null && open.State != JobStateEnum.Failed) throw new PepperXException(ApiErrorEnum.Conflict, 409, "Backup '" + id + "' is still being taken.");
 
             long ts = Stopwatch.GetTimestamp();
             bool ok = false;
             try
             {
                 Backup? backup = await backups.ReadAsync(id, token).ConfigureAwait(false);
-                IReadOnlyList<Extent>? released = await backups.DeleteAsync(id, token).ConfigureAwait(false);
-                if (released == null) throw new BackupNotFoundException(id);
-                await _Storage.DeleteBackupExportAsync(id, token).ConfigureAwait(false);
-                await _Deletes.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
+                JobCreate create = new JobCreate { Kind = JobKinds.BackupDelete, PurposeKey = id, ContainerId = backup?.ContainerId, Unit = "extents", Payload = new JsonObject { ["BackupId"] = id, ["Name"] = backup?.Name } };
+                await _Jobs.PrepareRunAsync(create).ConfigureAwait(false);
+                ReleasedDelete? deleted = await backups.DeleteAsync(id, create, token).ConfigureAwait(false);
+                if (deleted == null) throw new BackupNotFoundException(id);
+                IReadOnlyList<Extent> released = deleted.Released;
+                // A failed backup's job has nothing left to retry.
+                if (open != null) await _Db.Jobs!.CancelAsync(open.Id, false, CancellationToken.None).ConfigureAwait(false);
+                ServiceJobHandler handler = new ServiceJobHandler(_DeleteJobs.Describe(_AllSettings), _ => _WorkersPerKind, (context, ct) => RunDeleteStepAsync(context, released, ct));
+                (await _Jobs.StartHere(deleted.Job!, handler).WaitAsync(token).ConfigureAwait(false)).ThrowUnlessCompleted();
                 ok = true;
 
                 PublishBackupEvent(ObjectEventTypeEnum.BackupDeleted, id, backup?.Name, backup?.ContainerId, backup?.ContainerName, backup?.TotalBytes);
@@ -383,86 +391,26 @@ namespace PepperX.Core.Services
                 if (_Functions != null && String.IsNullOrEmpty(export.Backup.ContainerId) && String.IsNullOrEmpty(request.SourceContainer) && String.IsNullOrEmpty(request.TargetContainer))
                     result.FunctionLibrariesRestored = await _Functions.RestoreAsync(export.Functions, request.Functions, token).ConfigureAwait(false);
 
-                HashSet<string> distinctTargets = new HashSet<string>(StringComparer.Ordinal);
                 foreach (Container target in targets.Values)
                 {
-                    if (!distinctTargets.Add(target.Id)) continue;
-                    result.Containers.Add(target.Name);
-                    if (request.ClearTarget) await _Deletes.BulkDeleteContainerAsync(target.Id, token).ConfigureAwait(false);
+                    if (!result.Containers.Contains(target.Name)) result.Containers.Add(target.Name);
                 }
 
-                // V5.2: a backup taken with versions replays each key's history in version order (oldest first), so a
-                // versioned target ends with the same chain and current version; an unversioned target ends with the
-                // current version (or none, when the newest version is a delete marker).
-                if (HasHistory(selected))
+                RestorePlan plan = new RestorePlan(export, ReplayOrder(selected), targets);
+                JobCreate create = new JobCreate
                 {
-                    List<BackupObjectRecord> ordered = new List<BackupObjectRecord>(selected);
-                    Dictionary<BackupObjectRecord, int> position = new Dictionary<BackupObjectRecord, int>(ReferenceEqualityComparer.Instance);
-                    for (int i = 0; i < ordered.Count; i++) position[ordered[i]] = i;
-                    ordered.Sort((a, b) =>
-                    {
-                        int bySequence = a.VersionSequence.CompareTo(b.VersionSequence);
-                        return bySequence != 0 ? bySequence : position[a].CompareTo(position[b]);
-                    });
-                    selected = ordered;
-                }
-
-                DateTime now = DateTime.UtcNow;
-                List<KeyValuePair<Container, BackupObjectRecord>> linked = new List<KeyValuePair<Container, BackupObjectRecord>>();
-                foreach (BackupObjectRecord obj in selected)
-                {
-                    token.ThrowIfCancellationRequested();
-                    Container target = targets[obj.ContainerId];
-                    if (obj.IsDeleteMarker)
-                    {
-                        try
-                        {
-                            await RestoreMarkerAsync(obj, target, token).ConfigureAwait(false);
-                            result.ObjectsRestored++;
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        {
-                            result.Failed++;
-                            Warn(result.Warnings, "The delete marker of key '" + RedisKeyCodec.Display(obj.Key) + "' in container '" + target.Name + "' could not be restored: " + ex.Message);
-                        }
-                        continue;
-                    }
-
-                    if (obj.ExpiresUtc.HasValue && obj.ExpiresUtc.Value <= now)
-                    {
-                        result.ExpiredSkipped++;
-                        continue;
-                    }
-
-                    try
-                    {
-                        if (obj.ValueType == ValueTypeEnum.String)
-                        {
-                            await RestoreStringAsync(backups, obj, target, token).ConfigureAwait(false);
-                            if (obj.Links != null && obj.Links.Count > 0 && obj.State == ExtentStateEnum.Active) linked.Add(new KeyValuePair<Container, BackupObjectRecord>(target, obj));
-                        }
-                        else
-                        {
-                            await RestoreStructuredAsync(backups, obj, target, token).ConfigureAwait(false);
-                            result.StructuredRestored++;
-                        }
-                        result.ObjectsRestored++;
-                        result.BytesRestored += obj.SizeBytes;
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        result.Failed++;
-                        Warn(result.Warnings, "Key '" + RedisKeyCodec.Display(obj.Key) + "' into container '" + target.Name + "' could not be restored: " + ex.Message);
-                    }
-                }
-
-                await RestoreLinksAsync(linked, result, token).ConfigureAwait(false);
+                    Kind = JobKinds.Restore,
+                    ContainerId = result.Containers.Count == 1 ? FirstOf(targets).Id : null,
+                    Unit = "objects",
+                    UnitsTotal = selected.Count,
+                    Payload = RestorePayload(id, request, targets, result)
+                };
+                JobRun run = await _Jobs.RunHereAsync(create, RestoreHandler(plan), token).ConfigureAwait(false);
+                Job job = run.ThrowUnlessCompleted();
+                result = RestoreResultOf(job);
 
                 ok = true;
                 result.DurationMs = Stopwatch.GetElapsedTime(ts).TotalMilliseconds;
-                string scope = result.Containers.Count == 1 ? result.Containers[0] : String.Empty;
-                PublishBackupEvent(ObjectEventTypeEnum.BackupRestored, id, export.Backup.Name, null, scope, result.BytesRestored);
-                _Logging?.Info(_Header + "restored backup " + id + ": " + result.ObjectsRestored + " object(s), " + result.ExpiredSkipped + " expired, " + result.Failed + " failed");
                 return result;
             }
             finally
@@ -486,7 +434,6 @@ namespace PepperX.Core.Services
             IReadOnlyList<string> stale = await backups.ListStaleCreatingAsync(TimeSpan.FromSeconds(_Settings.StaleCreatingSeconds), token).ConfigureAwait(false);
             foreach (string id in stale)
             {
-                if (_Running.ContainsKey(id)) continue;
                 IReadOnlyList<Extent> released = await backups.FailAsync(id, "The backup stopped making progress (its node stopped); it was abandoned.", token).ConfigureAwait(false);
                 await _Storage.DeleteBackupExportAsync(id, token).ConfigureAwait(false);
                 await _Deletes.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
@@ -632,7 +579,7 @@ namespace PepperX.Core.Services
             return backups;
         }
 
-        private async Task<Backup> BeginAsync(BackupCreateRequest request, CancellationToken token)
+        private async Task<(Backup Backup, JobCreateResult Job)> BeginAsync(BackupCreateRequest request, CancellationToken token)
         {
             IBackupMethods backups = Require();
             request ??= new BackupCreateRequest();
@@ -655,24 +602,42 @@ namespace PepperX.Core.Services
                 IncludeVersions = request.IncludeVersions
             };
             backup.Name = String.IsNullOrWhiteSpace(request.Name) ? backup.Id : request.Name;
-            await backups.CreateAsync(backup, token).ConfigureAwait(false);
-            return backup;
+            JobCreate create = new JobCreate
+            {
+                Kind = JobKinds.Backup,
+                PurposeKey = backup.Id,
+                ContainerId = backup.ContainerId,
+                Unit = "objects",
+                Payload = new JsonObject { ["BackupId"] = backup.Id, ["Name"] = backup.Name, ["IncludeVersions"] = backup.IncludeVersions }
+            };
+            await _Jobs.PrepareRunAsync(create).ConfigureAwait(false);
+            JobCreateResult job = await backups.CreateAsync(backup, create, token).ConfigureAwait(false);
+            return (backup, job);
         }
 
-        private async Task<Backup> RunCaptureAsync(Backup backup, CancellationToken token)
+        // One step: a capture reads its scope at one moment, so a takeover or a retry takes it again from the start, under the same
+        // identifier. Until it completes, the backup is Creating and every extent in its scope is kept.
+        private async Task<JobStepResult> RunBackupStepAsync(JobStepContext context, CancellationToken token)
         {
             IBackupMethods backups = Require();
+            string id = context.Job.PurposeKey ?? throw new InvalidOperationException("Backup job " + context.Job.Id + " names no backup.");
+            List<Extent> dropped = new List<Extent>();
+            Backup? backup = await backups.RestartAsync(id, dropped, token).ConfigureAwait(false);
+            if (backup == null || backup.State == BackupStateEnum.Completed) return JobStepResult.Done(0);
+            if (dropped.Count > 0) await _Deletes.Reclaimer.ReclaimManyAsync(dropped, token).ConfigureAwait(false);
+            await context.CheckpointAsync("backup-started").ConfigureAwait(false);
             long ts = Stopwatch.GetTimestamp();
-            bool ok = false;
             string temp = Path.Combine(Path.GetTempPath(), "pepperx-" + backup.Id + "-" + Guid.NewGuid().ToString("N") + ".export");
             CaptureSink? sink = null;
             try
             {
-                sink = new CaptureSink(this, backup, temp);
+                sink = new CaptureSink(this, context, temp);
                 await sink.OpenAsync().ConfigureAwait(false);
                 BackupCaptureResult captured = await backups.CaptureAsync(backup, sink, token).ConfigureAwait(false);
                 await _Deletes.Reclaimer.ReclaimManyAsync(captured.Released, token).ConfigureAwait(false);
                 foreach (string warning in captured.Warnings) _Logging?.Warn(_Header + "backup " + backup.Id + ": " + warning);
+
+                await context.CheckpointAsync("backup-captured").ConfigureAwait(false);
 
                 List<ContainerManifest> containers = await ReadScopeContainersAsync(backup, sink.ContainerIds, token).ConfigureAwait(false);
                 HashSet<string> references = await backups.ReadReferencesAsync(backup.Id, token).ConfigureAwait(false);
@@ -694,6 +659,7 @@ namespace PepperX.Core.Services
                     location = await _Storage.WriteBackupExportAsync(backup.Id, input, token).ConfigureAwait(false);
                 }
 
+                await context.CheckpointAsync("backup-exported").ConfigureAwait(false);
                 Backup? completed = await backups.CompleteAsync(backup.Id, location, captured.ObjectCount, captured.TotalBytes, token).ConfigureAwait(false);
                 if (completed == null)
                 {
@@ -702,29 +668,21 @@ namespace PepperX.Core.Services
                     throw new BackupNotFoundException(backup.Id);
                 }
 
-                ok = true;
+                await context.CheckpointAsync("backup-completed").ConfigureAwait(false);
                 PublishBackupEvent(ObjectEventTypeEnum.BackupCreated, completed.Id, completed.Name, completed.ContainerId, completed.ContainerName, completed.TotalBytes);
                 _Logging?.Info(_Header + "backup " + completed.Id + " (" + completed.Scope + (completed.ContainerName != null ? " " + completed.ContainerName : String.Empty) + ") completed: " + completed.ObjectCount + " object(s), " + completed.ExtentCount + " extent(s)");
                 BackupTelemetry.RecordOperation("create", Stopwatch.GetElapsedTime(ts).TotalSeconds, true, completed.TotalBytes);
-                return completed;
+                JobStepResult result = JobStepResult.Done(Math.Max(0, completed.ObjectCount - context.Job.UnitsDone));
+                result.UnitsTotal = completed.ObjectCount;
+                result.BytesDone = completed.TotalBytes;
+                result.BytesTotal = completed.TotalBytes;
+                return result;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                if (!ok)
-                {
-                    BackupTelemetry.RecordOperation("create", Stopwatch.GetElapsedTime(ts).TotalSeconds, false, 0);
-                    try
-                    {
-                        IReadOnlyList<Extent> released = await backups.FailAsync(backup.Id, ex.Message, CancellationToken.None).ConfigureAwait(false);
-                        await _Storage.DeleteBackupExportAsync(backup.Id, CancellationToken.None).ConfigureAwait(false);
-                        await _Deletes.Reclaimer.ReclaimManyAsync(released, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    catch (Exception inner)
-                    {
-                        _Logging?.Warn(_Header + "could not mark backup " + backup.Id + " failed: " + inner.Message);
-                    }
-                }
-                throw;
+                BackupTelemetry.RecordOperation("create", Stopwatch.GetElapsedTime(ts).TotalSeconds, false, 0);
+                // A backup that could not be taken fails at once, as its caller was told; a retry of the job takes it again.
+                return JobStepResult.Fail(ex);
             }
             finally
             {
@@ -738,6 +696,191 @@ namespace PepperX.Core.Services
                     // Temp file; the OS reclaims it.
                 }
             }
+        }
+
+        // A backup whose job ends without completing is marked failed and lets go of its extents before the job is.
+        private async Task EndBackupAsync(JobStepContext context, JobStateEnum state, string? error, CancellationToken token)
+        {
+            IBackupMethods backups = Require();
+            string id = context.Job.PurposeKey!;
+            IReadOnlyList<Extent> released = await backups.FailAsync(id, state == JobStateEnum.Cancelled ? "The backup was cancelled." : error ?? "The backup failed.", token).ConfigureAwait(false);
+            await context.CheckpointAsync("backup-failed").ConfigureAwait(false);
+            Backup? now = await backups.ReadAsync(id, token).ConfigureAwait(false);
+            if (now != null && now.State == BackupStateEnum.Completed) return;
+            await _Storage.DeleteBackupExportAsync(id, token).ConfigureAwait(false);
+            await _Deletes.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
+        }
+
+        // The backup's row is gone; what it held follows. The controller that deleted it has the list; one that took over finds the
+        // extents by their state.
+        private async Task<JobStepResult> RunDeleteStepAsync(JobStepContext context, IReadOnlyList<Extent>? released, CancellationToken token)
+        {
+            await context.CheckpointAsync("delete-started").ConfigureAwait(false);
+            await _Storage.DeleteBackupExportAsync(context.Job.PurposeKey!, token).ConfigureAwait(false);
+            await context.CheckpointAsync("delete-file").ConfigureAwait(false);
+            return JobStepResult.Done(await _Deletes.FreeReleasedAsync(context.Job.ContainerId, released, token).ConfigureAwait(false));
+        }
+
+        private ServiceJobHandler RestoreHandler(RestorePlan? plan)
+        {
+            return new ServiceJobHandler(
+                new JobKindInfo { Kind = JobKinds.Restore, Description = "Restores a backup's objects into containers.", Unit = "objects", Cancellable = true },
+                _ => _WorkersPerKind,
+                (context, ct) =>
+                {
+                    if (plan != null) context.State ??= plan;
+                    return RunRestoreStepAsync(context, ct);
+                });
+        }
+
+        // Steps: clear the targets (when asked), the objects in batches (each saved with the cursor in its own transaction, so a
+        // takeover repeats none), then the hard links, which are idempotent. The cursor is the index of the next object.
+        private async Task<JobStepResult> RunRestoreStepAsync(JobStepContext context, CancellationToken token)
+        {
+            IBackupMethods backups = Require();
+            JsonObject payload = context.Job.Payload ?? throw new InvalidOperationException("Restore job " + context.Job.Id + " has no payload.");
+            string id = (string)payload["BackupId"]!;
+            BackupRestoreRequest request = JsonSerializer.Deserialize<BackupRestoreRequest>(payload["Request"]!.ToJsonString())!;
+            RestorePlan plan = context.State as RestorePlan ?? await ReadPlanAsync(id, request, payload, token).ConfigureAwait(false);
+            context.State = plan;
+            BackupRestoreResult result = RestoreResultOf(context.Job);
+
+            if (context.Cursor == null)
+            {
+                if (request.ClearTarget)
+                {
+                    HashSet<string> cleared = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (Container target in plan.Targets.Values)
+                    {
+                        if (cleared.Add(target.Id)) await _Deletes.BulkDeleteContainerAsync(target.Id, null, token).ConfigureAwait(false);
+                    }
+                }
+                await context.CheckpointAsync("restore-cleared").ConfigureAwait(false);
+                return JobStepResult.More(CursorOf(0), 0);
+            }
+
+            int index = (int)BinaryPrimitives.ReadInt64BigEndian(context.Cursor);
+            if (index < plan.Records.Count) return await RestoreBatchAsync(context, backups, plan, result, index, token).ConfigureAwait(false);
+
+            List<KeyValuePair<Container, BackupObjectRecord>> linked = new List<KeyValuePair<Container, BackupObjectRecord>>();
+            foreach (BackupObjectRecord obj in plan.Records)
+            {
+                if (obj.Links != null && obj.Links.Count > 0 && obj.State == ExtentStateEnum.Active && !obj.IsDeleteMarker && obj.ValueType == ValueTypeEnum.String && !Expired(context.Job, obj))
+                    linked.Add(new KeyValuePair<Container, BackupObjectRecord>(plan.Targets[obj.ContainerId], obj));
+            }
+            await RestoreLinksAsync(linked, result, token).ConfigureAwait(false);
+            await context.CheckpointAsync("restore-linked").ConfigureAwait(false);
+
+            JobStepResult done = JobStepResult.Done(0);
+            done.Payload = WithResult(payload, result);
+            string scope = result.Containers.Count == 1 ? result.Containers[0] : String.Empty;
+            PublishBackupEvent(ObjectEventTypeEnum.BackupRestored, id, plan.Export.Backup.Name, null, scope, result.BytesRestored);
+            _Logging?.Info(_Header + "restored backup " + id + ": " + result.ObjectsRestored + " object(s), " + result.ExpiredSkipped + " expired, " + result.Failed + " failed");
+            return done;
+        }
+
+        private async Task<JobStepResult> RestoreBatchAsync(JobStepContext context, IBackupMethods backups, RestorePlan plan, BackupRestoreResult result, int index, CancellationToken token)
+        {
+            int end = Math.Min(plan.Records.Count, index + (context.BatchSize > 0 ? context.BatchSize : _RestoreBatchSize));
+            bool changed = false;
+            for (int i = index; i < end; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                BackupObjectRecord obj = plan.Records[i];
+                Container target = plan.Targets[obj.ContainerId];
+                if (!obj.IsDeleteMarker && Expired(context.Job, obj))
+                {
+                    result.ExpiredSkipped++;
+                    changed = true;
+                    continue;
+                }
+                bool structured = !obj.IsDeleteMarker && obj.ValueType != ValueTypeEnum.String;
+                if (structured)
+                {
+                    result.StructuredRestored++;
+                    changed = true;
+                }
+                try
+                {
+                    await context.WriteAsync(CursorOf(i + 1), 1, obj.IsDeleteMarker ? 0 : obj.SizeBytes, changed ? WithResult(context.Job.Payload!, result) : null, () => RestoreRecordAsync(obj, target, token), token).ConfigureAwait(false);
+                    changed = false;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    if (structured) result.StructuredRestored--;
+                    result.Failed++;
+                    changed = true;
+                    Warn(result.Warnings, obj.IsDeleteMarker
+                        ? "The delete marker of key '" + RedisKeyCodec.Display(obj.Key) + "' in container '" + target.Name + "' could not be restored: " + ex.Message
+                        : "Key '" + RedisKeyCodec.Display(obj.Key) + "' into container '" + target.Name + "' could not be restored: " + ex.Message);
+                }
+                await context.CheckpointAsync("restore-object").ConfigureAwait(false);
+            }
+            JobStepResult more = JobStepResult.More(CursorOf(end), 0);
+            if (changed) more.Payload = WithResult(context.Job.Payload!, result);
+            return more;
+        }
+
+        // After a takeover: the same export, selection, and order, and the containers the request resolved.
+        private async Task<RestorePlan> ReadPlanAsync(string id, BackupRestoreRequest request, JsonObject payload, CancellationToken token)
+        {
+            BackupExport export = await ReadExportAsync(id, token).ConfigureAwait(false)
+                ?? throw new PepperXException(ApiErrorEnum.Conflict, 409, "The export of backup '" + id + "' is missing from storage; it cannot be restored.");
+            List<BackupObjectRecord> selected = new List<BackupObjectRecord>();
+            foreach (BackupObjectRecord obj in export.Objects)
+            {
+                if (String.IsNullOrEmpty(request.SourceContainer) || String.Equals(obj.ContainerName, request.SourceContainer, StringComparison.Ordinal)) selected.Add(obj);
+            }
+            Dictionary<string, Container> targets = new Dictionary<string, Container>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, JsonNode?> pair in payload["Targets"]!.AsObject())
+            {
+                string targetId = (string)pair.Value!;
+                targets[pair.Key] = await _Db.Containers.ReadByIdAsync(targetId, token).ConfigureAwait(false)
+                    ?? throw new PepperXException(ApiErrorEnum.Conflict, 409, "A container that backup '" + id + "' was being restored into was deleted.");
+            }
+            return new RestorePlan(export, ReplayOrder(selected), targets);
+        }
+
+        private static Container FirstOf(Dictionary<string, Container> targets)
+        {
+            foreach (Container target in targets.Values) return target;
+            throw new InvalidOperationException("No target container.");
+        }
+
+        // Against the time the restore was asked for, so a takeover skips the same objects.
+        private static bool Expired(Job job, BackupObjectRecord obj)
+        {
+            return obj.ExpiresUtc.HasValue && obj.ExpiresUtc.Value <= job.CreatedUtc;
+        }
+
+        private static byte[] CursorOf(long index)
+        {
+            byte[] cursor = new byte[sizeof(long)];
+            BinaryPrimitives.WriteInt64BigEndian(cursor, index);
+            return cursor;
+        }
+
+        private static JsonObject RestorePayload(string id, BackupRestoreRequest request, Dictionary<string, Container> targets, BackupRestoreResult result)
+        {
+            JsonObject map = new JsonObject();
+            foreach (KeyValuePair<string, Container> pair in targets) map[pair.Key] = pair.Value.Id;
+            return new JsonObject { ["BackupId"] = id, ["Request"] = JsonSerializer.SerializeToNode(request), ["Targets"] = map, ["Result"] = JsonSerializer.SerializeToNode(result) };
+        }
+
+        private static JsonObject WithResult(JsonObject payload, BackupRestoreResult result)
+        {
+            JsonObject next = (JsonObject)payload.DeepClone();
+            next["Result"] = JsonSerializer.SerializeToNode(result);
+            return next;
+        }
+
+        // The counts of objects and bytes are the job's own, which are saved with each object.
+        private static BackupRestoreResult RestoreResultOf(Job job)
+        {
+            BackupRestoreResult result = JsonSerializer.Deserialize<BackupRestoreResult>(job.Payload!["Result"]!.ToJsonString())!;
+            result.ObjectsRestored = job.UnitsDone;
+            result.BytesRestored = job.BytesDone;
+            return result;
         }
 
         private async Task<List<ContainerManifest>> ReadScopeContainersAsync(Backup backup, HashSet<string> seen, CancellationToken token)
@@ -1106,6 +1249,25 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// What a restore job keeps between its steps on one controller.
+        /// </summary>
+        private sealed class RestorePlan
+        {
+            internal BackupExport Export { get; }
+
+            internal List<BackupObjectRecord> Records { get; }
+
+            internal Dictionary<string, Container> Targets { get; }
+
+            internal RestorePlan(BackupExport export, List<BackupObjectRecord> records, Dictionary<string, Container> targets)
+            {
+                Export = export;
+                Records = records;
+                Targets = targets;
+            }
+        }
+
+        /// <summary>
         /// Write the first snapshot of a restored value now, not after the snapshot delay: the file of the backup may be marked as
         /// deleted, so until then a rebuild from storage alone would find neither.
         /// </summary>
@@ -1319,17 +1481,19 @@ namespace PepperX.Core.Services
 
             private static readonly string _Prefix = "{\"FormatVersion\":" + BackupExport.CurrentFormatVersion + ",\"Objects\":[";
             private readonly BackupService _Owner;
-            private readonly Backup _Backup;
+            private readonly JobStepContext _Context;
+            private long _Reported = 0;
             private readonly string _Path;
             private FileStream? _File;
             private StreamWriter? _Writer;
             private bool _First = true;
             private DateTime _LastProgressUtc = DateTime.MinValue;
 
-            internal CaptureSink(BackupService owner, Backup backup, string path)
+            internal CaptureSink(BackupService owner, JobStepContext context, string path)
             {
                 _Owner = owner;
-                _Backup = backup;
+                _Context = context;
+                _Reported = context.Job.UnitsDone;
                 _Path = path;
             }
 
@@ -1383,10 +1547,9 @@ namespace PepperX.Core.Services
                 DateTime now = DateTime.UtcNow;
                 if (processed != 0 && processed < planned && now - _LastProgressUtc < _Owner._ProgressInterval) return;
                 _LastProgressUtc = now;
-                _Backup.PlannedObjects = planned;
-                _Backup.ProcessedObjects = processed;
-                IBackupMethods? backups = _Owner._Db.Backups;
-                if (backups != null) await backups.UpdateProgressAsync(_Backup.Id, planned, processed, token).ConfigureAwait(false);
+                // The job's count is what the backup shows while it is taken; a capture that starts over counts from zero again.
+                await _Context.ReportAsync(processed - _Reported, planned, 0, token).ConfigureAwait(false);
+                _Reported = processed;
             }
 
             public async Task OnRestartAsync(CancellationToken token)

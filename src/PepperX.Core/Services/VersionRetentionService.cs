@@ -8,6 +8,8 @@ namespace PepperX.Core.Services
     using PepperX.Core.Database;
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
     using PepperX.Core.Settings;
@@ -15,16 +17,16 @@ namespace PepperX.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// Version retention (S3_VERSIONING_PLAN.md V4, D4): on a timer
+    /// Version retention (S3_VERSIONING_PLAN.md V4, D4): on a schedule
     /// (<see cref="StorageSettings.VersionRetentionSweepIntervalSeconds"/>), permanently deletes the noncurrent versions
     /// each container's retention settings no longer keep, and, with
     /// <see cref="Container.ExpiredObjectDeleteMarkerCleanup"/>, delete markers that are the only remaining version of
     /// their key. <see cref="Container.NoncurrentVersionExpirationDays"/> is measured from when a version became
     /// noncurrent; <see cref="Container.NewerNoncurrentVersions"/> keeps the newest N noncurrent versions of a key; with
-    /// both set, a version goes only when both rules say so. Hosted like <see cref="ExpirySweeperService"/>. In Durable
-    /// mode one node runs each pass (a session advisory lock elects it); the claims also skip rows another node holds.
+    /// both set, a version goes only when both rules say so. One controller runs each pass, as a <c>VersionRetention</c> job; the
+    /// claims also skip rows another session holds.
     /// </summary>
-    public sealed class VersionRetentionService : IDisposable
+    public sealed class VersionRetentionService
     {
         #region Public-Members
 
@@ -62,7 +64,6 @@ namespace PepperX.Core.Services
 
         #region Private-Members
 
-        private const long _LeaderLockId = 0x5045505845525652L;
         private readonly string _Header = "[VersionRetentionService] ";
         private readonly IMetadataDatabaseDriver _Db;
         private readonly ObjectDeleteService _DeleteService;
@@ -71,9 +72,6 @@ namespace PepperX.Core.Services
         private readonly Func<DateTime> _Clock;
         private int _BatchSize = 500;
         private int _MaxBatchesPerContainer = 100;
-        private Timer? _Timer;
-        private int _Running;
-        private bool _Disposed;
 
         #endregion
 
@@ -102,57 +100,38 @@ namespace PepperX.Core.Services
         #region Public-Methods
 
         /// <summary>
-        /// Start the periodic pass.
-        /// </summary>
-        public void Start()
-        {
-            int intervalMs = _Settings.VersionRetentionSweepIntervalSeconds * 1000;
-            _Timer = new Timer(_ => Tick(), null, intervalMs, intervalMs);
-        }
-
-        /// <summary>
-        /// Run one retention pass over every container that has noncurrent versions or delete markers. In Durable mode,
-        /// returns zero without doing anything when another node is running a pass.
+        /// Run one retention pass over every container that has noncurrent versions or delete markers.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Versions and markers removed.</returns>
         public async Task<long> RunOnceAsync(CancellationToken token = default)
         {
-            PostgresqlMetadataDatabaseDriver? pg = _Db as PostgresqlMetadataDatabaseDriver;
-            if (pg == null) return await PassAsync(token).ConfigureAwait(false);
-
-            await using (NpgsqlConnection leader = await pg.DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
-            {
-                bool elected;
-                await using (NpgsqlCommand take = new NpgsqlCommand("SELECT pg_try_advisory_lock(@id);", leader))
-                {
-                    take.Parameters.AddWithValue("id", _LeaderLockId);
-                    elected = (bool)(await take.ExecuteScalarAsync(token).ConfigureAwait(false) ?? false);
-                }
-
-                if (!elected)
-                {
-                    _Logging?.Debug(_Header + "another node is running the retention pass");
-                    return 0;
-                }
-
-                try
-                {
-                    return await PassAsync(token).ConfigureAwait(false);
-                }
-                finally
-                {
-                    await using (NpgsqlCommand release = new NpgsqlCommand("SELECT pg_advisory_unlock(@id);", leader))
-                    {
-                        release.Parameters.AddWithValue("id", _LeaderLockId);
-                        await release.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false);
-                    }
-                }
-            }
+            return await PassAsync(null, token).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Apply one container's retention settings now, without leader election (the claims skip rows another node
+        /// Register the recurring pass with a job host: a schedule enqueues one job for the cluster every
+        /// <see cref="StorageSettings.VersionRetentionSweepIntervalSeconds"/>.
+        /// </summary>
+        /// <param name="jobs">Job host.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>
+        public void RegisterJobs(JobHostService jobs)
+        {
+            ArgumentNullException.ThrowIfNull(jobs);
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.VersionRetention, "version-retention", "Deletes the object versions and delete markers that containers' retention settings no longer keep.", "versions",
+                settings => settings.Storage.VersionRetentionSweepIntervalSeconds, _ => true, async (context, token) =>
+                {
+                    await PassAsync(async removed =>
+                    {
+                        await context.ReportAsync(removed, null, 0, token).ConfigureAwait(false);
+                        await context.CheckpointAsync("retention-container").ConfigureAwait(false);
+                    }, token).ConfigureAwait(false);
+                    return JobStepResult.Done(0);
+                }));
+        }
+
+        /// <summary>
+        /// Apply one container's retention settings now, without a job (the claims skip rows another session
         /// holds, so this is safe alongside a running pass).
         /// </summary>
         /// <param name="containerId">Container identifier.</param>
@@ -166,42 +145,11 @@ namespace PepperX.Core.Services
             return await ApplyAsync(container, _Clock(), token).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Stop the timer.
-        /// </summary>
-        public void Dispose()
-        {
-            if (_Disposed) return;
-            _Timer?.Dispose();
-            _Timer = null;
-            _Disposed = true;
-        }
-
         #endregion
 
         #region Private-Methods
 
-        private void Tick()
-        {
-            if (Interlocked.CompareExchange(ref _Running, 1, 0) != 0) return;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await RunOnceAsync(CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _Logging?.Warn(_Header + "retention pass failed: " + ex.Message);
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref _Running, 0);
-                }
-            });
-        }
-
-        private async Task<long> PassAsync(CancellationToken token)
+        private async Task<long> PassAsync(Func<long, Task>? progress, CancellationToken token)
         {
             DateTime now = _Clock();
             long removed = 0;
@@ -217,7 +165,9 @@ namespace PepperX.Core.Services
 
                 try
                 {
-                    removed += await ApplyAsync(container, now, token).ConfigureAwait(false);
+                    long here = await ApplyAsync(container, now, token).ConfigureAwait(false);
+                    removed += here;
+                    if (progress != null && here > 0) await progress(here).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!(ex is OperationCanceledException))
                 {

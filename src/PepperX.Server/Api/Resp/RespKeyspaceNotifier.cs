@@ -13,6 +13,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -47,6 +48,7 @@ namespace PepperX.Server.Api.Resp
 
         #region Private-Members
 
+        private readonly LivenessHandle? _Live;
         private readonly string _Header = "[RespKeyspaceNotifier] ";
         private readonly RespSettings _Settings;
         private readonly IPubSubBroker _Broker;
@@ -85,7 +87,8 @@ namespace PepperX.Server.Api.Resp
         /// <param name="events">The node's event bus.</param>
         /// <param name="db">Metadata driver (container to database mapping).</param>
         /// <param name="logging">Optional logging.</param>
-        public RespKeyspaceNotifier(RespSettings settings, IPubSubBroker broker, ObjectEventBus events, IMetadataDatabaseDriver db, LoggingModule? logging = null)
+        /// <param name="liveness">Registry that shows the loop, or null.</param>
+        public RespKeyspaceNotifier(RespSettings settings, IPubSubBroker broker, ObjectEventBus events, IMetadataDatabaseDriver db, LoggingModule? logging = null, LivenessRegistry? liveness = null)
         {
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Broker = broker ?? throw new ArgumentNullException(nameof(broker));
@@ -100,6 +103,7 @@ namespace PepperX.Server.Api.Resp
             });
             _Observer = OnLocalEvent;
             _Events.AddObserver(_Observer);
+            _Live = liveness?.RegisterWaiting("resp.keyspace-notifier", "Publishes keyspace notifications for the events of keys.");
             _Pump = Task.Run(() => PumpAsync(_Cts.Token));
             if (_Events.ClusterFanout && _Events.Enabled)
             {
@@ -371,6 +375,7 @@ namespace PepperX.Server.Api.Resp
             try
             {
                 await NotifyAsync(evt, part, token).ConfigureAwait(false);
+                _Live?.Tick();
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -378,6 +383,7 @@ namespace PepperX.Server.Api.Resp
             }
             catch (Exception ex)
             {
+                _Live?.Fail(ex.Message);
                 _Logging?.Debug(_Header + "notification failed: " + ex.Message);
             }
         }

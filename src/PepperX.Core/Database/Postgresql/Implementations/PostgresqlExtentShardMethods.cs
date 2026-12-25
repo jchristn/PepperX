@@ -491,6 +491,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     cmd.Parameters.AddWithValue("name", extent.Name);
                     await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                 }
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
                 return true;
             }

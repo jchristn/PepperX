@@ -31,6 +31,11 @@ namespace PepperX.Core.Enums
         /// This controller no longer holds the job (its lease lapsed and another took it, or it was finished elsewhere): the host
         /// stops working on it.
         /// </summary>
-        Lost
+        Lost,
+
+        /// <summary>
+        /// The job failed for good: it is not tried again until someone retries it.
+        /// </summary>
+        Failed
     }
 }

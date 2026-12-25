@@ -528,6 +528,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         break;
                 }
                 await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, extent.ContainerId, countDelta, byteDelta, token).ConfigureAwait(false);
+                await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 

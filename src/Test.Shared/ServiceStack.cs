@@ -178,6 +178,8 @@ namespace Test.Shared
             if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushObjectAsync;
             FileData = new FileDataService(db, storage, writes, settings, null, nodeId);
             Jobs = new JobHostService(db, settings, nodeId, Liveness);
+            containers.UseJobs(Jobs);
+            (storage as PepperX.Core.Storage.Distributed.DistributedExtentStorageDriver)?.UseJobs(Jobs);
             Namespace = new FsNamespaceService(db, writes, deletes, settings) { Events = events, Jobs = Jobs, Reclaimer = deletes };
             Handles = new FsHandleService(db, deletes, settings, nodeId, FileData);
             if (db.RenameJobs != null) Jobs.Register(new RenameJobHandler(db, settings));
@@ -185,6 +187,10 @@ namespace Test.Shared
             if (db.RenameJobs != null) Jobs.Register(new ExpirySweepJobHandler(sweeper));
             JobAdmin = new JobService(db, settings, Jobs, null, Liveness);
             Compactor = new FileCompactionService(db, storage, writes, settings);
+            Compactor.UseJobs(Jobs);
+            janitor.RegisterJobs(Jobs);
+            ManifestWriter?.RegisterJobs(Jobs);
+            new VersionRetentionService(db, deletes, settings).RegisterJobs(Jobs);
             writes.PieceListCommitted = Compactor.Enqueue;
         }
 

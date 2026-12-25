@@ -106,6 +106,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         extent.Version = NextVersion(extent.Version, PostgresqlVersioning.PriorVersionAfter(outcome));
                         await InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
                         await AdjustCountersAsync(connection, tx, extent.ContainerId, 1 - outcome.ActiveCount, extent.SizeBytes - outcome.ActiveBytes, token).ConfigureAwait(false);
+                        await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         PostgresqlVersioning.Record(outcome, versioning);
                         return extent;
@@ -116,6 +117,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     extent.Version = NextVersion(extent.Version, priorVersion);
                     await InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
                     await AdjustCountersAsync(connection, tx, extent.ContainerId, 1, extent.SizeBytes, token).ConfigureAwait(false);
+                    await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
@@ -314,6 +316,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await AdjustCountersAsync(connection, tx, containerId, -1, -extent.SizeBytes, token).ConfigureAwait(false);
+                await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 return extent;
             }
@@ -366,6 +369,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         newExtent.Version = NextVersion(newExtent.Version, PostgresqlVersioning.PriorVersionAfter(outcome));
                         await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
                         await AdjustCountersAsync(connection, tx, newExtent.ContainerId, 1 - outcome.ActiveCount, newExtent.SizeBytes - outcome.ActiveBytes, token).ConfigureAwait(false);
+                        await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                         PostgresqlVersioning.Record(outcome, versioning);
                         result.Replaced = outcome.ActiveCount > 0;
@@ -407,6 +411,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     long byteDelta = newExtent.SizeBytes - (oldId == null ? 0 : oldSize);
                     await AdjustCountersAsync(connection, tx, newExtent.ContainerId, countDelta, byteDelta, token).ConfigureAwait(false);
 
+                    await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     result.Replaced = oldId != null;
                     if (oldId != null) result.ReclaimedIds.Add(oldId);
@@ -473,6 +478,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         connection, tx, containerId, key, versioning, liveOnly ? RetireScopeEnum.LiveOnly : RetireScopeEnum.All, false, alwaysMarker, true, token).ConfigureAwait(false);
                     if (outcome.ActiveCount > 0)
                         await AdjustCountersAsync(connection, tx, containerId, -outcome.ActiveCount, -outcome.ActiveBytes, token).ConfigureAwait(false);
+                    await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     PostgresqlVersioning.Record(outcome, versioning);
                     result.Found = outcome.ActiveCount > 0;
@@ -540,6 +546,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await PostgresqlVersioning.AdjustCountersAsync(connection, tx, containerId, -noncurrent, -bytes, -markers, token).ConfigureAwait(false);
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 
@@ -761,6 +768,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     if (latest && prior != ExtentStateEnum.Noncurrent)
                         result.Promoted = await PostgresqlVersioning.PromoteAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
 
+                    await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                     result.Removed = target;
                     return result;
@@ -1284,6 +1292,24 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<IReadOnlyList<long>> ListPiecedObjectsAsync(long afterObjectId, TimeSpan quiet, int limit, CancellationToken token = default)
+        {
+            List<long> ids = new List<long>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT object_id FROM extents WHERE content_form = 2 AND state = 'Active' AND object_id > @after AND last_update_utc < now() - @quiet ORDER BY object_id LIMIT @limit;"))
+            {
+                cmd.Parameters.AddWithValue("after", afterObjectId);
+                cmd.Parameters.AddWithValue("quiet", quiet);
+                cmd.Parameters.AddWithValue("limit", limit);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) ids.Add(reader.GetInt64(0));
+                }
+            }
+            return ids;
+        }
+
+        /// <inheritdoc />
         public async Task<List<ContentPiece>> ReadPiecesAsync(string versionRowId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(versionRowId)) throw new ArgumentNullException(nameof(versionRowId));
@@ -1531,6 +1557,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
 
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             }
 

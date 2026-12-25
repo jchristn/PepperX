@@ -265,7 +265,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlSymlinkSchema.MigrationVersion, "Symbolic links overwritten by content become files", PostgresqlSymlinkSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP3.12. New table only: the container root folder's attributes, so its times move like any folder's.
-                new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration())
+                new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP27. Additive: a rerun flag on jobs, and an index for the clones that still read a snapshot.
+                new SchemaMigration(PostgresqlFeatureJobSchema.MigrationVersion, "Background work as jobs: reruns, and snapshots kept by open clones", PostgresqlFeatureJobSchema.Migration())
             };
         }
 

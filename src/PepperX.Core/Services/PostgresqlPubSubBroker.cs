@@ -11,6 +11,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Database;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
 
@@ -27,6 +28,11 @@ namespace PepperX.Core.Services
     public sealed class PostgresqlPubSubBroker : LocalPubSubBroker
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// The PostgreSQL notification channel. Default <c>pepperx_resp_pubsub</c>.
@@ -172,6 +178,7 @@ namespace PepperX.Core.Services
 
         private async Task PumpAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.RegisterWaiting("pubsub.sender", "Sends published messages to the other controllers.");
             try
             {
                 while (await _Outbound.Reader.WaitToReadAsync(token).ConfigureAwait(false))
@@ -183,6 +190,7 @@ namespace PepperX.Core.Services
                             try
                             {
                                 await _Db.Events.PublishAsync(_Channel, payload, token).ConfigureAwait(false);
+                                live?.Tick();
                             }
                             catch (OperationCanceledException) when (token.IsCancellationRequested)
                             {
@@ -191,6 +199,7 @@ namespace PepperX.Core.Services
                             catch (Exception ex)
                             {
                                 PepperXTelemetry.PubSubDropped("publish_failed");
+                                live?.Fail(ex.Message);
                                 _Logging?.Debug(_Header + "notify failed: " + ex.Message);
                                 break;
                             }
@@ -230,6 +239,7 @@ namespace PepperX.Core.Services
 
         private async Task ListenLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.RegisterWaiting("pubsub.listener", "Receives the messages published on other controllers.");
             int backoffMs = 250;
             while (!token.IsCancellationRequested)
             {
@@ -238,6 +248,7 @@ namespace PepperX.Core.Services
                     await _Db.Events.ListenAsync(_Channel, OnPayload, () =>
                     {
                         backoffMs = 250;
+                        live?.Tick();
                         _Listening.TrySetResult(true);
                     }, token).ConfigureAwait(false);
                 }
@@ -247,6 +258,7 @@ namespace PepperX.Core.Services
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "pub/sub listener disconnected: " + ex.Message + "; reconnecting");
                 }
 

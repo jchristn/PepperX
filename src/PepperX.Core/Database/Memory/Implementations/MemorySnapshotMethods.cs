@@ -704,15 +704,15 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
-        public Task<bool> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, CancellationToken token = default)
+        public Task<ReleasedDelete?> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, JobCreate job, CancellationToken token = default)
         {
             lock (_Sync)
             {
-                if (!_Schedules.TryGetValue(id, out SnapshotSchedule? s) || s.NextRunUtc != expectedNextRunUtc) return Task.FromResult(false);
+                if (!_Schedules.TryGetValue(id, out SnapshotSchedule? s) || s.NextRunUtc != expectedNextRunUtc) return Task.FromResult<ReleasedDelete?>(null);
                 s.NextRunUtc = nextRunUtc;
                 s.LastRunUtc = DateTime.UtcNow;
                 s.LastUpdateUtc = DateTime.UtcNow;
-                return Task.FromResult(true);
+                return Task.FromResult<ReleasedDelete?>(new ReleasedDelete(Array.Empty<Extent>(), null));
             }
         }
 
@@ -749,6 +749,21 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<JobCreateResult?> CreateCloneAsync(CloneRecord clone, JobCreate job, CancellationToken token = default)
+        {
+            await CreateCloneAsync(clone, token).ConfigureAwait(false);
+            return null;
+        }
+
+        /// <inheritdoc />
+        public async Task<ReleasedDelete?> DeleteAsync(string id, JobCreate job, CancellationToken token = default)
+        {
+            // Memory mode keeps no manifest, and the payloads went with the entries: nothing is left for a job.
+            IReadOnlyList<Extent>? released = await DeleteAsync(id, token).ConfigureAwait(false);
+            return released == null ? null : new ReleasedDelete(released, null);
+        }
+
+        /// <inheritdoc />
         public Task<CloneRecord?> ReadCloneAsync(string containerId, CancellationToken token = default)
         {
             lock (_Sync)
@@ -763,7 +778,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (clone == null) throw new ArgumentNullException(nameof(clone));
             lock (_Sync)
             {
-                if (_Clones.TryGetValue(clone.ContainerId, out CloneRecord? c))
+                if (_Clones.TryGetValue(clone.ContainerId, out CloneRecord? c) && c.State == CloneStateEnum.Copying)
                 {
                     c.State = clone.State;
                     c.TotalObjects = clone.TotalObjects;

@@ -36,6 +36,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         private readonly Dictionary<string, byte[]?> _Cursors = new Dictionary<string, byte[]?>(StringComparer.Ordinal);
         private readonly Dictionary<string, JobSchedule> _Schedules = new Dictionary<string, JobSchedule>(StringComparer.Ordinal);
         private readonly Dictionary<string, JobScheduleDefinition> _Defaults = new Dictionary<string, JobScheduleDefinition>(StringComparer.Ordinal);
+        private readonly HashSet<string> _Reruns = new HashSet<string>(StringComparer.Ordinal);
         private readonly TimeProvider _Clock;
         private readonly MemoryStore? _Store;
 
@@ -74,7 +75,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
-        public Task<Job?> ClaimAsync(string kind, string nodeId, int leaseSeconds, CancellationToken token = default)
+        public Task<Job?> ClaimAsync(string kind, string nodeId, int leaseSeconds, string? jobId = null, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(kind)) throw new ArgumentNullException(nameof(kind));
             if (String.IsNullOrEmpty(nodeId)) throw new ArgumentNullException(nameof(nodeId));
@@ -85,6 +86,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 foreach (Job job in _Jobs.Values)
                 {
                     if (!String.Equals(job.Kind, kind, StringComparison.Ordinal)) continue;
+                    if (jobId != null && !String.Equals(job.Id, jobId, StringComparison.Ordinal)) continue;
                     if (job.NextAttemptUtc > now) continue;
                     bool claimable = job.State == JobStateEnum.Queued
                         || (job.State == JobStateEnum.Running && (!job.LeaseExpiresUtc.HasValue || job.LeaseExpiresUtc.Value < now));
@@ -140,6 +142,13 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Finish(job, JobStateEnum.Completed);
                 job.Error = null;
                 job.ErrorCode = null;
+                job.Attempts = 0;
+                if (_Reruns.Remove(job.Id))
+                {
+                    job.State = JobStateEnum.Queued;
+                    job.CompletedUtc = null;
+                    job.NextAttemptUtc = Now();
+                }
                 return Task.FromResult(true);
             }
         }
@@ -268,7 +277,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
-        public Task<Job?> CancelAsync(string id, CancellationToken token = default)
+        public Task<Job?> CancelAsync(string id, bool onWorker = false, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
             lock (_Lock)
@@ -279,10 +288,69 @@ namespace PepperX.Core.Database.Memory.Implementations
                 {
                     job.CancelRequested = true;
                     job.LastUpdateUtc = Now();
-                    if (job.State != JobStateEnum.Running) Finish(job, JobStateEnum.Cancelled);
+                    if (job.State != JobStateEnum.Running && onWorker)
+                    {
+                        job.State = JobStateEnum.Queued;
+                        job.NextAttemptUtc = Now();
+                    }
+                    else if (job.State != JobStateEnum.Running)
+                    {
+                        Finish(job, JobStateEnum.Cancelled);
+                    }
                 }
                 return Task.FromResult<Job?>(Copy(job));
             }
+        }
+
+        /// <inheritdoc />
+        public Task<Job?> ReadOpenAsync(string kind, string purposeKey, CancellationToken token = default)
+        {
+            lock (_Lock)
+            {
+                Job? open = _Jobs.Values.FirstOrDefault(j => IsOpen(j.State) && String.Equals(j.Kind, kind, StringComparison.Ordinal) && String.Equals(j.PurposeKey, purposeKey, StringComparison.Ordinal));
+                return Task.FromResult(open == null ? null : Copy(open));
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<Job?> ReadLastCompletedAsync(string kind, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(kind)) throw new ArgumentNullException(nameof(kind));
+            lock (_Lock)
+            {
+                Job? last = _Jobs.Values.Where(j => j.State == JobStateEnum.Completed && String.Equals(j.Kind, kind, StringComparison.Ordinal)).MaxBy(j => j.CompletedUtc);
+                return Task.FromResult(last == null ? null : Copy(last));
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<bool> ExpediteAsync(string jobId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(jobId)) throw new ArgumentNullException(nameof(jobId));
+            lock (_Lock)
+            {
+                if (!_Jobs.TryGetValue(jobId, out Job? job) || job.State != JobStateEnum.Queued) return Task.FromResult(false);
+                job.NextAttemptUtc = Now();
+                job.LastUpdateUtc = Now();
+                return Task.FromResult(true);
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<Dictionary<string, int>> CountClaimableAsync(CancellationToken token = default)
+        {
+            DateTime now = Now();
+            Dictionary<string, int> counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            lock (_Lock)
+            {
+                foreach (Job job in _Jobs.Values)
+                {
+                    if (job.NextAttemptUtc > now) continue;
+                    if (job.State != JobStateEnum.Queued && !(job.State == JobStateEnum.Running && (!job.LeaseExpiresUtc.HasValue || job.LeaseExpiresUtc.Value < now))) continue;
+                    counts[job.Kind] = counts.GetValueOrDefault(job.Kind) + 1;
+                }
+            }
+            return Task.FromResult(counts);
         }
 
         /// <inheritdoc />
@@ -347,11 +415,13 @@ namespace PepperX.Core.Database.Memory.Implementations
             ArgumentNullException.ThrowIfNull(kinds);
             HashSet<string> set = new HashSet<string>(kinds, StringComparer.Ordinal);
             DateTime cutoff = Now().AddHours(-retentionHours);
+            DateTime idle = Now().AddMinutes(-JobKinds.IdleRunRetentionMinutes);
             int removed = 0;
             lock (_Lock)
             {
                 List<string> doomed = _Jobs.Values
-                    .Where(j => set.Contains(j.Kind) && (j.State == JobStateEnum.Completed || j.State == JobStateEnum.Cancelled) && j.CompletedUtc.HasValue && j.CompletedUtc.Value < cutoff)
+                    .Where(j => set.Contains(j.Kind) && (j.State == JobStateEnum.Completed || j.State == JobStateEnum.Cancelled) && j.CompletedUtc.HasValue
+                        && (j.CompletedUtc.Value < cutoff || (j.ScheduleId != null && j.UnitsDone == 0 && j.CompletedUtc.Value < idle)))
                     .Select(j => j.Id).ToList();
                 foreach (string id in doomed)
                 {
@@ -528,7 +598,10 @@ namespace PepperX.Core.Database.Memory.Implementations
                 {
                     if (IsOpen(open.State) && String.Equals(open.Kind, create.Kind, StringComparison.Ordinal)
                         && String.Equals(open.PurposeKey, create.PurposeKey, StringComparison.Ordinal))
+                    {
+                        if (create.Rerun) RerunLocked(open);
                         return new JobCreateResult { Job = Copy(open), Created = false };
+                    }
                 }
             }
             DateTime now = Now();
@@ -553,10 +626,31 @@ namespace PepperX.Core.Database.Memory.Implementations
                 CreatedUtc = now,
                 LastUpdateUtc = now
             };
+            if (create.ClaimNodeId != null)
+            {
+                job.State = JobStateEnum.Running;
+                job.OwnerNodeId = create.ClaimNodeId;
+                job.LeaseEpoch = 1;
+                job.LeaseExpiresUtc = now.AddSeconds(create.ClaimLeaseSeconds);
+                job.StartedUtc = now;
+            }
             if (job.ContainerId != null && _Store != null) job.ContainerName = _Store.GetContainer(job.ContainerId)?.GetName();
             _Jobs[job.Id] = job;
             _Cursors[job.Id] = null;
             return new JobCreateResult { Job = Copy(job), Created = true };
+        }
+
+        private void RerunLocked(Job open)
+        {
+            if (open.State == JobStateEnum.Running)
+            {
+                _Reruns.Add(open.Id);
+                return;
+            }
+            bool failed = open.State == JobStateEnum.Failed;
+            if (failed || open.Attempts == 0) open.NextAttemptUtc = Now();
+            if (failed) open.Attempts = 0;
+            open.State = JobStateEnum.Queued;
         }
 
         private Job? Fenced(string jobId, string nodeId, long leaseEpoch)

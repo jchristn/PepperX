@@ -67,6 +67,13 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string HoldNone = "SELECT pg_try_advisory_xact_lock(1349084999, hashtext(@id));";
 
         /// <summary>
+        /// Whether an open clone job other than <c>@self</c> still reads the snapshot <c>@id</c>, whichever controller has it.
+        /// </summary>
+        internal const string ReadByClone =
+            "SELECT EXISTS (SELECT 1 FROM clones c JOIN storage_jobs j ON j.kind = 'Clone' AND j.purpose_key = c.container_id AND j.state IN ('Queued', 'Running') " +
+            "WHERE c.source_snapshot_id = @id AND c.state = 'Copying' AND j.id <> @self);";
+
+        /// <summary>
         /// The columns of a snapshot row.
         /// </summary>
         internal const string Columns =
@@ -395,7 +402,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string UpdateClone =
             "UPDATE clones SET state = @state, total_objects = @total, copied_objects = @copied, copied_bytes = @bytes, failed_objects = @failed, error = @err, " +
-            "completed_utc = @done, last_update_utc = now() WHERE container_id = @cid;";
+            "completed_utc = @done, last_update_utc = now() WHERE container_id = @cid AND state = 'Copying';";
 
         /// <summary>
         /// Clones of a source; the column list is prepended by the caller.
@@ -405,11 +412,13 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// Copying clones unchanged for <c>@age</c>; the column list is prepended by the caller.
         /// </summary>
-        internal const string StaleClonesWhere = " FROM clones WHERE state = 'Copying' AND last_update_utc < now() - @age ORDER BY last_update_utc;";
+        internal const string StaleClonesWhere = " FROM clones WHERE state = 'Copying' AND last_update_utc < now() - @age " +
+            "AND NOT EXISTS (SELECT 1 FROM storage_jobs j WHERE j.kind = 'Clone' AND j.purpose_key = clones.container_id AND j.state IN ('Queued', 'Running', 'Failed')) ORDER BY last_update_utc;";
 
         /// <summary>
         /// Forget a deleted container's clone record and schedules.
         /// </summary>
-        internal const string ForgetContainer = "DELETE FROM clones WHERE container_id = @cid; DELETE FROM snapshot_schedules WHERE container_id = @cid;";
+        internal const string ForgetContainer = "DELETE FROM clones WHERE container_id = @cid; DELETE FROM snapshot_schedules WHERE container_id = @cid; " +
+            "UPDATE storage_jobs SET state = 'Cancelled', completed_utc = now(), last_update_utc = now() WHERE kind = 'Clone' AND purpose_key = @cid AND state = 'Failed';";
     }
 }

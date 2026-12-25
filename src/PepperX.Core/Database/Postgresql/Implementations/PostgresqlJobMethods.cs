@@ -72,12 +72,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<Job?> ClaimAsync(string kind, string nodeId, int leaseSeconds, CancellationToken token = default)
+        public async Task<Job?> ClaimAsync(string kind, string nodeId, int leaseSeconds, string? jobId = null, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(kind)) throw new ArgumentNullException(nameof(kind));
             if (String.IsNullOrEmpty(nodeId)) throw new ArgumentNullException(nameof(nodeId));
             string sql =
-                "WITH n AS (SELECT id FROM storage_jobs WHERE kind = @kind AND extent_id IS NULL AND state IN ('Queued', 'Running') AND next_attempt_utc <= now() " +
+                "WITH n AS (SELECT id FROM storage_jobs WHERE kind = @kind AND extent_id IS NULL AND state IN ('Queued', 'Running') AND next_attempt_utc <= now() " + (jobId == null ? String.Empty : "AND id = @id ") +
                 "AND (state = 'Queued' OR claimed_until_utc IS NULL OR claimed_until_utc < now()) ORDER BY priority, created_utc, id LIMIT 1 FOR UPDATE SKIP LOCKED), " +
                 "u AS (UPDATE storage_jobs t SET state = 'Running', node_id = @node, claimed_until_utc = now() + make_interval(secs => @lease), " +
                 "lease_epoch = t.lease_epoch + 1, started_utc = COALESCE(t.started_utc, now()), last_update_utc = now() FROM n WHERE t.id = n.id RETURNING t.*) " +
@@ -87,6 +87,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("kind", kind);
                 cmd.Parameters.AddWithValue("node", nodeId);
                 cmd.Parameters.AddWithValue("lease", leaseSeconds);
+                if (jobId != null) cmd.Parameters.AddWithValue("id", jobId);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
@@ -124,7 +125,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<bool> CompleteAsync(JobStepSave save, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(save);
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("UPDATE storage_jobs SET " + SaveSet() + ", state = 'Completed', completed_utc = now(), last_update_utc = now(), " +
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("UPDATE storage_jobs SET " + SaveSet() + ", state = CASE WHEN rerun THEN 'Queued' ELSE 'Completed' END, " +
+                "completed_utc = CASE WHEN rerun THEN NULL ELSE now() END, next_attempt_utc = CASE WHEN rerun THEN now() ELSE next_attempt_utc END, rerun = false, attempts = 0, last_update_utc = now(), " +
                 "node_id = NULL, claimed_until_utc = NULL, error = NULL, error_code = NULL" + _Fence + ";"))
             {
                 SaveParameters(cmd, save);
@@ -291,21 +293,79 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<Job?> CancelAsync(string id, CancellationToken token = default)
+        public async Task<Job?> CancelAsync(string id, bool onWorker = false, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "UPDATE storage_jobs j SET " +
                 "cancel_requested = true, " +
-                "completed_utc = CASE WHEN j.state = 'Running' THEN j.completed_utc ELSE now() END, " +
-                "state = CASE WHEN j.state = 'Running' THEN j.state ELSE 'Cancelled' END, last_update_utc = now() " +
+                "completed_utc = CASE WHEN j.state = 'Running' OR @worker THEN j.completed_utc ELSE now() END, " +
+                "next_attempt_utc = CASE WHEN @worker AND j.state <> 'Running' THEN now() ELSE j.next_attempt_utc END, " +
+                "state = CASE WHEN j.state = 'Running' THEN j.state WHEN @worker THEN 'Queued' ELSE 'Cancelled' END, last_update_utc = now() " +
                 "WHERE j.id = @id AND j.state IN " + _Open + _NotStorage + ";"))
             {
                 cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.AddWithValue("worker", onWorker);
                 cmd.Parameters.AddWithValue("storage", _StorageKinds);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
             return await ReadAsync(id, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<Job?> ReadOpenAsync(string kind, string purposeKey, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(kind)) throw new ArgumentNullException(nameof(kind));
+            if (String.IsNullOrEmpty(purposeKey)) throw new ArgumentNullException(nameof(purposeKey));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + _Columns + _From + " WHERE j.kind = @kind AND j.purpose_key = @purpose AND j.state IN " + _Open + " LIMIT 1;"))
+            {
+                cmd.Parameters.AddWithValue("kind", kind);
+                cmd.Parameters.AddWithValue("purpose", purposeKey);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
+                    return Read(reader);
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<Job?> ReadLastCompletedAsync(string kind, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(kind)) throw new ArgumentNullException(nameof(kind));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT " + _Columns + _From + " WHERE j.kind = @kind AND j.extent_id IS NULL AND j.state = 'Completed' ORDER BY j.completed_utc DESC LIMIT 1;"))
+            {
+                cmd.Parameters.AddWithValue("kind", kind);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    return await reader.ReadAsync(token).ConfigureAwait(false) ? Read(reader) : null;
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> ExpediteAsync(string jobId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(jobId)) throw new ArgumentNullException(nameof(jobId));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("UPDATE storage_jobs SET next_attempt_utc = now(), last_update_utc = now() WHERE id = @id AND extent_id IS NULL AND state = 'Queued';"))
+            {
+                cmd.Parameters.AddWithValue("id", jobId);
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<Dictionary<string, int>> CountClaimableAsync(CancellationToken token = default)
+        {
+            Dictionary<string, int> counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT kind, count(*)::int FROM storage_jobs WHERE extent_id IS NULL AND state IN ('Queued', 'Running') AND next_attempt_utc <= now() " +
+                "AND (state = 'Queued' OR claimed_until_utc IS NULL OR claimed_until_utc < now()) GROUP BY kind;"))
+            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(token).ConfigureAwait(false)) counts[reader.GetString(0)] = reader.GetInt32(1);
+            }
+            return counts;
         }
 
         /// <inheritdoc />
@@ -362,10 +422,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
             if (generic.Count == 0) return 0;
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "DELETE FROM storage_jobs WHERE kind = ANY(@kinds) AND extent_id IS NULL AND state IN ('Completed', 'Cancelled') AND completed_utc < now() - make_interval(hours => @h);"))
+                "DELETE FROM storage_jobs WHERE kind = ANY(@kinds) AND extent_id IS NULL AND state IN ('Completed', 'Cancelled') AND (completed_utc < now() - make_interval(hours => @h) " +
+                "OR (schedule_id IS NOT NULL AND units_done = 0 AND completed_utc < now() - make_interval(mins => @idle)));"))
             {
                 cmd.Parameters.AddWithValue("kinds", generic.ToArray());
                 cmd.Parameters.AddWithValue("h", retentionHours);
+                cmd.Parameters.AddWithValue("idle", JobKinds.IdleRunRetentionMinutes);
                 return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
@@ -523,7 +585,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         #region Private-Methods
 
-        private async Task<JobCreateResult> CreateAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, JobCreate create, CancellationToken token, string reason = _ReasonJob)
+        /// <summary>
+        /// Create a job in a caller's transaction, so that the job exists exactly when the change it carries on does.
+        /// </summary>
+        internal static async Task<JobCreateResult> CreateAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, JobCreate create, CancellationToken token, string reason = _ReasonJob)
         {
             if (String.IsNullOrEmpty(create.Kind)) throw new ArgumentException("A job needs a kind.");
             string id = IdGenerator.GenerateJobId();
@@ -531,13 +596,16 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(
                     "INSERT INTO storage_jobs (id, kind, reason, state, priority, parent_job_id, schedule_id, purpose_key, tenant_id, container_id, object_id, " +
-                    "storage_node_id, payload, unit, units_total, total_bytes, next_attempt_utc) " +
-                    "VALUES (@id, @kind, @reason, 'Queued', @priority, @parent, @schedule, @purpose, @tenant, @cid, @oid, @node, @payload, @unit, @utotal, @btotal, COALESCE(@notbefore, now())) " +
+                    "storage_node_id, payload, unit, units_total, total_bytes, next_attempt_utc, node_id, claimed_until_utc, lease_epoch, started_utc) " +
+                    "VALUES (@id, @kind, @reason, CASE WHEN @claim::varchar IS NULL THEN 'Queued' ELSE 'Running' END, @priority, @parent, @schedule, @purpose, @tenant, @cid, @oid, @node, @payload, @unit, @utotal, @btotal, COALESCE(@notbefore, now()), " +
+                    "@claim, CASE WHEN @claim::varchar IS NOT NULL THEN now() + make_interval(secs => @lease) END, CASE WHEN @claim::varchar IS NULL THEN 0 ELSE 1 END, CASE WHEN @claim::varchar IS NOT NULL THEN now() END) " +
                     "ON CONFLICT DO NOTHING;", conn, tx))
                 {
                     cmd.Parameters.AddWithValue("id", id);
                     cmd.Parameters.AddWithValue("kind", create.Kind);
                     cmd.Parameters.AddWithValue("reason", reason);
+                    cmd.Parameters.Add(Text("claim", create.ClaimNodeId));
+                    cmd.Parameters.AddWithValue("lease", create.ClaimLeaseSeconds);
                     cmd.Parameters.AddWithValue("priority", create.Priority);
                     cmd.Parameters.Add(Text("parent", create.ParentJobId));
                     cmd.Parameters.Add(Text("schedule", create.ScheduleId));
@@ -558,6 +626,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
                 if (create.PurposeKey == null) continue;
+                if (create.Rerun && !await RerunAsync(conn, tx, create, token).ConfigureAwait(false)) continue;
                 await using (NpgsqlCommand open = new NpgsqlCommand("SELECT " + _Columns + _From + " WHERE j.kind = @kind AND j.purpose_key = @purpose AND j.state IN " + _Open + " LIMIT 1;", conn, tx))
                 {
                     open.Parameters.AddWithValue("kind", create.Kind);
@@ -571,7 +640,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             throw new InvalidOperationException("A " + create.Kind + " job could not be created: its purpose key kept changing hands.");
         }
 
-        private async Task<Job?> ReadAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string id, CancellationToken token)
+        private static async Task<Job?> ReadAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, string id, CancellationToken token)
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + _Columns + _From + " WHERE j.id = @id;", conn, tx))
             {
@@ -581,6 +650,32 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
                     return Read(reader);
                 }
+            }
+        }
+
+        // Makes sure the open job of the purpose runs (again) after now. False when it ended meanwhile.
+        private static async Task<bool> RerunAsync(NpgsqlConnection conn, NpgsqlTransaction? tx, JobCreate create, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "UPDATE storage_jobs SET rerun = (state = 'Running'), next_attempt_utc = CASE WHEN state = 'Running' OR attempts > 0 AND state = 'Queued' THEN next_attempt_utc ELSE now() END, " +
+                "attempts = CASE WHEN state = 'Failed' THEN 0 ELSE attempts END, state = CASE WHEN state = 'Failed' THEN 'Queued' ELSE state END, last_update_utc = now() " +
+                "WHERE kind = @kind AND purpose_key = @purpose AND state IN " + _Open + ";", conn, tx))
+            {
+                cmd.Parameters.AddWithValue("kind", create.Kind);
+                cmd.Parameters.AddWithValue("purpose", create.PurposeKey!);
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+            }
+        }
+
+        /// <summary>
+        /// Save a step's progress in the transaction of a record it writes. False when the controller no longer holds the job.
+        /// </summary>
+        internal static async Task<bool> SaveProgressAsync(NpgsqlConnection conn, NpgsqlTransaction tx, JobStepSave save, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("UPDATE storage_jobs SET " + SaveSet() + ", claimed_until_utc = now() + make_interval(secs => @lease), last_update_utc = now()" + _Fence + ";", conn, tx))
+            {
+                SaveParameters(cmd, save);
+                return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
             }
         }
 

@@ -3,9 +3,12 @@ namespace PepperX.Core.Services
     using System;
     using System.Collections.Generic;
     using System.Diagnostics;
+    using System.Text.Json.Nodes;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -85,6 +88,11 @@ namespace PepperX.Core.Services
         public Func<CancellationToken, Task<int>>? FileStateMaintenance { get; set; } = null;
 
         /// <summary>
+        /// Refreshes further gauges that this controller reports, or null.
+        /// </summary>
+        public Func<CancellationToken, Task>? GaugeRefresh { get; set; } = null;
+
+        /// <summary>
         /// Multipart uploads purged as expired since start (the analytics <c>MultipartExpired</c> gauge reads deltas).
         /// </summary>
         public long ExpiredMultipartUploads
@@ -133,7 +141,7 @@ namespace PepperX.Core.Services
         private const int _ReclaimBatchSize = 500;
         private DateTime _LastOrphanPassUtc = DateTime.MinValue;
         private const int _OrphanBatchSize = 500;
-        private static readonly TimeSpan _LongestSweep = TimeSpan.FromSeconds(10);
+        private LivenessHandle? _Live = null;
 
         #endregion
 
@@ -166,16 +174,68 @@ namespace PepperX.Core.Services
         #region Public-Methods
 
         /// <summary>
-        /// Start the periodic janitor timer.
+        /// Register the maintenance passes with a job host: each is a schedule that enqueues one job for the cluster
+        /// (FILE_PROTOCOLS_PLAN.md FP27.4). Set the hooks before the host starts.
         /// </summary>
-        public void Start()
+        /// <param name="jobs">Job host.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>
+        public void RegisterJobs(JobHostService jobs)
+        {
+            ArgumentNullException.ThrowIfNull(jobs);
+            Func<PepperXSettings, int> interval = settings => settings.Cluster.JanitorIntervalSeconds;
+            Func<PepperXSettings, bool> durable = _ => _Db.Backups != null;
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.ClusterCleanup, "cluster-cleanup", "Clears what stopped controllers leave: read leases, their own records, and file protocol state.", "records", interval, _ => true, CleanUpClusterAsync));
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.HistoryPrune, "history-prune", "Deletes request history past RequestHistory.RetentionDays.", "records", interval, _ => true, PruneHistoryAsync));
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.MultipartExpiry, "multipart-expiry", "Deletes multipart uploads that nobody completed, and staged parts without an upload.", "uploads", interval, _ => true, PurgeExpiredMultipartUploadsAsync));
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.ExtentCleanup, "extent-cleanup", "Destroys the content of writes that never committed, and retained content that nothing refers to any more.", "extents", interval, durable,
+                async token => _Db.Backups == null ? 0 : await ReclaimPendingAsync(token).ConfigureAwait(false) + (long)await ReclaimRetainedAsync(token).ConfigureAwait(false)));
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.UnreferencedFiles, "unreferenced-files", "Counts extent files without a database row. Deletes nothing.", "files", _ => (int)_OrphanInterval.TotalSeconds, durable, async (context, token) =>
+            {
+                UnreferencedFilesReport report = await ReportUnreferencedFilesAsync(token).ConfigureAwait(false);
+                JobStepResult done = JobStepResult.Done(report.Files);
+                done.Payload = new JsonObject { ["Files"] = (long)report.Files, ["Bytes"] = report.Bytes };
+                return done;
+            }));
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.BackupRetention, "backup-retention", "Deletes expired backups, and marks backups of an earlier version that stopped as Failed.", "backups", interval, _ => BackupMaintenance != null, token => BackupMaintenance == null ? Task.FromResult(0L) : CountAsync(BackupMaintenance(token))));
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.SnapshotMaintenance, "snapshot-maintenance", "Starts due snapshot schedules, deletes expired snapshots, and measures what snapshots alone keep.", "snapshots", interval, _ => SnapshotMaintenance != null, token => SnapshotMaintenance == null ? Task.FromResult(0L) : CountAsync(SnapshotMaintenance(token))));
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.AnalyticsRetention, "analytics-retention", "Deletes analytics data past its retention.", "records", interval, _ => AnalyticsMaintenance != null, token => AnalyticsMaintenance == null ? Task.FromResult(0L) : CountAsync(AnalyticsMaintenance(token))));
+        }
+
+        /// <summary>
+        /// Start this controller's own upkeep, every <c>Cluster.JanitorIntervalSeconds</c>: writes it gave up on, and the gauges it
+        /// reports. The work for the cluster is in the jobs of <see cref="RegisterJobs"/>.
+        /// </summary>
+        /// <param name="liveness">Registry that shows the loop, or null.</param>
+        public void Start(LivenessRegistry? liveness = null)
         {
             int intervalMs = _Cluster.JanitorIntervalSeconds * 1000;
+            _Live = liveness?.Register("janitor.node", "Clears abandoned writes of this controller and refreshes the gauges it reports.", TimeSpan.FromMilliseconds(intervalMs));
             _Timer = new Timer(_ => Tick(), null, intervalMs, intervalMs);
         }
 
         /// <summary>
-        /// Run a single maintenance pass immediately.
+        /// Run this controller's own upkeep once.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task RunUpkeepAsync(CancellationToken token = default)
+        {
+            long started = Stopwatch.GetTimestamp();
+            bool succeeded = false;
+            try
+            {
+                PepperXTelemetry.AddJanitorItems("temp_files", await _Storage.CleanupTempFilesAsync(TimeSpan.FromHours(1), token).ConfigureAwait(false));
+                await RefreshGaugesAsync(token).ConfigureAwait(false);
+                succeeded = true;
+            }
+            finally
+            {
+                PepperXTelemetry.RecordJanitorRun(Stopwatch.GetElapsedTime(started).TotalSeconds, succeeded);
+            }
+        }
+
+        /// <summary>
+        /// Run every maintenance pass now, on this controller and without a job each. The schedules do the same one by one.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
@@ -186,31 +246,10 @@ namespace PepperX.Core.Services
             bool __ok = true;
             try
             {
-                await FinishTombstonedAsync(token).ConfigureAwait(false);
-
-                int __leases = await _Db.ReadLeases.PurgeExpiredAsync(token).ConfigureAwait(false);
-                PepperXTelemetry.AddJanitorItems("leases", __leases);
-
-                await PurgeDeadNodesAsync(token).ConfigureAwait(false);
-
-                if (FileStateMaintenance != null)
-                {
-                    try
-                    {
-                        int __fsState = await FileStateMaintenance(token).ConfigureAwait(false);
-                        PepperXTelemetry.AddJanitorItems("fs_state", __fsState);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        _Logging?.Warn(_Header + "file protocol state maintenance failed: " + ex.Message);
-                    }
-                }
-
-                int __tempFiles = await _Storage.CleanupTempFilesAsync(TimeSpan.FromHours(1), token).ConfigureAwait(false);
-                PepperXTelemetry.AddJanitorItems("temp_files", __tempFiles);
-
-                int __history = await _Db.RequestHistory.PruneAsync(DateTime.UtcNow.AddDays(-_RequestHistory.RetentionDays), token).ConfigureAwait(false);
-                PepperXTelemetry.AddJanitorItems("request_history", __history);
+                await _DeleteService.FinishLeftAsync(token).ConfigureAwait(false);
+                await CleanUpClusterAsync(token).ConfigureAwait(false);
+                PepperXTelemetry.AddJanitorItems("temp_files", await _Storage.CleanupTempFilesAsync(TimeSpan.FromHours(1), token).ConfigureAwait(false));
+                await PruneHistoryAsync(token).ConfigureAwait(false);
 
                 if (AnalyticsMaintenance != null)
                 {
@@ -224,7 +263,14 @@ namespace PepperX.Core.Services
                     }
                 }
 
-                await PurgeExpiredMultipartUploadsAsync(token).ConfigureAwait(false);
+                try
+                {
+                    await PurgeExpiredMultipartUploadsAsync(token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _Logging?.Warn(_Header + "multipart upload purge failed: " + ex.Message);
+                }
 
                 if (_Db.Backups != null)
                 {
@@ -288,11 +334,7 @@ namespace PepperX.Core.Services
             if (_Db.Backups == null) return 0;
             int destroyed = 0;
 
-            IReadOnlyList<Extent> stale = await _Db.Backups.ListStalePendingAsync(TimeSpan.FromSeconds(_StorageSettings.PendingExtentTimeoutSeconds), _ReclaimBatchSize, token).ConfigureAwait(false);
-            int pending = await _DeleteService.Reclaimer.ReclaimManyAsync(stale, token).ConfigureAwait(false);
-            if (pending > 0) _Logging?.Info(_Header + "reclaimed " + pending + " abandoned write intent(s)");
-            PepperXTelemetry.AddJanitorItems("pending_extents", pending);
-            destroyed += pending;
+            destroyed += await ReclaimPendingAsync(token).ConfigureAwait(false);
 
             if (BackupMaintenance != null)
             {
@@ -318,10 +360,7 @@ namespace PepperX.Core.Services
                 }
             }
 
-            IReadOnlyList<Extent> released = await _Db.Backups.ReleaseUnreferencedRetainedAsync(_ReclaimBatchSize, token).ConfigureAwait(false);
-            int retained = await _DeleteService.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
-            PepperXTelemetry.AddJanitorItems("retained_extents", retained);
-            destroyed += retained;
+            destroyed += await ReclaimRetainedAsync(token).ConfigureAwait(false);
 
             BackupTelemetry.SetSummary(await _Db.Backups.ReadSummaryAsync(token).ConfigureAwait(false));
             return destroyed;
@@ -369,6 +408,7 @@ namespace PepperX.Core.Services
             if (_Disposed) return;
             _Timer?.Dispose();
             _Timer = null;
+            _Live?.Dispose();
             _Disposed = true;
         }
 
@@ -384,10 +424,12 @@ namespace PepperX.Core.Services
             {
                 try
                 {
-                    await RunOnceAsync(CancellationToken.None).ConfigureAwait(false);
+                    await RunUpkeepAsync(CancellationToken.None).ConfigureAwait(false);
+                    _Live?.Tick();
                 }
                 catch (Exception ex)
                 {
+                    _Live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "maintenance pass failed: " + ex.Message);
                 }
                 finally
@@ -397,52 +439,87 @@ namespace PepperX.Core.Services
             });
         }
 
-        private async Task FinishTombstonedAsync(CancellationToken token)
+        private async Task<long> PurgeExpiredMultipartUploadsAsync(CancellationToken token)
         {
-            // After a FLUSHDB on a node that stopped there can be very many. The other tasks do not wait for all of them.
-            if (!await _DeleteService.Sweeper.SweepAsync(null, _LongestSweep, token).ConfigureAwait(false)) _DeleteService.Sweeper.Start(null);
-            IReadOnlyList<Extent> deleting = await _Db.Extents.ListDeletingAsync(100, token).ConfigureAwait(false);
-            foreach (Extent extent in deleting)
+            // Purge expired upload rows and reclaim their staged blobs.
+            IReadOnlyList<string> expired = await _Db.MultipartUploads.PurgeExpiredAsync(DateTime.UtcNow, token).ConfigureAwait(false);
+            Interlocked.Add(ref _ExpiredMultipartUploads, expired.Count);
+            foreach (string uploadId in expired)
             {
                 try
                 {
-                    await _DeleteService.FinishTombstonedAsync(extent, token).ConfigureAwait(false);
+                    await _Storage.DeletePartsAsync(uploadId, token).ConfigureAwait(false);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _Logging?.Debug(_Header + "could not finish extent " + extent.Id + ": " + ex.Message);
+                    _Logging?.Debug(_Header + "could not delete staged parts for expired upload " + uploadId + ": " + ex.Message);
                 }
             }
+
+            // Reclaim staging directories whose upload row is gone (crash recovery), preserving any that
+            // still have a live upload and any younger than the expiry window.
+            IReadOnlyList<string> known = await _Db.MultipartUploads.ListActiveUploadIdsAsync(token).ConfigureAwait(false);
+            int orphaned = await _Storage.CleanupOrphanedPartsAsync(TimeSpan.FromDays(_S3.MultipartUploadExpiryDays), known, token).ConfigureAwait(false);
+            return expired.Count + orphaned;
         }
 
-        private async Task PurgeExpiredMultipartUploadsAsync(CancellationToken token)
+        private async Task<long> CleanUpClusterAsync(CancellationToken token)
         {
+            long handled = await _Db.ReadLeases.PurgeExpiredAsync(token).ConfigureAwait(false);
+            PepperXTelemetry.AddJanitorItems("leases", handled);
+            handled += await PurgeDeadNodesAsync(token).ConfigureAwait(false);
+            if (FileStateMaintenance == null) return handled;
             try
             {
-                // Purge expired upload rows and reclaim their staged blobs.
-                IReadOnlyList<string> expired = await _Db.MultipartUploads.PurgeExpiredAsync(DateTime.UtcNow, token).ConfigureAwait(false);
-                Interlocked.Add(ref _ExpiredMultipartUploads, expired.Count);
-                foreach (string uploadId in expired)
-                {
-                    try
-                    {
-                        await _Storage.DeletePartsAsync(uploadId, token).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        _Logging?.Debug(_Header + "could not delete staged parts for expired upload " + uploadId + ": " + ex.Message);
-                    }
-                }
-
-                // Reclaim staging directories whose upload row is gone (crash recovery), preserving any that
-                // still have a live upload and any younger than the expiry window.
-                IReadOnlyList<string> known = await _Db.MultipartUploads.ListActiveUploadIdsAsync(token).ConfigureAwait(false);
-                await _Storage.CleanupOrphanedPartsAsync(TimeSpan.FromDays(_S3.MultipartUploadExpiryDays), known, token).ConfigureAwait(false);
+                int state = await FileStateMaintenance(token).ConfigureAwait(false);
+                PepperXTelemetry.AddJanitorItems("fs_state", state);
+                handled += state;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _Logging?.Warn(_Header + "multipart upload purge failed: " + ex.Message);
+                _Logging?.Warn(_Header + "file protocol state maintenance failed: " + ex.Message);
             }
+            return handled;
+        }
+
+        private async Task<long> PruneHistoryAsync(CancellationToken token)
+        {
+            int pruned = await _Db.RequestHistory.PruneAsync(DateTime.UtcNow.AddDays(-_RequestHistory.RetentionDays), token).ConfigureAwait(false);
+            PepperXTelemetry.AddJanitorItems("request_history", pruned);
+            return pruned;
+        }
+
+        // Intent rows of writes that never committed.
+        private async Task<int> ReclaimPendingAsync(CancellationToken token)
+        {
+            IReadOnlyList<Extent> stale = await _Db.Backups!.ListStalePendingAsync(TimeSpan.FromSeconds(_StorageSettings.PendingExtentTimeoutSeconds), _ReclaimBatchSize, token).ConfigureAwait(false);
+            int pending = await _DeleteService.Reclaimer.ReclaimManyAsync(stale, token).ConfigureAwait(false);
+            if (pending > 0) _Logging?.Info(_Header + "reclaimed " + pending + " abandoned write intent(s)");
+            PepperXTelemetry.AddJanitorItems("pending_extents", pending);
+            return pending;
+        }
+
+        // Retained extents whose last reference went away.
+        private async Task<int> ReclaimRetainedAsync(CancellationToken token)
+        {
+            IReadOnlyList<Extent> released = await _Db.Backups!.ReleaseUnreferencedRetainedAsync(_ReclaimBatchSize, token).ConfigureAwait(false);
+            int retained = await _DeleteService.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
+            PepperXTelemetry.AddJanitorItems("retained_extents", retained);
+            return retained;
+        }
+
+        private async Task RefreshGaugesAsync(CancellationToken token)
+        {
+            if (_Db.Backups != null) BackupTelemetry.SetSummary(await _Db.Backups.ReadSummaryAsync(token).ConfigureAwait(false));
+            if (GaugeRefresh != null) await GaugeRefresh(token).ConfigureAwait(false);
+            Job? counted = _Db.Jobs == null ? null : await _Db.Jobs.ReadLastCompletedAsync(JobKinds.UnreferencedFiles, token).ConfigureAwait(false);
+            if (counted?.Payload != null) BackupTelemetry.SetUnreferenced((long?)counted.Payload["Files"] ?? 0, (long?)counted.Payload["Bytes"] ?? 0);
+        }
+
+        private static async Task<long> CountAsync(Task maintenance)
+        {
+            await maintenance.ConfigureAwait(false);
+            return maintenance is Task<int> counted ? await counted.ConfigureAwait(false) : 0;
         }
 
         private async Task ReportBatchAsync(Dictionary<string, string> batch, UnreferencedFilesReport report, CancellationToken token)
@@ -480,7 +557,7 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task PurgeDeadNodesAsync(CancellationToken token)
+        private async Task<int> PurgeDeadNodesAsync(CancellationToken token)
         {
             IReadOnlyList<NodeRecord> dead = await _Db.Nodes.ListDeadAsync(_Cluster.NodeDeadAfterSeconds, token).ConfigureAwait(false);
             foreach (NodeRecord node in dead)
@@ -488,6 +565,7 @@ namespace PepperX.Core.Services
                 await _Db.ReadLeases.PurgeForNodeAsync(node.Id, token).ConfigureAwait(false);
                 await _Db.Nodes.DeleteAsync(node.Id, token).ConfigureAwait(false);
             }
+            return dead.Count;
         }
 
         #endregion
