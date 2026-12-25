@@ -1,0 +1,20 @@
+# NFS through Warden checks
+
+| File | What it is |
+|---|---|
+| `run-suite-in-linux.sh`, `.bat` | Runs the WardenNfs suite in a Linux .NET SDK container. The client certificate cases need TLS 1.3, which .NET on macOS does not offer |
+| `run.sh`, `run.bat` | Builds the image and runs the kernel client checks in one privileged container |
+| `Dockerfile`, `entrypoint.sh` | The image: builds the test runner and runs the WardenNfsKernel suite, which starts a node and Warden |
+| `run-inside.sh` | The checks |
+| `tls_relay.py` | RPC-with-TLS for the kernel client, one relay per identity, because Docker Desktop's kernel has no in-kernel TLS for NFS |
+
+`run-inside.sh` checks, for v3, v4.0, v4.1, and v4.2: mount, write and read, rename, symbolic link, chmod, truncate, an
+8 MiB write, listing, a lock conflict, and `rm -rf`. Then, one identity at a time: the root lists only the tenant's
+containers, a viewer reads and cannot create or write, another tenant cannot mount the container, and AUTH_SYS without
+TLS mounts nothing.
+
+The identities must not be mounted together. The NFSv4.1 client would send every mount through its first session
+(server trunking), and the later identities would not be tested.
+
+Results go to `./warden-nfs-results` (`checks.txt`, `suite.json`, `relay-*.log`). The exit code is 0 when every check
+passed.

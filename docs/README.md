@@ -15,6 +15,7 @@
 | [SNAPSHOTS.md](SNAPSHOTS.md) | Container snapshots and clones: reading a snapshot in place, rollback, restore, clones, schedules, costs, and Memory mode |
 | [TELEMETRY.md](TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
 | [ANALYTICS.md](ANALYTICS.md) | Built-in request, latency, and capacity analytics |
+| [WARDEN_NFS.md](WARDEN_NFS.md) | NFS through Warden: client certificates, tenant settings, roles per operation, locks, settings, known gaps |
 | [WARDEN.md](WARDEN.md) | PepperX.Warden: authentication, tenants, and access control in front of the controllers |
 | [WARDEN_REST_API.md](WARDEN_REST_API.md) | Warden's management API, route by route |
 | **APIs** | |

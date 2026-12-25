@@ -1,0 +1,154 @@
+# NFS through Warden
+
+PepperX.Warden serves a tenant's containers over NFSv3, NFSv4.0, v4.1, and v4.2, with authentication, roles, and audit
+(FILE_PROTOCOLS_PLAN.md FP9). It hosts the [OpenNFS](https://github.com/jchristn/OpenNFS) 0.3.1 server itself and reaches
+files through the nodes' [filesystem API](FILESYSTEM_API.md). NFS on a node, without Warden, is in [NFS.md](NFS.md).
+
+NFS is off in two places until someone turns it on: the listener (`dataPlane.nfs.enabled`, the system administrator)
+and each tenant (`nfs.enabled`, the tenant administrator).
+
+## Contents
+
+- [Turn it on](#turn-it-on)
+- [Authentication](#authentication)
+- [Mounting](#mounting)
+- [Roles](#roles)
+- [Owners and mode bits](#owners-and-mode-bits)
+- [Locks](#locks)
+- [Settings](#settings)
+- [Known gaps](#known-gaps)
+- [Testing](#testing)
+
+## Turn it on
+
+1. Give Warden a server certificate and enable the listener, then restart it:
+
+   ```json
+   {
+     "dataPlane": {
+       "nfs": {
+         "enabled": true,
+         "pemCertificateFile": "/etc/pepperx/warden.pem",
+         "pemPrivateKeyFile": "/etc/pepperx/warden.key",
+         "serverHostnames": [ "warden.example.com" ]
+       }
+     }
+   }
+   ```
+
+2. As the tenant administrator, turn NFS on and allow client certificates, on the dashboard's **Access > File protocols**
+   page or with [the management API](WARDEN_REST_API.md#file-protocols):
+
+   ```bash
+   curl -X PUT http://127.0.0.1:9000/v1.0/tenants/$TENANT/file-protocols \
+     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"nfs":{"enabled":true,"tls":"allowed"}}'
+   ```
+
+3. Register the client's certificate on a credential ([Client certificates](WARDEN_REST_API.md#client-certificates)).
+
+## Authentication
+
+| Method | Tenant setting | The caller is |
+|---|---|---|
+| Client certificate over RPC-with-TLS (RFC 9289, TLS 1.3) | `nfs.tls`: `off`, `allowed`, `required` | The credential the certificate is registered on |
+| Kerberos (`krb5`, `krb5i`, `krb5p`) | `nfs.kerberos`: `off`, `allowed`, `required`, and `nfs.kerberosMinimumFlavor` | The user the principal maps to. Realms, keytabs, and mappings can be registered now; tickets are accepted once OpenNFS 0.4.0 ships |
+| AUTH_SYS alone | None | Nobody. It is refused and audited |
+
+A certificate is pinned by its SHA-256 thumbprint, so a self-signed one works. Set `dataPlane.nfs.clientCaPemFile` to also
+require a chain to your own authority. Each call is authenticated by the connection it arrives on, so a session or
+filehandle copied to another connection carries no rights.
+
+## Mounting
+
+The export is the tenant's container name. Mounting `/` over NFSv4 lists the containers the caller may read.
+
+On Linux, RPC-with-TLS needs a kernel with `xprtsec=` (6.5 or later) and `tlshd` from ktls-utils:
+
+```ini
+# /etc/tlshd.conf
+[authenticate.client]
+x509.certificate= /etc/pki/nfs/client.pem
+x509.private_key= /etc/pki/nfs/client.key
+x509.truststore= /etc/pki/nfs/warden-ca.pem
+```
+
+```bash
+sudo mount -t nfs -o vers=4.2,xprtsec=mtls warden.example.com:/shop /mnt/shop
+```
+
+**One identity per host.** The Linux client recognizes one server behind several addresses (server trunking, RFC 8881
+2.10.5) and sends every NFSv4.1 and v4.2 mount through the session it already has. Two mounts of one Warden from one
+host therefore act as whichever certificate connected first, even through different addresses. Use separate hosts or
+network namespaces for separate identities.
+
+## Roles
+
+Every operation is authorized against the container, and a refusal is audited with `protocol` `Nfs`.
+
+| NFS operation | Permission |
+|---|---|
+| MOUNT, and appearing in the export list | `Container:Read` |
+| GETATTR, LOOKUP, READDIR, READ, READLINK | `Object:Read` |
+| CREATE, MKDIR, SYMLINK, LINK | `Object:Create` |
+| WRITE, COMMIT, SETATTR, RENAME, LOCK | `Object:Update` |
+| REMOVE, RMDIR, a RENAME onto an existing name | `Object:Delete` |
+| LOCKT, LOCKU, NLM TEST, UNLOCK, and CANCEL | `Object:Read` |
+
+An application on a client may see a write succeed and the refusal later: the kernel sends the data on `fsync` or
+`close`, and that call returns the error.
+
+## Owners and mode bits
+
+New files belong to the caller's POSIX uid and gid, which Warden allocates per tenant for users and credentials. Mode bits
+are stored and shown. They are enforced only when `files.enforceModeBits` is on; roles always apply.
+
+## Locks
+
+NFSv3 locks (NLM) and NFSv4 locks are decided in one place, so a v3 and a v4 client conflict. Taking a lock, shared or
+exclusive, needs `Object:Update`, because it can hold up writers. Testing and releasing need only `Object:Read`.
+
+An NLM caller that may not lock gets `NLM4_FAILED`, which Linux reports as `ENOLCK`.
+
+## Settings
+
+Settings are under `dataPlane.nfs` in `warden.json` and take effect at the next start, unless marked Live.
+
+| Setting | Environment | Range, default |
+|---|---|---|
+| `enabled` | `PEPPERX_WARDEN_NFS_ENABLED` | false |
+| `hostname` | | `*` or an IP address |
+| `serverHostnames` (Live) | `PEPPERX_WARDEN_NFS_SERVER_HOSTNAMES` | The names clients mount; empty uses the machine's name |
+| `port` | `PEPPERX_WARDEN_NFS_PORT` | 1 to 65535, 2049 |
+| `mountPort` | `PEPPERX_WARDEN_NFS_MOUNT_PORT` | 1 to 65535, 20048 |
+| `lockManagerPort` | `PEPPERX_WARDEN_NFS_LOCK_MANAGER_PORT` | 1 to 65535, 32803 |
+| `rpcBindPort` | `PEPPERX_WARDEN_NFS_RPCBIND_PORT` | 0 (off) to 65535, 111 |
+| `enableV3`, `enableV40`, `enableV41`, `enableV42` | | true |
+| `pemCertificateFile`, `pemPrivateKeyFile` | `PEPPERX_WARDEN_NFS_TLS_CERTIFICATE`, `PEPPERX_WARDEN_NFS_TLS_KEY` | none |
+| `clientCaPemFile` | `PEPPERX_WARDEN_NFS_CLIENT_CA` | none |
+| `requireTls` | `PEPPERX_WARDEN_NFS_REQUIRE_TLS` | false |
+| `maxConnections` | | 1 to 65536, 1024 |
+| `maxIoBytes` | | 65536 to 4194304, 1048576 |
+| `attributeCacheMs` | | 0 to 10000, 1000 |
+| `nodeTimeoutMs` | | 1000 to 300000, 30000 |
+| `nodeConnections` | | 1 to 1024, 64 |
+| `proxyProtocol` | | off |
+
+`files.allowedNfsMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS`) caps what tenants may enable.
+
+A change made through another Warden or another protocol shows after at most `attributeCacheMs`.
+
+## Known gaps
+
+- **Locks and opens are kept per Warden.** Clients on two Wardens do not see each other's locks, nor those of NFS or SMB
+  clients on a node, and locks are lost when a Warden restarts. Run one Warden for NFS, or send every client of a
+  container to the same one, where locks matter.
+- **NLM locks have no lease.** A v3 client that dies, or loses its access, while it holds a lock keeps it until Warden
+  restarts.
+- **Kerberos** tickets need OpenNFS 0.4.0.
+- The OpenNFS 0.3.1 gaps in [NFS.md](NFS.md#known-gaps) (special files, NFSv3 owners, ACCESS, EPERM, space) apply here too.
+
+## Testing
+
+`tests/files/warden-nfs` holds two harnesses, described in its [README](../tests/files/warden-nfs/README.md): the WardenNfs
+suite in a Linux container (TLS 1.3 client certificates, which .NET on macOS lacks), and the Linux kernel client.
