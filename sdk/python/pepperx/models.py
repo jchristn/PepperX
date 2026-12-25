@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -67,6 +68,18 @@ class ApiError(str, Enum):
     """A folder cannot move into itself or one of its descendants (409)."""
     NAME_CASE_CONFLICT = "NameCaseConflict"
     """A case-insensitive container already holds a name that differs only in case (409)."""
+    LOCK_CONFLICT = "LockConflict"
+    """A file client holds an overlapping byte-range lock (409); raised as :class:`~pepperx.LockConflictError`, whose
+    ``holder`` comes from the error's ``Context.Holder``."""
+    SHARE_MODE_CONFLICT = "ShareModeConflict"
+    """A file client holds the name open with a share mode that refuses the operation (409)."""
+    TOO_MANY_LINKS = "TooManyLinks"
+    """The file already has the most names it can have (409)."""
+    STALE_OBJECT = "StaleObject"
+    """The object ID no longer names anything in the container (404); resolve the path again."""
+    WRITE_BUFFER_FULL = "WriteBufferFull"
+    """The controller's write-back buffer is full (503, with ``Retry-After``); raised as
+    :class:`~pepperx.WriteBufferFullError`, whose ``retry_after`` is the header in seconds."""
 
     @staticmethod
     def parse(value: str | None) -> ApiError:
@@ -231,11 +244,20 @@ def _parse_datetime(value: str | None) -> datetime:
     """Parse an ISO-8601 timestamp from the server, tolerating a trailing Z."""
     if not value:
         return datetime.min
-    text = value.replace("Z", "+00:00")
+    text = _FRACTION.sub(_six_digits, value.replace("Z", "+00:00"), count=1)
     try:
         return datetime.fromisoformat(text)
     except ValueError:
         return datetime.min
+
+
+_FRACTION = re.compile(r"\.(\d+)")
+
+
+def _six_digits(match: re.Match[str]) -> str:
+    """Fractional seconds as exactly six digits: the server writes seven, and Python before 3.11 reads only three
+    or six."""
+    return "." + match.group(1)[:6].ljust(6, "0")
 
 
 def _parse_optional_datetime(value: str | None) -> datetime | None:
@@ -4331,3 +4353,438 @@ class KeyRenameQuery(EnumerationQuery):
         if self.created_before_utc is not None:
             params.append(("createdBeforeUtc", self.created_before_utc.isoformat()))
         return params
+
+
+# ------------------------------------------------------------------------------ node filesystem API
+
+
+class FileKind(str, Enum):
+    """What a name in the filesystem is."""
+
+    FILE = "File"
+    DIRECTORY = "Directory"
+    SYMLINK = "Symlink"
+    STRUCTURED_VALUE = "StructuredValue"
+    """A structured value (a hash, a stream, ...), read-only as a file: its bytes are its serialized form."""
+
+
+def _file_kind(value: Any) -> FileKind | str:
+    """A kind from the wire; an unknown kind stays its string, an absent one is ``FILE``."""
+    return _parse_lenient(FileKind, value) or FileKind.FILE
+
+
+def _file_mode(mode: str | int | None) -> str | None:
+    """A mode for the wire: a string as given, an int as four octal digits (``0o644`` is ``"0644"``)."""
+    if mode is None or isinstance(mode, str):
+        return mode
+    return format(mode, "04o")
+
+
+@dataclass
+class FileEntryAttributes(FileAttributes):
+    """An entry's attributes in a listing with ``include_attributes``: the :class:`FileAttributes` block plus the size,
+    the link target, the value type of a structured value, and a folder's entry count, where they apply."""
+
+    size_bytes: int | None = None
+    symlink_target: str | None = None
+    value_type: ValueType | str | None = None
+    entry_count: int | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> FileEntryAttributes | None:
+        """Build from the server's JSON representation, or return None when the block is absent."""
+        if not data:
+            return None
+        base = FileAttributes.from_wire(data) or FileAttributes()
+        return FileEntryAttributes(
+            **{name: getattr(base, name) for name in FileAttributes.__dataclass_fields__},
+            size_bytes=data.get("SizeBytes"),
+            symlink_target=data.get("SymlinkTarget"),
+            value_type=_parse_lenient(ValueType, data.get("ValueType")),
+            entry_count=data.get("EntryCount"),
+        )
+
+
+@dataclass
+class FileObject:
+    """An object as the filesystem sees it (``GET .../fs/objects/{id}``).
+
+    - ``object_id``: The object's ID, stable across renames.
+    - ``container_name``: The container.
+    - ``kind``: File, folder, link, or structured value. A kind this SDK does not know stays its string.
+    - ``size_bytes``: Size; a structured value's is the length of its serialized form.
+    - ``content_type``, ``etag``, ``version_id``: As object reads report them.
+    - ``file_attributes``: Mode, owner, group, timestamps, link count, and change counter.
+    - ``symlink_target``: A link's target, as stored.
+    - ``value_type``: A structured value's type.
+    - ``entry_count``: A folder's number of entries, when the server sends it.
+    """
+
+    object_id: int = 0
+    container_name: str = ""
+    kind: FileKind | str = FileKind.FILE
+    size_bytes: int = 0
+    content_type: str | None = None
+    etag: str | None = None
+    version_id: str | None = None
+    file_attributes: FileAttributes | None = None
+    symlink_target: str | None = None
+    value_type: ValueType | str | None = None
+    entry_count: int | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileObject:
+        """Build from the server's JSON representation."""
+        return FileObject(
+            object_id=data.get("ObjectId", 0),
+            container_name=data.get("ContainerName", ""),
+            kind=_file_kind(data.get("Kind")),
+            size_bytes=data.get("SizeBytes", 0),
+            content_type=data.get("ContentType"),
+            etag=data.get("ETag"),
+            version_id=data.get("VersionId"),
+            file_attributes=FileAttributes.from_wire(data.get("FileAttributes")),
+            symlink_target=data.get("SymlinkTarget"),
+            value_type=_parse_lenient(ValueType, data.get("ValueType")),
+            entry_count=data.get("EntryCount"),
+        )
+
+
+@dataclass
+class FileEntry:
+    """A name in a folder.
+
+    - ``name``: The name as text; when it is not valid UTF-8, ``name_base64`` holds its bytes.
+    - ``path``: The full path from the container's root, without a leading ``/``.
+    - ``object_id``: The object the name points to.
+    - ``kind``: What the name is.
+    - ``attributes``: Set when the listing asked for attributes, and on a created entry.
+    """
+
+    name: str = ""
+    name_base64: str | None = None
+    path: str = ""
+    object_id: int = 0
+    kind: FileKind | str = FileKind.FILE
+    attributes: FileEntryAttributes | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileEntry:
+        """Build from the server's JSON representation."""
+        return FileEntry(
+            name=data.get("Name", ""),
+            name_base64=data.get("NameBase64"),
+            path=data.get("Path", ""),
+            object_id=data.get("ObjectId", 0),
+            kind=_file_kind(data.get("Kind")),
+            attributes=FileEntryAttributes.from_wire(data.get("Attributes")),
+        )
+
+
+@dataclass
+class FileResolution:
+    """A resolved path (``GET .../fs/resolve``): the path, its folder's object ID, its last name, and its object."""
+
+    path: str = ""
+    parent_id: int = 0
+    name: str = ""
+    object: FileObject = field(default_factory=FileObject)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileResolution:
+        """Build from the server's JSON representation."""
+        return FileResolution(
+            path=data.get("Path", ""),
+            parent_id=data.get("ParentId", 0),
+            name=data.get("Name", ""),
+            object=FileObject.from_wire(data.get("Object") or {}),
+        )
+
+
+@dataclass
+class FileEntryQuery:
+    """Which names of a folder to list, one page at a time.
+
+    - ``max_results``: Page size, 1 to 1000.
+    - ``continuation_token``: The token of the previous page; the every-page methods follow it for you.
+    - ``skip``: Entries to skip; accepted for parity, and not stable while the folder changes.
+    - ``prefix``: Only names that start with this.
+    - ``include_attributes``: Add each entry's attributes.
+    """
+
+    max_results: int = 100
+    continuation_token: str | None = None
+    skip: int = 0
+    prefix: str | None = None
+    include_attributes: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {"MaxResults": max(1, min(self.max_results, 1000)), "Skip": self.skip}
+        if self.continuation_token is not None:
+            body["ContinuationToken"] = self.continuation_token
+        if self.prefix is not None:
+            body["Prefix"] = self.prefix
+        if self.include_attributes:
+            body["IncludeAttributes"] = True
+        return body
+
+
+@dataclass
+class FileEntryCreateRequest:
+    """A file (empty), folder, or link to create in a folder.
+
+    Give one of ``name`` (one part), ``name_base64``, ``path`` (several parts below the folder), or ``path_base64``.
+    ``create_parents`` creates missing folders of ``path`` (``mkdir -p``). ``symlink_target`` is required for a link.
+    ``mode`` is a string of octal digits (``"0644"``) or an int (``0o644``); ``mode``, ``uid``, and ``gid`` default
+    from the container. ``exclusive`` (the default) refuses an existing name with
+    :class:`~pepperx.AlreadyExistsError`; False returns the existing entry when it has the same kind.
+    """
+
+    name: str | None = None
+    name_base64: str | None = None
+    path: str | None = None
+    path_base64: str | None = None
+    create_parents: bool = False
+    kind: FileKind | str = FileKind.FILE
+    symlink_target: str | None = None
+    mode: str | int | None = None
+    uid: int | None = None
+    gid: int | None = None
+    exclusive: bool = True
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = _compact(
+            {
+                "Name": self.name,
+                "NameBase64": self.name_base64,
+                "Path": self.path,
+                "PathBase64": self.path_base64,
+                "Kind": self.kind,
+                "SymlinkTarget": self.symlink_target,
+                "Mode": _file_mode(self.mode),
+                "Uid": self.uid,
+                "Gid": self.gid,
+            }
+        )
+        body["CreateParents"] = self.create_parents
+        body["Exclusive"] = self.exclusive
+        return body
+
+
+@dataclass
+class FileAttributesUpdate:
+    """Attributes to change (``PATCH .../fs/objects/{id}``); a field left None keeps its value.
+
+    ``size_bytes`` truncates, or extends with a hole. ``modified_to_server_time`` sets the modified time to the
+    server's clock. ``mode`` is a string of octal digits or an int, as in :class:`FileEntryCreateRequest`.
+    """
+
+    mode: str | int | None = None
+    uid: int | None = None
+    gid: int | None = None
+    size_bytes: int | None = None
+    accessed_utc: datetime | None = None
+    modified_utc: datetime | None = None
+    modified_to_server_time: bool = False
+    dos_attributes: list[str] | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize the fields that are set to the server's JSON shape."""
+        body = _compact(
+            {
+                "Mode": _file_mode(self.mode),
+                "Uid": self.uid,
+                "Gid": self.gid,
+                "SizeBytes": self.size_bytes,
+                "AccessedUtc": format_expiry(self.accessed_utc) if self.accessed_utc is not None else None,
+                "ModifiedUtc": format_expiry(self.modified_utc) if self.modified_utc is not None else None,
+                "DosAttributes": list(self.dos_attributes) if self.dos_attributes is not None else None,
+            }
+        )
+        if self.modified_to_server_time:
+            body["ModifiedToServerTime"] = True
+        return body
+
+
+@dataclass
+class FileRenameRequest:
+    """A rename or move inside one container. Name the source by ``source_path``, or by ``source_parent_id`` and
+    ``source_name`` (or ``source_name_base64``); the target the same way. ``replace`` renames over an existing file,
+    or an empty folder."""
+
+    source_parent_id: int | None = None
+    source_name: str | None = None
+    source_name_base64: str | None = None
+    source_path: str | None = None
+    target_parent_id: int | None = None
+    target_name: str | None = None
+    target_name_base64: str | None = None
+    target_path: str | None = None
+    replace: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = _compact(
+            {
+                "SourceParentId": self.source_parent_id,
+                "SourceName": self.source_name,
+                "SourceNameBase64": self.source_name_base64,
+                "SourcePath": self.source_path,
+                "TargetParentId": self.target_parent_id,
+                "TargetName": self.target_name,
+                "TargetNameBase64": self.target_name_base64,
+                "TargetPath": self.target_path,
+            }
+        )
+        body["Replace"] = self.replace
+        return body
+
+
+@dataclass
+class FileRenameResult:
+    """Where a renamed object is now; ``replaced_object_id`` is the object it renamed over, or None."""
+
+    object_id: int = 0
+    parent_id: int = 0
+    name: str = ""
+    path: str = ""
+    replaced_object_id: int | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileRenameResult:
+        """Build from the server's JSON representation."""
+        return FileRenameResult(
+            object_id=data.get("ObjectId", 0),
+            parent_id=data.get("ParentId", 0),
+            name=data.get("Name", ""),
+            path=data.get("Path", ""),
+            replaced_object_id=data.get("ReplacedObjectId"),
+        )
+
+
+@dataclass
+class FileLinkRequest:
+    """Another name for a file: the file's ``object_id`` and the new name, by ``target_path`` or by
+    ``target_parent_id`` and ``target_name`` (or ``target_name_base64``)."""
+
+    object_id: int = 0
+    target_parent_id: int | None = None
+    target_name: str | None = None
+    target_name_base64: str | None = None
+    target_path: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {"ObjectId": self.object_id}
+        body.update(
+            _compact(
+                {
+                    "TargetParentId": self.target_parent_id,
+                    "TargetName": self.target_name,
+                    "TargetNameBase64": self.target_name_base64,
+                    "TargetPath": self.target_path,
+                }
+            )
+        )
+        return body
+
+
+@dataclass
+class FileReadResult:
+    """Bytes read from a file.
+
+    - ``data``: The bytes; fewer than asked for at the end of the file, and none past it.
+    - ``eof``: True when the read reached the end of the file.
+    - ``etag``: The committed content's ETag.
+    - ``object_id``, ``offset``: What was read, from where.
+    - ``change_counter``: The committed content's change counter.
+    - ``size_bytes``: The file's size, when the transport reports it (WebSocket does; REST does not).
+    """
+
+    data: bytes = b""
+    eof: bool = False
+    etag: str | None = None
+    object_id: int = 0
+    offset: int = 0
+    change_counter: int | None = None
+    size_bytes: int | None = None
+
+
+@dataclass
+class FileWriteResult:
+    """A write (``PUT .../fs/objects/{id}/data``). ``committed`` is False for a buffered write (``stable=False``),
+    which :meth:`~pepperx.PepperXClient.commit_file` commits. A ``write_verifier`` that changes between a buffered
+    write and its commit means the controller restarted and the write is lost; send it again."""
+
+    object_id: int = 0
+    offset: int = 0
+    bytes_written: int = 0
+    size_bytes: int = 0
+    committed: bool = False
+    write_verifier: str = ""
+    change_counter: int = 0
+    version_id: str = "null"
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileWriteResult:
+        """Build from the server's JSON representation."""
+        return FileWriteResult(
+            object_id=data.get("ObjectId", 0),
+            offset=data.get("Offset", 0),
+            bytes_written=data.get("BytesWritten", 0),
+            size_bytes=data.get("SizeBytes", 0),
+            committed=data.get("Committed", False),
+            write_verifier=data.get("WriteVerifier", ""),
+            change_counter=data.get("ChangeCounter", 0),
+            version_id=data.get("VersionId") or "null",
+        )
+
+
+@dataclass
+class FileCommitResponse:
+    """A commit of buffered writes (``POST .../fs/objects/{id}/commit``)."""
+
+    object_id: int = 0
+    committed: bool = True
+    write_verifier: str = ""
+    change_counter: int = 0
+    version_id: str = "null"
+    size_bytes: int = 0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileCommitResponse:
+        """Build from the server's JSON representation."""
+        return FileCommitResponse(
+            object_id=data.get("ObjectId", 0),
+            committed=data.get("Committed", True),
+            write_verifier=data.get("WriteVerifier", ""),
+            change_counter=data.get("ChangeCounter", 0),
+            version_id=data.get("VersionId") or "null",
+            size_bytes=data.get("SizeBytes", 0),
+        )
+
+
+@dataclass
+class FileLockHolder:
+    """Who holds the byte-range lock that refused an operation (``Context.Holder`` of a ``LockConflict``)."""
+
+    client_id: str | None = None
+    owner: str | None = None
+    offset: int | None = None
+    length: int | None = None
+    instance_id: str | None = None
+    node_id: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileLockHolder:
+        """Build from the server's JSON representation."""
+        return FileLockHolder(
+            client_id=data.get("ClientId"),
+            owner=data.get("Owner"),
+            offset=data.get("Offset"),
+            length=data.get("Length"),
+            instance_id=data.get("InstanceId"),
+            node_id=data.get("NodeId"),
+        )

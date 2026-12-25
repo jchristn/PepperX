@@ -824,6 +824,46 @@ The file-path errors throw subclasses of `PepperXError`: `InvalidKeyError` (400;
 `Context`), `AlreadyExistsError`, `NotADirectoryError`, `IsADirectoryError`, `NotAFileError`, `RenameCycleError`, and
 `NameCaseConflictError` (409 each).
 
+## Files
+
+The node filesystem API (`/v1.0/containers/{container}/fs`) works on the same objects as the other protocols, by path and by
+object ID: resolve a path, list a folder by page, create, remove, rename, and link names, read and write bytes by range, and
+commit buffered writes. `PepperXClient` and `PepperXWebsocketClient` have the same methods. The root folder's ID is `'root'`;
+a name or path given as a `Uint8Array` is sent as base64 (`NameBase64`, `PathBase64`).
+
+```ts
+await client.createDirectories('shop', 'reports/2026');
+await client.writeFileByPath('shop', 'reports/2026/q1.csv', 'id,sku,qty\n1,A-7,3\n');
+
+const found = await client.resolvePath('shop', 'reports/2026/q1.csv'); // null when missing
+if (found) {
+  const { objectId } = found.object;
+  await client.writeFile('shop', objectId, found.object.sizeBytes, '2,B-1,9\n'); // stable: true by default
+  const part = await client.readFile('shop', objectId, 0, 4096); // { data, eof, etag, ... }, null for a stale ID
+  await client.updateFileAttributes('shop', objectId, { mode: '0640' }, part?.etag);
+}
+
+for await (const entry of client.allEntries('shop', found!.parentId, { includeAttributes: true })) {
+  console.log(entry.name, entry.kind, entry.attributes?.sizeBytes);
+}
+
+await client.renamePath('shop', 'reports/2026', 'archive/2026');
+await client.removeEntry('shop', 'root', 'old.txt', 'File'); // false when it did not exist
+```
+
+`enumerateEntries` returns one page; `allEntries` follows `continuationToken`. `createEntry` takes `name` or `path`, `kind`
+(`File`, `Directory`, `Symlink`), `mode` as an octal string, and `exclusive` (default true). `rename` and `link` take folder IDs
+and names, or paths. `writeFile(container, id, offset, data, { stable: false })` buffers the write on the controller that took
+it; call `commitFile` on the same controller. Keep `stable: true` behind a balancer that spreads requests.
+`readFileByPath` follows links; `resolvePath` follows them only with `{ followSymlinks: true }`.
+
+`resolvePath`, `readFileObject`, `readFile`, and `readFileByPath` resolve null for a 404, `removeEntry` resolves false, and
+other failures throw: `StaleObjectError` (404, the ID names nothing; resolve the path again), `AlreadyExistsError` (with
+`objectId`), `NotADirectoryError`, `IsADirectoryError`, `NotAFileError`, `RenameCycleError`, `NameCaseConflictError`,
+`LockConflictError` (with `holder`), `ShareModeConflictError`, `TooManyLinksError` (409 each), `InvalidKeyError` (400), and
+`WriteBufferFullError` (503; retry after `retryAfter` seconds). A folder that is not empty is a `PepperXError` with
+`errorType` `NotEmpty`.
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):

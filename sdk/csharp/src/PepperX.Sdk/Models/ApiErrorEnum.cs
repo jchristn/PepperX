@@ -129,6 +129,25 @@ namespace PepperX.Sdk.Models
         RenameCycle,
 
         /// <summary>A case-insensitive container already holds a name that differs only in case (409).</summary>
-        NameCaseConflict
+        NameCaseConflict,
+
+        /// <summary>A file protocol client holds a byte-range lock that overlaps (409). The error's <c>Context</c> holds
+        /// <c>Holder</c>; the SDK throws <see cref="PepperX.Sdk.LockConflictException"/>, which carries it. Retry after the
+        /// lock is released.</summary>
+        LockConflict,
+
+        /// <summary>A file protocol client has the file open in a way that does not allow this access (409). Retry after it
+        /// is closed.</summary>
+        ShareModeConflict,
+
+        /// <summary>The object already has the most names it may have (<c>Files.MaxLinkCount</c>) (409).</summary>
+        TooManyLinks,
+
+        /// <summary>The object ID no longer names anything in the container (404). Resolve the path again.</summary>
+        StaleObject,
+
+        /// <summary>The controller's write-back buffer is full (503, with <c>Retry-After</c>). Retryable: writes are
+        /// draining to storage.</summary>
+        WriteBufferFull
     }
 }

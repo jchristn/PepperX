@@ -30,7 +30,7 @@ namespace PepperX.Server.Api.Mcp
     /// Hosts the MCP protocol surface over Streamable HTTP (<c>/mcp</c>) and TCP JSON-RPC, exposing
     /// REST-equivalent operations as MCP tools built on Voltaic.
     /// </summary>
-    public sealed class McpProtocolHandler
+    public sealed partial class McpProtocolHandler
     {
         #region Public-Members
 
@@ -56,6 +56,16 @@ namespace PepperX.Server.Api.Mcp
         /// an error.
         /// </summary>
         public MemoryAdminService? Memory { get; set; } = null;
+
+        /// <summary>
+        /// The node filesystem API for the file tools (FP6.5), or null: the tools then answer an error.
+        /// </summary>
+        public FileSystemApiService? Files { get; set; } = null;
+
+        /// <summary>
+        /// The 0.7.0 key renames for <c>pepperx_key_renames</c> (F20), or null when the driver keeps none (Memory mode lists none).
+        /// </summary>
+        public PepperX.Core.Database.Interfaces.IKeyRenameMethods? KeyRenames { get; set; } = null;
 
         #endregion
 
@@ -230,6 +240,7 @@ namespace PepperX.Server.Api.Mcp
             RegisterSnapshotTools();
             RegisterStorageTools();
             RegisterMemoryTools();
+            RegisterFileTools();
             if (_Analytics != null)
             {
                 RegisterAnalyticsTool();

@@ -55,7 +55,8 @@ namespace PepperX.Sdk
         /// <see cref="PolicyUnsatisfiableException"/>, <see cref="CloneFailedException"/>, <see cref="InvalidKeyException"/>,
         /// <see cref="AlreadyExistsException"/>, <see cref="NotADirectoryException"/>, <see cref="IsADirectoryException"/>,
         /// <see cref="NotAFileException"/>, <see cref="RenameCycleException"/>, <see cref="NameCaseConflictException"/>,
-        /// or this base type for the rest.
+        /// <see cref="LockConflictException"/>, <see cref="ShareModeConflictException"/>, <see cref="TooManyLinksException"/>,
+        /// <see cref="StaleObjectException"/>, <see cref="WriteBufferFullException"/>, or this base type for the rest.
         /// </summary>
         /// <param name="errorType">Error classification.</param>
         /// <param name="statusCode">HTTP status code.</param>
@@ -86,6 +87,11 @@ namespace PepperX.Sdk
                 case ApiErrorEnum.NotAFile: return new NotAFileException(statusCode, message, body);
                 case ApiErrorEnum.RenameCycle: return new RenameCycleException(statusCode, message, body);
                 case ApiErrorEnum.NameCaseConflict: return new NameCaseConflictException(statusCode, message, body);
+                case ApiErrorEnum.LockConflict: return new LockConflictException(statusCode, message, body);
+                case ApiErrorEnum.ShareModeConflict: return new ShareModeConflictException(statusCode, message, body);
+                case ApiErrorEnum.TooManyLinks: return new TooManyLinksException(statusCode, message, body);
+                case ApiErrorEnum.StaleObject: return new StaleObjectException(statusCode, message, body);
+                case ApiErrorEnum.WriteBufferFull: return new WriteBufferFullException(statusCode, message, body);
                 default: return new PepperXException(errorType, statusCode, message, body);
             }
         }

@@ -35,6 +35,7 @@ and so on) looks like when you read or write it is described once, in
 - [Backups](#backups)
 - [Snapshots and clones](#snapshots-and-clones)
 - [Admin](#admin)
+- [Filesystem](#filesystem)
 - [Key renames](#key-renames)
 - [Storage](#storage)
 - [Memory (Memory mode)](#memory-memory-mode)
@@ -2717,6 +2718,35 @@ Run `Verify` first. `Rebuild` on a large deployment reads every extent header on
 
 In Memory mode this route answers `409 NotSupportedInMode`: a Memory-mode controller has no extent files or
 database to rebuild from.
+
+---
+
+## Filesystem
+
+Every container is also a folder tree, and `/v1.0/containers/{container}/fs` addresses it by path and by object ID:
+resolve a path, read and change attributes, list a folder by page, create, remove, rename, and link names, read and write
+bytes at an offset, and commit buffered writes. [FILESYSTEM_API.md](FILESYSTEM_API.md) is the full reference.
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/v1.0/containers/{container}/fs/resolve?path=` | Resolve a path to its entry and object |
+| `GET`, `PATCH` | `/v1.0/containers/{container}/fs/objects/{id}` | Read or change an object's attributes; truncate |
+| `GET` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | List a folder by page |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries/enumerate` | The same, with the query in the body |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | Create a file, folder, or link |
+| `DELETE` | `/v1.0/containers/{container}/fs/objects/{id}/entries?name=` | Remove a name |
+| `POST` | `/v1.0/containers/{container}/fs/rename` | Rename or move a name |
+| `POST` | `/v1.0/containers/{container}/fs/link` | Give a file another name (Durable mode) |
+| `GET`, `PUT` | `/v1.0/containers/{container}/fs/objects/{id}/data` | Read or write bytes by range |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/commit` | Commit buffered writes |
+
+`{id}` is an object ID or `root`.
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/fs/objects/root/entries' \
+  -H 'Content-Type: application/json' -d '{"Path":"reports/2026","Kind":"Directory","CreateParents":true}'
+curl 'http://127.0.0.1:8000/v1.0/containers/shop/fs/objects/root/entries?maxResults=100&includeAttributes=true'
+```
 
 ---
 

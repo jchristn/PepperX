@@ -42,6 +42,7 @@ list is empty by default. See
 - [Memory mode](#memory-mode)
 - [Analytics](#analytics)
 - [Storage administration](#storage-administration)
+- [Filesystem](#filesystem)
 - [Notifications](#notifications)
 - [Binary payloads](#binary-payloads)
 - [Examples](#examples)
@@ -245,6 +246,17 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `RebalancePlanCancel` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/cancel` |
 | `RebalancePlanRetry` | | plan id | | `POST /v1.0/admin/storage/rebalance/plans/{id}/retry` |
 | `RebalanceMoveList` | | plan id | enumeration query; `State` | `POST /v1.0/admin/storage/rebalance/plans/{id}/moves/enumerate` |
+| `FileResolve` | yes | | `{ Path, PathBase64, FollowSymlinks }` | `GET .../fs/resolve` |
+| `FileObjectRead` | yes | | `{ ObjectId }` | `GET .../fs/objects/{id}` |
+| `FileAttributesUpdate` | yes | | `{ ObjectId, IfMatch, ...attributes }` | `PATCH .../fs/objects/{id}` |
+| `FileEntryList` | yes | | `{ ObjectId, ...listing query }` | `POST .../fs/objects/{id}/entries/enumerate` |
+| `FileEntryCreate` | yes | | `{ ObjectId, ...create fields }` | `POST .../fs/objects/{id}/entries` |
+| `FileEntryDelete` | yes | | `{ ObjectId, Name, NameBase64, ExpectKind }` | `DELETE .../fs/objects/{id}/entries` |
+| `FileRename` | yes | | the rename body | `POST .../fs/rename` |
+| `FileLink` | yes | | the link body | `POST .../fs/link` |
+| `FileDataRead` | yes | | `{ ObjectId, Offset, Count }`; the bytes come back in `DataBase64` | `GET .../fs/objects/{id}/data` |
+| `FileDataWrite` | yes | | `{ ObjectId, Offset, Stable, IfMatch }`; the bytes in the envelope's `DataBase64` | `PUT .../fs/objects/{id}/data` |
+| `FileCommit` | yes | | `{ ObjectId }` | `POST .../fs/objects/{id}/commit` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -656,6 +668,27 @@ The lists return one page. Repeat the request with the `ContinuationToken` of th
 ordering or `FullestFirst` there is no token, so use `Skip`. [Listing and paging](REST_API.md#listing-and-paging) has the filters.
 
 A Memory-mode controller answers the reads and refuses every change with `409 NotSupportedInMode`.
+
+---
+
+## Filesystem
+
+The operations from `FileResolve` to `FileCommit` are the WebSocket form of the [filesystem API](FILESYSTEM_API.md), with
+the REST body in `Result`. The envelope's `Container` names the container; `ObjectId` (a number, or `"root"`), names, and
+the other fields go in `Body`. Bytes travel as base64: a `FileDataWrite` carries them in the request envelope's
+`DataBase64`, and a `FileDataRead` answers them in the response's `DataBase64` beside `Result.Eof`. A read answers at
+most three quarters of `Websocket.MaxMessageBytes`, so its base64 fits in one message.
+
+```json
+{ "RequestId": "f1", "Operation": "FileEntryCreate", "Container": "shop", "Body": { "ObjectId": "root", "Path": "reports/2026", "Kind": "Directory", "CreateParents": true } }
+{ "RequestId": "f2", "Operation": "FileDataWrite", "Container": "shop", "Body": { "ObjectId": 4182, "Offset": 0, "Stable": false }, "DataBase64": "aWQsc2t1LHF0eQo=" }
+{ "RequestId": "f3", "Operation": "FileCommit", "Container": "shop", "Body": { "ObjectId": 4182 } }
+{ "RequestId": "f4", "Operation": "FileDataRead", "Container": "shop", "Body": { "ObjectId": 4182, "Offset": 0, "Count": 4096 } }
+```
+
+`StatusCode` is the one REST gives: `201` for a created entry and a link (`200` for an existing entry when `Exclusive`
+is false), `204` for `FileEntryDelete`, whose `Result` is `{ "Deleted": true }`. Errors carry the REST codes, such as
+`StaleObject`, `AlreadyExists`, `NotEmpty`, and `RenameCycle`, with their `Context`.
 
 ---
 

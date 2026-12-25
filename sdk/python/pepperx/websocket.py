@@ -23,6 +23,7 @@ from .analytics import AnalyticsWebsocketMethods
 from .auth import AuthLike, AuthMode, PepperXAuth, build_auth
 from .datatypes import DataTypeCommands
 from .errors import CommandError, PepperXError, classify_error, create_error
+from .files import AsyncFileMethods, _FileRequest, _FileResponse, websocket_data
 from .keys import KeyLike, key_fields, key_text, key_to_bytes
 from .models import (
     ApiError,
@@ -141,7 +142,7 @@ async def _connect_with_headers(url: str, headers: dict[str, str]) -> Any:
     return await websockets.connect(url, max_size=None, extra_headers=headers)
 
 
-class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, AsyncStorageMethods):
+class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, AsyncStorageMethods, AsyncFileMethods):
     """Asynchronous client for the PepperX WebSocket surface.
 
     Call :meth:`connect` before issuing operations, then :meth:`close` when finished, or use the
@@ -261,6 +262,24 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, A
         if missing and response.get("StatusCode") == 404:
             return None
         return self._require(response)
+
+    async def _file(self, request: _FileRequest, missing: bool = False) -> _FileResponse | None:
+        if request.content is not None:
+            response = await self._send(
+                request.operation,
+                container=request.container,
+                body=request.websocket_body,
+                data_base64=base64.b64encode(request.content).decode("ascii"),
+            )
+        else:
+            response = await self._send(request.operation, container=request.container, body=request.websocket_body)
+        status = response.get("StatusCode", 200)
+        if missing and status == 404:
+            return None
+        self._raise(response)
+        if request.raw:
+            return _FileResponse(status, response.get("Result") or {}, websocket_data(response))
+        return _FileResponse(status, response.get("Result") or {})
 
     async def create_container(
         self,
@@ -915,8 +934,10 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, A
         body: Any | None = None,
         version_id: str | None = None,
         snapshot: str | None = None,
+        data_base64: str | None = None,
     ) -> dict[str, Any]:
-        """Send one envelope and await its correlated response."""
+        """Send one envelope and await its correlated response. ``data_base64`` is the envelope's top-level
+        ``DataBase64`` (the bytes of a ``FileDataWrite``)."""
         if self._socket is None:
             raise RuntimeError("The client is not connected; call connect() first.")
 
@@ -931,6 +952,8 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, A
             envelope["Snapshot"] = snapshot
         if body is not None:
             envelope["Body"] = body
+        if data_base64 is not None:
+            envelope["DataBase64"] = data_base64
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future = loop.create_future()

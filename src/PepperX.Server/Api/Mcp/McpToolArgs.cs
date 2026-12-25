@@ -255,6 +255,41 @@ namespace PepperX.Server.Api.Mcp
         /// </summary>
         public string? ExpiresHeader { get; set; } = null;
 
+        /// <summary>
+        /// File tools (FP6.5): a path relative to the container root.
+        /// </summary>
+        public string? Path { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_list: add attributes to each entry (default true).
+        /// </summary>
+        public bool? IncludeAttributes { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_stat: follow links in the path.
+        /// </summary>
+        public bool FollowSymlinks { get; set; } = false;
+
+        /// <summary>
+        /// pepperx_file_read: auto, text, or base64.
+        /// </summary>
+        public string? Encoding { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_write: content as UTF-8 text.
+        /// </summary>
+        public string? Text { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_write: create missing folders.
+        /// </summary>
+        public bool CreateParents { get; set; } = false;
+
+        /// <summary>
+        /// pepperx_file_write: permissions for a new file, an octal string such as 0644.
+        /// </summary>
+        public string? Mode { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

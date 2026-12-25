@@ -37,6 +37,21 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **Filesystem API.** `/v1.0/containers/{container}/fs/...` routes work with a container as a tree of folders, files and symlinks:
+  resolve a path, stat and change attributes (`PATCH`), list a folder by page (`GET .../fs/objects/{id}/entries`) or as an enumeration,
+  create entries (optionally with parents), remove a name (a folder must be empty), rename (with `Replace`, which also needs
+  `Object:Delete`), hard links, ranged reads (`Range` or `offset` and `length`), positioned writes that report `x-pepperx-eof` and
+  `x-pepperx-write-verifier`, and commit. Locks, opens, share modes, delegations and client leases are reachable through system-only
+  state routes. New error codes `LockConflict`, `ShareModeConflict`, `TooManyLinks`, `StaleObject` and `WriteBufferFull`. Warden
+  authorizes every route against the container's object scopes. Documented in OpenAPI (tag `Files`) and
+  [FILESYSTEM_API.md](docs/FILESYSTEM_API.md).
+- **Filesystem over WebSockets**: 11 operations (`FileResolve` to `FileCommit`) with file bytes in `DataBase64`. See
+  [WEBSOCKETS_API.md](docs/WEBSOCKETS_API.md#filesystem).
+- **MCP file tools**: `pepperx_file_list`, `pepperx_file_stat`, `pepperx_file_read`, `pepperx_file_write` and `pepperx_key_renames`
+  (55 tools in all). See [MCP_API.md](docs/MCP_API.md#file-tools).
+- **SDK file methods** in the C#, JavaScript and Python SDKs (REST and WebSocket), with a shared fixture under `sdk/fixtures/files`.
+- **Postman `Files` folder** (27 requests with tests, run by the external client suite).
+- **pjdfstest harness** under `tests/files/pjdfstest` that runs the POSIX conformance cases against the filesystem API.
 - **Cluster-wide file protocol state** (internal; the NFS and SMB frontends are its users). Byte-range locks, opens and share
   reservations, NFS clients and delegations, SMB oplocks and file and directory leases are stored for the whole cluster in Durable mode
   (in process memory in Memory mode), keyed by object ID with the owning controller and a lease. A controller that stops renewing loses

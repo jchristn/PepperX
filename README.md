@@ -835,6 +835,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | | |
 |---|---|
 | [REST API](docs/REST_API.md) | The complete surface |
+| [Filesystem API](docs/FILESYSTEM_API.md) | A container as folders, files and symlinks over REST, WebSockets, MCP and the SDKs |
 | [S3](docs/S3_API.md), [RESP](docs/RESP_API.md), [WebSockets](docs/WEBSOCKETS_API.md), [MCP](docs/MCP_API.md) | Per-protocol references, each with a "Through Warden" section |
 | [S3 compatibility](docs/S3_COMPATIBILITY.md), [RESP compatibility](docs/RESP_COMPATIBILITY.md) | What PepperX supports of S3 and Redis, what differs, what is not supported, and every extension beyond them |
 | [Data types](docs/DATA_TYPES.md) | Every type, the JSON envelope, how each protocol reads and writes it, and the command interface |

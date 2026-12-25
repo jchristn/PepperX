@@ -368,6 +368,13 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             else
             {
                 scopes.Add(scope);
+                if (String.Equals(scope.RequestType, OperationScopeMap.FileRenameRequestType, StringComparison.Ordinal))
+                {
+                    // FP6: a rename that replaces its target also removes that target, so it needs Object:Delete too.
+                    GatewayDecision? refusal = Surface.ReadJson(gateway, state, context, out body);
+                    if (refusal != null) return refusal;
+                    if (RestPayload.GetBool(body!, "Replace")) scopes.Add(OperationScopeMap.FileRenameReplace);
+                }
             }
 
             OperationScope? script = scripting == null ? null : RestScripts.ScopeOf(scopes);

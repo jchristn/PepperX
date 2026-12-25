@@ -226,6 +226,16 @@ namespace PepperX.Core
         public const string ChangeCounterHeader = "x-pepperx-change-counter";
 
         /// <summary>
+        /// Response header of a filesystem range read: <c>true</c> when the read reached the end of the file (FP6).
+        /// </summary>
+        public const string FileEofHeader = "x-pepperx-eof";
+
+        /// <summary>
+        /// Response header of a filesystem range read and write: the controller's write verifier (FP6).
+        /// </summary>
+        public const string WriteVerifierHeader = "x-pepperx-write-verifier";
+
+        /// <summary>
         /// Response header carrying the payload SHA-256 (hex).
         /// </summary>
         public const string Sha256Header = "x-pepperx-sha256";

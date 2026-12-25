@@ -7,7 +7,7 @@
  * the secret key. The signing functions reproduce Warden's `RequestSigner` byte for byte.
  */
 
-import { PepperXError, createPepperXError } from './errors.js';
+import { PepperXError, createPepperXError, parseRetryAfter } from './errors.js';
 
 /** How a client authenticates. */
 export type PepperXAuthMode = 'none' | 'bearerToken' | 'sessionToken' | 'accessKey' | 'signedRequest';
@@ -360,7 +360,7 @@ export async function throwForResponse(response: Response): Promise<void> {
       // Not a typed error payload; keep the status-derived message.
     }
   }
-  throw createPepperXError(errorType, response.status, message, body || null);
+  throw createPepperXError(errorType, response.status, message, body || null, parseRetryAfter(response.headers?.get('Retry-After')));
 }
 
 /** Raw calls to Warden's token routes. */

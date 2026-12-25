@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using NpgsqlTypes;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
@@ -160,6 +161,19 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
             if (containerId == null || key == null) return null;
             Extent? extent = await ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+            if (extent != null && extent.ObjectId == objectId) return extent;
+
+            // FP6: a hard-linked file whose first name was removed keeps that name in object_key; it is found by a name it
+            // still has.
+            string? path = null;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_object_path(@oid, false);"))
+            {
+                cmd.Parameters.AddWithValue("oid", objectId);
+                object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                if (value is byte[] bytes) path = RedisKeyCodec.Decode(bytes);
+            }
+            if (path == null || path.Length == 0 || path.EndsWith('/') || String.Equals(path, key, StringComparison.Ordinal)) return null;
+            extent = await ReadActiveAsync(containerId, path, token).ConfigureAwait(false);
             return extent != null && extent.ObjectId == objectId ? extent : null;
         }
 

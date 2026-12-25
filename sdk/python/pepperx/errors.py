@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from .models import ApiError, CloneRecord, FailureDomainLevel, InvalidKeyReason, _parse_lenient
+from .models import ApiError, CloneRecord, FailureDomainLevel, FileLockHolder, InvalidKeyReason, _parse_lenient
 
 if TYPE_CHECKING:
     from .warden_models import WardenTenantNukeResult
@@ -262,6 +262,73 @@ class NameCaseConflictError(PepperXError):
     container treats both as the same name; choose another."""
 
 
+class StaleObjectError(PepperXError):
+    """The object ID no longer names anything in the container (404 ``StaleObject``): it was removed, or removed and
+    the name created again. Resolve the path again. ``object_id`` comes from the error's ``Context``, or is None."""
+
+    def __init__(
+        self,
+        error_type: ApiError,
+        status_code: int,
+        message: str,
+        body: str | None = None,
+    ) -> None:
+        super().__init__(error_type, status_code, message, body)
+        found = _context(body).get("ObjectId")
+        self.object_id: int | None = found if isinstance(found, int) else None
+
+
+class LockConflictError(PepperXError):
+    """A file client holds an overlapping byte-range lock (409 ``LockConflict``). Retry after the lock is released.
+    ``holder`` is the lock's holder from the error's ``Context.Holder``, or None when the server sent none."""
+
+    def __init__(
+        self,
+        error_type: ApiError,
+        status_code: int,
+        message: str,
+        body: str | None = None,
+    ) -> None:
+        super().__init__(error_type, status_code, message, body)
+        found = _get_ignoring_case(_context(body), "Holder")
+        self.holder: FileLockHolder | None = FileLockHolder.from_wire(found) if isinstance(found, dict) else None
+
+
+class ShareModeConflictError(PepperXError):
+    """A file client holds the name open with a share mode that refuses the operation (409 ``ShareModeConflict``).
+    Retry after it is closed."""
+
+
+class TooManyLinksError(PepperXError):
+    """The file already has the most names it can have (409 ``TooManyLinks``, ``Files.MaxLinkCount``)."""
+
+
+class WriteBufferFullError(PepperXError):
+    """The controller's write-back buffer is full (503 ``WriteBufferFull``); writes are draining to storage, so retry.
+    ``retry_after`` is the ``Retry-After`` header in seconds, or None when the answer had none."""
+
+    def __init__(
+        self,
+        error_type: ApiError,
+        status_code: int,
+        message: str,
+        body: str | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(error_type, status_code, message, body)
+        self.retry_after: float | None = retry_after
+
+
+def _context(body: str | None) -> dict[str, Any]:
+    """The ``Context`` object of an error body, or an empty dict."""
+    try:
+        payload = json.loads(body) if body else None
+    except ValueError:
+        return {}
+    found = _get_ignoring_case(payload, "Context") if isinstance(payload, dict) else None
+    return found if isinstance(found, dict) else {}
+
+
 def _get_ignoring_case(data: dict[str, Any], name: str) -> Any:
     """The value of ``name`` in ``data``, matching the name in any case; None when absent."""
     if name in data:
@@ -310,6 +377,11 @@ _ERROR_TYPES: dict[ApiError, type[PepperXError]] = {
     ApiError.NOT_A_FILE: NotAFileError,
     ApiError.RENAME_CYCLE: RenameCycleError,
     ApiError.NAME_CASE_CONFLICT: NameCaseConflictError,
+    ApiError.STALE_OBJECT: StaleObjectError,
+    ApiError.LOCK_CONFLICT: LockConflictError,
+    ApiError.SHARE_MODE_CONFLICT: ShareModeConflictError,
+    ApiError.TOO_MANY_LINKS: TooManyLinksError,
+    ApiError.WRITE_BUFFER_FULL: WriteBufferFullError,
 }
 
 

@@ -50,6 +50,7 @@ export {
   InvalidValueEnvelopeError,
   InvalidVersioningTransitionError,
   IsADirectoryError,
+  LockConflictError,
   MethodNotAllowedError,
   NameCaseConflictError,
   NoSuchVersionError,
@@ -60,12 +61,18 @@ export {
   PolicyUnsatisfiableError,
   PreconditionFailedError,
   RenameCycleError,
+  ShareModeConflictError,
+  StaleObjectError,
   StorageUnavailableError,
+  TooManyLinksError,
   WARDEN_ERROR_TYPES,
+  WriteBufferFullError,
   classifyError,
   createPepperXError,
+  errorContext,
   errorTypeForStatus,
   parseJsonPath,
+  parseRetryAfter,
 } from './errors.js';
 export {
   EMPTY_KEY_MESSAGE,
@@ -276,6 +283,51 @@ export type {
   VersioningState,
   WriteObjectOptions,
 } from './types.js';
+
+// Node filesystem API (FP6)
+export {
+  PepperXFileClient,
+  fileEntryCreateToWire,
+  fileEntryQueryToWire,
+  fileLinkToWire,
+  fileNameToQuery,
+  fileObjectUpdateToWire,
+  fileRenameToWire,
+  fsObjectPath,
+  fsPath,
+  restDataReadResult,
+  toFileCommitResponse,
+  toFileEntry,
+  toFileEntryAttributes,
+  toFileObject,
+  toFileReadResult,
+  toFileRenameResult,
+  toFileResolution,
+  toFileWriteResult,
+} from './files.js';
+export type {
+  FileCommitResponse,
+  FileEntry,
+  FileEntryAttributes,
+  FileEntryCreateRequest,
+  FileEntryQuery,
+  FileKind,
+  FileLinkRequest,
+  FileName,
+  FileObject,
+  FileObjectId,
+  FileObjectUpdate,
+  FileReadResult,
+  FileRenameRequest,
+  FileRenameResult,
+  FileRequest,
+  FileResolution,
+  FileResponse,
+  FileWriteByPathOptions,
+  FileWriteOptions,
+  FileWriteResult,
+  ResolvePathOptions,
+} from './files.js';
 
 // Storage administration
 export {
