@@ -182,38 +182,44 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Add the two queries of <see cref="HydrateAsync"/> with the part layout to a batch, so that they share its round trip.
+        /// Add the queries of <see cref="HydrateAsync"/> to a batch, so that they share its round trip.
         /// Read their results with <see cref="ReadHydratedAsync"/>, in the batch's order.
         /// </summary>
         /// <param name="batch">Batch.</param>
         /// <param name="byId">Rows by extent identifier; not empty.</param>
-        internal static void AddHydrate(NpgsqlBatch batch, Dictionary<string, Extent> byId)
+        /// <param name="includeParts">Also load the part layout.</param>
+        internal static void AddHydrate(NpgsqlBatch batch, Dictionary<string, Extent> byId, bool includeParts = true)
         {
             string[] ids = Ids(byId);
             NpgsqlBatchCommand metadata = new NpgsqlBatchCommand(_SelectUserMetadata);
             metadata.Parameters.Add(IdsParameter(ids));
             batch.BatchCommands.Add(metadata);
+            if (!includeParts) return;
             NpgsqlBatchCommand parts = new NpgsqlBatchCommand(_SelectParts);
             parts.Parameters.Add(IdsParameter(ids));
             batch.BatchCommands.Add(parts);
         }
 
         /// <summary>
-        /// Read the results of the queries that <see cref="AddHydrate"/> added and fill the rows, as <see cref="HydrateAsync"/> does
-        /// with the part layout. The reader stands on the first of them.
+        /// Read the results of the queries that <see cref="AddHydrate"/> added and fill the rows, as <see cref="HydrateAsync"/> does.
+        /// The reader stands on the first of them.
         /// </summary>
         /// <param name="reader">Reader.</param>
         /// <param name="byId">Rows by extent identifier.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="includeParts">The value given to <see cref="AddHydrate"/>.</param>
         /// <returns>Task.</returns>
-        internal static async Task ReadHydratedAsync(NpgsqlDataReader reader, Dictionary<string, Extent> byId, CancellationToken token)
+        internal static async Task ReadHydratedAsync(NpgsqlDataReader reader, Dictionary<string, Extent> byId, CancellationToken token, bool includeParts = true)
         {
             Dictionary<string, Dictionary<string, string>> metadata = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
             await ReadUserMetadataAsync(reader, metadata, token).ConfigureAwait(false);
-            await reader.NextResultAsync(token).ConfigureAwait(false);
             PartLayouts parts = new PartLayouts();
-            await ReadPartsAsync(reader, parts, token).ConfigureAwait(false);
-            Apply(byId, metadata, parts, true);
+            if (includeParts)
+            {
+                await reader.NextResultAsync(token).ConfigureAwait(false);
+                await ReadPartsAsync(reader, parts, token).ConfigureAwait(false);
+            }
+            Apply(byId, metadata, parts, includeParts);
         }
 
         #endregion

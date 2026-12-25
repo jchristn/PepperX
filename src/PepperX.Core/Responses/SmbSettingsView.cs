@@ -70,6 +70,11 @@ namespace PepperX.Core.Responses
         public int MaxConnections { get; set; } = 1024;
 
         /// <summary>
+        /// <c>Smb.MaxCredits</c>.
+        /// </summary>
+        public int MaxCredits { get; set; } = 8192;
+
+        /// <summary>
         /// Whether <c>Smb.AccountKey</c> is set (the key itself is never shown).
         /// </summary>
         public bool AccountKeySet { get; set; } = false;
@@ -108,6 +113,7 @@ namespace PepperX.Core.Responses
                 GuestGid = smb.GuestGid,
                 MinAccountPasswordLength = smb.MinAccountPasswordLength,
                 MaxConnections = smb.MaxConnections,
+                MaxCredits = smb.MaxCredits,
                 AccountKeySet = !String.IsNullOrWhiteSpace(smb.AccountKey)
             };
             foreach (SmbAccountSetting account in smb.Accounts) view.Accounts.Add(account.Name);

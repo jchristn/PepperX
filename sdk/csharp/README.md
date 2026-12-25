@@ -1072,7 +1072,7 @@ The WebSocket client has the same methods over the `SmbShareList`, `SmbShareCrea
 `ServerSettings.Smb` is the `Smb` block of the settings (listener, dialects, guest IDs, `MinAccountPasswordLength`, the names in
 `Smb.Accounts`; never the account key), and `Protocols` lists `SMB` with scheme `smb`. `SettingsUpdateRequest` takes `SmbEnabled`,
 `SmbPort`, `SmbMinDialect`, `SmbMaxDialect`, `SmbServerName`, and `SmbMaxConnections` (at the next start) and `SmbAllowGuest`,
-`SmbGuestUid`, `SmbGuestGid`, and `SmbMinAccountPasswordLength` (live).
+`SmbGuestUid`, `SmbGuestGid`, `SmbMaxCredits`, and `SmbMinAccountPasswordLength` (live).
 
 ## Server mode and memory
 

@@ -971,7 +971,8 @@ with 409 `Conflict`. A `path` that names a file throws `NotADirectoryError`. Ove
 
 `ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme `smb`.
 `updateSettings` takes `smbEnabled`, `smbPort`, `smbMinDialect`, `smbMaxDialect`, `smbServerName`, and `smbMaxConnections` (at
-the next start) and `smbAllowGuest`, `smbGuestUid`, `smbGuestGid`, and `smbMinAccountPasswordLength` (live).
+the next start) and `smbAllowGuest`, `smbGuestUid`, `smbGuestGid`, `smbMaxCredits`, and
+`smbMinAccountPasswordLength` (live).
 
 ## WebSockets
 

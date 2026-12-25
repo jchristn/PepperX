@@ -512,6 +512,7 @@ namespace PepperX.Core.Services
                 row.VersionId = options.RewriteVersionId;
                 row.RewritesCurrentVersion = true;
             }
+            if (options.ModifiedUtc.HasValue) row.PosixUpdate = new PepperX.Core.Models.FileAttributes { ModifiedUtc = options.ModifiedUtc };
             if (options.KeepIdentity)
             {
                 // FP2.5: a compaction changes how the bytes are stored, nothing else a client sees: the same version, entity

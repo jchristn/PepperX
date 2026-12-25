@@ -71,6 +71,11 @@ namespace PepperX.Sdk.Models
         public int MaxConnections { get; set; } = 1024;
 
         /// <summary>
+        /// Most credits, and so requests waiting at once, of one connection (<c>Smb.MaxCredits</c>).
+        /// </summary>
+        public int MaxCredits { get; set; } = 8192;
+
+        /// <summary>
         /// Whether <c>Smb.AccountKey</c> is set. The key itself is never shown.
         /// </summary>
         public bool AccountKeySet { get; set; } = false;

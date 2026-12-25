@@ -3308,9 +3308,11 @@
       "GuestUid": "ゲストのユーザー ID",
       "GuestGid": "ゲストのグループ ID",
       "MinAccountPasswordLength": "アカウントパスワードの最小文字数",
-      "MaxConnections": "最大接続数"
+      "MaxConnections": "最大接続数",
+      "MaxCredits": "接続あたりの最大クレジット数"
     },
     "smbHint": {
+      "MaxCredits": "Smb.MaxCredits: クライアントが同時に待機できる要求の数。",
       "Enabled": "Smb.Enabled。SMB がオフでも共有とアカウントを設定できます。",
       "Port": "Smb.Port。Windows 11 24H2 より前の Windows はポート 445 でのみ接続します。",
       "ServerName": "Smb.ServerName: 英字、数字、- で 15 文字まで。空にするとホスト名を使います。",

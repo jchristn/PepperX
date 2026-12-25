@@ -1,5 +1,6 @@
 namespace PepperX.Core.Smb
 {
+    using System;
     using OpenCIFS.Server;
 
     /// <summary>
@@ -34,9 +35,9 @@ namespace PepperX.Core.Smb
         public bool DataOpened { get; set; } = false;
 
         /// <summary>
-        /// Whether the open wrote bytes that are not committed yet.
+        /// The write time the client froze or set through this open, which its later writes keep; null until such a write asks.
         /// </summary>
-        public bool Dirty { get; set; } = false;
+        public DateTime? FrozenWriteTimeUtc { get; set; } = null;
 
         /// <summary>
         /// Whether the file or folder was deleted through this open.

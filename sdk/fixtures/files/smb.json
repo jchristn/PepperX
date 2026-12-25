@@ -334,6 +334,7 @@
       "GuestGid": 65534,
       "MinAccountPasswordLength": 12,
       "MaxConnections": 1024,
+      "MaxCredits": 8192,
       "AccountKeySet": true,
       "Accounts": [
         "backup"
@@ -350,6 +351,7 @@
     "SmbGuestUid": 65534,
     "SmbGuestGid": 65533,
     "SmbMinAccountPasswordLength": 16,
-    "SmbMaxConnections": 2048
+    "SmbMaxConnections": 2048,
+    "SmbMaxCredits": 4096
   }
 }

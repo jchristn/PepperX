@@ -263,6 +263,9 @@ namespace PepperX.Sdk.Models
         /// <summary><c>Smb.MaxConnections</c>, 1 to 1000000. At the next start.</summary>
         public int? SmbMaxConnections { get; set; } = null;
 
+        /// <summary><c>Smb.MaxCredits</c>, 1 to 65535. Live, for new connections.</summary>
+        public int? SmbMaxCredits { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

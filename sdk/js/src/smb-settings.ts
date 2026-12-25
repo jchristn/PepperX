@@ -29,6 +29,8 @@ export interface SmbSettings {
   minAccountPasswordLength: number;
   /** Most connections at once (`Smb.MaxConnections`). */
   maxConnections: number;
+  /** Most credits, and so requests waiting at once, of one connection (`Smb.MaxCredits`). */
+  maxCredits: number;
   /** Whether `Smb.AccountKey` is set. The key itself is never shown. */
   accountKeySet: boolean;
   /** Names of the accounts defined in `Smb.Accounts`. */
@@ -51,6 +53,7 @@ export function toSmbSettings(data: Record<string, any> | null | undefined): Smb
     guestGid: d.GuestGid ?? 65534,
     minAccountPasswordLength: d.MinAccountPasswordLength ?? 12,
     maxConnections: d.MaxConnections ?? 1024,
+    maxCredits: d.MaxCredits ?? 8192,
     accountKeySet: d.AccountKeySet ?? false,
     accounts: d.Accounts ?? [],
   };
@@ -68,6 +71,7 @@ export const smbSettingsUpdateNames = {
   smbGuestGid: 'SmbGuestGid',
   smbMinAccountPasswordLength: 'SmbMinAccountPasswordLength',
   smbMaxConnections: 'SmbMaxConnections',
+  smbMaxCredits: 'SmbMaxCredits',
 } as const;
 
 /** The flat Smb fields of a settings update; only the fields that are set are sent. */
@@ -92,4 +96,6 @@ export interface SmbSettingsUpdate {
   smbMinAccountPasswordLength?: number;
   /** `Smb.MaxConnections`, 1 to 1000000. At the next start. */
   smbMaxConnections?: number;
+  /** `Smb.MaxCredits`, 1 to 65535. Live, for new connections. */
+  smbMaxCredits?: number;
 }

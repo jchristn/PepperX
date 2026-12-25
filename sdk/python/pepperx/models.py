@@ -2358,6 +2358,7 @@ class SmbSettings:
     - ``guest_uid``, ``guest_gid``: POSIX IDs of guests.
     - ``min_account_password_length``: Shortest password an account may have.
     - ``max_connections``: Most connections at once.
+    - ``max_credits``: Most credits, and so requests waiting at once, of one connection.
     - ``account_key_set``: Whether ``Smb.AccountKey`` is set. The key itself is never shown.
     - ``accounts``: Names of the accounts defined in ``Smb.Accounts``.
     """
@@ -2374,6 +2375,7 @@ class SmbSettings:
     guest_gid: int = 65534
     min_account_password_length: int = 12
     max_connections: int = 1024
+    max_credits: int = 8192
     account_key_set: bool = False
     accounts: list[str] = field(default_factory=list)
 
@@ -2394,6 +2396,7 @@ class SmbSettings:
             guest_gid=data.get("GuestGid", 65534),
             min_account_password_length=data.get("MinAccountPasswordLength", 12),
             max_connections=data.get("MaxConnections", 1024),
+            max_credits=data.get("MaxCredits", 8192),
             account_key_set=bool(data.get("AccountKeySet", False)),
             accounts=list(data.get("Accounts") or []),
         )
@@ -2545,6 +2548,7 @@ _SETTINGS_UPDATE_FIELDS = {
     "smb_guest_gid": "SmbGuestGid",
     "smb_min_account_password_length": "SmbMinAccountPasswordLength",
     "smb_max_connections": "SmbMaxConnections",
+    "smb_max_credits": "SmbMaxCredits",
 }
 
 
@@ -2633,8 +2637,8 @@ class SettingsUpdateRequest:
     analytics_top_keys_per_container: int | None = None
     analytics_capture_clients: bool | None = None
     # SMB (FP8): the flat Smb* fields of the settings API. smb_enabled, smb_port, the dialects, smb_server_name (an
-    # empty string clears it), and smb_max_connections apply at the next start; the guest fields and
-    # smb_min_account_password_length apply at once.
+    # empty string clears it), and smb_max_connections apply at the next start; the guest fields,
+    # smb_max_credits, and smb_min_account_password_length apply at once.
     smb_enabled: bool | None = None
     smb_port: int | None = None
     smb_min_dialect: str | None = None
@@ -2645,6 +2649,7 @@ class SettingsUpdateRequest:
     smb_guest_gid: int | None = None
     smb_min_account_password_length: int | None = None
     smb_max_connections: int | None = None
+    smb_max_credits: int | None = None
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize the set fields to the server's JSON representation."""

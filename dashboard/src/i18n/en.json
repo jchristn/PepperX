@@ -3308,9 +3308,11 @@
       "GuestUid": "Guest user ID",
       "GuestGid": "Guest group ID",
       "MinAccountPasswordLength": "Shortest account password",
-      "MaxConnections": "Most connections"
+      "MaxConnections": "Most connections",
+      "MaxCredits": "Most credits per connection"
     },
     "smbHint": {
+      "MaxCredits": "Smb.MaxCredits: requests a client may have waiting at once.",
       "Enabled": "Smb.Enabled. Shares and accounts can be set up while SMB is off.",
       "Port": "Smb.Port. Windows before 11 24H2 connects on port 445 only.",
       "ServerName": "Smb.ServerName: up to 15 letters, digits, and -. Empty uses the host name.",

@@ -59,6 +59,7 @@ const SMB = {
   GuestGid: 65534,
   MinAccountPasswordLength: 12,
   MaxConnections: 1024,
+  MaxCredits: 8192,
   AccountKeySet: true,
   Accounts: ['backup'],
 };
@@ -318,6 +319,8 @@ describe('Settings SMB fields', () => {
     expect(validateSmbDraft({ ...draft, ServerName: 'way-too-long-for-netbios' }).ServerName).toEqual({ code: 'fileSettings.serverNameInvalid' });
     expect(validateSmbDraft({ ...draft, MinAccountPasswordLength: '7' }).MinAccountPasswordLength).toEqual({ code: 'settings.storageErrors.min', params: { min: 8 } });
     expect(validateSmbDraft({ ...draft, MaxConnections: '1000001' }).MaxConnections).toEqual({ code: 'settings.storageErrors.max', params: { max: 1000000 } });
+    expect(validateSmbDraft({ ...draft, MaxCredits: '65536' }).MaxCredits).toEqual({ code: 'settings.storageErrors.max', params: { max: 65535 } });
+    expect(smbUpdate(settings, { ...toSmbDraft(settings), MaxCredits: '512' })).toEqual({ SmbMaxCredits: 512 });
   });
 
   it('shows each field with Live or Restart and saves the change', async () => {

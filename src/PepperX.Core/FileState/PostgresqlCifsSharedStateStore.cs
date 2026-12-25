@@ -77,10 +77,6 @@ namespace PepperX.Core.FileState
         private int _PollIntervalMs = 250;
         private int _Disposed;
 
-        private const string _OpenColumns =
-            "o.open_key, o.instance_id, o.desired_access, s.share_access, o.is_directory, o.client_key, o.is_detached, " +
-            "g.oplock_level, g.lease_key, g.lease_state, g.is_breaking, (i.instance_id IS NOT NULL AND i.expires_utc > @now)";
-
         #endregion
 
         #region Constructors-and-Factories
@@ -234,12 +230,21 @@ namespace PepperX.Core.FileState
         {
             ArgumentNullException.ThrowIfNull(file);
             cancellationToken.ThrowIfCancellationRequested();
-            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
-            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false))
+            string match = Match(file);
+            OpenCifsSharedFileState? known;
+            if (_Known.TryGetValue(match, out known) && await IsCurrentAsync(file, match, known.Version, cancellationToken).ConfigureAwait(false)) return known;
+
+            // The gate keeps this read apart from a replace of the same file on this controller, whose lock objects the state
+            // returned here must carry.
+            SemaphoreSlim gate = GateOf(match);
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                OpenCifsSharedFileState state = await ReadStateAsync(connection, tx, file, true, cancellationToken).ConfigureAwait(false);
-                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
-                return state;
+                return await ReadLiveStateAsync(file, match, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
             }
         }
 
@@ -251,29 +256,41 @@ namespace PepperX.Core.FileState
             if (!expected.Key.Equals(replacement.Key)) throw new ArgumentException("The expected and replacement states must describe the same file.", nameof(replacement));
             cancellationToken.ThrowIfCancellationRequested();
             string match = Match(expected.Key);
-            DateTimeOffset now = _Clock.GetUtcNow();
-
-            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
-            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
+            SemaphoreSlim gate = GateOf(match);
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                await FileStateSql.LockFileAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
-                long current = await ReadVersionAsync(connection, tx, expected.Key, cancellationToken).ConfigureAwait(false);
-                if (current != expected.Version)
-                {
-                    await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                    return false;
-                }
+                bool? marked = await TryMarkDetachedAsync(expected, replacement, match, cancellationToken).ConfigureAwait(false);
+                if (marked.HasValue) return marked.Value;
 
-                // Opens of an instance that is not live cannot be added: a fenced instance must register again first.
-                HashSet<string> live = await ReadLiveInstancesAsync(connection, tx, replacement.Opens, now, cancellationToken).ConfigureAwait(false);
-                foreach (OpenCifsSharedOpen open in replacement.Opens)
+                DateTimeOffset now = _Clock.GetUtcNow();
+                long version;
+                await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
+                await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    if (!live.Contains(open.InstanceId) && expected.FindOpen(open.OpenId) == null)
-                        throw new InvalidOperationException("Instance '" + open.InstanceId + "' is not registered with the shared-state store or its lease expired.");
-                }
+                    HashSet<string> live = new HashSet<string>(StringComparer.Ordinal);
+                    long current = await LockAndReadVersionAsync(connection, tx, expected.Key, match, replacement.Opens, now, live, cancellationToken).ConfigureAwait(false);
+                    if (current != expected.Version)
+                    {
+                        await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                        return false;
+                    }
 
-                await WriteStateAsync(connection, tx, replacement, match, cancellationToken).ConfigureAwait(false);
-                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    // Opens of an instance that is not live cannot be added: a fenced instance must register again first.
+                    foreach (OpenCifsSharedOpen open in replacement.Opens)
+                    {
+                        if (!live.Contains(open.InstanceId) && expected.FindOpen(open.OpenId) == null)
+                            throw new InvalidOperationException("Instance '" + open.InstanceId + "' is not registered with the shared-state store or its lease expired.");
+                    }
+
+                    version = await WriteStateAsync(connection, tx, replacement, match, cancellationToken).ConfigureAwait(false);
+                    await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                Remember(match, replacement.WithVersion(version));
+            }
+            finally
+            {
+                gate.Release();
             }
             Wake(match);
             return true;
@@ -412,281 +429,6 @@ namespace PepperX.Core.FileState
             }
         }
 
-        private static async Task<HashSet<string>> ReadLiveInstancesAsync(NpgsqlConnection connection, NpgsqlTransaction tx, IReadOnlyList<OpenCifsSharedOpen> opens, DateTimeOffset now, CancellationToken token)
-        {
-            HashSet<string> live = new HashSet<string>(StringComparer.Ordinal);
-            if (opens.Count == 0) return live;
-            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (OpenCifsSharedOpen open in opens) ids.Add(open.InstanceId);
-            string[] array = new string[ids.Count];
-            ids.CopyTo(array);
-            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT instance_id FROM fs_state_instances WHERE protocol = @p AND instance_id = ANY(@ids) AND expires_utc > @now;", connection, tx))
-            {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
-                FileStateSql.AddTextArray(cmd, "ids", array);
-                FileStateSql.AddTime(cmd, "now", now);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) live.Add(reader.GetString(0));
-                }
-            }
-            return live;
-        }
-
-        /// <summary>
-        /// Read one file's state. With <paramref name="liveOnly"/>, the opens of instances that are not live, and the locks those
-        /// opens own, are left out, and a delete-pending flag whose last opens they were is cleared, as
-        /// <see cref="OpenCifsSharedFileState.WithoutInstance"/> would leave it.
-        /// </summary>
-        private async Task<OpenCifsSharedFileState> ReadStateAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OpenCifsSharedFileKey key, bool liveOnly, CancellationToken token)
-        {
-            long version;
-            bool deletePending;
-            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT version, is_delete_pending FROM fs_smb_files WHERE volume_id = @v AND file_id = @f;", connection, tx))
-            {
-                FileStateSql.AddText(cmd, "v", key.VolumeId);
-                FileStateSql.AddLong(cmd, "f", unchecked((long)key.FileId));
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) return OpenCifsSharedFileState.CreateEmpty(key, 0);
-                    version = reader.GetInt64(0);
-                    deletePending = reader.GetBoolean(1);
-                }
-            }
-
-            string match = Match(key);
-            List<OpenCifsSharedOpen> opens = new List<OpenCifsSharedOpen>();
-            HashSet<string> droppedOpens = new HashSet<string>(StringComparer.Ordinal);
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT " + _OpenColumns + " FROM fs_opens o LEFT JOIN fs_share_reservations s ON s.open_id = o.id LEFT JOIN fs_caching_grants g ON g.open_id = o.id " +
-                "LEFT JOIN fs_state_instances i ON i.protocol = @p AND i.instance_id = o.instance_id WHERE o.protocol = @p AND o.file_match = @m ORDER BY o.ordinal, o.id;", connection, tx))
-            {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
-                FileStateSql.AddText(cmd, "m", match);
-                FileStateSql.AddTime(cmd, "now", _Clock.GetUtcNow());
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false))
-                    {
-                        OpenCifsSharedOpen open = ReadOpen(reader);
-                        if (liveOnly && !reader.GetBoolean(11)) droppedOpens.Add(open.OpenId);
-                        else opens.Add(open);
-                    }
-                }
-            }
-
-            List<OpenCifsSharedByteRangeLock> locks = new List<OpenCifsSharedByteRangeLock>();
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT owner_key, range_offset, range_length, exclusive FROM fs_locks WHERE protocol = @p AND file_match = @m ORDER BY ordinal, id;", connection, tx))
-            {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
-                FileStateSql.AddText(cmd, "m", match);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false))
-                    {
-                        string owner = reader.GetString(0);
-                        if (droppedOpens.Contains(owner)) continue;
-                        locks.Add(new OpenCifsSharedByteRangeLock(owner, FileStateSql.ReadUnsigned(reader, 1), FileStateSql.ReadUnsigned(reader, 2), reader.GetBoolean(3)));
-                    }
-                }
-            }
-
-            if (droppedOpens.Count > 0 && opens.Count == 0) deletePending = false;
-            return new OpenCifsSharedFileState(key, version, opens, locks, deletePending);
-        }
-
-        private static OpenCifsSharedOpen ReadOpen(NpgsqlDataReader reader)
-        {
-            string openId = reader.GetString(0);
-            string instanceId = reader.GetString(1);
-            uint desiredAccess = unchecked((uint)reader.GetInt64(2));
-            uint shareAccess = reader.IsDBNull(3) ? 0U : (uint)reader.GetInt32(3);
-            bool isDirectory = reader.GetBoolean(4);
-            Guid clientGuid = reader.IsDBNull(5) ? Guid.Empty : Guid.ParseExact(reader.GetString(5), "N");
-            bool isDetached = reader.GetBoolean(6);
-            Smb2OplockLevel oplock = reader.IsDBNull(7) ? Smb2OplockLevel.None : (Smb2OplockLevel)(byte)reader.GetInt16(7);
-            Guid? leaseKey = reader.IsDBNull(8) ? null : reader.GetGuid(8);
-            Smb2LeaseState leaseState = reader.IsDBNull(9) ? Smb2LeaseState.None : (Smb2LeaseState)unchecked((uint)reader.GetInt32(9));
-            bool isBreaking = !reader.IsDBNull(10) && reader.GetBoolean(10);
-            return new OpenCifsSharedOpen(openId, instanceId, desiredAccess, shareAccess, isDirectory, oplock, clientGuid, leaseKey, leaseState, isBreaking, isDetached);
-        }
-
-        /// <summary>
-        /// Replace one file's rows with <paramref name="state"/> under a new version, inside the caller's transaction (which holds
-        /// the file's advisory lock), and queue the change notification.
-        /// </summary>
-        private async Task WriteStateAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OpenCifsSharedFileState state, string match, CancellationToken token)
-        {
-            OpenCifsSharedFileKey key = state.Key;
-            FileStateObjectReference? target = Resolve(key);
-            DateTimeOffset now = _Clock.GetUtcNow();
-
-            await using (NpgsqlCommand cmd = new NpgsqlCommand("DELETE FROM fs_opens WHERE protocol = @p AND file_match = @m; DELETE FROM fs_locks WHERE protocol = @p AND file_match = @m;", connection, tx))
-            {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
-                FileStateSql.AddText(cmd, "m", match);
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            }
-
-            if (state.IsEmpty)
-            {
-                await using (NpgsqlCommand cmd = new NpgsqlCommand("DELETE FROM fs_smb_files WHERE volume_id = @v AND file_id = @f;", connection, tx))
-                {
-                    FileStateSql.AddText(cmd, "v", key.VolumeId);
-                    FileStateSql.AddLong(cmd, "f", unchecked((long)key.FileId));
-                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                }
-            }
-            else
-            {
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                    "INSERT INTO fs_smb_files (volume_id, file_id, file_match, container_id, object_id, version, is_delete_pending, updated_utc) " +
-                    "VALUES (@v, @f, @m, @cid, @oid, nextval('fs_smb_version_seq'), @dp, @now) " +
-                    "ON CONFLICT (volume_id, file_id) DO UPDATE SET version = nextval('fs_smb_version_seq'), is_delete_pending = EXCLUDED.is_delete_pending, " +
-                    "container_id = EXCLUDED.container_id, object_id = EXCLUDED.object_id, updated_utc = EXCLUDED.updated_utc;", connection, tx))
-                {
-                    FileStateSql.AddText(cmd, "v", key.VolumeId);
-                    FileStateSql.AddLong(cmd, "f", unchecked((long)key.FileId));
-                    FileStateSql.AddText(cmd, "m", match);
-                    FileStateSql.AddText(cmd, "cid", target?.ContainerId);
-                    FileStateSql.AddLong(cmd, "oid", target?.ObjectId);
-                    cmd.Parameters.AddWithValue("dp", state.IsDeletePending);
-                    FileStateSql.AddTime(cmd, "now", now);
-                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-                }
-
-                Dictionary<string, string> instanceByOpen = new Dictionary<string, string>(StringComparer.Ordinal);
-                int ordinal = 0;
-                foreach (OpenCifsSharedOpen open in state.Opens)
-                {
-                    instanceByOpen[open.OpenId] = open.InstanceId;
-                    await InsertOpenAsync(connection, tx, key, match, target, open, ordinal++, now, token).ConfigureAwait(false);
-                }
-
-                ordinal = 0;
-                foreach (OpenCifsSharedByteRangeLock held in state.Locks)
-                {
-                    string? instanceId;
-                    if (!instanceByOpen.TryGetValue(held.OwnerOpenId, out instanceId)) instanceId = String.Empty;
-                    await InsertLockAsync(connection, tx, key, match, target, held, instanceId, ordinal++, now, token).ConfigureAwait(false);
-                }
-            }
-
-            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pg_notify(@ch, @payload);", connection, tx))
-            {
-                FileStateSql.AddText(cmd, "ch", FileStateSql.Channel);
-                FileStateSql.AddText(cmd, "payload", "f|" + match);
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            }
-        }
-
-        private async Task InsertOpenAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OpenCifsSharedFileKey key, string match, FileStateObjectReference? target, OpenCifsSharedOpen open, int ordinal, DateTimeOffset now, CancellationToken token)
-        {
-            long openId;
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "INSERT INTO fs_opens (protocol, open_key, file_key, file_match, container_id, object_id, client_key, owner_key, instance_id, node_id, desired_access, is_directory, is_detached, ordinal, created_utc) " +
-                "VALUES (@p, @k, @f, @m, @cid, @oid, @c, NULL, @i, @n, @da, @dir, @det, @ord, @now) RETURNING id;", connection, tx))
-            {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
-                FileStateSql.AddText(cmd, "k", open.OpenId);
-                FileStateSql.AddText(cmd, "f", match);
-                FileStateSql.AddText(cmd, "m", match);
-                FileStateSql.AddText(cmd, "cid", target?.ContainerId);
-                FileStateSql.AddLong(cmd, "oid", target?.ObjectId);
-                FileStateSql.AddText(cmd, "c", open.ClientGuid.ToString("N"));
-                FileStateSql.AddText(cmd, "i", open.InstanceId);
-                FileStateSql.AddText(cmd, "n", NodeId);
-                FileStateSql.AddLong(cmd, "da", open.DesiredAccess);
-                cmd.Parameters.AddWithValue("dir", open.IsDirectory);
-                cmd.Parameters.AddWithValue("det", open.IsDetached);
-                cmd.Parameters.AddWithValue("ord", ordinal);
-                FileStateSql.AddTime(cmd, "now", now);
-                openId = Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false), CultureInfo.InvariantCulture);
-            }
-
-            // SMB share access names what others may do; the neutral deny bits are its complement.
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "INSERT INTO fs_share_reservations (open_id, protocol, file_match, container_id, object_id, instance_id, node_id, " +
-                "access_read, access_write, access_delete, deny_read, deny_write, deny_delete, share_access, share_deny) " +
-                "VALUES (@id, @p, @m, @cid, @oid, @i, @n, @ar, @aw, @ad, @dr, @dw, @dd, @sa, @sd);", connection, tx))
-            {
-                FileStateSql.AddLong(cmd, "id", openId);
-                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
-                FileStateSql.AddText(cmd, "m", match);
-                FileStateSql.AddText(cmd, "cid", target?.ContainerId);
-                FileStateSql.AddLong(cmd, "oid", target?.ObjectId);
-                FileStateSql.AddText(cmd, "i", open.InstanceId);
-                FileStateSql.AddText(cmd, "n", NodeId);
-                cmd.Parameters.AddWithValue("ar", open.HasReadAccess);
-                cmd.Parameters.AddWithValue("aw", open.HasWriteAccess);
-                cmd.Parameters.AddWithValue("ad", open.HasDeleteAccess);
-                cmd.Parameters.AddWithValue("dr", (open.ShareAccess & 1U) == 0U);
-                cmd.Parameters.AddWithValue("dw", (open.ShareAccess & 2U) == 0U);
-                cmd.Parameters.AddWithValue("dd", (open.ShareAccess & 4U) == 0U);
-                cmd.Parameters.AddWithValue("sa", (int)open.ShareAccess);
-                cmd.Parameters.AddWithValue("sd", (int)(~open.ShareAccess & 7U));
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            }
-
-            if (open.OplockLevel == Smb2OplockLevel.None && !open.LeaseKey.HasValue && open.LeaseState == Smb2LeaseState.None) return;
-
-            FileCachingGrantKindEnum kind = open.OplockLevel == Smb2OplockLevel.Lease || open.LeaseKey.HasValue
-                ? (open.IsDirectory ? FileCachingGrantKindEnum.DirectoryLease : FileCachingGrantKindEnum.Lease)
-                : FileCachingGrantKindEnum.Oplock;
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "INSERT INTO fs_caching_grants (protocol, grant_key, kind, file_key, file_match, container_id, object_id, open_id, client_key, instance_id, node_id, " +
-                "oplock_level, lease_key, lease_state, is_breaking, granted_utc) VALUES (@p, @k, @kind, @f, @m, @cid, @oid, @oid2, @c, @i, @n, @ol, @lk, @ls, @br, @now);", connection, tx))
-            {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
-                FileStateSql.AddText(cmd, "k", open.OpenId);
-                FileStateSql.AddText(cmd, "kind", kind.ToString());
-                FileStateSql.AddText(cmd, "f", match);
-                FileStateSql.AddText(cmd, "m", match);
-                FileStateSql.AddText(cmd, "cid", target?.ContainerId);
-                FileStateSql.AddLong(cmd, "oid", target?.ObjectId);
-                FileStateSql.AddLong(cmd, "oid2", openId);
-                FileStateSql.AddText(cmd, "c", open.ClientGuid.ToString("N"));
-                FileStateSql.AddText(cmd, "i", open.InstanceId);
-                FileStateSql.AddText(cmd, "n", NodeId);
-                cmd.Parameters.AddWithValue("ol", (short)open.OplockLevel);
-                cmd.Parameters.Add(new NpgsqlParameter("lk", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = open.LeaseKey.HasValue ? open.LeaseKey.Value : DBNull.Value });
-                cmd.Parameters.AddWithValue("ls", unchecked((int)(uint)open.LeaseState));
-                cmd.Parameters.AddWithValue("br", open.IsBreaking);
-                FileStateSql.AddTime(cmd, "now", now);
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            }
-        }
-
-        private static async Task InsertLockAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OpenCifsSharedFileKey key, string match, FileStateObjectReference? target, OpenCifsSharedByteRangeLock held, string instanceId, int ordinal, DateTimeOffset now, CancellationToken token)
-        {
-            // An SMB range of length 0 is empty; keep first and last byte equal so range queries never treat it as the whole file.
-            ulong last = held.Length == 0UL ? held.Offset : unchecked(held.Offset + held.Length - 1UL);
-            if (held.Length != 0UL && last < held.Offset) last = UInt64.MaxValue;
-            await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "INSERT INTO fs_locks (protocol, file_key, file_match, container_id, object_id, client_key, owner_key, instance_id, node_id, " +
-                "first_byte, last_byte, range_offset, range_length, exclusive, ordinal, created_utc) " +
-                "VALUES (@p, @f, @m, @cid, @oid, NULL, @o, @i, (SELECT COALESCE((SELECT node_id FROM fs_state_instances WHERE protocol = @p AND instance_id = @i), '')), " +
-                "@fb, @lb, @ro, @rl, @x, @ord, @now);", connection, tx))
-            {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
-                FileStateSql.AddText(cmd, "f", match);
-                FileStateSql.AddText(cmd, "m", match);
-                FileStateSql.AddText(cmd, "cid", target?.ContainerId);
-                FileStateSql.AddLong(cmd, "oid", target?.ObjectId);
-                FileStateSql.AddText(cmd, "o", held.OwnerOpenId);
-                FileStateSql.AddText(cmd, "i", instanceId);
-                FileStateSql.AddUnsigned(cmd, "fb", held.Offset);
-                FileStateSql.AddUnsigned(cmd, "lb", last);
-                FileStateSql.AddUnsigned(cmd, "ro", held.Offset);
-                FileStateSql.AddUnsigned(cmd, "rl", held.Length);
-                cmd.Parameters.AddWithValue("x", held.IsExclusive);
-                cmd.Parameters.AddWithValue("ord", ordinal);
-                FileStateSql.AddTime(cmd, "now", now);
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            }
-        }
-
         /// <summary>
         /// Remove one instance's opens and the locks they own from every file it has opens on, each file under its own lock and
         /// with a new version, so blocked waiters wake.
@@ -708,14 +450,24 @@ namespace PepperX.Core.FileState
             foreach (OpenCifsSharedFileKey file in files)
             {
                 string match = Match(file);
-                await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
-                await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+                SemaphoreSlim gate = GateOf(match);
+                await gate.WaitAsync(token).ConfigureAwait(false);
+                try
                 {
-                    await FileStateSql.LockFileAsync(connection, tx, match, token).ConfigureAwait(false);
-                    OpenCifsSharedFileState state = await ReadStateAsync(connection, tx, file, false, token).ConfigureAwait(false);
-                    OpenCifsSharedFileState released = state.WithoutInstance(instanceId);
-                    await WriteStateAsync(connection, tx, released, match, token).ConfigureAwait(false);
-                    await tx.CommitAsync(token).ConfigureAwait(false);
+                    await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+                    await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+                    {
+                        await FileStateSql.LockFileAsync(connection, tx, match, token).ConfigureAwait(false);
+                        CifsStateRead read = await ReadStateAsync(connection, tx, file, match, token).ConfigureAwait(false);
+                        OpenCifsSharedFileState released = read.State.WithoutInstance(instanceId);
+                        long version = await WriteStateAsync(connection, tx, released, match, token).ConfigureAwait(false);
+                        await tx.CommitAsync(token).ConfigureAwait(false);
+                        Remember(match, released.WithVersion(version));
+                    }
+                }
+                finally
+                {
+                    gate.Release();
                 }
                 Wake(match);
             }

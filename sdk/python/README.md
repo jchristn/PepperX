@@ -993,8 +993,8 @@ the share ID or account name in `Key`.
 
 `ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme
 `smb`. `SettingsUpdateRequest` takes `smb_enabled`, `smb_port`, `smb_min_dialect`, `smb_max_dialect`, `smb_server_name`,
-and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_guest_uid`, `smb_guest_gid`, and
-`smb_min_account_password_length` (live).
+and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_guest_uid`, `smb_guest_gid`,
+`smb_max_credits`, and `smb_min_account_password_length` (live).
 
 ## Server mode and memory
 

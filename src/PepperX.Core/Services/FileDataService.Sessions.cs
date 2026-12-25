@@ -1,5 +1,6 @@
 namespace PepperX.Core.Services
 {
+    using System;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Threading;
@@ -39,14 +40,15 @@ namespace PepperX.Core.Services
         /// </summary>
         /// <param name="objectId">Object ID.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="modifiedUtc">Modification time the commit gives the object, or null for the time of the commit.</param>
         /// <returns>The committed state.</returns>
         /// <exception cref="ObjectNotFoundException">No current string has the object ID.</exception>
-        public async Task<FileCommitResult> CloseAsync(long objectId, CancellationToken token = default)
+        public async Task<FileCommitResult> CloseAsync(long objectId, CancellationToken token = default, DateTime? modifiedUtc = null)
         {
             FileCommitResult committed;
             try
             {
-                committed = await FlushAsync(objectId, "close", token).ConfigureAwait(false);
+                committed = await FlushAsync(objectId, "close", token, modifiedUtc).ConfigureAwait(false);
             }
             finally
             {

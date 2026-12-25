@@ -73,7 +73,7 @@ All notable changes to PepperX are documented here. The format follows
   value of the password, encrypted under `Smb.AccountKey`; accounts can also come from `Smb.Accounts` with passwords in
   `PEPPERX_SMB_ACCOUNT_PASSWORD_<NAME>`. Through Warden these routes are system-only.
 - **`Smb` settings**: `Enabled`, `Hostname`, `Port`, `MinDialect`, `MaxDialect`, `ServerName`, `AllowGuest`, `GuestUid`, `GuestGid`,
-  `Accounts`, `MinAccountPasswordLength` (12, 8 to 128), `MaxConnections` (1024), `AccountKey`, with `PEPPERX_SMB_*` overrides and
+  `Accounts`, `MinAccountPasswordLength` (12, 8 to 128), `MaxConnections` (1024), `MaxCredits` (8192), `AccountKey`, with `PEPPERX_SMB_*` overrides and
   `Smb*` fields on `PUT /v1.0/admin/settings`. The settings view shows an `Smb` section and an `SMB` protocol entry.
 - **SMB analytics and telemetry**: an `Smb` analytics protocol with per-command series (`CREATE`, `READ`, `WRITE`, ...) and a
   connection gauge; the `OpenCIFS.Server` meter and activity source are exported with the controller's telemetry.
@@ -373,6 +373,11 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **SMB in Durable mode** (FP8.6): a durable handle can be claimed after a broken connection, a failed multi-range `LOCK` releases the
+  ranges it took, and creating, writing, and deleting a file takes fewer round trips to PostgreSQL.
+- **SMB write times and allocation sizes** (FP8.6): the first write to an open file moves its last write time after about a second, as on
+  Windows, instead of at flush or close; a requested allocation size is reported until the file is closed; times set on a share's root
+  folder are kept.
 - **Listing tenants with duplicate names failed on MySQL** with the default `only_full_group_by` mode (Warden, UT-11).
 - **A container delete could hang while clients wrote to the container.** A write that committed just before the
   container row was deleted left a row that no key reaches any more (the container's entries go with it), so the sweep
