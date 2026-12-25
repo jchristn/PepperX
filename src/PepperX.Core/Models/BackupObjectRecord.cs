@@ -257,6 +257,22 @@ namespace PepperX.Core.Models
         public List<BackupPieceRecord>? Pieces { get; set; } = null;
 
         /// <summary>
+        /// The object's other names in its container (hard links, FILE_PROTOCOLS_PLAN.md FP4.6), as full keys, in an export of
+        /// format version 3 or later, or null (not written) for an object with one name. A restore of the record gives the
+        /// restored object these names too, so a hard-linked file comes back as one object with every name.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? Links { get; set; } = null;
+
+        /// <summary>
+        /// The pieces of a piece-list string a Memory-mode snapshot holds, each over the immutable in-memory payload it reads
+        /// (FILE_PROTOCOLS_PLAN.md FP4.5): the snapshot shares the bytes, as it shares a whole string's payload. Never
+        /// serialized; null otherwise.
+        /// </summary>
+        [JsonIgnore]
+        internal IReadOnlyList<ContentPiece>? HeldPieces { get; set; } = null;
+
+        /// <summary>
         /// True when the record carries what a restore needs without the version's row: always for a whole-extent or
         /// structured record, and for an inline or piece-list record only with its content in the export.
         /// </summary>
@@ -267,7 +283,7 @@ namespace PepperX.Core.Models
             {
                 if (!ContentForm.HasValue || ContentForm.Value == ContentFormEnum.Extent) return true;
                 if (ContentForm.Value == ContentFormEnum.Inline) return InlineContent != null;
-                if (ContentForm.Value == ContentFormEnum.Pieces) return Pieces != null;
+                if (ContentForm.Value == ContentFormEnum.Pieces) return Pieces != null || HeldPieces != null;
                 return true;
             }
         }

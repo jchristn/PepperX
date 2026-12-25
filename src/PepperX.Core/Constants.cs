@@ -36,6 +36,12 @@ namespace PepperX.Core
         /// </summary>
         public const string FeatureContentForms = "content-forms";
 
+        /// <summary>
+        /// The longest symbolic link target, in bytes, that a restore reads back to mark a restored link (PATH_MAX, 4096): a link
+        /// is a string whose content is its target (FILE_PROTOCOLS_PLAN.md FP4.6).
+        /// </summary>
+        public const int MaxSymlinkTargetBytes = 4096;
+
         #endregion
 
         #region Identifier-Prefixes
