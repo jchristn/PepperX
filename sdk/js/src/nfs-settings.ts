@@ -118,7 +118,7 @@ export const nfsSettingsUpdateNames = {
 export interface NfsSettingsUpdate {
   /** `Nfs.Enabled`: run the NFS listeners. At the next start. */
   nfsEnabled?: boolean;
-  /** `Nfs.Hostname`: `*` for every IPv4 address, or an IP address. At the next start. */
+  /** `Nfs.Hostname`: `*` (or an empty string) for every IPv4 address, an IP address, or a host name. At the next start. */
   nfsHostname?: string;
   /** `Nfs.Port`, 1 to 65535. At the next start. */
   nfsPort?: number;

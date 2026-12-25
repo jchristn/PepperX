@@ -266,7 +266,7 @@ namespace PepperX.Sdk.Models
         /// <summary><c>Nfs.Enabled</c>: run the NFS listeners. At the next start.</summary>
         public bool? NfsEnabled { get; set; } = null;
 
-        /// <summary><c>Nfs.Hostname</c>: <c>*</c> for every IPv4 address, or an IP address. At the next start.</summary>
+        /// <summary><c>Nfs.Hostname</c>: <c>*</c> (or an empty string) for every IPv4 address, an IP address, or a host name. At the next start.</summary>
         public string? NfsHostname { get; set; } = null;
 
         /// <summary><c>Nfs.Port</c>, 1 to 65535. At the next start.</summary>
