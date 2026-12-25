@@ -105,6 +105,7 @@ namespace PepperX.Core.Services
         {
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = TrimSlashes(path ?? throw new ArgumentNullException(nameof(path)));
+            if (path.Length > 0) ValidateKey(path, false);
             FsEntry entry = followSymlinks
                 ? await WalkAsync(container, path, true, token).ConfigureAwait(false)
                 : await LookupAsync(container, path, token).ConfigureAwait(false) ?? await WalkAsync(container, path, false, token).ConfigureAwait(false);
@@ -313,6 +314,7 @@ namespace PepperX.Core.Services
             FsEntry parent = await LocateAsync(container, parentId, token).ConfigureAwait(false);
             if (parent.Kind != FsEntryKindEnum.Directory) throw NotADirectory(container, parent.Path, null);
             string path = Join(parent.Path, RequireName(name, "name"));
+            ValidateKey(path, false);
             FsEntry entry = await LookupAsync(container, path, token).ConfigureAwait(false) ?? throw MissingName(container, parent.Path, name);
             if (entry.Kind == FsEntryKindEnum.Directory)
             {
@@ -340,8 +342,10 @@ namespace PepperX.Core.Services
             if (source.Length == 0) throw new ArgumentException("The root folder cannot be renamed.");
             if (target.Length == 0) throw new ArgumentException("Nothing can be renamed to the root folder.");
 
+            ValidateKey(source, false);
             FsEntry moving = await LookupAsync(container, source, token).ConfigureAwait(false) ?? await WalkAsync(container, source, false, token).ConfigureAwait(false);
-            KeyRules.Validate(target, moving.Kind != FsEntryKindEnum.Directory);
+            if (moving.Kind == FsEntryKindEnum.Directory) ValidateKey(target + "/", false);
+            else ValidateKey(target, true);
             await RequireFolderAsync(container, ParentOf(target), token).ConfigureAwait(false);
             FsEntry? replaced = await LookupAsync(container, target, token).ConfigureAwait(false);
             if (replaced != null && !request.Replace && !String.Equals(source, target, StringComparison.Ordinal)) throw AlreadyExists(container, replaced);
@@ -375,7 +379,7 @@ namespace PepperX.Core.Services
             if (source.Kind != FsEntryKindEnum.File) throw NotAFile(container, source);
             string target = await PathOfRequestAsync(container, request.TargetPath, request.TargetParentId, request.TargetName, request.TargetNameBase64, "Target", token).ConfigureAwait(false);
             if (target.Length == 0) throw new ArgumentException("The new name cannot be the root folder.");
-            KeyRules.Validate(target, true);
+            ValidateKey(target, true);
             await RequireFolderAsync(container, ParentOf(target), token).ConfigureAwait(false);
             FsEntry? existing = await LookupAsync(container, target, token).ConfigureAwait(false);
             if (existing != null) throw AlreadyExists(container, existing);
@@ -571,6 +575,16 @@ namespace PepperX.Core.Services
                 case FsEntryKindEnum.Structured: return FileKindEnum.StructuredValue;
                 default: return FileKindEnum.File;
             }
+        }
+
+        // Refuse a key that could never name anything before it is looked up or written: a bad form or an over-long part
+        // is 400 InvalidKey, and a key over Storage.MaxKeyBytes is 413 TooLarge, as an object write refuses it.
+        private void ValidateKey(string key, bool hasContent)
+        {
+            KeyRules.Validate(key, hasContent);
+            int max = _Settings.Storage.MaxKeyBytes;
+            if (RedisKeyCodec.GetByteCount(key) > max)
+                throw new ObjectTooLargeException("Object key exceeds the maximum of " + max.ToString(CultureInfo.InvariantCulture) + " bytes.") { Limit = SizeLimitEnum.Key, Maximum = max };
         }
 
         private static void ValidateMode(string? mode)

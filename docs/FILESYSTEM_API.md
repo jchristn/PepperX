@@ -240,7 +240,7 @@ Every error answer is the usual `{ "Error", "Message", "StatusCode", "Context" }
 
 | Code | Status | When |
 |---|---|---|
-| `InvalidKey` | 400 | A name or path that cannot be a key |
+| `InvalidKey` | 400 | A name or path that cannot be a key, such as a part over 255 bytes, checked before any lookup |
 | `BadRequest` | 400 | A malformed request, unknown field, or a number where `Mode` needs a string |
 | `NotFound` | 404 | The container, or a part of the path (`Context.ResolvedPath`, `Context.MissingName`) |
 | `StaleObject` | 404 | The object ID names nothing any more (`Context.ObjectId`) |
@@ -254,7 +254,7 @@ Every error answer is the usual `{ "Error", "Message", "StatusCode", "Context" }
 | `NotSupportedInMode` | 409 | A hard link in Memory mode |
 | `LockConflict`, `ShareModeConflict` | 409 | The internal state routes |
 | `PreconditionFailed` | 412 | `If-Match` does not match |
-| `TooLarge` | 413 | A write body over 64 MiB |
+| `TooLarge` | 413 | A write body over 64 MiB, or a path over `Storage.MaxKeyBytes` (a folder's key counts its trailing `/`) |
 
 ## WebSockets
 
@@ -304,6 +304,6 @@ rewritten for tenants as on every other route.
 
 ## Testing
 
-`FsApiSuite` (T-FSAPI-01 to T-FSAPI-24), `FsApiWebsocketSuite` (T-FSWS-01 to T-FSWS-06), and `FsApiMcpSuite`
+`FsApiSuite` (T-FSAPI-01 to T-FSAPI-25), `FsApiWebsocketSuite` (T-FSWS-01 to T-FSWS-06), and `FsApiMcpSuite`
 (T-FSMCP-01 to T-FSMCP-05) in `src/Test.Shared` run in Durable and Memory mode under all three runners. The Postman node
 collection has a **Files** folder, and `tests/files/pjdfstest` runs pjdfstest through this API.

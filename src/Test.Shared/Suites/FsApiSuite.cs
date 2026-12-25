@@ -11,7 +11,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-FSAPI-01 to T-FSAPI-24: the node filesystem REST API (FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Node
+    /// T-FSAPI-01 to T-FSAPI-25: the node filesystem REST API (FILE_PROTOCOLS_PLAN.md FP6, design/files/DX.md "Node
     /// filesystem API"), through HTTP against the shared server: resolve, attributes, listing pages (FP6.2), create,
     /// remove, rename, links, byte ranges, commit, validation, errors, and the internal state routes. Runs in Durable and
     /// Memory mode; Memory skips what it does not keep.
@@ -412,6 +412,21 @@ namespace Test.Shared.Suites
                     (await ci.PostAsync("/rename", "{\"SourcePath\":\"other.txt\",\"TargetPath\":\"REPORT.TXT\"}", ct)).Expect(409, "rename onto another spelling");
                     FsApiReply r = (await ci.GetAsync("/resolve?path=Report.txt", ct)).Expect(200, "lookup by the stored spelling");
                     Check.Equal("Report.txt", r.Str("Name"), "stored case kept");
+                }),
+
+                Case("T-FSAPI-25", "A name that could never exist is refused before the lookup: a long part is 400, a long key 413", async (fs, ct) =>
+                {
+                    string longPart = new string('n', 256);
+                    string longKey = String.Join("/", new string('d', 200), new string('d', 200), new string('d', 200), new string('d', 200), new string('d', 200), new string('f', 200));
+                    long folder = await fs.NewFolderAsync("v", ct);
+                    long file = await fs.NewFileAsync("v/ok.txt", ct);
+                    (await fs.GetAsync("/resolve?path=v/" + longPart, ct)).ExpectError(400, "InvalidKey", "resolve a long part");
+                    (await fs.GetAsync("/resolve?path=" + longKey, ct)).ExpectError(413, "TooLarge", "resolve a long key");
+                    (await fs.SendAsync(HttpMethod.Delete, "/objects/" + folder + "/entries?name=" + longPart, null, ct)).ExpectError(400, "InvalidKey", "remove a long part");
+                    (await fs.PostAsync("/rename", "{\"SourcePath\":\"v/" + longPart + "\",\"TargetPath\":\"v/x.txt\"}", ct)).ExpectError(400, "InvalidKey", "rename from a long part");
+                    (await fs.PostAsync("/rename", "{\"SourcePath\":\"v/ok.txt\",\"TargetPath\":\"" + longKey + "\"}", ct)).ExpectError(413, "TooLarge", "rename to a long key");
+                    (await fs.PostAsync("/link", "{\"ObjectId\":" + file + ",\"TargetPath\":\"" + longKey + "\"}", ct)).ExpectError(413, "TooLarge", "link to a long key");
+                    (await fs.GetAsync("/resolve?path=v/ok.txt", ct)).Expect(200, "the file is where it was");
                 })
             };
 
