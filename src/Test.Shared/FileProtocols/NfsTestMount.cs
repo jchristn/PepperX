@@ -5,6 +5,7 @@ namespace Test.Shared.FileProtocols
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Client;
+    using OpenNFS.Rpc.Transport.Tls;
 
     /// <summary>
     /// An NFSv3 mount of a PepperX export through the OpenNFS client, by path, for tests (FP7): every call answers the NFS
@@ -58,9 +59,27 @@ namespace Test.Shared.FileProtocols
         /// <param name="gid">AUTH_SYS group ID.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The mount.</returns>
-        public static async Task<NfsTestMount> MountAsync(string host, int nfsPort, int mountPort, string exportPath, uint uid, uint gid, CancellationToken token)
+        public static Task<NfsTestMount> MountAsync(string host, int nfsPort, int mountPort, string exportPath, uint uid, uint gid, CancellationToken token)
         {
-            OpenNfsClient client = Connect(host, nfsPort, mountPort, uid, gid);
+            return MountAsync(host, nfsPort, mountPort, exportPath, uid, gid, null, token);
+        }
+
+        /// <summary>
+        /// Mount an export, over RPC-with-TLS when <paramref name="tls"/> is given (with its client certificate, if any). Throws
+        /// <see cref="OpenNfsMountV3StatusException"/> when MOUNT refuses it.
+        /// </summary>
+        /// <param name="host">Server address.</param>
+        /// <param name="nfsPort">NFS port.</param>
+        /// <param name="mountPort">MOUNT port.</param>
+        /// <param name="exportPath">Export path, for example /shop.</param>
+        /// <param name="uid">AUTH_SYS user ID.</param>
+        /// <param name="gid">AUTH_SYS group ID.</param>
+        /// <param name="tls">TLS options, or null for cleartext.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The mount.</returns>
+        public static async Task<NfsTestMount> MountAsync(string host, int nfsPort, int mountPort, string exportPath, uint uid, uint gid, RpcTlsClientOptions? tls, CancellationToken token)
+        {
+            OpenNfsClient client = Connect(host, nfsPort, mountPort, uid, gid, tls);
             try
             {
                 await client.ConnectAsync(token).ConfigureAwait(false);
@@ -84,9 +103,24 @@ namespace Test.Shared.FileProtocols
         /// <param name="exportPath">Export path.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Status.</returns>
-        public static async Task<OpenNfsMountV3Status> TryMountAsync(string host, int nfsPort, int mountPort, string exportPath, CancellationToken token)
+        public static Task<OpenNfsMountV3Status> TryMountAsync(string host, int nfsPort, int mountPort, string exportPath, CancellationToken token)
         {
-            await using (OpenNfsClient client = Connect(host, nfsPort, mountPort, 0, 0))
+            return TryMountAsync(host, nfsPort, mountPort, exportPath, null, token);
+        }
+
+        /// <summary>
+        /// The MOUNT status for an export, without keeping a mount, over RPC-with-TLS when <paramref name="tls"/> is given.
+        /// </summary>
+        /// <param name="host">Server address.</param>
+        /// <param name="nfsPort">NFS port.</param>
+        /// <param name="mountPort">MOUNT port.</param>
+        /// <param name="exportPath">Export path.</param>
+        /// <param name="tls">TLS options, or null for cleartext.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Status.</returns>
+        public static async Task<OpenNfsMountV3Status> TryMountAsync(string host, int nfsPort, int mountPort, string exportPath, RpcTlsClientOptions? tls, CancellationToken token)
+        {
+            await using (OpenNfsClient client = Connect(host, nfsPort, mountPort, 0, 0, tls))
             {
                 await client.ConnectAsync(token).ConfigureAwait(false);
                 try
@@ -97,6 +131,26 @@ namespace Test.Shared.FileProtocols
                 {
                     return ex.Status;
                 }
+            }
+        }
+
+        /// <summary>
+        /// The export paths MOUNT's EXPORT procedure lists, over RPC-with-TLS when <paramref name="tls"/> is given.
+        /// </summary>
+        /// <param name="host">Server address.</param>
+        /// <param name="nfsPort">NFS port.</param>
+        /// <param name="mountPort">MOUNT port.</param>
+        /// <param name="tls">TLS options, or null for cleartext.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Export paths, in the server's order.</returns>
+        public static async Task<List<string>> ListExportsAsync(string host, int nfsPort, int mountPort, RpcTlsClientOptions? tls, CancellationToken token)
+        {
+            await using (OpenNfsClient client = Connect(host, nfsPort, mountPort, 0, 0, tls))
+            {
+                await client.ConnectAsync(token).ConfigureAwait(false);
+                List<string> paths = new List<string>();
+                foreach (OpenNfsExportV3Entry entry in await client.Exports.ListExportsV3Async(token).ConfigureAwait(false)) paths.Add(entry.ExportPath);
+                return paths;
             }
         }
 
@@ -115,6 +169,25 @@ namespace Test.Shared.FileProtocols
             OpenNfsClient client = Connect(host, nfsPort, mountPort, uid, gid);
             await client.ConnectAsync(token).ConfigureAwait(false);
             return new NfsTestMount(client, ExportPath, RootHandle);
+        }
+
+        /// <summary>
+        /// A mount that starts from a root handle obtained elsewhere (for example another tenant's), without MOUNT, as a
+        /// client replaying a stolen handle would.
+        /// </summary>
+        /// <param name="host">Server address.</param>
+        /// <param name="nfsPort">NFS port.</param>
+        /// <param name="mountPort">MOUNT port.</param>
+        /// <param name="exportPath">The export path the handle came from (for messages).</param>
+        /// <param name="rootHandle">The handle.</param>
+        /// <param name="tls">TLS options, or null for cleartext.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The mount.</returns>
+        public static async Task<NfsTestMount> AttachAsync(string host, int nfsPort, int mountPort, string exportPath, byte[] rootHandle, RpcTlsClientOptions? tls, CancellationToken token)
+        {
+            OpenNfsClient client = Connect(host, nfsPort, mountPort, 0, 0, tls);
+            await client.ConnectAsync(token).ConfigureAwait(false);
+            return new NfsTestMount(client, exportPath, rootHandle);
         }
 
         /// <summary>
@@ -385,14 +458,15 @@ namespace Test.Shared.FileProtocols
 
         #region Private-Methods
 
-        private static OpenNfsClient Connect(string host, int nfsPort, int mountPort, uint uid, uint gid)
+        private static OpenNfsClient Connect(string host, int nfsPort, int mountPort, uint uid, uint gid, RpcTlsClientOptions? tls = null)
         {
-            return new OpenNfsClientBuilder()
+            OpenNfsClientBuilder builder = new OpenNfsClientBuilder()
                 .WithServer(host, nfsPort)
                 .WithMountPort(mountPort)
                 .WithAuthSysCredentials(new OpenNfsAuthSysCredentials("pepperx-test", uid, gid))
-                .WithResponseTimeout(TimeSpan.FromSeconds(30))
-                .Build();
+                .WithResponseTimeout(TimeSpan.FromSeconds(30));
+            if (tls != null) builder.WithTls(tls);
+            return builder.Build();
         }
 
         private async Task<NfsTestResult> InParentAsync(string path, CancellationToken token, Func<byte[], string, Task<NfsTestResult>> body)

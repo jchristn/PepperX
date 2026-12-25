@@ -50,6 +50,7 @@ namespace Test.Shared.Suites.Warden
                     WardenRestEndToEndSuite.Build(),
                     WardenManagementSuite.Build(),
                     WardenFileProtocolSuite.Build(),
+                    WardenNfsSuite.Build(),
                     WardenMcpSuite.Build(),
                     WardenMcpEndToEndSuite.Build(),
                     WardenProxySuite.Build(),
