@@ -42,9 +42,13 @@ export const SECTIONS = {
     labelKey: 'nav.files',
     // New in 0.7.0; nothing to redirect from the top level.
     legacy: false,
-    // design/files/UX.md U3 puts NFS exports, SMB shares, and SMB accounts before Renamed keys. Each is added here
-    // when its page is built, so the strip never offers a page that does not exist yet.
-    tabs: [{ id: 'key-renames', labelKey: 'nav.filesKeyRenames' }],
+    // design/files/UX.md U3 puts NFS exports, SMB shares, and SMB accounts before Renamed keys. SMB shares and SMB
+    // accounts are added after NFS exports when their pages are built, so the strip never offers a page that does not
+    // exist yet.
+    tabs: [
+      { id: 'exports', labelKey: 'nav.filesExports' },
+      { id: 'key-renames', labelKey: 'nav.filesKeyRenames' },
+    ],
   },
   node: {
     id: 'node',

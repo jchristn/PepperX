@@ -34,6 +34,9 @@ import type {
   FileAttributesUpdate,
   KeyRename,
   KeyRenameQuery,
+  NfsExport,
+  NfsExportQuery,
+  NfsExportRequest,
   MemoryContainerUsage,
   MemoryStatistics,
   MemoryUpdateRequest,
@@ -1258,4 +1261,84 @@ export function keyRenameQueryToString(query: KeyRenameQuery = {}): string {
   if (query.createdAfterUtc) parts.push(`createdAfterUtc=${encodeURIComponent(query.createdAfterUtc.toISOString())}`);
   if (query.createdBeforeUtc) parts.push(`createdBeforeUtc=${encodeURIComponent(query.createdBeforeUtc.toISOString())}`);
   return parts.length ? `?${parts.join('&')}` : '';
+}
+
+// ---------------------------------------------------------------- NFS exports
+
+/** Largest user or group ID an NFS export accepts. */
+export const NFS_MAX_ID = 4294967294;
+
+/** Map an {@link NfsExport}. */
+export function toNfsExport(data: Record<string, any>): NfsExport {
+  return {
+    id: data.Id ?? '',
+    name: data.Name ?? '',
+    containerName: data.ContainerName ?? '',
+    containerId: data.ContainerId ?? '',
+    path: data.Path ?? '',
+    objectId: data.ObjectId ?? 0,
+    clientNetworks: Array.isArray(data.ClientNetworks) ? [...data.ClientNetworks] : [],
+    readOnly: data.ReadOnly ?? false,
+    squash: data.Squash ?? 'Root',
+    anonymousUid: data.AnonymousUid ?? 65534,
+    anonymousGid: data.AnonymousGid ?? 65534,
+    requireTls: data.RequireTls ?? false,
+    lastClientAddress: data.LastClientAddress ?? null,
+    lastClientUtc: toOptionalDate(data.LastClientUtc),
+    createdUtc: toDate(data.CreatedUtc),
+    lastUpdateUtc: toDate(data.LastUpdateUtc),
+    warnings: Array.isArray(data.Warnings) ? [...data.Warnings] : null,
+  };
+}
+
+function checkNfsId(value: number, field: string): number {
+  if (!Number.isInteger(value) || value < 0 || value > NFS_MAX_ID) {
+    throw new RangeError(`${field} must be an integer from 0 to ${NFS_MAX_ID}.`);
+  }
+  return value;
+}
+
+/**
+ * Wire form of an {@link NfsExportRequest}: the body of create and replace, with every field (the defaults filled in),
+ * since replace saves the whole export. Throws `RangeError` for a user or group ID outside 0 to 4294967294.
+ */
+export function nfsExportRequestToWire(request: NfsExportRequest): Record<string, unknown> {
+  return {
+    Name: request.name,
+    ContainerName: request.containerName,
+    Path: request.path ?? '',
+    ClientNetworks: [...(request.clientNetworks ?? [])],
+    ReadOnly: request.readOnly ?? false,
+    Squash: request.squash ?? 'Root',
+    AnonymousUid: checkNfsId(request.anonymousUid ?? 65534, 'anonymousUid'),
+    AnonymousGid: checkNfsId(request.anonymousGid ?? 65534, 'anonymousGid'),
+    RequireTls: request.requireTls ?? false,
+  };
+}
+
+/** The request that replaces an export with its own current state, to change a few fields and send back. */
+export function nfsExportToRequest(entry: NfsExport): NfsExportRequest {
+  return {
+    name: entry.name,
+    containerName: entry.containerName,
+    path: entry.path,
+    clientNetworks: [...entry.clientNetworks],
+    readOnly: entry.readOnly,
+    squash: entry.squash,
+    anonymousUid: entry.anonymousUid,
+    anonymousGid: entry.anonymousGid,
+    requireTls: entry.requireTls,
+  };
+}
+
+/** Wire form of an {@link NfsExportQuery}: the body of `POST /v1.0/admin/nfs/exports/enumerate`. */
+export function nfsExportQueryToWire(query: NfsExportQuery = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    MaxResults: Math.max(1, Math.min(query.maxResults ?? 100, 1000)),
+    Skip: query.skip ?? 0,
+  };
+  if (query.continuationToken != null) body.ContinuationToken = query.continuationToken;
+  if (query.containerName != null) body.ContainerName = query.containerName;
+  if (query.prefix != null) body.Prefix = query.prefix;
+  return body;
 }

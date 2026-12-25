@@ -136,6 +136,11 @@ export {
   keyRenameQueryToString,
   keyRenameQueryToWire,
   toKeyRename,
+  NFS_MAX_ID,
+  nfsExportQueryToWire,
+  nfsExportRequestToWire,
+  nfsExportToRequest,
+  toNfsExport,
 } from './mappers.js';
 export type {
   NotificationListener,
@@ -239,6 +244,10 @@ export type {
   KeyRename,
   KeyRenameQuery,
   KeyRenameRule,
+  NfsExport,
+  NfsExportQuery,
+  NfsExportRequest,
+  NfsSquash,
   MemoryContainerUsage,
   MemorySettings,
   MemoryStatistics,

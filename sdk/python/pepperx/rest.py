@@ -86,6 +86,7 @@ from .models import (
     format_expiry,
     update_metadata_to_wire,
 )
+from .nfs_exports import AsyncNfsExportMethods, NfsExportMethods
 from .snapshots import AsyncSnapshotMethods, SnapshotMethods, snapshot_object_path
 from .storage import AsyncStorageMethods, StorageMethods, _StorageRequest
 from .values import (
@@ -707,7 +708,13 @@ def _top_keys_params(
 
 
 class PepperXClient(
-    DataTypeCommands, AnalyticsRestMethods, StorageMethods, SnapshotMethods, KeyRenameMethods, FileMethods
+    DataTypeCommands,
+    AnalyticsRestMethods,
+    StorageMethods,
+    SnapshotMethods,
+    KeyRenameMethods,
+    NfsExportMethods,
+    FileMethods,
 ):
     """Synchronous client for the PepperX native REST API.
 
@@ -1523,6 +1530,7 @@ class AsyncPepperXClient(
     AsyncStorageMethods,
     AsyncSnapshotMethods,
     AsyncKeyRenameMethods,
+    AsyncNfsExportMethods,
     AsyncFileMethods,
 ):
     """Asynchronous client for the PepperX native REST API.

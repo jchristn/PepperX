@@ -26,6 +26,7 @@ import ContainerSnapshotsView from '@views/ContainerSnapshotsView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
 import HomeView from '@views/HomeView.jsx';
 import KeyRenamesView from '@views/KeyRenamesView.jsx';
+import NfsExportsView from '@views/NfsExportsView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
 import PoliciesView from '@views/PoliciesView.jsx';
 import QueryView from '@views/QueryView.jsx';
@@ -106,6 +107,7 @@ export default function App() {
           </Route>
           <Route path="files" element={<SectionLayout section={SECTIONS.files} />}>
             <Route index element={<RedirectKeepingSearch to={tabPath('files', SECTIONS.files.tabs[0].id)} />} />
+            <Route path="exports" element={<NfsExportsView />} />
             <Route path="key-renames" element={<KeyRenamesView />} />
             <Route path="*" element={<Navigate to={tabPath('files', SECTIONS.files.tabs[0].id)} replace />} />
           </Route>

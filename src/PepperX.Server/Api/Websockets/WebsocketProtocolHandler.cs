@@ -63,6 +63,11 @@ namespace PepperX.Server.Api.Websockets
         public FileSystemApiService? Files { get; set; } = null;
 
         /// <summary>
+        /// NFS exports (FP7), for the NfsExport operations. Null answers them 501.
+        /// </summary>
+        public NfsExportService? NfsExports { get; set; } = null;
+
+        /// <summary>
         /// Memory surface for the <c>Memory</c>, <c>MemoryTopKeys</c>, and <c>MemoryUpdate</c> operations (M14-02),
         /// set by the host before <c>Start</c>; null answers them with 501.
         /// </summary>
@@ -427,6 +432,12 @@ namespace PepperX.Server.Api.Websockets
             {
                 if (Files == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "The filesystem API is not available on this node.");
                 return await new WsFileOperations(Files, _Serializer, _Settings.MaxMessageBytes).DispatchAsync(request, ct).ConfigureAwait(false);
+            }
+
+            if (WsNfsExportOperations.Handles(request.Operation))
+            {
+                if (NfsExports == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "NFS export management is not available on this node.");
+                return await new WsNfsExportOperations(NfsExports, _Serializer).DispatchAsync(request, ct).ConfigureAwait(false);
             }
 
             switch (request.Operation)

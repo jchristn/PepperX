@@ -771,6 +771,15 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", "/v1.0/admin/key-renames", SystemOnly("KeyRenameRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("POST", "/v1.0/admin/key-renames/enumerate", SystemOnly("KeyRenameRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
 
+            // FP7: NFS exports serve a container to the network under AUTH_SYS, outside Warden's credentials, so only the
+            // system principal manages them (tenants are denied).
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/nfs/exports", SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/nfs/exports/enumerate", SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/nfs/exports/{id}", SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/nfs/exports", SystemOnly("NfsExportCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("PUT", "/v1.0/admin/nfs/exports/{id}", SystemOnly("NfsExportUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", "/v1.0/admin/nfs/exports/{id}", SystemOnly("NfsExportDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+
             // Storage administration. Tenants may read how their container is protected, and move it to a policy that is published to them.
             r.Add(new RouteTemplate("GET", c + "/protection", Authorized("ContainerProtectionRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("PUT", c + "/protection", Authorized("ContainerProtectionUpdate", ResourceTypeEnum.Container, OperationTypeEnum.Update, "container")));
@@ -901,6 +910,11 @@ namespace PepperX.Warden.Core.Security
             d["ObjectVersionRestore"] = Authorized("ObjectVersionRestore", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["AdminCluster"] = SystemOnly("ClusterRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["StorageHealth"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["NfsExportList"] = SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["NfsExportRead"] = SystemOnly("NfsExportRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["NfsExportCreate"] = SystemOnly("NfsExportCreate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["NfsExportUpdate"] = SystemOnly("NfsExportUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["NfsExportDelete"] = SystemOnly("NfsExportDelete", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["UnreadableObjectList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["OrphanShardList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["OrphanShardPurge"] = SystemOnly("OrphanShardPurge", ResourceTypeEnum.Node, OperationTypeEnum.Admin);

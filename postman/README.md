@@ -1,6 +1,6 @@
 # Postman collection
 
-549 requests covering the PepperX REST API (407, in the **REST** folder) and its S3 surface (142, in
+597 requests covering the PepperX REST API (455, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -38,6 +38,7 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 | `analyticsFrom`, `analyticsTo`, `analyticsMonthAgo` | *(set)* | Window bounds the Analytics custom-window and too-many-points requests set before they run |
 | `analyticsCaptureKeys` | *(captured)* | `Analytics.CaptureKeys`, captured by **Analytics > Catalog** for the top-keys check |
 | `analyticsCapacityGauge` | *(set)* | `MemoryUsedBytes` or `DatabaseBytes`, set from `serverMode` by **Analytics > Gauges: capacity** |
+| `nfsExportId` | *(captured)* | The NFS export **File sharing > Create NFS export** creates; the later requests in that folder read, replace, and delete it. In the environment as well as the collection; the create request sets both |
 
 Upload ids (`partsUploadId` for the two-part upload), part ETags, the conditional-write ETag (`s3CasEtag`),
 the `ListBuckets` continuation token (`s3BucketsToken`), backup ids, snapshot names, ids, and tokens (`snapshot`,
@@ -49,7 +50,7 @@ variables by the requests that produce them, so nothing needs pasting by hand.
 
 **REST** runs in this order: Health, Containers, Objects, Search, Data types, Redis 8 types and
 search, Backups, Snapshots, Admin, Storage, Request history, Analytics, Multipart, Binary and empty keys, Versioning,
-Memory mode, Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
+Memory mode, Files, File sharing, Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
 with `FLUSHDB` through the command interface), so running straight through does not delete what
 later folders depend on.
 

@@ -181,6 +181,15 @@ namespace PepperX.Core.Helpers
             return _Generator.GenerateKSortable(Constants.SubscriptionIdPrefix, Constants.IdLength);
         }
 
+        /// <summary>
+        /// Generate an NFS export identifier (prefix <c>nfx_</c>).
+        /// </summary>
+        /// <returns>NFS export identifier.</returns>
+        public static string GenerateNfsExportId()
+        {
+            return _Generator.GenerateKSortable(Constants.NfsExportIdPrefix, Constants.IdLength);
+        }
+
         #endregion
 
         #region Private-Methods

@@ -36,6 +36,7 @@ and so on) looks like when you read or write it is described once, in
 - [Snapshots and clones](#snapshots-and-clones)
 - [Admin](#admin)
 - [Filesystem](#filesystem)
+- [NFS exports](#nfs-exports)
 - [Key renames](#key-renames)
 - [Storage](#storage)
 - [Memory (Memory mode)](#memory-memory-mode)
@@ -2747,6 +2748,69 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/shop/fs/objects/root/entries
   -H 'Content-Type: application/json' -d '{"Path":"reports/2026","Kind":"Directory","CreateParents":true}'
 curl 'http://127.0.0.1:8000/v1.0/containers/shop/fs/objects/root/entries?maxResults=100&includeAttributes=true'
 ```
+
+---
+
+## NFS exports
+
+An NFS export serves one folder of a container to the NFS clients in a list of networks; clients mount it as
+`host:/{Name}`. The routes need nothing from NFS itself, so exports can be prepared before `Nfs.Enabled` is turned on.
+See [NFS.md](NFS.md) for mounting, squash, mode bits, and the settings.
+
+| Method and path | What it does |
+|---|---|
+| `GET /v1.0/admin/nfs/exports` | List exports. Parameters: `container` (name), `prefix` (export name), `maxResults`, `skip`, `continuationToken` |
+| `POST /v1.0/admin/nfs/exports/enumerate` | The same list with the query as a JSON body (`ContainerName`, `Prefix`, `MaxResults`, `Skip`, `ContinuationToken`) |
+| `POST /v1.0/admin/nfs/exports` | Create an export: `201` |
+| `GET /v1.0/admin/nfs/exports/{id}` | Read an export |
+| `PUT /v1.0/admin/nfs/exports/{id}` | Replace an export (every field; omitted ones take their defaults): `200` |
+| `DELETE /v1.0/admin/nfs/exports/{id}` | Delete an export: `204` |
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1.0/admin/nfs/exports -H 'Content-Type: application/json' \
+  -d '{"Name":"team/docs","ContainerName":"shop","Path":"docs","ClientNetworks":["10.0.0.0/8"]}'
+```
+
+```json
+{
+  "Id": "nfx_mz9b1c2d_Ab3Cd5Ef7Gh",
+  "Name": "team/docs",
+  "ContainerName": "shop",
+  "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+  "Path": "docs",
+  "ObjectId": 5130,
+  "ClientNetworks": [ "10.0.0.0/8" ],
+  "ReadOnly": false,
+  "Squash": "Root",
+  "AnonymousUid": 65534,
+  "AnonymousGid": 65534,
+  "RequireTls": false,
+  "LastClientAddress": null,
+  "LastClientUtc": null,
+  "CreatedUtc": "2026-12-25T10:00:00.0000000Z",
+  "LastUpdateUtc": "2026-12-25T10:00:00.0000000Z",
+  "Warnings": []
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `Id` | Identifier, prefixed `nfx_` |
+| `Name` | What clients mount: 1 to 64 of letters, digits, `.`, `_`, `-`, with single `/` between parts. Unique ignoring case, and not a parent or child of another export's name |
+| `ContainerName`, `ContainerId` | The container |
+| `Path` | The folder's current path, empty for the root. In a request, the folder to export. The export follows the folder by `ObjectId` when it is renamed |
+| `ObjectId` | The folder's object ID (0 for the root) |
+| `ClientNetworks` | 1 to 64 CIDR ranges, IPv4 or IPv6; a bare address is stored as one host (`/32`, `/128`) |
+| `ReadOnly` | Clients may read but change nothing |
+| `Squash` | `Root` (default): uid 0 acts as the anonymous ids. `All`: everyone does. `None`: ids as sent |
+| `AnonymousUid`, `AnonymousGid` | Who squashed and AUTH_NONE callers act as: 0 to 4294967294, default 65534 |
+| `RequireTls` | Refuse clients without RPC-with-TLS; needs an `Nfs.Tls` certificate |
+| `LastClientAddress`, `LastClientUtc` | The last client that mounted it, and when, or null |
+| `Warnings` | On create and replace only: an export open to any address, `Squash` `None`, or NFS off on the answering node |
+
+Errors: `400 BadRequest` for a malformed field (with `Context.Field`), `404` for a missing export, container, or folder,
+`409 NotADirectory` when `Path` is a file, and `409 Conflict` for a name taken or nesting with another export's, or
+`RequireTls` without a certificate. Under Warden every route is system-only.
 
 ---
 
