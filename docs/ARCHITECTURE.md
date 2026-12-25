@@ -467,7 +467,7 @@ sequenceDiagram
     W->>P: Mark the job Completed, then release a/ once the container has no open job
 ```
 
-The job is a `Rename` job of the [job framework](#background-jobs-and-schedules): a row of `storage_jobs` (migration 28) with the
+The job is a `Rename` job of the [job framework](#background-jobs-and-schedules): a row of `storage_jobs` (migration 29) with the
 folder's object ID as its purpose key, and its old prefix is registered in `fs_rename_prefixes`. Workers (`Files.RenameWorkers` on
 every controller, 2 by default) walk the names under the folder in byte order relative to it, so the cursor of the last committed batch
 is enough to resume after a crash or a restart; a restarted controller takes its jobs back at once, and any controller takes over a job

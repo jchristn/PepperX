@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 31 (FILE_PROTOCOLS_PLAN.md FP3.12): attributes of a container's root folder. The root has an object ID but no
+    /// Migration 32 (FILE_PROTOCOLS_PLAN.md FP3.12): attributes of a container's root folder. The root has an object ID but no
     /// version row of its own (its key would be empty), so its mode, owner, group, times, Windows attributes, and change counter
     /// live in one row per container that is created the first time they change. A column left null means the container's
     /// default (the default folder mode, owner, and group, and the container's creation time), so a root nobody changed costs
@@ -17,14 +17,14 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// Schema version of the migration.
         /// </summary>
-        internal const int MigrationVersion = 31;
+        internal const int MigrationVersion = 32;
 
         #endregion
 
         #region Internal-Methods
 
         /// <summary>
-        /// The statements of migration 31.
+        /// The statements of migration 32.
         /// </summary>
         /// <returns>Statements, in order.</returns>
         internal static List<string> Migration()

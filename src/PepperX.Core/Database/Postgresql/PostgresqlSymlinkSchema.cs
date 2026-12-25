@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 30 (FILE_PROTOCOLS_PLAN.md FP3.12): a symbolic link overwritten by content becomes an ordinary file. A link is
+    /// Migration 31 (FILE_PROTOCOLS_PLAN.md FP3.12): a symbolic link overwritten by content becomes an ordinary file. A link is
     /// an object whose content is its target, written with the content type <c>inode/symlink</c>, whose entry has kind 3 and the
     /// target. When a current string row of the object takes any other content type (an S3 or REST write, a RESP <c>SET</c> or
     /// <c>APPEND</c>), the entry becomes kind 1 and loses the target. A change that keeps the content type (attributes, labels,
@@ -16,7 +16,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// Schema version of the migration.
         /// </summary>
-        internal const int MigrationVersion = 30;
+        internal const int MigrationVersion = 31;
 
         /// <summary>
         /// The content type that marks a link's object, in both modes.
@@ -28,7 +28,7 @@ namespace PepperX.Core.Database.Postgresql
         #region Internal-Methods
 
         /// <summary>
-        /// The statements of migration 30.
+        /// The statements of migration 31.
         /// </summary>
         /// <returns>Statements, in order.</returns>
         internal static List<string> Migration()

@@ -36,18 +36,18 @@ All notable changes to PepperX are documented here. The format follows
   holding its target, and lets a link's entry follow its object like a file's.
 - **Migration 27 (NFS exports) adds two tables and moves no data**: `nfs_exports` (exports, keyed to the container and the exported
   folder's object ID, deleted with the container) and `nfs_server` (the shared NFS filehandle secret, generated on first start).
-- **Migration 28 (unified job table and schedules; partly asynchronous folder rename) adds columns, tables, indexes, functions, and a
+- **Migration 29 (unified job table and schedules; partly asynchronous folder rename) adds columns, tables, indexes, functions, and a
   trigger and moves no data**: `storage_jobs` gains the generic job columns (`tenant_id`, `object_id`, `payload`, `cursor_key`, `unit`,
   `units_done`, `units_total`, `purpose_key`, `cancel_requested`, `lease_epoch`, `schedule_id`), `kind` widens to 48 characters, the
   storage jobs' purpose index is limited to the data protection kinds, and new indexes serve claims and purpose keys; new tables
   `job_schedules` and `fs_rename_prefixes`; the catch-up and key-mapping functions (`pepperx_rename_catch_up`, `pepperx_key_now`); and
   the manifest trigger `trg_extents_manifest_rename`.
-- **Migration 29 (unlink while open) adds a table, two indexes, and three functions and moves no data**: `fs_deferred_deletes`, a
+- **Migration 30 (unlink while open) adds a table, two indexes, and three functions and moves no data**: `fs_deferred_deletes`, a
   partial unique index on `extents (object_id)` for the new `Unlinked` state, `pepperx_fs_has_opens`, `pepperx_fs_object_open`, and
   `pepperx_fs_defer_if_open`, and a trigger that keeps each unlinked object's `DeferredDelete` job.
-- **Migration 30 (symbolic links overwritten by content) adds an index and two statement triggers and moves no data.** A link's entry
+- **Migration 31 (symbolic links overwritten by content) adds an index and two statement triggers and moves no data.** A link's entry
   becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
-- **Migration 31 (container root folder attributes) adds a table and moves no data**: `fs_root_attributes`, one row per container
+- **Migration 32 (container root folder attributes) adds a table and moves no data**: `fs_root_attributes`, one row per container
   whose root folder's attributes changed, deleted with the container.
 
 ### Added
@@ -381,7 +381,7 @@ All notable changes to PepperX are documented here. The format follows
 
 - **A symbolic link overwritten over S3, REST, or RESP stayed a link** (FP3.12). A `PutObject`, a REST write, or a RESP `SET`,
   `APPEND`, or `SETRANGE` to a name that is a symbolic link now replaces it with an ordinary file in both modes: in Durable mode the
-  entry's kind 3 becomes 1 and its target is cleared (migration 30), and in both modes the `inode/symlink` content type no longer
+  entry's kind 3 becomes 1 and its target is cleared (migration 31), and in both modes the `inode/symlink` content type no longer
   carries over from the link. Changing a link's attributes or expiry keeps it a link.
 
 ### Documentation

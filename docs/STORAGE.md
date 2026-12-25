@@ -844,7 +844,7 @@ content stays, keyed by the object ID, so reads and writes through the open hand
 closes, or when the controller that holds the handle stops renewing its lease (`Files.LockLeaseSeconds`).
 
 - **Where it is kept.** In Durable mode the object's version row moves to the `Unlinked` state (no key-based reader selects it) and a
-  row in `fs_deferred_deletes` (migration 29) records the object ID, container, last name, size, and time. Any `fs_opens` row for the
+  row in `fs_deferred_deletes` (migration 30) records the object ID, container, last name, size, and time. Any `fs_opens` row for the
   object, of any protocol, holds it. Deleting a container frees its unlinked objects whatever handles remain. In Memory mode the object
   is held in process memory and only handles opened through the controller's handle API count.
 - **Freeing.** A close frees its object at once when it was the last handle. Otherwise each unlinked object is a `DeferredDelete`

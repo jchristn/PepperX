@@ -399,7 +399,7 @@ attributes and `content_form` `None`. A symlink is an object whose inline conten
 
 The container's root folder has an object ID (`containers.root_object_id`) but no version row: its key would be empty, which
 F15 refuses. Its attributes live in `fs_root_attributes (container_id PK, mode, uid, gid, dos_attributes, accessed_utc,
-modified_utc, changed_utc, change_counter)` (FP3.12, migration 31), a row created the first time they change; a null column
+modified_utc, changed_utc, change_counter)` (FP3.12, migration 32), a row created the first time they change; a null column
 is the container's default (default folder mode, owner, and group; the container's creation time). Creating, linking,
 removing, or renaming a name directly in the root sets its `modified_utc` and `changed_utc` and counts a change, as for any
 folder, so NFS and SMB clients revalidate a cached listing of the root. Memory mode keeps the same fields on the container.
@@ -686,7 +686,7 @@ erDiagram
 | `multipart_parts` | `extent_id`, `piece_crc32c integer[]` | A part is an extent a completion can reference |
 | `snapshot_entries` | Rows for directories and for every hard-link name | Snapshots capture the tree |
 | `key_renames` | New (F20) | Keys renamed by the 0.7.0 migration |
-| `storage_jobs` (generic columns), `job_schedules`, `fs_rename_prefixes` | Changed and new (F27, F25, migration 28) | Jobs of every kind (folder rename jobs that rewrite stored keys under a moved folder among them), recurring schedules, and the old prefixes readers check until a container's rename jobs are done ([6.9](#69-rename-of-a-file-and-of-a-directory)) |
+| `storage_jobs` (generic columns), `job_schedules`, `fs_rename_prefixes` | Changed and new (F27, F25, migration 29) | Jobs of every kind (folder rename jobs that rewrite stored keys under a moved folder among them), recurring schedules, and the old prefixes readers check until a container's rename jobs are done ([6.9](#69-rename-of-a-file-and-of-a-directory)) |
 | `fs_locks`, `fs_share_reservations`, `fs_opens`, caching grants | New (FP5, FP13) | File protocol state |
 | `object_id_seq`, `entry_id_seq` | New sequences | Never reset; a rebuild sets them past the highest value it restores |
 
@@ -1290,7 +1290,7 @@ leaves four cases unsaid. This draft decides them as follows:
 
 #### 6.12.1 Unlink while open (as built)
 
-Decision F26, built in FP3.11 (migration 29).
+Decision F26, built in FP3.11 (migration 30).
 
 - **State.** The object's current version row moves from `Active` to `Unlinked` in the same statement that would have
   moved it to `Deleting`, when any `fs_opens` row names the object (`pepperx_fs_has_opens`). Every reader by key,

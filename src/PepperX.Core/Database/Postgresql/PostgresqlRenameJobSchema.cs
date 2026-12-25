@@ -3,7 +3,7 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 28: the unified job table and schedules (FILE_PROTOCOLS_PLAN.md F27) and the partly asynchronous folder rename
+    /// Migration 29: the unified job table and schedules (FILE_PROTOCOLS_PLAN.md F27) and the partly asynchronous folder rename
     /// (F25), the first new kind on it (FP3.10). <c>storage_jobs</c> becomes the table of every job kind: it gains scope, payload,
     /// cursor, generic progress, purpose key, cancel, and lease epoch columns, and <c>job_schedules</c> holds recurring work. A
     /// rename updates the moved entry (and the moved object's own rows) in its transaction and records a <c>Rename</c> job; workers
@@ -19,7 +19,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// Schema version of the migration.
         /// </summary>
-        internal const int MigrationVersion = 28;
+        internal const int MigrationVersion = 29;
 
         /// <summary>
         /// The first key of the per-container advisory lock that serializes the creation of rename jobs and the release of a
@@ -52,7 +52,7 @@ namespace PepperX.Core.Database.Postgresql
         #region Internal-Methods
 
         /// <summary>
-        /// The statements of migration 28.
+        /// The statements of migration 29.
         /// </summary>
         /// <returns>Statements, in order.</returns>
         internal static List<string> Migration()
