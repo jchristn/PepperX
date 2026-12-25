@@ -105,7 +105,7 @@ namespace PepperX.Core.Analytics
         private static readonly AnalyticsProtocolEnum[] _Protocols = new AnalyticsProtocolEnum[]
         {
             AnalyticsProtocolEnum.Rest, AnalyticsProtocolEnum.S3, AnalyticsProtocolEnum.Resp,
-            AnalyticsProtocolEnum.Websocket, AnalyticsProtocolEnum.McpHttp, AnalyticsProtocolEnum.McpTcp
+            AnalyticsProtocolEnum.Websocket, AnalyticsProtocolEnum.McpHttp, AnalyticsProtocolEnum.McpTcp, AnalyticsProtocolEnum.Smb
         };
 
         private readonly AnalyticsRecorder _Recorder;

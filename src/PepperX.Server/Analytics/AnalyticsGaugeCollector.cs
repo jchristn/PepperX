@@ -42,6 +42,11 @@ namespace PepperX.Server.Analytics
         public McpProtocolHandler? Mcp { get; set; } = null;
 
         /// <summary>
+        /// The SMB listener, or null when SMB is off.
+        /// </summary>
+        public PepperX.Core.Smb.SmbFrontend? Smb { get; set; } = null;
+
+        /// <summary>
         /// Janitor (expired multipart uploads), or null.
         /// </summary>
         public JanitorService? Janitor { get; set; } = null;
@@ -274,6 +279,7 @@ namespace PepperX.Server.Analytics
                 result[AnalyticsProtocolEnum.McpHttp] = Mcp.HttpSessionCount;
                 result[AnalyticsProtocolEnum.McpTcp] = Mcp.TcpClientCount;
             }
+            if (Smb != null) result[AnalyticsProtocolEnum.Smb] = Smb.ActiveConnectionCount;
             return result;
         }
 

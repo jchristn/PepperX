@@ -197,6 +197,11 @@ namespace PepperX.Core.Responses
         public PepperX.Core.Settings.FilesSettings Files { get; set; } = new PepperX.Core.Settings.FilesSettings();
 
         /// <summary>
+        /// SMB settings (FILE_PROTOCOLS_PLAN.md FP8.4), without the account key.
+        /// </summary>
+        public SmbSettingsView Smb { get; set; } = new SmbSettingsView();
+
+        /// <summary>
         /// The <c>Resp.Scripting</c> settings: Lua scripts and functions.
         /// </summary>
         public ScriptingSettingsView Scripting
@@ -358,6 +363,7 @@ namespace PepperX.Core.Responses
                 Distributed = DistributedStorageSettingsView.FromSettings(settings.Storage.Distributed),
                 Snapshots = settings.Snapshots.Clone(),
                 Files = settings.Files.Clone(),
+                Smb = SmbSettingsView.FromSettings(settings.Smb),
                 StructuredValues = StructuredValueSettingsView.FromSettings(settings.Storage),
                 RespDataTypes = RespDataTypeSettingsView.FromSettings(settings.Resp),
                 Scripting = ScriptingSettingsView.FromSettings(settings.Resp.Scripting),
@@ -371,6 +377,7 @@ namespace PepperX.Core.Responses
             ret.Protocols.Add(new ProtocolEndpoint("RESP", settings.Resp.Enabled, settings.Rest.Hostname, settings.Resp.Port, "redis"));
             ret.Protocols.Add(new ProtocolEndpoint("WebSockets", settings.Websocket.Enabled, settings.Websocket.Hostname, settings.Websocket.Port, "ws"));
             ret.Protocols.Add(new ProtocolEndpoint("MCP", settings.Mcp.Enabled, settings.Mcp.Hostname, settings.Mcp.HttpPort, "http"));
+            ret.Protocols.Add(new ProtocolEndpoint("SMB", settings.Smb.Enabled, settings.Smb.Hostname, settings.Smb.Port, "smb"));
 
             return ret;
         }

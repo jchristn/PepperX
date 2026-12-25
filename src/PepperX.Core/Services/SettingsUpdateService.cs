@@ -399,6 +399,19 @@ namespace PepperX.Core.Services
             if (u.FilesCompactionMaxBytesPerSecond.HasValue) Range("FilesCompactionMaxBytesPerSecond", u.FilesCompactionMaxBytesPerSecond.Value, 0L, Settings.FilesSettings.MaxCompactionBytesPerSecond);
             if (u.FilesLockLeaseSeconds.HasValue) Range("FilesLockLeaseSeconds", u.FilesLockLeaseSeconds.Value, Settings.FilesSettings.MinLockLeaseSeconds, Settings.FilesSettings.MaxLockLeaseSeconds);
             if (u.NfsGracePeriodSeconds.HasValue) Range("NfsGracePeriodSeconds", u.NfsGracePeriodSeconds.Value, Settings.NfsSettings.MinGracePeriodSeconds, Settings.NfsSettings.MaxGracePeriodSeconds);
+            if (u.SmbPort.HasValue) Range("SmbPort", u.SmbPort.Value, 1, 65535);
+            if (u.SmbGuestUid.HasValue) Range("SmbGuestUid", u.SmbGuestUid.Value, 0, Settings.FilesSettings.MaxPosixId);
+            if (u.SmbGuestGid.HasValue) Range("SmbGuestGid", u.SmbGuestGid.Value, 0, Settings.FilesSettings.MaxPosixId);
+            if (u.SmbMinAccountPasswordLength.HasValue) Range("SmbMinAccountPasswordLength", u.SmbMinAccountPasswordLength.Value, Settings.SmbSettings.MinPasswordLengthFloor, Settings.SmbSettings.MaxPasswordLength);
+            if (u.SmbMaxConnections.HasValue) Range("SmbMaxConnections", u.SmbMaxConnections.Value, 1, Settings.SmbSettings.MaxConnectionsCeiling);
+            if (u.SmbMinDialect != null || u.SmbMaxDialect != null || u.SmbServerName != null)
+            {
+                Settings.SmbSettings smb = _Settings.Smb.Clone();
+                if (u.SmbMinDialect != null) smb.MinDialect = u.SmbMinDialect.Trim();
+                if (u.SmbMaxDialect != null) smb.MaxDialect = u.SmbMaxDialect.Trim();
+                if (u.SmbServerName != null) smb.ServerName = u.SmbServerName.Trim().Length == 0 ? null : u.SmbServerName.Trim();
+                if (!smb.Validate(out string? smbError)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, smbError ?? "The SMB settings are not valid.");
+            }
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
             if (u.RespStreamNodeMaxEntries.HasValue) Range("RespStreamNodeMaxEntries", u.RespStreamNodeMaxEntries.Value, 0, 1000000);
@@ -613,6 +626,18 @@ namespace PepperX.Core.Services
             // The file protocol state service reads these on every renewal and janitor pass.
             Add(u.FilesLockLeaseSeconds.HasValue, "Files.LockLeaseSeconds", true, live, restart);
             Add(u.NfsGracePeriodSeconds.HasValue, "Nfs.GracePeriodSeconds", true, live, restart);
+
+            // The SMB listener reads these when it starts; guest access and password length apply to the next connection or change.
+            Add(u.SmbEnabled.HasValue, "Smb.Enabled", false, live, restart);
+            Add(u.SmbPort.HasValue, "Smb.Port", false, live, restart);
+            Add(u.SmbMinDialect != null, "Smb.MinDialect", false, live, restart);
+            Add(u.SmbMaxDialect != null, "Smb.MaxDialect", false, live, restart);
+            Add(u.SmbServerName != null, "Smb.ServerName", false, live, restart);
+            Add(u.SmbMaxConnections.HasValue, "Smb.MaxConnections", false, live, restart);
+            Add(u.SmbAllowGuest.HasValue, "Smb.AllowGuest", true, live, restart);
+            Add(u.SmbGuestUid.HasValue, "Smb.GuestUid", true, live, restart);
+            Add(u.SmbGuestGid.HasValue, "Smb.GuestGid", true, live, restart);
+            Add(u.SmbMinAccountPasswordLength.HasValue, "Smb.MinAccountPasswordLength", true, live, restart);
 
             // Between an empty list and one with entries lies a different shape of cluster, which only a start can build.
             Add(u.DistributedSeeds != null, "Storage.Distributed.Seeds", durable && u.DistributedSeeds?.Count > 0 && _RunningWithSeeds, live, restart);

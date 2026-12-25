@@ -225,6 +225,10 @@ namespace PepperX.Server.Services
             radiant.Sources.AddMeter(VoltaicTelemetryNames.MeterName);
             radiant.Sources.AddActivitySource(VoltaicTelemetryNames.ActivitySourceName);
 
+            // SMB (FP8): OpenCIFS reports connections, sessions, commands, and storage calls on its own meter and spans.
+            radiant.Sources.AddMeter(OpenCIFS.Protocol.OpenCifsTelemetryNames.ServerMeterName);
+            radiant.Sources.AddActivitySource(OpenCIFS.Protocol.OpenCifsTelemetryNames.ServerActivitySourceName);
+
             // A controller that runs its storage node itself reports the disks of that storage node too.
             radiant.Sources.AddMeter(StorageNodeTelemetry.SourceName);
             radiant.Sources.AddActivitySource(StorageNodeTelemetry.SourceName);

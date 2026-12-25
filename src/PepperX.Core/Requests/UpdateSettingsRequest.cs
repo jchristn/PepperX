@@ -456,6 +456,56 @@ namespace PepperX.Core.Requests
         public int? NfsGracePeriodSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Smb.Enabled</c>. Restart.
+        /// </summary>
+        public bool? SmbEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.Port</c>: 1 to 65535. Restart.
+        /// </summary>
+        public int? SmbPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MinDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at most <c>Smb.MaxDialect</c>. Restart.
+        /// </summary>
+        public string? SmbMinDialect { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MaxDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at least <c>Smb.MinDialect</c>. Restart.
+        /// </summary>
+        public string? SmbMaxDialect { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.ServerName</c>: 1 to 15 letters, digits, and '-'; an empty string clears it (the host name). Restart.
+        /// </summary>
+        public string? SmbServerName { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.AllowGuest</c>. Live (new connections).
+        /// </summary>
+        public bool? SmbAllowGuest { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.GuestUid</c>: 0 to 4294967294. Live.
+        /// </summary>
+        public long? SmbGuestUid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.GuestGid</c>: 0 to 4294967294. Live.
+        /// </summary>
+        public long? SmbGuestGid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MinAccountPasswordLength</c>: 8 to 128. Live.
+        /// </summary>
+        public int? SmbMinAccountPasswordLength { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MaxConnections</c>: 1 to 1000000. Restart.
+        /// </summary>
+        public int? SmbMaxConnections { get; set; } = null;
+
+        /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
         /// </summary>
         public List<string>? DistributedSeeds { get; set; } = null;
@@ -672,6 +722,16 @@ namespace PepperX.Core.Requests
             if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;
             if (FilesLockLeaseSeconds.HasValue) settings.Files.LockLeaseSeconds = FilesLockLeaseSeconds.Value;
             if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
+            if (SmbEnabled.HasValue) settings.Smb.Enabled = SmbEnabled.Value;
+            if (SmbPort.HasValue) settings.Smb.Port = SmbPort.Value;
+            if (SmbMinDialect != null) settings.Smb.MinDialect = SmbMinDialect.Trim();
+            if (SmbMaxDialect != null) settings.Smb.MaxDialect = SmbMaxDialect.Trim();
+            if (SmbServerName != null) settings.Smb.ServerName = SmbServerName.Trim().Length == 0 ? null : SmbServerName.Trim();
+            if (SmbAllowGuest.HasValue) settings.Smb.AllowGuest = SmbAllowGuest.Value;
+            if (SmbGuestUid.HasValue) settings.Smb.GuestUid = SmbGuestUid.Value;
+            if (SmbGuestGid.HasValue) settings.Smb.GuestGid = SmbGuestGid.Value;
+            if (SmbMinAccountPasswordLength.HasValue) settings.Smb.MinAccountPasswordLength = SmbMinAccountPasswordLength.Value;
+            if (SmbMaxConnections.HasValue) settings.Smb.MaxConnections = SmbMaxConnections.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());
