@@ -602,6 +602,7 @@ namespace PepperX.Warden.Core.Security
             // File protocols (FP9): tenant settings, client certificates on credentials, Kerberos realms. Admin-class.
             r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols", Admin("FileProtocolsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("PUT", _Tenant + "/file-protocols", Admin("FileProtocolsUpdate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            Collection(r, _Tenant + "/credentials/{credentialGuid}/certificates", "certificateGuid", ResourceTypeEnum.Credential, "ClientCertificate", false);
 
             return Sort(r);
         }

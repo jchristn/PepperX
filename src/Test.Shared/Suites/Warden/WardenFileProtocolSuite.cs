@@ -12,7 +12,7 @@ namespace Test.Shared.Suites.Warden
 
     /// <summary>
     /// FP9 management surfaces on a running Warden: tenant file-protocol settings (FP9.2b) with the system's limits and
-    /// their audit records, and POSIX ids of users and credentials (FP9.3).
+    /// their audit records, POSIX ids of users and credentials (FP9.3), and client certificates on credentials (FP9.2).
     /// </summary>
     public static class WardenFileProtocolSuite
     {
@@ -32,6 +32,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor(_SuiteId, "TenantSettings", p + ": a tenant starts with NFS off; its administrator enables it with a method the system allows, never without one, and each change is audited; members read but cannot change it", _ => TenantSettingsAsync()),
                     new TestCaseDescriptor(_SuiteId, "PosixIds", p + ": users and credentials get per-tenant POSIX ids on create (a user its own group, a credential its owner's), administrators set them within range and without clashes, older records get them on first use, and concurrent allocation keeps one", _ => PosixIdsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "ClientCertificates", p + ": a tenant administrator registers client certificates on credentials (certificate only, pinned by thumbprint, unique in the system, not expired), renames, disables, and removes them, each audited; a system administrator's credential is out of reach; a credential's delete takes its certificates", _ => ClientCertificatesAsync()),
                     new TestCaseDescriptor(_SuiteId, "SystemLimits", p + ": a method the system does not allow cannot be turned on, and one it stops allowing stops being in force without losing the tenant's choice", _ => SystemLimitsAsync())
                 });
         }
@@ -130,6 +131,92 @@ namespace Test.Shared.Suites.Warden
                 User? stored = await f.Server.Database.Users.ReadAsync(a, legacy.Id).ConfigureAwait(false);
                 Check.True(stored?.PosixUid != null && seen.Contains(stored.PosixUid.Value), "the stored uid is the one returned");
             }
+        }
+
+        private static async Task ClientCertificatesAsync()
+        {
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+            {
+                string a = await f.CreateTenantAsync("certs-a").ConfigureAwait(false);
+                string b = await f.CreateTenantAsync("certs-b").ConfigureAwait(false);
+                await f.CreateUserAsync(a, "admin@certs.test", false, true).ConfigureAwait(false);
+                Dictionary<string, string> admin = await f.LoginAsync(a, "admin@certs.test").ConfigureAwait(false);
+                string alice = await f.CreateUserAsync(a, "alice@certs.test").ConfigureAwait(false);
+                string root = await f.CreateUserAsync(a, "root@certs.test", true, false).ConfigureAwait(false);
+                string bob = await f.CreateUserAsync(b, "bob@certs.test").ConfigureAwait(false);
+                string key = await CreateCredentialAsync(f, a, alice).ConfigureAwait(false);
+                string rootKey = await CreateCredentialAsync(f, a, root).ConfigureAwait(false);
+                string bobKey = await CreateCredentialAsync(f, b, bob).ConfigureAwait(false);
+                string path = "/v1.0/tenants/" + a + "/credentials/" + key + "/certificates";
+
+                string pem;
+                string keyPem;
+                string thumbprint;
+                using (System.Security.Cryptography.ECDsa ec = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256))
+                {
+                    System.Security.Cryptography.X509Certificates.CertificateRequest csr = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=alice-laptop, O=Certs", ec, System.Security.Cryptography.HashAlgorithmName.SHA256);
+                    using (System.Security.Cryptography.X509Certificates.X509Certificate2 cert = csr.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30)))
+                    {
+                        pem = cert.ExportCertificatePem();
+                        keyPem = ec.ExportPkcs8PrivateKeyPem();
+                        thumbprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(cert.RawData)).ToLowerInvariant();
+                    }
+                }
+
+                string expiredPem;
+                using (System.Security.Cryptography.ECDsa ec = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256))
+                {
+                    System.Security.Cryptography.X509Certificates.CertificateRequest csr = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=old", ec, System.Security.Cryptography.HashAlgorithmName.SHA256);
+                    using (System.Security.Cryptography.X509Certificates.X509Certificate2 cert = csr.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-30), DateTimeOffset.UtcNow.AddDays(-1))) expiredPem = cert.ExportCertificatePem();
+                }
+
+                ManagementAnswer registered = await f.ExpectAsync(HttpMethod.Put, path, admin, Json(new { certificatePem = pem }), 201, "the tenant administrator registers a certificate").ConfigureAwait(false);
+                Check.Equal(thumbprint, registered.Get("thumbprint"), "pinned by the SHA-256 of its DER bytes");
+                Check.Equal("alice-laptop", registered.Get("name"), "named after the subject's common name");
+                Check.Equal(alice, registered.Get("userId"), "the credential's owner");
+                Check.True(registered.Json.GetProperty("active").GetBoolean(), "active");
+                string certificateId = registered.Get("id")!;
+
+                await f.ExpectAsync(HttpMethod.Put, path, admin, Json(new { certificatePem = pem }), 409, "the same certificate twice").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + b + "/credentials/" + bobKey + "/certificates", f.AdminKeyHeaders, Json(new { certificatePem = pem }), 409, "the same certificate on another tenant's credential").ConfigureAwait(false);
+                ManagementAnswer withKey = await f.ExpectAsync(HttpMethod.Put, path, admin, Json(new { certificatePem = pem + keyPem }), 400, "a private key is refused").ConfigureAwait(false);
+                Check.True(withKey.Text.Contains("private key", StringComparison.Ordinal), "the refusal says why: " + withKey.Text);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, Json(new { certificatePem = expiredPem }), 400, "an expired certificate is refused").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, Json(new { certificatePem = "not a certificate" }), 400, "garbage is refused").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{}", 400, "the PEM is required").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + a + "/credentials/" + rootKey + "/certificates", admin, Json(new { certificatePem = expiredPem }), 403, "a system administrator's credential is out of reach").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + a + "/credentials/cred_missing/certificates", admin, Json(new { certificatePem = pem }), 404, "an unknown credential").ConfigureAwait(false);
+
+                ManagementAnswer listed = await f.ExpectAsync(HttpMethod.Get, path, admin, null, 200, "listed").ConfigureAwait(false);
+                Check.Equal(1L, listed.Json.GetProperty("totalRecords").GetInt64(), "one certificate");
+                await f.ExpectAsync(HttpMethod.Post, path + "/enumerate", admin, "{}", 200, "enumerated").ConfigureAwait(false);
+                ManagementAnswer renamed = await f.ExpectAsync(HttpMethod.Put, path + "/" + certificateId, admin, Json(new { name = "work laptop", active = false }), 200, "renamed and disabled").ConfigureAwait(false);
+                Check.Equal("work laptop", renamed.Get("name"), "renamed");
+                Check.False(renamed.Json.GetProperty("active").GetBoolean(), "disabled");
+                await f.ExpectAsync(HttpMethod.Put, path + "/" + certificateId, admin, Json(new { certificatePem = pem }), 400, "a registered certificate is never replaced").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/" + a + "/credentials/" + rootKey + "/certificates/" + certificateId, f.AdminKeyHeaders, null, 404, "a certificate is found only under its own credential").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Delete, path + "/" + certificateId, admin, null, 204, "removed").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Get, path + "/" + certificateId, admin, null, 404, "gone").ConfigureAwait(false);
+
+                await f.ExpectAsync(HttpMethod.Put, path, admin, Json(new { certificatePem = pem, name = "again" }), 201, "registered again after removal").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Delete, "/v1.0/tenants/" + a + "/credentials/" + key, admin, null, 204, "the credential is deleted").ConfigureAwait(false);
+                Check.True(await f.Server.Database!.ClientCertificates.ReadByThumbprintAsync(thumbprint).ConfigureAwait(false) == null, "its certificates went with it");
+
+                Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.ClientCertificateRegistered, 2).ConfigureAwait(false), "registrations audited");
+                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.ClientCertificateUpdated, 1).ConfigureAwait(false), "update audited");
+                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.ClientCertificateRemoved, 1).ConfigureAwait(false), "removal audited");
+            }
+        }
+
+        private static async Task<string> CreateCredentialAsync(WardenManagementFixture f, string tenantId, string userId)
+        {
+            ManagementAnswer created = await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + tenantId + "/credentials", f.AdminKeyHeaders, Json(new { userId = userId, name = "nfs-" + userId }), 201, "credential created").ConfigureAwait(false);
+            return created.Json.GetProperty("credential").GetProperty("id").GetString()!;
+        }
+
+        private static string Json(object value)
+        {
+            return System.Text.Json.JsonSerializer.Serialize(value);
         }
 
         private static async Task SystemLimitsAsync()

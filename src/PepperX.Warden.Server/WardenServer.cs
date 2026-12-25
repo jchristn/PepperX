@@ -551,6 +551,7 @@ namespace PepperX.Warden.Server
             {
                 new AccountRoutes(_Api).Register(_Management);
                 new TenantRoutes(_Api).Register(_Management);
+                new ClientCertificateRoutes(_Api).Register(_Management);
                 new IdentityRoutes(_Api).Register(_Management);
                 new RbacRoutes(_Api).Register(_Management);
                 new AuditRoutes(_Api).Register(_Management);
@@ -595,7 +596,8 @@ namespace PepperX.Warden.Server
             {
                 typeof(Account), typeof(Administrator), typeof(Tenant), typeof(User), typeof(Credential), typeof(AuthSession), typeof(UserRole),
                 typeof(Permission), typeof(RolePermissionMap), typeof(UserRoleAssignment), typeof(UserRoleMap), typeof(CredentialScopeAssignment),
-                typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding), typeof(ProxyNode), typeof(WardenInstance), typeof(TenantProtectionPolicy)
+                typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding), typeof(ProxyNode), typeof(WardenInstance), typeof(TenantProtectionPolicy),
+                typeof(ClientCertificate)
             };
             foreach (Type type in listed)
             {
@@ -611,7 +613,8 @@ namespace PepperX.Warden.Server
                 typeof(AuditPruneRequest), typeof(TenantNukeRequest), typeof(CredentialSecret), typeof(EffectivePermissionsResponse), typeof(TenantNukeResult),
                 typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface),
                 typeof(ProtectionPolicyPublicationRequest), typeof(ProtectionPolicyPublicationResponse),
-                typeof(TenantFileProtocols), typeof(NfsTenantSettings), typeof(FileProtocolLimits), typeof(TenantFileProtocolsRequest), typeof(NfsTenantSettingsRequest)
+                typeof(TenantFileProtocols), typeof(NfsTenantSettings), typeof(FileProtocolLimits), typeof(TenantFileProtocolsRequest), typeof(NfsTenantSettingsRequest),
+                typeof(ClientCertificateRequest)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
             SettingsRoutes.AddSchemas(schemas);
