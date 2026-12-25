@@ -83,17 +83,17 @@ certificate for another name is refused.
 
 NFSv3 over TLS is covered by the `NfsNode` suite (`T-NFS-16`): its lock manager would need a second rpcbind here.
 
-## Results (FP7, 2026-12-25)
+## Results (FP6.7 and FP7.7, 2026-12-25)
 
-All 73 checks passed in Memory mode and all 73 in Durable mode (Memory refuses the hard-link check, as expected).
-pjdfstest over the NFSv4.2 mount:
+All 73 checks passed in Memory mode and all 73 in Durable mode. Over TLS (`--tls-ca`, v4.0 to v4.2, without pjdfstest)
+all 59 checks passed in each mode. pjdfstest over the NFSv4.2 mount:
 
 | Mode | Points passed | Pass rate |
 |---|---|---|
-| Memory | 4897 of 8743 | 56.0% |
+| Memory | 4949 of 8743 | 56.6% |
 | Durable | 4949 of 8743 | 56.6% |
 
-The REST shim in `../pjdfstest` passes about 54%. Most of the remaining failures come from a few causes:
+The REST shim in `../pjdfstest` passes 89.5%, because REST can make special files. Most of the remaining failures come from a few causes:
 
 - **Special files.** FIFOs, device nodes, and sockets are not supported, so mkfifo, mknod, and bind fail. Many test
   files loop over every file type, so later points in those files fail too.
@@ -102,4 +102,3 @@ The REST shim in `../pjdfstest` passes about 54%. Most of the remaining failures
   mode bits refuse (`open/06`).
 - **EPERM.** OpenNFS 0.3.1 has no way to answer NFS3ERR_PERM or NFS4ERR_PERM, so chown, chmod, and utimensat refused
   for lack of ownership return EACCES where POSIX wants EPERM (`chown/00`, `chown/07`, `chmod/07`, `utimensat/07`).
-- **Hard links in Memory mode.** Memory mode refuses them (`link/*`).
