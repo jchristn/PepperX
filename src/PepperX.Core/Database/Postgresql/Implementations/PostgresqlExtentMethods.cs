@@ -848,6 +848,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<Extent?> MarkOrphanDeletingAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+
+            // The key of a row whose container is gone resolves to nothing (pepperx_resolve starts at the container's root
+            // object), so the row is reached by its identifier. The container check keeps this from touching a live one.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE id = @id AND state = 'Active' " +
+                "AND NOT EXISTS (SELECT 1 FROM containers c WHERE c.id = extents.container_id) RETURNING " + Columns + ";"))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (await reader.ReadAsync(token).ConfigureAwait(false)) return Converters.ReadExtent(reader);
+                    return null;
+                }
+            }
+        }
+
+        /// <inheritdoc />
         public async Task PurgeAsync(string id, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));

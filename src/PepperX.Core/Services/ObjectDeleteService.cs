@@ -399,9 +399,11 @@ namespace PepperX.Core.Services
 
                 // Clear the whole container cache up front; per-key deletes below also evict individually.
                 _Cache.Get(containerId)?.Clear();
-                string containerName = (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
+                Container? owner = await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false);
+                string containerName = owner?.Name ?? String.Empty;
 
                 int deleted = 0;
+                HashSet<string> missed = new HashSet<string>(StringComparer.Ordinal);
                 while (true)
                 {
                     token.ThrowIfCancellationRequested();
@@ -410,9 +412,21 @@ namespace PepperX.Core.Services
                     EnumerationResult<Extent> page = await _Db.Extents.EnumerateAsync(containerId, query, true, token).ConfigureAwait(false);
                     if (page.Objects.Count == 0) break;
 
+                    // A page of rows that could not be deleted before would come back forever: stop with a warning instead.
+                    if (page.Objects.TrueForAll(e => missed.Contains(e.Id)))
+                    {
+                        _Logging?.Warn(_Header + "bulk delete of container " + containerId + " left " + page.Objects.Count + " extent(s) it could not delete");
+                        break;
+                    }
+
                     foreach (Extent extent in page.Objects)
                     {
-                        if (await DeleteCoreAsync(containerId, containerName, extent.Key, false, token).ConfigureAwait(false)) deleted++;
+                        // After the container is gone (D37) its rows have no names, so they are reached by identifier.
+                        bool found = owner != null
+                            ? await DeleteCoreAsync(containerId, containerName, extent.Key, false, token).ConfigureAwait(false)
+                            : await DeleteOrphanAsync(extent.Id, token).ConfigureAwait(false);
+                        if (found) deleted++;
+                        else missed.Add(extent.Id);
                     }
                 }
 
@@ -437,6 +451,14 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private async Task<bool> DeleteOrphanAsync(string extentId, CancellationToken token)
+        {
+            Extent? tomb = await _Db.Extents.MarkOrphanDeletingAsync(extentId, token).ConfigureAwait(false);
+            if (tomb == null) return false;
+            await ReclaimTombstoneAsync(tomb, token).ConfigureAwait(false);
+            return true;
+        }
 
         private async Task<bool> DeleteCoreAsync(string containerId, string? containerName, string key, bool liveOnly, CancellationToken token)
         {
