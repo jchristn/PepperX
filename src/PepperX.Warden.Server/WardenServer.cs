@@ -21,6 +21,7 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.DataPlane.Mcp;
     using PepperX.Warden.Server.DataPlane.McpTcp;
+    using PepperX.Warden.Server.DataPlane.Nfs;
     using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.DataPlane.Websockets;
     using PepperX.Warden.Server.DataPlane.S3;
@@ -161,6 +162,12 @@ namespace PepperX.Warden.Server
         public RespSessionHandlerFactory? RespSessions { get; private set; } = null;
 
         /// <summary>
+        /// The NFS data plane (FP9.1), started by <see cref="RunAsync"/> when <c>DataPlane.Nfs.Enabled</c> is on. Null before
+        /// then and when it is off.
+        /// </summary>
+        public WardenNfsFrontend? Nfs { get; private set; } = null;
+
+        /// <summary>
         /// The MCP over TCP data plane's session handler factory (W13), created by <see cref="RunAsync"/> when the MCP
         /// over TCP listener is enabled. Null before then.
         /// </summary>
@@ -295,6 +302,7 @@ namespace PepperX.Warden.Server
         private static readonly TimeSpan _RateCheckReuse = TimeSpan.FromSeconds(1);
         private SharedStoreAuthzChannel? _AuthzChannel = null;
         private RestNodeClient? _RestNode = null;
+        private NfsNodeClient? _NfsNode = null;
         private RestScripts? _RestScripts = null;
         private SharedStoreContainerChannel? _ContainerChannel = null;
         private EffectivePermissionResolver? _Resolver = null;
@@ -478,6 +486,7 @@ namespace PepperX.Warden.Server
                 if (_Api != null) _Api.DataPlane = host;
             }
 
+            if (_Settings.DataPlane.Nfs.Enabled) await StartNfsAsync(token).ConfigureAwait(false);
             _Maintenance = Task.Run(() => MaintainAsync(token), CancellationToken.None);
             if (_Settings.Bootstrap.Enabled && _Settings.Bootstrap.ExampleData) StartExampleData(token);
             _Logging.Info(_Header + "management API listening on " + Scheme(_Settings.Management.Ssl) + _Settings.Management.Hostname + ":" + _Settings.Management.Port);
@@ -502,6 +511,7 @@ namespace PepperX.Warden.Server
             if (_Disposed) return;
             _Disposed = true;
             DataPlane?.Dispose();
+            StopNfsAsync().AsTask().GetAwaiter().GetResult();
             RespSessions?.Dispose();
             Websockets?.Dispose();
             McpTcpSessions?.Dispose();
@@ -803,6 +813,7 @@ namespace PepperX.Warden.Server
             }
 
             if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
+            await StopNfsAsync().ConfigureAwait(false);
             RespSessions?.Dispose();
             Websockets?.Dispose();
             McpTcpSessions?.Dispose();
@@ -917,6 +928,31 @@ namespace PepperX.Warden.Server
             {
                 RespContainerResolver = new NamespaceRespContainerResolver(Provisioning, RespIndexes, authorization) { Ownership = Ownership };
             }
+        }
+
+        private async Task StartNfsAsync(CancellationToken token)
+        {
+            if (Database == null || Authentication == null || Authorization == null || FileProtocols == null || PosixIds == null)
+                throw new WardenConfigurationException("DataPlane.Nfs.Enabled needs the database, authentication, and authorization to be running.");
+            byte[]? secretKey;
+            if (!KeyMaterial.TryDecode(_Settings.Auth.SecretEncryptionKey, out secretKey) || secretKey == null) throw new WardenConfigurationException("Auth.SecretEncryptionKey is not a valid key.");
+            NfsListenerSettings nfs = _Settings.DataPlane.Nfs;
+            if (nfs.RequireTls && !nfs.TlsConfigured) throw new WardenConfigurationException("DataPlane.Nfs.RequireTls needs DataPlane.Nfs.PemCertificateFile.");
+            if (!nfs.TlsConfigured) _Logging.Warn(_Header + "NFS is on without DataPlane.Nfs.PemCertificateFile: callers cannot present client certificates, and AUTH_SYS is never accepted, so only Kerberos callers can mount");
+            KerberosRealmService kerberos = new KerberosRealmService(Database, new SecretProtector(secretKey));
+            WardenNfsAuthenticator auth = new WardenNfsAuthenticator(Database, Authentication, FileProtocols, PosixIds, kerberos, Audit, _AuthzMonitor, () => _Settings.DataPlane.Nfs.RequireTls, _Logging);
+            _NfsNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), nfs.NodeConnections, TimeSpan.FromMilliseconds(nfs.NodeTimeoutMs));
+            WardenNfsFileSystem fileSystem = new WardenNfsFileSystem(auth, Authorization, Database, _NfsNode, new WardenNfsHandleCodec(secretKey), () => _Settings.DataPlane.Nfs, () => _Settings.Files, _AuthzMonitor, _Logging);
+            Nfs = await WardenNfsFrontend.StartAsync(fileSystem, auth, nfs, _Logging, token).ConfigureAwait(false);
+        }
+
+        private async ValueTask StopNfsAsync()
+        {
+            WardenNfsFrontend? nfs = Nfs;
+            Nfs = null;
+            if (nfs != null) await nfs.DisposeAsync().ConfigureAwait(false);
+            _NfsNode?.Dispose();
+            _NfsNode = null;
         }
 
         private void StopNamespace()

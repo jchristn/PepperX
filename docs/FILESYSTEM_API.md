@@ -94,8 +94,9 @@ none, so a link answers as itself. A missing part is `404 NotFound` with `Contex
 
 ## Objects and attributes
 
-`GET /objects/{id}` answers the `FileObject`: `ObjectId`, `ContainerName`, `Kind`, `SizeBytes`, `ContentType`, `ETag`,
-`VersionId`, `FileAttributes`, and `SymlinkTarget` or `ValueType` where they apply.
+`GET /objects/{id}` answers the `FileObject`: `ObjectId`, `ContainerName`, `Path` (one of its names for a hard-linked
+file; empty for the root), `Kind`, `SizeBytes`, `ContentType`, `ETag`, `VersionId`, `FileAttributes`, and `SymlinkTarget`
+or `ValueType` where they apply.
 
 `PATCH /objects/{id}` changes any of `Mode`, `Uid`, `Gid`, `SizeBytes`, `AccessedUtc`, `ModifiedUtc`,
 `ModifiedToServerTime`, and `DosAttributes`; a property left out keeps its value.

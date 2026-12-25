@@ -1,0 +1,461 @@
+namespace PepperX.Warden.Server.DataPlane.Nfs
+{
+    using System;
+    using System.Collections.Concurrent;
+    using System.Collections.Generic;
+    using System.Globalization;
+    using System.IO;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using OpenNFS.Server;
+    using OpenNFS.Server.Abstractions;
+    using OpenNFS.Server.Abstractions.Capabilities;
+    using PepperX.Core.Enumeration;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
+    using PepperX.Warden.Core.Database;
+    using PepperX.Warden.Core.Enums;
+    using PepperX.Warden.Core.Models;
+    using PepperX.Warden.Core.Security;
+    using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
+    using PepperX.Warden.Server.Settings;
+    using SyslogLogging;
+
+    /// <summary>
+    /// The file system Warden's NFS frontend serves (FP9.1, FP9.5): every container of the caller's tenant the caller may
+    /// mount, each an export named after the container and a folder of the NFSv4 pseudo root. Every call is authenticated
+    /// (<see cref="WardenNfsAuthenticator"/>), classified (<see cref="OperationScopeMap.ClassifyNfs"/>), and authorized
+    /// against the container by RBAC before anything reaches the node; refusals are NFS <c>ACCES</c> and are audited. A
+    /// file handle or source identifier of another tenant's container names nothing for the caller (<c>STALE</c>). Objects
+    /// are read and changed through the node's filesystem API (<see cref="NfsNodeClient"/>); attributes are cached for
+    /// <c>DataPlane.Nfs.AttributeCacheMs</c> and dropped when this replica changes the object. New files are owned by the
+    /// caller's POSIX ids (FP9.3); mode bits are enforced only when <c>Files.EnforceModeBits</c> is on (F10). Thread-safe.
+    /// </summary>
+    public sealed partial class WardenNfsFileSystem : INfsFileSystem, INfsObjectIdentity, INfsDirectoryPaging, INfsAttributeMutation, INfsIdMapper
+    {
+        /// <summary>
+        /// Scheme of the stable identities of objects, which key NFS state (opens, locks) to an object across renames.
+        /// </summary>
+        public const string IdentityScheme = "pepperx-warden";
+
+        /// <summary>
+        /// Most containers one principal sees; past it the pseudo root and the export list stop.
+        /// </summary>
+        public const int MaxVisibleContainers = 4096;
+
+        private const string _Header = "[WardenNfs] ";
+        private const string _AbsentId = "absent";
+        private const int _DirectorySizeBytes = 4096;
+        private const int _DirectoryLinks = 2;
+        private const int _DefaultDirectoryMode = 493;
+        private const int _DefaultFileMode = 420;
+        private const int _ReadOnlyMode = 292;
+        private const int _PseudoMode = 365;
+        private const int _SymlinkMode = 511;
+        private const int _StickyBit = 512;
+        private const uint _MaxPosixId = 4294967294;
+        private const int _ModeMask = 4095;
+        private const int _PermissionRead = 4;
+        private const int _PermissionWrite = 2;
+        private const int _PermissionExecute = 1;
+        private const int _MaxDirectoryBatch = 1000;
+        private const int _MaxCachedObjects = 262144;
+        private const int _MaxCookies = 262144;
+        private const long _VisibleCacheMs = 2000;
+        private const long _ContainerCacheMs = 5000;
+        private const long _OwnerCacheMs = 2000;
+        private const ulong _PseudoFileId = 1UL << 63;
+        private readonly WardenNfsAuthenticator _Auth;
+        private readonly AuthorizationEvaluator _Authorization;
+        private readonly DatabaseDriverBase _Database;
+        private readonly NfsNodeClient _Node;
+        private readonly WardenNfsHandleCodec _Codec;
+        private readonly Func<NfsListenerSettings> _Settings;
+        private readonly Func<FilesSettings> _Files;
+        private readonly LoggingModule? _Logging;
+        private readonly DateTime _BootUtc = DateTime.UtcNow;
+        private readonly ConcurrentDictionary<string, WardenNfsCachedObject> _Objects = new ConcurrentDictionary<string, WardenNfsCachedObject>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, WardenNfsOwner> _Owners = new ConcurrentDictionary<string, WardenNfsOwner>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, WardenNfsVisible> _Visible = new ConcurrentDictionary<string, WardenNfsVisible>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, WardenNfsCachedContainer> _Containers = new ConcurrentDictionary<string, WardenNfsCachedContainer>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, long> _Permits = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, string> _Unstable = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<ulong, WardenNfsCookie> _Cookies = new ConcurrentDictionary<ulong, WardenNfsCookie>();
+        private readonly ConcurrentQueue<ulong> _CookieOrder = new ConcurrentQueue<ulong>();
+        private long _NextCookie = (long)NfsDirectoryPageEntry.MinimumCookie;
+        private int _Epoch = 0;
+
+        /// <summary>
+        /// Instantiate.
+        /// </summary>
+        /// <param name="auth">Authenticator.</param>
+        /// <param name="authorization">Authorization evaluator; its audit sink records refusals.</param>
+        /// <param name="database">Driver, for frontend containers.</param>
+        /// <param name="node">Node filesystem client.</param>
+        /// <param name="codec">File handle codec.</param>
+        /// <param name="settings">The NFS listener settings now.</param>
+        /// <param name="files">The file settings now.</param>
+        /// <param name="monitor">Authorization change monitor, or null.</param>
+        /// <param name="logging">Logging, or null.</param>
+        /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+        public WardenNfsFileSystem(WardenNfsAuthenticator auth, AuthorizationEvaluator authorization, DatabaseDriverBase database, NfsNodeClient node, WardenNfsHandleCodec codec, Func<NfsListenerSettings> settings, Func<FilesSettings> files, AuthzVersionMonitor? monitor, LoggingModule? logging)
+        {
+            _Auth = auth ?? throw new ArgumentNullException(nameof(auth));
+            _Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
+            _Database = database ?? throw new ArgumentNullException(nameof(database));
+            _Node = node ?? throw new ArgumentNullException(nameof(node));
+            _Codec = codec ?? throw new ArgumentNullException(nameof(codec));
+            _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _Files = files ?? throw new ArgumentNullException(nameof(files));
+            _Logging = logging;
+            if (monitor != null) monitor.Changed += (sender, args) => Reset();
+        }
+
+        /// <summary>
+        /// The stable identity of an object.
+        /// </summary>
+        /// <param name="containerId">Frontend container ID.</param>
+        /// <param name="objectId">Object ID, or 0 for the root folder.</param>
+        /// <returns>The identity. Never null.</returns>
+        public static NfsFileHandleIdentity IdentityOf(string containerId, long objectId)
+        {
+            return new NfsFileHandleIdentity(IdentityScheme, containerId + "/" + Math.Max(0, objectId).ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// The object ID source identifiers use for a node object: 0 for a container's root folder.
+        /// </summary>
+        /// <param name="obj">The node's object.</param>
+        /// <returns>The ID.</returns>
+        public static long SourceObjectId(FileObject obj)
+        {
+            ArgumentNullException.ThrowIfNull(obj);
+            return String.IsNullOrEmpty(obj.Path) ? 0 : obj.ObjectId;
+        }
+
+        /// <summary>
+        /// Forget cached attributes, permits, and visible containers (after an authorization change).
+        /// </summary>
+        public void Reset()
+        {
+            Interlocked.Increment(ref _Epoch);
+            _Permits.Clear();
+            _Visible.Clear();
+            _Containers.Clear();
+        }
+
+        // Run one call: authenticate, then the body; record its outcome.
+        private async Task<T> RunAsync<T>(string operation, NfsCallerContext? caller, Func<WardenNfsPrincipal, Task<T>> body)
+        {
+            string outcome = "ok";
+            try
+            {
+                WardenNfsPrincipal principal = await _Auth.AuthenticateAsync(caller, caller?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
+                return await body(principal).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                outcome = "denied";
+                throw;
+            }
+            catch (FileNotFoundException)
+            {
+                outcome = "missing";
+                throw;
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                outcome = "error";
+                _Logging?.Debug(_Header + operation + ": " + ex.GetType().Name + ": " + ex.Message);
+                throw;
+            }
+            finally
+            {
+                WardenTelemetry.RecordBackendCall("nfs_frontend", operation.ToLowerInvariant() + "_" + outcome);
+            }
+        }
+
+        // Authorize an operation of a principal on a container: RBAC through the evaluator, which audits a refusal.
+        private async Task AuthorizeAsync(WardenNfsPrincipal principal, NfsCallerContext? caller, string operation, FrontendContainer container, OperationScope? scope, CancellationToken token)
+        {
+            OperationScope classified = scope ?? OperationScopeMap.ClassifyNfs(operation);
+            int epoch = Volatile.Read(ref _Epoch);
+            string key = principal.Key + "|" + classified.RequestType + "|" + classified.ResourceType + ":" + classified.OperationType + "|" + container.Id;
+            long now = Environment.TickCount64;
+            if (_Permits.TryGetValue(key, out long until) && until > now) return;
+            RequestContext context = _Auth.ContextFor(principal, caller, operation, container.Name);
+            AuthorizationDecision decision = await _Authorization.AuthorizeAsync(context, classified, container.Id, token).ConfigureAwait(false);
+            if (!decision.IsPermitted)
+            {
+                throw new UnauthorizedAccessException(principal.Display + " may not " + operation + " in container '" + container.Name + "'" + (decision.IsThrottled ? " (too many refused requests)" : String.Empty) + ".");
+            }
+
+            if (epoch == Volatile.Read(ref _Epoch)) _Permits[key] = now + (long)WardenNfsAuthenticator.CacheTtl.TotalMilliseconds;
+        }
+
+        // A container of the principal's tenant by ID, or null: a container of another tenant is not found.
+        private async Task<FrontendContainer?> ContainerAsync(WardenNfsPrincipal principal, string containerId, CancellationToken token)
+        {
+            string key = principal.TenantId + "/" + containerId;
+            long now = Environment.TickCount64;
+            if (_Containers.TryGetValue(key, out WardenNfsCachedContainer? cached) && now - cached.ReadMs < _ContainerCacheMs) return cached.Container;
+            FrontendContainer? container = await _Database.Containers.ReadAsync(principal.TenantId, containerId, token).ConfigureAwait(false);
+            if (container != null && (!container.Active || container.State != ContainerStateEnum.Active)) container = null;
+            if (_Containers.Count >= _MaxCachedObjects) _Containers.Clear();
+            _Containers[key] = new WardenNfsCachedContainer(container, now);
+            return container;
+        }
+
+        // The containers a principal may mount, by name: its tenant's active containers on which it holds Container:Read.
+        private async Task<SortedDictionary<string, FrontendContainer>> VisibleAsync(WardenNfsPrincipal principal, NfsCallerContext? caller, CancellationToken token)
+        {
+            long now = Environment.TickCount64;
+            if (_Visible.TryGetValue(principal.Key, out WardenNfsVisible? cached) && now - cached.ReadMs < _VisibleCacheMs) return cached.Containers;
+            SortedDictionary<string, FrontendContainer> visible = new SortedDictionary<string, FrontendContainer>(StringComparer.Ordinal);
+            RequestContext context = _Auth.ContextFor(principal, caller, "MOUNT", null);
+            bool all = context.IsAdmin || context.IsTenantAdmin;
+            OperationScope mount = OperationScopeMap.ClassifyNfs("MOUNT");
+            string? continuation = null;
+            while (visible.Count < MaxVisibleContainers)
+            {
+                PepperX.Warden.Core.Requests.EnumerationQuery query = new PepperX.Warden.Core.Requests.EnumerationQuery { MaxResults = _MaxDirectoryBatch, ContinuationToken = continuation };
+                PepperX.Warden.Core.Responses.EnumerationResult<FrontendContainer> page = await _Database.Containers.EnumerateAsync(principal.TenantId, query, token).ConfigureAwait(false);
+                foreach (FrontendContainer container in page.Objects)
+                {
+                    if (!container.Active || container.State != ContainerStateEnum.Active) continue;
+                    if (!all)
+                    {
+                        AuthorizationDecision decision = await _Authorization.EvaluateAsync(principal.TenantId, principal.Authentication.PrincipalType ?? PrincipalTypeEnum.Credential, principal.Authentication.PrincipalId ?? String.Empty, mount.ResourceType, mount.OperationType, container.Id, mount.IsAdminClass, token).ConfigureAwait(false);
+                        if (!decision.IsPermitted) continue;
+                    }
+
+                    visible[container.Name] = container;
+                    if (visible.Count >= MaxVisibleContainers) break;
+                }
+
+                if (page.EndOfResults || String.IsNullOrEmpty(page.ContinuationToken)) break;
+                continuation = page.ContinuationToken;
+            }
+
+            _Visible[principal.Key] = new WardenNfsVisible(visible, now);
+            return visible;
+        }
+
+        // The object a source identifier names, for a principal allowed the operation on its container. Null when stale.
+        private async Task<WardenNfsTarget?> TryResolveAsync(string sourceId, WardenNfsPrincipal principal, NfsCallerContext? caller, string operation, OperationScope? scope, CancellationToken token)
+        {
+            if (!WardenNfsSourceId.TryParse(sourceId, out WardenNfsSourceId id) || id.IsPseudo) return null;
+            FrontendContainer? container = await ContainerAsync(principal, id.ContainerId, token).ConfigureAwait(false);
+            if (container == null) return null;
+            await AuthorizeAsync(principal, caller, operation, container, scope, token).ConfigureAwait(false);
+            FileObject? obj = await ObjectAsync(container, id.ObjectId, false, token).ConfigureAwait(false);
+            if (obj == null) return null;
+            return new WardenNfsTarget(container, obj, principal);
+        }
+
+        private async Task<WardenNfsTarget> ResolveAsync(string sourceId, WardenNfsPrincipal principal, NfsCallerContext? caller, string operation, CancellationToken token)
+        {
+            if (WardenNfsSourceId.TryParse(sourceId, out WardenNfsSourceId id) && id.IsPseudo)
+                throw new UnauthorizedAccessException("The NFS root joins containers; it holds nothing of its own to change.");
+            return await TryResolveAsync(sourceId, principal, caller, operation, null, token).ConfigureAwait(false)
+                ?? throw new FileNotFoundException("The object no longer exists; look it up again.", sourceId);
+        }
+
+        private async Task<WardenNfsTarget> ResolveDirectoryAsync(string sourceId, WardenNfsPrincipal principal, NfsCallerContext? caller, string operation, CancellationToken token)
+        {
+            WardenNfsTarget target = await ResolveAsync(sourceId, principal, caller, operation, token).ConfigureAwait(false);
+            if (!target.IsDirectory) throw new DirectoryNotFoundException("The object is not a folder.");
+            return target;
+        }
+
+        // An object from the cache while it is fresh, else from the node. Null when the ID names nothing.
+        private async Task<FileObject?> ObjectAsync(FrontendContainer container, long objectId, bool fresh, CancellationToken token)
+        {
+            string key = CacheKey(container.Id, objectId);
+            int ttl = _Settings().AttributeCacheMs;
+            if (!fresh && ttl > 0 && _Objects.TryGetValue(key, out WardenNfsCachedObject? cached) && Environment.TickCount64 - cached.ReadMs < ttl) return cached.Object;
+            FileObject? obj = await _Node.ReadObjectAsync(container.BackendName, objectId, token).ConfigureAwait(false);
+            if (obj == null)
+            {
+                _Objects.TryRemove(key, out _);
+                return null;
+            }
+
+            Remember(container, obj);
+            return obj;
+        }
+
+        private void Remember(FrontendContainer container, FileObject obj)
+        {
+            if (_Settings().AttributeCacheMs <= 0) return;
+            if (_Objects.Count >= _MaxCachedObjects) _Objects.Clear();
+            _Objects[CacheKey(container.Id, SourceObjectId(obj))] = new WardenNfsCachedObject(obj, Environment.TickCount64);
+        }
+
+        private void Forget(string containerId, long objectId)
+        {
+            _Objects.TryRemove(CacheKey(containerId, objectId), out _);
+            _Owners.TryRemove(WardenNfsSourceId.ForObject(containerId, objectId), out _);
+        }
+
+        // After a folder moves, the paths of everything below it changed: drop the container's cached objects.
+        private void ForgetContainer(string containerId)
+        {
+            string prefix = containerId + ":";
+            foreach (KeyValuePair<string, WardenNfsCachedObject> pair in _Objects)
+            {
+                if (pair.Key.StartsWith(prefix, StringComparison.Ordinal)) _Objects.TryRemove(pair.Key, out _);
+            }
+        }
+
+        private static string CacheKey(string containerId, long objectId)
+        {
+            return containerId + ":" + Math.Max(0, objectId).ToString(CultureInfo.InvariantCulture);
+        }
+
+        private NfsPathInfo InfoOf(FrontendContainer container, FileObject obj)
+        {
+            long objectId = SourceObjectId(obj);
+            string sourceId = WardenNfsSourceId.ForObject(container.Id, objectId);
+            PepperX.Core.Models.FileAttributes? attributes = obj.FileAttributes;
+            NfsPathKind kind;
+            ulong length;
+            int mode;
+            switch (obj.Kind)
+            {
+                case FileKindEnum.Directory:
+                    kind = NfsPathKind.Directory;
+                    length = _DirectorySizeBytes;
+                    mode = ModeOf(attributes, _DefaultDirectoryMode);
+                    break;
+                case FileKindEnum.Symlink:
+                    kind = NfsPathKind.SymbolicLink;
+                    length = (ulong)Math.Max(0, obj.SizeBytes);
+                    mode = ModeOf(attributes, _SymlinkMode);
+                    break;
+                case FileKindEnum.StructuredValue:
+                    kind = NfsPathKind.File;
+                    length = (ulong)Math.Max(0, obj.SizeBytes);
+                    mode = ModeOf(attributes, _ReadOnlyMode);
+                    break;
+                default:
+                    kind = NfsPathKind.File;
+                    length = (ulong)Math.Max(0, obj.SizeBytes);
+                    mode = ModeOf(attributes, _DefaultFileMode);
+                    break;
+            }
+
+            DateTime fallback = container.CreatedUtc;
+            DateTime modified = attributes?.ModifiedUtc ?? fallback;
+            DateTime changed = attributes?.ChangedUtc ?? modified;
+            DateTime accessed = attributes?.AccessedUtc ?? modified;
+            long uid = attributes?.Uid ?? 0;
+            long gid = attributes?.Gid ?? 0;
+            _Owners[sourceId] = new WardenNfsOwner(uid, gid, Environment.TickCount64);
+            int links = attributes?.LinkCount ?? (kind == NfsPathKind.Directory ? _DirectoryLinks : 1);
+            return new NfsPathInfo(
+                sourceId,
+                kind,
+                length,
+                new DateTimeOffset(DateTime.SpecifyKind(accessed, DateTimeKind.Utc)),
+                new DateTimeOffset(DateTime.SpecifyKind(modified, DateTimeKind.Utc)),
+                new DateTimeOffset(DateTime.SpecifyKind(changed, DateTimeKind.Utc)),
+                (uint)(mode & _ModeMask),
+                IdentityOf(container.Id, objectId))
+            {
+                LinkCount = (uint)Math.Max(kind == NfsPathKind.Directory ? _DirectoryLinks : 1, links),
+                FileId = obj.ObjectId > 0 ? (ulong)obj.ObjectId : _PseudoFileId | 1UL
+            };
+        }
+
+        // The pseudo root: read-only, owned by root, its times this replica's start.
+        private NfsPathInfo PseudoInfo()
+        {
+            DateTimeOffset boot = new DateTimeOffset(_BootUtc);
+            return new NfsPathInfo(WardenNfsSourceId.PseudoRoot, NfsPathKind.Directory, _DirectorySizeBytes, boot, boot, boot, _PseudoMode, new NfsFileHandleIdentity(IdentityScheme, "pseudo"))
+            {
+                LinkCount = _DirectoryLinks,
+                FileId = _PseudoFileId
+            };
+        }
+
+        private static NfsPathInfo Missing(string sourceId)
+        {
+            return new NfsPathInfo(String.IsNullOrEmpty(sourceId) ? WardenNfsSourceId.PseudoRoot : sourceId);
+        }
+
+        private static int ModeOf(PepperX.Core.Models.FileAttributes? attributes, int fallback)
+        {
+            string? text = attributes?.Mode;
+            if (String.IsNullOrEmpty(text)) return fallback;
+            try
+            {
+                return Convert.ToInt32(text, 8) & _ModeMask;
+            }
+            catch (FormatException)
+            {
+                return fallback;
+            }
+        }
+
+        private static string FormatMode(int mode)
+        {
+            return Convert.ToString(mode & _ModeMask, 8).PadLeft(4, '0');
+        }
+
+        private bool EnforceModeBits
+        {
+            get
+            {
+                return _Files().EnforceModeBits;
+            }
+        }
+
+        // Mode bits for the caller, when Files.EnforceModeBits is on: owner, then group, then others. No caller is root.
+        private void Require(WardenNfsTarget target, int want)
+        {
+            if (!EnforceModeBits) return;
+            PepperX.Core.Models.FileAttributes? attributes = target.Object.FileAttributes;
+            int mode = ModeOf(attributes, target.IsDirectory ? _DefaultDirectoryMode : _DefaultFileMode);
+            long uid = attributes?.Uid ?? 0;
+            long gid = attributes?.Gid ?? 0;
+            int bits;
+            if (target.Principal.Uid == uid) bits = (mode >> 6) & 7;
+            else if (target.Principal.Gid == gid) bits = (mode >> 3) & 7;
+            else bits = mode & 7;
+            if ((bits & want) != want) throw new UnauthorizedAccessException("Permission denied by the mode bits (Files.EnforceModeBits).");
+        }
+
+        private static string Join(string folder, string name)
+        {
+            return String.IsNullOrEmpty(folder) ? name : folder + "/" + name;
+        }
+
+        private static string ParentOf(string path)
+        {
+            int slash = path.LastIndexOf('/');
+            return slash < 0 ? String.Empty : path.Substring(0, slash);
+        }
+
+        private static bool IsName(string? name)
+        {
+            return !String.IsNullOrEmpty(name) && name != "." && name != ".." && name.IndexOf('/') < 0 && name.IndexOf('\0') < 0;
+        }
+
+        private static FileObject ObjectOf(FileEntry entry)
+        {
+            FileEntryAttributes? attributes = entry.Attributes;
+            return new FileObject
+            {
+                ObjectId = entry.ObjectId,
+                Path = entry.Path,
+                Kind = entry.Kind,
+                SizeBytes = attributes?.SizeBytes ?? 0,
+                SymlinkTarget = attributes?.SymlinkTarget,
+                ValueType = attributes?.ValueType,
+                FileAttributes = attributes
+            };
+        }
+    }
+}

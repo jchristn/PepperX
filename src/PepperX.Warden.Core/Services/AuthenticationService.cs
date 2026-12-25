@@ -606,6 +606,62 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
+        /// Authenticate a file-protocol client by the TLS client certificate it presented (FP9.2, F7): the certificate's
+        /// SHA-256 thumbprint must be registered, active, and inside its validity on an active credential whose owner, tenant,
+        /// and account are active. Fills <see cref="RequestContext.Authentication"/> with the credential as the principal and
+        /// sets <see cref="RequestContext.TenantId"/>. A failure is audited (<c>AuthFailure</c>) and never says which check
+        /// failed; a success is audited as a credential use at most once per interval.
+        /// </summary>
+        /// <param name="thumbprint">SHA-256 thumbprint of the presented certificate, lower-case hex.</param>
+        /// <param name="context">Context to fill; its protocol, method, and source address describe the request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public async Task<AuthenticationOutcome> AuthenticateClientCertificateAsync(string? thumbprint, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            AuthenticationContext auth = context.Authentication;
+            auth.Scheme = AuthSchemeEnum.ClientCertificate;
+            auth.AttemptedIdentity = Attempted("certificate", thumbprint);
+            AuthenticationOutcome outcome = await ClientCertificatePrincipalAsync(thumbprint, auth, token).ConfigureAwait(false);
+            return Finish(context, outcome);
+        }
+
+        /// <summary>
+        /// Authenticate a file-protocol client by the Kerberos principal of a verified RPCSEC_GSS context (FP9.2a, F7): the
+        /// realm resolution must name an active user of an active tenant and account. Fills
+        /// <see cref="RequestContext.Authentication"/> with the user as the principal and sets
+        /// <see cref="RequestContext.TenantId"/>. Failures, including a refused resolution, are audited (<c>AuthFailure</c>).
+        /// </summary>
+        /// <param name="principal">The client principal as presented, <c>name@REALM</c>, for the audit record.</param>
+        /// <param name="resolution">What the tenant's realm registration made of the principal.</param>
+        /// <param name="context">Context to fill.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The outcome. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="resolution"/> or <paramref name="context"/> is null.</exception>
+        public async Task<AuthenticationOutcome> AuthenticateKerberosAsync(string? principal, KerberosResolution resolution, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(resolution);
+            ArgumentNullException.ThrowIfNull(context);
+            AuthenticationContext auth = context.Authentication;
+            auth.Scheme = AuthSchemeEnum.Kerberos;
+            auth.AttemptedIdentity = Attempted("principal", principal);
+            AuthenticationOutcome outcome;
+            if (resolution.Refusal != null || resolution.User == null)
+            {
+                if (resolution.Realm != null) auth.Failed = new FailedTarget { TenantId = resolution.Realm.TenantId };
+                outcome = Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, resolution.Refusal ?? "principal maps to no user");
+            }
+            else
+            {
+                auth.Failed = new FailedTarget { TenantId = resolution.User.TenantId, UserId = resolution.User.Id };
+                outcome = await UserPrincipalAsync(resolution.User, auth, token).ConfigureAwait(false);
+            }
+
+            return Finish(context, outcome);
+        }
+
+        /// <summary>
         /// Issue a session token (<c>POST /v1.0/token</c>): the request authenticates with <c>x-email</c> and
         /// <c>x-password</c> (users name their tenant with <c>x-tenant-guid</c>, the route, or the host; without one the
         /// email is an administrator's), or with <c>x-access-key</c> and <c>x-secret-key</c> for a credential whose mode is
@@ -883,6 +939,42 @@ namespace PepperX.Warden.Core.Services
             if (!match) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "administrator API key");
             auth.PrincipalType = PrincipalTypeEnum.Administrator;
             auth.PrincipalId = null;
+            return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
+        }
+
+        private async Task<AuthenticationOutcome> ClientCertificatePrincipalAsync(string? thumbprint, AuthenticationContext auth, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(thumbprint)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "no client certificate");
+            ClientCertificate? registered = await _Database.ClientCertificates.ReadByThumbprintAsync(thumbprint.ToLowerInvariant(), token).ConfigureAwait(false);
+            if (registered == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "certificate not registered");
+            auth.Failed = new FailedTarget { TenantId = registered.TenantId, CredentialId = registered.CredentialId, UserId = registered.UserId };
+            DateTime now = _Clock();
+            if (!registered.Active) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "certificate disabled");
+            if (now < registered.NotBeforeUtc || now > registered.NotAfterUtc) return Fail(auth, 401, AuthenticationResultEnum.Inactive, _Unauthorized, "certificate outside its validity");
+            Credential? credential = await _Database.Credentials.ReadAsync(registered.TenantId, registered.CredentialId, token).ConfigureAwait(false);
+            AuthenticationOutcome outcome = await CredentialPrincipalAsync(credential, auth, token).ConfigureAwait(false);
+            if (outcome.Continue && (registered.LastUsedUtc == null || now - registered.LastUsedUtc.Value >= _Options.TouchInterval))
+            {
+                await _Database.ClientCertificates.TouchAsync(registered.TenantId, registered.Id, now, token).ConfigureAwait(false);
+            }
+
+            return outcome;
+        }
+
+        // The end of a file-protocol authentication: the tenant, telemetry, and the audit record of a failure or a use.
+        private AuthenticationOutcome Finish(RequestContext context, AuthenticationOutcome outcome)
+        {
+            AuthenticationContext auth = context.Authentication;
+            WardenTelemetry.RecordAuthentication(auth.Scheme, outcome.Result);
+            if (!outcome.Continue)
+            {
+                Audit(AuditEventTypeEnum.AuthFailure, context, FailureDescription(auth), outcome.StatusCode);
+                return outcome;
+            }
+
+            auth.Result = AuthenticationResultEnum.Success;
+            context.TenantId = auth.Tenant?.Id;
+            AuditCredentialUse(context);
             return new AuthenticationOutcome { Result = AuthenticationResultEnum.Success };
         }
 

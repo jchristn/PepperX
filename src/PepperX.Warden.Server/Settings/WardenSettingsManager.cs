@@ -138,6 +138,7 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_NFS_SERVER_HOSTNAMES", "DataPlane.Nfs.ServerHostnames", v => settings.DataPlane.Nfs.ServerHostnames = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
             Apply(settings, read, "PEPPERX_WARDEN_NFS_TLS_CERTIFICATE", "DataPlane.Nfs.PemCertificateFile", v => settings.DataPlane.Nfs.PemCertificateFile = v);
             Apply(settings, read, "PEPPERX_WARDEN_NFS_TLS_KEY", "DataPlane.Nfs.PemPrivateKeyFile", v => settings.DataPlane.Nfs.PemPrivateKeyFile = v);
+            Apply(settings, read, "PEPPERX_WARDEN_NFS_REQUIRE_TLS", "DataPlane.Nfs.RequireTls", v => settings.DataPlane.Nfs.RequireTls = ParseBool(v));
             Apply(settings, read, "PEPPERX_WARDEN_NFS_CLIENT_CA", "DataPlane.Nfs.ClientCaPemFile", v => settings.DataPlane.Nfs.ClientCaPemFile = v);
             Apply(settings, read, "PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS", "Files.AllowedNfsMethods", v => settings.Files.AllowedNfsMethods = ParseNfsMethods(v));
             string? bootstrapPassword = read("PEPPERX_WARDEN_BOOTSTRAP_PASSWORD");

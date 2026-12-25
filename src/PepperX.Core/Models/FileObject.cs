@@ -23,6 +23,13 @@ namespace PepperX.Core.Models
         public string ContainerName { get; set; } = String.Empty;
 
         /// <summary>
+        /// Path from the container's root, without a leading '/'; empty for the root. A file with several names (hard links)
+        /// answers one of them. Lets a client that holds only an object ID (an NFS file handle, for example) resolve names
+        /// below it.
+        /// </summary>
+        public string Path { get; set; } = String.Empty;
+
+        /// <summary>
         /// What the object is.
         /// </summary>
         public FileKindEnum Kind { get; set; } = FileKindEnum.File;

@@ -714,6 +714,7 @@ describe('filesystem mappers', () => {
     expect(toFileObject({})).toEqual({
       objectId: 0,
       containerName: '',
+      path: '',
       kind: 'File',
       sizeBytes: 0,
       contentType: null,
