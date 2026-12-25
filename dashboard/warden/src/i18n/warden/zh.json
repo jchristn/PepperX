@@ -120,6 +120,7 @@
     "storagePolicies": "策略",
     "storageJobs": "作业",
     "storageRebalance": "重新平衡",
+    "fileProtocols": "文件协议",
     "jobs": "作业"
   },
   "auth": {
@@ -222,7 +223,8 @@
     "nukeUser": "彻底清除用户",
     "setRespIndex": "设置 RESP 索引",
     "reconcile": "立即协调",
-    "s3Connect": "S3 连接"
+    "s3Connect": "S3 连接",
+    "clientCertificates": "客户端证书"
   },
   "confirm": {
     "deleteTitle": "删除{{noun}}？",
@@ -336,7 +338,9 @@
     "container": "容器",
     "s3Endpoint": "S3 端点",
     "statusDescription": "状态说明",
-    "details": "详细信息"
+    "details": "详细信息",
+    "posixUid": "POSIX 用户 ID",
+    "posixGid": "POSIX 组 ID"
   },
   "help": {
     "accountId": "此租户所属的账户。留空则使用默认账户。",
@@ -353,7 +357,10 @@
     "permissionId": "要授予的权限 ID。",
     "roleIdOrName": "提供角色 ID，或留空并提供角色名称。",
     "resourceId": "仅用于资源范围：容器或其他资源的 ID。",
-    "s3BaseDomain": "使用此租户凭据发往 <bucket>.<domain> 的虚拟主机样式 S3 请求会指向此租户的存储桶。需要一个指向 Warden 的通配符 DNS 名称。"
+    "s3BaseDomain": "使用此租户凭据发往 <bucket>.<domain> 的虚拟主机样式 S3 请求会指向此租户的存储桶。需要一个指向 Warden 的通配符 DNS 名称。",
+    "posixUidUser": "NFS 客户端看到的此用户的用户 ID。留空则保留当前值（新用户会从系统范围中分配一个）。取值 1000 至 2147483646，不能为 65534，且在租户内唯一。",
+    "posixUidCredential": "NFS 客户端看到的此凭据的用户 ID。留空则保留当前值（新凭据会从系统范围中分配一个）。取值 1000 至 2147483646，不能为 65534，且在租户内唯一。",
+    "posixGid": "NFS 客户端看到的组 ID。留空则保留当前值。取值 1000 至 2147483646，不能为 65534。"
   },
   "enum": {
     "principalType": {
@@ -373,7 +380,9 @@
       "passwordHeaders": "密码请求头",
       "accessKeySecret": "访问密钥和私密密钥",
       "accessKeySignature": "访问密钥签名",
-      "adminApiKey": "管理 API 密钥"
+      "adminApiKey": "管理 API 密钥",
+      "clientCertificate": "客户端证书",
+      "kerberos": "Kerberos"
     },
     "permissionType": {
       "permit": "允许",
@@ -426,7 +435,8 @@
       "webSocket": "WebSocket",
       "mcpHttp": "基于 HTTP 的 MCP",
       "mcpTcp": "基于 TCP 的 MCP",
-      "resp": "RESP"
+      "resp": "RESP",
+      "nfs": "NFS"
     },
     "authenticationResult": {
       "none": "无",
@@ -526,7 +536,38 @@
       "snapshotDeleted": "已删除快照",
       "snapshotRolledBack": "已回滚容器",
       "snapshotRestored": "已从快照恢复",
-      "containerCloned": "已克隆容器"
+      "containerCloned": "已克隆容器",
+      "fileProtocolsUpdated": "已更新文件协议",
+      "clientCertificateRegistered": "已注册客户端证书",
+      "clientCertificateUpdated": "已更新客户端证书",
+      "clientCertificateRemoved": "已移除客户端证书",
+      "kerberosRealmCreated": "已创建 Kerberos 领域",
+      "kerberosRealmUpdated": "已更新 Kerberos 领域",
+      "kerberosRealmDeleted": "已删除 Kerberos 领域",
+      "kerberosKeytabUploaded": "已上传密钥表",
+      "kerberosKeytabRemoved": "已移除密钥表",
+      "kerberosPrincipalMapped": "已映射 Kerberos 主体",
+      "kerberosPrincipalUnmapped": "已取消映射 Kerberos 主体",
+      "posixIdsChanged": "已更改 POSIX ID"
+    },
+    "fileAuthMode": {
+      "off": "关闭",
+      "allowed": "允许",
+      "required": "必需"
+    },
+    "kerberosFlavor": {
+      "krb5": "krb5（身份验证）",
+      "krb5i": "krb5i（加完整性）",
+      "krb5p": "krb5p（加保密性）"
+    },
+    "kerberosMappingRule": {
+      "explicit": "仅显式映射",
+      "principalAsEmail": "主体即用户邮箱",
+      "nameAtDomain": "名称加域"
+    },
+    "nfsMethod": {
+      "tls": "双向 TLS",
+      "kerberos": "Kerberos"
     }
   },
   "pages": {
@@ -732,6 +773,15 @@
       "sharedDomainsHidden": "共享的 S3 基础域名由系统管理员在设置中配置，此处不显示。路径样式始终可用；如需虚拟主机域名请联系管理员。",
       "postUploadsOff": "浏览器 POST 上传已关闭 (dataPlane.s3Protocol.postObjectEnabled)，预签名 POST 会被 403 AccessDenied 拒绝。",
       "cardTitle": "租户 {{tenant}} 的 S3"
+    },
+    "fileProtocols": {
+      "summary": "租户的 NFS 客户端如何通过 Warden 接入：使用客户端证书的双向 TLS、Kerberos，或两者兼用。从不接受仅使用 AUTH_SYS。"
+    },
+    "kerberosRealms": {
+      "title": "Kerberos 领域",
+      "summary": "租户的 NFS 客户端出示其票据的领域。每个领域都需要一个密钥表，其中包含客户端挂载的每个主机名的 nfs/ 服务主体。",
+      "noun": "Kerberos 领域",
+      "empty": "此租户中还没有 Kerberos 领域。"
     }
   },
   "home": {
@@ -846,10 +896,14 @@
     "appliedLive": "已立即应用：{{fields}}",
     "sections": {
       "general": "常规",
-      "scripting": "脚本"
+      "scripting": "脚本",
+      "files": "文件",
+      "dataPlane": "数据平面"
     },
     "sectionHelp": {
-      "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要控制器的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用控制器自身的限制。"
+      "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要控制器的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用控制器自身的限制。",
+      "files": "适用于所有租户的 NFS。allowedNfsMethods 列出租户可以开启的方式（tls、kerberos）；未列出的方式对所有租户都会被拒绝。enforceModeBits 除检查 Warden 的权限外还检查 POSIX 模式位。posixIdFirst 和 posixIdLast 是新用户和新凭据分配 POSIX ID 的范围（1000 至 2147483646）。此处的每个字段都会立即生效。",
+      "dataPlane": "Warden 的监听器。dataPlane.nfs 是 NFS 监听器：其主机名、端口、NFS 版本、证书文件和限制需要重启才能生效；serverHostnames 立即生效。rpcBindPort 设为 0 会关闭端口映射器。"
     },
     "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。",
     "s3": {
@@ -1377,5 +1431,165 @@
     "notAllowed": "没有向您的租户提供此策略。请选择其他策略。",
     "notAvailable": "存储目前无法按此策略保存数据。请选择其他策略，或稍后重试。",
     "loadFailed": "无法加载向您的租户提供的策略。"
+  },
+  "fileProtocols": {
+    "nfsTitle": "NFS",
+    "nfsHelp": "在你开启之前一直关闭。每种方式可以是关闭、允许（客户端可以使用）或必需（每个客户端都必须使用）。两者都为必需时，只在双向 TLS 连接内接受 Kerberos 调用。",
+    "enabled": "为此租户开启 NFS",
+    "enabledHelp": "客户端通过 Warden 的 NFS 监听器挂载租户的容器。需要双向 TLS 或 Kerberos。",
+    "tls": "双向 TLS",
+    "tlsHelp": "客户端出示在租户某个凭据上注册的证书（访问控制 > 凭据 > 客户端证书），并以该凭据的身份操作。",
+    "kerberos": "Kerberos",
+    "kerberosHelp": "客户端出示下方某个领域的票据，该票据映射到租户的一个用户。",
+    "tlsNotAllowed": "系统不允许 NFS 使用双向 TLS（files.allowedNfsMethods）。系统管理员可以在 系统 > 设置 中允许。",
+    "kerberosNotAllowed": "系统不允许 NFS 使用 Kerberos（files.allowedNfsMethods）。系统管理员可以在 系统 > 设置 中允许。",
+    "needsMethod": "要开启 NFS，请开启双向 TLS 或 Kerberos：从不接受仅使用 AUTH_SYS。",
+    "minimumFlavor": "接受的最弱 Kerberos 类型",
+    "flavor": "Kerberos 类型",
+    "flavorHelp": "客户端可以使用：{{flavors}}。",
+    "flavorOff": "Kerberos 已关闭。",
+    "current": "已保存：",
+    "on": "开启",
+    "off": "关闭",
+    "listenerOff": "Warden 的 NFS 监听器已关闭（dataPlane.nfs.enabled），因此还没有客户端可以挂载。系统管理员可以在 系统 > 设置 中开启。",
+    "systemTitle": "系统允许的内容",
+    "systemHelp": "由系统管理员在 系统 > 设置 中设定；此处只读。",
+    "listener": "NFS 监听器",
+    "listening": "开启",
+    "notListening": "关闭",
+    "allowedMethods": "租户可以使用的方式",
+    "noMethods": "无",
+    "hostnames": "客户端挂载的主机名",
+    "port": "端口",
+    "posixInvalid": "请输入整数。",
+    "posixRange": "必须介于 1000 和 2147483646 之间。",
+    "posixNobody": "65534 是 nobody 的 ID，不能使用。"
+  },
+  "certificates": {
+    "title": "{{name}} 的客户端证书",
+    "summary": "通过双向 TLS 出示这些证书之一的 NFS 客户端以此凭据的身份操作。证书由其 SHA-256 指纹固定，该指纹在整个系统中唯一。",
+    "privateKeyWarning": "只粘贴证书。切勿粘贴或上传私钥：私钥应留在客户端上。",
+    "empty": "此凭据上还没有客户端证书。",
+    "add": "注册证书",
+    "full": "一个凭据最多可以有 {{count}} 个证书。",
+    "registerTitle": "注册证书",
+    "nameHelp": "可选。留空时使用证书的公用名（CN）。",
+    "pem": "证书（PEM）",
+    "pemPlaceholder": "-----BEGIN CERTIFICATE-----",
+    "pemHelp": "粘贴 PEM 文本，或在下方选择 .pem 或 .crt 文件。",
+    "file": "证书文件",
+    "fileUnreadable": "无法读取该文件。",
+    "pemRequired": "请粘贴证书或选择文件。",
+    "privateKey": "此文本包含私钥。请将其删除，只发送证书。",
+    "notPem": "这不是 PEM 证书（BEGIN CERTIFICATE ... END CERTIFICATE）。",
+    "register": "注册",
+    "registered": "已注册证书。",
+    "thumbprint": "指纹（SHA-256）",
+    "subject": "使用者",
+    "issuer": "颁发者",
+    "validity": "有效期",
+    "validFrom": "自 {{date}}",
+    "validTo": "至 {{date}}",
+    "expired": "已过期",
+    "rename": "重命名",
+    "renameTitle": "重命名证书",
+    "enable": "启用",
+    "enabled": "已启用证书。",
+    "disable": "停用",
+    "disabled": "已停用证书。",
+    "remove": "移除",
+    "removeTitle": "移除证书？",
+    "removeMessage": "从现在起，出示 {{name}} 的 NFS 客户端将被拒绝。",
+    "removed": "已移除证书。"
+  },
+  "kerberos": {
+    "realm": "领域",
+    "realmHelp": "使用大写，例如 CORP.EXAMPLE。之后无法更改，并且一个领域在整个系统中只属于一个租户。",
+    "kdcs": "KDC",
+    "kdcsHelp": "每行一个主机或 主机:端口。留空则通过 DNS 查找。",
+    "kdcsDns": "通过 DNS",
+    "mappingRule": "映射规则",
+    "mappingRuleHelp": "没有显式映射的主体如何找到其用户。机器主体（host/...、nfs/...）只能显式映射。",
+    "mappingDomain": "映射域",
+    "mappingDomainHelp": "用于 名称加域：主体 alice 映射到邮箱为 alice@ 此域 的用户。",
+    "mappingDomainRequired": "名称加域 需要一个映射域。",
+    "deleteDetail": "其密钥表和主体映射会一并删除，其票据将被拒绝。",
+    "keytab": "密钥表",
+    "keytabEntries_one": "{{count}} 个密钥",
+    "keytabEntries_other": "{{count}} 个密钥",
+    "keytabMissing": "无密钥表",
+    "keytabAction": "密钥表",
+    "mapsAction": "主体映射",
+    "keytabTitle": "{{realm}} 的密钥表",
+    "keytabHelp": "Warden 用来接受 {{realm}} 票据的服务密钥表。它必须包含客户端挂载的每个主机名的 nfs/ 主体的 AES 密钥。它以加密方式存储，不会再次显示；只列出其条目，从不显示密钥。",
+    "expected": "客户端将请求的主体：",
+    "keytabStored": "密钥表存储于 {{date}}。",
+    "noKeytab": "未存储密钥表，因此此领域的票据会被拒绝。",
+    "missingPrincipals": "以下主体没有受支持的密钥：{{principals}}。挂载这些主机名的客户端将被拒绝。",
+    "noEntries": "密钥表中没有条目。",
+    "principal": "主体",
+    "keyVersion": "密钥版本",
+    "encryptionType": "加密类型",
+    "supported": "受支持",
+    "unsupported": "不受支持",
+    "uploadKeytab": "上传密钥表",
+    "replaceKeytab": "替换密钥表",
+    "keytabFile": "密钥表文件",
+    "keytabFileHelp": "MIT 格式的密钥表，最大 1 MiB。在浏览器中读取，只发送给 Warden。",
+    "keytab_tooLarge": "密钥表超过 1 MiB。",
+    "keytab_empty": "文件为空。",
+    "upload": "上传",
+    "keytabUploaded": "已存储密钥表。",
+    "removeKeytab": "移除密钥表",
+    "removeKeytabTitle": "移除 {{realm}} 的密钥表？",
+    "removeKeytabMessage": "在上传新的密钥表之前，此领域的票据会被拒绝。",
+    "keytabRemoved": "已移除密钥表。",
+    "mapsTitle": "{{realm}} 的主体映射",
+    "mapsHelp": "显式映射优先于领域的规则（{{rule}}）。一个主体最多映射一次。",
+    "noMaps": "还没有显式映射。",
+    "addMap": "映射主体",
+    "principalPlaceholder": "alice 或 host/client.example",
+    "principalHelp": "不含领域：会自动加上 @{{realm}}。",
+    "principalHasRealm": "请省略领域（从 @ 开始的部分）。",
+    "principalInvalid": "主体不能包含空格。",
+    "map": "映射",
+    "mapped": "已映射主体。",
+    "unmap": "移除映射",
+    "unmapTitle": "移除映射？",
+    "unmapMessage": "{{principal}} 不再映射到其用户。从现在起对其应用领域的规则。",
+    "unmapped": "已移除映射。"
+  },
+  "nfsConnect": {
+    "title": "NFS",
+    "summary": "从 Linux 客户端使用双向 TLS 或 Kerberos 挂载租户的容器。导出路径是容器名称；/ 列出你可以读取的容器。",
+    "noTenant": "未选择租户，因此不显示租户的 NFS 设置。请在顶部栏选择租户。",
+    "notReadable": "只有租户管理员可以查看租户的 NFS 设置；此处显示两种方式。请询问管理员租户使用哪一种。",
+    "unknown": "无法读取租户的 NFS 设置；此处显示两种方式。",
+    "off": "此租户的 NFS 已关闭。租户管理员可以在 访问控制 > 文件协议 中开启。",
+    "openSettings": "打开文件协议",
+    "listenerOff": "Warden 的 NFS 监听器已关闭，因此在系统管理员开启之前挂载会失败。",
+    "container": "容器",
+    "containerPlaceholder": "my-container",
+    "containerHelp": "留空则挂载 /，可看到你能读取的每个容器。",
+    "version": "NFS 版本",
+    "v42": "NFSv4.2",
+    "v3": "NFSv3",
+    "host": "主机名",
+    "server": "服务器 {{host}}，端口 {{port}}。",
+    "authSys": "仅使用 AUTH_SYS 始终会被拒绝。",
+    "tlsTitle": "双向 TLS",
+    "tlsStep1": "在凭据上注册客户端的证书：访问控制 > 凭据，然后在其所在行选择 客户端证书。客户端以该凭据的身份操作。",
+    "tlsStep2": "安装 ktls-utils，并让 tlshd 使用该证书及其私钥（私钥留在客户端上），然后重启 tlshd。",
+    "tlsStep3": "使用 xprtsec=mtls 挂载。",
+    "tlshd": "tlshd 配置",
+    "tlsOff": "此租户的双向 TLS 已关闭。",
+    "kerberosTitle": "Kerberos",
+    "kerberosStep1": "租户管理员在 访问控制 > 文件协议 中注册领域，上传包含 nfs/<host>@REALM 的密钥表，并映射主体（或选择映射规则）。",
+    "kerberosStep2": "在客户端上获取票据并运行 rpc.gssd。",
+    "kerberosStep3": "使用 sec= 加上租户接受的某个类型挂载。",
+    "kerberosClient": "票据和 rpc.gssd",
+    "kerberosOff": "此租户的 Kerberos 已关闭。",
+    "mount": "挂载",
+    "bothRequired": "租户要求两种方式，因此 Kerberos 挂载也在双向 TLS 内进行。"
   }
 }

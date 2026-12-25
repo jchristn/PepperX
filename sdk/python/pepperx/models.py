@@ -5397,6 +5397,8 @@ class FileObject:
 
     - ``object_id``: The object's ID, stable across renames.
     - ``container_name``: The container.
+    - ``path``: The path from the container's root, without a leading ``/`` (one of its names when it is a
+      hard-linked file; empty for the root folder).
     - ``kind``: File, folder, link, or structured value. A kind this SDK does not know stays its string.
     - ``size_bytes``: Size; a structured value's is the length of its serialized form.
     - ``content_type``, ``etag``, ``version_id``: As object reads report them.
@@ -5408,6 +5410,7 @@ class FileObject:
 
     object_id: int = 0
     container_name: str = ""
+    path: str = ""
     kind: FileKind | str = FileKind.FILE
     size_bytes: int = 0
     content_type: str | None = None
@@ -5424,6 +5427,7 @@ class FileObject:
         return FileObject(
             object_id=data.get("ObjectId", 0),
             container_name=data.get("ContainerName", ""),
+            path=data.get("Path", ""),
             kind=_file_kind(data.get("Kind")),
             size_bytes=data.get("SizeBytes", 0),
             content_type=data.get("ContentType"),

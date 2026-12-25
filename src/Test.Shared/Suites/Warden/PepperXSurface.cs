@@ -5,7 +5,8 @@ namespace Test.Shared.Suites.Warden
     /// <summary>
     /// Everything a running PepperX node exposes that Warden must classify (W21.1): REST operations from
     /// <c>/openapi.json</c>, WebSocket operations from <c>WsOperationEnum</c>, MCP tools from <c>tools/list</c>, and
-    /// RESP commands from the P3 catalog and the node's <c>COMMAND LIST</c>. Mutable; built by
+    /// RESP commands from the P3 catalog and the node's <c>COMMAND LIST</c>, and the OpenNFS methods Warden's NFS file
+    /// system implements. Mutable; built by
     /// <see cref="WardenCoverageSuite"/>.
     /// </summary>
     public sealed class PepperXSurface
@@ -29,5 +30,10 @@ namespace Test.Shared.Suites.Warden
         /// RESP commands and subcommands, lower case, subcommands as <c>parent|subcommand</c>. Never null.
         /// </summary>
         public List<string> RespCommands { get; } = new List<string>();
+
+        /// <summary>
+        /// The OpenNFS interface methods Warden's NFS file system implements (FP9.4), by method name. Never null.
+        /// </summary>
+        public List<string> NfsMethods { get; } = new List<string>();
     }
 }

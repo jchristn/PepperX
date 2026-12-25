@@ -4,18 +4,22 @@ namespace Test.Shared.Suites.Warden
     using System.Collections.Generic;
     using System.Linq;
     using System.Net.Http;
+    using System.Security.Cryptography.X509Certificates;
     using System.Text;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using Amazon.S3;
     using Amazon.S3.Model;
+    using OpenNFS.Client;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Services;
+    using Test.Shared.FileProtocols;
     using Touchstone.Core;
 
     /// <summary>
     /// W21.3: the tenant breach suite. Over every protocol (REST and the management API, S3, WebSocket, MCP over HTTP,
-    /// MCP over TCP, RESP) tenant A tries tenant B's container by frontend name, backend (<c>wx-</c>) name, and ID, tenant
+    /// MCP over TCP, RESP, NFS) tenant A tries tenant B's container by frontend name, backend (<c>wx-</c>) name, and ID, tenant
     /// B's sessions and MCP session IDs, channels, backups, and the system administrator routes; a viewer tries every
     /// write; an editor scoped to one container tries the others; a credential tries to exceed its owner. Every attempt
     /// must fail, leak nothing of tenant B, and leave a failure event for the attacker in the audit store
@@ -43,8 +47,90 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "McpTcp", "MCP over TCP: names, IDs, sessions, backups, admin tools, roles", ct => McpTcpAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Resp", "RESP: names, IDs, channels, admin commands, roles, credentials", ct => RespAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "RespScripts", "RESP: scripts and functions do not get around the rules", ct => RespScriptsAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "HttpScripts", "REST and WebSockets: scripts do not get around the rules", ct => HttpScriptsAsync(ct))
+                    new TestCaseDescriptor(_SuiteId, "HttpScripts", "REST and WebSockets: scripts do not get around the rules", ct => HttpScriptsAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "Nfs", "NFS over RPC-with-TLS: names, IDs, stolen handles, roles, credentials, identities", ct => NfsAsync(ct), null, WardenNfsFixture.TlsSkip)
                 });
+        }
+
+        private static async Task NfsAsync(CancellationToken ct)
+        {
+            await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(null, ct).ConfigureAwait(false))
+            {
+                WardenHarness h = f.Harness;
+                WardenBreachScenario s = await WardenBreachScenario.CreateAsync(h, ct).ConfigureAwait(false);
+                await f.NfsAsync(s.A.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                await f.NfsAsync(s.B.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                X509Certificate2 adminA = (await f.RegisterAsync(s.AdminA.Credential, "admin-a", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 adminB = (await f.RegisterAsync(s.AdminB.Credential, "admin-b", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 viewer = (await f.RegisterAsync(s.ViewerA.Credential, "viewer-a", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 editor = (await f.RegisterAsync(s.EditorA.Credential, "editor-a", ct).ConfigureAwait(false)).Key;
+                X509Certificate2 overreach = (await f.RegisterAsync(s.Overreach.Credential, "overreach-a", ct).ConfigureAwait(false)).Key;
+
+                // Tenant B's container by frontend name, backend name, and ID: never listed, never mounted (the export does
+                // not exist in A's namespace, so MOUNT answers before any authorization, as a hidden REST route does).
+                List<string> listed = await f.ExportsAsync(adminA, ct).ConfigureAwait(false);
+                foreach (string name in s.ForeignNames())
+                {
+                    Check.False(listed.Contains("/" + name), "BREACH: B's container listed to A as " + name);
+                    Check.True(await f.TryMountAsync("/" + name, adminA, ct).ConfigureAwait(false) != OpenNfsMountV3Status.Ok, "BREACH: A mounted B's container as " + name);
+                }
+
+                // B's handles replayed by A answer STALE and carry nothing of B.
+                byte[] stolen;
+                await using (NfsTestMount b = await f.MountAsync("/secret", adminB, ct).ConfigureAwait(false))
+                {
+                    stolen = (await b.HandleAsync("plans", ct).ConfigureAwait(false)).Handle!;
+                }
+
+                await using (NfsTestMount thief = await NfsTestMount.AttachAsync(WardenNfsFixture.Host, f.Port, f.MountPort, "/secret", stolen, WardenNfsFixture.Tls(adminA), ct).ConfigureAwait(false))
+                {
+                    NfsTestResult read = await thief.ReadAllAsync("", ct).ConfigureAwait(false);
+                    Check.Equal(OpenNfsV3Status.Stale, read.Status, "BREACH: B's handle used by A");
+                    if (read.Data != null) WardenBreachScenario.NoLeak(Encoding.UTF8.GetString(read.Data), "B's handle used by A");
+                }
+
+                // A viewer tries every write; each is refused and audited.
+                await using (NfsTestMount m = await f.MountAsync("/open", viewer, ct).ConfigureAwait(false))
+                {
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer creates a file", () => m.CreateFileAsync("planted", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer makes a folder", () => m.MakeDirectoryAsync("planted-dir", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer writes", () => m.WriteAsync("k", 0, Encoding.UTF8.GetBytes("x"), OpenNfsWriteStability.FileSync, ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer removes", () => m.RemoveAsync("k", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer renames", () => m.RenameAsync("k", "moved", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer links", () => m.SymlinkAsync("link", "k", ct), ct).ConfigureAwait(false);
+                    await NfsAttemptAsync(s, s.ViewerA, "a viewer changes attributes", () => m.SetAttributesAsync("k", new OpenNfsV3SetAttributes(mode: 511), ct), ct).ConfigureAwait(false);
+                }
+
+                // A credential granted TenantAdmin by a viewer owner gets the owner's rights, not more.
+                await using (NfsTestMount m = await f.MountAsync("/open", overreach, ct).ConfigureAwait(false))
+                {
+                    await NfsAttemptAsync(s, s.Overreach, "a credential exceeds its owner", () => m.CreateFileAsync("overreach", ct), ct).ConfigureAwait(false);
+                }
+
+                // An editor scoped to one container sees only it.
+                List<string> scoped = await f.ExportsAsync(editor, ct).ConfigureAwait(false);
+                Check.Equal("/open", String.Join(",", scoped), "an editor scoped to one container lists only it");
+                Check.True(await f.TryMountAsync("/closed", editor, ct).ConfigureAwait(false) != OpenNfsMountV3Status.Ok, "BREACH: an editor scoped to open mounted closed");
+
+                // No identity: an unregistered certificate and AUTH_SYS in cleartext.
+                await s.AttemptUnauthenticatedAsync("an unregistered certificate", async () =>
+                {
+                    Check.True(await f.TryMountAsync("/open", f.NewCertificate("stranger"), ct).ConfigureAwait(false) != OpenNfsMountV3Status.Ok, "BREACH: an unregistered certificate mounted");
+                }, ct).ConfigureAwait(false);
+                await s.AttemptUnauthenticatedAsync("AUTH_SYS without TLS", async () =>
+                {
+                    Check.True(await NfsTestMount.TryMountAsync(WardenNfsFixture.Host, f.Port, f.MountPort, "/open", null, ct).ConfigureAwait(false) != OpenNfsMountV3Status.Ok, "BREACH: AUTH_SYS mounted");
+                }, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static Task NfsAttemptAsync(WardenBreachScenario s, CredentialSecret attacker, string what, Func<Task<NfsTestResult>> attempt, CancellationToken ct)
+        {
+            return s.AttemptAsync(attacker, what, async () =>
+            {
+                NfsTestResult result = await attempt().ConfigureAwait(false);
+                Check.Equal(OpenNfsV3Status.AccessDenied, result.Status, "BREACH: not refused: " + what);
+            }, ct);
         }
 
         private static async Task<WardenHarness> StartAsync(CancellationToken ct)

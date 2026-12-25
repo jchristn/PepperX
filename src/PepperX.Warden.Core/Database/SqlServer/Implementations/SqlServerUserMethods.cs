@@ -80,6 +80,8 @@ namespace PepperX.Warden.Core.Database.SqlServer.Implementations
             batch.Add(new SqlStatement(SqlServerUserQueries.Cascade5).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(SqlServerUserQueries.Cascade6).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(SqlServerUserQueries.Cascade7).With("guid", id).With("tenantguid", tenantId));
+            batch.Add(new SqlStatement(SqlServerUserQueries.Cascade8).With("guid", id).With("tenantguid", tenantId));
+            batch.Add(new SqlStatement(SqlServerUserQueries.Cascade9).With("guid", id).With("tenantguid", tenantId));
             batch.Add(new SqlStatement(SqlServerUserQueries.Delete).With("guid", id).With("tenantguid", tenantId));
             batch.Add(SqlServerAuthzVersionQueries.IncrementStatement(existing.TenantId));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);

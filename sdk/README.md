@@ -109,6 +109,11 @@ domains, POST uploads, regions, and limits) as a typed object, list the environm
 expose a refused field's name (`DataPlane.S3Protocol.BaseDomains`), and filter audit records by
 `protocol`, `requestType`, and `statusCode` on both the list and the enumerate routes.
 
+For NFS through Warden, the management clients also read and update a tenant's file-protocol settings
+(`/v1.0/tenants/{tenantGuid}/file-protocols`), manage TLS client certificates on credentials, Kerberos realms with
+their keytabs (given as bytes, sent base64) and principal mappings, carry `posixUid` and `posixGid` on users and
+credentials, and type the `files` and `dataPlane.nfs` settings sections.
+
 ## Analytics
 
 Since 0.2.0 every SDK reads the controller's built-in analytics (see [ANALYTICS.md](../docs/ANALYTICS.md)) over

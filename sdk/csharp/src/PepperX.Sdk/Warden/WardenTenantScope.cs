@@ -75,6 +75,16 @@ namespace PepperX.Sdk.Warden
         /// </summary>
         public WardenProtectionPolicyCollection ProtectionPolicies { get; }
 
+        /// <summary>
+        /// The tenant's file-protocol settings (whether it offers NFS, and how NFS clients authenticate).
+        /// </summary>
+        public WardenFileProtocolsClient FileProtocols { get; }
+
+        /// <summary>
+        /// The tenant's Kerberos realms, their service keytabs, and their principal mappings.
+        /// </summary>
+        public WardenKerberosRealmCollection KerberosRealms { get; }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -96,6 +106,8 @@ namespace PepperX.Sdk.Warden
             Audit = new WardenAuditCollection(transport, path + "/audit");
             Containers = new WardenContainerCollection(transport, path);
             ProtectionPolicies = new WardenProtectionPolicyCollection(transport, path);
+            FileProtocols = new WardenFileProtocolsClient(transport, path);
+            KerberosRealms = new WardenKerberosRealmCollection(transport, path);
         }
 
         #endregion

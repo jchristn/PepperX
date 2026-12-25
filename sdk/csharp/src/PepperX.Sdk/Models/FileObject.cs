@@ -21,6 +21,12 @@ namespace PepperX.Sdk.Models
         public string ContainerName { get; set; } = String.Empty;
 
         /// <summary>
+        /// The object's path from the container's root, without a leading '/'; one of its names when it is a hard-linked
+        /// file, and empty for the root folder.
+        /// </summary>
+        public string Path { get; set; } = String.Empty;
+
+        /// <summary>
         /// What the object is.
         /// </summary>
         public FileKindEnum Kind { get; set; } = FileKindEnum.File;

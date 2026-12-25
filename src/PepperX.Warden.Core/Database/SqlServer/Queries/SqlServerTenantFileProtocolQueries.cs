@@ -1,0 +1,18 @@
+namespace PepperX.Warden.Core.Database.SqlServer.Queries
+{
+    /// <summary>
+    /// SQL Server SQL for <c>tenantfileprotocols</c> (FILE_PROTOCOLS_PLAN.md FP9). Parameters are named after columns.
+    /// </summary>
+    public static class SqlServerTenantFileProtocolQueries
+    {
+        /// <summary>
+        /// A tenant's settings.
+        /// </summary>
+        public const string Select = "SELECT tenantguid, nfsenabled, nfstls, nfskerberos, nfskerberosminimum, createdutc, lastupdateutc FROM tenantfileprotocols WHERE tenantguid = @tenantguid";
+
+        /// <summary>
+        /// Create or replace a tenant's settings.
+        /// </summary>
+        public const string Upsert = "MERGE tenantfileprotocols WITH (HOLDLOCK) AS t USING (SELECT @tenantguid AS tenantguid) AS s ON t.tenantguid = s.tenantguid WHEN MATCHED THEN UPDATE SET nfsenabled = @nfsenabled, nfstls = @nfstls, nfskerberos = @nfskerberos, nfskerberosminimum = @nfskerberosminimum, lastupdateutc = @lastupdateutc WHEN NOT MATCHED THEN INSERT (tenantguid, nfsenabled, nfstls, nfskerberos, nfskerberosminimum, createdutc, lastupdateutc) VALUES (@tenantguid, @nfsenabled, @nfstls, @nfskerberos, @nfskerberosminimum, @createdutc, @lastupdateutc);";
+    }
+}

@@ -31,6 +31,14 @@ presigned URLs, and presigned POSTs; the same dialog opens from "S3 connection" 
 Settings has an S3 card for `dataPlane.s3Protocol`. `src/warden/s3.js` holds the snippets, endpoints, and the S3
 request types and status codes the Audit and Request history filters offer.
 
+NFS through Warden (FP9): Access > File protocols turns NFS on for the active tenant, sets mutual TLS and Kerberos each
+to off, allowed, or required (a method the system does not allow is disabled, and AUTH_SYS alone is never accepted),
+chooses the weakest Kerberos flavor, and manages Kerberos realms with their keytabs and principal mappings. "Client
+certificates" on a credential registers the certificates NFS clients present over mutual TLS (never a private key).
+Users and credentials show and take POSIX user and group IDs. Data > Connect has an NFS card with mount commands for
+both methods, and System > Settings explains the `files` and `dataPlane.nfs` sections. `src/warden/fileProtocols.js`
+holds the rules, the keytab reading, and the mount commands.
+
 Storage (ST18, ST24): system administrators get Cluster (controllers and storage nodes) and Storage (overview, volumes,
 policies, jobs, rebalance), the PepperX pages through Warden's data plane. Storage > Policies also publishes a protection
 policy to no tenant, to all, or to chosen ones. Whoever may update a container chooses its protection on Data > Containers,

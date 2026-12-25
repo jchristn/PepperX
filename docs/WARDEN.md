@@ -60,6 +60,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | RESP data plane (W12) | Built: see [Through Warden](RESP_API.md#through-warden) in `RESP_API.md` |
 | MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md`. A session's controller is shared between replicas through the shared state store (W10.5), and replies the controller streams are rewritten event by event |
 | MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
+| NFS data plane (FP9) | Built with client certificates, off by default: see [`WARDEN_NFS.md`](WARDEN_NFS.md). Kerberos tickets wait for OpenNFS 0.4.0 |
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Controller status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |
 | Failover drills under load (W14.7) | Run on 2026-12-16: see [Failover drills](#failover-drills) |
@@ -1473,6 +1474,7 @@ and use any data port: REST, S3, WebSockets, MCP over HTTP, RESP, or MCP over TC
 ## See also
 
 - [`WARDEN_REST_API.md`](WARDEN_REST_API.md): every management route, with examples
+- [`WARDEN_NFS.md`](WARDEN_NFS.md): NFS through Warden
 - [`archive/WARDEN_PLAN.md`](../archive/WARDEN_PLAN.md): decisions D1 to D18, every work item, and the progress logs
 - [`HIGH_AVAILABILITY.md`](HIGH_AVAILABILITY.md#behind-warden): the PepperX cluster Warden sits in front of, and how the Warden tier fails over
 - [`RESP_API.md`](RESP_API.md#through-warden): RESP through Warden, and `PEPPERX.SELECT`, which Warden uses to reach containers by name

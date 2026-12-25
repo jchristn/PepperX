@@ -1,12 +1,14 @@
 /**
  * Typed client for PepperX.Warden's management API (accounts, administrators, tenants, users, credentials, roles,
- * permissions, assignments, sessions, audit, request history, the container registry, and settings).
+ * permissions, assignments, sessions, audit, request history, the container registry, file protocols (NFS settings,
+ * client certificates, Kerberos realms), and settings).
  *
  * The management API listens on its own port (9000 by default), separate from Warden's data-plane ports. It accepts
  * every authentication mode of {@link PepperXAuthOptions} plus an administrator API key (`x-api-key`).
  */
 
 import { PepperXAuthenticator, TokenRoutes, toTokenDetails, type PepperXAuthOptions, type TokenDetails, type TokenResult } from './auth.js';
+import { bytesToBase64 } from './base64.js';
 import { PepperXError, errorTypeForStatus } from './errors.js';
 import type { ApiError } from './types.js';
 import type {
@@ -17,6 +19,8 @@ import type {
   WardenAuditListQuery,
   WardenAuditQuery,
   WardenAuditRecord,
+  WardenClientCertificate,
+  WardenClientCertificateRequest,
   WardenContainer,
   WardenCredential,
   WardenCredentialRequest,
@@ -27,8 +31,16 @@ import type {
   WardenEnumerationQuery,
   WardenFieldError,
   WardenEnumerationResult,
+  WardenFilesSettings,
+  WardenFilesSettingsUpdate,
   WardenHealth,
+  WardenKerberosPrincipalMap,
+  WardenKerberosPrincipalMapRequest,
+  WardenKerberosRealm,
+  WardenKerberosRealmRequest,
   WardenListQuery,
+  WardenNfsSettings,
+  WardenNfsSettingsUpdate,
   WardenPermission,
   WardenPermissionRequest,
   WardenReadiness,
@@ -49,6 +61,8 @@ import type {
   WardenSession,
   WardenSettingsUpdateResult,
   WardenTenant,
+  WardenTenantFileProtocols,
+  WardenTenantFileProtocolsRequest,
   WardenTenantNukeResult,
   WardenTenantProtectionPolicy,
   WardenTenantRequest,
@@ -240,6 +254,50 @@ export function toS3ProtocolSettings(data: Record<string, any>): WardenS3Protoco
   };
 }
 
+/** Map `files` from Warden's settings, with Warden's defaults for missing fields. */
+export function toFilesSettings(data: Record<string, any>): WardenFilesSettings {
+  return {
+    allowedNfsMethods: Array.isArray(data.allowedNfsMethods) ? data.allowedNfsMethods.map(String) : ['tls', 'kerberos'],
+    enforceModeBits: data.enforceModeBits === true,
+    posixIdFirst: typeof data.posixIdFirst === 'number' ? data.posixIdFirst : 100000,
+    posixIdLast: typeof data.posixIdLast === 'number' ? data.posixIdLast : 2147483646,
+  };
+}
+
+/** Map `dataPlane.nfs` from Warden's settings, with Warden's defaults for missing fields. */
+export function toNfsSettings(data: Record<string, any>): WardenNfsSettings {
+  const number = (value: unknown, fallback: number): number => (typeof value === 'number' ? value : fallback);
+  const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+  const proxy = (data.proxyProtocol ?? {}) as Record<string, any>;
+  return {
+    enabled: data.enabled === true,
+    hostname: typeof data.hostname === 'string' ? data.hostname : '*',
+    serverHostnames: Array.isArray(data.serverHostnames) ? data.serverHostnames.map(String) : [],
+    port: number(data.port, 2049),
+    mountPort: number(data.mountPort, 20048),
+    lockManagerPort: number(data.lockManagerPort, 32803),
+    rpcBindPort: number(data.rpcBindPort, 111),
+    enableV3: data.enableV3 !== false,
+    enableV40: data.enableV40 !== false,
+    enableV41: data.enableV41 !== false,
+    enableV42: data.enableV42 !== false,
+    pemCertificateFile: text(data.pemCertificateFile),
+    pemPrivateKeyFile: text(data.pemPrivateKeyFile),
+    clientCaPemFile: text(data.clientCaPemFile),
+    requireTls: data.requireTls === true,
+    maxConnections: number(data.maxConnections, 1024),
+    maxIoBytes: number(data.maxIoBytes, 1048576),
+    attributeCacheMs: number(data.attributeCacheMs, 1000),
+    nodeTimeoutMs: number(data.nodeTimeoutMs, 30000),
+    nodeConnections: number(data.nodeConnections, 64),
+    proxyProtocol: {
+      enabled: proxy.enabled === true,
+      trustedProxies: Array.isArray(proxy.trustedProxies) ? proxy.trustedProxies.map(String) : [],
+      headerTimeoutMs: number(proxy.headerTimeoutMs, 5000),
+    },
+  };
+}
+
 /**
  * Walk every page of an enumeration, following `continuationToken`. Stops on `endOfResults`, a missing or repeated
  * token, or an empty page, so it never loops forever.
@@ -428,8 +486,21 @@ export class WardenUserCollection extends WardenCollection<WardenUser, WardenUse
   }
 }
 
+/**
+ * The TLS client certificates of one credential (`/v1.0/tenants/{tenantId}/credentials/{credentialId}/certificates`),
+ * for NFS over RPC-with-TLS. Create needs `certificatePem` (a certificate, never a private key); update changes only
+ * `name` and `active`. At most 16 per credential; a thumbprint registered anywhere is refused with 409.
+ */
+export class WardenClientCertificateCollection extends WardenCollection<WardenClientCertificate, WardenClientCertificateRequest> {}
+
 /** A tenant's credentials. Create and rotate return the secret key, which is never shown again. */
 export class WardenCredentialCollection extends WardenCollection<WardenCredential, WardenCredentialRequest, WardenCredentialSecret> {
+  /** The TLS client certificates registered on a credential. Sends no request. */
+  certificates(credentialId: string): WardenClientCertificateCollection {
+    if (!credentialId) throw new TypeError('credentialId is required');
+    return new WardenClientCertificateCollection(this.transport, `${this.path}/${enc(credentialId)}/certificates`);
+  }
+
   /** Issue a new secret key for a credential; the old one stops working. */
   rotate(credentialId: string): Promise<WardenCredentialSecret> {
     return this.transport.json<WardenCredentialSecret>('POST', `${this.path}/${enc(credentialId)}/rotate`);
@@ -502,6 +573,79 @@ export class WardenContainerCollection extends WardenReadCollection<WardenContai
 
 /** The protection policies a tenant may choose (`/v1.0/tenants/{id}/protection-policies`). */
 export class WardenProtectionPolicyCollection extends WardenListCollection<WardenTenantProtectionPolicy> {}
+
+/** A tenant's file-protocol settings (`/v1.0/tenants/{tenantId}/file-protocols`). */
+export class WardenFileProtocols {
+  /** @internal */
+  constructor(
+    private readonly transport: WardenTransport,
+    /** The settings' path, for example `/v1.0/tenants/ten_1/file-protocols`. */
+    readonly path: string,
+  ) {}
+
+  /** The tenant's NFS settings and what the system allows (`GET`). */
+  get(): Promise<WardenTenantFileProtocols> {
+    return this.transport.json<WardenTenantFileProtocols>('GET', this.path);
+  }
+
+  /**
+   * Change the tenant's NFS settings (`PUT`); fields left unset keep their values.
+   * @throws {WardenError} `BadRequest` (400) when NFS would be on with only AUTH_SYS, or a method the system does not
+   * allow would be turned on.
+   */
+  update(request: WardenTenantFileProtocolsRequest): Promise<WardenTenantFileProtocols> {
+    const body: Record<string, unknown> = {};
+    if (request?.nfs) body.nfs = wardenRequestBody(request.nfs);
+    return this.transport.json<WardenTenantFileProtocols>('PUT', this.path, body);
+  }
+}
+
+/** The principal mappings of one Kerberos realm (`.../kerberos-realms/{realmId}/principals`); there is no update. */
+export class WardenKerberosPrincipalMapCollection extends WardenReadCollection<WardenKerberosPrincipalMap> {
+  /**
+   * Map a principal (without its realm) to a user (`PUT`).
+   * @throws {WardenError} `Conflict` (409) when the principal is mapped already, `NotFound` (404) for an unknown user.
+   */
+  create(request: WardenKerberosPrincipalMapRequest): Promise<WardenKerberosPrincipalMap> {
+    return this.transport.json<WardenKerberosPrincipalMap>('PUT', this.path, wardenRequestBody(request));
+  }
+
+  /** Remove a mapping. Throws {@link WardenError} when it does not exist. */
+  delete(mapId: string): Promise<void> {
+    return this.transport.empty('DELETE', `${this.path}/${enc(mapId)}`);
+  }
+}
+
+/**
+ * A tenant's Kerberos realms (`/v1.0/tenants/{tenantId}/kerberos-realms`), with the service keytab and principal
+ * mappings. The keytab is never returned; a realm lists its entries instead.
+ */
+export class WardenKerberosRealmCollection extends WardenCollection<WardenKerberosRealm, WardenKerberosRealmRequest> {
+  /**
+   * Upload the realm's service keytab (`PUT .../keytab`, sent base64-encoded). An MIT keytab of at most 1 MiB that
+   * holds an AES key of an `nfs/` principal of the realm; it replaces any earlier keytab.
+   */
+  uploadKeytab(realmId: string, keytab: Uint8Array | ArrayBuffer): Promise<WardenKerberosRealm> {
+    const bytes = keytab instanceof Uint8Array ? keytab : new Uint8Array(keytab);
+    return this.uploadKeytabBase64(realmId, bytesToBase64(bytes));
+  }
+
+  /** Upload the realm's service keytab already encoded as base64. */
+  uploadKeytabBase64(realmId: string, keytabBase64: string): Promise<WardenKerberosRealm> {
+    return this.transport.json<WardenKerberosRealm>('PUT', `${this.path}/${enc(realmId)}/keytab`, { keytabBase64 });
+  }
+
+  /** Remove the realm's service keytab (`DELETE .../keytab`). */
+  removeKeytab(realmId: string): Promise<void> {
+    return this.transport.empty('DELETE', `${this.path}/${enc(realmId)}/keytab`);
+  }
+
+  /** The principal mappings of a realm. Sends no request. */
+  principals(realmId: string): WardenKerberosPrincipalMapCollection {
+    if (!realmId) throw new TypeError('realmId is required');
+    return new WardenKerberosPrincipalMapCollection(this.transport, `${this.path}/${enc(realmId)}/principals`);
+  }
+}
 
 /** Request history (`/v1.0/api/request-history`). */
 export class WardenRequestHistoryCollection {
@@ -585,6 +729,10 @@ export class WardenTenantScope {
   readonly containers: WardenContainerCollection;
   /** The protection policies the tenant may choose for its containers. */
   readonly protectionPolicies: WardenProtectionPolicyCollection;
+  /** The tenant's file-protocol (NFS) settings. */
+  readonly fileProtocols: WardenFileProtocols;
+  /** The tenant's Kerberos realms, keytabs, and principal mappings. */
+  readonly kerberosRealms: WardenKerberosRealmCollection;
 
   /** @internal */
   constructor(
@@ -605,6 +753,8 @@ export class WardenTenantScope {
     this.audit = new WardenAuditCollection(transport, base + '/audit');
     this.containers = new WardenContainerCollection(transport, base + '/containers');
     this.protectionPolicies = new WardenProtectionPolicyCollection(transport, base + '/protection-policies');
+    this.fileProtocols = new WardenFileProtocols(transport, base + '/file-protocols');
+    this.kerberosRealms = new WardenKerberosRealmCollection(transport, base + '/kerberos-realms');
   }
 }
 
@@ -834,6 +984,39 @@ export class WardenManagementClient {
    */
   updateS3ProtocolSettings(update: WardenS3ProtocolSettingsUpdate): Promise<WardenSettingsUpdateResult> {
     return this.updateSettings({ dataPlane: { s3Protocol: wardenRequestBody(update) } });
+  }
+
+  /** The file-protocol settings (`files` of `GET /v1.0/settings`). */
+  async getFilesSettings(): Promise<WardenFilesSettings> {
+    const settings = await this.getSettings();
+    return toFilesSettings((settings.files ?? {}) as Record<string, unknown>);
+  }
+
+  /**
+   * Change the file-protocol settings (`PUT /v1.0/settings` with `{"files":{...}}`); only the fields set are sent, and
+   * the section applies live.
+   * @throws {WardenError} `InvalidSettings` (400) for a refused value; {@link WardenError.fieldErrors} names the field.
+   */
+  updateFilesSettings(update: WardenFilesSettingsUpdate): Promise<WardenSettingsUpdateResult> {
+    return this.updateSettings({ files: wardenRequestBody(update) });
+  }
+
+  /** The NFS listener's settings (`dataPlane.nfs` of `GET /v1.0/settings`). */
+  async getNfsSettings(): Promise<WardenNfsSettings> {
+    const settings = await this.getSettings();
+    const dataPlane = (settings.dataPlane ?? {}) as Record<string, unknown>;
+    return toNfsSettings((dataPlane.nfs ?? {}) as Record<string, unknown>);
+  }
+
+  /**
+   * Change the NFS listener's settings (`PUT /v1.0/settings` with `{"dataPlane":{"nfs":{...}}}`); only the fields set
+   * are sent. Everything but `serverHostnames` needs a restart.
+   * @throws {WardenError} `InvalidSettings` (400) for a refused value; {@link WardenError.fieldErrors} names the field.
+   */
+  updateNfsSettings(update: WardenNfsSettingsUpdate): Promise<WardenSettingsUpdateResult> {
+    const nfs = wardenRequestBody(update);
+    if (update.proxyProtocol) nfs.proxyProtocol = wardenRequestBody(update.proxyProtocol);
+    return this.updateSettings({ dataPlane: { nfs } });
   }
 
   /** Ask Warden to drain and exit (`POST /v1.0/restart`); a supervisor is expected to start it again. */

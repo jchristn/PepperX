@@ -82,6 +82,11 @@ namespace PepperX.Warden.Core.Database.Sqlite.Implementations
             batch.Add(new SqlStatement(SqliteTenantQueries.Cascade10).With("guid", id));
             batch.Add(new SqlStatement(SqliteTenantQueries.Cascade11).With("guid", id));
             batch.Add(new SqlStatement(SqliteTenantQueries.Cascade12).With("guid", id));
+            batch.Add(new SqlStatement(SqliteTenantQueries.Cascade13).With("guid", id));
+            batch.Add(new SqlStatement(SqliteTenantQueries.Cascade14).With("guid", id));
+            batch.Add(new SqlStatement(SqliteTenantQueries.Cascade15).With("guid", id));
+            batch.Add(new SqlStatement(SqliteTenantQueries.Cascade16).With("guid", id));
+            batch.Add(new SqlStatement(SqliteTenantQueries.Cascade17).With("guid", id));
             batch.Add(new SqlStatement(SqliteTenantQueries.Delete).With("guid", id));
             batch.Add(SqliteAuthzVersionQueries.IncrementStatement(existing.Id));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);

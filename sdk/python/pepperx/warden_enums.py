@@ -125,6 +125,7 @@ class WardenProtocol(_CaseInsensitiveEnum):
     MCP_HTTP = "mcpHttp"
     MCP_TCP = "mcpTcp"
     RESP = "resp"
+    NFS = "nfs"
 
 
 class WardenContainerState(_CaseInsensitiveEnum):
@@ -219,6 +220,18 @@ class WardenAuditEventType(_CaseInsensitiveEnum):
     CONTAINER_POLICY_CHANGED = "containerPolicyChanged"
     PROTECTION_POLICY_PUBLISHED = "protectionPolicyPublished"
     STORAGE_NODE_STATE_CHANGED = "storageNodeStateChanged"
+    FILE_PROTOCOLS_UPDATED = "fileProtocolsUpdated"
+    CLIENT_CERTIFICATE_REGISTERED = "clientCertificateRegistered"
+    CLIENT_CERTIFICATE_UPDATED = "clientCertificateUpdated"
+    CLIENT_CERTIFICATE_REMOVED = "clientCertificateRemoved"
+    KERBEROS_REALM_CREATED = "kerberosRealmCreated"
+    KERBEROS_REALM_UPDATED = "kerberosRealmUpdated"
+    KERBEROS_REALM_DELETED = "kerberosRealmDeleted"
+    KERBEROS_KEYTAB_UPLOADED = "kerberosKeytabUploaded"
+    KERBEROS_KEYTAB_REMOVED = "kerberosKeytabRemoved"
+    KERBEROS_PRINCIPAL_MAPPED = "kerberosPrincipalMapped"
+    KERBEROS_PRINCIPAL_UNMAPPED = "kerberosPrincipalUnmapped"
+    POSIX_IDS_CHANGED = "posixIdsChanged"
 
 
 class WardenAuthScheme(_CaseInsensitiveEnum):
@@ -230,6 +243,40 @@ class WardenAuthScheme(_CaseInsensitiveEnum):
     ACCESS_KEY_SECRET = "accessKeySecret"
     ACCESS_KEY_SIGNATURE = "accessKeySignature"
     ADMIN_API_KEY = "adminApiKey"
+    CLIENT_CERTIFICATE = "clientCertificate"
+    KERBEROS = "kerberos"
+
+
+class WardenFileAuthMode(_CaseInsensitiveEnum):
+    """Whether a tenant accepts an NFS authentication method: not at all, as one choice, or as the only one."""
+
+    OFF = "off"
+    ALLOWED = "allowed"
+    REQUIRED = "required"
+
+
+class WardenKerberosFlavor(_CaseInsensitiveEnum):
+    """An RPCSEC_GSS Kerberos flavor: authentication only, with integrity, or with privacy (encryption)."""
+
+    KRB5 = "krb5"
+    KRB5I = "krb5i"
+    KRB5P = "krb5p"
+
+
+class WardenNfsAuthMethod(_CaseInsensitiveEnum):
+    """An NFS authentication method: mutual TLS with a registered client certificate, or Kerberos."""
+
+    TLS = "tls"
+    KERBEROS = "kerberos"
+
+
+class WardenPrincipalMappingRule(_CaseInsensitiveEnum):
+    """How a Kerberos realm maps a principal to a user: by explicit mapping only, by taking the principal as the
+    user's email, or as ``name@mappingDomain``."""
+
+    EXPLICIT = "explicit"
+    PRINCIPAL_AS_EMAIL = "principalAsEmail"
+    NAME_AT_DOMAIN = "nameAtDomain"
 
 
 class WardenAuthenticationResult(_CaseInsensitiveEnum):

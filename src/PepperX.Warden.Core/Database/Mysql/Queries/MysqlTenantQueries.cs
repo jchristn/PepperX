@@ -42,8 +42,9 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
 
         /// <summary>
         /// Every tenant whose name, ignoring case, is shared with another tenant (UT-11), in name order.
+        /// Grouped in a derived table: MySQL rewrites IN over a GROUP BY into a form only_full_group_by refuses.
         /// </summary>
-        public const string ReadDuplicateNames = "SELECT guid, accountguid, parentguid, name, region, s3basedomain, restbasedomain, isprotected, active, createdutc, lastupdateutc FROM tenants WHERE LOWER(name) IN (SELECT LOWER(name) FROM tenants GROUP BY LOWER(name) HAVING COUNT(*) > 1) ORDER BY LOWER(name), createdutc, id";
+        public const string ReadDuplicateNames = "SELECT guid, accountguid, parentguid, name, region, s3basedomain, restbasedomain, isprotected, active, createdutc, lastupdateutc FROM tenants WHERE LOWER(name) IN (SELECT d.lowername FROM (SELECT LOWER(name) AS lowername, COUNT(*) AS total FROM tenants GROUP BY LOWER(name)) d WHERE d.total > 1) ORDER BY LOWER(name), createdutc, id";
 
         /// <summary>
         /// Cascade step 0 of a delete (children before parents).
@@ -109,6 +110,31 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
         /// Cascade step 12 of a delete (children before parents).
         /// </summary>
         public const string Cascade12 = "DELETE FROM users WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Cascade step 13 of a delete: clientcertificates (FP9).
+        /// </summary>
+        public const string Cascade13 = "DELETE FROM clientcertificates WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Cascade step 14 of a delete: kerberosprincipalmaps (FP9).
+        /// </summary>
+        public const string Cascade14 = "DELETE FROM kerberosprincipalmaps WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Cascade step 15 of a delete: kerberosrealms (FP9).
+        /// </summary>
+        public const string Cascade15 = "DELETE FROM kerberosrealms WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Cascade step 16 of a delete: tenantfileprotocols (FP9).
+        /// </summary>
+        public const string Cascade16 = "DELETE FROM tenantfileprotocols WHERE tenantguid = @guid";
+
+        /// <summary>
+        /// Cascade step 17 of a delete: posixidcounters (FP9).
+        /// </summary>
+        public const string Cascade17 = "DELETE FROM posixidcounters WHERE tenantguid = @guid";
 
         /// <summary>
         /// Purge step 0 (tables outside the identity cascade): RESP index mappings.

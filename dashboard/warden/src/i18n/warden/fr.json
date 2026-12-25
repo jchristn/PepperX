@@ -120,6 +120,7 @@
     "storagePolicies": "Politiques",
     "storageJobs": "Tâches",
     "storageRebalance": "Rééquilibrage",
+    "fileProtocols": "Protocoles de fichiers",
     "jobs": "Tâches"
   },
   "auth": {
@@ -222,7 +223,8 @@
     "nukeUser": "Purger l'utilisateur",
     "setRespIndex": "Définir l'index RESP",
     "reconcile": "Réconcilier maintenant",
-    "s3Connect": "Connexion S3"
+    "s3Connect": "Connexion S3",
+    "clientCertificates": "Certificats client"
   },
   "confirm": {
     "deleteTitle": "Supprimer : {{noun}} ?",
@@ -336,7 +338,9 @@
     "container": "Conteneur",
     "s3Endpoint": "Point de terminaison S3",
     "statusDescription": "Description de l'état",
-    "details": "Détails"
+    "details": "Détails",
+    "posixUid": "ID utilisateur POSIX",
+    "posixGid": "ID de groupe POSIX"
   },
   "help": {
     "accountId": "Le compte auquel appartient ce locataire. Laissez vide pour utiliser le compte par défaut.",
@@ -353,7 +357,10 @@
     "permissionId": "L'ID de l'autorisation à accorder.",
     "roleIdOrName": "Indiquez un ID de rôle, ou laissez vide et indiquez le nom du rôle.",
     "resourceId": "Uniquement pour la portée Ressource : l'ID du conteneur ou d'une autre ressource.",
-    "s3BaseDomain": "Les requêtes S3 en hôte virtuel vers <bucket>.<domain> faites avec les identifiants de ce locataire visent le bucket de ce locataire. Nécessite un nom DNS générique pointant vers Warden."
+    "s3BaseDomain": "Les requêtes S3 en hôte virtuel vers <bucket>.<domain> faites avec les identifiants de ce locataire visent le bucket de ce locataire. Nécessite un nom DNS générique pointant vers Warden.",
+    "posixUidUser": "L'ID utilisateur que les clients NFS voient pour cet utilisateur. Laissez vide pour garder l'actuel (un nouvel utilisateur en reçoit un dans la plage du système). De 1000 à 2147483646, pas 65534, et unique dans le locataire.",
+    "posixUidCredential": "L'ID utilisateur que les clients NFS voient pour cet identifiant. Laissez vide pour garder l'actuel (un nouvel identifiant en reçoit un dans la plage du système). De 1000 à 2147483646, pas 65534, et unique dans le locataire.",
+    "posixGid": "L'ID de groupe que voient les clients NFS. Laissez vide pour garder l'actuel. De 1000 à 2147483646, pas 65534."
   },
   "enum": {
     "principalType": {
@@ -373,7 +380,9 @@
       "passwordHeaders": "En-têtes de mot de passe",
       "accessKeySecret": "Clé d'accès et secret",
       "accessKeySignature": "Signature par clé d'accès",
-      "adminApiKey": "Clé d'API d'administration"
+      "adminApiKey": "Clé d'API d'administration",
+      "clientCertificate": "Certificat client",
+      "kerberos": "Kerberos"
     },
     "permissionType": {
       "permit": "Autoriser",
@@ -426,7 +435,8 @@
       "webSocket": "WebSocket",
       "mcpHttp": "MCP sur HTTP",
       "mcpTcp": "MCP sur TCP",
-      "resp": "RESP"
+      "resp": "RESP",
+      "nfs": "NFS"
     },
     "authenticationResult": {
       "none": "Aucun",
@@ -526,7 +536,38 @@
       "snapshotDeleted": "Instantané supprimé",
       "snapshotRolledBack": "Retour arrière d'un conteneur",
       "snapshotRestored": "Instantané restauré",
-      "containerCloned": "Conteneur cloné"
+      "containerCloned": "Conteneur cloné",
+      "fileProtocolsUpdated": "Protocoles de fichiers mis à jour",
+      "clientCertificateRegistered": "Certificat client enregistré",
+      "clientCertificateUpdated": "Certificat client mis à jour",
+      "clientCertificateRemoved": "Certificat client retiré",
+      "kerberosRealmCreated": "Royaume Kerberos créé",
+      "kerberosRealmUpdated": "Royaume Kerberos mis à jour",
+      "kerberosRealmDeleted": "Royaume Kerberos supprimé",
+      "kerberosKeytabUploaded": "Keytab envoyé",
+      "kerberosKeytabRemoved": "Keytab retiré",
+      "kerberosPrincipalMapped": "Principal Kerberos associé",
+      "kerberosPrincipalUnmapped": "Association de principal Kerberos retirée",
+      "posixIdsChanged": "ID POSIX modifiés"
+    },
+    "fileAuthMode": {
+      "off": "Désactivé",
+      "allowed": "Autorisé",
+      "required": "Obligatoire"
+    },
+    "kerberosFlavor": {
+      "krb5": "krb5 (authentification)",
+      "krb5i": "krb5i (plus intégrité)",
+      "krb5p": "krb5p (plus confidentialité)"
+    },
+    "kerberosMappingRule": {
+      "explicit": "Associations explicites uniquement",
+      "principalAsEmail": "Le principal est l'e-mail de l'utilisateur",
+      "nameAtDomain": "Nom dans un domaine"
+    },
+    "nfsMethod": {
+      "tls": "TLS mutuel",
+      "kerberos": "Kerberos"
     }
   },
   "pages": {
@@ -732,6 +773,15 @@
       "sharedDomainsHidden": "Les domaines de base S3 partagés sont définis par un administrateur système dans Paramètres et ne sont pas affichés ici. Le style chemin fonctionne toujours ; demandez un domaine d'hôte virtuel à l'administrateur.",
       "postUploadsOff": "Les envois POST depuis le navigateur sont désactivés (dataPlane.s3Protocol.postObjectEnabled) : un POST présigné est refusé avec 403 AccessDenied.",
       "cardTitle": "S3 du locataire {{tenant}}"
+    },
+    "fileProtocols": {
+      "summary": "Comment les clients NFS du locataire entrent via Warden : TLS mutuel avec un certificat client, Kerberos, ou les deux. AUTH_SYS seul n'est jamais accepté."
+    },
+    "kerberosRealms": {
+      "title": "Royaumes Kerberos",
+      "summary": "Les royaumes dont les clients NFS du locataire présentent les tickets. Chacun a besoin d'un keytab avec le principal de service nfs/ de chaque nom d'hôte que les clients montent.",
+      "noun": "royaume Kerberos",
+      "empty": "Aucun royaume Kerberos dans ce locataire pour l'instant."
     }
   },
   "home": {
@@ -846,10 +896,14 @@
     "appliedLive": "Appliqué immédiatement : {{fields}}",
     "sections": {
       "general": "Général",
-      "scripting": "Scripts"
+      "scripting": "Scripts",
+      "files": "Fichiers",
+      "dataPlane": "Plan de données"
     },
     "sectionHelp": {
-      "scripting": "Scripts Lua et fonctions via RESP, ainsi que scripts et appels de fonctions via REST et WebSockets, qui nécessitent aussi le paramètre Resp.Scripting.AllowOnCommandInterface du contrôleur. MCP n'exécute aucun script. Tant que enabled est désactivé, Warden refuse toutes les commandes de script. Chaque champ s'applique immédiatement. 0 dans maxConcurrentPerTenant ou maxDurationMs signifie la limite du contrôleur."
+      "scripting": "Scripts Lua et fonctions via RESP, ainsi que scripts et appels de fonctions via REST et WebSockets, qui nécessitent aussi le paramètre Resp.Scripting.AllowOnCommandInterface du contrôleur. MCP n'exécute aucun script. Tant que enabled est désactivé, Warden refuse toutes les commandes de script. Chaque champ s'applique immédiatement. 0 dans maxConcurrentPerTenant ou maxDurationMs signifie la limite du contrôleur.",
+      "files": "NFS pour tous les locataires. allowedNfsMethods liste les méthodes que les locataires peuvent activer (tls, kerberos) ; une méthode absente est refusée pour tous. enforceModeBits vérifie les bits de mode POSIX en plus des autorisations de Warden. posixIdFirst et posixIdLast forment la plage dans laquelle les nouveaux utilisateurs et identifiants reçoivent leurs ID POSIX (de 1000 à 2147483646). Chaque champ ici s'applique immédiatement.",
+      "dataPlane": "Les écouteurs de Warden. dataPlane.nfs est l'écouteur NFS : ses noms d'hôte, ports, versions NFS, fichiers de certificat et limites demandent un redémarrage ; serverHostnames s'applique immédiatement. rpcBindPort 0 désactive le mappeur de ports."
     },
     "notPersisted": "Appliqué au serveur en cours d'exécution, mais le fichier de paramètres n'a pas pu être écrit ; la modification sera perdue au redémarrage.",
     "s3": {
@@ -1377,5 +1431,165 @@
     "notAllowed": "Cette politique n'est pas proposée à votre locataire. Choisissez-en une autre.",
     "notAvailable": "Le stockage ne peut pas conserver de données selon cette politique pour le moment. Choisissez-en une autre, ou réessayez plus tard.",
     "loadFailed": "Les politiques proposées à votre locataire n'ont pas pu être chargées."
+  },
+  "fileProtocols": {
+    "nfsTitle": "NFS",
+    "nfsHelp": "Désactivé tant que vous ne l'activez pas. Chaque méthode est désactivée, autorisée (un client peut l'utiliser) ou obligatoire (chaque client doit l'utiliser). Si les deux sont obligatoires, les appels Kerberos ne sont acceptés que dans une connexion TLS mutuel.",
+    "enabled": "NFS activé pour ce locataire",
+    "enabledHelp": "Les clients montent les conteneurs du locataire via l'écouteur NFS de Warden. Nécessite TLS mutuel ou Kerberos.",
+    "tls": "TLS mutuel",
+    "tlsHelp": "Le client présente un certificat enregistré sur l'un des identifiants du locataire (Accès > Identifiants > Certificats client) et agit en tant que cet identifiant.",
+    "kerberos": "Kerberos",
+    "kerberosHelp": "Le client présente un ticket de l'un des royaumes ci-dessous, associé à un utilisateur du locataire.",
+    "tlsNotAllowed": "Le système n'autorise pas TLS mutuel pour NFS (files.allowedNfsMethods). Un administrateur système peut l'autoriser dans Système > Paramètres.",
+    "kerberosNotAllowed": "Le système n'autorise pas Kerberos pour NFS (files.allowedNfsMethods). Un administrateur système peut l'autoriser dans Système > Paramètres.",
+    "needsMethod": "Activez TLS mutuel ou Kerberos pour activer NFS : AUTH_SYS seul n'est jamais accepté.",
+    "minimumFlavor": "Variante Kerberos la plus faible acceptée",
+    "flavor": "Variante Kerberos",
+    "flavorHelp": "Les clients peuvent utiliser : {{flavors}}.",
+    "flavorOff": "Kerberos est désactivé.",
+    "current": "Enregistré :",
+    "on": "Activé",
+    "off": "Désactivé",
+    "listenerOff": "L'écouteur NFS de Warden est désactivé (dataPlane.nfs.enabled) : aucun client ne peut encore monter. Un administrateur système l'active dans Système > Paramètres.",
+    "systemTitle": "Ce que le système autorise",
+    "systemHelp": "Défini par un administrateur système dans Système > Paramètres ; en lecture seule ici.",
+    "listener": "Écouteur NFS",
+    "listening": "Activé",
+    "notListening": "Désactivé",
+    "allowedMethods": "Méthodes que les locataires peuvent utiliser",
+    "noMethods": "Aucune",
+    "hostnames": "Noms d'hôte que les clients montent",
+    "port": "Port",
+    "posixInvalid": "Saisissez un nombre entier.",
+    "posixRange": "Doit être compris entre 1000 et 2147483646.",
+    "posixNobody": "65534 est l'ID de nobody et ne peut pas être utilisé."
+  },
+  "certificates": {
+    "title": "Certificats client de {{name}}",
+    "summary": "Un client NFS qui présente l'un de ces certificats en TLS mutuel agit en tant que cet identifiant. Un certificat est épinglé par son empreinte SHA-256, unique dans tout le système.",
+    "privateKeyWarning": "Collez uniquement le certificat. Ne collez ni n'envoyez jamais une clé privée : elle reste sur le client.",
+    "empty": "Aucun certificat client sur cet identifiant pour l'instant.",
+    "add": "Enregistrer un certificat",
+    "full": "Un identifiant contient au plus {{count}} certificats.",
+    "registerTitle": "Enregistrer un certificat",
+    "nameHelp": "Facultatif. Laissé vide, le nom commun (CN) du certificat est utilisé.",
+    "pem": "Certificat (PEM)",
+    "pemPlaceholder": "-----BEGIN CERTIFICATE-----",
+    "pemHelp": "Collez le texte PEM ou choisissez un fichier .pem ou .crt ci-dessous.",
+    "file": "Fichier de certificat",
+    "fileUnreadable": "Le fichier n'a pas pu être lu.",
+    "pemRequired": "Collez un certificat ou choisissez un fichier.",
+    "privateKey": "Ce texte contient une clé privée. Retirez-la et n'envoyez que le certificat.",
+    "notPem": "Ce n'est pas un certificat PEM (BEGIN CERTIFICATE ... END CERTIFICATE).",
+    "register": "Enregistrer",
+    "registered": "Certificat enregistré.",
+    "thumbprint": "Empreinte (SHA-256)",
+    "subject": "Sujet",
+    "issuer": "Émetteur",
+    "validity": "Validité",
+    "validFrom": "Du {{date}}",
+    "validTo": "Au {{date}}",
+    "expired": "Expiré",
+    "rename": "Renommer",
+    "renameTitle": "Renommer le certificat",
+    "enable": "Activer",
+    "enabled": "Certificat activé.",
+    "disable": "Désactiver",
+    "disabled": "Certificat désactivé.",
+    "remove": "Retirer",
+    "removeTitle": "Retirer le certificat ?",
+    "removeMessage": "Les clients NFS qui présentent {{name}} sont refusés à partir de maintenant.",
+    "removed": "Certificat retiré."
+  },
+  "kerberos": {
+    "realm": "Royaume",
+    "realmHelp": "En majuscules, par exemple CORP.EXAMPLE. Il ne peut plus changer, et un royaume appartient à un seul locataire dans tout le système.",
+    "kdcs": "KDC",
+    "kdcsHelp": "Un hôte ou hôte:port par ligne. Laissez vide pour les trouver via DNS.",
+    "kdcsDns": "Via DNS",
+    "mappingRule": "Règle d'association",
+    "mappingRuleHelp": "Comment un principal sans association explicite trouve son utilisateur. Les principaux de machine (host/..., nfs/...) ne sont associés qu'explicitement.",
+    "mappingDomain": "Domaine d'association",
+    "mappingDomainHelp": "Pour Nom dans un domaine : le principal alice est associé à l'utilisateur dont l'e-mail est alice@ ce domaine.",
+    "mappingDomainRequired": "Nom dans un domaine nécessite un domaine d'association.",
+    "deleteDetail": "Son keytab et ses associations de principaux sont supprimés avec lui, et ses tickets sont refusés.",
+    "keytab": "Keytab",
+    "keytabEntries_one": "{{count}} clé",
+    "keytabEntries_other": "{{count}} clés",
+    "keytabMissing": "Aucun keytab",
+    "keytabAction": "Keytab",
+    "mapsAction": "Associations de principaux",
+    "keytabTitle": "Keytab de {{realm}}",
+    "keytabHelp": "Le keytab de service avec lequel Warden accepte les tickets de {{realm}}. Il doit contenir une clé AES du principal nfs/ de chaque nom d'hôte que les clients montent. Il est chiffré au repos et n'est plus jamais affiché ; seules ses entrées sont listées, jamais une clé.",
+    "expected": "Principaux que les clients demanderont :",
+    "keytabStored": "Keytab enregistré le {{date}}.",
+    "noKeytab": "Aucun keytab enregistré : les tickets de ce royaume sont refusés.",
+    "missingPrincipals": "Aucune clé prise en charge pour : {{principals}}. Les clients qui montent ces noms d'hôte sont refusés.",
+    "noEntries": "Le keytab ne contient aucune entrée.",
+    "principal": "Principal",
+    "keyVersion": "Version de clé",
+    "encryptionType": "Type de chiffrement",
+    "supported": "Pris en charge",
+    "unsupported": "Non pris en charge",
+    "uploadKeytab": "Envoyer un keytab",
+    "replaceKeytab": "Remplacer le keytab",
+    "keytabFile": "Fichier keytab",
+    "keytabFileHelp": "Un keytab MIT de 1 Mio au plus. Il est lu dans le navigateur et envoyé uniquement à Warden.",
+    "keytab_tooLarge": "Le keytab dépasse 1 Mio.",
+    "keytab_empty": "Le fichier est vide.",
+    "upload": "Envoyer",
+    "keytabUploaded": "Keytab enregistré.",
+    "removeKeytab": "Retirer le keytab",
+    "removeKeytabTitle": "Retirer le keytab de {{realm}} ?",
+    "removeKeytabMessage": "Les tickets de ce royaume sont refusés jusqu'à l'envoi d'un nouveau keytab.",
+    "keytabRemoved": "Keytab retiré.",
+    "mapsTitle": "Associations de principaux de {{realm}}",
+    "mapsHelp": "Une association explicite l'emporte sur la règle du royaume ({{rule}}). Un principal est associé au plus une fois.",
+    "noMaps": "Aucune association explicite pour l'instant.",
+    "addMap": "Associer un principal",
+    "principalPlaceholder": "alice ou host/client.example",
+    "principalHelp": "Sans le royaume : @{{realm}} est ajouté.",
+    "principalHasRealm": "Omettez le royaume (la partie à partir de @).",
+    "principalInvalid": "Un principal ne contient pas d'espace.",
+    "map": "Associer",
+    "mapped": "Principal associé.",
+    "unmap": "Retirer l'association",
+    "unmapTitle": "Retirer l'association ?",
+    "unmapMessage": "{{principal}} n'est plus associé à son utilisateur. La règle du royaume s'applique désormais.",
+    "unmapped": "Association retirée."
+  },
+  "nfsConnect": {
+    "title": "NFS",
+    "summary": "Montez les conteneurs du locataire depuis un client Linux en TLS mutuel ou avec Kerberos. Le chemin d'export est le nom du conteneur ; / liste les conteneurs que vous pouvez lire.",
+    "noTenant": "Aucun locataire n'est choisi : les paramètres NFS du locataire ne sont pas affichés. Choisissez un locataire dans la barre du haut.",
+    "notReadable": "Seuls les administrateurs du locataire voient ses paramètres NFS ; les deux méthodes sont affichées. Demandez à un administrateur laquelle le locataire utilise.",
+    "unknown": "Les paramètres NFS du locataire n'ont pas pu être lus ; les deux méthodes sont affichées.",
+    "off": "NFS est désactivé pour ce locataire. Un administrateur du locataire l'active dans Accès > Protocoles de fichiers.",
+    "openSettings": "Ouvrir Protocoles de fichiers",
+    "listenerOff": "L'écouteur NFS de Warden est désactivé : un montage échoue tant qu'un administrateur système ne l'active pas.",
+    "container": "Conteneur",
+    "containerPlaceholder": "mon-conteneur",
+    "containerHelp": "Laissez vide pour monter / et voir tous les conteneurs que vous pouvez lire.",
+    "version": "Version NFS",
+    "v42": "NFSv4.2",
+    "v3": "NFSv3",
+    "host": "Nom d'hôte",
+    "server": "Serveur {{host}}, port {{port}}.",
+    "authSys": "AUTH_SYS seul est toujours refusé.",
+    "tlsTitle": "TLS mutuel",
+    "tlsStep1": "Enregistrez le certificat du client sur un identifiant : Accès > Identifiants, puis Certificats client sur sa ligne. Le client agit en tant que cet identifiant.",
+    "tlsStep2": "Installez ktls-utils et indiquez à tlshd le certificat et sa clé, qui reste sur le client, puis redémarrez tlshd.",
+    "tlsStep3": "Montez avec xprtsec=mtls.",
+    "tlshd": "Configuration de tlshd",
+    "tlsOff": "TLS mutuel est désactivé pour ce locataire.",
+    "kerberosTitle": "Kerberos",
+    "kerberosStep1": "Un administrateur du locataire enregistre le royaume, envoie un keytab avec nfs/<host>@REALM et associe des principaux (ou choisit une règle d'association) dans Accès > Protocoles de fichiers.",
+    "kerberosStep2": "Sur le client, obtenez un ticket et lancez rpc.gssd.",
+    "kerberosStep3": "Montez avec sec= et l'une des variantes que le locataire accepte.",
+    "kerberosClient": "Ticket et rpc.gssd",
+    "kerberosOff": "Kerberos est désactivé pour ce locataire.",
+    "mount": "Monter",
+    "bothRequired": "Le locataire exige les deux méthodes : un montage Kerberos passe donc aussi par TLS mutuel."
   }
 }

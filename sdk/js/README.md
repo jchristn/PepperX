@@ -1167,8 +1167,9 @@ await acme.users.read('usr_missing');                      // null when missing 
 
 The tenant scope has `users`, `credentials`, `sessions`, `roles` (with `builtIn()` and `clone()`),
 `permissions`, `rolePermissionMaps`, `userRoleAssignments`, `userRoleMaps`,
-`credentialScopeAssignments`, `audit`, and `containers` (with `adopt`, `release`, and
-`setRespIndex`). The client also has `containerFindings()`, `getSettings()`, `updateSettings()`, and
+`credentialScopeAssignments`, `audit`, `containers` (with `adopt`, `release`, and
+`setRespIndex`), `protectionPolicies`, `fileProtocols`, and `kerberosRealms` (see
+[NFS file protocols](#nfs-file-protocols)). The client also has `containerFindings()`, `getSettings()`, `updateSettings()`, and
 `restart()`. Controller status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
 `docs/WARDEN_REST_API.md` shows.
 
@@ -1259,6 +1260,36 @@ Only system administrators (an administrator, an API key, or a user with `isAdmi
 own `isTenantAdmin` users, who may also nuke other users of their tenant (not themselves and not
 `isAdmin` users). The `TenantAdmin` role alone is not enough for either, and a tenant administrator's
 credential is not a tenant administrator.
+
+### NFS file protocols
+
+A tenant offers NFS only when it turns it on with mutual TLS, Kerberos, or both (AUTH_SYS alone is never accepted),
+and only with methods the system allows (`system.allowedNfsMethods`):
+
+```ts
+const protocols = await acme.fileProtocols.get();   // { tenantId, nfs: { enabled, tls, kerberos, ... }, system }
+await acme.fileProtocols.update({ nfs: { enabled: true, tls: 'allowed', kerberos: 'allowed', kerberosMinimumFlavor: 'krb5i' } });
+
+// Mutual TLS: register the client's certificate (never its private key) on a credential.
+const certificates = acme.credentials.certificates(credential.id);
+const certificate = await certificates.create({ certificatePem, name: 'build-host' });
+await certificates.update(certificate.id, { active: false });   // only name and active change
+for await (const c of certificates.all()) console.log(c.thumbprint, c.notAfterUtc);
+
+// Kerberos: register the realm, upload its service keytab, and map principals to users.
+const realm = await acme.kerberosRealms.create({ realm: 'CORP.EXAMPLE', kdcs: ['kdc.corp.example'], mappingRule: 'explicit' });
+await acme.kerberosRealms.uploadKeytab(realm.id, readFileSync('nfs.keytab'));   // bytes, sent as keytabBase64
+// or: await acme.kerberosRealms.uploadKeytabBase64(realm.id, base64Text);
+await acme.kerberosRealms.principals(realm.id).create({ principal: 'alice', userId: user.id });
+await acme.kerberosRealms.removeKeytab(realm.id);
+```
+
+Users and credentials carry `posixUid` and `posixGid` (allocated on create; set them on create or update with
+values from 1000 to 2147483646, not 65534). System administrators read and change the `files` and `dataPlane.nfs`
+settings with `getFilesSettings()`, `updateFilesSettings()`, `getNfsSettings()`, and `updateNfsSettings()`; the
+`files` section applies live, and `dataPlane.nfs` needs a restart except for `serverHostnames`. Audit records use the
+`nfs` protocol and the `clientCertificate` and `kerberos` auth schemes for NFS, and the file-protocol event types
+(`fileProtocolsUpdated`, `clientCertificateRegistered`, `kerberosRealmCreated`, `posixIdsChanged`, and so on).
 
 ### Errors
 

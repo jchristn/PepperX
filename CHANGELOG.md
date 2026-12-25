@@ -52,6 +52,10 @@ All notable changes to PepperX are documented here. The format follows
   becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
 - **Migration 32 (container root folder attributes) adds a table and moves no data**: `fs_root_attributes`, one row per container
   whose root folder's attributes changed, deleted with the container.
+- **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
+  Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
+  `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
+  Every tenant starts with NFS off.
 
 ### Added
 
@@ -75,7 +79,31 @@ All notable changes to PepperX are documented here. The format follows
   connection gauge; the `OpenCIFS.Server` meter and activity source are exported with the controller's telemetry.
 - **`SmbNode` test suite** (Durable and Memory), an SMB file tree writer for the object-view and client-matrix suites, and a Docker
   harness under `tests/files/smb` (smbtorture, `mount.cifs` with pjdfstest, `smbclient`).
-
+- **NFS through Warden** (FP9). `DataPlane.Nfs` serves NFSv3 (with MOUNT and NLM), NFSv4.0, NFSv4.1, and NFSv4.2 on the
+  OpenNFS server in front of the nodes' filesystem API. A caller authenticates with a client certificate registered on a credential
+  (RPC-with-TLS, RFC 9289) or, once the Kerberos acceptor lands, RPCSEC_GSS; AUTH_SYS is never authentication, so a caller without
+  an identity sees no exports and mounts nothing, and each refusal is audited. The export list is the caller's tenant's containers
+  on which it holds `Container:Read` (`/<container>`); every operation is authorized through RBAC (`Nfs:READ` as `Object:Read`,
+  `Nfs:CREATE` and `Nfs:MKDIR` as `Object:Create`, `Nfs:WRITE` and `Nfs:SETATTR` as `Object:Update`, `Nfs:REMOVE` and
+  `Nfs:RMDIR` as `Object:Delete`, a rename over an existing name also `Object:Delete`, taking a byte-range lock as `Object:Update`), and denials are audited like any other
+  surface. File handles are sealed with a key derived from `Auth.SecretEncryptionKey`, so a handle cannot be forged and another
+  tenant's handle answers STALE. Mode bits are stored and shown and enforced only when `Files.EnforceModeBits` is on (F10).
+  Settings: `DataPlane.Nfs` (ports, versions, PEM files, `ClientCaPemFile`, `RequireTls`, `AttributeCacheMs`, `NodeTimeoutMs`,
+  `NodeConnections`, PROXY protocol). See [WARDEN_NFS.md](docs/WARDEN_NFS.md).
+- **Tenant file-protocol settings** (Warden, FP9.2b): `GET` and `PUT /v1.0/tenants/{tenantGuid}/file-protocols` let a tenant
+  administrator turn NFS on and set client certificates and Kerberos each to off, allowed, or required, with the weakest
+  Kerberos flavor accepted (`krb5`, `krb5i`, `krb5p`). NFS cannot be on without a method; the system limits which methods
+  tenants may use (`Files.AllowedNfsMethods`). Audited as `FileProtocolsUpdated`.
+- **Client certificates on credentials** (Warden, FP9.2): register, list, rename, disable, and remove certificates under
+  `/v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}/certificates`, pinned by SHA-256 thumbprint and unique in the system.
+- **Kerberos realms per tenant** (Warden, FP9.2a): register a realm, store a keytab (encrypted at rest, never returned), and map
+  principals to users or credentials explicitly or by rule, under `/v1.0/tenants/{tenantGuid}/kerberos-realms`.
+- **POSIX uid and gid on users and credentials** (Warden, FP9.3), allocated per tenant from `Files.PosixIdFirst` to
+  `Files.PosixIdLast`, settable by administrators without clashes; NFS reports owners with them.
+- **`Path` on filesystem objects.** `GET .../fs/objects/{id}` now returns the object's path from the container's root (one of
+  its names for a hard-linked file, empty for the root), and the C#, JavaScript, and Python SDKs read it.
+- **WardenNfs suite** and a WardenCoverage check that every method of Warden's NFS file system maps to scope-map rows; the
+  client-certificate cases run in a Linux container with `tests/files/warden-nfs/run-suite-in-linux.sh` (TLS 1.3 is required).
 - **Filesystem API.** `/v1.0/containers/{container}/fs/...` routes work with a container as a tree of folders, files and symlinks:
   resolve a path, stat and change attributes (`PATCH`), list a folder by page (`GET .../fs/objects/{id}/entries`) or as an enumeration,
   create entries (optionally with parents), remove a name (a folder must be empty), rename (with `Replace`, which also needs
@@ -345,6 +373,7 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **Listing tenants with duplicate names failed on MySQL** with the default `only_full_group_by` mode (Warden, UT-11).
 - **A container delete could hang while clients wrote to the container.** A write that committed just before the
   container row was deleted left a row that no key reaches any more (the container's entries go with it), so the sweep
   after the delete found the row again and again. Such rows are now deleted by identifier, and a sweep that can make no

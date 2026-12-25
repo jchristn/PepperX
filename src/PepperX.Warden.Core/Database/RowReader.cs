@@ -76,6 +76,21 @@ namespace PepperX.Warden.Core.Database
         }
 
         /// <summary>
+        /// Read a nullable 64-bit integer column.
+        /// </summary>
+        /// <param name="row">Row.</param>
+        /// <param name="column">Column name.</param>
+        /// <returns>The value, or null for DBNull or a missing column.</returns>
+        public static long? GetNullableInt64(DataRow row, string column)
+        {
+            ArgumentNullException.ThrowIfNull(row);
+            if (!row.Table.Columns.Contains(column)) return null;
+            object value = row[column];
+            if (value == null || value == DBNull.Value) return null;
+            return Convert.ToInt64(value, CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
         /// Read a double column.
         /// </summary>
         /// <param name="row">Row.</param>

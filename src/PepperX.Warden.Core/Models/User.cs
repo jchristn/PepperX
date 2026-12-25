@@ -73,6 +73,17 @@ namespace PepperX.Warden.Core.Models
         public bool Active { get; set; } = true;
 
         /// <summary>
+        /// POSIX uid NFS clients see as the owner of what this user creates (FILE_PROTOCOLS_PLAN.md FP9.3), allocated from
+        /// the tenant's range on first use or set by an administrator; unique within the tenant. Null until allocated.
+        /// </summary>
+        public long? PosixUid { get; set; } = null;
+
+        /// <summary>
+        /// POSIX gid: the user's own group (equal to its uid) unless an administrator set another. Null until allocated.
+        /// </summary>
+        public long? PosixGid { get; set; } = null;
+
+        /// <summary>
         /// Creation time (UTC).
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;

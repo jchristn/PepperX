@@ -372,6 +372,21 @@
       "key": "allSnapshotsToken",
       "value": "",
       "description": "Continuation token of the tenant-wide snapshot list."
+    },
+    {
+      "key": "clientCertificateGuid",
+      "value": "",
+      "description": "Client certificate registered by Client certificates."
+    },
+    {
+      "key": "kerberosRealmGuid",
+      "value": "",
+      "description": "Realm registered by Kerberos realms."
+    },
+    {
+      "key": "kerberosMapGuid",
+      "value": "",
+      "description": "Principal mapping created by Kerberos realms."
     }
   ],
   "item": [
@@ -2454,6 +2469,1059 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "e666ba4b-9456-5369-af9f-3696e6d596c1",
+      "name": "File protocols",
+      "description": "Tenant file-protocol settings (whether the tenant offers NFS, and with client certificates, Kerberos, or both) and the POSIX ids NFS reports. AUTH_SYS is never accepted by Warden.",
+      "item": [
+        {
+          "id": "0fa75bc2-6b43-5480-82e2-397ef8123901",
+          "name": "Read tenant file-protocol settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "description": "Whether the tenant offers NFS, and how its clients authenticate. `system` is what the system administrator allows (`Files.AllowedNfsMethods`) and where Warden listens."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"NFS starts off with no method\", function () { pm.expect(b.nfs.enabled).to.eql(false); pm.expect(b.nfs.tls).to.eql(\"off\"); pm.expect(b.nfs.kerberos).to.eql(\"off\"); });",
+                  "pm.test(\"System limits are shown\", function () { pm.expect(b.system.allowedNfsMethods).to.be.an(\"array\"); pm.expect(b.system).to.have.property(\"nfsListening\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "da84845d-dd23-5d1c-a271-1e955263d12b",
+          "name": "Enable NFS without a method",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "description": "NFS needs client certificates (`tls`) or Kerberos allowed or required.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nfs\": {\n    \"enabled\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                  "pm.test(\"AUTH_SYS alone is never accepted\", function () { pm.expect(pm.response.text()).to.include(\"AUTH_SYS\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "9d4c8bea-5362-5f59-8359-ec87553d5617",
+          "name": "Enable NFS with client certificates and Kerberos",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "description": "Modes are `off`, `allowed`, `required`. Fields left out keep their values. Audited as `fileProtocolsUpdated`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nfs\": {\n    \"enabled\": true,\n    \"tls\": \"allowed\",\n    \"kerberos\": \"allowed\",\n    \"kerberosMinimumFlavor\": \"krb5i\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"Settings saved\", function () { pm.expect(b.nfs.enabled).to.eql(true); pm.expect(b.nfs.tls).to.eql(\"allowed\"); pm.expect(b.nfs.kerberosMinimumFlavor).to.eql(\"krb5i\"); });",
+                  "pm.test(\"krb5i and krb5p accepted\", function () { pm.expect(b.nfs.kerberosFlavors).to.eql([\"krb5i\", \"krb5p\"]); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "ff89ecee-bdec-588b-9c27-13ee72deef58",
+          "name": "Require client certificates",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nfs\": {\n    \"tls\": \"required\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Only tls changed\", function () { const b = pm.response.json(); pm.expect(b.nfs.tls).to.eql(\"required\"); pm.expect(b.nfs.kerberos).to.eql(\"allowed\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "d11e18d7-80ef-52fd-b765-8b53bda390a2",
+          "name": "Refuse an unknown mode",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nfs\": {\n    \"tls\": \"sometimes\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "7e1e7e7a-6963-5c89-81e3-5c812c7550a0",
+          "name": "Read the POSIX ids of a user",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/users/{{userGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "users",
+                "{{userGuid}}"
+              ]
+            },
+            "description": "Users and credentials get POSIX ids per tenant on create (`Files.PosixIdFirst` upward); NFS reports owners with them."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"The user has a uid and gid\", function () { const b = pm.response.json(); pm.expect(b.posixUid).to.be.a(\"number\"); pm.expect(b.posixGid).to.be.a(\"number\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "be684865-7d77-5468-87e6-df272a9bd0cb",
+          "name": "Read the POSIX ids of a credential",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/credentials/{{credentialGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "credentials",
+                "{{credentialGuid}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"The credential has a uid and its owner's gid\", function () { const b = pm.response.json(); pm.expect(b.posixUid).to.be.a(\"number\"); pm.expect(b.posixGid).to.be.a(\"number\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "40a5f446-7e36-5fe9-bb9f-ef3cb81bdaba",
+          "name": "Refuse a system uid",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/users/{{userGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "users",
+                "{{userGuid}}"
+              ]
+            },
+            "description": "Ids run from 1000 to 2147483646 and never 65534 (nobody).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"posixUid\": 999\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "a942ac35-d8f0-5f34-a076-43b3318d6231",
+      "name": "Client certificates",
+      "description": "Client certificates registered on a credential identify it to Warden's NFS listener over RPC-with-TLS (RFC 9289).",
+      "item": [
+        {
+          "id": "3b894b2f-32b0-50bd-aaef-93e9dcfdef43",
+          "name": "Register a client certificate",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/credentials/{{credentialGuid}}/certificates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "credentials",
+                "{{credentialGuid}}",
+                "certificates"
+              ]
+            },
+            "description": "The certificate only (never its private key), PEM. It identifies the credential to Warden's NFS listener over RPC-with-TLS. Unique in the system. Audited as `clientCertificateRegistered`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"pm-laptop\",\n  \"certificatePem\": \"-----BEGIN CERTIFICATE-----\\nMIICHTCCAcQCCQC7fTX4SK8KRDAKBggqhkjOPQQDAjAdMRswGQYDVQQDDBJwb3N0\\nbWFuLW5mcy1jbGllbnQwHhcNMjYxMjI1MjEwMTMxWhcNMzYxMjIyMjEwMTMxWjAd\\nMRswGQYDVQQDDBJwb3N0bWFuLW5mcy1jbGllbnQwggFLMIIBAwYHKoZIzj0CATCB\\n9wIBATAsBgcqhkjOPQEBAiEA/////wAAAAEAAAAAAAAAAAAAAAD/////////////\\n//8wWwQg/////wAAAAEAAAAAAAAAAAAAAAD///////////////wEIFrGNdiqOpPn\\ns+u9VXaYhrxlHQawzFOw9jvOPD4n0mBLAxUAxJ02CIbnBJNqZnjhE50mt4GffpAE\\nQQRrF9Hy4SxCR/i85uVjpEDydwN9gS3rM6D0oTlF2JjClk/jQuL+Gn+bjufrSnwP\\nnhYrzjNXazFezsu2QGg3v1H1AiEA/////wAAAAD//////////7zm+q2nF56E87nK\\nwvxjJVECAQEDQgAELfoq/P42MKU87GNJl3bBZOjZPM27HzNm0icVw7s9wB39cavx\\n6r4IuT+DFnFWM9w0AHr78iFkPe0S9EjwJGxGpDAKBggqhkjOPQQDAgNHADBEAiBO\\nDXtNCXzGFunel2tBmeceUOonwVO6oO4m588J26/NTAIgFJFw6/Vk/W3jF23W8o/7\\nvuJ3rOpJ59OlHL/ABnVuG7A=\\n-----END CERTIFICATE-----\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"Pinned by SHA-256 thumbprint\", function () { pm.expect(b.thumbprint).to.match(/^[0-9a-f]{64}$/); pm.expect(b.id).to.match(/^ccr_/); pm.expect(b.active).to.eql(true); });",
+                  "pm.collectionVariables.set(\"clientCertificateGuid\", b.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "2d8e4876-2b7b-52cf-8865-4b35ca157e3a",
+          "name": "Register the same certificate again",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/credentials/{{credentialGuid}}/certificates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "credentials",
+                "{{credentialGuid}}",
+                "certificates"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"pm-again\",\n  \"certificatePem\": \"-----BEGIN CERTIFICATE-----\\nMIICHTCCAcQCCQC7fTX4SK8KRDAKBggqhkjOPQQDAjAdMRswGQYDVQQDDBJwb3N0\\nbWFuLW5mcy1jbGllbnQwHhcNMjYxMjI1MjEwMTMxWhcNMzYxMjIyMjEwMTMxWjAd\\nMRswGQYDVQQDDBJwb3N0bWFuLW5mcy1jbGllbnQwggFLMIIBAwYHKoZIzj0CATCB\\n9wIBATAsBgcqhkjOPQEBAiEA/////wAAAAEAAAAAAAAAAAAAAAD/////////////\\n//8wWwQg/////wAAAAEAAAAAAAAAAAAAAAD///////////////wEIFrGNdiqOpPn\\ns+u9VXaYhrxlHQawzFOw9jvOPD4n0mBLAxUAxJ02CIbnBJNqZnjhE50mt4GffpAE\\nQQRrF9Hy4SxCR/i85uVjpEDydwN9gS3rM6D0oTlF2JjClk/jQuL+Gn+bjufrSnwP\\nnhYrzjNXazFezsu2QGg3v1H1AiEA/////wAAAAD//////////7zm+q2nF56E87nK\\nwvxjJVECAQEDQgAELfoq/P42MKU87GNJl3bBZOjZPM27HzNm0icVw7s9wB39cavx\\n6r4IuT+DFnFWM9w0AHr78iFkPe0S9EjwJGxGpDAKBggqhkjOPQQDAgNHADBEAiBO\\nDXtNCXzGFunel2tBmeceUOonwVO6oO4m588J26/NTAIgFJFw6/Vk/W3jF23W8o/7\\nvuJ3rOpJ59OlHL/ABnVuG7A=\\n-----END CERTIFICATE-----\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "7039fa58-36fb-5bf9-97cc-4229234bd8f9",
+          "name": "Refuse a private key",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/credentials/{{credentialGuid}}/certificates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "credentials",
+                "{{credentialGuid}}",
+                "certificates"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"pm-key\",\n  \"certificatePem\": \"-----BEGIN PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "75d4ae94-54b1-5734-aa01-24a07582e407",
+          "name": "List client certificates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/credentials/{{credentialGuid}}/certificates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "credentials",
+                "{{credentialGuid}}",
+                "certificates"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"One certificate\", function () { pm.expect(pm.response.json().objects.length).to.eql(1); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "c659048f-4b81-5986-b43e-9970044792de",
+          "name": "Read a client certificate",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/credentials/{{credentialGuid}}/certificates/{{clientCertificateGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "credentials",
+                "{{credentialGuid}}",
+                "certificates",
+                "{{clientCertificateGuid}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Subject\", function () { pm.expect(pm.response.json().subject).to.include(\"postman-nfs-client\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "8955670b-1527-5baf-b055-e725b717cccb",
+          "name": "Disable a client certificate",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/credentials/{{credentialGuid}}/certificates/{{clientCertificateGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "credentials",
+                "{{credentialGuid}}",
+                "certificates",
+                "{{clientCertificateGuid}}"
+              ]
+            },
+            "description": "Only `name` and `active` change; NFS refuses a disabled certificate on its next call.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"pm-laptop-old\",\n  \"active\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Disabled and renamed\", function () { const b = pm.response.json(); pm.expect(b.active).to.eql(false); pm.expect(b.name).to.eql(\"pm-laptop-old\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "cbd3cf14-0bde-518a-a9f0-2a62f9ab8d8e",
+          "name": "Remove a client certificate",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/credentials/{{credentialGuid}}/certificates/{{clientCertificateGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "credentials",
+                "{{credentialGuid}}",
+                "certificates",
+                "{{clientCertificateGuid}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7d94cdd9-26f2-51be-bcde-97f8551c4ea2",
+      "name": "Kerberos realms",
+      "description": "A tenant's Kerberos realm: KDCs, an encrypted keytab for `nfs/` service principals, and the mapping from principals to users.",
+      "item": [
+        {
+          "id": "039ee4db-1ba7-5cb0-b522-538d6f474260",
+          "name": "Register a Kerberos realm",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/kerberos-realms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "kerberos-realms"
+              ]
+            },
+            "description": "A realm belongs to one tenant. `mappingRule` is `explicit`, `principalAsEmail`, or `nameAtDomain` (with `mappingDomain`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"realm\": \"POSTMAN.PEPPERX.TEST\",\n  \"kdcs\": [\n    \"kdc.postman.test:88\"\n  ],\n  \"mappingRule\": \"explicit\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"Realm registered\", function () { pm.expect(b.id).to.match(/^krb_/); pm.expect(b.realm).to.eql(\"POSTMAN.PEPPERX.TEST\"); pm.expect(b.hasKeytab).to.eql(false); });",
+                  "pm.collectionVariables.set(\"kerberosRealmGuid\", b.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "c11b8fd8-0f9e-5fe5-846e-1158c17057c1",
+          "name": "Upload a keytab",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/kerberos-realms/{{kerberosRealmGuid}}/keytab",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "kerberos-realms",
+                "{{kerberosRealmGuid}}",
+                "keytab"
+              ]
+            },
+            "description": "An MIT keytab holding an AES key of an `nfs/` principal of the realm, encrypted at rest.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"keytabBase64\": \"BQIAAABjAAIAFFBPU1RNQU4uUEVQUEVSWC5URVNUAANuZnMAE3dhcmRlbi5wb3N0bWFuLnRlc3QAAAABay7ZqwEAEgAgAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8AAAAB\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"Keytab summarized, never returned\", function () { pm.expect(b.hasKeytab).to.eql(true); pm.expect(b.keytabEntries[0].principal).to.eql(\"nfs/warden.postman.test@POSTMAN.PEPPERX.TEST\"); pm.expect(b).to.not.have.property(\"keytabBase64\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "acc64eb6-7de0-5d38-890a-4873a527570f",
+          "name": "Map a principal to a user",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/kerberos-realms/{{kerberosRealmGuid}}/principals",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "kerberos-realms",
+                "{{kerberosRealmGuid}}",
+                "principals"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"principal\": \"pm-alice\",\n  \"userId\": \"{{userGuid}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                  "pm.collectionVariables.set(\"kerberosMapGuid\", pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "dc721bcf-29d1-5c36-a425-9ff1bd2b67bd",
+          "name": "Map the same principal again",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/kerberos-realms/{{kerberosRealmGuid}}/principals",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "kerberos-realms",
+                "{{kerberosRealmGuid}}",
+                "principals"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"principal\": \"pm-alice\",\n  \"userId\": \"{{userGuid}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "da801787-2204-556b-81e8-55de1076e1b4",
+          "name": "List principal mappings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/kerberos-realms/{{kerberosRealmGuid}}/principals",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "kerberos-realms",
+                "{{kerberosRealmGuid}}",
+                "principals"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"One mapping\", function () { pm.expect(pm.response.json().objects.length).to.eql(1); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "d7b49da4-fa9f-598e-bba5-92ec9520f037",
+          "name": "Change the mapping rule",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/kerberos-realms/{{kerberosRealmGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "kerberos-realms",
+                "{{kerberosRealmGuid}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mappingRule\": \"nameAtDomain\",\n  \"mappingDomain\": \"postman.test\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Rule changed\", function () { pm.expect(pm.response.json().mappingRule).to.eql(\"nameAtDomain\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "d7f61e1f-dc21-5feb-944e-2d066a1f3832",
+          "name": "Remove a principal mapping",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/kerberos-realms/{{kerberosRealmGuid}}/principals/{{kerberosMapGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "kerberos-realms",
+                "{{kerberosRealmGuid}}",
+                "principals",
+                "{{kerberosMapGuid}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "75eed894-a06d-5f1d-9620-a89402ec29f3",
+          "name": "Remove the keytab",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/kerberos-realms/{{kerberosRealmGuid}}/keytab",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "kerberos-realms",
+                "{{kerberosRealmGuid}}",
+                "keytab"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "7fdb40fe-f0e1-5f0d-b072-aeb827584afe",
+          "name": "Delete the realm",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/kerberos-realms/{{kerberosRealmGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "kerberos-realms",
+                "{{kerberosRealmGuid}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
                 ]
               }
             }

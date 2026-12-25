@@ -21,6 +21,7 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.DataPlane.Mcp;
     using PepperX.Warden.Server.DataPlane.McpTcp;
+    using PepperX.Warden.Server.DataPlane.Nfs;
     using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.DataPlane.Websockets;
     using PepperX.Warden.Server.DataPlane.S3;
@@ -91,6 +92,18 @@ namespace PepperX.Warden.Server
         public AuthorizationEvaluator? Authorization { get; private set; } = null;
 
         /// <summary>
+        /// Tenant file-protocol settings (FP9.2b), shared by the management API and the NFS data plane. Created by
+        /// <see cref="RunAsync"/> with the authorization version monitor; null before then.
+        /// </summary>
+        public FileProtocolService? FileProtocols { get; private set; } = null;
+
+        /// <summary>
+        /// POSIX id allocation (FP9.3), shared by the management API and the NFS data plane. Null before
+        /// <see cref="RunAsync"/> creates it.
+        /// </summary>
+        public PosixIdService? PosixIds { get; private set; } = null;
+
+        /// <summary>
         /// The audit service (W6.1, W6.2), created by <see cref="RunAsync"/> with the database. Null before then.
         /// Authentication, authorization, and the container namespace record their events through it.
         /// </summary>
@@ -147,6 +160,12 @@ namespace PepperX.Warden.Server
         /// listener is enabled. Null before then.
         /// </summary>
         public RespSessionHandlerFactory? RespSessions { get; private set; } = null;
+
+        /// <summary>
+        /// The NFS data plane (FP9.1), started by <see cref="RunAsync"/> when <c>DataPlane.Nfs.Enabled</c> is on. Null before
+        /// then and when it is off.
+        /// </summary>
+        public WardenNfsFrontend? Nfs { get; private set; } = null;
 
         /// <summary>
         /// The MCP over TCP data plane's session handler factory (W13), created by <see cref="RunAsync"/> when the MCP
@@ -283,6 +302,7 @@ namespace PepperX.Warden.Server
         private static readonly TimeSpan _RateCheckReuse = TimeSpan.FromSeconds(1);
         private SharedStoreAuthzChannel? _AuthzChannel = null;
         private RestNodeClient? _RestNode = null;
+        private NfsNodeClient? _NfsNode = null;
         private RestScripts? _RestScripts = null;
         private SharedStoreContainerChannel? _ContainerChannel = null;
         private EffectivePermissionResolver? _Resolver = null;
@@ -367,6 +387,8 @@ namespace PepperX.Warden.Server
             Authentication = BuildAuthentication(Database, _AuthzMonitor);
             _Resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
             Authorization = new AuthorizationEvaluator(_Resolver, Audit != null ? new AuditAuthorizationSink(Audit) : null, _Logging);
+            FileProtocols = new FileProtocolService(Database, FileProtocolLimitsNow, _AuthzMonitor);
+            PosixIds = new PosixIdService(Database, () => new PosixIdRange(_Settings.Files.PosixIdFirst, Math.Max(_Settings.Files.PosixIdFirst, _Settings.Files.PosixIdLast)));
             if (_Settings.Bootstrap.Enabled) await SeedFirstRunAsync(Database, token).ConfigureAwait(false);
             StartNamespace(Database, Authorization);
             UseNamespaceResolvers(Authorization);
@@ -464,6 +486,7 @@ namespace PepperX.Warden.Server
                 if (_Api != null) _Api.DataPlane = host;
             }
 
+            if (_Settings.DataPlane.Nfs.Enabled) await StartNfsAsync(token).ConfigureAwait(false);
             _Maintenance = Task.Run(() => MaintainAsync(token), CancellationToken.None);
             if (_Settings.Bootstrap.Enabled && _Settings.Bootstrap.ExampleData) StartExampleData(token);
             _Logging.Info(_Header + "management API listening on " + Scheme(_Settings.Management.Ssl) + _Settings.Management.Hostname + ":" + _Settings.Management.Port);
@@ -488,6 +511,7 @@ namespace PepperX.Warden.Server
             if (_Disposed) return;
             _Disposed = true;
             DataPlane?.Dispose();
+            StopNfsAsync().AsTask().GetAwaiter().GetResult();
             RespSessions?.Dispose();
             Websockets?.Dispose();
             McpTcpSessions?.Dispose();
@@ -537,11 +561,14 @@ namespace PepperX.Warden.Server
             {
                 new AccountRoutes(_Api).Register(_Management);
                 new TenantRoutes(_Api).Register(_Management);
+                new ClientCertificateRoutes(_Api).Register(_Management);
                 new IdentityRoutes(_Api).Register(_Management);
                 new RbacRoutes(_Api).Register(_Management);
                 new AuditRoutes(_Api).Register(_Management);
                 new ContainerRoutes(_Api).Register(_Management);
                 new ProtectionPolicyRoutes(_Api).Register(_Management);
+                new FileProtocolRoutes(_Api).Register(_Management);
+                new KerberosRoutes(_Api).Register(_Management);
                 new SettingsRoutes(_Api).Register(_Management);
                 new ProxyRoutes(_Api).Register(_Management);
                 List<string> unmapped = _Api.UnmappedRoutes();
@@ -567,6 +594,7 @@ namespace PepperX.Warden.Server
             new string[] { "Audit", "Audit records" },
             new string[] { "Containers", "The container registry, RESP indexes, findings, adopt, and release" },
             new string[] { "Protection Policies", "Which tenants may choose which protection policy" },
+            new string[] { "File Protocols", "Whether a tenant offers NFS, how its clients authenticate, and its Kerberos realms" },
             new string[] { "Settings", "Settings and restart" },
             new string[] { "Proxy", "PepperX nodes, node drain, and Warden replicas" },
             new string[] { "Request History", "Captured requests and summaries" }
@@ -579,7 +607,8 @@ namespace PepperX.Warden.Server
             {
                 typeof(Account), typeof(Administrator), typeof(Tenant), typeof(User), typeof(Credential), typeof(AuthSession), typeof(UserRole),
                 typeof(Permission), typeof(RolePermissionMap), typeof(UserRoleAssignment), typeof(UserRoleMap), typeof(CredentialScopeAssignment),
-                typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding), typeof(ProxyNode), typeof(WardenInstance), typeof(TenantProtectionPolicy)
+                typeof(AuditRecord), typeof(ContainerRegistryEntry), typeof(ReconcileFinding), typeof(ProxyNode), typeof(WardenInstance), typeof(TenantProtectionPolicy),
+                typeof(ClientCertificate), typeof(KerberosRealm), typeof(KerberosPrincipalMap)
             };
             foreach (Type type in listed)
             {
@@ -594,7 +623,9 @@ namespace PepperX.Warden.Server
                 typeof(UserRoleMapRequest), typeof(CredentialScopeAssignmentRequest), typeof(ContainerAdoptRequest), typeof(RespIndexRequest),
                 typeof(AuditPruneRequest), typeof(TenantNukeRequest), typeof(CredentialSecret), typeof(EffectivePermissionsResponse), typeof(TenantNukeResult),
                 typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface),
-                typeof(ProtectionPolicyPublicationRequest), typeof(ProtectionPolicyPublicationResponse)
+                typeof(ProtectionPolicyPublicationRequest), typeof(ProtectionPolicyPublicationResponse),
+                typeof(TenantFileProtocols), typeof(NfsTenantSettings), typeof(FileProtocolLimits), typeof(TenantFileProtocolsRequest), typeof(NfsTenantSettingsRequest),
+                typeof(ClientCertificateRequest), typeof(KerberosRealmRequest), typeof(KerberosKeytabRequest), typeof(KerberosPrincipalMapRequest), typeof(KerberosKeytabEntry)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
             SettingsRoutes.AddSchemas(schemas);
@@ -610,6 +641,8 @@ namespace PepperX.Warden.Server
             api.RespIndexes = _ContainerRespIndexes;
             if (_ContainerBackend is IBackendPolicyClient policies) api.Publications = new ProtectionPublicationService(database, policies);
             api.Reconciler = _ContainerReconciler;
+            api.FileProtocols = FileProtocols;
+            api.PosixIds = PosixIds;
             if (_ContainerBackend != null) api.TenantNuke = new TenantNukeService(database, _ContainerBackend, _ContainerNamespace, Audit, _AuthzMonitor, _Logging);
             if (_Settings.DataPlane.Resp.Enabled)
             {
@@ -622,6 +655,16 @@ namespace PepperX.Warden.Server
             api.SettingsFilePath = SettingsFilePath;
             api.RequestRestart = RequestRestart;
             return api;
+        }
+
+        private FileProtocolLimits FileProtocolLimitsNow()
+        {
+            FileProtocolLimits limits = new FileProtocolLimits();
+            limits.NfsListening = _Settings.DataPlane.Nfs.Enabled;
+            limits.AllowedNfsMethods = new List<NfsAuthMethodEnum>(_Settings.Files.AllowedNfsMethods);
+            limits.NfsHostnames = _Settings.DataPlane.Nfs.ServerHostnames.Count > 0 ? new List<string>(_Settings.DataPlane.Nfs.ServerHostnames) : new List<string> { System.Net.Dns.GetHostName() };
+            limits.NfsPort = _Settings.DataPlane.Nfs.Port;
+            return limits;
         }
 
         private void RequestRestart()
@@ -770,6 +813,7 @@ namespace PepperX.Warden.Server
             }
 
             if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
+            await StopNfsAsync().ConfigureAwait(false);
             RespSessions?.Dispose();
             Websockets?.Dispose();
             McpTcpSessions?.Dispose();
@@ -884,6 +928,31 @@ namespace PepperX.Warden.Server
             {
                 RespContainerResolver = new NamespaceRespContainerResolver(Provisioning, RespIndexes, authorization) { Ownership = Ownership };
             }
+        }
+
+        private async Task StartNfsAsync(CancellationToken token)
+        {
+            if (Database == null || Authentication == null || Authorization == null || FileProtocols == null || PosixIds == null)
+                throw new WardenConfigurationException("DataPlane.Nfs.Enabled needs the database, authentication, and authorization to be running.");
+            byte[]? secretKey;
+            if (!KeyMaterial.TryDecode(_Settings.Auth.SecretEncryptionKey, out secretKey) || secretKey == null) throw new WardenConfigurationException("Auth.SecretEncryptionKey is not a valid key.");
+            NfsListenerSettings nfs = _Settings.DataPlane.Nfs;
+            if (nfs.RequireTls && !nfs.TlsConfigured) throw new WardenConfigurationException("DataPlane.Nfs.RequireTls needs DataPlane.Nfs.PemCertificateFile.");
+            if (!nfs.TlsConfigured) _Logging.Warn(_Header + "NFS is on without DataPlane.Nfs.PemCertificateFile: callers cannot present client certificates, and AUTH_SYS is never accepted, so only Kerberos callers can mount");
+            KerberosRealmService kerberos = new KerberosRealmService(Database, new SecretProtector(secretKey));
+            WardenNfsAuthenticator auth = new WardenNfsAuthenticator(Database, Authentication, FileProtocols, PosixIds, kerberos, Audit, _AuthzMonitor, () => _Settings.DataPlane.Nfs.RequireTls, _Logging);
+            _NfsNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), nfs.NodeConnections, TimeSpan.FromMilliseconds(nfs.NodeTimeoutMs));
+            WardenNfsFileSystem fileSystem = new WardenNfsFileSystem(auth, Authorization, Database, _NfsNode, new WardenNfsHandleCodec(secretKey), () => _Settings.DataPlane.Nfs, () => _Settings.Files, _AuthzMonitor, _Logging);
+            Nfs = await WardenNfsFrontend.StartAsync(fileSystem, auth, nfs, _Logging, token).ConfigureAwait(false);
+        }
+
+        private async ValueTask StopNfsAsync()
+        {
+            WardenNfsFrontend? nfs = Nfs;
+            Nfs = null;
+            if (nfs != null) await nfs.DisposeAsync().ConfigureAwait(false);
+            _NfsNode?.Dispose();
+            _NfsNode = null;
         }
 
         private void StopNamespace()

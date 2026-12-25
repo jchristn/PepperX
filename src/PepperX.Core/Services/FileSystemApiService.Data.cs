@@ -184,6 +184,7 @@ namespace PepperX.Core.Services
             {
                 ObjectId = entry.ObjectId,
                 ContainerName = container.Name,
+                Path = entry.Path,
                 Kind = KindOf(entry.Kind)
             };
             Extent? extent = entry.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false) : null;

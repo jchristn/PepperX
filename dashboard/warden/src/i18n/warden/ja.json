@@ -120,6 +120,7 @@
     "storagePolicies": "ポリシー",
     "storageJobs": "ジョブ",
     "storageRebalance": "リバランス",
+    "fileProtocols": "ファイルプロトコル",
     "jobs": "ジョブ"
   },
   "auth": {
@@ -222,7 +223,8 @@
     "nukeUser": "ユーザーを完全削除",
     "setRespIndex": "RESP インデックスを設定",
     "reconcile": "今すぐ照合",
-    "s3Connect": "S3 接続"
+    "s3Connect": "S3 接続",
+    "clientCertificates": "クライアント証明書"
   },
   "confirm": {
     "deleteTitle": "{{noun}}を削除しますか?",
@@ -336,7 +338,9 @@
     "container": "コンテナー",
     "s3Endpoint": "S3 エンドポイント",
     "statusDescription": "ステータスの説明",
-    "details": "詳細"
+    "details": "詳細",
+    "posixUid": "POSIX ユーザー ID",
+    "posixGid": "POSIX グループ ID"
   },
   "help": {
     "accountId": "このテナントが属するアカウントです。既定のアカウントを使用する場合は空欄のままにしてください。",
@@ -353,7 +357,10 @@
     "permissionId": "付与する権限の ID です。",
     "roleIdOrName": "ロール ID を指定するか、空欄のままにしてロール名を指定してください。",
     "resourceId": "リソーススコープの場合のみ: コンテナーまたはその他のリソースの ID です。",
-    "s3BaseDomain": "このテナントの資格情報で <bucket>.<domain> に送る仮想ホスト形式の S3 リクエストは、このテナントのバケットを指します。Warden を指すワイルドカード DNS 名が必要です。"
+    "s3BaseDomain": "このテナントの資格情報で <bucket>.<domain> に送る仮想ホスト形式の S3 リクエストは、このテナントのバケットを指します。Warden を指すワイルドカード DNS 名が必要です。",
+    "posixUidUser": "NFS クライアントに表示されるこのユーザーのユーザー ID です。空欄にすると現在の値を保持します (新しいユーザーにはシステムの範囲から割り当てられます)。1000 から 2147483646 まで、65534 以外で、テナント内で一意である必要があります。",
+    "posixUidCredential": "NFS クライアントに表示されるこの認証情報のユーザー ID です。空欄にすると現在の値を保持します (新しい認証情報にはシステムの範囲から割り当てられます)。1000 から 2147483646 まで、65534 以外で、テナント内で一意である必要があります。",
+    "posixGid": "NFS クライアントに表示されるグループ ID です。空欄にすると現在の値を保持します。1000 から 2147483646 まで、65534 以外。"
   },
   "enum": {
     "principalType": {
@@ -373,7 +380,9 @@
       "passwordHeaders": "パスワードヘッダー",
       "accessKeySecret": "アクセスキーとシークレット",
       "accessKeySignature": "アクセスキー署名",
-      "adminApiKey": "管理 API キー"
+      "adminApiKey": "管理 API キー",
+      "clientCertificate": "クライアント証明書",
+      "kerberos": "Kerberos"
     },
     "permissionType": {
       "permit": "許可",
@@ -426,7 +435,8 @@
       "webSocket": "WebSocket",
       "mcpHttp": "HTTP 経由の MCP",
       "mcpTcp": "TCP 経由の MCP",
-      "resp": "RESP"
+      "resp": "RESP",
+      "nfs": "NFS"
     },
     "authenticationResult": {
       "none": "なし",
@@ -526,7 +536,38 @@
       "snapshotDeleted": "スナップショットの削除",
       "snapshotRolledBack": "コンテナーのロールバック",
       "snapshotRestored": "スナップショットからの復元",
-      "containerCloned": "コンテナーの複製"
+      "containerCloned": "コンテナーの複製",
+      "fileProtocolsUpdated": "ファイルプロトコルの更新",
+      "clientCertificateRegistered": "クライアント証明書の登録",
+      "clientCertificateUpdated": "クライアント証明書の更新",
+      "clientCertificateRemoved": "クライアント証明書の削除",
+      "kerberosRealmCreated": "Kerberos レルムの作成",
+      "kerberosRealmUpdated": "Kerberos レルムの更新",
+      "kerberosRealmDeleted": "Kerberos レルムの削除",
+      "kerberosKeytabUploaded": "キータブのアップロード",
+      "kerberosKeytabRemoved": "キータブの削除",
+      "kerberosPrincipalMapped": "Kerberos プリンシパルのマッピング",
+      "kerberosPrincipalUnmapped": "Kerberos プリンシパルのマッピング解除",
+      "posixIdsChanged": "POSIX ID の変更"
+    },
+    "fileAuthMode": {
+      "off": "オフ",
+      "allowed": "許可",
+      "required": "必須"
+    },
+    "kerberosFlavor": {
+      "krb5": "krb5 (認証)",
+      "krb5i": "krb5i (認証と完全性)",
+      "krb5p": "krb5p (認証、完全性、機密性)"
+    },
+    "kerberosMappingRule": {
+      "explicit": "明示的なマッピングのみ",
+      "principalAsEmail": "プリンシパルがユーザーのメールアドレス",
+      "nameAtDomain": "名前 @ ドメイン"
+    },
+    "nfsMethod": {
+      "tls": "相互 TLS",
+      "kerberos": "Kerberos"
     }
   },
   "pages": {
@@ -732,6 +773,15 @@
       "sharedDomainsHidden": "共有の S3 ベースドメインはシステム管理者が設定で指定するため、ここには表示されません。パス形式は常に使えます。仮想ホスト形式のドメインは管理者に確認してください。",
       "postUploadsOff": "ブラウザーからの POST アップロードは無効です (dataPlane.s3Protocol.postObjectEnabled)。署名付き POST は 403 AccessDenied で拒否されます。",
       "cardTitle": "テナント {{tenant}} の S3"
+    },
+    "fileProtocols": {
+      "summary": "テナントの NFS クライアントが Warden 経由で接続する方法: クライアント証明書による相互 TLS、Kerberos、またはその両方。AUTH_SYS のみは受け付けません。"
+    },
+    "kerberosRealms": {
+      "title": "Kerberos レルム",
+      "summary": "テナントの NFS クライアントがチケットを提示するレルムです。各レルムには、クライアントがマウントするすべてのホスト名の nfs/ サービスプリンシパルを含むキータブが必要です。",
+      "noun": "Kerberos レルム",
+      "empty": "このテナントにはまだ Kerberos レルムがありません。"
     }
   },
   "home": {
@@ -846,10 +896,14 @@
     "appliedLive": "即時に適用済み: {{fields}}",
     "sections": {
       "general": "全般",
-      "scripting": "スクリプト"
+      "scripting": "スクリプト",
+      "files": "ファイル",
+      "dataPlane": "データプレーン"
     },
     "sectionHelp": {
-      "scripting": "RESP 経由の Lua スクリプトと関数、および REST と WebSocket 経由のスクリプトと関数呼び出しです。REST と WebSocket ではコントローラーの設定 Resp.Scripting.AllowOnCommandInterface も必要です。MCP ではスクリプトは実行されません。enabled がオフの間、Warden はすべてのスクリプトコマンドを拒否します。ここの項目はすべてすぐに反映されます。maxConcurrentPerTenant または maxDurationMs の 0 はコントローラー自身の上限を意味します。"
+      "scripting": "RESP 経由の Lua スクリプトと関数、および REST と WebSocket 経由のスクリプトと関数呼び出しです。REST と WebSocket ではコントローラーの設定 Resp.Scripting.AllowOnCommandInterface も必要です。MCP ではスクリプトは実行されません。enabled がオフの間、Warden はすべてのスクリプトコマンドを拒否します。ここの項目はすべてすぐに反映されます。maxConcurrentPerTenant または maxDurationMs の 0 はコントローラー自身の上限を意味します。",
+      "files": "すべてのテナントの NFS です。allowedNfsMethods はテナントがオンにできる方式 (tls、kerberos) の一覧で、含まれない方式はすべてのテナントで拒否されます。enforceModeBits は Warden の権限に加えて POSIX モードビットも検査します。posixIdFirst と posixIdLast は、新しいユーザーと認証情報に POSIX ID を割り当てる範囲です (1000 から 2147483646)。ここのすべての項目はすぐに反映されます。",
+      "dataPlane": "Warden のリスナーです。dataPlane.nfs は NFS リスナーで、ホスト名、ポート、NFS バージョン、証明書ファイル、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。rpcBindPort を 0 にするとポートマッパーがオフになります。"
     },
     "notPersisted": "実行中のサーバーには適用されましたが、設定ファイルを書き込めませんでした。再起動すると変更は失われます。",
     "s3": {
@@ -1377,5 +1431,165 @@
     "notAllowed": "このポリシーはこのテナントに提供されていません。別のポリシーを選んでください。",
     "notAvailable": "現在、このポリシーではデータを保存できません。別のポリシーを選ぶか、後でもう一度お試しください。",
     "loadFailed": "このテナントに提供されているポリシーを読み込めませんでした。"
+  },
+  "fileProtocols": {
+    "nfsTitle": "NFS",
+    "nfsHelp": "オンにするまではオフです。各方式はオフ、許可 (クライアントが使用できる)、必須 (すべてのクライアントが使用する必要がある) のいずれかです。両方が必須の場合、Kerberos の呼び出しは相互 TLS 接続の中でのみ受け付けます。",
+    "enabled": "このテナントの NFS をオンにする",
+    "enabledHelp": "クライアントは Warden の NFS リスナー経由でテナントのコンテナーをマウントします。相互 TLS または Kerberos が必要です。",
+    "tls": "相互 TLS",
+    "tlsHelp": "クライアントはテナントの認証情報に登録された証明書を提示し (アクセス > 認証情報 > クライアント証明書)、その認証情報として動作します。",
+    "kerberos": "Kerberos",
+    "kerberosHelp": "クライアントは下のレルムのいずれかのチケットを提示し、テナントのユーザーにマッピングされます。",
+    "tlsNotAllowed": "システムは NFS の相互 TLS を許可していません (files.allowedNfsMethods)。システム管理者が システム > 設定 で許可できます。",
+    "kerberosNotAllowed": "システムは NFS の Kerberos を許可していません (files.allowedNfsMethods)。システム管理者が システム > 設定 で許可できます。",
+    "needsMethod": "NFS をオンにするには相互 TLS または Kerberos をオンにしてください。AUTH_SYS のみは受け付けません。",
+    "minimumFlavor": "受け付ける最も弱い Kerberos フレーバー",
+    "flavor": "Kerberos フレーバー",
+    "flavorHelp": "クライアントが使用できるフレーバー: {{flavors}}。",
+    "flavorOff": "Kerberos はオフです。",
+    "current": "保存済み:",
+    "on": "オン",
+    "off": "オフ",
+    "listenerOff": "Warden の NFS リスナーがオフのため (dataPlane.nfs.enabled)、まだどのクライアントもマウントできません。システム管理者が システム > 設定 でオンにします。",
+    "systemTitle": "システムが許可する内容",
+    "systemHelp": "システム管理者が システム > 設定 で設定します。ここでは読み取り専用です。",
+    "listener": "NFS リスナー",
+    "listening": "オン",
+    "notListening": "オフ",
+    "allowedMethods": "テナントが使用できる方式",
+    "noMethods": "なし",
+    "hostnames": "クライアントがマウントするホスト名",
+    "port": "ポート",
+    "posixInvalid": "整数を入力してください。",
+    "posixRange": "1000 から 2147483646 までの値にしてください。",
+    "posixNobody": "65534 は nobody の ID のため使用できません。"
+  },
+  "certificates": {
+    "title": "{{name}} のクライアント証明書",
+    "summary": "これらの証明書のいずれかを相互 TLS で提示する NFS クライアントは、この認証情報として動作します。証明書は SHA-256 サムプリントで固定され、サムプリントはシステム全体で一意です。",
+    "privateKeyWarning": "証明書のみを貼り付けてください。秘密鍵は決して貼り付けたりアップロードしたりしないでください。秘密鍵はクライアントに残します。",
+    "empty": "この認証情報にはまだクライアント証明書がありません。",
+    "add": "証明書を登録",
+    "full": "1 つの認証情報に登録できる証明書は最大 {{count}} 個です。",
+    "registerTitle": "証明書の登録",
+    "nameHelp": "任意。空欄の場合は証明書のコモンネーム (CN) を使用します。",
+    "pem": "証明書 (PEM)",
+    "pemPlaceholder": "-----BEGIN CERTIFICATE-----",
+    "pemHelp": "PEM テキストを貼り付けるか、下で .pem または .crt ファイルを選択してください。",
+    "file": "証明書ファイル",
+    "fileUnreadable": "ファイルを読み取れませんでした。",
+    "pemRequired": "証明書を貼り付けるか、ファイルを選択してください。",
+    "privateKey": "このテキストには秘密鍵が含まれています。秘密鍵を削除し、証明書のみを送信してください。",
+    "notPem": "PEM 形式の証明書ではありません (BEGIN CERTIFICATE ... END CERTIFICATE)。",
+    "register": "登録",
+    "registered": "証明書を登録しました。",
+    "thumbprint": "サムプリント (SHA-256)",
+    "subject": "サブジェクト",
+    "issuer": "発行者",
+    "validity": "有効期間",
+    "validFrom": "開始: {{date}}",
+    "validTo": "終了: {{date}}",
+    "expired": "期限切れ",
+    "rename": "名前を変更",
+    "renameTitle": "証明書の名前を変更",
+    "enable": "有効にする",
+    "enabled": "証明書を有効にしました。",
+    "disable": "無効にする",
+    "disabled": "証明書を無効にしました。",
+    "remove": "削除",
+    "removeTitle": "証明書を削除しますか?",
+    "removeMessage": "今後、{{name}} を提示する NFS クライアントは拒否されます。",
+    "removed": "証明書を削除しました。"
+  },
+  "kerberos": {
+    "realm": "レルム",
+    "realmHelp": "大文字で入力します (例: CORP.EXAMPLE)。後から変更できず、1 つのレルムはシステム全体で 1 つのテナントにのみ属します。",
+    "kdcs": "KDC",
+    "kdcsHelp": "1 行に 1 つのホストまたはホスト:ポート。空欄にすると DNS で検索します。",
+    "kdcsDns": "DNS から",
+    "mappingRule": "マッピングルール",
+    "mappingRuleHelp": "明示的なマッピングのないプリンシパルがユーザーを見つける方法です。マシンプリンシパル (host/...、nfs/...) は明示的にのみマッピングされます。",
+    "mappingDomain": "マッピングドメイン",
+    "mappingDomainHelp": "名前 @ ドメイン の場合: プリンシパル alice は、メールアドレスが alice@ このドメイン のユーザーにマッピングされます。",
+    "mappingDomainRequired": "名前 @ ドメイン にはマッピングドメインが必要です。",
+    "deleteDetail": "キータブとプリンシパルのマッピングも一緒に削除され、このレルムのチケットは拒否されます。",
+    "keytab": "キータブ",
+    "keytabEntries_one": "キー {{count}} 個",
+    "keytabEntries_other": "キー {{count}} 個",
+    "keytabMissing": "キータブなし",
+    "keytabAction": "キータブ",
+    "mapsAction": "プリンシパルのマッピング",
+    "keytabTitle": "{{realm}} のキータブ",
+    "keytabHelp": "Warden が {{realm}} のチケットを受け付けるためのサービスキータブです。クライアントがマウントするすべてのホスト名の nfs/ プリンシパルの AES キーを含む必要があります。保存時に暗号化され、二度と表示されません。一覧に表示されるのはエントリのみで、キーは表示されません。",
+    "expected": "クライアントが要求するプリンシパル:",
+    "keytabStored": "キータブの保存日時: {{date}}。",
+    "noKeytab": "キータブが保存されていないため、このレルムのチケットは拒否されます。",
+    "missingPrincipals": "対応するキーがありません: {{principals}}。これらのホスト名をマウントするクライアントは拒否されます。",
+    "noEntries": "キータブにエントリがありません。",
+    "principal": "プリンシパル",
+    "keyVersion": "キーバージョン",
+    "encryptionType": "暗号化タイプ",
+    "supported": "対応",
+    "unsupported": "非対応",
+    "uploadKeytab": "キータブをアップロード",
+    "replaceKeytab": "キータブを置き換え",
+    "keytabFile": "キータブファイル",
+    "keytabFileHelp": "MIT 形式のキータブ (最大 1 MiB)。ブラウザーで読み取り、Warden にのみ送信します。",
+    "keytab_tooLarge": "キータブが 1 MiB を超えています。",
+    "keytab_empty": "ファイルが空です。",
+    "upload": "アップロード",
+    "keytabUploaded": "キータブを保存しました。",
+    "removeKeytab": "キータブを削除",
+    "removeKeytabTitle": "{{realm}} のキータブを削除しますか?",
+    "removeKeytabMessage": "新しいキータブがアップロードされるまで、このレルムのチケットは拒否されます。",
+    "keytabRemoved": "キータブを削除しました。",
+    "mapsTitle": "{{realm}} のプリンシパルのマッピング",
+    "mapsHelp": "明示的なマッピングはレルムのルール ({{rule}}) より優先されます。1 つのプリンシパルは 1 回だけマッピングできます。",
+    "noMaps": "明示的なマッピングはまだありません。",
+    "addMap": "プリンシパルをマッピング",
+    "principalPlaceholder": "alice または host/client.example",
+    "principalHelp": "レルムなしで入力します。@{{realm}} が付加されます。",
+    "principalHasRealm": "レルム (@ 以降の部分) を省いてください。",
+    "principalInvalid": "プリンシパルに空白は含められません。",
+    "map": "マッピング",
+    "mapped": "プリンシパルをマッピングしました。",
+    "unmap": "マッピングを削除",
+    "unmapTitle": "マッピングを削除しますか?",
+    "unmapMessage": "{{principal}} はユーザーにマッピングされなくなります。今後はレルムのルールが適用されます。",
+    "unmapped": "マッピングを削除しました。"
+  },
+  "nfsConnect": {
+    "title": "NFS",
+    "summary": "Linux クライアントから相互 TLS または Kerberos でテナントのコンテナーをマウントします。エクスポートパスはコンテナー名で、/ では読み取り可能なコンテナーの一覧が表示されます。",
+    "noTenant": "テナントが選択されていないため、テナントの NFS 設定は表示されません。上部バーでテナントを選択してください。",
+    "notReadable": "テナントの NFS 設定はテナント管理者のみが参照できるため、両方の方式を表示しています。テナントがどちらを使用しているかは管理者に確認してください。",
+    "unknown": "テナントの NFS 設定を読み取れなかったため、両方の方式を表示しています。",
+    "off": "このテナントの NFS はオフです。テナント管理者が アクセス > ファイルプロトコル でオンにします。",
+    "openSettings": "ファイルプロトコルを開く",
+    "listenerOff": "Warden の NFS リスナーがオフのため、システム管理者がオンにするまでマウントは失敗します。",
+    "container": "コンテナー",
+    "containerPlaceholder": "my-container",
+    "containerHelp": "空欄にすると / をマウントし、読み取り可能なすべてのコンテナーが表示されます。",
+    "version": "NFS バージョン",
+    "v42": "NFSv4.2",
+    "v3": "NFSv3",
+    "host": "ホスト名",
+    "server": "サーバー {{host}}、ポート {{port}}。",
+    "authSys": "AUTH_SYS のみは常に拒否されます。",
+    "tlsTitle": "相互 TLS",
+    "tlsStep1": "クライアントの証明書を認証情報に登録します: アクセス > 認証情報 で、その行の クライアント証明書 を開きます。クライアントはその認証情報として動作します。",
+    "tlsStep2": "ktls-utils をインストールし、tlshd に証明書と秘密鍵 (クライアントに残します) を設定して、tlshd を再起動します。",
+    "tlsStep3": "xprtsec=mtls を指定してマウントします。",
+    "tlshd": "tlshd の設定",
+    "tlsOff": "このテナントの相互 TLS はオフです。",
+    "kerberosTitle": "Kerberos",
+    "kerberosStep1": "テナント管理者が アクセス > ファイルプロトコル でレルムを登録し、nfs/<host>@REALM を含むキータブをアップロードして、プリンシパルをマッピングします (またはマッピングルールを選択します)。",
+    "kerberosStep2": "クライアントでチケットを取得し、rpc.gssd を実行します。",
+    "kerberosStep3": "テナントが受け付けるフレーバーのいずれかを sec= に指定してマウントします。",
+    "kerberosClient": "チケットと rpc.gssd",
+    "kerberosOff": "このテナントの Kerberos はオフです。",
+    "mount": "マウント",
+    "bothRequired": "テナントは両方の方式を必須にしているため、Kerberos のマウントも相互 TLS の中で行われます。"
   }
 }

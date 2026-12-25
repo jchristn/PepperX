@@ -64,6 +64,15 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// NFS listener (FILE_PROTOCOLS_PLAN.md FP9.1). Off by default. Never null.
+        /// </summary>
+        public NfsListenerSettings Nfs
+        {
+            get { return _Nfs; }
+            set { _Nfs = value ?? new NfsListenerSettings(); }
+        }
+
+        /// <summary>
         /// S3 protocol options (W9): accepted SigV4 regions and service, clock skew, presigned URL lifetime, and the
         /// response buffer limits for bucket name rewriting. Never null.
         /// </summary>
@@ -149,6 +158,7 @@ namespace PepperX.Warden.Server.Settings
         }
 
         private ListenerSettings _Rest = new ListenerSettings(8000);
+        private NfsListenerSettings _Nfs = new NfsListenerSettings();
         private ListenerSettings _S3 = new ListenerSettings(8001);
         private ListenerSettings _Websockets = new ListenerSettings(8002);
         private ListenerSettings _McpHttp = new ListenerSettings(8003);

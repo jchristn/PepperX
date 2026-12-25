@@ -32,6 +32,8 @@ export interface FileObject {
   objectId: number;
   /** Container name. */
   containerName: string;
+  /** Path from the container's root, without a leading '/'; one of its names for a hard-linked file, empty for the root. */
+  path: string;
   /** What the object is. */
   kind: FileKind;
   /** Size in bytes; for a structured value, the length of its serialized form. */
@@ -299,6 +301,7 @@ export function toFileObject(data: Record<string, any>): FileObject {
   return {
     objectId: data.ObjectId ?? 0,
     containerName: data.ContainerName ?? '',
+    path: data.Path ?? '',
     kind: (data.Kind ?? 'File') as FileKind,
     sizeBytes: data.SizeBytes ?? 0,
     contentType: data.ContentType ?? null,

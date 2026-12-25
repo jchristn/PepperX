@@ -1,0 +1,192 @@
+/**
+ * Data > Connect, NFS (FP9): how a Linux client mounts the tenant's containers through Warden, with mutual TLS (a
+ * client certificate registered on a credential) or Kerberos (a realm with a keytab). The commands use the system's
+ * NFS host names and port and the tenant's settings from `GET /v1.0/tenants/{tenantGuid}/file-protocols`; a method
+ * the tenant has off gets no commands, and a tenant with NFS off is told who turns it on. A caller who may not read
+ * the settings still gets both methods, with a note. AUTH_SYS alone is always refused, so no command uses it.
+ */
+
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+
+import CopyButton from '@components/CopyButton.jsx';
+import { LoadingState } from '@components/EmptyState.jsx';
+import { Card } from '@components/PageHeader.jsx';
+import { enumLabel } from '../format.js';
+import { DEFAULT_NFS_PORT, KERBEROS_FLAVORS, mountCommand, mountHosts, normalizeMode } from '../fileProtocols.js';
+import { pathFor } from '../navigation.js';
+
+/** The `tlshd` (ktls-utils) client section that presents the registered certificate. */
+export const TLSHD_CONFIG = `# /etc/tlshd.conf (ktls-utils)
+[authenticate.client]
+x509.certificate= /etc/pki/nfs/client.pem
+x509.private_key= /etc/pki/nfs/client.key
+x509.truststore= /etc/pki/nfs/warden-ca.pem`;
+
+/** Starting the Kerberos client side: a ticket and `rpc.gssd`. */
+export const KERBEROS_CLIENT = `kinit <user>@<REALM>
+sudo systemctl enable --now rpc-gssd`;
+
+function Snippet({ heading, text }) {
+  return (
+    <section className="snippet">
+      <div className="snippet-head">
+        <h3 className="detail-heading">{heading}</h3>
+        <CopyButton value={text} />
+      </div>
+      <pre className="value-pre">
+        <code>{text}</code>
+      </pre>
+    </section>
+  );
+}
+
+/**
+ * @param {object} props
+ * @param {object} props.api
+ * @param {string|null} props.tenantId
+ * @param {Function} props.allows
+ */
+export default function NfsConnect({ api, tenantId, allows }) {
+  const { t } = useTranslation();
+  const [state, setState] = useState({ loaded: false, answer: null, error: null });
+  const [container, setContainer] = useState('');
+  const [version, setVersion] = useState('4.2');
+  const [host, setHost] = useState('');
+  const [flavor, setFlavor] = useState('krb5p');
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!tenantId) {
+      setState({ loaded: true, answer: null, error: null });
+      return undefined;
+    }
+    setState({ loaded: false, answer: null, error: null });
+    api
+      .fileProtocols(tenantId)
+      .then((answer) => !cancelled && setState({ loaded: true, answer, error: null }))
+      .catch((error) => !cancelled && setState({ loaded: true, answer: null, error }));
+    return () => {
+      cancelled = true;
+    };
+  }, [api, tenantId]);
+
+  if (!state.loaded) {
+    return (
+      <Card title={t('warden.nfsConnect.title')}>
+        <LoadingState />
+      </Card>
+    );
+  }
+
+  const { answer, error } = state;
+  const nfs = answer?.nfs;
+  const system = answer?.system;
+  const hosts = mountHosts(system, api.baseUrl);
+  const chosenHost = hosts.includes(host) ? host : hosts[0];
+  const port = system?.nfsPort || DEFAULT_NFS_PORT;
+  // Without the settings (no tenant, or not readable) both methods are shown.
+  const tls = nfs ? normalizeMode(nfs.tls) : 'allowed';
+  const kerberos = nfs ? normalizeMode(nfs.kerberos) : 'allowed';
+  const flavors = nfs?.kerberosFlavors?.length ? nfs.kerberosFlavors.map((entry) => String(entry).toLowerCase()) : KERBEROS_FLAVORS;
+  const chosenFlavor = flavors.includes(flavor) ? flavor : flavors[flavors.length - 1];
+  const off = nfs && !nfs.enabled;
+  const settingsLink = allows('tenantAdmin') ? <Link to={pathFor('fileProtocols')}>{t('warden.nfsConnect.openSettings')}</Link> : null;
+
+  return (
+    <Card title={t('warden.nfsConnect.title')} help={t('warden.nfsConnect.summary')}>
+      <div className="stack">
+        {!tenantId ? <div className="banner banner-info">{t('warden.nfsConnect.noTenant')}</div> : null}
+        {error ? <div className="banner banner-info">{error.status === 403 ? t('warden.nfsConnect.notReadable') : t('warden.nfsConnect.unknown')}</div> : null}
+        {off ? (
+          <div className="banner banner-info" role="status">
+            {t('warden.nfsConnect.off')} {settingsLink}
+          </div>
+        ) : null}
+        {!off && system && !system.nfsListening ? (
+          <div className="banner banner-warning" role="status">
+            {t('warden.nfsConnect.listenerOff')}
+          </div>
+        ) : null}
+
+        {!off ? (
+          <>
+            <div className="form-grid">
+              <div className="form-field">
+                <label htmlFor="nfs-container">{t('warden.nfsConnect.container')}</label>
+                <input id="nfs-container" className="mono" value={container} autoComplete="off" spellCheck={false} placeholder={t('warden.nfsConnect.containerPlaceholder')} onChange={(event) => setContainer(event.target.value)} />
+                <p className="field-hint">{t('warden.nfsConnect.containerHelp')}</p>
+              </div>
+              <div className="form-field">
+                <label htmlFor="nfs-version">{t('warden.nfsConnect.version')}</label>
+                <select id="nfs-version" value={version} onChange={(event) => setVersion(event.target.value)}>
+                  <option value="4.2">{t('warden.nfsConnect.v42')}</option>
+                  <option value="3">{t('warden.nfsConnect.v3')}</option>
+                </select>
+              </div>
+              {hosts.length > 1 ? (
+                <div className="form-field">
+                  <label htmlFor="nfs-host">{t('warden.nfsConnect.host')}</label>
+                  <select id="nfs-host" className="mono" value={chosenHost} onChange={(event) => setHost(event.target.value)}>
+                    {hosts.map((entry) => (
+                      <option key={entry} value={entry}>
+                        {entry}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+            </div>
+            <p className="field-hint">
+              {t('warden.nfsConnect.server', { host: chosenHost, port })} {t('warden.nfsConnect.authSys')}
+            </p>
+
+            {tls !== 'off' ? (
+              <div className="stack">
+                <h3 className="card-title">{t('warden.nfsConnect.tlsTitle')}</h3>
+                <ol className="stack">
+                  <li>{t('warden.nfsConnect.tlsStep1')}</li>
+                  <li>{t('warden.nfsConnect.tlsStep2')}</li>
+                  <li>{t('warden.nfsConnect.tlsStep3')}</li>
+                </ol>
+                <Snippet heading={t('warden.nfsConnect.tlshd')} text={TLSHD_CONFIG} />
+                <Snippet heading={t('warden.nfsConnect.mount')} text={mountCommand({ method: 'tls', host: chosenHost, port, container, version, flavor: chosenFlavor, alsoKerberos: kerberos === 'required' })} />
+              </div>
+            ) : (
+              <p className="muted">{t('warden.nfsConnect.tlsOff')}</p>
+            )}
+
+            {kerberos !== 'off' ? (
+              <div className="stack">
+                <h3 className="card-title">{t('warden.nfsConnect.kerberosTitle')}</h3>
+                <ol className="stack">
+                  <li>{t('warden.nfsConnect.kerberosStep1')}</li>
+                  <li>{t('warden.nfsConnect.kerberosStep2')}</li>
+                  <li>{t('warden.nfsConnect.kerberosStep3')}</li>
+                </ol>
+                <div className="form-field">
+                  <label htmlFor="nfs-flavor-connect">{t('warden.fileProtocols.flavor')}</label>
+                  <select id="nfs-flavor-connect" value={chosenFlavor} onChange={(event) => setFlavor(event.target.value)}>
+                    {flavors.map((entry) => (
+                      <option key={entry} value={entry}>
+                        {enumLabel(t, 'kerberosFlavor', entry)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <Snippet heading={t('warden.nfsConnect.kerberosClient')} text={KERBEROS_CLIENT} />
+                <Snippet heading={t('warden.nfsConnect.mount')} text={mountCommand({ method: 'kerberos', host: chosenHost, port, container, version, flavor: chosenFlavor, alsoTls: tls === 'required' })} />
+              </div>
+            ) : (
+              <p className="muted">{t('warden.nfsConnect.kerberosOff')}</p>
+            )}
+
+            {tls === 'required' && kerberos === 'required' ? <p className="field-hint">{t('warden.nfsConnect.bothRequired')}</p> : null}
+            {settingsLink ? <p className="field-hint">{settingsLink}</p> : null}
+          </>
+        ) : null}
+      </div>
+    </Card>
+  );
+}

@@ -16,7 +16,8 @@ import ja from '../../i18n/warden/ja.json';
 import zh from '../../i18n/warden/zh.json';
 import { ROLE_BADGES } from '../auth/access.js';
 import { NAV_GROUPS, NAV_ITEMS } from '../navigation.js';
-import { AUTH_MODES, OPERATION_TYPES, RESOURCE_TYPES } from '../views/admin/resources.jsx';
+import { AUDIT_EVENTS, AUTH_MODES, OPERATION_TYPES, RESOURCE_TYPES } from '../views/admin/resources.jsx';
+import { KERBEROS_FLAVORS, MAPPING_RULES, NFS_METHODS, NFS_MODES } from '../fileProtocols.js';
 import { PROTOCOLS } from '../views/RequestHistoryView.jsx';
 import { enumKey } from '../format.js';
 import { expand, pseudoCatalog } from '../../i18n/pseudo.js';
@@ -44,6 +45,11 @@ describe('dynamic keys', () => {
     for (const value of OPERATION_TYPES) expect(en.enum.operationType[enumKey(value)], value).toBeTruthy();
     for (const value of AUTH_MODES) expect(en.enum.authMode[enumKey(value)], value).toBeTruthy();
     for (const value of PROTOCOLS) expect(en.enum.protocol[enumKey(value)], value).toBeTruthy();
+    for (const value of AUDIT_EVENTS) expect(en.enum.auditEvent[enumKey(value)], value).toBeTruthy();
+    for (const value of NFS_MODES) expect(en.enum.fileAuthMode[value], value).toBeTruthy();
+    for (const value of KERBEROS_FLAVORS) expect(en.enum.kerberosFlavor[value], value).toBeTruthy();
+    for (const value of MAPPING_RULES) expect(en.enum.kerberosMappingRule[value], value).toBeTruthy();
+    for (const value of NFS_METHODS) expect(en.enum.nfsMethod[value], value).toBeTruthy();
   });
 
   it('labels and explains every role badge in every locale', () => {
@@ -56,7 +62,7 @@ describe('dynamic keys', () => {
   });
 
   it('gives every record page a title, summary, noun, and empty message', () => {
-    for (const id of ['tenants', 'accounts', 'administrators', 'users', 'credentials', 'registry', 'findings', 'roles', 'permissions', 'rolePermissions', 'userRoleAssignments', 'userRoleMaps', 'credentialScopeAssignments', 'sessions', 'audit']) {
+    for (const id of ['tenants', 'accounts', 'administrators', 'users', 'credentials', 'registry', 'findings', 'roles', 'permissions', 'rolePermissions', 'userRoleAssignments', 'userRoleMaps', 'credentialScopeAssignments', 'sessions', 'audit', 'kerberosRealms']) {
       for (const field of ['title', 'summary', 'noun', 'empty']) expect(en.pages[id]?.[field], `${id}.${field}`).toBeTruthy();
     }
   });

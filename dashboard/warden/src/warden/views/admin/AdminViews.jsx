@@ -40,6 +40,7 @@ import {
 } from './resources.jsx';
 
 export { default as ProxyView } from './ProxyView.jsx';
+export { default as FileProtocolsView } from './FileProtocolsView.jsx';
 
 export const TenantsView = () => <ResourcePage config={tenantsConfig} />;
 export const AccountsView = () => <ResourcePage config={accountsConfig} />;

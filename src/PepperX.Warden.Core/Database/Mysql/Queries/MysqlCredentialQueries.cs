@@ -8,22 +8,22 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
         /// <summary>
         /// Every column, in model order.
         /// </summary>
-        public const string Columns = "guid, tenantguid, userguid, name, accesskey, secretkeyencrypted, secretkeylast4, authmode, lastusedutc, expiresutc, isprotected, active, createdutc, lastupdateutc";
+        public const string Columns = "guid, tenantguid, userguid, name, accesskey, secretkeyencrypted, secretkeylast4, authmode, lastusedutc, expiresutc, isprotected, active, createdutc, lastupdateutc, posixuid, posixgid";
 
         /// <summary>
         /// Insert.
         /// </summary>
-        public const string Insert = "INSERT INTO credentials (guid, tenantguid, userguid, name, accesskey, secretkeyencrypted, secretkeylast4, authmode, lastusedutc, expiresutc, isprotected, active, createdutc, lastupdateutc) VALUES (@guid, @tenantguid, @userguid, @name, @accesskey, @secretkeyencrypted, @secretkeylast4, @authmode, @lastusedutc, @expiresutc, @isprotected, @active, @createdutc, @lastupdateutc)";
+        public const string Insert = "INSERT INTO credentials (guid, tenantguid, userguid, name, accesskey, secretkeyencrypted, secretkeylast4, authmode, lastusedutc, expiresutc, isprotected, active, createdutc, lastupdateutc, posixuid, posixgid) VALUES (@guid, @tenantguid, @userguid, @name, @accesskey, @secretkeyencrypted, @secretkeylast4, @authmode, @lastusedutc, @expiresutc, @isprotected, @active, @createdutc, @lastupdateutc, @posixuid, @posixgid)";
 
         /// <summary>
         /// Update.
         /// </summary>
-        public const string Update = "UPDATE credentials SET userguid = @userguid, name = @name, accesskey = @accesskey, secretkeyencrypted = @secretkeyencrypted, secretkeylast4 = @secretkeylast4, authmode = @authmode, lastusedutc = @lastusedutc, expiresutc = @expiresutc, isprotected = @isprotected, active = @active, lastupdateutc = @lastupdateutc WHERE tenantguid = @tenantguid AND guid = @guid";
+        public const string Update = "UPDATE credentials SET userguid = @userguid, name = @name, accesskey = @accesskey, secretkeyencrypted = @secretkeyencrypted, secretkeylast4 = @secretkeylast4, authmode = @authmode, lastusedutc = @lastusedutc, expiresutc = @expiresutc, isprotected = @isprotected, active = @active, lastupdateutc = @lastupdateutc, posixuid = @posixuid, posixgid = @posixgid WHERE tenantguid = @tenantguid AND guid = @guid";
 
         /// <summary>
         /// Select.
         /// </summary>
-        public const string Select = "SELECT guid, tenantguid, userguid, name, accesskey, secretkeyencrypted, secretkeylast4, authmode, lastusedutc, expiresutc, isprotected, active, createdutc, lastupdateutc FROM credentials WHERE tenantguid = @tenantguid AND guid = @guid";
+        public const string Select = "SELECT guid, tenantguid, userguid, name, accesskey, secretkeyencrypted, secretkeylast4, authmode, lastusedutc, expiresutc, isprotected, active, createdutc, lastupdateutc, posixuid, posixgid FROM credentials WHERE tenantguid = @tenantguid AND guid = @guid";
 
         /// <summary>
         /// Delete.
@@ -33,7 +33,7 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
         /// <summary>
         /// ReadByAccessKey.
         /// </summary>
-        public const string ReadByAccessKey = "SELECT guid, tenantguid, userguid, name, accesskey, secretkeyencrypted, secretkeylast4, authmode, lastusedutc, expiresutc, isprotected, active, createdutc, lastupdateutc FROM credentials WHERE accesskey = @accesskey";
+        public const string ReadByAccessKey = "SELECT guid, tenantguid, userguid, name, accesskey, secretkeyencrypted, secretkeylast4, authmode, lastusedutc, expiresutc, isprotected, active, createdutc, lastupdateutc, posixuid, posixgid FROM credentials WHERE accesskey = @accesskey";
 
         /// <summary>
         /// Touch.
@@ -59,6 +59,11 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
         /// Cascade step 3 of a delete (children before parents).
         /// </summary>
         public const string Cascade3 = "DELETE FROM authsessions WHERE tenantguid = @tenantguid AND credentialguid = @guid";
+
+        /// <summary>
+        /// Cascade step 4 of a delete: the credential's client certificates.
+        /// </summary>
+        public const string Cascade4 = "DELETE FROM clientcertificates WHERE tenantguid = @tenantguid AND credentialguid = @guid";
 
         /// <summary>
         /// Paging clause for enumerations.

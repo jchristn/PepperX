@@ -18,7 +18,7 @@ namespace Test.Shared.Suites.Warden
     public static class WardenDatabaseSuite
     {
         /// <summary>
-        /// Every table migration 1 creates.
+        /// Every table the migrations create.
         /// </summary>
         public static readonly string[] Tables = new string[]
         {
@@ -26,7 +26,8 @@ namespace Test.Shared.Suites.Warden
             "userrolemaps", "credentialscopeassignments", "credentialscopeoperations", "credentialscoperesourcetypes",
             "permissions", "permissionresourcetypes", "permissionoperationtypes", "rolepermissionmaps", "auditrecords",
             "requesthistory", "requesthistoryheaders", "requestnonces", "containers", "containerrespindexes", "protectionpolicypublications",
-            "backupownership", "snapshotownership", "mcpsessions", "leases", "authzversion"
+            "backupownership", "snapshotownership", "mcpsessions", "leases", "authzversion", "tenantfileprotocols", "posixidcounters",
+            "clientcertificates", "kerberosrealms", "kerberosprincipalmaps"
         };
 
         /// <summary>
@@ -41,9 +42,9 @@ namespace Test.Shared.Suites.Warden
                 displayName: "Warden database (" + p + ")",
                 cases: new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor("WardenDatabase", "MigrateFromEmpty", p + ": a new database gets every table at schema version 4", _ => WithDatabaseAsync(async db =>
+                    new TestCaseDescriptor("WardenDatabase", "MigrateFromEmpty", p + ": a new database gets every table at schema version 5", _ => WithDatabaseAsync(async db =>
                     {
-                        Check.Equal(4, db.SchemaVersion, "schema version");
+                        Check.Equal(5, db.SchemaVersion, "schema version");
                         foreach (string table in Tables)
                         {
                             DataTable count = await db.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM " + table).ConfigureAwait(false);
@@ -51,7 +52,7 @@ namespace Test.Shared.Suites.Warden
                         }
 
                         DataTable applied = await db.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                        Check.Equal(4L, RowReader.GetInt64(applied.Rows[0], "c"), "four migrations recorded");
+                        Check.Equal(5L, RowReader.GetInt64(applied.Rows[0], "c"), "five migrations recorded");
                     })),
 
                     new TestCaseDescriptor("WardenDatabase", "SecondStart", p + ": initializing an existing database changes nothing", async _ =>
@@ -66,9 +67,9 @@ namespace Test.Shared.Suites.Warden
 
                             await using (DatabaseDriverBase second = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
                             {
-                                Check.Equal(4, second.SchemaVersion, "schema version");
+                                Check.Equal(5, second.SchemaVersion, "schema version");
                                 DataTable applied = await second.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                                Check.Equal(4L, RowReader.GetInt64(applied.Rows[0], "c"), "still four migrations recorded");
+                                Check.Equal(5L, RowReader.GetInt64(applied.Rows[0], "c"), "still five migrations recorded");
                                 DataTable tenants = await second.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM tenants").ConfigureAwait(false);
                                 Check.Equal(1L, RowReader.GetInt64(tenants.Rows[0], "c"), "data kept");
                             }
@@ -91,12 +92,14 @@ namespace Test.Shared.Suites.Warden
                                 await first.ExecuteQueryAsync("ALTER TABLE auditrecords DROP COLUMN details").ConfigureAwait(false);
                                 await first.ExecuteQueryAsync("DROP TABLE protectionpolicypublications").ConfigureAwait(false);
                                 await first.ExecuteQueryAsync("DROP TABLE snapshotownership").ConfigureAwait(false);
-                                await first.ExecuteQueryAsync("DELETE FROM schema_migrations WHERE version >= 2").ConfigureAwait(false);
+                                // Migration 5 adds columns to users and credentials, which SQLite and MySQL cannot add conditionally, so it
+                                // stays recorded; versions 2 to 4 are undone and replayed.
+                                await first.ExecuteQueryAsync("DELETE FROM schema_migrations WHERE version >= 2 AND version <= 4").ConfigureAwait(false);
                             }
 
                             await using (DatabaseDriverBase second = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
                             {
-                                Check.Equal(4, second.SchemaVersion, "schema version after the upgrade");
+                                Check.Equal(5, second.SchemaVersion, "schema version after the upgrade");
                                 AuditRecord? kept = await second.AuditRecords.ReadAsync(old.Id).ConfigureAwait(false);
                                 Check.Equal("before the upgrade", kept?.StatusDescription, "the record from before the upgrade");
                                 Check.True(kept!.Details == null, "it has no details");
@@ -122,9 +125,9 @@ namespace Test.Shared.Suites.Warden
                             List<Task<DatabaseDriverBase>> starts = new List<Task<DatabaseDriverBase>>();
                             for (int i = 0; i < 4; i++) starts.Add(Task.Run(() => WardenTestDatabase.OpenAsync(settings)));
                             drivers.AddRange(await Task.WhenAll(starts).ConfigureAwait(false));
-                            foreach (DatabaseDriverBase d in drivers) Check.Equal(4, d.SchemaVersion, "schema version");
+                            foreach (DatabaseDriverBase d in drivers) Check.Equal(5, d.SchemaVersion, "schema version");
                             DataTable applied = await drivers[0].ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                            Check.Equal(4L, RowReader.GetInt64(applied.Rows[0], "c"), "four migrations recorded");
+                            Check.Equal(5L, RowReader.GetInt64(applied.Rows[0], "c"), "five migrations recorded");
                         }
                         finally
                         {
@@ -159,6 +162,112 @@ namespace Test.Shared.Suites.Warden
                         await db.Tenants.PurgeAuxiliaryAsync("ten_a").ConfigureAwait(false);
                         Check.Equal(0, (await db.Ownership.ListContainersAsync(OwnershipKindEnum.Snapshot, "ten_a").ConfigureAwait(false)).Count, "the tenant purge removes snapshot ownership");
                         Check.Equal(0, (await db.Ownership.ListContainersAsync(OwnershipKindEnum.Backup, "ten_a").ConfigureAwait(false)).Count, "the tenant purge removes backup ownership");
+                    })),
+
+                    new TestCaseDescriptor("WardenDatabase", "FileProtocolTables", p + ": tenant file-protocol settings, POSIX ids, client certificates, and Kerberos realms round trip, stay unique, and go with their owners (FP9)", _ => WithDatabaseAsync(async db =>
+                    {
+                        await InsertTenantAsync(db, "ten_fa", "fa").ConfigureAwait(false);
+                        await InsertTenantAsync(db, "ten_fb", "fb").ConfigureAwait(false);
+                        Check.True(await db.TenantFileProtocols.ReadAsync("ten_fa").ConfigureAwait(false) == null, "no settings yet");
+                        TenantFileProtocols settings = TenantFileProtocols.Defaults("ten_fa");
+                        settings.Nfs.Enabled = true;
+                        settings.Nfs.Tls = FileAuthModeEnum.Required;
+                        settings.Nfs.Kerberos = FileAuthModeEnum.Allowed;
+                        settings.Nfs.KerberosMinimumFlavor = KerberosFlavorEnum.Krb5i;
+                        await db.TenantFileProtocols.WriteAsync(settings).ConfigureAwait(false);
+                        settings.Nfs.Kerberos = FileAuthModeEnum.Off;
+                        TenantFileProtocols stored = await db.TenantFileProtocols.WriteAsync(settings).ConfigureAwait(false);
+                        Check.True(stored.Nfs.Enabled, "enabled");
+                        Check.Equal(FileAuthModeEnum.Required, stored.Nfs.Tls, "tls");
+                        Check.Equal(FileAuthModeEnum.Off, stored.Nfs.Kerberos, "the second write replaced the first");
+                        Check.Equal(KerberosFlavorEnum.Krb5i, stored.Nfs.KerberosMinimumFlavor, "minimum flavor");
+
+                        Check.Equal(1L, await db.PosixIds.NextAsync("ten_fa").ConfigureAwait(false), "first counter value");
+                        Check.Equal(2L, await db.PosixIds.NextAsync("ten_fa").ConfigureAwait(false), "second counter value");
+                        Check.Equal(1L, await db.PosixIds.NextAsync("ten_fb").ConfigureAwait(false), "counters are per tenant");
+                        List<Task<long>> takes = new List<Task<long>>();
+                        for (int i = 0; i < 20; i++) takes.Add(db.PosixIds.NextAsync("ten_fa"));
+                        long[] taken = await Task.WhenAll(takes).ConfigureAwait(false);
+                        Check.Equal(20, new HashSet<long>(taken).Count, "concurrent takes never repeat");
+
+                        User user = new User { TenantId = "ten_fa", FirstName = "F", LastName = "A", Email = "fa@example.com", PasswordHash = "h", PasswordSalt = "s", PasswordAlgorithm = "pbkdf2-sha256" };
+                        await db.Users.CreateAsync(user).ConfigureAwait(false);
+                        Credential credential = new Credential { TenantId = "ten_fa", UserId = user.Id, Name = "nfs", AccessKey = "AKFP9DBTEST000000001", SecretKeyEncrypted = "x", SecretKeyLast4 = "0001" };
+                        await db.Credentials.CreateAsync(credential).ConfigureAwait(false);
+                        Check.True((await db.Users.ReadAsync("ten_fa", user.Id).ConfigureAwait(false))!.PosixUid == null, "a new user has no uid until allocated");
+                        Check.True(await db.PosixIds.SetUserAsync("ten_fa", user.Id, 100001, 100001).ConfigureAwait(false), "user ids set");
+                        Check.True(await db.PosixIds.SetCredentialAsync("ten_fa", credential.Id, 100002, 100001).ConfigureAwait(false), "credential ids set");
+                        User? withIds = await db.Users.ReadAsync("ten_fa", user.Id).ConfigureAwait(false);
+                        Check.Equal(100001L, withIds?.PosixUid ?? 0, "user uid");
+                        Credential? credentialWithIds = await db.Credentials.ReadAsync("ten_fa", credential.Id).ConfigureAwait(false);
+                        Check.Equal(100001L, credentialWithIds?.PosixGid ?? 0, "credential gid");
+                        Check.Equal(user.Id, await db.PosixIds.UidHolderAsync("ten_fa", 100001, null).ConfigureAwait(false), "uid holder");
+                        Check.True(await db.PosixIds.UidHolderAsync("ten_fa", 100001, user.Id).ConfigureAwait(false) == null, "the holder itself is ignored");
+                        Check.True(await db.PosixIds.UidHolderAsync("ten_fb", 100001, null).ConfigureAwait(false) == null, "uids are per tenant");
+                        withIds!.FirstName = "G";
+                        User? renamed = await db.Users.UpdateAsync(withIds).ConfigureAwait(false);
+                        Check.Equal(100001L, renamed?.PosixUid ?? 0, "an update keeps the uid");
+
+                        ClientCertificate certificate = new ClientCertificate { TenantId = "ten_fa", CredentialId = credential.Id, UserId = user.Id, Name = "laptop", Thumbprint = new string('a', 64), Subject = "CN=laptop", Issuer = "CN=ca", SerialNumber = "01", NotBeforeUtc = DateTime.UtcNow.AddDays(-1), NotAfterUtc = DateTime.UtcNow.AddDays(30), CertificatePem = "-----BEGIN CERTIFICATE-----" };
+                        await db.ClientCertificates.CreateAsync(certificate).ConfigureAwait(false);
+                        ClientCertificate? byThumbprint = await db.ClientCertificates.ReadByThumbprintAsync(new string('a', 64)).ConfigureAwait(false);
+                        Check.Equal(certificate.Id, byThumbprint?.Id, "found by thumbprint");
+                        Check.Equal("CN=laptop", byThumbprint?.Subject, "subject");
+                        ClientCertificate duplicate = new ClientCertificate { TenantId = "ten_fb", CredentialId = "cred_x", UserId = "usr_x", Name = "copy", Thumbprint = new string('a', 64) };
+                        bool refused = false;
+                        try
+                        {
+                            await db.ClientCertificates.CreateAsync(duplicate).ConfigureAwait(false);
+                        }
+                        catch (Exception)
+                        {
+                            refused = true;
+                        }
+
+                        Check.True(refused, "a thumbprint names one credential in the whole system");
+                        byThumbprint!.Active = false;
+                        byThumbprint.Name = "old laptop";
+                        ClientCertificate? updated = await db.ClientCertificates.UpdateAsync(byThumbprint).ConfigureAwait(false);
+                        Check.True(updated != null && !updated.Active && updated.Name == "old laptop", "updated");
+                        await db.ClientCertificates.TouchAsync("ten_fa", certificate.Id, DateTime.UtcNow).ConfigureAwait(false);
+                        Check.True((await db.ClientCertificates.ReadAsync("ten_fa", certificate.Id).ConfigureAwait(false))?.LastUsedUtc != null, "use recorded");
+                        Check.Equal(1, (await db.ClientCertificates.EnumerateByCredentialAsync("ten_fa", credential.Id, new PepperX.Warden.Core.Requests.EnumerationQuery()).ConfigureAwait(false)).Objects.Count, "listed by credential");
+                        await db.Credentials.DeleteAsync("ten_fa", credential.Id).ConfigureAwait(false);
+                        Check.True(await db.ClientCertificates.ReadAsync("ten_fa", certificate.Id).ConfigureAwait(false) == null, "deleting the credential deletes its certificates");
+
+                        KerberosRealm realm = new KerberosRealm { TenantId = "ten_fa", Realm = "ALPHA.TEST", Kdcs = new List<string> { "kdc.alpha.test" }, MappingRule = PrincipalMappingRuleEnum.NameAtDomain, MappingDomain = "alpha.test" };
+                        realm.KeytabEncrypted = "sealed";
+                        realm.KeytabEntries = new List<KerberosKeytabEntry> { new KerberosKeytabEntry { Principal = "nfs/warden@ALPHA.TEST", KeyVersion = 2, EncryptionType = 18, EncryptionTypeName = "aes256-cts-hmac-sha1-96", Supported = true } };
+                        await db.KerberosRealms.CreateAsync(realm).ConfigureAwait(false);
+                        KerberosRealm? byName = await db.KerberosRealms.ReadByRealmAsync("ALPHA.TEST").ConfigureAwait(false);
+                        Check.Equal(realm.Id, byName?.Id, "found by realm name");
+                        Check.Equal("kdc.alpha.test", byName?.Kdcs[0], "kdcs");
+                        Check.Equal(18, byName?.KeytabEntries[0].EncryptionType ?? 0, "keytab entries");
+                        Check.Equal("sealed", byName?.KeytabEncrypted, "keytab");
+                        Check.Equal(1, (await db.KerberosRealms.ReadAcceptingAsync().ConfigureAwait(false)).Count, "accepting realms");
+                        bool realmRefused = false;
+                        try
+                        {
+                            await db.KerberosRealms.CreateAsync(new KerberosRealm { TenantId = "ten_fb", Realm = "ALPHA.TEST" }).ConfigureAwait(false);
+                        }
+                        catch (Exception)
+                        {
+                            realmRefused = true;
+                        }
+
+                        Check.True(realmRefused, "a realm belongs to one tenant");
+                        KerberosPrincipalMap map = new KerberosPrincipalMap { TenantId = "ten_fa", RealmId = realm.Id, Principal = "alice", UserId = user.Id };
+                        await db.KerberosRealms.CreateMapAsync(map).ConfigureAwait(false);
+                        Check.Equal(user.Id, (await db.KerberosRealms.ReadMapByPrincipalAsync(realm.Id, "alice").ConfigureAwait(false))?.UserId, "mapping");
+                        Check.True(await db.KerberosRealms.ReadMapByPrincipalAsync(realm.Id, "Alice").ConfigureAwait(false) == null, "principals compare exactly");
+                        Check.Equal(1, (await db.KerberosRealms.EnumerateMapsAsync("ten_fa", realm.Id, new PepperX.Warden.Core.Requests.EnumerationQuery()).ConfigureAwait(false)).Objects.Count, "listed");
+                        await db.KerberosRealms.DeleteAsync("ten_fa", realm.Id).ConfigureAwait(false);
+                        Check.True(await db.KerberosRealms.ReadMapAsync("ten_fa", map.Id).ConfigureAwait(false) == null, "deleting a realm deletes its mappings");
+
+                        await db.Tenants.DeleteAsync("ten_fa").ConfigureAwait(false);
+                        Check.True(await db.TenantFileProtocols.ReadAsync("ten_fa").ConfigureAwait(false) == null, "deleting the tenant deletes its settings");
+                        DataTable counters = await db.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM posixidcounters WHERE tenantguid = 'ten_fa'").ConfigureAwait(false);
+                        Check.Equal(0L, RowReader.GetInt64(counters.Rows[0], "c"), "and its POSIX counter");
                     })),
 
                     new TestCaseDescriptor("WardenDatabase", "TypeRoundTrip", p + ": strings, text, integers, doubles, booleans, timestamps, and nulls round trip", _ => WithDatabaseAsync(async db =>

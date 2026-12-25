@@ -32,6 +32,9 @@ PepperX controller; IDs and timestamps are from that run, and tokens and secrets
 - [Tenants](#tenants)
 - [Users](#users)
 - [Credentials](#credentials)
+  - [Client certificates](#client-certificates)
+- [File protocols](#file-protocols)
+  - [Kerberos realms](#kerberos-realms)
 - [Sessions](#sessions)
 - [Roles](#roles)
 - [Permissions](#permissions)
@@ -786,6 +789,80 @@ curl -X PUT http://127.0.0.1:9000/v1.0/tenants/ten_mxgodfhy_CXurpQqrgZ9/credenti
 Rotation replaces the secret key, keeps the access key, and revokes the credential's sessions (their
 `revocationReason` is "Secret rotated"). Disabling a credential revokes its sessions too. Only a system
 administrator may create, change, rotate, or delete the credentials of a user with `isAdmin`.
+
+Users and credentials also have `posixUid` and `posixGid`, the owner ids NFS shows. Warden allocates them per tenant from
+`files.posixIdFirst` to `files.posixIdLast`; an administrator can set them, to a value no other holder in the tenant uses.
+
+### Client certificates
+
+An NFS client that presents a registered certificate acts as the credential ([WARDEN_NFS.md](WARDEN_NFS.md)).
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}/certificates` | `Credential:Read` | `EnumerationResult<ClientCertificate>` |
+| `POST .../certificates/enumerate` | `Credential:Read` | `EnumerationResult<ClientCertificate>` |
+| `PUT .../certificates` | `Credential:Admin` | `201` ClientCertificate |
+| `GET .../certificates/{certificateGuid}` | `Credential:Read` | ClientCertificate |
+| `PUT .../certificates/{certificateGuid}` | `Credential:Admin` | ClientCertificate; changes `name` and `active` |
+| `DELETE .../certificates/{certificateGuid}` | `Credential:Admin` | `204` |
+
+The request has `name`, `certificatePem`, and `active`. Send the certificate only: text holding a private key is
+refused. The answer adds `thumbprint` (SHA-256), `subject`, `issuer`, `serialNumber`, `notBeforeUtc`, `notAfterUtc`, and
+`lastUsedUtc`. A credential has at most 16 certificates.
+
+| Failure | Answer |
+|---|---|
+| The certificate is registered already, in any tenant | `409 Conflict` |
+| A private key, an expired certificate, or text that is not a PEM certificate | `400 BadRequest` |
+| `certificatePem` on an update | `400 BadRequest`; register the new one and remove the old |
+
+---
+
+## File protocols
+
+Whether the tenant offers NFS, and how its clients authenticate. Everything is off for a new tenant.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/file-protocols` | `Tenant:Read` | TenantFileProtocols |
+| `PUT /v1.0/tenants/{tenantGuid}/file-protocols` | `Tenant:Admin` | TenantFileProtocols; fields left out keep their values |
+
+```json
+{ "nfs": { "enabled": true, "tls": "allowed", "kerberos": "off", "kerberosMinimumFlavor": "krb5i" } }
+```
+
+`tls` and `kerberos` are `off`, `allowed`, or `required`. `kerberosMinimumFlavor` is `krb5`, `krb5i`, or `krb5p`. The answer's
+`system` object shows the system's side: `nfsListening`, `allowedNfsMethods`, `nfsHostnames`, and `nfsPort`. Enabling NFS
+with no method, or with one the system does not allow, is `400 BadRequest`. Changes are audited as `FileProtocolsUpdated`.
+
+### Kerberos realms
+
+Realms, keytabs, and mappings can be registered now; NFS accepts tickets once OpenNFS 0.4.0 ships.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/kerberos-realms`, `POST .../enumerate` | `Tenant:Read` | `EnumerationResult<KerberosRealm>` |
+| `PUT .../kerberos-realms` | `Tenant:Admin` | `201` KerberosRealm |
+| `GET .../kerberos-realms/{realmGuid}` | `Tenant:Read` | KerberosRealm |
+| `PUT .../kerberos-realms/{realmGuid}` | `Tenant:Admin` | KerberosRealm; the name cannot change |
+| `DELETE .../kerberos-realms/{realmGuid}` | `Tenant:Admin` | `204`; the keytab and mappings go with it |
+| `PUT .../kerberos-realms/{realmGuid}/keytab` | `Tenant:Admin` | KerberosRealm; the body is `{ "keytabBase64": "..." }` |
+| `DELETE .../kerberos-realms/{realmGuid}/keytab` | `Tenant:Admin` | `204` |
+| `GET .../kerberos-realms/{realmGuid}/principals`, `POST .../enumerate` | `Tenant:Read` | `EnumerationResult<KerberosPrincipalMap>` |
+| `PUT .../kerberos-realms/{realmGuid}/principals` | `Tenant:Admin` | `201` KerberosPrincipalMap; the body is `{ "principal": "alice", "userId": "usr_..." }` |
+| `GET`, `DELETE .../principals/{mapGuid}` | `Tenant:Read`, `Tenant:Admin` | KerberosPrincipalMap, `204` |
+
+A realm has `realm`, `kdcs`, `mappingRule`, `mappingDomain`, and `active`. A realm name belongs to one tenant in the whole
+system. The keytab is encrypted at rest and never returned; the realm shows `hasKeytab` and `keytabEntries`. It must hold
+an AES key of an `nfs/` principal.
+
+| `mappingRule` | `alice@CORP.EXAMPLE` is |
+|---|---|
+| `explicit` (default) | Only the user of an explicit mapping |
+| `principalAsEmail` | The user whose email is `alice@corp.example` |
+| `nameAtDomain` | The user whose email is `alice@` followed by `mappingDomain` |
+
+An explicit mapping wins over the rule.
 
 ---
 

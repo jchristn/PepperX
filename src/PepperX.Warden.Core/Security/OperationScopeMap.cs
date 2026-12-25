@@ -57,6 +57,22 @@ namespace PepperX.Warden.Core.Security
         public static IReadOnlyList<RouteTemplate> RestRoutes => _Rest.Value;
 
         /// <summary>
+        /// The operations Warden's NFS frontend asks of its file system (FP9.4), by name (<c>READ</c>, <c>MKDIR</c>), for every
+        /// NFS version and for MOUNT: reads and lookups are <c>Object:Read</c>; creating a name or a link is
+        /// <c>Object:Create</c>; writes, commits, attribute and owner changes, and renames are <c>Object:Update</c>; removing a
+        /// name is <c>Object:Delete</c>, and so is a rename onto an existing name (<see cref="NfsRenameReplace"/>); mounting a
+        /// container is <c>Container:Read</c>. Taking a byte-range lock is <c>Object:Update</c>, because it can hold up writers;
+        /// testing and releasing one is <c>Object:Read</c>. Opens, delegations, and sessions are protocol state that OpenNFS
+        /// keeps without asking the file system, on objects the caller already reached through these operations. Never null.
+        /// </summary>
+        public static IReadOnlyDictionary<string, OperationScope> NfsOperations => _Nfs.Value;
+
+        /// <summary>
+        /// The extra scope of an NFS rename onto a name that exists: it removes that name (<c>Object:Delete</c>).
+        /// </summary>
+        public static OperationScope NfsRenameReplace { get; } = Authorized("Nfs:RENAME", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+
+        /// <summary>
         /// Script and function commands that <see cref="ClassifyResp"/> answers with <see cref="Unmapped"/>, so every surface
         /// denies them to every caller. Only the RESP listener accepts them, when scripting is enabled, through
         /// <see cref="ClassifyScript"/> and after it has sent the node the caller's permissions for the commands inside a
@@ -190,6 +206,7 @@ namespace PepperX.Warden.Core.Security
         private static readonly Lazy<Dictionary<string, OperationScope>> _McpTools = new Lazy<Dictionary<string, OperationScope>>(BuildMcpTools);
         private static readonly Lazy<Dictionary<string, OperationScope>> _RespServer = new Lazy<Dictionary<string, OperationScope>>(BuildRespServer);
         private static readonly Lazy<Dictionary<string, OperationScope>> _Scripts = new Lazy<Dictionary<string, OperationScope>>(BuildScripts);
+        private static readonly Lazy<Dictionary<string, OperationScope>> _Nfs = new Lazy<Dictionary<string, OperationScope>>(BuildNfs);
         private static readonly Lazy<Dictionary<string, OperationScope>> _AnalyticsViews = new Lazy<Dictionary<string, OperationScope>>(BuildAnalyticsViews);
 
         private static readonly OperationScope _TransactionBaseline = Authorized("Transaction", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
@@ -253,6 +270,16 @@ namespace PepperX.Warden.Core.Security
         {
             if (String.Equals(method, "tools/call", StringComparison.Ordinal)) return Lookup(_McpTools.Value, tool);
             return Lookup(_McpMethods.Value, method);
+        }
+
+        /// <summary>
+        /// Classify an operation of Warden's NFS frontend (FP9.4) by name, as <see cref="NfsOperations"/> lists them.
+        /// </summary>
+        /// <param name="operation">Operation name, such as <c>READ</c> or <c>MOUNT</c>.</param>
+        /// <returns>The scope; <see cref="Unmapped"/> when unknown. Never null.</returns>
+        public static OperationScope ClassifyNfs(string? operation)
+        {
+            return Lookup(_Nfs.Value, operation);
         }
 
         /// <summary>
@@ -598,6 +625,19 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("PUT", "/v1.0/protection-policies/{policyId}/publication", SystemOnly("ProtectionPolicyPublicationUpdate", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("GET", _Tenant + "/protection-policies", Listing("TenantProtectionPolicyList", ResourceTypeEnum.Container)));
             r.Add(new RouteTemplate("POST", _Tenant + "/protection-policies/enumerate", Listing("TenantProtectionPolicyEnumerate", ResourceTypeEnum.Container)));
+
+            // File protocols (FP9): tenant settings, client certificates on credentials, Kerberos realms. Admin-class.
+            r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols", Admin("FileProtocolsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/file-protocols", Admin("FileProtocolsUpdate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            Collection(r, _Tenant + "/credentials/{credentialGuid}/certificates", "certificateGuid", ResourceTypeEnum.Credential, "ClientCertificate", false);
+            Collection(r, _Tenant + "/kerberos-realms", "realmGuid", ResourceTypeEnum.Tenant, "KerberosRealm", false);
+            r.Add(new RouteTemplate("PUT", _Tenant + "/kerberos-realms/{realmGuid}/keytab", Admin("KerberosKeytabUpload", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/kerberos-realms/{realmGuid}/keytab", Admin("KerberosKeytabRemove", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/kerberos-realms/{realmGuid}/principals", Admin("KerberosPrincipalMapList", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/kerberos-realms/{realmGuid}/principals/enumerate", Admin("KerberosPrincipalMapEnumerate", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/kerberos-realms/{realmGuid}/principals", Admin("KerberosPrincipalMapCreate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/kerberos-realms/{realmGuid}/principals/{mapGuid}", Admin("KerberosPrincipalMapRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("DELETE", _Tenant + "/kerberos-realms/{realmGuid}/principals/{mapGuid}", Admin("KerberosPrincipalMapDelete", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
 
             return Sort(r);
         }
@@ -1030,6 +1070,21 @@ namespace PepperX.Warden.Core.Security
             d["MemoryTopKeys"] = SystemOnly("NodeRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
             d["MemoryUpdate"] = SystemOnly("NodeUpdateMemory", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["Analytics"] = new OperationScope("Analytics", ResourceTypeEnum.Analytics, OperationTypeEnum.Read, OperationGateEnum.Authorized, false, false, "containers", true, true);
+            return d;
+        }
+
+        private static Dictionary<string, OperationScope> BuildNfs()
+        {
+            Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
+            d["MOUNT"] = Authorized("Nfs:MOUNT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            foreach (string read in new string[] { "GETATTR", "LOOKUP", "LOOKUPP", "READDIR", "READ", "READLINK", "GETOWNER", "LOCKT", "LOCKU" })
+                d[read] = Authorized("Nfs:" + read, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            foreach (string create in new string[] { "CREATE", "MKDIR", "SYMLINK", "LINK" })
+                d[create] = Authorized("Nfs:" + create, ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
+            foreach (string update in new string[] { "WRITE", "COMMIT", "SETATTR", "SETOWNER", "RENAME", "LOCK" })
+                d[update] = Authorized("Nfs:" + update, ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            foreach (string delete in new string[] { "REMOVE", "RMDIR" })
+                d[delete] = Authorized("Nfs:" + delete, ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
             return d;
         }
 

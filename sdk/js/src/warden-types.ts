@@ -61,7 +61,34 @@ export type WardenPublicationScope = 'none' | 'all' | 'tenants' | (string & {});
 export type WardenContainerState = 'provisioning' | 'active' | 'deleting' | (string & {});
 
 /** The protocol a request arrived on. */
-export type WardenProtocol = 'management' | 'rest' | 's3' | 'webSocket' | 'mcpHttp' | 'mcpTcp' | 'resp' | (string & {});
+export type WardenProtocol = 'management' | 'rest' | 's3' | 'webSocket' | 'mcpHttp' | 'mcpTcp' | 'resp' | 'nfs' | (string & {});
+
+/** How a request authenticated, for example `accessKeySignature`, or `clientCertificate` and `kerberos` on NFS. */
+export type WardenAuthScheme =
+  | 'bearerToken'
+  | 'xToken'
+  | 'passwordHeaders'
+  | 'accessKeySecret'
+  | 'accessKeySignature'
+  | 'adminApiKey'
+  | 'clientCertificate'
+  | 'kerberos'
+  | (string & {});
+
+/** Whether a tenant accepts an NFS authentication method: not at all, as one choice, or as the only one. */
+export type WardenFileAuthMode = 'off' | 'allowed' | 'required' | (string & {});
+
+/** A Kerberos protection level for NFS: authentication only, with integrity, or with privacy (encryption). */
+export type WardenKerberosFlavor = 'krb5' | 'krb5i' | 'krb5p' | (string & {});
+
+/** An NFS authentication method a system can allow: mutual TLS with a client certificate, or Kerberos. */
+export type WardenNfsAuthMethod = 'tls' | 'kerberos' | (string & {});
+
+/**
+ * How a Kerberos principal without an explicit mapping finds its user: never (`explicit`), by the user whose email is
+ * the whole principal (`principalAsEmail`), or by the user whose email is `name@mappingDomain` (`nameAtDomain`).
+ */
+export type WardenPrincipalMappingRule = 'explicit' | 'principalAsEmail' | 'nameAtDomain' | (string & {});
 
 /** Kind of a reconciliation finding. */
 export type WardenReconcileFindingKind =
@@ -137,6 +164,18 @@ export type WardenAuditEventType =
   | 'containerPolicyChanged'
   | 'protectionPolicyPublished'
   | 'storageNodeStateChanged'
+  | 'fileProtocolsUpdated'
+  | 'clientCertificateRegistered'
+  | 'clientCertificateUpdated'
+  | 'clientCertificateRemoved'
+  | 'kerberosRealmCreated'
+  | 'kerberosRealmUpdated'
+  | 'kerberosRealmDeleted'
+  | 'kerberosKeytabUploaded'
+  | 'kerberosKeytabRemoved'
+  | 'kerberosPrincipalMapped'
+  | 'kerberosPrincipalUnmapped'
+  | 'posixIdsChanged'
   | (string & {});
 
 // ------------------------------------------------------------------------------------- paging
@@ -325,6 +364,10 @@ export interface WardenUser {
   isAdmin: boolean;
   /** Administers its tenant. */
   isTenantAdmin: boolean;
+  /** POSIX uid NFS clients see as the owner of what it creates; null until allocated. */
+  posixUid?: number | null;
+  /** POSIX gid; null until allocated. */
+  posixGid?: number | null;
   isProtected: boolean;
   active: boolean;
   createdUtc: Date;
@@ -339,6 +382,10 @@ export interface WardenUserRequest {
   password?: string;
   isAdmin?: boolean;
   isTenantAdmin?: boolean;
+  /** POSIX uid, 1000 to 2147483646 and not 65534, unique in the tenant; unset keeps it (allocated on create). */
+  posixUid?: number;
+  /** POSIX gid, 1000 to 2147483646 and not 65534; unset keeps it. */
+  posixGid?: number;
   active?: boolean;
 }
 
@@ -367,6 +414,10 @@ export interface WardenCredential {
   authMode: WardenAuthMode;
   lastUsedUtc?: Date | null;
   expiresUtc?: Date | null;
+  /** POSIX uid NFS clients see as the owner of what it creates; null until allocated. */
+  posixUid?: number | null;
+  /** POSIX gid; null until allocated. */
+  posixGid?: number | null;
   isProtected: boolean;
   active: boolean;
   createdUtc: Date;
@@ -379,6 +430,10 @@ export interface WardenCredentialRequest {
   name?: string;
   authMode?: WardenAuthMode;
   expiresUtc?: Date | string;
+  /** POSIX uid, 1000 to 2147483646 and not 65534, unique in the tenant; unset keeps it (allocated on create). */
+  posixUid?: number;
+  /** POSIX gid, 1000 to 2147483646 and not 65534; unset keeps it. */
+  posixGid?: number;
   active?: boolean;
 }
 
@@ -397,7 +452,7 @@ export interface WardenSession {
   userId?: string | null;
   credentialId?: string | null;
   principalType: WardenPrincipalType;
-  authScheme?: string | null;
+  authScheme?: WardenAuthScheme | null;
   sourceIp?: string | null;
   userAgent?: string | null;
   expiresUtc?: Date | null;
@@ -621,6 +676,149 @@ export interface WardenProtectionPolicyPublicationRequest {
   tenantIds?: string[];
 }
 
+// ------------------------------------------------------------------------------------- file protocols
+
+/** A tenant's NFS settings. */
+export interface WardenNfsTenantSettings {
+  /** Whether the tenant offers NFS. Default false. */
+  enabled: boolean;
+  /** Mutual TLS with a client certificate registered on a credential. */
+  tls: WardenFileAuthMode;
+  /** Kerberos (RPCSEC_GSS) with a principal of one of the tenant's realms. */
+  kerberos: WardenFileAuthMode;
+  /** The weakest Kerberos flavor accepted. */
+  kerberosMinimumFlavor: WardenKerberosFlavor;
+  /** Read-only: the flavors accepted, from the minimum up; empty when Kerberos is off. */
+  kerberosFlavors: WardenKerberosFlavor[];
+}
+
+/** What the system allows for file protocols (read-only). */
+export interface WardenFileProtocolLimits {
+  /** Whether Warden's NFS listener is enabled (`dataPlane.nfs.enabled`). */
+  nfsListening: boolean;
+  /** The NFS methods a tenant may turn on (`files.allowedNfsMethods`). */
+  allowedNfsMethods: WardenNfsAuthMethod[];
+  /** The host names clients mount. */
+  nfsHostnames: string[];
+  nfsPort: number;
+}
+
+/** A tenant's file-protocol settings (`GET /v1.0/tenants/{tenantId}/file-protocols`). */
+export interface WardenTenantFileProtocols {
+  tenantId: string;
+  nfs: WardenNfsTenantSettings;
+  /** What the system allows; read-only. */
+  system?: WardenFileProtocolLimits | null;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** A change to a tenant's NFS settings: fields left unset keep their values. */
+export interface WardenNfsTenantSettingsRequest {
+  /** Turning NFS on needs `tls` or `kerberos` other than `off`; AUTH_SYS alone is never accepted. */
+  enabled?: boolean;
+  tls?: WardenFileAuthMode;
+  kerberos?: WardenFileAuthMode;
+  kerberosMinimumFlavor?: WardenKerberosFlavor;
+}
+
+/** Body of `PUT /v1.0/tenants/{tenantId}/file-protocols`. */
+export interface WardenTenantFileProtocolsRequest {
+  nfs?: WardenNfsTenantSettingsRequest;
+}
+
+/** A TLS client certificate registered on a credential, for NFS over RPC-with-TLS. */
+export interface WardenClientCertificate {
+  id: string;
+  tenantId: string;
+  credentialId: string;
+  userId: string;
+  name: string;
+  /** SHA-256 of the certificate, 64 lowercase hex characters. */
+  thumbprint: string;
+  subject: string;
+  issuer: string;
+  serialNumber: string;
+  notBeforeUtc: Date;
+  notAfterUtc: Date;
+  certificatePem: string;
+  active: boolean;
+  lastUsedUtc?: Date | null;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/**
+ * Register or update a client certificate. On create `certificatePem` is required (a certificate only, never a private
+ * key); on update only `name` and `active` may change.
+ */
+export interface WardenClientCertificateRequest {
+  /** 1 to 256 characters; defaults to the subject's common name. */
+  name?: string;
+  certificatePem?: string;
+  active?: boolean;
+}
+
+/** One key of a realm's service keytab (the key itself is never returned). */
+export interface WardenKerberosKeytabEntry {
+  /** For example `nfs/host.example@CORP.EXAMPLE`. */
+  principal: string;
+  keyVersion: number;
+  encryptionType: number;
+  encryptionTypeName: string;
+  /** Whether Warden can use this encryption type. */
+  supported: boolean;
+}
+
+/** A Kerberos realm registered by a tenant. */
+export interface WardenKerberosRealm {
+  id: string;
+  tenantId: string;
+  /** Upper case, for example `CORP.EXAMPLE`. */
+  realm: string;
+  kdcs: string[];
+  mappingRule: WardenPrincipalMappingRule;
+  /** The domain for `nameAtDomain`. */
+  mappingDomain?: string | null;
+  hasKeytab: boolean;
+  keytabEntries: WardenKerberosKeytabEntry[];
+  keytabUploadedUtc?: Date | null;
+  active: boolean;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Create or update a Kerberos realm; fields left unset keep their values. */
+export interface WardenKerberosRealmRequest {
+  /** Required on create; cannot change. */
+  realm?: string;
+  /** Up to 16 KDCs. */
+  kdcs?: string[];
+  mappingRule?: WardenPrincipalMappingRule;
+  /** Needed for `nameAtDomain`. */
+  mappingDomain?: string;
+  active?: boolean;
+}
+
+/** A Kerberos principal mapped to a user of the tenant. */
+export interface WardenKerberosPrincipalMap {
+  id: string;
+  tenantId: string;
+  realmId: string;
+  /** The principal without its realm, for example `alice` or `host/client.example`. */
+  principal: string;
+  userId: string;
+  createdUtc: Date;
+  lastUpdateUtc: Date;
+}
+
+/** Map a Kerberos principal to a user. */
+export interface WardenKerberosPrincipalMapRequest {
+  /** The principal without its realm. */
+  principal: string;
+  userId: string;
+}
+
 /** A difference between Warden's registry and the node, found by reconciliation. */
 export interface WardenReconcileFinding {
   kind: WardenReconcileFindingKind;
@@ -641,7 +839,7 @@ export interface WardenAuditRecord {
   correlationId?: string | null;
   traceId?: string | null;
   protocol?: WardenProtocol | null;
-  authScheme?: string | null;
+  authScheme?: WardenAuthScheme | null;
   principalType?: WardenPrincipalType | null;
   principalId?: string | null;
   sessionId?: string | null;
@@ -828,6 +1026,76 @@ export interface WardenS3ProtocolSettings {
 
 /** A change to the S3 data plane's settings: only the fields set are sent. */
 export type WardenS3ProtocolSettingsUpdate = Partial<WardenS3ProtocolSettings>;
+
+/** File-protocol settings (`files` in `GET /v1.0/settings`). The section applies live. */
+export interface WardenFilesSettings {
+  /** The NFS methods tenants may turn on. Default `["tls", "kerberos"]`. */
+  allowedNfsMethods: WardenNfsAuthMethod[];
+  /** Enforce POSIX mode bits on NFS. Default false. */
+  enforceModeBits: boolean;
+  /** First POSIX id allocated to users and credentials, 1000 to 2147483646. Default 100000. */
+  posixIdFirst: number;
+  /** Last POSIX id allocated. Default 2147483646. */
+  posixIdLast: number;
+}
+
+/** A change to the file-protocol settings: only the fields set are sent. */
+export type WardenFilesSettingsUpdate = Partial<WardenFilesSettings>;
+
+/** PROXY protocol on a listener. */
+export interface WardenProxyProtocolSettings {
+  enabled: boolean;
+  /** The load balancer addresses allowed to send a PROXY header. */
+  trustedProxies: string[];
+  /** How long to wait for the PROXY header, in milliseconds. Default 5000. */
+  headerTimeoutMs: number;
+}
+
+/**
+ * The NFS listener's settings (`dataPlane.nfs` in `GET /v1.0/settings`). Changes need a restart, except
+ * `serverHostnames`, which applies live.
+ */
+export interface WardenNfsSettings {
+  /** Default false. */
+  enabled: boolean;
+  /** Address to bind. Default `*`. */
+  hostname: string;
+  /** The host names clients mount (live). */
+  serverHostnames: string[];
+  /** Default 2049. */
+  port: number;
+  /** Default 20048. */
+  mountPort: number;
+  /** Default 32803. */
+  lockManagerPort: number;
+  /** Default 111; 0 turns it off. */
+  rpcBindPort: number;
+  enableV3: boolean;
+  enableV40: boolean;
+  enableV41: boolean;
+  enableV42: boolean;
+  pemCertificateFile: string | null;
+  pemPrivateKeyFile: string | null;
+  clientCaPemFile: string | null;
+  /** Default false. */
+  requireTls: boolean;
+  /** Default 1024. */
+  maxConnections: number;
+  /** Default 1048576. */
+  maxIoBytes: number;
+  /** 0 to 10000 milliseconds. Default 1000. */
+  attributeCacheMs: number;
+  /** Default 30000. */
+  nodeTimeoutMs: number;
+  /** Default 64. */
+  nodeConnections: number;
+  proxyProtocol: WardenProxyProtocolSettings;
+}
+
+/** A change to the NFS listener's settings: only the fields set are sent. */
+export type WardenNfsSettingsUpdate = Partial<Omit<WardenNfsSettings, 'proxyProtocol'>> & {
+  proxyProtocol?: Partial<WardenProxyProtocolSettings>;
+};
 
 /** One refused field of a `400 InvalidSettings` answer (`details[]`). */
 export interface WardenFieldError {

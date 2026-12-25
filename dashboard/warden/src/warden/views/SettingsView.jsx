@@ -23,8 +23,12 @@ import { S3_DOC_ANCHORS, isValidDomain, normalizeDomain } from '../s3.js';
 
 const SKIP = new Set(['overriddenFields']);
 
-/** Sections with an explanation above their fields. */
-const SECTION_HELP = new Set(['scripting']);
+/**
+ * Sections with an explanation above their fields. `files` (FP9) holds the NFS methods tenants may use, mode-bit
+ * enforcement, and the POSIX ID range; `dataPlane` holds `dataPlane.nfs`, Warden's NFS listener, next to the other
+ * listeners.
+ */
+const SECTION_HELP = new Set(['scripting', 'files', 'dataPlane']);
 
 /** The S3 data plane settings (S21.4, S22.2) get their own card; the generic sections leave them out. */
 export const S3_PREFIX = 'dataPlane.s3Protocol.';

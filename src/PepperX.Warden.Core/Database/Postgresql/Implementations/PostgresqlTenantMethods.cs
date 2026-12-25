@@ -82,6 +82,11 @@ namespace PepperX.Warden.Core.Database.Postgresql.Implementations
             batch.Add(new SqlStatement(PostgresqlTenantQueries.Cascade10).With("guid", id));
             batch.Add(new SqlStatement(PostgresqlTenantQueries.Cascade11).With("guid", id));
             batch.Add(new SqlStatement(PostgresqlTenantQueries.Cascade12).With("guid", id));
+            batch.Add(new SqlStatement(PostgresqlTenantQueries.Cascade13).With("guid", id));
+            batch.Add(new SqlStatement(PostgresqlTenantQueries.Cascade14).With("guid", id));
+            batch.Add(new SqlStatement(PostgresqlTenantQueries.Cascade15).With("guid", id));
+            batch.Add(new SqlStatement(PostgresqlTenantQueries.Cascade16).With("guid", id));
+            batch.Add(new SqlStatement(PostgresqlTenantQueries.Cascade17).With("guid", id));
             batch.Add(new SqlStatement(PostgresqlTenantQueries.Delete).With("guid", id));
             batch.Add(PostgresqlAuthzVersionQueries.IncrementStatement(existing.Id));
             await _Database.ExecuteAsync(batch, true, token).ConfigureAwait(false);

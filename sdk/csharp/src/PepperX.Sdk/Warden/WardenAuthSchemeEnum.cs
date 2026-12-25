@@ -33,6 +33,16 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// Admin api key.
         /// </summary>
-        AdminApiKey
+        AdminApiKey,
+
+        /// <summary>
+        /// A TLS client certificate registered on a credential (NFS over RPC-with-TLS).
+        /// </summary>
+        ClientCertificate,
+
+        /// <summary>
+        /// A Kerberos principal of a tenant's realm, mapped to a user (NFS RPCSEC_GSS).
+        /// </summary>
+        Kerberos
     }
 }

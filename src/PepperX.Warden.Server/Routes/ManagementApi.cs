@@ -91,6 +91,16 @@ namespace PepperX.Warden.Server.Routes
         public ProtectionPublicationService? Publications { get; set; } = null;
 
         /// <summary>
+        /// Tenant file-protocol settings (FP9.2b), or null before the server builds it.
+        /// </summary>
+        public FileProtocolService? FileProtocols { get; set; } = null;
+
+        /// <summary>
+        /// POSIX id allocation (FP9.3), or null before the server builds it.
+        /// </summary>
+        public PosixIdService? PosixIds { get; set; } = null;
+
+        /// <summary>
         /// The reconciler (W7.4), or null.
         /// </summary>
         public ContainerReconciler? Reconciler { get; set; } = null;
