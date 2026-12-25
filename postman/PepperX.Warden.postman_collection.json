@@ -2479,7 +2479,7 @@
     {
       "id": "e666ba4b-9456-5369-af9f-3696e6d596c1",
       "name": "File protocols",
-      "description": "Tenant file-protocol settings (whether the tenant offers NFS, and with client certificates, Kerberos, or both) and the POSIX ids NFS reports. AUTH_SYS is never accepted by Warden.",
+      "description": "Tenant file-protocol settings (whether the tenant offers NFS and SMB, and how clients authenticate), SMB passwords, and the POSIX ids NFS reports. AUTH_SYS and guests are never accepted by Warden.",
       "item": [
         {
           "id": "0fa75bc2-6b43-5480-82e2-397ef8123901",
@@ -2820,6 +2820,450 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "57309198-d1e5-5c90-8f05-10a7ecde0df6",
+          "name": "Read tenant SMB settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "description": "Whether the tenant offers SMB, and how its clients sign in. `system` is what the system administrator allows (`Files.AllowedSmbMethods`) and where Warden listens."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"SMB starts off with no method\", function () { pm.expect(b.smb.enabled).to.eql(false); pm.expect(b.smb.accessKey).to.eql(false); pm.expect(b.smb.password).to.eql(false); pm.expect(b.smb.kerberos).to.eql(false); });",
+                  "pm.test(\"System limits are shown\", function () { pm.expect(b.system.allowedSmbMethods).to.be.an(\"array\"); pm.expect(b.system).to.have.property(\"smbListening\"); pm.expect(b.system.smbKerberosAvailable).to.eql(false); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "4006109a-445a-5d03-900b-f6859dff708e",
+          "name": "Enable SMB without a method",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "description": "SMB needs `accessKey` or `password`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"smb\": {\n    \"enabled\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "a21f80bd-8016-5495-a1fa-735540397bf5",
+          "name": "Refuse Kerberos for SMB",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "description": "Not available in this version.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"smb\": {\n    \"kerberos\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                  "pm.test(\"Says Kerberos\", function () { pm.expect(pm.response.text()).to.include(\"Kerberos\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "46ab75af-7910-51e6-8111-9a4f25f7d01d",
+          "name": "Enable SMB with access keys and SMB passwords",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "description": "`encryption` is `off`, `preferred`, or `required`, for SMB 3. SMB 2 sessions are signed and never encrypted. Fields left out keep their values. Audited as `fileProtocolsUpdated`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"smb\": {\n    \"enabled\": true,\n    \"accessKey\": true,\n    \"password\": true,\n    \"encryption\": \"required\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"Settings saved\", function () { pm.expect(b.smb.enabled).to.eql(true); pm.expect(b.smb.accessKey).to.eql(true); pm.expect(b.smb.password).to.eql(true); pm.expect(b.smb.encryption).to.eql(\"required\"); });",
+                  "pm.test(\"NFS settings kept\", function () { pm.expect(b.nfs.enabled).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "cce41600-6348-5409-b2c9-b99424f4043b",
+          "name": "Refuse an unknown encryption policy",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"smb\": {\n    \"encryption\": \"sometimes\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "de8e6096-acd1-5ae3-92f6-f6495ab832f4",
+          "name": "Refuse a short SMB password",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/users/{{userGuid}}/smb-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "users",
+                "{{userGuid}}",
+                "smb-password"
+              ]
+            },
+            "description": "12 to 256 characters.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"short\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "e0a8b907-b177-594b-9b1c-f7a77609c5eb",
+          "name": "Refuse the login password as SMB password",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/users/{{userGuid}}/smb-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "users",
+                "{{userGuid}}",
+                "smb-password"
+              ]
+            },
+            "description": "The SMB password must differ from the login password.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"pm-password-bob\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "45ecffe7-262b-536b-8aab-49dc26aed3bc",
+          "name": "Set an SMB password",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/users/{{userGuid}}/smb-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "users",
+                "{{userGuid}}",
+                "smb-password"
+              ]
+            },
+            "description": "SMB clients sign in with the user's ID and this password. Setting it again replaces it and ends sessions made with the old one. Audited as `smbPasswordSet`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"pm-smb-password-bob\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Shows when it was set, never the password or its hash\", function () { pm.expect(pm.response.json().smbPasswordSetUtc).to.be.a(\"string\"); pm.expect(pm.response.text()).to.not.include(\"pm-smb-password\"); pm.expect(pm.response.text().toLowerCase()).to.not.include(\"hash\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "639682e3-b95e-5dcf-8829-9e673ab195ff",
+          "name": "Remove an SMB password",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/users/{{userGuid}}/smb-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "users",
+                "{{userGuid}}",
+                "smb-password"
+              ]
+            },
+            "description": "Audited as `smbPasswordRemoved`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "277ca3ea-1007-5a58-a0b2-1137c6e9447d",
+          "name": "Read the user without an SMB password",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/users/{{userGuid}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "users",
+                "{{userGuid}}"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"No SMB password\", function () { pm.expect(pm.response.json().smbPasswordSetUtc || null).to.eql(null); });"
                 ]
               }
             }
@@ -3579,6 +4023,65 @@
                   "const b = pm.response.json();",
                   "pm.collectionVariables.set(\"userToken\", b.token);",
                   "pm.collectionVariables.set(\"sessionGuid\", b.sessionId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "8b7ebb02-6c07-5f49-8123-2edc7c9c2791",
+          "name": "Member sets an SMB password",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/users/{{userGuid}}/smb-password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "users",
+                "{{userGuid}}",
+                "smb-password"
+              ]
+            },
+            "description": "Only an administrator of the tenant may set SMB passwords.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"password\": \"pm-smb-password-two\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 403\", function () { pm.expect(pm.response.code).to.eql(403); });"
                 ]
               }
             }

@@ -18,6 +18,11 @@ namespace PepperX.Sdk.Warden
         public List<WardenNfsAuthMethodEnum>? AllowedNfsMethods { get; set; } = null;
 
         /// <summary>
+        /// The SMB sign-in methods tenants may turn on (default access keys and SMB passwords), or null.
+        /// </summary>
+        public List<WardenSmbAuthMethodEnum>? AllowedSmbMethods { get; set; } = null;
+
+        /// <summary>
         /// Whether NFS enforces POSIX mode bits in addition to Warden's permissions (default false), or null.
         /// </summary>
         public bool? EnforceModeBits { get; set; } = null;

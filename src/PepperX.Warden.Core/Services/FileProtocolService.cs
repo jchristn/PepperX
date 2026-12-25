@@ -11,7 +11,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Security;
 
     /// <summary>
-    /// Tenant file-protocol settings (FILE_PROTOCOLS_PLAN.md F7, FP9.2b): reads them with the system's limits, applies a
+    /// Tenant file-protocol settings (FILE_PROTOCOLS_PLAN.md F7, F8, FP9.2b, FP10.2c): reads them with the system's limits, applies a
     /// tenant administrator's change after checking it against those limits, and answers the data planes with the settings
     /// in force. In-force settings are cached per tenant and dropped when the tenant's authorization version moves (every
     /// write publishes it), so every replica follows a change within one version poll. Thread-safe.
@@ -21,6 +21,9 @@ namespace PepperX.Warden.Core.Services
         private readonly DatabaseDriverBase _Database;
         private readonly Func<FileProtocolLimits> _Limits;
         private readonly ConcurrentDictionary<string, TenantFileProtocols> _Cache = new ConcurrentDictionary<string, TenantFileProtocols>(StringComparer.Ordinal);
+
+        // Moves with every invalidation, so a read that raced one does not put back what it read before.
+        private int _Epoch = 0;
 
         /// <summary>
         /// Instantiate.
@@ -66,7 +69,7 @@ namespace PepperX.Warden.Core.Services
 
         /// <summary>
         /// Apply a change. Fields left out keep their values. A method the system does not allow cannot be turned on, and
-        /// NFS cannot be enabled without a method.
+        /// neither NFS nor SMB can be enabled without a method.
         /// </summary>
         /// <param name="tenantId">Tenant.</param>
         /// <param name="request">Change.</param>
@@ -111,8 +114,9 @@ namespace PepperX.Warden.Core.Services
                 }
             }
 
+            if (request.Smb != null) ApplySmb(next.Smb, request.Smb, limits);
             TenantFileProtocols saved = await _Database.TenantFileProtocols.WriteAsync(next, token).ConfigureAwait(false);
-            _Cache.TryRemove(tenantId, out _);
+            Invalidate(tenantId);
             saved.System = limits;
             return saved;
         }
@@ -127,14 +131,21 @@ namespace PepperX.Warden.Core.Services
         public async Task<NfsTenantSettings> NfsInForceAsync(string tenantId, CancellationToken token = default)
         {
             ArgumentException.ThrowIfNullOrEmpty(tenantId);
-            TenantFileProtocols? settings;
-            if (!_Cache.TryGetValue(tenantId, out settings))
-            {
-                settings = await _Database.TenantFileProtocols.ReadAsync(tenantId, token).ConfigureAwait(false) ?? TenantFileProtocols.Defaults(tenantId);
-                _Cache[tenantId] = settings;
-            }
-
+            TenantFileProtocols settings = await CachedAsync(tenantId, token).ConfigureAwait(false);
             return InForce(settings.Nfs, _Limits());
+        }
+
+        /// <summary>
+        /// The SMB settings in force for a tenant, as <see cref="NfsInForceAsync"/> answers for NFS.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The settings. Never null.</returns>
+        public async Task<SmbTenantSettings> SmbInForceAsync(string tenantId, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            TenantFileProtocols settings = await CachedAsync(tenantId, token).ConfigureAwait(false);
+            return InForce(settings.Smb, _Limits());
         }
 
         /// <summary>
@@ -143,6 +154,7 @@ namespace PepperX.Warden.Core.Services
         /// <param name="tenantId">Tenant, or null for all.</param>
         public void Invalidate(string? tenantId)
         {
+            Interlocked.Increment(ref _Epoch);
             if (String.IsNullOrEmpty(tenantId)) _Cache.Clear();
             else _Cache.TryRemove(tenantId, out _);
         }
@@ -165,8 +177,69 @@ namespace PepperX.Warden.Core.Services
             return copy;
         }
 
+        /// <summary>
+        /// Apply the system's limits to saved SMB settings: a method the system does not allow, and Kerberos while Warden
+        /// cannot accept it, is off, and SMB is off when no method remains.
+        /// </summary>
+        /// <param name="saved">Saved settings.</param>
+        /// <param name="limits">Limits.</param>
+        /// <returns>A copy in force.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null.</exception>
+        public static SmbTenantSettings InForce(SmbTenantSettings saved, FileProtocolLimits limits)
+        {
+            ArgumentNullException.ThrowIfNull(saved);
+            ArgumentNullException.ThrowIfNull(limits);
+            SmbTenantSettings copy = saved.Clone();
+            if (!limits.AllowedSmbMethods.Contains(SmbAuthMethodEnum.AccessKey)) copy.AccessKey = false;
+            if (!limits.AllowedSmbMethods.Contains(SmbAuthMethodEnum.Password)) copy.Password = false;
+            if (!limits.SmbKerberosAvailable || !limits.AllowedSmbMethods.Contains(SmbAuthMethodEnum.Kerberos)) copy.Kerberos = false;
+            if (copy.Methods.Count == 0) copy.Enabled = false;
+            return copy;
+        }
+
+        private static void ApplySmb(SmbTenantSettings next, SmbTenantSettingsRequest request, FileProtocolLimits limits)
+        {
+            SmbTenantSettings before = next.Clone();
+            if (request.AccessKey != null) next.AccessKey = request.AccessKey.Value;
+            if (request.Password != null) next.Password = request.Password.Value;
+            if (request.Kerberos != null) next.Kerberos = request.Kerberos.Value;
+            if (request.Encryption != null)
+            {
+                if (!Enum.IsDefined(request.Encryption.Value)) throw new IdentityRuleException(IdentityRuleEnum.Invalid, "encryption must be Off, Preferred, or Required.");
+                next.Encryption = request.Encryption.Value;
+            }
+
+            if (request.Enabled != null) next.Enabled = request.Enabled.Value;
+            if (next.Kerberos && !before.Kerberos && !limits.SmbKerberosAvailable)
+            {
+                throw new IdentityRuleException(IdentityRuleEnum.Invalid, "This version of Warden cannot accept Kerberos over SMB yet. Use access keys or SMB passwords.");
+            }
+
+            foreach (SmbAuthMethodEnum method in next.Methods)
+            {
+                if (before.Methods.Contains(method) || limits.AllowedSmbMethods.Contains(method)) continue;
+                throw new IdentityRuleException(IdentityRuleEnum.Invalid, "The system administrator does not allow " + method + " for SMB (Files.AllowedSmbMethods).");
+            }
+
+            if (next.Enabled && next.Methods.Count == 0)
+            {
+                throw new IdentityRuleException(IdentityRuleEnum.Invalid, "SMB needs a sign-in method: turn on accessKey or password. Guest and anonymous sessions are never accepted.");
+            }
+        }
+
+        private async Task<TenantFileProtocols> CachedAsync(string tenantId, CancellationToken token)
+        {
+            TenantFileProtocols? settings;
+            if (_Cache.TryGetValue(tenantId, out settings)) return settings;
+            int epoch = Volatile.Read(ref _Epoch);
+            settings = await _Database.TenantFileProtocols.ReadAsync(tenantId, token).ConfigureAwait(false) ?? TenantFileProtocols.Defaults(tenantId);
+            if (epoch == Volatile.Read(ref _Epoch)) _Cache[tenantId] = settings;
+            return settings;
+        }
+
         private void OnChanged(object? sender, AuthzVersionChangedEventArgs args)
         {
+            Interlocked.Increment(ref _Epoch);
             if (String.Equals(args.Scope, AuthzScopes.Global, StringComparison.Ordinal)) _Cache.Clear();
             else _Cache.TryRemove(args.Scope, out _);
         }

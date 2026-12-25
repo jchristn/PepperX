@@ -25,7 +25,22 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
                 new SchemaMigration(2, "Audit details: the source of loaded function libraries", Version2()),
                 new SchemaMigration(3, "Protection policies published to tenants", Version3()),
                 new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
-                new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5())
+                new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5()),
+                new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6())
+            };
+        }
+
+        private static List<string> Version6()
+        {
+            return new List<string>
+            {
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbenabled INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbaccesskey INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbpassword INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbkerberos INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbencryption TEXT NOT NULL DEFAULT 'Required'",
+                "ALTER TABLE users ADD COLUMN smbpasswordencrypted TEXT NULL",
+                "ALTER TABLE users ADD COLUMN smbpasswordsetutc TEXT NULL"
             };
         }
 

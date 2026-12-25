@@ -35,6 +35,8 @@ namespace PepperX.Warden.Core.Database.Converters
             obj.LastUpdateUtc = RowReader.GetDateTime(row, "lastupdateutc");
             obj.PosixUid = RowReader.GetNullableInt64(row, "posixuid");
             obj.PosixGid = RowReader.GetNullableInt64(row, "posixgid");
+            obj.SmbPasswordEncrypted = RowReader.GetString(row, "smbpasswordencrypted");
+            obj.SmbPasswordSetUtc = RowReader.GetNullableDateTime(row, "smbpasswordsetutc");
             return obj;
         }
 
@@ -64,7 +66,9 @@ namespace PepperX.Warden.Core.Database.Converters
                 .With("createdutc", obj.CreatedUtc)
                 .With("lastupdateutc", obj.LastUpdateUtc)
                 .With("posixuid", obj.PosixUid)
-                .With("posixgid", obj.PosixGid);
+                .With("posixgid", obj.PosixGid)
+                .With("smbpasswordencrypted", obj.SmbPasswordEncrypted)
+                .With("smbpasswordsetutc", obj.SmbPasswordSetUtc);
         }
     }
 }

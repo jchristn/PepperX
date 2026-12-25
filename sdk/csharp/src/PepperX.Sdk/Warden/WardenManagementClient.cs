@@ -566,6 +566,48 @@ namespace PepperX.Sdk.Warden
         }
 
         /// <summary>
+        /// The SMB listener's settings, <c>dataPlane.smb</c> from <c>GET /v1.0/settings</c>.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The settings; every property null when Warden reports no SMB section.</returns>
+        /// <exception cref="WardenException">Warden refused the request.</exception>
+        public async Task<WardenSmbListenerSettings> GetSmbListenerSettingsAsync(CancellationToken token = default)
+        {
+            JsonElement settings = await GetSettingsAsync(token).ConfigureAwait(false);
+            if (settings.ValueKind == JsonValueKind.Object
+                && settings.TryGetProperty("dataPlane", out JsonElement dataPlane)
+                && dataPlane.ValueKind == JsonValueKind.Object
+                && dataPlane.TryGetProperty("smb", out JsonElement smb)
+                && smb.ValueKind == JsonValueKind.Object)
+            {
+                return smb.Deserialize<WardenSmbListenerSettings>(WardenJson.Options) ?? new WardenSmbListenerSettings();
+            }
+
+            return new WardenSmbListenerSettings();
+        }
+
+        /// <summary>
+        /// Update the SMB listener's settings: <c>PUT /v1.0/settings</c> with <c>{"dataPlane":{"smb":{...}}}</c> carrying
+        /// only the properties that are not null. Changes need a restart, except
+        /// <see cref="WardenSmbListenerSettings.ServerHostnames"/>, which applies live.
+        /// </summary>
+        /// <param name="settings">The fields to change.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What applied live, what needs a restart, warnings, and whether the file was written.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        /// <exception cref="WardenException">Warden refused the update: <c>400 InvalidSettings</c> names each bad field in
+        /// <see cref="WardenException.FieldErrors"/>.</exception>
+        public Task<WardenSettingsUpdateResult> UpdateSmbListenerSettingsAsync(WardenSmbListenerSettings settings, CancellationToken token = default)
+        {
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+            Dictionary<string, object> body = new Dictionary<string, object>
+            {
+                { "dataPlane", new Dictionary<string, object> { { "smb", settings } } }
+            };
+            return UpdateSettingsAsync(body, token);
+        }
+
+        /// <summary>
         /// The settings fields an environment variable overrides (<c>overriddenFields</c> from <c>GET /v1.0/settings</c>,
         /// for example <c>DataPlane.S3Protocol.BaseDomains</c> when <c>PEPPERX_WARDEN_S3_BASE_DOMAINS</c> is set). A saved
         /// value for one of them is used only once the variable is removed.

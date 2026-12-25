@@ -224,7 +224,8 @@
     "setRespIndex": "RESP-Index festlegen",
     "reconcile": "Jetzt abgleichen",
     "s3Connect": "S3-Verbindung",
-    "clientCertificates": "Client-Zertifikate"
+    "clientCertificates": "Client-Zertifikate",
+    "smbPassword": "SMB-Passwort"
   },
   "confirm": {
     "deleteTitle": "{{noun}} löschen?",
@@ -340,7 +341,8 @@
     "statusDescription": "Statusbeschreibung",
     "details": "Details",
     "posixUid": "POSIX-Benutzer-ID",
-    "posixGid": "POSIX-Gruppen-ID"
+    "posixGid": "POSIX-Gruppen-ID",
+    "smbPassword": "SMB-Passwort gesetzt"
   },
   "help": {
     "accountId": "Das Konto, zu dem dieser Mandant gehört. Leer lassen, um das Standardkonto zu verwenden.",
@@ -382,7 +384,9 @@
       "accessKeySignature": "Zugriffsschlüssel-Signatur",
       "adminApiKey": "Admin-API-Schlüssel",
       "clientCertificate": "Client-Zertifikat",
-      "kerberos": "Kerberos"
+      "kerberos": "Kerberos",
+      "ntlmAccessKey": "Zugriffsschlüssel über SMB (NTLMv2)",
+      "ntlmSmbPassword": "SMB-Passwort (NTLMv2)"
     },
     "permissionType": {
       "permit": "Erlauben",
@@ -436,7 +440,8 @@
       "mcpHttp": "MCP über HTTP",
       "mcpTcp": "MCP über TCP",
       "resp": "RESP",
-      "nfs": "NFS"
+      "nfs": "NFS",
+      "smb": "SMB"
     },
     "authenticationResult": {
       "none": "Keine",
@@ -548,7 +553,9 @@
       "kerberosKeytabRemoved": "Keytab entfernt",
       "kerberosPrincipalMapped": "Kerberos-Prinzipal zugeordnet",
       "kerberosPrincipalUnmapped": "Kerberos-Prinzipal-Zuordnung entfernt",
-      "posixIdsChanged": "POSIX-IDs geändert"
+      "posixIdsChanged": "POSIX-IDs geändert",
+      "smbPasswordSet": "SMB-Passwort gesetzt",
+      "smbPasswordRemoved": "SMB-Passwort entfernt"
     },
     "fileAuthMode": {
       "off": "Aus",
@@ -568,6 +575,16 @@
     "nfsMethod": {
       "tls": "Gegenseitiges TLS",
       "kerberos": "Kerberos"
+    },
+    "smbMethod": {
+      "accessKey": "Zugriffsschlüssel",
+      "password": "SMB-Passwort",
+      "kerberos": "Kerberos (SMB)"
+    },
+    "smbEncryption": {
+      "off": "Aus (nur signiert)",
+      "preferred": "Wenn der Client es kann",
+      "required": "Erforderlich"
     }
   },
   "pages": {
@@ -775,7 +792,7 @@
       "cardTitle": "S3 für Mandant {{tenant}}"
     },
     "fileProtocols": {
-      "summary": "Wie NFS-Clients des Mandanten über Warden hineinkommen: gegenseitiges TLS mit einem Client-Zertifikat, Kerberos oder beides. AUTH_SYS allein wird nie akzeptiert."
+      "summary": "Wie NFS- und SMB-Clients des Mandanten über Warden hineinkommen. NFS nimmt ein Client-Zertifikat über gegenseitiges TLS, Kerberos oder beides, nie AUTH_SYS allein; SMB nimmt Zugriffsschlüssel oder SMB-Passwörter, nie einen Gast."
     },
     "kerberosRealms": {
       "title": "Kerberos-Realms",
@@ -902,8 +919,8 @@
     },
     "sectionHelp": {
       "scripting": "Lua-Skripte und Funktionen über RESP sowie Skripte und Funktionsaufrufe über REST und WebSockets, für die der Controller außerdem die Einstellung Resp.Scripting.AllowOnCommandInterface braucht. MCP führt keine Skripte aus. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Controllers.",
-      "files": "NFS für alle Mandanten. allowedNfsMethods nennt die Methoden, die Mandanten einschalten dürfen (tls, kerberos); eine fehlende Methode wird für alle abgelehnt. enforceModeBits prüft zusätzlich zu den Berechtigungen von Warden die POSIX-Modusbits. posixIdFirst und posixIdLast sind der Bereich, aus dem neue Benutzer und Anmeldedaten ihre POSIX-IDs erhalten (1000 bis 2147483646). Jedes Feld hier wirkt sofort.",
-      "dataPlane": "Die Listener von Warden. dataPlane.nfs ist der NFS-Listener: Hostnamen, Ports, NFS-Versionen, Zertifikatsdateien und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort. rpcBindPort 0 schaltet den Portmapper aus."
+      "files": "NFS und SMB für alle Mandanten. allowedNfsMethods nennt die Methoden, die Mandanten einschalten dürfen (tls, kerberos); eine fehlende Methode wird für alle abgelehnt. enforceModeBits prüft zusätzlich zu den Berechtigungen von Warden die POSIX-Modusbits. posixIdFirst und posixIdLast sind der Bereich, aus dem neue Benutzer und Anmeldedaten ihre POSIX-IDs erhalten (1000 bis 2147483646). Jedes Feld hier wirkt sofort. allowedSmbMethods nennt die SMB-Anmeldemethoden, die Mandanten einschalten dürfen (accessKey, password).",
+      "dataPlane": "Die Listener von Warden. dataPlane.nfs ist der NFS-Listener: Hostnamen, Ports, NFS-Versionen, Zertifikatsdateien und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort. rpcBindPort 0 schaltet den Portmapper aus. dataPlane.smb ist der SMB-Listener: Port, SMB-Versionen und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort."
     },
     "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren.",
     "s3": {
@@ -1591,5 +1608,58 @@
     "kerberosOff": "Kerberos ist für diesen Mandanten aus.",
     "mount": "Einhängen",
     "bothRequired": "Der Mandant verlangt beide Methoden, daher läuft auch ein Kerberos-Einhängen innerhalb von gegenseitigem TLS."
+  },
+  "smb": {
+    "title": "SMB",
+    "help": "Aus, bis Sie es einschalten. Windows-, macOS- und Linux-Clients öffnen die Container des Mandanten als Freigaben. Gast- und anonyme Sitzungen werden nie akzeptiert, und jede Sitzung ist signiert.",
+    "enabled": "SMB für diesen Mandanten ein",
+    "discard": "SMB-Änderungen verwerfen",
+    "save": "SMB-Einstellungen speichern",
+    "listenerOff": "Der SMB-Listener von Warden ist aus (dataPlane.smb.enabled), daher kann sich noch kein Client verbinden. Ein Systemadministrator schaltet ihn unter System > Einstellungen ein.",
+    "needsMethod": "Schalten Sie Zugriffsschlüssel oder SMB-Passwörter ein, um SMB einzuschalten.",
+    "accessKeyHelp": "Der Zugriffsschlüssel ist der Benutzername und sein geheimer Schlüssel das Passwort. Die Anmeldedaten müssen Anfragen signieren dürfen.",
+    "accessKeyNotAllowed": "Das System erlaubt Zugriffsschlüssel für SMB nicht (files.allowedSmbMethods). Ein Systemadministrator kann sie unter System > Einstellungen erlauben.",
+    "passwordNotAllowed": "Das System erlaubt keine SMB-Passwörter (files.allowedSmbMethods). Ein Systemadministrator kann sie unter System > Einstellungen erlauben.",
+    "kerberosHelp": "Der Client legt ein Ticket aus einem der Realms unten vor, das einem Benutzer des Mandanten zugeordnet ist.",
+    "kerberosNotAllowed": "Diese Version von Warden kann Kerberos über SMB noch nicht annehmen.",
+    "encryption": "Verschlüsselung (SMB 3)",
+    "encryptionHelp": "SMB-2-Clients können nicht verschlüsseln: Ihre Sitzungen sind signiert, aber im Netzwerk für jeden lesbar.",
+    "listener": "SMB-Listener",
+    "allowedMethods": "SMB-Anmeldemethoden, die Mandanten nutzen dürfen",
+    "hostnames": "Hostnamen, mit denen sich SMB-Clients verbinden",
+    "port": "SMB-Port",
+    "minDialect": "Niedrigste SMB-Version",
+    "openSettings": "Dateiprotokolle öffnen",
+    "off": "SMB ist für diesen Mandanten aus. Ein Mandantenadministrator schaltet es unter Zugriff > Dateiprotokolle ein.",
+    "connectHelp": "Einen Container des Mandanten als Freigabe öffnen. Der Freigabename ist der Containername.",
+    "notReadable": "Die SMB-Einstellungen des Mandanten werden Ihnen nicht angezeigt; beide Anmeldemethoden sind zu sehen. Fragen Sie einen Mandantenadministrator, welche der Mandant nutzt.",
+    "container": "Freigabe (Container)",
+    "containerHelp": "Ein Container, der nach dem Verbinden angelegt wird, erscheint erst nach einer neuen Verbindung.",
+    "signIn": "Anmelden mit",
+    "host": "SMB-Hostname",
+    "otherPort": "Der SMB-Port ist {{port}}, nicht 445. Die meisten Windows-Versionen verbinden sich nur mit Port 445.",
+    "asksPassword": "Jeder Befehl fragt nach dem Passwort.",
+    "client": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux (cifs-utils)",
+      "smbclient": "smbclient"
+    },
+    "passwordTitle": "SMB-Passwort von {{name}}",
+    "userName": "Benutzername:",
+    "passwordSetOn": "Gesetzt am {{date}}.",
+    "passwordNone": "Dieser Benutzer hat kein SMB-Passwort.",
+    "newPassword": "Neues SMB-Passwort",
+    "passwordLength": "{{min}} bis {{max}} Zeichen und nicht das Anmeldepasswort.",
+    "repeatPassword": "SMB-Passwort wiederholen",
+    "passwordMismatch": "Die beiden Passwörter sind verschieden.",
+    "savePassword": "SMB-Passwort setzen",
+    "removePassword": "SMB-Passwort entfernen",
+    "removePasswordTitle": "SMB-Passwort von {{name}} entfernen?",
+    "removePasswordMessage": "Damit angemeldete SMB-Sitzungen enden. Das Anmeldepasswort und Zugriffsschlüssel funktionieren weiter.",
+    "passwordSaved": "SMB-Passwort gesetzt.",
+    "passwordRemoved": "SMB-Passwort entfernt.",
+    "passwordHelp": "Die Benutzer-ID ist der Benutzername und das SMB-Passwort des Benutzers das Passwort. Ein Administrator setzt es unter Zugriff > Benutzer.",
+    "passwordDialogHelp": "SMB-Clients melden sich mit der Benutzer-ID und diesem Passwort an. Es ist vom Anmeldepasswort getrennt und wird nie wieder angezeigt."
   }
 }

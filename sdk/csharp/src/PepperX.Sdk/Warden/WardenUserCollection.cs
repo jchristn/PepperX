@@ -1,5 +1,6 @@
 namespace PepperX.Sdk.Warden
 {
+    using System.Collections.Generic;
     using System.Net.Http;
     using System.Threading;
     using System.Threading.Tasks;
@@ -50,6 +51,36 @@ namespace PepperX.Sdk.Warden
         public Task RevokeSessionsAsync(string userId, CancellationToken token = default)
         {
             return Transport.SendNoContentAsync(HttpMethod.Delete, ItemPath(userId) + "/sessions", null, token);
+        }
+
+        /// <summary>
+        /// Set or replace a user's SMB password (administrators): 12 to 256 characters, and not the login password. Warden keeps
+        /// an encrypted hash and never returns it. SMB sessions made with the password before it end.
+        /// </summary>
+        /// <param name="userId">User ID.</param>
+        /// <param name="password">The new SMB password.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The user, with <see cref="WardenUser.SmbPasswordSetUtc"/>.</returns>
+        /// <exception cref="System.ArgumentNullException"><paramref name="userId"/> or <paramref name="password"/> is null or empty.</exception>
+        /// <exception cref="WardenException">The server refused the request: 400 for a password out of range or equal to the login password.</exception>
+        public Task<WardenUser> SetSmbPasswordAsync(string userId, string password, CancellationToken token = default)
+        {
+            if (System.String.IsNullOrEmpty(password)) throw new System.ArgumentNullException(nameof(password));
+            Dictionary<string, string> body = new Dictionary<string, string> { { "password", password } };
+            return Transport.SendAsync<WardenUser>(HttpMethod.Put, ItemPath(userId) + "/smb-password", body, token);
+        }
+
+        /// <summary>
+        /// Remove a user's SMB password (administrators). SMB sessions made with it end. Removing none is not an error.
+        /// </summary>
+        /// <param name="userId">User ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        /// <exception cref="System.ArgumentNullException"><paramref name="userId"/> is null or empty.</exception>
+        /// <exception cref="WardenException">The server refused the request.</exception>
+        public Task RemoveSmbPasswordAsync(string userId, CancellationToken token = default)
+        {
+            return Transport.SendNoContentAsync(HttpMethod.Delete, ItemPath(userId) + "/smb-password", null, token);
         }
 
         /// <summary>

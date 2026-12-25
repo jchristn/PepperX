@@ -43,6 +43,16 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// A Kerberos principal of a tenant's realm, mapped to a user (NFS RPCSEC_GSS).
         /// </summary>
-        Kerberos
+        Kerberos,
+
+        /// <summary>
+        /// NTLMv2 over SMB with a credential's access key and secret key.
+        /// </summary>
+        NtlmAccessKey,
+
+        /// <summary>
+        /// NTLMv2 over SMB with a user's ID and SMB password.
+        /// </summary>
+        NtlmSmbPassword
     }
 }

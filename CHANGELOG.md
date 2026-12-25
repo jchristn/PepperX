@@ -56,9 +56,24 @@ All notable changes to PepperX are documented here. The format follows
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
   `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
   Every tenant starts with NFS off.
+- **Warden schema migration 6 (SMB) adds columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL Server: the tenant SMB
+  settings on `tenantfileprotocols`, and the SMB password hash (encrypted) and when it was set on `users`. Every tenant starts
+  with SMB off.
 
 ### Added
 
+- **SMB through Warden** (FP10, [docs/WARDEN_SMB.md](docs/WARDEN_SMB.md)). `DataPlane.Smb` serves a tenant's containers as shares
+  over SMB 2.0.2 to 3.1.1 (OpenCIFS) in front of the nodes' filesystem API. A caller signs in with an access key and its secret
+  key, or a user ID and an SMB password; guests, anonymous sessions, and SMB 1 are refused. Every session is signed, and SMB 3
+  sessions are encrypted unless the tenant relaxes it; SMB 2 sessions cannot be encrypted. Every request is authorized through
+  RBAC and refusals are audited. Locks need `Object:Update`, and a reader's share modes block nobody. Locks and share modes are
+  kept per Warden. Settings: `DataPlane.Smb` with `PEPPERX_WARDEN_SMB_*`.
+- **Tenant SMB settings and SMB passwords** (Warden, FP10.2a, FP10.2c): `smb` on `PUT /v1.0/tenants/{tenantGuid}/file-protocols`
+  (methods and encryption policy, capped by `Files.AllowedSmbMethods`), and `PUT` and `DELETE`
+  `/v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password`, in the C#, JavaScript, and Python SDKs, Postman, and the dashboard
+  (Access > File protocols, a user's SMB password, and an SMB card on Connect).
+- **`WardenSmb` and `WardenSmbClients` suites**; the second runs `smbclient` and `mount.cifs` in a container with
+  `tests/files/warden-smb`.
 - **SMB on a controller** (FP8, [docs/SMB.md](docs/SMB.md)). `Smb.Enabled` starts an SMB 2.0.2 to 3.1.1 listener (OpenCIFS,
   NTLMv2, signing, SMB 3.x encryption) that serves shares of containers or folders to Windows, macOS, and Linux clients. Files are the
   same objects every other protocol reads and writes. Share modes, byte-range locks, delete-on-close, oplocks, and file leases hold

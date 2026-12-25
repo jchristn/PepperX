@@ -140,6 +140,12 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_NFS_TLS_KEY", "DataPlane.Nfs.PemPrivateKeyFile", v => settings.DataPlane.Nfs.PemPrivateKeyFile = v);
             Apply(settings, read, "PEPPERX_WARDEN_NFS_REQUIRE_TLS", "DataPlane.Nfs.RequireTls", v => settings.DataPlane.Nfs.RequireTls = ParseBool(v));
             Apply(settings, read, "PEPPERX_WARDEN_NFS_CLIENT_CA", "DataPlane.Nfs.ClientCaPemFile", v => settings.DataPlane.Nfs.ClientCaPemFile = v);
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_ENABLED", "DataPlane.Smb.Enabled", v => settings.DataPlane.Smb.Enabled = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_PORT", "DataPlane.Smb.Port", v => settings.DataPlane.Smb.Port = ParseInt(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_MIN_DIALECT", "DataPlane.Smb.MinDialect", v => settings.DataPlane.Smb.MinDialect = v);
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_MAX_DIALECT", "DataPlane.Smb.MaxDialect", v => settings.DataPlane.Smb.MaxDialect = v);
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_SERVER_HOSTNAMES", "DataPlane.Smb.ServerHostnames", v => settings.DataPlane.Smb.ServerHostnames = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+            Apply(settings, read, "PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS", "Files.AllowedSmbMethods", v => settings.Files.AllowedSmbMethods = ParseSmbMethods(v));
             Apply(settings, read, "PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS", "Files.AllowedNfsMethods", v => settings.Files.AllowedNfsMethods = ParseNfsMethods(v));
             string? bootstrapPassword = read("PEPPERX_WARDEN_BOOTSTRAP_PASSWORD");
             if (bootstrapPassword != null && bootstrapPassword.Length == 0)
@@ -319,6 +325,20 @@ namespace PepperX.Warden.Server.Settings
                 NfsAuthMethodEnum method;
                 if (String.Equals(part, "none", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!Enum.TryParse(part, true, out method) || !Enum.IsDefined(method)) throw new ArgumentException("must list Tls, Kerberos, or none");
+                if (!methods.Contains(method)) methods.Add(method);
+            }
+
+            return methods;
+        }
+
+        private static List<SmbAuthMethodEnum> ParseSmbMethods(string value)
+        {
+            List<SmbAuthMethodEnum> methods = new List<SmbAuthMethodEnum>();
+            foreach (string part in value.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                SmbAuthMethodEnum method;
+                if (String.Equals(part, "none", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Enum.TryParse(part, true, out method) || !Enum.IsDefined(method)) throw new ArgumentException("must list AccessKey, Password, Kerberos, or none");
                 if (!methods.Contains(method)) methods.Add(method);
             }
 

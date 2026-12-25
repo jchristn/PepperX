@@ -53,6 +53,10 @@ from pepperx import (
     WardenRequestHistoryQuery,
     WardenResourceType,
     WardenS3ProtocolSettings,
+    WardenSmbAuthMethod,
+    WardenSmbEncryption,
+    WardenSmbListenerSettings,
+    WardenSmbTenantSettingsRequest,
     WardenTenantFileProtocols,
     WardenTenantFileProtocolsRequest,
     WardenTenantNukeResult,
@@ -660,6 +664,81 @@ def test_file_protocols_defaults_and_unknown_values() -> None:
     assert empty.nfs.kerberos_minimum_flavor == WardenKerberosFlavor.KRB5 and empty.nfs.kerberos_flavors == []
     odd = WardenNfsTenantSettings.from_wire({"tls": "Required", "kerberos": "someday"})
     assert odd.tls == WardenFileAuthMode.REQUIRED and odd.kerberos == "someday"
+
+
+def smb_routes(request: httpx.Request) -> httpx.Response:
+    """Answers the FP10 routes with canned records."""
+    if request.url.path.endswith("/smb-password"):
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json={"id": "usr 1", "smbPasswordSetUtc": "2026-01-02T03:04:05Z"})
+    if request.url.path.endswith("/file-protocols"):
+        return httpx.Response(200, json=SMB_PROTOCOLS)
+    if request.method == "GET":
+        smb = {"enabled": True, "port": 445, "minDialect": "3.0", "serverHostnames": ["files.example"]}
+        return httpx.Response(200, json={"files": {"allowedSmbMethods": ["password"]}, "dataPlane": {"smb": smb}})
+    return httpx.Response(200, json={"settings": {}, "restartRequired": ["DataPlane.Smb.Port"], "persisted": True})
+
+
+SMB_PROTOCOLS: dict[str, Any] = {
+    "tenantId": "ten_a",
+    "smb": {"enabled": True, "accessKey": True, "password": False, "kerberos": False, "encryption": "preferred"},
+    "system": {
+        "smbListening": True,
+        "allowedSmbMethods": ["accessKey", "password"],
+        "smbKerberosAvailable": False,
+        "smbHostnames": ["files.example"],
+        "smbPort": 445,
+        "smbMinDialect": "2.0.2",
+    },
+}
+
+
+def test_smb_file_protocols() -> None:
+    client, recorder = sync_client(smb_routes, api_key="k")
+    settings = client.tenant("ten_a").file_protocols.get()
+    assert settings.smb.enabled and settings.smb.access_key and not settings.smb.password
+    assert settings.smb.encryption == WardenSmbEncryption.PREFERRED
+    assert settings.system is not None and settings.system.smb_listening and settings.system.smb_port == 445
+    assert settings.system.allowed_smb_methods == [WardenSmbAuthMethod.ACCESS_KEY, WardenSmbAuthMethod.PASSWORD]
+    assert settings.system.smb_min_dialect == "2.0.2" and settings.system.smb_hostnames == ["files.example"]
+    change = WardenSmbTenantSettingsRequest(password=True, encryption=WardenSmbEncryption.REQUIRED)
+    client.tenant("ten_a").file_protocols.update(WardenTenantFileProtocolsRequest(smb=change))
+    assert recorder.body() == {"smb": {"password": True, "encryption": "required"}}
+    empty = WardenTenantFileProtocols.from_wire({"tenantId": "ten_b"})
+    assert not empty.smb.enabled and empty.smb.encryption == WardenSmbEncryption.REQUIRED
+
+
+def test_smb_password() -> None:
+    client, recorder = sync_client(smb_routes, api_key="k")
+    user = client.tenant("ten_a").users.set_smb_password("usr 1", "an smb password")
+    assert recorder.requests[-1].method == "PUT"
+    assert recorder.requests[-1].url.raw_path == b"/v1.0/tenants/ten_a/users/usr%201/smb-password"
+    assert recorder.body() == {"password": "an smb password"}
+    assert user.smb_password_set_utc == datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    client.tenant("ten_a").users.remove_smb_password("usr 1")
+    assert recorder.requests[-1].method == "DELETE"
+    with pytest.raises(ValueError):
+        client.tenant("ten_a").users.set_smb_password("usr 1", "")
+
+
+def test_smb_settings() -> None:
+    client, recorder = sync_client(smb_routes, api_key="k")
+    assert client.get_files_settings().allowed_smb_methods == [WardenSmbAuthMethod.PASSWORD]
+    smb = client.get_smb_settings()
+    assert isinstance(smb, WardenSmbListenerSettings)
+    assert smb.enabled and smb.port == 445 and smb.min_dialect == "3.0" and smb.server_hostnames == ["files.example"]
+    client.update_smb_settings(WardenSmbListenerSettings(min_dialect="3.1.1"))
+    assert recorder.body() == {"dataPlane": {"smb": {"minDialect": "3.1.1"}}}
+
+
+def test_fp10_enum_members() -> None:
+    assert WardenProtocol("Smb") == WardenProtocol.SMB
+    assert WardenAuthScheme("ntlmAccessKey") == WardenAuthScheme.NTLM_ACCESS_KEY
+    assert WardenAuthScheme("ntlmSmbPassword") == WardenAuthScheme.NTLM_SMB_PASSWORD
+    assert WardenAuditEventType("smbPasswordSet") == WardenAuditEventType.SMB_PASSWORD_SET
+    assert WardenAuditEventType("smbPasswordRemoved") == WardenAuditEventType.SMB_PASSWORD_REMOVED
+    assert WardenAuditQuery(protocol=WardenProtocol.SMB).to_params() == {"protocol": "Smb"}
 
 
 def test_client_certificates_on_a_credential() -> None:

@@ -126,6 +126,7 @@ class WardenProtocol(_CaseInsensitiveEnum):
     MCP_TCP = "mcpTcp"
     RESP = "resp"
     NFS = "nfs"
+    SMB = "smb"
 
 
 class WardenContainerState(_CaseInsensitiveEnum):
@@ -232,6 +233,8 @@ class WardenAuditEventType(_CaseInsensitiveEnum):
     KERBEROS_PRINCIPAL_MAPPED = "kerberosPrincipalMapped"
     KERBEROS_PRINCIPAL_UNMAPPED = "kerberosPrincipalUnmapped"
     POSIX_IDS_CHANGED = "posixIdsChanged"
+    SMB_PASSWORD_SET = "smbPasswordSet"
+    SMB_PASSWORD_REMOVED = "smbPasswordRemoved"
 
 
 class WardenAuthScheme(_CaseInsensitiveEnum):
@@ -245,6 +248,8 @@ class WardenAuthScheme(_CaseInsensitiveEnum):
     ADMIN_API_KEY = "adminApiKey"
     CLIENT_CERTIFICATE = "clientCertificate"
     KERBEROS = "kerberos"
+    NTLM_ACCESS_KEY = "ntlmAccessKey"
+    NTLM_SMB_PASSWORD = "ntlmSmbPassword"
 
 
 class WardenFileAuthMode(_CaseInsensitiveEnum):
@@ -268,6 +273,23 @@ class WardenNfsAuthMethod(_CaseInsensitiveEnum):
 
     TLS = "tls"
     KERBEROS = "kerberos"
+
+
+class WardenSmbAuthMethod(_CaseInsensitiveEnum):
+    """An SMB sign-in method: a credential's access key and secret key, a user's ID and SMB password, or Kerberos (not
+    available in this version of Warden)."""
+
+    ACCESS_KEY = "accessKey"
+    PASSWORD = "password"
+    KERBEROS = "kerberos"
+
+
+class WardenSmbEncryption(_CaseInsensitiveEnum):
+    """A tenant's encryption policy for SMB 3. SMB 2 sessions are signed and never encrypted."""
+
+    OFF = "off"
+    PREFERRED = "preferred"
+    REQUIRED = "required"
 
 
 class WardenPrincipalMappingRule(_CaseInsensitiveEnum):

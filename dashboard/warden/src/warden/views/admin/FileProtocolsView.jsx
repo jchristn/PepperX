@@ -1,10 +1,11 @@
 /**
- * Access > File protocols (FP9): how the active tenant's NFS clients get in through Warden.
+ * Access > File protocols (FP9, FP10): how the active tenant's NFS and SMB clients get in through Warden.
  *
  * - NFS settings (`GET` and `PUT /v1.0/tenants/{tenantGuid}/file-protocols`): on or off, mutual TLS and Kerberos each
  *   off, allowed, or required, and the weakest Kerberos flavor accepted. A choice the system does not allow
  *   (`files.allowedNfsMethods`) is disabled and says why; turning NFS on with neither method is refused before saving,
  *   because AUTH_SYS alone is never accepted.
+ * - SMB settings (`SmbSettingsCard`): on or off, the sign-in methods, and the encryption policy.
  * - What the system allows: the methods, whether Warden's NFS listener is on, and the host names and port clients mount.
  * - Kerberos realms (`/kerberos-realms`): a record table with the realm's keytab (upload, entries without keys, remove)
  *   and its explicit principal mappings.
@@ -27,6 +28,7 @@ import useFormatters from '@hooks/useFormatters.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { enumLabel, enumList } from '../../format.js';
 import ResourcePage from '../../components/ResourcePage.jsx';
+import SmbSettingsCard from '../../components/SmbSettingsCard.jsx';
 import { ChooseTenantState, FailureState, UnavailableState } from '../../components/UnavailableState.jsx';
 import UserPicker from '../../components/UserPicker.jsx';
 import {
@@ -482,6 +484,16 @@ function SystemLimits({ system }) {
         <dd className="mono break-all">{system?.nfsHostnames?.length ? system.nfsHostnames.join(', ') : t('warden.common.none')}</dd>
         <dt>{t('warden.fileProtocols.port')}</dt>
         <dd className="mono">{system?.nfsPort || t('warden.common.none')}</dd>
+        <dt>{t('warden.smb.listener')}</dt>
+        <dd>{system?.smbListening ? <Badge tone="success">{t('warden.fileProtocols.listening')}</Badge> : <Badge tone="warning">{t('warden.fileProtocols.notListening')}</Badge>}</dd>
+        <dt>{t('warden.smb.allowedMethods')}</dt>
+        <dd>{system?.allowedSmbMethods?.length ? enumList(t, formatters, 'smbMethod', system.allowedSmbMethods) : t('warden.fileProtocols.noMethods')}</dd>
+        <dt>{t('warden.smb.hostnames')}</dt>
+        <dd className="mono break-all">{system?.smbHostnames?.length ? system.smbHostnames.join(', ') : t('warden.common.none')}</dd>
+        <dt>{t('warden.smb.port')}</dt>
+        <dd className="mono">{system?.smbPort || t('warden.common.none')}</dd>
+        <dt>{t('warden.smb.minDialect')}</dt>
+        <dd className="mono">{system?.smbMinDialect || t('warden.common.none')}</dd>
       </dl>
     </Card>
   );
@@ -638,6 +650,7 @@ export default function FileProtocolsView() {
               </div>
             </div>
           </Card>
+          <SmbSettingsCard api={api} tenantId={tenantId} answer={answer} canChange={canChange} notify={notify} onSaved={setAnswer} />
           <SystemLimits system={system} />
         </>
       ) : null}

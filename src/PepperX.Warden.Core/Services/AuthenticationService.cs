@@ -8,6 +8,7 @@ namespace PepperX.Warden.Core.Services
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenCIFS.Server;
     using PepperX.Core.S3;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
@@ -30,6 +31,7 @@ namespace PepperX.Warden.Core.Services
         public const string ThrottledMessage = "Too many refused requests; try again later.";
 
         private const string _Unauthorized = "Authentication failed.";
+        private const string _UserIdPrefix = "usr_";
         private static readonly TimeSpan _TenantCacheTtl = TimeSpan.FromSeconds(30);
         private readonly DatabaseDriverBase _Database;
         private readonly TokenCodec _Tokens;
@@ -662,6 +664,105 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
+        /// Look up who an SMB client says it is (FP10.2): a user name that starts with <c>usr_</c> is a user signing in with its
+        /// SMB password, and any other name is an access key signing in with its secret. The credential must allow signed
+        /// requests, as NTLMv2 proves the secret without sending it. Nothing is audited or marked as used until the client's
+        /// proof is checked: call <see cref="CompleteNtlm"/> or <see cref="FailNtlmAsync"/> then.
+        /// </summary>
+        /// <param name="userName">User name from the client.</param>
+        /// <param name="context">Context to fill; its protocol, method, and source address describe the request.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The sign-in. Never null.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
+        public async Task<NtlmSignIn> BeginNtlmAsync(string? userName, RequestContext context, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            string name = userName ?? String.Empty;
+            NtlmSignIn signIn = new NtlmSignIn(context);
+            signIn.UserName = name;
+            signIn.Method = name.StartsWith(_UserIdPrefix, StringComparison.Ordinal) ? SmbAuthMethodEnum.Password : SmbAuthMethodEnum.AccessKey;
+            AuthenticationContext auth = context.Authentication;
+            auth.Scheme = signIn.Method == SmbAuthMethodEnum.Password ? AuthSchemeEnum.NtlmSmbPassword : AuthSchemeEnum.NtlmAccessKey;
+            auth.AttemptedIdentity = Attempted(signIn.Method == SmbAuthMethodEnum.Password ? "user" : "access key", name);
+            foreach (string key in NtlmLimitKeys(signIn))
+            {
+                if (await _Limiter.CheckAsync(key, token).ConfigureAwait(false) == null) continue;
+                signIn.Refusal = "rate limited";
+                return signIn;
+            }
+
+            AuthenticationOutcome outcome = await NtlmPrincipalAsync(signIn, auth, token).ConfigureAwait(false);
+            if (!outcome.Continue)
+            {
+                signIn.NtHash = null;
+                signIn.Refusal = auth.FailureReason ?? "refused";
+            }
+            else
+            {
+                // The names and scopes are the tenant's, but nobody has proved to be the principal yet.
+                context.TenantId = auth.Tenant?.Id;
+            }
+
+            return signIn;
+        }
+
+        /// <summary>
+        /// The client proved it knows the secret of <see cref="BeginNtlmAsync"/>'s sign-in: mark the principal authenticated,
+        /// record the use of the credential, and audit it as other schemes do.
+        /// </summary>
+        /// <param name="signIn">Sign-in.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="signIn"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">The lookup refused the sign-in.</exception>
+        public void CompleteNtlm(NtlmSignIn signIn)
+        {
+            ArgumentNullException.ThrowIfNull(signIn);
+            if (signIn.Refusal != null || signIn.NtHash == null) throw new InvalidOperationException("The sign-in was refused.");
+            Finish(signIn.Context, new AuthenticationOutcome { Result = AuthenticationResultEnum.Success });
+            Credential? credential = signIn.Context.Authentication.Credential;
+            if (credential != null) _ = TouchQuietlyAsync(credential);
+        }
+
+        /// <summary>
+        /// The sign-in failed: the lookup refused it, a policy did, or the client's proof was wrong. It is audited
+        /// (<c>AuthFailure</c>) and counted against the client's address.
+        /// </summary>
+        /// <param name="signIn">Sign-in.</param>
+        /// <param name="reason">Why, for the audit record; null when the lookup's refusal says it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="signIn"/> is null.</exception>
+        public async Task FailNtlmAsync(NtlmSignIn signIn, string? reason, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(signIn);
+            AuthenticationContext auth = signIn.Context.Authentication;
+            AuthenticationResultEnum result = auth.Result == AuthenticationResultEnum.Success || auth.Result == AuthenticationResultEnum.None ? AuthenticationResultEnum.Invalid : auth.Result;
+            Finish(signIn.Context, Fail(auth, 401, result, _Unauthorized, signIn.Refusal ?? reason ?? "wrong password"));
+            if (String.Equals(signIn.Refusal, "rate limited", StringComparison.Ordinal)) return;
+            foreach (string key in NtlmLimitKeys(signIn)) await _Limiter.RecordFailureAsync(key, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether the principal of a completed sign-in may still act: it, its owner, its tenant, and its account are active,
+        /// and the secret it signed in with has not been changed. For sessions that outlive a request.
+        /// </summary>
+        /// <param name="signIn">Completed sign-in.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The principal as it is now, or null when it may not act any more.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="signIn"/> is null.</exception>
+        public async Task<AuthenticationContext?> RecheckNtlmAsync(NtlmSignIn signIn, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(signIn);
+            NtlmSignIn again = new NtlmSignIn(new RequestContext()) { Method = signIn.Method, UserName = signIn.UserName };
+            AuthenticationContext auth = again.Context.Authentication;
+            auth.Scheme = signIn.Context.Authentication.Scheme;
+            AuthenticationOutcome outcome = await NtlmPrincipalAsync(again, auth, token).ConfigureAwait(false);
+            again.NtHash = null;
+            if (!outcome.Continue || !String.Equals(again.SecretFingerprint, signIn.SecretFingerprint, StringComparison.Ordinal)) return null;
+            auth.Result = AuthenticationResultEnum.Success;
+            return auth;
+        }
+
+        /// <summary>
         /// Issue a session token (<c>POST /v1.0/token</c>): the request authenticates with <c>x-email</c> and
         /// <c>x-password</c> (users name their tenant with <c>x-tenant-guid</c>, the route, or the host; without one the
         /// email is an administrator's), or with <c>x-access-key</c> and <c>x-secret-key</c> for a credential whose mode is
@@ -961,6 +1062,54 @@ namespace PepperX.Warden.Core.Services
             return outcome;
         }
 
+        // The principal an SMB user name stands for, and the hash its proof is checked against.
+        private async Task<AuthenticationOutcome> NtlmPrincipalAsync(NtlmSignIn signIn, AuthenticationContext auth, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(signIn.UserName)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "no user name");
+            if (signIn.Method == SmbAuthMethodEnum.Password)
+            {
+                User? user = await _Database.Users.ReadByIdAsync(signIn.UserName, token).ConfigureAwait(false);
+                if (user == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "user not found");
+                auth.Failed = new FailedTarget { TenantId = user.TenantId, UserId = user.Id };
+                signIn.SecretFingerprint = user.SmbPasswordEncrypted;
+                if (String.IsNullOrEmpty(user.SmbPasswordEncrypted)) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "the user has no SMB password");
+                signIn.NtHash = _Credentials.RevealNtHash(user);
+                if (signIn.NtHash == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "SMB password does not decrypt");
+                return await UserPrincipalAsync(user, auth, token).ConfigureAwait(false);
+            }
+
+            Credential? credential = await _Database.Credentials.ReadByAccessKeyAsync(signIn.UserName, token).ConfigureAwait(false);
+            if (credential == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "unknown access key");
+            auth.Failed = new FailedTarget { TenantId = credential.TenantId, CredentialId = credential.Id, UserId = credential.UserId };
+            signIn.SecretFingerprint = credential.SecretKeyEncrypted;
+            if (credential.AuthMode != AuthModeEnum.SignedRequest && credential.AuthMode != AuthModeEnum.Hybrid) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "credential mode does not allow signatures");
+            string? secret = _Credentials.RevealSecret(credential);
+            if (secret == null) return Fail(auth, 401, AuthenticationResultEnum.Invalid, _Unauthorized, "secret does not decrypt");
+            signIn.NtHash = OpenCifsServerCredential.ComputeNtHash(secret);
+            return await CredentialPrincipalAsync(credential, auth, token, false).ConfigureAwait(false);
+        }
+
+        private static List<string> NtlmLimitKeys(NtlmSignIn signIn)
+        {
+            List<string> keys = new List<string>();
+            AddLimitKeys(keys, signIn.Context.SourceIp, signIn.UserName);
+            return keys;
+        }
+
+        private async Task TouchQuietlyAsync(Credential credential)
+        {
+            DateTime now = _Clock();
+            if (credential.LastUsedUtc != null && now - credential.LastUsedUtc.Value < _Options.TouchInterval) return;
+            try
+            {
+                await _Database.Credentials.TouchAsync(credential.TenantId, credential.Id, now, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The last-used time is informational; the next sign-in writes it.
+            }
+        }
+
         // The end of a file-protocol authentication: the tenant, telemetry, and the audit record of a failure or a use.
         private AuthenticationOutcome Finish(RequestContext context, AuthenticationOutcome outcome)
         {
@@ -1007,7 +1156,7 @@ namespace PepperX.Warden.Core.Services
             return tenant;
         }
 
-        private async Task<AuthenticationOutcome> CredentialPrincipalAsync(Credential? credential, AuthenticationContext auth, CancellationToken token)
+        private async Task<AuthenticationOutcome> CredentialPrincipalAsync(Credential? credential, AuthenticationContext auth, CancellationToken token, bool touch = true)
         {
             if (credential == null) return Fail(auth, 401, AuthenticationResultEnum.NotFound, _Unauthorized, "credential not found");
             DateTime now = _Clock();
@@ -1021,7 +1170,7 @@ namespace PepperX.Warden.Core.Services
             auth.User = owner;
             auth.PrincipalType = PrincipalTypeEnum.Credential;
             auth.PrincipalId = credential.Id;
-            if (credential.LastUsedUtc == null || now - credential.LastUsedUtc.Value >= _Options.TouchInterval)
+            if (touch && (credential.LastUsedUtc == null || now - credential.LastUsedUtc.Value >= _Options.TouchInterval))
             {
                 await _Database.Credentials.TouchAsync(credential.TenantId, credential.Id, now, token).ConfigureAwait(false);
             }

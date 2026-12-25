@@ -35,5 +35,10 @@ namespace Test.Shared.Suites.Warden
         /// The OpenNFS interface methods Warden's NFS file system implements (FP9.4), by method name. Never null.
         /// </summary>
         public List<string> NfsMethods { get; } = new List<string>();
+
+        /// <summary>
+        /// Methods of the OpenCIFS interfaces Warden's SMB frontend implements. Never null.
+        /// </summary>
+        public List<string> SmbMethods { get; } = new List<string>();
     }
 }

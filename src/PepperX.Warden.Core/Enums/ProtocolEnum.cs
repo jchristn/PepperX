@@ -43,6 +43,11 @@ namespace PepperX.Warden.Core.Enums
         /// <summary>
         /// NFS (v3 with MOUNT and NLM, v4.0, v4.1, v4.2) terminated by Warden (FILE_PROTOCOLS_PLAN.md FP9).
         /// </summary>
-        Nfs
+        Nfs,
+
+        /// <summary>
+        /// SMB file shares (FILE_PROTOCOLS_PLAN.md FP10).
+        /// </summary>
+        Smb
     }
 }

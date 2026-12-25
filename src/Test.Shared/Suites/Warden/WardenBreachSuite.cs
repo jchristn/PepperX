@@ -11,6 +11,8 @@ namespace Test.Shared.Suites.Warden
     using System.Threading.Tasks;
     using Amazon.S3;
     using Amazon.S3.Model;
+    using OpenCIFS.Client;
+    using OpenCIFS.Protocol;
     using OpenNFS.Client;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Services;
@@ -48,8 +50,61 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Resp", "RESP: names, IDs, channels, admin commands, roles, credentials", ct => RespAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "RespScripts", "RESP: scripts and functions do not get around the rules", ct => RespScriptsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "HttpScripts", "REST and WebSockets: scripts do not get around the rules", ct => HttpScriptsAsync(ct)),
-                    new TestCaseDescriptor(_SuiteId, "Nfs", "NFS over RPC-with-TLS: names, IDs, stolen handles, roles, credentials, identities", ct => NfsAsync(ct), null, WardenNfsFixture.TlsSkip)
+                    new TestCaseDescriptor(_SuiteId, "Nfs", "NFS over RPC-with-TLS: names, IDs, stolen handles, roles, credentials, identities", ct => NfsAsync(ct), null, WardenNfsFixture.TlsSkip),
+                    new TestCaseDescriptor(_SuiteId, "Smb", "SMB: names, IDs, roles, credentials, identities, locks, sessions of another tenant", ct => SmbAsync(ct))
                 });
+        }
+
+        private static async Task SmbAsync(CancellationToken ct)
+        {
+            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct).ConfigureAwait(false))
+            {
+                WardenBreachScenario s = await WardenBreachScenario.CreateAsync(f.Harness, ct).ConfigureAwait(false);
+                await f.SmbAsync(s.A.Id, true, true, true, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
+                await f.SmbAsync(s.B.Id, true, true, true, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
+
+                // Tenant B's container by frontend name, backend name, and ID answers as a share that does not exist.
+                foreach (string name in s.ForeignNames())
+                {
+                    await WardenSmbFixture.RefusedAsync(() => f.ConnectAsync(s.AdminA, name, ct), NtStatus.BadNetworkName, "BREACH: A connected B's container as " + name).ConfigureAwait(false);
+                }
+
+                await using (SmbTestClient c = await f.ConnectAsync(s.ViewerA, "open", ct).ConfigureAwait(false))
+                {
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer creates a file", () => c.OpenAsync("planted", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer makes a folder", () => c.Share.Directories.CreateAsync("planted-dir", ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer opens to write", () => c.OpenAsync("k", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer removes", () => c.Share.Files.DeleteAsync("k", ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer renames", () => c.Share.Files.RenameAsync("k", "moved", false, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+
+                    // MAXIMUM_ALLOWED opens; what is done with the handle is refused.
+                    OpenCifsClientOpenHandle held = await c.OpenAsync("k", 0x02000000U, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer writes through a maximum-allowed handle", () => c.Connection.WriteAsync(held, new byte[] { 1 }, 0, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer truncates through one", () => c.Connection.SetEndOfFileAsync(held, 0, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer marks a file for deletion through one", () => c.Connection.SetDeletePendingAsync(held, true, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                    await SmbAttemptAsync(s, s.ViewerA, "a viewer locks", () => c.Connection.LockAsync(held, new[] { new Smb2LockElement { Offset = 0, Length = 1, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct), NtStatus.InvalidParameter, ct).ConfigureAwait(false);
+                }
+
+                await using (SmbTestClient c = await f.ConnectAsync(s.Overreach, "open", ct).ConfigureAwait(false))
+                {
+                    await SmbAttemptAsync(s, s.Overreach, "a credential exceeds its owner", () => c.OpenAsync("overreach", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+                }
+
+                await SmbAttemptAsync(s, s.EditorA, "an editor scoped to open connects closed", () => f.ConnectAsync(s.EditorA, "closed", ct), NtStatus.AccessDenied, ct).ConfigureAwait(false);
+
+                await s.AttemptUnauthenticatedAsync("a wrong secret", () => WardenSmbFixture.RefusedAsync(() => SmbTestClient.ConnectAsync(f.Port, "open", s.AdminA.Credential.AccessKey, "wrong", ct), NtStatus.LogonFailure, "BREACH: a wrong secret"), ct).ConfigureAwait(false);
+                await s.AttemptUnauthenticatedAsync("A's key with B's secret", () => WardenSmbFixture.RefusedAsync(() => SmbTestClient.ConnectAsync(f.Port, "secret", s.AdminA.Credential.AccessKey, s.AdminB.SecretKey, ct), NtStatus.LogonFailure, "BREACH: another credential's secret"), ct).ConfigureAwait(false);
+                await s.AttemptUnauthenticatedAsync("a login password", () => WardenSmbFixture.RefusedAsync(() => SmbTestClient.ConnectAsync(f.Port, "secret", s.AdminBUserId, WardenHarness.Password, ct), NtStatus.LogonFailure, "BREACH: a login password over SMB"), ct).ConfigureAwait(false);
+                await s.AttemptUnauthenticatedAsync("the guest", async () =>
+                {
+                    await Check.ThrowsAsync<OpenCifsClientException>(() => SmbTestClient.ConnectAsync(f.Port, "open", null, null, ct), "BREACH: a guest signed in").ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static Task SmbAttemptAsync(WardenBreachScenario s, CredentialSecret attacker, string what, Func<Task> attempt, NtStatus expected, CancellationToken ct)
+        {
+            return s.AttemptAsync(attacker, what, () => WardenSmbFixture.RefusedAsync(attempt, expected, "BREACH: not refused: " + what), ct);
         }
 
         private static async Task NfsAsync(CancellationToken ct)
