@@ -52,5 +52,28 @@ namespace PepperX.Warden.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>True when the credential exists.</returns>
         Task<bool> SetCredentialAsync(string tenantId, string credentialId, long uid, long gid, CancellationToken token = default);
+
+        /// <summary>
+        /// Give a user ids only when it has none yet, so two replicas allocating at once keep the first. Read the user
+        /// afterwards to learn which ids it has.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="userId">User.</param>
+        /// <param name="uid">Uid.</param>
+        /// <param name="gid">Gid.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task ClaimUserAsync(string tenantId, string userId, long uid, long gid, CancellationToken token = default);
+
+        /// <summary>
+        /// Give a credential ids only when it has none yet.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="credentialId">Credential.</param>
+        /// <param name="uid">Uid.</param>
+        /// <param name="gid">Gid.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task ClaimCredentialAsync(string tenantId, string credentialId, long uid, long gid, CancellationToken token = default);
     }
 }

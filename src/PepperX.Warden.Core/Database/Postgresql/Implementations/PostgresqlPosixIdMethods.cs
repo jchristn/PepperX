@@ -71,5 +71,21 @@ namespace PepperX.Warden.Core.Database.Postgresql.Implementations
             await _Database.ExecuteAsync(new SqlStatement(PostgresqlPosixIdQueries.SetCredential).With("tenantguid", tenantId).With("guid", credentialId).With("posixuid", uid).With("posixgid", gid), false, token).ConfigureAwait(false);
             return true;
         }
+
+        /// <inheritdoc />
+        public async Task ClaimUserAsync(string tenantId, string userId, long uid, long gid, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            ArgumentException.ThrowIfNullOrEmpty(userId);
+            await _Database.ExecuteAsync(new SqlStatement(PostgresqlPosixIdQueries.ClaimUser).With("tenantguid", tenantId).With("guid", userId).With("posixuid", uid).With("posixgid", gid), false, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task ClaimCredentialAsync(string tenantId, string credentialId, long uid, long gid, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            ArgumentException.ThrowIfNullOrEmpty(credentialId);
+            await _Database.ExecuteAsync(new SqlStatement(PostgresqlPosixIdQueries.ClaimCredential).With("tenantguid", tenantId).With("guid", credentialId).With("posixuid", uid).With("posixgid", gid), false, token).ConfigureAwait(false);
+        }
     }
 }

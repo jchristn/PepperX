@@ -34,5 +34,16 @@ namespace PepperX.Warden.Core.Requests
         /// Active flag; null keeps it (true on create). Disabling revokes the credential's sessions.
         /// </summary>
         public bool? Active { get; set; } = null;
+
+        /// <summary>
+        /// POSIX uid NFS clients see as the owner of what this credential creates, 1000 to 2147483646 and not 65534, unique in
+        /// the tenant; null keeps it (allocated from Files.PosixIdFirst on create).
+        /// </summary>
+        public long? PosixUid { get; set; } = null;
+
+        /// <summary>
+        /// POSIX gid, 1000 to 2147483646 and not 65534; null keeps it (its owner's gid on create).
+        /// </summary>
+        public long? PosixGid { get; set; } = null;
     }
 }

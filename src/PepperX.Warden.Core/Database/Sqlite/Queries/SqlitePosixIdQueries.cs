@@ -29,5 +29,15 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
         /// Set a credential's ids.
         /// </summary>
         public const string SetCredential = "UPDATE credentials SET posixuid = @posixuid, posixgid = @posixgid WHERE tenantguid = @tenantguid AND guid = @guid";
+
+        /// <summary>
+        /// Set a user's ids only when it has none yet.
+        /// </summary>
+        public const string ClaimUser = "UPDATE users SET posixuid = @posixuid, posixgid = @posixgid WHERE tenantguid = @tenantguid AND guid = @guid AND posixuid IS NULL";
+
+        /// <summary>
+        /// Set a credential's ids only when it has none yet.
+        /// </summary>
+        public const string ClaimCredential = "UPDATE credentials SET posixuid = @posixuid, posixgid = @posixgid WHERE tenantguid = @tenantguid AND guid = @guid AND posixuid IS NULL";
     }
 }

@@ -98,7 +98,9 @@ namespace PepperX.Warden.Server.Routes
             user.IsAdmin = body.IsAdmin ?? false;
             user.IsTenantAdmin = body.IsTenantAdmin ?? false;
             user.Active = body.Active ?? true;
+            if (_Api.PosixIds != null) await _Api.PosixIds.CheckAsync(tenantId, null, body.PosixUid, body.PosixGid, request.CancellationToken).ConfigureAwait(false);
             User created = await _Users.CreateAsync(tenantId, user, body.Password ?? String.Empty, request.CancellationToken).ConfigureAwait(false);
+            created = await PosixUserAsync(tenantId, created, body, true, request).ConfigureAwait(false);
             await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
             await _Api.AuditAsync(AuditEventTypeEnum.UserCreated, context, tenantId, ResourceTypeEnum.User, created.Id, "user " + created.Email + " created" + Flags(created), 201, request.CancellationToken).ConfigureAwait(false);
             return ManagementApi.Created(request, created);
@@ -113,6 +115,7 @@ namespace PepperX.Warden.Server.Routes
             if (refusal != null) throw new IdentityRuleException(IdentityRuleEnum.Forbidden, refusal);
             if (existing.IsProtected && body.Active == false) throw new IdentityRuleException(IdentityRuleEnum.Protected, "A protected user cannot be disabled.");
             bool wasActive = existing.Active;
+            if (_Api.PosixIds != null) await _Api.PosixIds.CheckAsync(tenantId, id, body.PosixUid, body.PosixGid, request.CancellationToken).ConfigureAwait(false);
             if (body.FirstName != null) existing.FirstName = body.FirstName;
             if (body.LastName != null) existing.LastName = body.LastName;
             if (body.Email != null) existing.Email = body.Email;
@@ -120,6 +123,11 @@ namespace PepperX.Warden.Server.Routes
             if (body.IsTenantAdmin != null) existing.IsTenantAdmin = body.IsTenantAdmin.Value;
             if (body.Active != null) existing.Active = body.Active.Value;
             User updated = await _Users.UpdateAsync(tenantId, existing, request.CancellationToken).ConfigureAwait(false);
+            if (body.PosixUid != null || body.PosixGid != null)
+            {
+                updated = await PosixUserAsync(tenantId, updated, body, false, request).ConfigureAwait(false);
+                await _Api.AuditAsync(AuditEventTypeEnum.PosixIdsChanged, context, tenantId, ResourceTypeEnum.User, id, "user " + updated.Email + " POSIX ids set to uid " + updated.PosixUid + " gid " + updated.PosixGid, 200, request.CancellationToken).ConfigureAwait(false);
+            }
             if (!String.IsNullOrEmpty(body.Password))
             {
                 await _Users.SetPasswordAsync(tenantId, id, body.Password, request.CancellationToken).ConfigureAwait(false);
@@ -224,12 +232,15 @@ namespace PepperX.Warden.Server.Routes
             User owner = await _Users.ReadAsync(tenantId, body.UserId, request.CancellationToken).ConfigureAwait(false);
             string? refusal = AdminFlagPolicy.CheckChange(context, owner);
             if (refusal != null) throw new IdentityRuleException(IdentityRuleEnum.Forbidden, refusal);
+            if (_Api.PosixIds != null) await _Api.PosixIds.CheckAsync(tenantId, null, body.PosixUid, body.PosixGid, request.CancellationToken).ConfigureAwait(false);
             CredentialSecret created = await _Credentials.CreateAsync(tenantId, owner.Id, body.Name ?? String.Empty, body.AuthMode ?? AuthModeEnum.Hybrid, body.ExpiresUtc, request.CancellationToken).ConfigureAwait(false);
             if (body.Active == false)
             {
                 created.Credential.Active = false;
                 created = new CredentialSecret(await _Credentials.UpdateAsync(tenantId, created.Credential, request.CancellationToken).ConfigureAwait(false), created.SecretKey);
             }
+
+            created = new CredentialSecret(await PosixCredentialAsync(tenantId, created.Credential, body, true, request).ConfigureAwait(false), created.SecretKey);
 
             await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
             await _Api.AuditAsync(AuditEventTypeEnum.CredentialCreated, context, tenantId, ResourceTypeEnum.Credential, created.Credential.Id, "credential " + created.Credential.Name + " created for user " + owner.Email, 201, request.CancellationToken).ConfigureAwait(false);
@@ -243,11 +254,17 @@ namespace PepperX.Warden.Server.Routes
             Credential existing = await _Credentials.ReadAsync(tenantId, id, request.CancellationToken).ConfigureAwait(false);
             await CheckOwnerAsync(context, tenantId, existing, request).ConfigureAwait(false);
             bool wasActive = existing.Active;
+            if (_Api.PosixIds != null) await _Api.PosixIds.CheckAsync(tenantId, id, body.PosixUid, body.PosixGid, request.CancellationToken).ConfigureAwait(false);
             if (body.Name != null) existing.Name = body.Name;
             if (body.AuthMode != null) existing.AuthMode = body.AuthMode.Value;
             if (body.ExpiresUtc != null) existing.ExpiresUtc = body.ExpiresUtc;
             if (body.Active != null) existing.Active = body.Active.Value;
             Credential updated = await _Credentials.UpdateAsync(tenantId, existing, request.CancellationToken).ConfigureAwait(false);
+            if (body.PosixUid != null || body.PosixGid != null)
+            {
+                updated = await PosixCredentialAsync(tenantId, updated, body, false, request).ConfigureAwait(false);
+                await _Api.AuditAsync(AuditEventTypeEnum.PosixIdsChanged, context, tenantId, ResourceTypeEnum.Credential, id, "credential " + updated.Name + " POSIX ids set to uid " + updated.PosixUid + " gid " + updated.PosixGid, 200, request.CancellationToken).ConfigureAwait(false);
+            }
             await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
             if (wasActive != updated.Active)
             {
@@ -302,6 +319,24 @@ namespace PepperX.Warden.Server.Routes
             if (owner == null) return;
             string? refusal = AdminFlagPolicy.CheckChange(context, owner);
             if (refusal != null) throw new IdentityRuleException(IdentityRuleEnum.Forbidden, "Only a system administrator may change a system administrator's credentials.");
+        }
+
+        private async Task<User> PosixUserAsync(string tenantId, User user, UserRequest body, bool created, ApiRequest request)
+        {
+            if (_Api.PosixIds == null) return user;
+            if (body.PosixUid != null || body.PosixGid != null) await _Api.PosixIds.SetUserAsync(tenantId, user.Id, body.PosixUid, body.PosixGid, request.CancellationToken).ConfigureAwait(false);
+            else if (created) await _Api.PosixIds.EnsureUserAsync(tenantId, user.Id, request.CancellationToken).ConfigureAwait(false);
+            else return user;
+            return await _Users.ReadAsync(tenantId, user.Id, request.CancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<Credential> PosixCredentialAsync(string tenantId, Credential credential, CredentialRequest body, bool created, ApiRequest request)
+        {
+            if (_Api.PosixIds == null) return credential;
+            if (body.PosixUid != null || body.PosixGid != null) await _Api.PosixIds.SetCredentialAsync(tenantId, credential.Id, body.PosixUid, body.PosixGid, request.CancellationToken).ConfigureAwait(false);
+            else if (created) await _Api.PosixIds.EnsureCredentialAsync(tenantId, credential.Id, request.CancellationToken).ConfigureAwait(false);
+            else return credential;
+            return await _Credentials.ReadAsync(tenantId, credential.Id, request.CancellationToken).ConfigureAwait(false);
         }
 
         private static string Flags(User user)

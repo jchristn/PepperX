@@ -12,7 +12,7 @@ namespace Test.Shared.Suites.Warden
 
     /// <summary>
     /// FP9 management surfaces on a running Warden: tenant file-protocol settings (FP9.2b) with the system's limits and
-    /// their audit records.
+    /// their audit records, and POSIX ids of users and credentials (FP9.3).
     /// </summary>
     public static class WardenFileProtocolSuite
     {
@@ -31,6 +31,7 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "TenantSettings", p + ": a tenant starts with NFS off; its administrator enables it with a method the system allows, never without one, and each change is audited; members read but cannot change it", _ => TenantSettingsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "PosixIds", p + ": users and credentials get per-tenant POSIX ids on create (a user its own group, a credential its owner's), administrators set them within range and without clashes, older records get them on first use, and concurrent allocation keeps one", _ => PosixIdsAsync()),
                     new TestCaseDescriptor(_SuiteId, "SystemLimits", p + ": a method the system does not allow cannot be turned on, and one it stops allowing stops being in force without losing the tenant's choice", _ => SystemLimitsAsync())
                 });
         }
@@ -79,6 +80,55 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(3, records, "every accepted change is audited");
                 NfsTenantSettings inForce = await f.Server.FileProtocols!.NfsInForceAsync(a).ConfigureAwait(false);
                 Check.False(inForce.Enabled, "the data plane sees the last change");
+            }
+        }
+
+        private static async Task PosixIdsAsync()
+        {
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+            {
+                string a = await f.CreateTenantAsync("posix-a").ConfigureAwait(false);
+                string b = await f.CreateTenantAsync("posix-b").ConfigureAwait(false);
+                string users = "/v1.0/tenants/" + a + "/users";
+                string credentials = "/v1.0/tenants/" + a + "/credentials";
+                ManagementAnswer alice = await f.ExpectAsync(HttpMethod.Put, users, f.AdminKeyHeaders, "{\"email\":\"alice@posix.test\",\"firstName\":\"A\",\"lastName\":\"L\",\"password\":\"" + WardenManagementFixture.Password + "\"}", 201, "user created").ConfigureAwait(false);
+                Check.Equal(100000L, alice.Json.GetProperty("posixUid").GetInt64(), "the first uid of the tenant");
+                Check.Equal(100000L, alice.Json.GetProperty("posixGid").GetInt64(), "a user's gid is its own uid");
+                string aliceId = alice.Get("id")!;
+                ManagementAnswer key = await f.ExpectAsync(HttpMethod.Put, credentials, f.AdminKeyHeaders, "{\"userId\":\"" + aliceId + "\",\"name\":\"nfs\"}", 201, "credential created").ConfigureAwait(false);
+                Check.Equal(100001L, key.Json.GetProperty("credential").GetProperty("posixUid").GetInt64(), "the credential gets the next uid");
+                Check.Equal(100000L, key.Json.GetProperty("credential").GetProperty("posixGid").GetInt64(), "and its owner's gid");
+                string keyId = key.Json.GetProperty("credential").GetProperty("id").GetString()!;
+                ManagementAnswer other = await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + b + "/users", f.AdminKeyHeaders, "{\"email\":\"bob@posix.test\",\"firstName\":\"B\",\"lastName\":\"O\",\"password\":\"" + WardenManagementFixture.Password + "\"}", 201, "user in another tenant").ConfigureAwait(false);
+                Check.Equal(100000L, other.Json.GetProperty("posixUid").GetInt64(), "ids are per tenant");
+
+                await f.ExpectAsync(HttpMethod.Put, users, f.AdminKeyHeaders, "{\"email\":\"carol@posix.test\",\"firstName\":\"C\",\"lastName\":\"A\",\"password\":\"" + WardenManagementFixture.Password + "\",\"posixUid\":100000}", 409, "a uid another user has is refused").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, users, f.AdminKeyHeaders, "{\"email\":\"carol@posix.test\",\"firstName\":\"C\",\"lastName\":\"A\",\"password\":\"" + WardenManagementFixture.Password + "\",\"posixUid\":999}", 400, "a system uid is refused").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, users, f.AdminKeyHeaders, "{\"email\":\"carol@posix.test\",\"firstName\":\"C\",\"lastName\":\"A\",\"password\":\"" + WardenManagementFixture.Password + "\",\"posixUid\":65534}", 400, "nobody is refused").ConfigureAwait(false);
+                ManagementAnswer carol = await f.ExpectAsync(HttpMethod.Put, users, f.AdminKeyHeaders, "{\"email\":\"carol@posix.test\",\"firstName\":\"C\",\"lastName\":\"A\",\"password\":\"" + WardenManagementFixture.Password + "\",\"posixUid\":100002,\"posixGid\":5000}", 201, "explicit ids").ConfigureAwait(false);
+                Check.Equal(100002L, carol.Json.GetProperty("posixUid").GetInt64(), "explicit uid");
+                Check.Equal(5000L, carol.Json.GetProperty("posixGid").GetInt64(), "explicit gid");
+                ManagementAnswer dave = await f.ExpectAsync(HttpMethod.Put, users, f.AdminKeyHeaders, "{\"email\":\"dave@posix.test\",\"firstName\":\"D\",\"lastName\":\"A\",\"password\":\"" + WardenManagementFixture.Password + "\"}", 201, "allocated after an explicit one").ConfigureAwait(false);
+                Check.Equal(100003L, dave.Json.GetProperty("posixUid").GetInt64(), "allocation skips a uid set by hand");
+
+                ManagementAnswer moved = await f.ExpectAsync(HttpMethod.Put, credentials + "/" + keyId, f.AdminKeyHeaders, "{\"posixGid\":5000}", 200, "credential gid changed").ConfigureAwait(false);
+                Check.Equal(5000L, moved.Json.GetProperty("posixGid").GetInt64(), "gid changed");
+                Check.Equal(100001L, moved.Json.GetProperty("posixUid").GetInt64(), "uid kept");
+                await f.ExpectAsync(HttpMethod.Put, users + "/" + aliceId, f.AdminKeyHeaders, "{\"posixUid\":100001}", 409, "a uid a credential has is refused").ConfigureAwait(false);
+                ManagementAnswer renamed = await f.ExpectAsync(HttpMethod.Put, users + "/" + aliceId, f.AdminKeyHeaders, "{\"firstName\":\"Alicia\"}", 200, "an unrelated change").ConfigureAwait(false);
+                Check.Equal(100000L, renamed.Json.GetProperty("posixUid").GetInt64(), "keeps the ids");
+                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.PosixIdsChanged, 1).ConfigureAwait(false), "a change of ids is audited");
+
+                User legacy = new User { TenantId = a, FirstName = "L", LastName = "G", Email = "legacy@posix.test", PasswordHash = "h", PasswordSalt = "s", PasswordAlgorithm = "pbkdf2-sha256" };
+                await f.Server.Database!.Users.CreateAsync(legacy).ConfigureAwait(false);
+                List<Task<PosixIdentity>> racing = new List<Task<PosixIdentity>>();
+                for (int i = 0; i < 8; i++) racing.Add(f.Server.PosixIds!.EnsureUserAsync(a, legacy.Id));
+                PosixIdentity[] results = await Task.WhenAll(racing).ConfigureAwait(false);
+                HashSet<long> seen = new HashSet<long>();
+                foreach (PosixIdentity r in results) seen.Add(r.Uid);
+                Check.Equal(1, seen.Count, "concurrent first use settles on one uid");
+                User? stored = await f.Server.Database.Users.ReadAsync(a, legacy.Id).ConfigureAwait(false);
+                Check.True(stored?.PosixUid != null && seen.Contains(stored.PosixUid.Value), "the stored uid is the one returned");
             }
         }
 

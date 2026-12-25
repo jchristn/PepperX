@@ -97,6 +97,12 @@ namespace PepperX.Warden.Server
         public FileProtocolService? FileProtocols { get; private set; } = null;
 
         /// <summary>
+        /// POSIX id allocation (FP9.3), shared by the management API and the NFS data plane. Null before
+        /// <see cref="RunAsync"/> creates it.
+        /// </summary>
+        public PosixIdService? PosixIds { get; private set; } = null;
+
+        /// <summary>
         /// The audit service (W6.1, W6.2), created by <see cref="RunAsync"/> with the database. Null before then.
         /// Authentication, authorization, and the container namespace record their events through it.
         /// </summary>
@@ -374,6 +380,7 @@ namespace PepperX.Warden.Server
             _Resolver = new EffectivePermissionResolver(Database, authorizationOptions, _AuthzMonitor, new AuthorizationCache(authorizationOptions.CacheMaxEntries));
             Authorization = new AuthorizationEvaluator(_Resolver, Audit != null ? new AuditAuthorizationSink(Audit) : null, _Logging);
             FileProtocols = new FileProtocolService(Database, FileProtocolLimitsNow, _AuthzMonitor);
+            PosixIds = new PosixIdService(Database, () => new PosixIdRange(_Settings.Files.PosixIdFirst, Math.Max(_Settings.Files.PosixIdFirst, _Settings.Files.PosixIdLast)));
             if (_Settings.Bootstrap.Enabled) await SeedFirstRunAsync(Database, token).ConfigureAwait(false);
             StartNamespace(Database, Authorization);
             UseNamespaceResolvers(Authorization);
@@ -621,6 +628,7 @@ namespace PepperX.Warden.Server
             if (_ContainerBackend is IBackendPolicyClient policies) api.Publications = new ProtectionPublicationService(database, policies);
             api.Reconciler = _ContainerReconciler;
             api.FileProtocols = FileProtocols;
+            api.PosixIds = PosixIds;
             if (_ContainerBackend != null) api.TenantNuke = new TenantNukeService(database, _ContainerBackend, _ContainerNamespace, Audit, _AuthzMonitor, _Logging);
             if (_Settings.DataPlane.Resp.Enabled)
             {
