@@ -3308,9 +3308,11 @@
       "GuestUid": "来宾用户 ID",
       "GuestGid": "来宾组 ID",
       "MinAccountPasswordLength": "帐户密码最短长度",
-      "MaxConnections": "最大连接数"
+      "MaxConnections": "最大连接数",
+      "MaxCredits": "每个连接的最大信用数"
     },
     "smbHint": {
+      "MaxCredits": "Smb.MaxCredits：客户端可同时等待的请求数。",
       "Enabled": "Smb.Enabled。SMB 关闭时也可以设置共享和帐户。",
       "Port": "Smb.Port。早于 11 24H2 的 Windows 只能通过端口 445 连接。",
       "ServerName": "Smb.ServerName：最多 15 个字母、数字和 -。留空则使用主机名。",

@@ -20,6 +20,7 @@ SMB for tenants, with Warden's authentication and roles, is in [WARDEN_SMB.md](W
 - [Durability](#durability)
 - [Names, attributes, and times](#names-attributes-and-times)
 - [Opens, locks, oplocks, and leases](#opens-locks-oplocks-and-leases)
+- [Change notification](#change-notification)
 - [Several controllers](#several-controllers)
 - [Memory mode](#memory-mode)
 - [Settings](#settings)
@@ -194,7 +195,9 @@ background by the controller's write-back (`Files.WriteBackMaxAgeMs`, `Files.Wri
   `FileAttributes.DosAttributes`, visible on every surface. Folders report Directory.
 - Times: the last write time is the object's `ModifiedUtc`, the last access time its `AccessedUtc`, the creation time its
   `BirthUtc`, and the change time its `ChangedUtc`. Clients can set the last write and last access times; the creation
-  and change times are kept by the server.
+  and change times are kept by the server. As on Windows, the first write to an open file shows as its last write time after
+  about a second, and later writes show when the file is flushed, resized, or closed.
+- Allocation size: a size a client reserves is reported until the last open of the file on that controller closes.
 - Owners: files and folders a session creates are owned by the account's uid and gid (guests: `Smb.GuestUid` and
   `Smb.GuestGid`). Access is decided per share (accounts, read-only, guest access); POSIX mode bits are kept but not
   checked for SMB sessions.
@@ -211,6 +214,19 @@ controller B, and a batch oplock held through A is broken when B opens the file.
 
 A write over S3, REST, or the filesystem API does not yet break an SMB client's read or write cache; it is seen at the
 client's next uncached read.
+
+## Change notification
+
+A client that watches a folder (CHANGE_NOTIFY, as Windows Explorer does) hears of every change under it, whichever way it was
+made: over SMB, NFS, S3, REST, RESP, WebSockets, or MCP, through another share, or on another controller. Explorer shows a
+file added over S3 without a refresh.
+
+- A new key also reports the folders that appeared with it, and a deleted key those that went with it.
+- A share of a folder reports paths from that folder. A name that moves in or out is reported as added or removed.
+- Changes from other protocols arrive a moment after the change, usually within a few milliseconds.
+- Notification is a hint, as on Windows. A change made on another controller is not reported when `Notifications.Enabled` or
+  `Notifications.ClusterFanout` is off, or while a controller's database listener is reconnecting. A client that must be sure
+  lists the folder again. The changes of a container restore or rollback are reported key by key.
 
 ## Several controllers
 
@@ -239,6 +255,7 @@ when the controller restarts; share create answers warn about it.
 | `Smb.Accounts` | | `PEPPERX_SMB_ACCOUNTS`, `PEPPERX_SMB_ACCOUNT_PASSWORD_<NAME>` | `[]` | | Restart |
 | `Smb.MinAccountPasswordLength` | `SmbMinAccountPasswordLength` | | 12 | 8 to 128 | Live |
 | `Smb.MaxConnections` | `SmbMaxConnections` | `PEPPERX_SMB_MAX_CONNECTIONS` | 1024 | 1 to 1000000 | Restart |
+| `Smb.MaxCredits` | `SmbMaxCredits` | `PEPPERX_SMB_MAX_CREDITS` | 8192 | 1 to 65535 | Live (new connections) |
 | `Smb.AccountKey` | | `PEPPERX_SMB_ACCOUNT_KEY` | made and kept in the database | 32 bytes, base64 | Restart |
 
 `GET /v1.0/admin/settings` shows the `Smb` section (without the key; `AccountKeySet` says whether it is set) and a
@@ -304,10 +321,10 @@ source (connections, sessions, commands, storage calls) are exported with the co
 
 - `SmbNode` and `SmbNodeMemory` (Test.Automated, Test.Xunit, Test.Nunit) run a real SMB client against a controller:
   the REST routes, a copy, rename, and edit of a tree, attributes and times, case-insensitive containers, share modes,
-  locks, delete-on-close, guest and account access, durability, cross-protocol reads, and two controllers on one database
+  locks, delete-on-close, durable handles over broken connections, guest and account access, durability, cross-protocol reads, and two controllers on one database
   (share modes, oplock breaks, and a killed controller's opens released after its lease).
 - The SMB file tree writer (`smb` in `FileTreeWriters`) seeds containers for the object-view and client-matrix suites
   through an SMB client.
 - `tests/files/smb/` runs smbtorture, `mount.cifs` with pjdfstest, `smbclient`, and cross-protocol checks in Docker
   against a controller, with the expected failures and their reasons. Its README lists the latest results and the known
-  gaps (no SMB2 replay flag in OpenCIFS 0.3.1, 64 credits, allocation size not kept, parent folder times).
+  gaps (no SMB2 replay flag in OpenCIFS 0.3.1, no security descriptors, no named streams).

@@ -173,6 +173,7 @@ export default function SmbSettings({ settings, onSaved }) {
             />
           </ScopedField>
           {number('MaxConnections')}
+          {number('MaxCredits', t('fileSettings.smbHint.MaxCredits'))}
           {checkbox('AllowGuest', t('fileSettings.smbHint.AllowGuest'))}
           {draft.AllowGuest && !smb.AllowGuest ? (
             <p className="banner banner-warning" role="alert">

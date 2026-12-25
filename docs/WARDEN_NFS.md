@@ -136,7 +136,10 @@ Settings are under `dataPlane.nfs` in `warden.json` and take effect at the next 
 
 `files.allowedNfsMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS`) caps what tenants may enable.
 
-A change made through another Warden or another protocol shows after at most `attributeCacheMs`.
+Warden subscribes to the nodes' object events (the nodes' WebSocket port, `backend.websocketsPort`) and drops cached attributes
+when an object changes, so a change made through another Warden or another protocol shows at once, and in a folder's times
+within about 300 ms. When the events are not available (the port is closed, or `Notifications.Enabled` is off on the nodes),
+Warden logs a warning, keeps trying, and a change shows after at most `attributeCacheMs`.
 
 ## Known gaps
 

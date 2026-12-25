@@ -25,15 +25,17 @@ namespace PepperX.Core.Services
         /// <param name="objectId">Object ID.</param>
         /// <param name="size">New size, zero or greater.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="modifiedUtc">Modification time the commit gives the object, or null for the time of the commit.</param>
         /// <returns>The committed state.</returns>
         /// <exception cref="ObjectNotFoundException">No current string has the object ID.</exception>
-        public Task<FileCommitResult> SetSizeAsync(long objectId, long size, CancellationToken token = default)
+        public Task<FileCommitResult> SetSizeAsync(long objectId, long size, CancellationToken token = default, DateTime? modifiedUtc = null)
         {
             if (size < 0) throw new ArgumentOutOfRangeException(nameof(size));
             return CommitWithBufferAsync(objectId, (dirty, change, committedSize) =>
             {
                 Interlocked.Add(ref _BufferedBytes, dirty.Ranges.TruncateTo(size));
                 change.NewSize = size;
+                dirty.ModifiedUtc = modifiedUtc;
                 return true;
             }, token);
         }
@@ -192,6 +194,7 @@ namespace PepperX.Core.Services
                     Interlocked.Add(ref _ExtentBytes, committed.DataBytesWritten);
                     dirty.Ranges.Reset();
                     dirty.OldestDirtyTimestamp = 0;
+                    dirty.ModifiedUtc = null;
                     Remember(dirty, committed.SizeBytes, committed.ChangeCounter, committed.VersionId);
                     OnCommitted(dirty, committed);
                     Forget(dirty);

@@ -265,7 +265,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlSymlinkSchema.MigrationVersion, "Symbolic links overwritten by content become files", PostgresqlSymlinkSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP3.12. New table only: the container root folder's attributes, so its times move like any folder's.
-                new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration())
+                new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP12.2. A new table and a function: the times of folders when any protocol changes the names in them.
+                new SchemaMigration(PostgresqlFolderTimesSchema.MigrationVersion, "Folder times for changes made by every protocol", PostgresqlFolderTimesSchema.Migration())
             };
         }
 

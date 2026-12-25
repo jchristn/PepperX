@@ -544,6 +544,7 @@ def test_renamed_events(item: dict[str, Any]) -> None:
     if expected_type == "Renamed":
         assert event.event_type is pepperx.ObjectEventType.RENAMED
     assert event.key_bytes is not None and event.key_bytes.hex() == item["ExpectedKeyHex"]
+    assert event.object_id == item["Event"].get("ObjectId")
     assert event.previous_key == item["ExpectedPreviousKey"]
     hex_bytes = None if event.previous_key_bytes is None else event.previous_key_bytes.hex()
     assert hex_bytes == item["ExpectedPreviousKeyHex"]

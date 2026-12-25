@@ -1782,6 +1782,7 @@ namespace PepperX.Core.Database.Postgresql
                 ContainerName = container.Name,
                 Key = extent.Key,
                 ExtentId = extent.Id,
+                ObjectId = extent.ObjectId > 0 ? extent.ObjectId : null,
                 SizeBytes = extent.SizeBytes,
                 ValueType = extent.ValueType,
                 Command = command,

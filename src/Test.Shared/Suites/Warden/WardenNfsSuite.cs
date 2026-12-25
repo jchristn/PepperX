@@ -9,10 +9,15 @@ namespace Test.Shared.Suites.Warden
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Client;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Events;
+    using PepperX.Core.Models;
+    using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.DataPlane;
     using PepperX.Warden.Server.DataPlane.Nfs;
     using Test.Shared.FileProtocols;
     using Touchstone.Core;
@@ -53,7 +58,11 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Roles", "Roles decide: a viewer mounts and reads but its writes are refused and audited; a credential scoped to one container lists and mounts only that one", RolesAsync, null, tls),
                     new TestCaseDescriptor(_SuiteId, "TenantPolicy", "A tenant without NFS, with certificates off, or requiring Kerberos refuses a certificate caller; an unregistered or disabled certificate is refused; each refusal is audited", TenantPolicyAsync, null, tls),
                     new TestCaseDescriptor(_SuiteId, "CrossTenant", "Another tenant's export is not listed and cannot be mounted by name, backend name, or ID, and its file handles answer STALE", CrossTenantAsync, null, tls),
-                    new TestCaseDescriptor(_SuiteId, "Locks", "NLM locks need an identity and Object:Update: two editors conflict and release; a viewer, another tenant, and a caller without a certificate are refused and leave no lock behind", LocksAsync, null, tls)
+                    new TestCaseDescriptor(_SuiteId, "Locks", "NLM locks need an identity and Object:Update: two editors conflict and release; a viewer, another tenant, and a caller without a certificate are refused and leave no lock behind", LocksAsync, null, tls),
+                    new TestCaseDescriptor(_SuiteId, "ObjectCache", "The attribute cache drops an object by ID and by path when an event names it, its folders once their times have moved, everything after a folder rename, and does not keep a read that began before the event", ObjectCacheAsync),
+                    new TestCaseDescriptor(_SuiteId, "EventFeed", "The node event feed reports changes, says when some may have been missed, and connects again after the node restarts its listener", EventFeedAsync),
+                    new TestCaseDescriptor(_SuiteId, "EventFeedAcrossNodes", "The feed of one node reports changes made on another", EventFeedAcrossNodesAsync, null, PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"),
+                    new TestCaseDescriptor(_SuiteId, "CacheEvents", "With the longest attribute cache, a change made at the node reaches an NFS client of Warden through the node's events: a file's size and a folder's change time", CacheEventsAsync, null, tls)
                 });
         }
 
@@ -201,6 +210,169 @@ namespace Test.Shared.Suites.Warden
                 // Over TLS without a certificate there is still no identity.
                 Check.Equal(0, (await f.ExportsAsync(null, ct).ConfigureAwait(false)).Count, "TLS without a client certificate shows nothing");
             }
+        }
+
+        private static async Task ObjectCacheAsync(CancellationToken ct)
+        {
+            const int age = 600000;
+            using (WardenNfsObjectCache cache = new WardenNfsObjectCache())
+            {
+                Put(cache, 0, String.Empty);
+                Put(cache, 5, "docs");
+                Put(cache, 6, "docs/a.txt");
+                Put(cache, 7, "docs/b.txt");
+                await Task.Delay(30, ct).ConfigureAwait(false);
+
+                cache.Apply(Event(ObjectEventTypeEnum.Written, "other", "docs/a.txt", 6));
+                Check.True(cache.Get("ctr_1", 6, age) != null, "another container's event drops nothing");
+                cache.Apply(Event(ObjectEventTypeEnum.Written, "backend-1", "docs/a.txt", 6));
+                Check.True(cache.Get("ctr_1", 6, age) == null, "a write drops the object by its ID");
+                Check.True(cache.Get("ctr_1", 7, age) != null, "and only that object");
+                cache.Apply(Event(ObjectEventTypeEnum.MetadataUpdated, "backend-1", "docs/b.txt", null));
+                Check.True(cache.Get("ctr_1", 7, age) == null, "an event without an ID drops the object by its path");
+                await Task.Delay(WardenNfsObjectCache.FolderDelayMs * 2, ct).ConfigureAwait(false);
+                Check.True(cache.Get("ctr_1", 5, age) != null, "a replaced object leaves its folder cached");
+
+                // A read that began before the event is not kept; one that began after it is.
+                long before = cache.Begin("ctr_1", "backend-1");
+                cache.Apply(Event(ObjectEventTypeEnum.Written, "backend-1", "docs/a.txt", 6));
+                cache.Put("ctr_1", 6, new FileObject { ObjectId = 6, Path = "docs/a.txt" }, before);
+                Check.True(cache.Get("ctr_1", 6, age) == null, "a read on its way at the event is not kept");
+                await Task.Delay(30, ct).ConfigureAwait(false);
+                Put(cache, 6, "docs/a.txt");
+                Check.True(cache.Get("ctr_1", 6, age) != null, "a later read is kept");
+
+                ObjectEvent created = Event(ObjectEventTypeEnum.Written, "backend-1", "docs/new/c.txt", 8);
+                created.Created = true;
+                cache.Apply(created);
+                bool dropped = await TestWait.UntilAsync(() => cache.Get("ctr_1", 5, age) == null && cache.Get("ctr_1", 0, age) == null, ct, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                Check.True(dropped, "a new name drops the folders above it");
+
+                await Task.Delay(WardenNfsObjectCache.FolderDelayMs * 2, ct).ConfigureAwait(false);
+                Put(cache, 5, "docs");
+                Put(cache, 6, "docs/a.txt");
+                ObjectEvent renamed = Event(ObjectEventTypeEnum.Renamed, "backend-1", "papers/", 5);
+                renamed.PreviousKey = "docs/";
+                cache.Apply(renamed);
+                Check.True(cache.Get("ctr_1", 6, age) == null, "a folder rename drops what is under it");
+            }
+        }
+
+        private static void Put(WardenNfsObjectCache cache, long id, string path)
+        {
+            cache.Put("ctr_1", id, new FileObject { ObjectId = id, Path = path }, cache.Begin("ctr_1", "backend-1"));
+        }
+
+        private static ObjectEvent Event(ObjectEventTypeEnum type, string container, string key, long? objectId)
+        {
+            return new ObjectEvent { EventType = type, ContainerName = container, Key = key, ObjectId = objectId };
+        }
+
+        private static async Task EventFeedAsync(CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, false, true, false, null, ct).ConfigureAwait(false))
+            using (CuttableRelay relay = new CuttableRelay(server.WsPort))
+            await using (NodeEventFeed feed = new NodeEventFeed(NodeEndpointList.Single("127.0.0.1", relay.Port)))
+            {
+                List<ObjectEvent> seen = new List<ObjectEvent>();
+                int interrupted = 0;
+                feed.Changed += (sender, evt) => { lock (seen) seen.Add(evt); };
+                feed.Interrupted += (sender, args) => Interlocked.Increment(ref interrupted);
+                feed.Start();
+                Check.True(await TestWait.UntilAsync(() => Volatile.Read(ref interrupted) == 1, ct).ConfigureAwait(false), "the first connection counts as an interruption");
+                Check.True(feed.IsConnected, "connected");
+
+                await NfsNode.CreateContainerAsync(server.Client, "feed", ct).ConfigureAwait(false);
+                await PutAtNodeAsync(server.Client, "feed", "docs/a.txt", "1", ct).ConfigureAwait(false);
+                await ExpectEventAsync(seen, evt => evt.Key == "docs/a.txt" && evt.Created && evt.ObjectId > 0, "a new object, with its ID", ct).ConfigureAwait(false);
+                await PutAtNodeAsync(server.Client, "feed", "docs/a.txt", "2", ct).ConfigureAwait(false);
+                await ExpectEventAsync(seen, evt => evt.Key == "docs/a.txt" && !evt.Created && evt.ObjectId > 0, "a replaced object, with its ID", ct).ConfigureAwait(false);
+
+                relay.Cut();
+                Check.True(await TestWait.UntilAsync(() => Volatile.Read(ref interrupted) == 2 && feed.IsConnected, ct, TimeSpan.FromSeconds(60)).ConfigureAwait(false), "the feed connects again and says that changes may be missing");
+                await PutAtNodeAsync(server.Client, "feed", "docs/b.txt", "1", ct).ConfigureAwait(false);
+                await ExpectEventAsync(seen, evt => evt.Key == "docs/b.txt", "changes after the new connection", ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task EventFeedAcrossNodesAsync(CancellationToken ct)
+        {
+            await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(settings =>
+            {
+                settings.Websocket.Enabled = true;
+                settings.Websocket.Hostname = "127.0.0.1";
+                settings.Websocket.Port = WardenTestPorts.Free();
+            }, ct).ConfigureAwait(false))
+            await using (NodeEventFeed feed = new NodeEventFeed(NodeEndpointList.Single("127.0.0.1", cluster.SettingsB.Websocket.Port)))
+            using (HttpClient http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + cluster.SettingsA.Rest.Port) })
+            {
+                List<ObjectEvent> seen = new List<ObjectEvent>();
+                feed.Changed += (sender, evt) => { lock (seen) seen.Add(evt); };
+                feed.Start();
+                Check.True(await TestWait.UntilAsync(() => feed.IsConnected, ct).ConfigureAwait(false), "connected to node B");
+                await NfsNode.CreateContainerAsync(http, "feed", ct).ConfigureAwait(false);
+                await PutAtNodeAsync(http, "feed", "docs/a.txt", "1", ct).ConfigureAwait(false);
+                await ExpectEventAsync(seen, evt => evt.Key == "docs/a.txt" && evt.Created && evt.ObjectId > 0 && evt.NodeId == cluster.SettingsA.Cluster.NodeId, "node A's change through node B", ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task ExpectEventAsync(List<ObjectEvent> seen, Predicate<ObjectEvent> wanted, string what, CancellationToken ct)
+        {
+            bool found = await TestWait.UntilAsync(() =>
+            {
+                lock (seen) return seen.Exists(wanted);
+            }, ct, TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+            Check.True(found, what);
+        }
+
+        private static async Task PutAtNodeAsync(HttpClient http, string container, string key, string text, CancellationToken ct)
+        {
+            using (HttpContent content = new StringContent(text, Encoding.UTF8, "text/plain"))
+            {
+                HttpResponseMessage response = await http.PutAsync("/v1.0/containers/" + container + "/object?key=" + Uri.EscapeDataString(key), content, ct).ConfigureAwait(false);
+                Check.True((int)response.StatusCode < 300, "PUT " + key + " at the node answered " + (int)response.StatusCode);
+            }
+        }
+
+        private static async Task CacheEventsAsync(CancellationToken ct)
+        {
+            await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(nfs => nfs.AttributeCacheMs = 10000, ct).ConfigureAwait(false))
+            {
+                WardenHarness h = f.Harness;
+                Tenant tenant = await h.TenantAsync("nfs-a", ct).ConfigureAwait(false);
+                CredentialSecret admin = await h.CredentialAsync(tenant.Id, "admin@nfs-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                await CreateContainerAsync(h, admin, "shop", ct).ConfigureAwait(false);
+                await WriteAsync(h, admin, "shop", "docs/ledger.txt", "ledger", ct).ConfigureAwait(false);
+                await f.NfsAsync(tenant.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                X509Certificate2 cert = (await f.RegisterAsync(admin.Credential, "admin", ct).ConfigureAwait(false)).Key;
+                await using (NfsTestMount m = await f.MountAsync("/shop", cert, ct).ConfigureAwait(false))
+                {
+                    byte[] file = (await m.HandleAsync("docs/ledger.txt", ct).ConfigureAwait(false)).Handle!;
+                    byte[] folder = (await m.HandleAsync("docs", ct).ConfigureAwait(false)).Handle!;
+                    // By handle, so that no lookup reads the node: only the cache answers.
+                    OpenNfsV3Attributes fileBefore = (await m.Client.Files.GetAttributesV3Async(file, ct).ConfigureAwait(false)).Attributes!;
+                    OpenNfsV3Attributes folderBefore = (await m.Client.Files.GetAttributesV3Async(folder, ct).ConfigureAwait(false)).Attributes!;
+                    Check.Equal(6UL, fileBefore.SizeBytes, "size before");
+
+                    await WriteAsync(h, admin, "shop", "docs/ledger.txt", "a longer ledger", ct).ConfigureAwait(false);
+                    await SoonAsync(async () => (await m.Client.Files.GetAttributesV3Async(file, ct).ConfigureAwait(false)).Attributes!.SizeBytes == 15UL, "the new size shows long before the cache is too old", ct).ConfigureAwait(false);
+
+                    await WriteAsync(h, admin, "shop", "docs/second.txt", "2", ct).ConfigureAwait(false);
+                    await SoonAsync(async () => ChangedAfter((await m.Client.Files.GetAttributesV3Async(folder, ct).ConfigureAwait(false)).Attributes!, folderBefore), "a new object moves its folder's change time", ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        // Well before the cached attributes are too old (10 seconds).
+        private static async Task SoonAsync(Func<Task<bool>> condition, string what, CancellationToken ct)
+        {
+            Check.True(await TestWait.UntilAsync(condition, ct, TimeSpan.FromSeconds(5)).ConfigureAwait(false), what);
+        }
+
+        private static bool ChangedAfter(OpenNfsV3Attributes after, OpenNfsV3Attributes before)
+        {
+            return after.ChangeTime.Seconds > before.ChangeTime.Seconds
+                || (after.ChangeTime.Seconds == before.ChangeTime.Seconds && after.ChangeTime.Nanoseconds > before.ChangeTime.Nanoseconds);
         }
 
         private static async Task LocksAsync(CancellationToken ct)

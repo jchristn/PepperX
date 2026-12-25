@@ -87,7 +87,6 @@ namespace Test.Shared.Suites.Warden
             WardenHarnessOptions options = new WardenHarnessOptions();
             options.NodeCount = 1;
             options.S3 = false;
-            options.Websockets = false;
             options.McpHttp = false;
             options.McpTcp = false;
             options.Resp = false;

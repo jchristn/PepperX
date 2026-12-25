@@ -392,6 +392,8 @@ container's snapshots and clones. A few things to know:
   the old one (a folder's keys end in `/`). A previous key that is not valid UTF-8 arrives as `PreviousKey` null with
   `PreviousKeyBase64`; `PreviousKeyBytes` gives the bytes either way. A rename that replaced a target also sends
   `Deleted` for the target.
+- `ObjectId` is the object's ID, the one the filesystem API uses; it stays the same when the object is renamed. It is null
+  when it is not known.
 - `SubscribeAsync` returns before the subscription's first notification arrives.
 - Subscriptions end when the connection closes. A connection holds at most 32 subscriptions by
   default, and `SubscribeAsync` throws a `BadRequest` when notifications are disabled on the controller.
@@ -1072,7 +1074,7 @@ The WebSocket client has the same methods over the `SmbShareList`, `SmbShareCrea
 `ServerSettings.Smb` is the `Smb` block of the settings (listener, dialects, guest IDs, `MinAccountPasswordLength`, the names in
 `Smb.Accounts`; never the account key), and `Protocols` lists `SMB` with scheme `smb`. `SettingsUpdateRequest` takes `SmbEnabled`,
 `SmbPort`, `SmbMinDialect`, `SmbMaxDialect`, `SmbServerName`, and `SmbMaxConnections` (at the next start) and `SmbAllowGuest`,
-`SmbGuestUid`, `SmbGuestGid`, and `SmbMinAccountPasswordLength` (live).
+`SmbGuestUid`, `SmbGuestGid`, `SmbMaxCredits`, and `SmbMinAccountPasswordLength` (live).
 
 ## Server mode and memory
 

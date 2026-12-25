@@ -40,7 +40,7 @@ namespace PepperX.Core.Smb
         #region Public-Methods
 
         /// <inheritdoc />
-        public ValueTask<OpenCifsShareAuthorizationResult> AuthorizeAsync(OpenCifsShareAuthorizationRequest request, CancellationToken cancellationToken = default)
+        public async ValueTask<OpenCifsShareAuthorizationResult> AuthorizeAsync(OpenCifsShareAuthorizationRequest request, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(request);
             SmbShare share = _FileSystem.Share;
@@ -50,12 +50,13 @@ namespace PepperX.Core.Smb
             if (refusal != null)
             {
                 _Frontend.LogTreeRefusal(share.Name, client, refusal);
-                return ValueTask.FromResult(OpenCifsShareAuthorizationResult.Denied);
+                return OpenCifsShareAuthorizationResult.Denied;
             }
 
             bool readOnly = share.ReadOnly || (request.Identity.IsGuest && share.GuestAccess == SmbGuestAccessEnum.ReadOnly);
             _Frontend.NoteClient(share, client);
-            return ValueTask.FromResult(readOnly ? OpenCifsShareAuthorizationResult.ReadOnly : OpenCifsShareAuthorizationResult.ReadWrite);
+            await _Frontend.WaitForLostConnectionsAsync(cancellationToken).ConfigureAwait(false);
+            return readOnly ? OpenCifsShareAuthorizationResult.ReadOnly : OpenCifsShareAuthorizationResult.ReadWrite;
         }
 
         #endregion

@@ -1085,6 +1085,8 @@ export interface ObjectEvent {
   keyBytes: Uint8Array | null;
   /** Backing extent identifier, when applicable. */
   extentId: string | null;
+  /** The object's ID, which the filesystem API uses and which stays the same when the object is renamed. Null when it is not known. */
+  objectId: number | null;
   /** Payload size in bytes, when applicable. */
   sizeBytes: number | null;
   /** Absolute UTC expiry after the change, or null when the object never expires. */

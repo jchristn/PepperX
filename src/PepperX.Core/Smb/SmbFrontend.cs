@@ -12,6 +12,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.FileState;
+    using PepperX.Core.Events;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -87,6 +88,12 @@ namespace PepperX.Core.Smb
         public Func<CancellationToken, Task<StorageCapacity>>? CapacitySource { get; set; } = null;
 
         /// <summary>
+        /// The controller's object events, or null. Set before <see cref="StartAsync"/>: with it, clients that watch folders hear of
+        /// changes made through other protocols, shares, and controllers (FP12.1).
+        /// </summary>
+        public ObjectEventBus? Events { get; set; } = null;
+
+        /// <summary>
         /// Whether the listener runs.
         /// </summary>
         public bool IsRunning
@@ -138,16 +145,19 @@ namespace PepperX.Core.Smb
         internal const string GuestUserName = "guest";
         private const int _InstanceSuffixLength = 8;
         private const int _RefreshesPerLease = 3;
+        private static readonly TimeSpan _LostConnectionWait = TimeSpan.FromSeconds(5);
 
         private readonly FileStateService _State;
         private readonly LoggingModule? _Logging;
         private readonly SmbCredentialResolver _Resolver;
         private readonly SeverableCifsStateStore _Store;
         private readonly ConcurrentDictionary<string, SmbFileSystem> _FileSystems = new ConcurrentDictionary<string, SmbFileSystem>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<long, byte> _Dirty = new ConcurrentDictionary<long, byte>();
+        private readonly ConcurrentDictionary<long, SmbOpenFile> _OpenFiles = new ConcurrentDictionary<long, SmbOpenFile>();
         private readonly ConcurrentDictionary<string, DateTime> _LastTouch = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _RefreshGate = new SemaphoreSlim(1, 1);
         private OpenCifsDirectTcpServer? _Server = null;
+        private SmbServerInternals? _Internals = null;
+        private SmbChangeNotifier? _Notifier = null;
         private CancellationTokenSource? _Stop = null;
         private Task? _RunTask = null;
         private Timer? _RefreshTimer = null;
@@ -225,6 +235,10 @@ namespace PepperX.Core.Smb
 
             OpenCifsServerOptions options = CreateOptions();
             OpenCifsServerSharedState sharedState = new OpenCifsServerSharedState(options);
+            SmbServerInternals internals = new SmbServerInternals(sharedState, new OpenCifsServerHost(options, sharedState));
+            string? missing = internals.Probe();
+            if (missing != null) _Logging?.Warn(_Header + "this OpenCIFS version cannot report changes made outside SMB to clients that watch folders (CHANGE_NOTIFY): " + missing);
+            _Internals = internals;
             _Server = new OpenCifsDirectTcpServer(options, sharedState, CreateHost, ex => _Logging?.Warn(_Header + "connection failed: " + ex.Message));
             _Stop = new CancellationTokenSource();
             _RunTask = _Server.RunAsync(_Stop.Token);
@@ -235,6 +249,8 @@ namespace PepperX.Core.Smb
                 _RunTask = null;
                 throw new InvalidOperationException("SMB could not listen on " + smb.Hostname + ":" + smb.Port + ": " + failure.Message, failure);
             }
+
+            if (Events != null && internals.Available) _Notifier = new SmbChangeNotifier(this, internals, Events, _Logging);
 
             TimeSpan interval = TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerSecond, _State.InstanceLease.Ticks / _RefreshesPerLease));
             _RefreshTimer = new Timer(_ => RefreshTick(), null, interval, interval);
@@ -322,19 +338,46 @@ namespace PepperX.Core.Smb
 
         #region Internal-Methods
 
-        internal void MarkDirty(long objectId)
+        /// <summary>
+        /// The file systems of the shares the listener serves now.
+        /// </summary>
+        internal IEnumerable<SmbFileSystem> FileSystems
         {
-            _Dirty[objectId] = 0;
+            get
+            {
+                foreach (KeyValuePair<string, SmbFileSystem> pair in _FileSystems) yield return pair.Value;
+            }
         }
 
-        internal void ClearDirty(long objectId)
+        /// <summary>
+        /// Count an open of a file.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        internal void OpenFile(long objectId)
         {
-            _Dirty.TryRemove(objectId, out _);
+            lock (_OpenFiles) _OpenFiles.GetOrAdd(objectId, _ => new SmbOpenFile()).Open();
         }
 
-        internal bool IsDirty(long objectId)
+        /// <summary>
+        /// Count a close of a file; its state goes with the last one.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        internal void CloseFile(long objectId)
         {
-            return _Dirty.ContainsKey(objectId);
+            lock (_OpenFiles)
+            {
+                if (_OpenFiles.TryGetValue(objectId, out SmbOpenFile? file) && file.Close()) _OpenFiles.TryRemove(objectId, out _);
+            }
+        }
+
+        /// <summary>
+        /// The state of a file SMB clients of this controller have open, or null.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>State, or null.</returns>
+        internal SmbOpenFile? OpenFileOf(long objectId)
+        {
+            return _OpenFiles.TryGetValue(objectId, out SmbOpenFile? file) ? file : null;
         }
 
         internal async Task<StorageCapacity?> ReadCapacityAsync(CancellationToken token)
@@ -367,6 +410,16 @@ namespace PepperX.Core.Smb
             long end = Stopwatch.GetTimestamp();
             recorder.Record(recorder.GetSeries(AnalyticsProtocolEnum.Smb, operation), statusClass, startTicks, end, end, bytesIn, bytesOut);
             recorder.RecordContainer(containerId, AnalyticsProtocolEnum.Smb, statusClass, startTicks, end, bytesIn, bytesOut);
+        }
+
+        // Before a client opens files: a client whose connection broke may be back before the server has put its durable handles
+        // aside, and would be told that they do not exist.
+        internal async Task WaitForLostConnectionsAsync(CancellationToken token)
+        {
+            SmbServerInternals? internals = _Internals;
+            if (internals == null) return;
+            if (!await internals.WaitForLostConnectionsAsync(_LostConnectionWait, token).ConfigureAwait(false))
+                _Logging?.Warn(_Header + "a lost connection's files are still being closed after " + _LostConnectionWait.TotalSeconds + " seconds");
         }
 
         internal void NoteClient(SmbShare share, string client)
@@ -418,6 +471,7 @@ namespace PepperX.Core.Smb
                 GuestUserName = GuestUserName,
                 CredentialResolver = _Resolver,
                 MaximumConnections = smb.MaxConnections,
+                MaximumCredits = smb.MaxCredits,
                 SharedStateStore = _Store,
                 InstanceId = InstanceId,
                 InstanceLeaseDuration = _State.InstanceLease,
@@ -471,6 +525,7 @@ namespace PepperX.Core.Smb
         {
             Timer? timer = Interlocked.Exchange(ref _RefreshTimer, null);
             timer?.Dispose();
+            Interlocked.Exchange(ref _Notifier, null)?.Dispose();
             if (crash) _Store.Sever();
             CancellationTokenSource? stop = Interlocked.Exchange(ref _Stop, null);
             Task? run = _RunTask;

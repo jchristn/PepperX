@@ -52,6 +52,10 @@ All notable changes to PepperX are documented here. The format follows
   becomes a file's when a current row of its object takes a content type other than `inode/symlink`.
 - **Migration 32 (container root folder attributes) adds a table and moves no data**: `fs_root_attributes`, one row per container
   whose root folder's attributes changed, deleted with the container.
+- **Migration 33 (folder times) adds a table and a function and moves no data**: `fs_folder_changes`, the last change of the names in
+  a folder that has no key of its own, and `pepperx_fs_touch_folders`.
+- **Warden with NFS connects to the nodes' WebSocket port** (`backend.websocketsPort`) for object events. When a firewall closes it,
+  NFS works as before and cached attributes last their full age.
 - **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
   `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
@@ -74,6 +78,14 @@ All notable changes to PepperX are documented here. The format follows
   (Access > File protocols, a user's SMB password, and an SMB card on Connect).
 - **`WardenSmb` and `WardenSmbClients` suites**; the second runs `smbclient` and `mount.cifs` in a container with
   `tests/files/warden-smb`.
+- **SMB change notification for every protocol** (FP12.1). An SMB client that watches a folder hears of changes made over NFS, S3,
+  REST, RESP, WebSockets, and MCP, through another share, and on another controller, so Windows Explorer shows a file added over S3
+  without a refresh. See [docs/SMB.md](docs/SMB.md#change-notification).
+- **Folder times for every protocol** (FP12.2). Adding or removing a name over S3, REST, RESP, WebSockets, or MCP now moves the
+  folder's modification and change times, as filesystem operations did, so NFS clients refresh cached listings. A folder without a
+  key of its own has times too. New counters `pepperx.files.folder_times` and `pepperx.files.smb_notifications`.
+- **Warden's NFS attribute cache follows the nodes' object events** (FP12.2) instead of only its age.
+- **`ObjectId` on object events**, over WebSockets and in the C#, JavaScript, and Python SDKs.
 - **SMB on a controller** (FP8, [docs/SMB.md](docs/SMB.md)). `Smb.Enabled` starts an SMB 2.0.2 to 3.1.1 listener (OpenCIFS,
   NTLMv2, signing, SMB 3.x encryption) that serves shares of containers or folders to Windows, macOS, and Linux clients. Files are the
   same objects every other protocol reads and writes. Share modes, byte-range locks, delete-on-close, oplocks, and file leases hold
@@ -88,7 +100,7 @@ All notable changes to PepperX are documented here. The format follows
   value of the password, encrypted under `Smb.AccountKey`; accounts can also come from `Smb.Accounts` with passwords in
   `PEPPERX_SMB_ACCOUNT_PASSWORD_<NAME>`. Through Warden these routes are system-only.
 - **`Smb` settings**: `Enabled`, `Hostname`, `Port`, `MinDialect`, `MaxDialect`, `ServerName`, `AllowGuest`, `GuestUid`, `GuestGid`,
-  `Accounts`, `MinAccountPasswordLength` (12, 8 to 128), `MaxConnections` (1024), `AccountKey`, with `PEPPERX_SMB_*` overrides and
+  `Accounts`, `MinAccountPasswordLength` (12, 8 to 128), `MaxConnections` (1024), `MaxCredits` (8192), `AccountKey`, with `PEPPERX_SMB_*` overrides and
   `Smb*` fields on `PUT /v1.0/admin/settings`. The settings view shows an `Smb` section and an `SMB` protocol entry.
 - **SMB analytics and telemetry**: an `Smb` analytics protocol with per-command series (`CREATE`, `READ`, `WRITE`, ...) and a
   connection gauge; the `OpenCIFS.Server` meter and activity source are exported with the controller's telemetry.
@@ -388,6 +400,11 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **SMB in Durable mode** (FP8.6): a durable handle can be claimed after a broken connection, a failed multi-range `LOCK` releases the
+  ranges it took, and creating, writing, and deleting a file takes fewer round trips to PostgreSQL.
+- **SMB write times and allocation sizes** (FP8.6): the first write to an open file moves its last write time after about a second, as on
+  Windows, instead of at flush or close; a requested allocation size is reported until the file is closed; times set on a share's root
+  folder are kept.
 - **Listing tenants with duplicate names failed on MySQL** with the default `only_full_group_by` mode (Warden, UT-11).
 - **A container delete could hang while clients wrote to the container.** A write that committed just before the
   container row was deleted left a row that no key reaches any more (the container's entries go with it), so the sweep

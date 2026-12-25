@@ -411,6 +411,7 @@ namespace PepperX.Core.Settings
             smb.GuestUid = OverrideStrict("PEPPERX_SMB_GUEST_UID", smb.GuestUid, 0, FilesSettings.MaxPosixId);
             smb.GuestGid = OverrideStrict("PEPPERX_SMB_GUEST_GID", smb.GuestGid, 0, FilesSettings.MaxPosixId);
             smb.MaxConnections = (int)OverrideStrict("PEPPERX_SMB_MAX_CONNECTIONS", smb.MaxConnections, 1, SmbSettings.MaxConnectionsCeiling);
+            smb.MaxCredits = (int)OverrideStrict("PEPPERX_SMB_MAX_CREDITS", smb.MaxCredits, 1, SmbSettings.MaxCreditsCeiling);
             string? accountKey = Environment.GetEnvironmentVariable("PEPPERX_SMB_ACCOUNT_KEY");
             if (!String.IsNullOrWhiteSpace(accountKey)) smb.AccountKey = accountKey.Trim();
 

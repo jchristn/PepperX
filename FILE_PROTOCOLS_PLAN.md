@@ -97,11 +97,11 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.7 gaps open) |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25; FP7.7 gaps open) |
-| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 gaps open) |
+| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 library parts open) |
 | FP9 | NFS through Warden | FP7 | L | Done on branch (2026-12-25; FP9.8 gaps open) |
 | FP10 | SMB through Warden | FP8 | L | Done on branch (2026-12-25; FP10.2b and FP10.6 open) |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
-| FP12 | Change notification and cache coherence | FP7, FP8 | M | Not started |
+| FP12 | Change notification and cache coherence | FP7, FP8 | M | Done on branch (2026-12-25; Windows check with FP16.4) |
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Not started |
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Not started |
@@ -1091,6 +1091,13 @@ Log:
   `tests/files/smb` (smbtorture, `mount.cifs` with pjdfstest, `smbclient`, cross-protocol), expected failures listed with
   causes. After the merge with NFS: 238 server cases passed, 2 skipped. The Docker harness was not run again after the merge.
   Windows and macOS clients are in the manual matrix (FP16.4).
+- 2026-12-25: FP8.6 merged (fp/fp12) except the OpenCIFS parts. Fixed: durable handle reclaim after a disconnect, a failed
+  multi-range LOCK in Durable mode, LastWriteTime on WRITE, requested allocation size (kept in the controller's memory until the
+  last close). `Smb.MaxCredits` (default 8192) is a setting. The lease break finding was a misreading: smbtorture acknowledges a
+  zero key when the server is slow; it passes now, and could fail again on a much slower database. A create, stat, write, and
+  unlink takes 85 to 100 ms in Durable mode (143 ms before), nearly all of it database round trips. Open, in OpenCIFS: replayed
+  requests drop the connection; transactions over 64 KiB; an all-zero `FileBasicInformation`; CLOSE attributes read before the
+  close. Also open: smbtorture `smb2.notify-inotify` fails in Memory mode with a sharing violation on a rename, cause not known.
 
 ### FP9. NFS through Warden
 
@@ -1172,17 +1179,23 @@ Log:
 
 ### FP12. Change notification and cache coherence
 
-Status: Not started · Depends on: FP7, FP8 · Size: M
+Status: Done on branch (merged 2026-12-25) · Depends on: FP7, FP8 · Size: M
 
-- [ ] FP12.1 SMB `CHANGE_NOTIFY` driven by `ObjectEventBus` for filesystem changes from any protocol and node.
-- [ ] FP12.2 NFS change attribute correctness across protocols; Warden attribute cache invalidation.
-- [ ] FP12.3 Tests across two nodes.
+- [x] FP12.1 SMB `CHANGE_NOTIFY` driven by `ObjectEventBus` for filesystem changes from any protocol and node.
+- [x] FP12.2 NFS change attribute correctness across protocols; Warden attribute cache invalidation.
+- [x] FP12.3 Tests across two nodes.
 
 Acceptance: Windows Explorer refreshes when a file is added over S3.
 
 Log:
 
-- (none yet)
+- 2026-12-25: merged (fp/fp12). SMB clients hear of changes from every protocol, share, and controller; `ObjectChangeFeed` is the
+  feed FP13's recalls can use. Adding or removing a name over S3, REST, RESP, WebSockets, or MCP never moved the folder's times,
+  so NFS clients kept stale listings; it does now (migration 33, also for folders without a key). Warden's NFS attribute cache
+  follows node events (`NodeEventFeed`), with its age as the fallback. Limits: events are delivered at most once; changes from
+  another controller need `Notifications.Enabled` and `Notifications.ClusterFanout`; a crash between a write and its folder
+  update loses that time change. Tested with an SMB client that watches a folder; Windows Explorer not tried (FP16.4). After the
+  merge: 297 server cases passed, 7 skipped, and one stale test corrected.
 
 ### FP13. Delegations, oplocks, and leases, cluster-wide
 

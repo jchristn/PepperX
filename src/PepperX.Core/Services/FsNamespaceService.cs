@@ -14,6 +14,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
@@ -115,6 +116,7 @@ namespace PepperX.Core.Services
         /// <exception cref="PepperXException">NotFound or NotADirectory for the folder, AlreadyExists for the name.</exception>
         public async Task<FsEntry> CreateAsync(string containerName, string path, FsCreateRequest request, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             if (request == null) throw new ArgumentNullException(nameof(request));
             if (request.Kind != FsEntryKindEnum.File && request.Kind != FsEntryKindEnum.Directory && request.Kind != FsEntryKindEnum.Symlink)
                 throw new ArgumentException("Kind must be File, Directory, or Symlink.");
@@ -143,7 +145,7 @@ namespace PepperX.Core.Services
                 await _Writes.WriteAsync(containerName, key, stream, contentType, null, null, null, true, token, fileAttributes: attributes).ConfigureAwait(false);
             }
             if (request.Kind == FsEntryKindEnum.Symlink) await Names.MarkSymlinkAsync(container.Id, path, request.SymlinkTarget!, token).ConfigureAwait(false);
-            await TouchFolderAsync(containerName, ParentOf(path), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
             return await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false)
                 ?? throw new PepperXException(ApiErrorEnum.NotFound, 404, "'" + RedisKeyCodec.Display(path) + "' was removed while it was created.");
         }
@@ -158,6 +160,7 @@ namespace PepperX.Core.Services
         /// <returns>The new entry.</returns>
         public async Task<FsEntry> LinkAsync(string containerName, string sourcePath, string targetPath, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             sourcePath = Trim(sourcePath);
             targetPath = Trim(targetPath);
@@ -170,7 +173,7 @@ namespace PepperX.Core.Services
             await Names.LinkAsync(container.Id, sourcePath, targetPath, token).ConfigureAwait(false);
             // FP4.4: the new key is announced as a write of the object it names.
             _Writes.AnnounceName(ObjectEventTypeEnum.Written, container, targetPath, await _Db.Extents.ReadActiveAsync(container.Id, targetPath, token).ConfigureAwait(false));
-            await TouchFolderAsync(containerName, ParentOf(targetPath), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(targetPath), token).ConfigureAwait(false);
             return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
         }
 
@@ -186,6 +189,7 @@ namespace PepperX.Core.Services
         /// <returns>Task.</returns>
         public async Task RemoveAsync(string containerName, string path, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
@@ -195,11 +199,11 @@ namespace PepperX.Core.Services
                 // FP4.4: one name of an object with others went; the key is gone for every protocol, so it is announced.
                 Extent? row = entry.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false) : null;
                 _Writes.AnnounceName(ObjectEventTypeEnum.Deleted, container, path, row);
-                await TouchFolderAsync(containerName, ParentOf(path), token).ConfigureAwait(false);
+                await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
                 return;
             }
             if (!await _Deletes.DeleteAsync(containerName, path, token).ConfigureAwait(false)) throw NotFound(path);
-            await TouchFolderAsync(containerName, ParentOf(path), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -211,6 +215,7 @@ namespace PepperX.Core.Services
         /// <returns>Task.</returns>
         public async Task RemoveDirectoryAsync(string containerName, string path, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
             if (path.Length == 0) throw new ArgumentException("The root folder cannot be removed.");
@@ -220,7 +225,7 @@ namespace PepperX.Core.Services
                 throw NotEmpty(path);
             // An explicit folder is its zero-byte key; an implicit one with no names left is already gone.
             await _Deletes.DeleteAsync(containerName, path + "/", token).ConfigureAwait(false);
-            await TouchFolderAsync(containerName, ParentOf(path), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -238,6 +243,7 @@ namespace PepperX.Core.Services
         /// <returns>The moved entry at its new path.</returns>
         public async Task<FsEntry> RenameAsync(string containerName, string sourcePath, string targetPath, bool replace = false, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             sourcePath = Trim(sourcePath);
             targetPath = Trim(targetPath);
@@ -257,7 +263,7 @@ namespace PepperX.Core.Services
                 if (await memory.RenameAsync(container.Id, sourcePath, targetPath, replace, token).ConfigureAwait(false))
                 {
                     if (replaced != null && replaced.ObjectId != source.ObjectId)
-                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, replaced.Kind == FsEntryKindEnum.Directory ? targetPath + "/" : targetPath, null, null, null);
+                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, replaced.Kind == FsEntryKindEnum.Directory ? targetPath + "/" : targetPath, null, null, null, replaced.ObjectId);
                     return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
                 }
             }
@@ -279,7 +285,7 @@ namespace PepperX.Core.Services
                     if (Reclaimer != null)
                         foreach (Extent tomb in removed.Reclaimed) await Reclaimer.ReclaimAsync(tomb, token).ConfigureAwait(false);
                     if (removed.Found || removed.Marker != null)
-                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, targetIsDirectory ? targetPath + "/" : targetPath, null, null, null);
+                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, targetIsDirectory ? targetPath + "/" : targetPath, null, null, null, target.ObjectId);
                     return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
                 }
                 if (source.Kind == FsEntryKindEnum.Directory)
@@ -308,9 +314,9 @@ namespace PepperX.Core.Services
         // After a rename commits: wakes this controller's rename workers for a folder's job and publishes Renamed.
         private async Task<FsEntry> RenamedAsync(Container container, FsEntry source, string sourcePath, string targetPath, CancellationToken token)
         {
-            await TouchFolderAsync(container.Name, ParentOf(sourcePath), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(sourcePath), token).ConfigureAwait(false);
             if (!String.Equals(ParentOf(sourcePath), ParentOf(targetPath), StringComparison.Ordinal))
-                await TouchFolderAsync(container.Name, ParentOf(targetPath), token).ConfigureAwait(false);
+                await TouchFolderAsync(container, ParentOf(targetPath), token).ConfigureAwait(false);
             bool folder = source.Kind == FsEntryKindEnum.Directory;
             if (folder) Jobs?.Wake(PepperX.Core.Jobs.JobKinds.Rename);
             if (Events != null && Events.Active)
@@ -320,6 +326,7 @@ namespace PepperX.Core.Services
                     EventType = ObjectEventTypeEnum.Renamed,
                     ContainerId = container.Id,
                     ContainerName = container.Name,
+                    ObjectId = source.ObjectId > 0 ? source.ObjectId : null,
                     Key = folder ? targetPath + "/" : targetPath,
                     PreviousKey = folder ? sourcePath + "/" : sourcePath
                 });
@@ -338,6 +345,7 @@ namespace PepperX.Core.Services
         /// <returns>The updated object version.</returns>
         public async Task<Extent> SetAttributesAsync(string containerName, string path, PepperX.Core.Models.FileAttributes update, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             if (update == null) throw new ArgumentNullException(nameof(update));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
@@ -432,23 +440,11 @@ namespace PepperX.Core.Services
         }
 
         // POSIX: creating, linking, removing, or renaming a name changes its folder's mtime and ctime, which NFS and SMB clients
-        // use to revalidate cached listings. Only a folder with a key of its own carries attributes: an implicit folder is not
-        // made explicit here (it would outlive its last name). The root keeps its attributes apart (FP3.12).
-        private async Task TouchFolderAsync(string containerName, string folder, CancellationToken token)
+        // use to revalidate cached listings. An implicit folder is not made explicit here (it would outlive its last name); its
+        // time is kept apart, as the root's attributes are (FP3.12, FP12.2).
+        private async Task TouchFolderAsync(Container container, string folder, CancellationToken token)
         {
-            if (folder.Length == 0)
-            {
-                Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-                await Names.TouchRootAsync(container.Id, DateTime.UtcNow, token).ConfigureAwait(false);
-                return;
-            }
-            try
-            {
-                await _Writes.SetAttributesAsync(containerName, folder + "/", new PepperX.Core.Models.FileAttributes { ModifiedUtc = DateTime.UtcNow }, false, token).ConfigureAwait(false);
-            }
-            catch (ObjectNotFoundException)
-            {
-            }
+            await Names.TouchFoldersAsync(container.Id, new string[] { folder }, false, DateTime.UtcNow, token).ConfigureAwait(false);
         }
 
         private INamespaceMethods Names

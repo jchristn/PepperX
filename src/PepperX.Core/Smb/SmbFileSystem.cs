@@ -74,6 +74,7 @@ namespace PepperX.Core.Smb
         private const int _MaxComponentLength = 255;
         private const int _MaxDirectoryPage = 1000;
         private const string _FileSystemName = "NTFS";
+        private const long _MaxReportedAllocation = 1L << 62;
         private const string _InterimSuffix = ".smbcase";
 
         private readonly SmbFrontend _Frontend;
@@ -183,7 +184,7 @@ namespace PepperX.Core.Smb
                 try
                 {
                     // F22: the close commits the object's buffered writes before the reply.
-                    await _Frontend.Data.CloseAsync(smb.ObjectId, cancellationToken).ConfigureAwait(false);
+                    await CommitWritesAsync(smb.ObjectId, time => _Frontend.Data.CloseAsync(smb.ObjectId, cancellationToken, time), cancellationToken).ConfigureAwait(false);
                 }
                 catch (ObjectNotFoundException) when (smb.Deleted)
                 {
@@ -192,7 +193,10 @@ namespace PepperX.Core.Smb
                 {
                     // Deleted through another protocol or controller while open: nothing is left to commit.
                 }
-                _Frontend.ClearDirty(smb.ObjectId);
+                finally
+                {
+                    _Frontend.CloseFile(smb.ObjectId);
+                }
                 return true;
             }, cancellationToken, skipRevoked: true);
         }
@@ -228,19 +232,21 @@ namespace PepperX.Core.Smb
                 RequireFile(smb);
                 RequireWritable();
                 FileWriteStabilityEnum stability = _Share.WriteThroughAlways ? FileWriteStabilityEnum.FileSync : FileWriteStabilityEnum.Unstable;
+                bool movesTime = (timestampUpdates & OpenCifsFileTimestampUpdates.LastWrite) != 0;
+                DateTime? time = movesTime ? null : await FrozenWriteTimeAsync(smb, cancellationToken).ConfigureAwait(false);
+                if (stability == FileWriteStabilityEnum.Unstable && data.Length > 0)
+                {
+                    DateTime? noted = _Frontend.OpenFileOf(smb.ObjectId)?.NoteWrite(DateTime.UtcNow, movesTime);
+                    if (movesTime) time = noted;
+                }
                 int done = 0;
                 do
                 {
                     int count = Math.Min(data.Length - done, FilesSettings.MaxRangeIoBytes);
-                    await _Frontend.Data.WriteAsync(smb.ObjectId, offset + done, data.Slice(done, count), stability, cancellationToken).ConfigureAwait(false);
+                    await _Frontend.Data.WriteAsync(smb.ObjectId, offset + done, data.Slice(done, count), stability, cancellationToken, time).ConfigureAwait(false);
                     done += count;
                 }
                 while (done < data.Length);
-                if (stability == FileWriteStabilityEnum.Unstable && data.Length > 0)
-                {
-                    smb.Dirty = true;
-                    _Frontend.MarkDirty(smb.ObjectId);
-                }
                 return true;
             }, cancellationToken);
         }
@@ -253,9 +259,7 @@ namespace PepperX.Core.Smb
             {
                 if (smb.IsDirectory) return true;
                 // F22: FLUSH, and a write-through write (which OpenCIFS follows with this call), commit before the reply.
-                await _Frontend.Data.CommitAsync(smb.ObjectId, cancellationToken).ConfigureAwait(false);
-                smb.Dirty = false;
-                _Frontend.ClearDirty(smb.ObjectId);
+                await CommitWritesAsync(smb.ObjectId, time => _Frontend.Data.CommitAsync(smb.ObjectId, cancellationToken, time), cancellationToken).ConfigureAwait(false);
                 return true;
             }, cancellationToken);
         }
@@ -280,18 +284,13 @@ namespace PepperX.Core.Smb
             {
                 RequireWritable();
                 if (change.IsEmpty) return true;
-                if (smb.ObjectId == _RootObjectId)
+                if (_Frontend.OpenFileOf(smb.ObjectId)?.Dirty == true)
                 {
-                    // The root folder of a container has no attributes of its own (FP6); Explorer sets times on it, so the change is accepted and kept nowhere.
-                    return true;
+                    // A time set after buffered writes, through any open, must outlast them: commit first, so the commit at
+                    // close changes nothing.
+                    await CommitWritesAsync(smb.ObjectId, time => _Frontend.Data.CommitAsync(smb.ObjectId, cancellationToken, time), cancellationToken).ConfigureAwait(false);
                 }
-                if (!smb.IsDirectory && smb.Dirty)
-                {
-                    // A time set after buffered writes must outlast them: commit first, so the commit at close changes nothing.
-                    await _Frontend.Data.CommitAsync(smb.ObjectId, cancellationToken).ConfigureAwait(false);
-                    smb.Dirty = false;
-                    _Frontend.ClearDirty(smb.ObjectId);
-                }
+                smb.FrozenWriteTimeUtc = null;
                 FileAttributesUpdate update = SmbAttributeMapper.ToUpdate(change);
                 if (update.AccessedUtc == null && update.ModifiedUtc == null && update.DosAttributes == null) return true;
                 await _Frontend.FileSystem.UpdateAttributesAsync(_ContainerName, smb.ObjectId, update, null, cancellationToken).ConfigureAwait(false);
@@ -308,7 +307,7 @@ namespace PepperX.Core.Smb
             {
                 RequireFile(smb);
                 RequireWritable();
-                await _Frontend.Data.SetSizeAsync(smb.ObjectId, endOfFile, cancellationToken).ConfigureAwait(false);
+                await ResizeAsync(smb, endOfFile, timestampUpdates, cancellationToken).ConfigureAwait(false);
                 return true;
             }, cancellationToken);
         }
@@ -322,10 +321,12 @@ namespace PepperX.Core.Smb
             {
                 RequireFile(smb);
                 RequireWritable();
-                // [MS-FSA] 2.1.5.15.1: an allocation below the end of file truncates it; a larger one reserves nothing here,
-                // because PepperX allocates as it writes.
+                // [MS-FSA] 2.1.5.15.1: an allocation below the end of file truncates it. A larger one is reported back until the
+                // last close and reserves nothing, because PepperX allocates as it writes.
                 long size = await _Frontend.Data.GetSizeAsync(smb.ObjectId, cancellationToken).ConfigureAwait(false);
-                if (allocationSize < size) await _Frontend.Data.SetSizeAsync(smb.ObjectId, allocationSize, cancellationToken).ConfigureAwait(false);
+                if (allocationSize < size) await ResizeAsync(smb, allocationSize, OpenCifsFileTimestampUpdates.LastWrite, cancellationToken).ConfigureAwait(false);
+                SmbOpenFile? open = _Frontend.OpenFileOf(smb.ObjectId);
+                if (open != null) open.AllocationSize = Math.Min(allocationSize, _MaxReportedAllocation);
                 return true;
             }, cancellationToken);
         }
