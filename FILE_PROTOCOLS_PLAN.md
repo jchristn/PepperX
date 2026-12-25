@@ -98,7 +98,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.7 gaps open) |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25; FP7.7 gaps open) |
 | FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | In progress (2026-12-25) |
-| FP9 | NFS through Warden | FP7 | L | Not started |
+| FP9 | NFS through Warden | FP7 | L | In progress (2026-12-25) |
 | FP10 | SMB through Warden | FP8 | L | Not started |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Not started |
