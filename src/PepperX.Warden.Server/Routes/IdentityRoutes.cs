@@ -59,6 +59,8 @@ namespace PepperX.Warden.Server.Routes
                 .WithResponse(403, OpenApiResponseMetadata.Json("Not allowed for this caller or user", OpenApiSchemaMetadata.CreateRef(ManagementOpenApi.ErrorSchema)))
                 .WithResponse(404, OpenApiResponseMetadata.Json("No such user", OpenApiSchemaMetadata.CreateRef(ManagementOpenApi.ErrorSchema)))
                 .WithResponse(409, OpenApiResponseMetadata.Json("Protected user", OpenApiSchemaMetadata.CreateRef(ManagementOpenApi.ErrorSchema))));
+            _Api.Put(server, t + "/users/{userGuid}/smb-password", r => _Api.HandleAsync(r, c => SetSmbPasswordAsync(c, r)), o => ManagementOpenApi.Write(ManagementOpenApi.Path(ManagementOpenApi.Tenant(o), "userGuid"), _UserTag, "Set or replace the user's SMB password (FP10.2a), 12 to 256 characters and different from the login password. The user signs in over SMB with its ID as the user name, when the tenant accepts SMB passwords. It is stored as an encrypted NT hash and never returned; smbPasswordSetUtc says when it was set. SMB sessions signed in with an earlier one end.", nameof(SmbPasswordRequest), nameof(User), 200));
+            _Api.Delete(server, t + "/users/{userGuid}/smb-password", r => _Api.HandleAsync(r, c => RemoveSmbPasswordAsync(c, r)), o => ManagementOpenApi.NoContent(ManagementOpenApi.Path(ManagementOpenApi.Tenant(o), "userGuid"), _UserTag, "Remove the user's SMB password. SMB sessions signed in with it end. Also answers 204 when the user has none."));
             _Api.Delete(server, t + "/users/{userGuid}/sessions", r => _Api.HandleAsync(r, c => RevokeUserSessionsAsync(c, r)), o => ManagementOpenApi.NoContent(ManagementOpenApi.Path(ManagementOpenApi.Tenant(o), "userGuid"), _SessionTag, "Revoke every session of the user and of its credentials."));
             _Api.Get(server, t + "/users/{userGuid}/permissions", r => _Api.HandleAsync(r, c => EffectiveAsync(c, r, PrincipalTypeEnum.User, "userGuid")), o => ManagementOpenApi.Read(ManagementOpenApi.Tenant(o), _UserTag, "The user's effective permissions (the same summary as whoami). Admin on Admin, or the user itself.", "userGuid", nameof(EffectivePermissionsResponse)));
             _Api.Get(server, t + "/credentials/{credentialGuid}/permissions", r => _Api.HandleAsync(r, c => EffectiveAsync(c, r, PrincipalTypeEnum.Credential, "credentialGuid")), o => ManagementOpenApi.Read(ManagementOpenApi.Tenant(o), _CredentialTag, "The credential's effective permissions. Admin on Admin, or the credential itself.", "credentialGuid", nameof(EffectivePermissionsResponse)));
@@ -150,6 +152,36 @@ namespace PepperX.Warden.Server.Routes
             await _Users.DeleteAsync(tenantId, id, request.CancellationToken).ConfigureAwait(false);
             await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
             await _Api.AuditAsync(AuditEventTypeEnum.UserDeleted, context, tenantId, ResourceTypeEnum.User, id, "user " + existing.Email + " deleted", 204, request.CancellationToken).ConfigureAwait(false);
+            return ManagementApi.NoContent(request);
+        }
+
+        private async Task<object> SetSmbPasswordAsync(RequestContext context, ApiRequest request)
+        {
+            string tenantId = ManagementApi.Tenant(request);
+            string id = ManagementApi.Parameter(request, "userGuid");
+            SmbPasswordRequest body = ManagementApi.ReadBody<SmbPasswordRequest>(request);
+            User existing = await _Users.ReadAsync(tenantId, id, request.CancellationToken).ConfigureAwait(false);
+            string? refusal = AdminFlagPolicy.CheckChange(context, existing);
+            if (refusal != null) throw new IdentityRuleException(IdentityRuleEnum.Forbidden, refusal);
+            User updated = await _Users.SetSmbPasswordAsync(tenantId, id, body.Password, _Api.Secrets, request.CancellationToken).ConfigureAwait(false);
+            await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
+            await _Api.AuditAsync(AuditEventTypeEnum.SmbPasswordSet, context, tenantId, ResourceTypeEnum.User, id, "SMB password of user " + updated.Email + (existing.SmbPasswordSetUtc == null ? " set" : " replaced"), 200, request.CancellationToken).ConfigureAwait(false);
+            return updated;
+        }
+
+        private async Task<object> RemoveSmbPasswordAsync(RequestContext context, ApiRequest request)
+        {
+            string tenantId = ManagementApi.Tenant(request);
+            string id = ManagementApi.Parameter(request, "userGuid");
+            User existing = await _Users.ReadAsync(tenantId, id, request.CancellationToken).ConfigureAwait(false);
+            string? refusal = AdminFlagPolicy.CheckChange(context, existing);
+            if (refusal != null) throw new IdentityRuleException(IdentityRuleEnum.Forbidden, refusal);
+            if (await _Users.RemoveSmbPasswordAsync(tenantId, id, request.CancellationToken).ConfigureAwait(false))
+            {
+                await _Api.NotifyAsync(tenantId, request.CancellationToken).ConfigureAwait(false);
+                await _Api.AuditAsync(AuditEventTypeEnum.SmbPasswordRemoved, context, tenantId, ResourceTypeEnum.User, id, "SMB password of user " + existing.Email + " removed", 204, request.CancellationToken).ConfigureAwait(false);
+            }
+
             return ManagementApi.NoContent(request);
         }
 
