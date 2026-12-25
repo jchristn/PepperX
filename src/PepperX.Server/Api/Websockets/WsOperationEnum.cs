@@ -485,6 +485,31 @@ namespace PepperX.Server.Api.Websockets
         /// <summary>
         /// Commit buffered writes (<c>POST .../fs/objects/{id}/commit</c>). Body: <c>{ ObjectId }</c>.
         /// </summary>
-        FileCommit
+        FileCommit,
+
+        /// <summary>
+        /// List NFS exports (<c>POST /v1.0/admin/nfs/exports/enumerate</c>). Body: the query <c>{ MaxResults, Skip, ContinuationToken, ContainerName, Prefix }</c>.
+        /// </summary>
+        NfsExportList,
+
+        /// <summary>
+        /// Create an NFS export (<c>POST /v1.0/admin/nfs/exports</c>). Body: the export request. 201.
+        /// </summary>
+        NfsExportCreate,
+
+        /// <summary>
+        /// Read an NFS export (<c>GET /v1.0/admin/nfs/exports/{id}</c>). Body: <c>{ Id }</c>.
+        /// </summary>
+        NfsExportRead,
+
+        /// <summary>
+        /// Replace an NFS export (<c>PUT /v1.0/admin/nfs/exports/{id}</c>). Body: <c>{ Id, ...request }</c>.
+        /// </summary>
+        NfsExportUpdate,
+
+        /// <summary>
+        /// Delete an NFS export (<c>DELETE /v1.0/admin/nfs/exports/{id}</c>). Body: <c>{ Id }</c>. 204.
+        /// </summary>
+        NfsExportDelete
     }
 }

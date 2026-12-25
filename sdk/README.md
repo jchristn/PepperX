@@ -256,6 +256,15 @@ the `Retry-After` value over REST). A shared fixture of server replies is in
 [fixtures/files/filesystem.json](fixtures/files/filesystem.json). See the Files section of each SDK's
 README.
 
+## NFS exports
+
+Every SDK manages NFS exports on the controller over REST (`/v1.0/admin/nfs/exports`, see the NFS exports section of
+[REST_API.md](../docs/REST_API.md)): `CreateNfsExportAsync`, `EnumerateNfsExportsAsync`, `ReadNfsExportAsync`,
+`UpdateNfsExportAsync`, `DeleteNfsExportAsync` in C# (`create_nfs_export`, ... in Python, `createNfsExport`, ... in
+JavaScript), plus an every-page helper (`AllNfsExportsAsync`, `iterate_nfs_exports`, `allNfsExports`). Update is a full
+replace; create and update answers carry `Warnings`. The offline tests in each SDK share
+[fixtures/files/nfs-exports.json](fixtures/files/nfs-exports.json).
+
 ## Running the SDK tests
 
 Each SDK has unit tests that need no server, live tests against a running controller, and Warden tests that

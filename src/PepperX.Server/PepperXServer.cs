@@ -17,6 +17,7 @@ namespace PepperX.Server
     using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory;
+    using PepperX.Core.Nfs;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -213,6 +214,16 @@ namespace PepperX.Server
         /// protocol state (FP5). Null before start.
         /// </summary>
         public FileSystemApiService? FileSystem { get; private set; }
+
+        /// <summary>
+        /// NFS exports (FILE_PROTOCOLS_PLAN.md FP7), managed whether or not this node serves NFS. Null before start.
+        /// </summary>
+        public NfsExportService? NfsExports { get; private set; }
+
+        /// <summary>
+        /// The NFS frontend, when <c>Nfs.Enabled</c> is true. Null otherwise and before start.
+        /// </summary>
+        public NfsFrontend? Nfs { get; private set; }
 
         /// <summary>
         /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
@@ -537,6 +548,14 @@ namespace PepperX.Server
             // moves keys through the engine.
             // One namespace service for the whole node (FP4.8 above).
             FileSystem = new FileSystemApiService(_Db, Namespace, _FileData, _Settings, FileState, _NodeId);
+            FileState.Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
+            NfsExports = new NfsExportService(_Db, FileSystem, _Settings);
+            if (_Settings.Nfs.Enabled)
+            {
+                NfsRequestRecorder recorder = (operation, status, start, end, bytesIn, bytesOut, container, client) =>
+                    analyticsHost.RecordRequest(AnalyticsProtocolEnum.Nfs, operation, status, start, end, end, bytesIn, bytesOut, container, null, client);
+                Nfs = await NfsFrontend.StartAsync(_Settings, _Db, FileSystem, _FileData, NfsExports, FileState, _NodeId, recorder, _Logging, token).ConfigureAwait(false);
+            }
 
             if (_Settings.Rest.Enabled) StartRest(containers, writes, reads, deletes, expiry, search, statistics, rehydration, multipart, dataTypeService);
 
@@ -583,6 +602,7 @@ namespace PepperX.Server
                 _WsHandler.Snapshots = ContainerSnapshots;
                 _WsHandler.Storage = StorageAdmin;
                 _WsHandler.Files = FileSystem;
+                _WsHandler.NfsExports = NfsExports;
                 _WsHandler.Memory = MemoryAdmin;
                 _WsHandler.Mode = _Mode;
                 _WsHandler.AttachAnalytics(analyticsHost);
@@ -654,6 +674,11 @@ namespace PepperX.Server
             PubSub = null;
             _WsHandler?.Stop();
             _McpHandler?.Stop();
+            if (Nfs != null)
+            {
+                await Nfs.DisposeAsync().ConfigureAwait(false);
+                Nfs = null;
+            }
 
             if (Analytics != null)
             {
@@ -853,6 +878,7 @@ namespace PepperX.Server
                 SnapshotRoutes.RegisterOpenApi(api);
                 FileSystemOpenApi.Register(api);
                 api.Tags.Add(new OpenApiTag { Name = "Backups", Description = "Backups and restore (Durable mode)" });
+                api.Tags.Add(new OpenApiTag { Name = "File sharing", Description = "NFS exports: the folders NFS clients mount, with client networks, read-only, and squash" });
                 api.Tags.Add(new OpenApiTag { Name = "Versioning", Description = "Object versioning: container versioning state and version retention, version listings, version reads, permanent version deletes, and restore" });
             });
 
@@ -869,6 +895,7 @@ namespace PepperX.Server
             new RequestHistoryRoutes(_Db!, _Settings.RequestHistory).Register(_RestServer);
             new KeyRenameRoutes(_Db!).Register(_RestServer);
             if (FileSystem != null) new FileSystemRoutes(FileSystem).Register(_RestServer);
+            if (NfsExports != null) new NfsExportRoutes(NfsExports).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);
 
             _RestServer.Start();

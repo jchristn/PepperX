@@ -169,6 +169,34 @@ namespace PepperX.Server.Api.Rest
             Add(s, typeof(KeyRename), "A key the 0.7.0 migration renamed because it could not be a file path.", null);
             Add(s, typeof(EnumerationResult<KeyRename>), "A page of key renames, ordered by container then old key.", null, "KeyRenameList");
             Add(s, typeof(KeyRenameQuery), "A query of key renames.", new { MaxResults = 100 });
+            Add(s, typeof(NfsExport), "An NFS export: a folder of a container that NFS clients mount as host:/{Name}, with the client networks allowed, read-only, and squash (FP7).", new
+            {
+                Id = "nfx_mz9k2a1b_T4qLw8ZpX2c",
+                Name = "shop",
+                ContainerName = "shop",
+                ContainerId = "ctr_mry4fbo6_4XrvQxXgOey",
+                Path = "",
+                ObjectId = 0,
+                ClientNetworks = new[] { "10.0.4.0/24" },
+                ReadOnly = false,
+                Squash = "Root",
+                AnonymousUid = 65534,
+                AnonymousGid = 65534,
+                RequireTls = false,
+                CreatedUtc = "2026-12-23T10:20:00.0000000Z",
+                LastUpdateUtc = "2026-12-23T10:20:00.0000000Z"
+            });
+            Add(s, typeof(EnumerationResult<NfsExport>), "A page of NFS exports, ordered by name.", null, "NfsExportList");
+            Add(s, typeof(NfsExportQuery), "A query of NFS exports.", new { ContainerName = "shop", MaxResults = 100 });
+            Add(s, typeof(NfsExportRequest), "An NFS export to create, or the full replacement of one.", new
+            {
+                Name = "shop",
+                ContainerName = "shop",
+                Path = "",
+                ClientNetworks = new[] { "10.0.4.0/24" },
+                ReadOnly = false,
+                Squash = "Root"
+            });
             Add(s, typeof(ProtectionPolicyQuery), "A query of protection policies.", new { Scheme = "ErasureCoding" });
             Add(s, typeof(StorageJobQuery), "A query of storage jobs.", new { Kind = "Repair", State = "Running" });
             Add(s, typeof(RebalancePlanQuery), "A query of rebalance plans.", new { State = "Ready" });
