@@ -15,6 +15,10 @@ namespace PepperX.Core.Telemetry
     /// <item><c>pepperx.files.compactions</c> (counter; <c>pepperx.status</c> ok, conflict, error): compaction attempts</item>
     /// <item><c>pepperx.files.writeback_bytes</c> (By, gauge): dirty bytes in this controller's write-back buffer</item>
     /// <item><c>pepperx.files.writeback_age</c> (ms, gauge): age of the oldest dirty byte in the buffer</item>
+    /// <item><c>pepperx.files.deferred_deletes</c> (counter): objects whose last name went while a file client held them open (F26)</item>
+    /// <item><c>pepperx.files.deferred_freed</c> (counter; <c>pepperx.reason</c> close, reaper, container): unlinked objects freed</item>
+    /// <item><c>pepperx.files.deferred_freed_bytes</c> (By, counter): bytes those objects held</item>
+    /// <item><c>pepperx.files.deferred_pending</c> (gauge): unlinked objects waiting for their last close, cluster-wide, as this controller's reaper last counted them</item>
     /// </list>
     /// Write amplification is <c>extent_bytes</c> over <c>client_bytes</c>. Labels carry no paths or object IDs. Safe from any
     /// thread.
@@ -25,6 +29,7 @@ namespace PepperX.Core.Telemetry
 
         private const string TagTrigger = "pepperx.trigger";
         private const string TagStatus = "pepperx.status";
+        private const string TagReason = "pepperx.reason";
 
         private static readonly Counter<long> _ClientBytes = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.files.client_bytes", "By", "Bytes written by file clients.");
@@ -37,6 +42,14 @@ namespace PepperX.Core.Telemetry
         private static readonly Counter<long> _Compactions = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.files.compactions", null, "Compaction attempts by outcome.");
 
+        private static readonly Counter<long> _Deferred = PepperXTelemetry.Meter.CreateCounter<long>(
+            "pepperx.files.deferred_deletes", null, "Objects whose last name went while a file client held them open.");
+        private static readonly Counter<long> _DeferredFreed = PepperXTelemetry.Meter.CreateCounter<long>(
+            "pepperx.files.deferred_freed", null, "Unlinked objects freed, by reason.");
+        private static readonly Counter<long> _DeferredFreedBytes = PepperXTelemetry.Meter.CreateCounter<long>(
+            "pepperx.files.deferred_freed_bytes", "By", "Bytes held by unlinked objects when they were freed.");
+
+        private static long _DeferredPending = 0;
         private static long _WriteBackBytes = 0;
         private static long _WriteBackAgeMs = 0;
 
@@ -48,6 +61,7 @@ namespace PepperX.Core.Telemetry
         {
             PepperXTelemetry.Meter.CreateObservableGauge<long>("pepperx.files.writeback_bytes", () => Interlocked.Read(ref _WriteBackBytes), "By", "Dirty bytes in this controller's write-back buffer.");
             PepperXTelemetry.Meter.CreateObservableGauge<long>("pepperx.files.writeback_age", () => Interlocked.Read(ref _WriteBackAgeMs), "ms", "Age of the oldest dirty byte in the write-back buffer.");
+            PepperXTelemetry.Meter.CreateObservableGauge<long>("pepperx.files.deferred_pending", () => Interlocked.Read(ref _DeferredPending), null, "Unlinked objects waiting for their last close.");
         }
 
         #endregion
@@ -90,6 +104,36 @@ namespace PepperX.Core.Telemetry
         {
             _Compactions.Add(1, new TagList { { TagStatus, status } });
             if (bytes > 0) _CompactionBytes.Add(bytes);
+        }
+
+        /// <summary>
+        /// Record an object whose last name went while a file client held it open (F26).
+        /// </summary>
+        public static void RecordDeferred()
+        {
+            _Deferred.Add(1);
+        }
+
+        /// <summary>
+        /// Record unlinked objects freed.
+        /// </summary>
+        /// <param name="reason">close, reaper, or container.</param>
+        /// <param name="count">Objects.</param>
+        /// <param name="bytes">Bytes they held.</param>
+        public static void RecordDeferredFreed(string reason, long count, long bytes)
+        {
+            if (count <= 0) return;
+            _DeferredFreed.Add(count, new TagList { { TagReason, reason } });
+            if (bytes > 0) _DeferredFreedBytes.Add(bytes);
+        }
+
+        /// <summary>
+        /// Publish the count of unlinked objects waiting for their last close, for the gauge.
+        /// </summary>
+        /// <param name="pending">Objects.</param>
+        public static void SetDeferredPending(long pending)
+        {
+            Interlocked.Exchange(ref _DeferredPending, pending);
         }
 
         /// <summary>

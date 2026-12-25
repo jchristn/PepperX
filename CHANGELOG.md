@@ -34,6 +34,9 @@ All notable changes to PepperX are documented here. The format follows
   [RESP_COMPATIBILITY.md](docs/RESP_COMPATIBILITY.md); the Redis comparison suites report those cases as known incompatibilities.
 - **Migration 26 (namespace operations) adds functions and moves no data.** It also lets a symbolic link's name resolve as the string
   holding its target, and lets a link's entry follow its object like a file's.
+- **Migration 28 (unlink while open) adds a table, two indexes, and three functions and moves no data**: `fs_deferred_deletes`, a
+  partial unique index on `extents (object_id)` for the new `Unlinked` state, `pepperx_fs_has_opens`, `pepperx_fs_object_open`, and
+  `pepperx_fs_defer_if_open`.
 
 ### Added
 
@@ -100,6 +103,17 @@ All notable changes to PepperX are documented here. The format follows
   count the matching keys on every page. RESP `SCAN` in Durable mode walks names in entry ID order: its cursor is an entry ID, which a
   rename does not change, so a key that exists for the whole scan is returned even if it is renamed meanwhile (cursor values are no
   longer below 2^32).
+- **Unlink while open** (FP3.11, F26): removing the last name of an object a file client holds open, in an unversioned container,
+  removes the name at once on every protocol and keeps the content by object ID, readable and writable through the open handle, until
+  the last close or until the holding controller's lease lapses. The name can be created again at once as a new object. Durable and
+  Memory mode. Versioned containers keep the ordinary versioned delete; RESP `DEL`, `FLUSHDB`, and expiry do not defer.
+- **`FsHandleService`** (FP3.11): the controller's handle API for the file protocol frontends (open registered, close, remove while
+  open, read and write by object ID) and the reaper that frees unlinked objects.
+- **Settings `Files.DeferredDeleteIntervalSeconds` and `Files.DeferredDeleteBatchSize`** (FP3.11), with
+  `PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS` and `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE` and settings API metadata.
+- **Telemetry for deferred deletes** (FP3.11): `pepperx.files.deferred_deletes`, `pepperx.files.deferred_freed`,
+  `pepperx.files.deferred_freed_bytes`, and the gauge `pepperx.files.deferred_pending`.
+- **`FsUnlinkSuite`** (FP3.11): unlink while open in Durable and Memory mode, and with two controllers on one database.
 - **`ListingOrderSuite`** (FP3.9): the listing over the entry tree equals a byte-order sort of the full keys for names that sort around
   `/` (`!`, `-`, `.`, `0`, `~`, 0x01, multi-byte UTF-8), explicit and implicit folders, every page size, prefix, and start key, after
   folder renames, and through S3 `ListObjectsV2` with a delimiter, `StartAfter`, and continuation tokens, in Durable and Memory mode.

@@ -294,12 +294,18 @@ namespace PepperX.Core.Services
                         row.CommitDataExtents = data.Count > 0 ? data : null;
                     }
                     ApplyCommitOptions(row, current, options);
+                    // F26: an object unlinked while open stays nameless: its new version replaces its unlinked row, and nothing
+                    // that follows a name (events, manifest records, the compactor's queue) hears of it.
+                    bool unlinked = current != null && current.State == ExtentStateEnum.Unlinked;
+                    if (unlinked) row.State = ExtentStateEnum.Unlinked;
 
                     ObjectWriteCondition condition = current != null ? ObjectWriteCondition.Current(current.Id, current.Version) : ObjectWriteCondition.Absent();
                     ExtentReplaceResult result;
                     try
                     {
-                        result = await _Db.Extents.ReplaceWithResultAsync(row, condition, token).ConfigureAwait(false);
+                        result = unlinked
+                            ? await _Db.Extents.ReplaceUnlinkedAsync(row, current!.Id, token).ConfigureAwait(false)
+                            : await _Db.Extents.ReplaceWithResultAsync(row, condition, token).ConfigureAwait(false);
                     }
                     catch (Exception ex) when ((ex is ConditionalWriteConflictException || ex is ConcurrentModificationException) && attempt < attempts - 1 && !options.FailOnConflict)
                     {
@@ -311,6 +317,7 @@ namespace PepperX.Core.Services
 
                     committed = true;
                     foreach (string oldId in result.ReclaimedIds) FinishOldExtent(oldId);
+                    if (unlinked) return CommitResult(row, written, materialized, key, container);
                     _Cache.Get(container.Id)?.Remove(key);
                     if (options.EventCommand != null && _Events != null && _Events.Active)
                     {
@@ -338,20 +345,7 @@ namespace PepperX.Core.Services
                     // before the write is acknowledged, and a small object is as rebuildable as it was in 0.6.0.
                     if (options.SyncManifest || row.ContentForm == ContentFormEnum.Inline) await FlushManifestAsync(container.Id, row.ObjectId, row.Version, token).ConfigureAwait(false);
 
-                    return new ContentCommitResult
-                    {
-                        ObjectId = row.ObjectId,
-                        ExtentId = row.Id,
-                        VersionId = row.VersionId,
-                        ChangeCounter = row.Version,
-                        SizeBytes = row.SizeBytes,
-                        ContentForm = row.ContentForm,
-                        PieceCount = row.CommitPieces?.Count ?? 0,
-                        Etag = row.Etag ?? row.Md5,
-                        DataBytesWritten = (written?.Data.SizeBytes ?? 0) + SumSizes(materialized.Values),
-                        Key = key,
-                        ContainerName = container.Name
-                    };
+                    return CommitResult(row, written, materialized, key, container);
                 }
             }
             finally
@@ -362,6 +356,24 @@ namespace PepperX.Core.Services
                     foreach (Extent data in materialized.Values) await AbandonWriteAsync(data.State == ExtentStateEnum.Pending, data.Id, data.StorageLocation).ConfigureAwait(false);
                 }
             }
+        }
+
+        private static ContentCommitResult CommitResult(Extent row, WrittenSpans? written, Dictionary<string, Extent> materialized, string key, Container container)
+        {
+            return new ContentCommitResult
+            {
+                ObjectId = row.ObjectId,
+                ExtentId = row.Id,
+                VersionId = row.VersionId,
+                ChangeCounter = row.Version,
+                SizeBytes = row.SizeBytes,
+                ContentForm = row.ContentForm,
+                PieceCount = row.CommitPieces?.Count ?? 0,
+                Etag = row.Etag ?? row.Md5,
+                DataBytesWritten = (written?.Data.SizeBytes ?? 0) + SumSizes(materialized.Values),
+                Key = key,
+                ContainerName = container.Name
+            };
         }
 
         private static long SumSizes(IEnumerable<Extent> extents)

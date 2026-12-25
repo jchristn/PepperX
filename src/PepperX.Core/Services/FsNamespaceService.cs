@@ -153,7 +153,9 @@ namespace PepperX.Core.Services
 
         /// <summary>
         /// Remove a file, symbolic link, or structured value (FP3.5). A name of an object with other names goes alone; the last
-        /// name deletes the object, as a delete of its key does (a versioned container keeps its versions).
+        /// name deletes the object, as a delete of its key does (a versioned container keeps its versions). In an unversioned
+        /// container, an object a file client holds open (<see cref="FsHandleService"/>, any controller) loses its name at once
+        /// and keeps its content, readable and writable by object ID, until its last handle closes (F26, FP3.11).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="path">Path.</param>
@@ -193,7 +195,8 @@ namespace PepperX.Core.Services
         /// Move a name to a new path (FP3.6): a file, link, structured value, or a folder with everything under it. The target's
         /// folder must exist. An existing target fails with AlreadyExists unless <paramref name="replace"/> is set; then a file
         /// replaces a file and a folder replaces an empty folder (the target is removed first, so a reader can see neither name
-        /// for that moment in Memory mode and between the two statements in Durable mode).
+        /// for that moment in Memory mode and between the two statements in Durable mode). A replaced file that a file client
+        /// holds open is unlinked, not freed, as <see cref="RemoveAsync"/> leaves it (F26).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="sourcePath">Path of the name.</param>

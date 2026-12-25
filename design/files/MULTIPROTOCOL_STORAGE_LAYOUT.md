@@ -56,6 +56,7 @@ Terms that already exist (controller, storage node, volume, extent, shard, prote
   - [6.10 Hard link](#610-hard-link)
   - [6.11 CopyObject and server-side copy](#611-copyobject-and-server-side-copy)
   - [6.12 Delete](#612-delete)
+    - [6.12.1 Unlink while open (as built)](#6121-unlink-while-open-as-built)
 - [7. Reads](#7-reads)
   - [7.1 Whole and ranged reads over S3 and REST](#71-whole-and-ranged-reads-over-s3-and-rest)
   - [7.2 RESP GET and GETRANGE](#72-resp-get-and-getrange)
@@ -1191,9 +1192,10 @@ copies could end up depending on an extent kept once, or in RAM. **Open for FP0.
 2. The reclaimer later locks the row, finds nothing referencing it, and destroys it. Its pieces go with it (`CASCADE`);
    every extent those pieces named is checked in the same pass and reclaimed if nothing else names it; the
    `pepperx_extents_gone` trigger releases their shards; the files are deleted after read leases drain.
-3. If a file client holds it open, the object stays `Active` with no entry, readable and writable through the open
-   handle, until the last close or until its open lease expires on a dead controller. This is NFS
-   removed-while-open behavior. NFSv3 clients rename an open file to `.nfsXXXX` themselves and remove it later.
+3. If a file client holds it open, the object stays with no entry, readable and writable through the open handle, until
+   the last close or until its open lease expires on a dead controller. This is NFS removed-while-open behavior. NFSv3
+   clients rename an open file to `.nfsXXXX` themselves and remove it later. As built (FP3.11), the version row moves to
+   a state of its own, `Unlinked`, rather than staying `Active`: see [6.12.1](#6121-unlink-while-open-as-built).
 
 **In a versioned container**, deleting the last entry leaves a `DeleteMarker` entry under the name, still pointing at the
 object, and adds a delete-marker version row to the object, as today, so `ListObjectVersions` and
@@ -1210,6 +1212,39 @@ leaves four cases unsaid. This draft decides them as follows:
   object's versions, but `ListObjectVersions` of the key shows only the current object.
 - **Hard links in a versioned container.** Removing one link leaves a marker entry that carries its own marker version
   ID, because the object itself is not deleted.
+
+#### 6.12.1 Unlink while open (as built)
+
+Decision F26, built in FP3.11 (migration 28).
+
+- **State.** The object's current version row moves from `Active` to `Unlinked` in the same statement that would have
+  moved it to `Deleting`, when any `fs_opens` row names the object (`pepperx_fs_has_opens`). Every reader by key,
+  listing, search, `SCAN`, `RANDOMKEY`, and version listing selects `Active` (or `Noncurrent` and `DeleteMarker`) rows,
+  so none sees it, with no new predicate on a hot path. The partial unique index on `(container_id, key)` covers only
+  `Active` rows, so the name can be written again at once as a new object with a new object ID. Reads and writes by
+  object ID (`ReadCurrentByObjectIdAsync`) fall back to the one `Unlinked` row of the object
+  (`ux_extents_unlinked_object`). A write through the handle replaces the `Unlinked` row with a new `Unlinked` row, so
+  the object keeps its state.
+- **Names.** The entry reconcile trigger removes the object's entries when its row leaves `Active`; an `Unlinked` insert
+  creates none. Container counters drop the object at unlink, as for a delete.
+- **Record.** `fs_deferred_deletes (object_id PK, container_id, object_key, size_bytes, unlinked_utc)`.
+- **Handles.** Any protocol's `fs_opens` row holds the object. The controller's handle API (open registered, close,
+  remove while open, read and write by object ID, modeled on OpenNFS's retained objects and OpenCIFS's delete-pending
+  close) records its own handles as `fs_opens` rows with protocol `Handle`, owned by an `fs_state_instances` row of
+  the controller that it renews.
+- **Freeing.** At the last close, and in each reaper pass, rows with no live open (`pepperx_fs_object_open`: an open
+  whose instance's lease has not lapsed) move to `Deleting` and go through the ordinary tombstone path. The decision to
+  defer ignores leases (any `fs_opens` row defers); the decision to free respects them. A container delete frees its
+  unlinked objects whatever handles remain.
+- **`pepperx_fs_defer_if_open(cid varchar, oid bigint) RETURNS boolean`.** For callers that remove an object's last
+  name outside the delete path. When the object has an `fs_opens` row and its container is unversioned: moves its
+  `Active` row to `Unlinked`, removes its live entries, records the deferred delete, adjusts the container counters, and
+  returns true (also true when the object is already unlinked). Otherwise it changes nothing and returns false, and
+  the caller deletes as usual.
+- **Versioned containers** do not defer. A delete there is the ordinary versioned delete: a delete marker, with the
+  content kept as a noncurrent version that stays reachable by version ID. An open handle's object ID then no longer
+  resolves to a current row, so reads and writes through it fail with `ObjectNotFound`.
+- **Not deferred.** RESP `DEL`, `UNLINK`, `FLUSHDB`, and expiry delete through the data-type engines and do not defer.
 
 ---
 

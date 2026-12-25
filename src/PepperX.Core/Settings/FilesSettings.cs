@@ -122,6 +122,26 @@ namespace PepperX.Core.Settings
         public const int MaxLockLeaseSeconds = 600;
 
         /// <summary>
+        /// Smallest <see cref="DeferredDeleteIntervalSeconds"/>, in seconds.
+        /// </summary>
+        public const int MinDeferredDeleteIntervalSeconds = 1;
+
+        /// <summary>
+        /// Largest <see cref="DeferredDeleteIntervalSeconds"/>, in seconds.
+        /// </summary>
+        public const int MaxDeferredDeleteIntervalSeconds = 3600;
+
+        /// <summary>
+        /// Smallest <see cref="DeferredDeleteBatchSize"/>.
+        /// </summary>
+        public const int MinDeferredDeleteBatchSize = 1;
+
+        /// <summary>
+        /// Largest <see cref="DeferredDeleteBatchSize"/>.
+        /// </summary>
+        public const int MaxDeferredDeleteBatchSize = 10000;
+
+        /// <summary>
         /// The logical piece size of content, in bytes, for containers created after a change: whole-object writes are
         /// described as pieces of this size and partial writes land in chunks of it (F3). 1 MiB to 64 MiB, default 4 MiB.
         /// A container keeps the size it was created with.
@@ -340,6 +360,40 @@ namespace PepperX.Core.Settings
             }
         }
 
+        /// <summary>
+        /// How often each controller's deferred-delete reaper runs, in seconds (FILE_PROTOCOLS_PLAN.md F26): it frees objects
+        /// whose last name went while a file client held them open once no live handle holds them (a close frees its object at
+        /// once; this pass catches the rest, including handles of controllers whose lease lapsed), and renews this controller's
+        /// handle lease. 1 to 3600, default 10. Live (next pass).
+        /// </summary>
+        public int DeferredDeleteIntervalSeconds
+        {
+            get
+            {
+                return _DeferredDeleteIntervalSeconds;
+            }
+            set
+            {
+                _DeferredDeleteIntervalSeconds = Math.Clamp(value, MinDeferredDeleteIntervalSeconds, MaxDeferredDeleteIntervalSeconds);
+            }
+        }
+
+        /// <summary>
+        /// Most unlinked objects one deferred-delete reaper pass frees (F26); a pass that frees this many runs again at once.
+        /// 1 to 10000, default 100. Live.
+        /// </summary>
+        public int DeferredDeleteBatchSize
+        {
+            get
+            {
+                return _DeferredDeleteBatchSize;
+            }
+            set
+            {
+                _DeferredDeleteBatchSize = Math.Clamp(value, MinDeferredDeleteBatchSize, MaxDeferredDeleteBatchSize);
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -357,6 +411,8 @@ namespace PepperX.Core.Settings
         private int _EntryCacheEntries = 100000;
         private int _FeatureCheckIntervalSeconds = 30;
         private int _LockLeaseSeconds = 90;
+        private int _DeferredDeleteIntervalSeconds = 10;
+        private int _DeferredDeleteBatchSize = 100;
 
         #endregion
 
@@ -403,7 +459,9 @@ namespace PepperX.Core.Settings
                 WriteBackMaxBytes = _WriteBackMaxBytes,
                 WriteBackMaxAgeMs = _WriteBackMaxAgeMs,
                 CompactionMaxBytesPerSecond = _CompactionMaxBytesPerSecond,
-                LockLeaseSeconds = _LockLeaseSeconds
+                LockLeaseSeconds = _LockLeaseSeconds,
+                DeferredDeleteIntervalSeconds = _DeferredDeleteIntervalSeconds,
+                DeferredDeleteBatchSize = _DeferredDeleteBatchSize
             };
         }
 

@@ -137,6 +137,12 @@ namespace PepperX.Core.Database
         INamespaceMethods? Namespace => null;
 
         /// <summary>
+        /// Unlink while open (FILE_PROTOCOLS_PLAN.md F26): open handles by object ID and deferred deletes, or null where file
+        /// protocol hosts cannot hold objects open.
+        /// </summary>
+        IDeferredDeleteMethods? DeferredDeletes => null;
+
+        /// <summary>
         /// Initialize the driver: open the connection pool and apply pending migrations.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

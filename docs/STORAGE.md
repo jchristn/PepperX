@@ -797,6 +797,8 @@ acknowledged byte of either is lost elsewhere.
 | `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS` |
 | `Files.CompactionMaxBytesPerSecond` | 67108864 (64 MiB/s) | 0 (off) to 4294967296 | yes | `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND` |
 | `Files.LockLeaseSeconds` | 90 | 15 to 600 | yes, for instances registered after the change | `PEPPERX_FILES_LOCK_LEASE_SECONDS` |
+| `Files.DeferredDeleteIntervalSeconds` | 10 | 1 to 3600 | yes, after the next reaper pass | `PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS` |
+| `Files.DeferredDeleteBatchSize` | 100 | 1 to 10000 | yes | `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE` |
 | `Nfs.GracePeriodSeconds` | 90 | 15 to 600 | yes | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` |
 
 ### File protocol state
@@ -819,6 +821,29 @@ controller stops renewing (it died, or lost the database):
   NFS state is therefore released after the lock lease plus the grace period (plus at most one janitor interval).
 
 An NFS client whose own lease ends stops conflicting at once, and the janitor removes its state.
+
+### Unlink while open
+
+Removing the last name of a file that a client holds open (NFS `REMOVE` or a rename over it, SMB delete-on-close, or an S3, REST,
+WebSocket, or MCP delete of the key) removes the name at once on every protocol: the key no longer reads, lists, or matches a search,
+RESP `EXISTS`, `GET`, `SCAN`, `KEYS`, and `RANDOMKEY` do not see it, and the name can be created again at once as a new object. The
+content stays, keyed by the object ID, so reads and writes through the open handle keep working. It is freed when the last handle
+closes, or when the controller that holds the handle stops renewing its lease (`Files.LockLeaseSeconds`).
+
+- **Where it is kept.** In Durable mode the object's version row moves to the `Unlinked` state (no key-based reader selects it) and a
+  row in `fs_deferred_deletes` (migration 28) records the object ID, container, last name, size, and time. Any `fs_opens` row for the
+  object, of any protocol, holds it. Deleting a container frees its unlinked objects whatever handles remain. In Memory mode the object
+  is held in process memory and only handles opened through the controller's handle API count.
+- **The reaper.** Each controller frees unlinked objects that no live handle holds every `Files.DeferredDeleteIntervalSeconds` (and at
+  least every third of the lock lease, when it also renews its own handles), up to `Files.DeferredDeleteBatchSize` per batch. A close
+  frees its object at once when it was the last handle. Freed content goes through the ordinary delete path: its extents are reclaimed
+  and its shards released as for any delete.
+- **Versioned containers** do not defer: a delete is the ordinary versioned delete (a delete marker, the content kept as a noncurrent
+  version), so the content stays reachable by version ID, and the open handle's object ID no longer reads or writes (`ObjectNotFound`).
+- **Not deferred.** RESP `DEL`, `UNLINK`, `FLUSHDB`, and key expiry remove the key the way they always did, open or not.
+- **Telemetry.** `pepperx.files.deferred_deletes` (objects unlinked while open), `pepperx.files.deferred_freed` and
+  `pepperx.files.deferred_freed_bytes` (tagged `pepperx.reason` `close`, `reaper`, or `container`), and the gauge
+  `pepperx.files.deferred_pending` (unlinked objects not yet freed, cluster-wide, as of the last reaper pass).
 
 ## Settings
 

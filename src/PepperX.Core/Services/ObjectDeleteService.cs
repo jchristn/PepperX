@@ -37,6 +37,8 @@ namespace PepperX.Core.Services
         private readonly ExtentReclaimer _Reclaimer;
         // For what FLUSHDB left, before a container is deleted.
         private static readonly TimeSpan _LongestWait = TimeSpan.FromSeconds(10);
+        private const int _UnlinkedBatch = 100;
+        private const string _ReasonContainer = "container";
 
         #endregion
 
@@ -383,6 +385,35 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// Free every object of a container that was unlinked while open (F26), whatever handles remain: they become stale.
+        /// A container whose only objects are unlinked counts as empty, so its delete calls this too.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The number of objects freed.</returns>
+        public async Task<int> FreeUnlinkedAsync(string containerId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            Database.Interfaces.IDeferredDeleteMethods? deferred = _Db.DeferredDeletes;
+            int freed = 0;
+            while (deferred != null)
+            {
+                token.ThrowIfCancellationRequested();
+                DeferredDeleteReap reap = await deferred.ReapAsync(DateTimeOffset.UtcNow, _UnlinkedBatch, containerId, null, true, token).ConfigureAwait(false);
+                long bytes = 0;
+                foreach (Extent tomb in reap.Tombstoned)
+                {
+                    await FinishTombstonedAsync(tomb, token).ConfigureAwait(false);
+                    bytes += tomb.SizeBytes;
+                }
+                if (reap.Tombstoned.Count == 0) break;
+                freed += reap.Tombstoned.Count;
+                FileDataTelemetry.RecordDeferredFreed(_ReasonContainer, reap.Tombstoned.Count, bytes);
+            }
+            return freed;
+        }
+
+        /// <summary>
         /// Delete every object in a container.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>
@@ -416,6 +447,9 @@ namespace PepperX.Core.Services
                     }
                 }
 
+                // F26: objects unlinked while open go with their container, whatever handles remain (they become stale).
+                await FreeUnlinkedAsync(containerId, token).ConfigureAwait(false);
+
                 // A versioned container's deletes above left noncurrent versions and delete markers; they go too.
                 await PurgeVersionsAsync(containerId, token).ConfigureAwait(false);
                 // What FLUSHDB deleted may still be there.
@@ -447,6 +481,7 @@ namespace PepperX.Core.Services
         private async Task<ExtentCurrentDeleteResult> DeleteCurrentCoreAsync(string containerId, string? containerName, string key, bool liveOnly, bool alwaysMarker, CancellationToken token, ObjectWriteCondition? condition = null)
         {
             ExtentCurrentDeleteResult result = await DeleteTombstoneAsync(containerId, key, liveOnly, alwaysMarker, token, condition).ConfigureAwait(false);
+            if (result.Deferred) FileDataTelemetry.RecordDeferred();
             if ((result.Found || result.Marker != null) && _Events != null && _Events.Active)
             {
                 string name = containerName ?? (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;

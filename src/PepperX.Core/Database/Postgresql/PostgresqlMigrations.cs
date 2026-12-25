@@ -245,7 +245,10 @@ namespace PepperX.Core.Database.Postgresql
 
                 // FILE_PROTOCOLS_PLAN.md FP5.1 and FP13.1. New tables only: file protocol state (NFS and SMB) held cluster-wide (F11).
                 new SchemaMigration(25, "File protocol state: instances, clients, opens, share reservations, locks, caching grants, grace", FileProtocolState()),
-                new SchemaMigration(PostgresqlNamespaceOpsSchema.MigrationVersion, "Namespace operations: entry cache, file operations, rename, listing walk", PostgresqlNamespaceOpsSchema.Migration())
+                new SchemaMigration(PostgresqlNamespaceOpsSchema.MigrationVersion, "Namespace operations: entry cache, file operations, rename, listing walk", PostgresqlNamespaceOpsSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP3.11 (F26). Additive: the deferred-delete table, the 'Unlinked' row index, and the deferral functions.
+                new SchemaMigration(PostgresqlDeferredDeleteSchema.MigrationVersion, "Unlink while open: deferred deletes keyed by object ID", PostgresqlDeferredDeleteSchema.Migration())
             };
         }
 

@@ -180,6 +180,12 @@ namespace PepperX.Server
         public FileStateService? FileState { get; private set; }
 
         /// <summary>
+        /// Open handles by object ID and unlink while open (FILE_PROTOCOLS_PLAN.md F26): the API the NFS and SMB hosts call when
+        /// they open and close objects, and the deferred-delete reaper. Null until started.
+        /// </summary>
+        public FsHandleService? FileHandles { get; private set; }
+
+        /// <summary>
         /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
         /// keeps them it refuses every operation.
         /// </summary>
@@ -383,6 +389,9 @@ namespace PepperX.Server
             _Compactor = new FileCompactionService(_Db, _Storage, writes, _Settings, _Logging);
             writes.PieceListCommitted = _Compactor.Enqueue;
             _Compactor.Start();
+            // F26: open handles by object ID, and the reaper that frees objects unlinked while open after their last close.
+            FileHandles = new FsHandleService(_Db, deletes, _Settings, _NodeId, _FileData, null, _Logging);
+            FileHandles.Start();
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
             ContainerService containers = new ContainerService(_Db, _Storage, deletes, _Cache) { Files = _Settings.Files };
             SearchService search = new SearchService(_Db);
@@ -627,6 +636,8 @@ namespace PepperX.Server
 
             _Sweeper?.Dispose();
             _Compactor?.Dispose();
+            FileHandles?.Dispose();
+            FileHandles = null;
             _FileData?.Dispose();
             _ManifestWriter?.Dispose();
             _Retention?.Dispose();

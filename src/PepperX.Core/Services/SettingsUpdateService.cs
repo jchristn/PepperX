@@ -398,6 +398,8 @@ namespace PepperX.Core.Services
             if (u.FilesWriteBackMaxAgeMs.HasValue) Range("FilesWriteBackMaxAgeMs", u.FilesWriteBackMaxAgeMs.Value, Settings.FilesSettings.MinWriteBackAgeMs, Settings.FilesSettings.MaxWriteBackAgeMs);
             if (u.FilesCompactionMaxBytesPerSecond.HasValue) Range("FilesCompactionMaxBytesPerSecond", u.FilesCompactionMaxBytesPerSecond.Value, 0L, Settings.FilesSettings.MaxCompactionBytesPerSecond);
             if (u.FilesLockLeaseSeconds.HasValue) Range("FilesLockLeaseSeconds", u.FilesLockLeaseSeconds.Value, Settings.FilesSettings.MinLockLeaseSeconds, Settings.FilesSettings.MaxLockLeaseSeconds);
+            if (u.FilesDeferredDeleteIntervalSeconds.HasValue) Range("FilesDeferredDeleteIntervalSeconds", u.FilesDeferredDeleteIntervalSeconds.Value, Settings.FilesSettings.MinDeferredDeleteIntervalSeconds, Settings.FilesSettings.MaxDeferredDeleteIntervalSeconds);
+            if (u.FilesDeferredDeleteBatchSize.HasValue) Range("FilesDeferredDeleteBatchSize", u.FilesDeferredDeleteBatchSize.Value, Settings.FilesSettings.MinDeferredDeleteBatchSize, Settings.FilesSettings.MaxDeferredDeleteBatchSize);
             if (u.NfsGracePeriodSeconds.HasValue) Range("NfsGracePeriodSeconds", u.NfsGracePeriodSeconds.Value, Settings.NfsSettings.MinGracePeriodSeconds, Settings.NfsSettings.MaxGracePeriodSeconds);
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
@@ -613,6 +615,10 @@ namespace PepperX.Core.Services
             // The file protocol state service reads these on every renewal and janitor pass.
             Add(u.FilesLockLeaseSeconds.HasValue, "Files.LockLeaseSeconds", true, live, restart);
             Add(u.NfsGracePeriodSeconds.HasValue, "Nfs.GracePeriodSeconds", true, live, restart);
+
+            // The deferred-delete reaper (F26) reads these on every pass.
+            Add(u.FilesDeferredDeleteIntervalSeconds.HasValue, "Files.DeferredDeleteIntervalSeconds", true, live, restart);
+            Add(u.FilesDeferredDeleteBatchSize.HasValue, "Files.DeferredDeleteBatchSize", true, live, restart);
 
             // Between an empty list and one with entries lies a different shape of cluster, which only a start can build.
             Add(u.DistributedSeeds != null, "Storage.Distributed.Seeds", durable && u.DistributedSeeds?.Count > 0 && _RunningWithSeeds, live, restart);

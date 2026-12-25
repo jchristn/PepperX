@@ -20,7 +20,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     /// create increments, tombstone decrements, replace applies the byte delta, and purge does not change
     /// them.
     /// </summary>
-    public sealed class PostgresqlExtentMethods : IExtentMethods
+    public sealed partial class PostgresqlExtentMethods : IExtentMethods
     {
         #region Private-Members
 
@@ -158,7 +158,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
             }
-            if (containerId == null || key == null) return null;
+            // F26: an object unlinked while open has no 'Active' row and is read through its nameless one.
+            if (containerId == null || key == null) return await ReadUnlinkedByObjectIdAsync(objectId, token).ConfigureAwait(false);
             Extent? extent = await ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
             return extent != null && extent.ObjectId == objectId ? extent : null;
         }
@@ -255,7 +256,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
+        public Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
+        {
+            return MarkDeletingAsync(containerId, key, liveOnly, false, token);
+        }
+
+        // deferOpen (F26): an object a file client holds open (a row of fs_opens names it) becomes 'Unlinked' instead of
+        // 'Deleting', with its deferred delete recorded in the same statement; the caller must not reclaim it.
+        private async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, bool deferOpen, CancellationToken token)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
@@ -272,9 +280,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
                     batch.BatchCommands.Add(advisory);
 
-                    NpgsqlBatchCommand tombstone = new NpgsqlBatchCommand(
-                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active'" +
-                        (liveOnly ? " AND " + _Live : "") + " RETURNING " + KeyedColumns + ";");
+                    NpgsqlBatchCommand tombstone = new NpgsqlBatchCommand(TombstoneSql(liveOnly, deferOpen));
                     tombstone.Parameters.AddWithValue("cid", containerId);
                     tombstone.Parameters.Add(PostgresqlKeys.Param("key", key));
                     batch.BatchCommands.Add(tombstone);
@@ -427,16 +433,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 Extent? removed = await MarkDeletingConditionalAsync(containerId, key, liveOnly, condition, token).ConfigureAwait(false);
                 if (removed == null) return result;
                 result.Found = true;
-                result.Reclaimed.Add(removed);
+                result.Deferred = removed.State == ExtentStateEnum.Unlinked;
+                if (!result.Deferred) result.Reclaimed.Add(removed);
                 return result;
             }
 
             if (!PostgresqlVersioning.IsVersioned(versioning))
             {
-                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, true, token).ConfigureAwait(false);
                 if (tomb == null) return result;
                 result.Found = true;
-                result.Reclaimed.Add(tomb);
+                result.Deferred = tomb.State == ExtentStateEnum.Unlinked;
+                if (!result.Deferred) result.Reclaimed.Add(tomb);
                 return result;
             }
 
@@ -1650,10 +1658,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await LockKeyAsync(connection, tx, containerId, key, condition, false, token).ConfigureAwait(false);
 
                 Extent? extent = null;
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                    "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active'" +
-                    (liveOnly ? " AND " + _Live : "") + " RETURNING " + KeyedColumns + ";",
-                    connection, tx))
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(TombstoneSql(liveOnly, true), connection, tx))
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("key", key));

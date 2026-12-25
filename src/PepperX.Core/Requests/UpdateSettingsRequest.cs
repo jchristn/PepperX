@@ -451,6 +451,16 @@ namespace PepperX.Core.Requests
         public int? FilesLockLeaseSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.DeferredDeleteIntervalSeconds</c>: 1 to 3600. Live (next reaper pass).
+        /// </summary>
+        public int? FilesDeferredDeleteIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DeferredDeleteBatchSize</c>: 1 to 10000. Live.
+        /// </summary>
+        public int? FilesDeferredDeleteBatchSize { get; set; } = null;
+
+        /// <summary>
         /// <c>Nfs.GracePeriodSeconds</c>: 15 to 600. Live (grace periods begun afterwards).
         /// </summary>
         public int? NfsGracePeriodSeconds { get; set; } = null;
@@ -671,6 +681,8 @@ namespace PepperX.Core.Requests
             if (FilesWriteBackMaxAgeMs.HasValue) settings.Files.WriteBackMaxAgeMs = FilesWriteBackMaxAgeMs.Value;
             if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;
             if (FilesLockLeaseSeconds.HasValue) settings.Files.LockLeaseSeconds = FilesLockLeaseSeconds.Value;
+            if (FilesDeferredDeleteIntervalSeconds.HasValue) settings.Files.DeferredDeleteIntervalSeconds = FilesDeferredDeleteIntervalSeconds.Value;
+            if (FilesDeferredDeleteBatchSize.HasValue) settings.Files.DeferredDeleteBatchSize = FilesDeferredDeleteBatchSize.Value;
             if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;

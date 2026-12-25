@@ -91,6 +91,11 @@ namespace Test.Shared
         public FsNamespaceService Namespace { get; private set; }
 
         /// <summary>
+        /// Open handles by object ID and unlink while open (F26), on this stack's node, with the system clock.
+        /// </summary>
+        public FsHandleService Handles { get; private set; }
+
+        /// <summary>
         /// The compactor (FP2.5). Not started: tests compact explicitly.
         /// </summary>
         public FileCompactionService Compactor { get; private set; }
@@ -154,6 +159,7 @@ namespace Test.Shared
             if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushObjectAsync;
             FileData = new FileDataService(db, storage, writes, settings, null, nodeId);
             Namespace = new FsNamespaceService(db, writes, deletes, settings);
+            Handles = new FsHandleService(db, deletes, settings, nodeId, FileData);
             Compactor = new FileCompactionService(db, storage, writes, settings);
             writes.PieceListCommitted = Compactor.Enqueue;
         }
@@ -292,6 +298,7 @@ namespace Test.Shared
         public void Dispose()
         {
             Compactor.Dispose();
+            Handles.Dispose();
             FileData.Dispose();
             Sweeper.Dispose();
             Events.Dispose();

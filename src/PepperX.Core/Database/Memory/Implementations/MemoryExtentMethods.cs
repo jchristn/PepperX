@@ -20,7 +20,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     /// expired entry met on any access path is removed on the spot (lazy expiry) and reported once through
     /// <see cref="MemoryStore.EntryRemoved"/>.
     /// </summary>
-    public sealed class MemoryExtentMethods : IExtentMethods
+    public sealed partial class MemoryExtentMethods : IExtentMethods
     {
         #region Private-Members
 
@@ -95,6 +95,9 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Extent? hinted = await ReadActiveAsync(hint.ContainerId, hint.Key, token).ConfigureAwait(false);
                 if (hinted != null && hinted.ObjectId == objectId) return hinted;
             }
+            // F26: an object unlinked while open has no name and is read through its unlinked row.
+            Extent? unlinked = _Store.Unlinked.GetRow(objectId);
+            if (unlinked != null) return unlinked;
             // The hint is stale (a rename moved the object without a commit under its ID): look through the entries.
             foreach (MemoryContainer container in _Store.GetContainers())
             {
@@ -562,21 +565,19 @@ namespace PepperX.Core.Database.Memory.Implementations
                     RequireCondition(entry, key, condition);
                     if (entry == null) return result;
                     if (liveOnly && _Store.ExpireIfDue(container, entry)) return result;
-                    Extent? tomb = _Store.TombstoneEntry(container, entry);
-                    if (tomb == null) return result;
-                    result.Found = true;
-                    result.Reclaimed.Add(tomb);
-                    return result;
+                    return RemoveOrUnlink(container, entry, result);
                 }
             }
 
             if (!container.IsVersioned())
             {
-                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
-                if (tomb == null) return result;
-                result.Found = true;
-                result.Reclaimed.Add(tomb);
-                return result;
+                using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
+                {
+                    MemoryEntry? entry = _Store.GetEntryIncludingExpired(container, key);
+                    if (entry == null) return result;
+                    if (liveOnly && _Store.ExpireIfDue(container, entry)) return result;
+                    return RemoveOrUnlink(container, entry, result);
+                }
             }
 
             using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
@@ -951,7 +952,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (entry != null && !entry.Removed) return entry.ToExtent();
             MemoryVersion? version = _Store.GetVersionById(id);
             if (version != null && !version.Dropped) return VersionExtent(version);
-            return _Store.GetTombstone(id);
+            return _Store.GetTombstone(id) ?? _Store.Unlinked.GetRowById(id);
         }
 
         /// <summary>

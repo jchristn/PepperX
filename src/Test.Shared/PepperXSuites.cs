@@ -154,6 +154,8 @@ namespace Test.Shared
                     TestTarget.Retarget(UnifiedStorageSuite.Build(), TestTargetEnum.Memory),
                     FsNamespaceSuite.Build(),
                     TestTarget.Retarget(FsNamespaceSuite.Build(), TestTargetEnum.Memory, FsNamespaceSuite.MemorySkips),
+                    FsUnlinkSuite.Build(),
+                    TestTarget.Retarget(FsUnlinkSuite.Build(), TestTargetEnum.Memory, FsUnlinkSuite.MemorySkips),
                     ListingOrderSuite.Build(),
                     TestTarget.Retarget(ListingOrderSuite.Build(), TestTargetEnum.Memory),
                     ContentReferenceSuite.Build(),

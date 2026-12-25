@@ -629,6 +629,10 @@ namespace PepperX.Core.Services
                     if (live + versions > 0 && !force) throw new ContainerNotEmptyException(name, live + versions);
                     await _DeleteService.BulkDeleteContainerAsync(container.Id, token).ConfigureAwait(false);
                 }
+                else
+                {
+                    await _DeleteService.FreeUnlinkedAsync(container.Id, token).ConfigureAwait(false);
+                }
 
                 // Purge in-progress multipart uploads (rows + staged parts) so their foreign key does not block
                 // the container delete. The staged blobs are removed best-effort; the janitor reclaims any that

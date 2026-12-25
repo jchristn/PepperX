@@ -238,6 +238,8 @@ namespace PepperX.Core.Settings
             settings.Files.WriteBackMaxAgeMs = OverrideInt("PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS", settings.Files.WriteBackMaxAgeMs);
             settings.Files.CompactionMaxBytesPerSecond = OverrideLong("PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND", settings.Files.CompactionMaxBytesPerSecond);
             settings.Files.LockLeaseSeconds = OverrideInt("PEPPERX_FILES_LOCK_LEASE_SECONDS", settings.Files.LockLeaseSeconds);
+            settings.Files.DeferredDeleteIntervalSeconds = OverrideInt("PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS", settings.Files.DeferredDeleteIntervalSeconds);
+            settings.Files.DeferredDeleteBatchSize = OverrideInt("PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE", settings.Files.DeferredDeleteBatchSize);
             settings.Nfs.GracePeriodSeconds = OverrideInt("PEPPERX_NFS_GRACE_PERIOD_SECONDS", settings.Nfs.GracePeriodSeconds);
             settings.Storage.PendingExtentTimeoutSeconds = OverrideInt("PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS", settings.Storage.PendingExtentTimeoutSeconds);
             settings.Storage.VersionRetentionSweepIntervalSeconds = OverrideInt("PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS", settings.Storage.VersionRetentionSweepIntervalSeconds);

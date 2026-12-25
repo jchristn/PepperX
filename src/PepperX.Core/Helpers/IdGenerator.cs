@@ -135,6 +135,15 @@ namespace PepperX.Core.Helpers
         }
 
         /// <summary>
+        /// Generate the key of an open handle (prefix <c>hdl_</c>, FILE_PROTOCOLS_PLAN.md F26).
+        /// </summary>
+        /// <returns>Handle key.</returns>
+        public static string GenerateHandleId()
+        {
+            return _Generator.GenerateKSortable(Constants.HandleIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
         /// Generate a request history entry identifier (prefix <c>req_</c>).
         /// </summary>
         /// <returns>Request history identifier.</returns>

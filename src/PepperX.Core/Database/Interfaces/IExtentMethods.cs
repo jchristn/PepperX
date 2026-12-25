@@ -334,6 +334,22 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// Commit a new version of an object that has no name because its last name went while a file client held it open
+        /// (FILE_PROTOCOLS_PLAN.md F26): the object's <see cref="ExtentStateEnum.Unlinked"/> row is replaced by
+        /// <paramref name="newExtent"/>, also unlinked, and the old row is tombstoned for the caller to finish. No name, event,
+        /// counter, or version history changes. Added in 0.7.0 with a default implementation that refuses.
+        /// </summary>
+        /// <param name="newExtent">The new row, in state <see cref="ExtentStateEnum.Unlinked"/>, of the same object.</param>
+        /// <param name="currentId">Row ID of the unlinked version the change was made over.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The tombstoned old row's ID in <see cref="ExtentReplaceResult.ReclaimedIds"/>.</returns>
+        /// <exception cref="PepperX.Core.Exceptions.ConcurrentModificationException">The unlinked row is no longer <paramref name="currentId"/> (another commit, or the object was freed).</exception>
+        Task<ExtentReplaceResult> ReplaceUnlinkedAsync(Extent newExtent, string currentId, CancellationToken token = default)
+        {
+            throw new NotSupportedException("This metadata driver cannot commit to an unlinked object.");
+        }
+
+        /// <summary>
         /// Allocate an object ID from the cluster-wide sequence (FILE_PROTOCOLS_PLAN.md, "Identity"). Added in 0.7.0 with a
         /// default implementation that returns 0 (the row allocates one when it is inserted).
         /// </summary>

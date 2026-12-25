@@ -61,6 +61,11 @@ namespace PepperX.Core
         public const string LeaseIdPrefix = "lse_";
 
         /// <summary>
+        /// Prefix of an open handle a file protocol host records (FILE_PROTOCOLS_PLAN.md F26).
+        /// </summary>
+        public const string HandleIdPrefix = "hdl_";
+
+        /// <summary>
         /// Identifier prefix for request history entries.
         /// </summary>
         public const string RequestHistoryIdPrefix = "req_";

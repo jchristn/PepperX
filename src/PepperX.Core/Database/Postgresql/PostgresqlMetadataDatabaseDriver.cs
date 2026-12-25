@@ -160,6 +160,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc />
         public INamespaceMethods? Namespace => _Namespace;
 
+        /// <inheritdoc />
+        public IDeferredDeleteMethods? DeferredDeletes => _DeferredDeletes;
+
         #endregion
 
         #region Private-Members
@@ -199,6 +202,7 @@ namespace PepperX.Core.Database.Postgresql
         private PostgresqlKeyRenameMethods? _KeyRenames;
         private readonly EntryCache _EntryCache = new EntryCache();
         private PostgresqlNamespaceMethods? _Namespace;
+        private PostgresqlDeferredDeleteMethods? _DeferredDeletes;
         private bool _Disposed;
 
         #endregion
@@ -276,6 +280,7 @@ namespace PepperX.Core.Database.Postgresql
             _StorageConversion = new PostgresqlStorageConversionMethods(_DataSource);
             _KeyRenames = new PostgresqlKeyRenameMethods(_DataSource);
             _Namespace = new PostgresqlNamespaceMethods(_DataSource);
+            _DeferredDeletes = new PostgresqlDeferredDeleteMethods(_DataSource);
 
             _Logging?.Info(_Header + "initialized");
         }
