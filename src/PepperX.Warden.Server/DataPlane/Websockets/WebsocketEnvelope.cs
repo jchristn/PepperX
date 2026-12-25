@@ -179,6 +179,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             request.KeyBase64 = Take(obj, "KeyBase64");
             request.VersionId = Take(obj, "VersionId");
             request.Body = Take(obj, "Body");
+            request.DataBase64 = Take(obj, "DataBase64");
 
             // A delete naming a version (in the envelope or its body, whatever the spelling) removes it for good (D3).
             JsonObject? body = request.Body as JsonObject;
@@ -205,6 +206,7 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
             if (request.KeyBase64 != null) envelope["KeyBase64"] = Detach(request.KeyBase64);
             if (request.VersionId != null) envelope["VersionId"] = Detach(request.VersionId);
             if (request.Body != null) envelope["Body"] = Detach(request.Body);
+            if (request.DataBase64 != null) envelope["DataBase64"] = Detach(request.DataBase64);
             return envelope;
         }
 

@@ -551,6 +551,7 @@ namespace PepperX.Server
                 _WsHandler.Backups = Backups;
                 _WsHandler.Snapshots = ContainerSnapshots;
                 _WsHandler.Storage = StorageAdmin;
+                _WsHandler.Files = FileSystem;
                 _WsHandler.Memory = MemoryAdmin;
                 _WsHandler.Mode = _Mode;
                 _WsHandler.AttachAnalytics(analyticsHost);

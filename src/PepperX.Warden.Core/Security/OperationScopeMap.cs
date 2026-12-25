@@ -934,6 +934,17 @@ namespace PepperX.Warden.Core.Security
             d["RebalancePlanCancel"] = SystemOnly("RebalancePlanCancel", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["RebalancePlanRetry"] = SystemOnly("RebalancePlanRetry", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["RebalanceMoveList"] = SystemOnly("StorageRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["FileResolve"] = Authorized("FileResolve", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["FileObjectRead"] = Authorized("FileObjectRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["FileAttributesUpdate"] = Authorized("FileAttributesUpdate", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["FileEntryList"] = Authorized("FileEntryEnumerate", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["FileEntryCreate"] = Authorized("FileEntryCreate", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
+            d["FileEntryDelete"] = Authorized("FileEntryDelete", ResourceTypeEnum.Object, OperationTypeEnum.Delete, "container");
+            d["FileRename"] = Authorized(FileRenameRequestType, ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["FileLink"] = Authorized("FileLink", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
+            d["FileDataRead"] = Authorized("FileDataRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
+            d["FileDataWrite"] = Authorized("FileDataWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
+            d["FileCommit"] = Authorized("FileCommit", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["Subscribe"] = Authorized("ChannelSubscribe", ResourceTypeEnum.Channel, OperationTypeEnum.Read);
             d["Unsubscribe"] = AuthenticatedOnly("ChannelUnsubscribe");
             d["Command"] = Payload("Command", "container");

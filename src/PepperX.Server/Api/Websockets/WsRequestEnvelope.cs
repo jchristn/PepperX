@@ -62,6 +62,11 @@ namespace PepperX.Server.Api.Websockets
         /// </summary>
         public object? Body { get; set; } = null;
 
+        /// <summary>
+        /// Bytes for a <c>FileDataWrite</c>, in standard base64 (FP6.6). Bounded by Websocket.MaxMessageBytes.
+        /// </summary>
+        public string? DataBase64 { get; set; } = null;
+
         #endregion
 
         #region Internal-Members

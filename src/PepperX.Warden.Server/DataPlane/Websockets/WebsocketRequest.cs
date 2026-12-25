@@ -59,6 +59,11 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
         public JsonNode? Body { get; set; } = null;
 
         /// <summary>
+        /// The envelope's <c>DataBase64</c> (the bytes of a <c>FileDataWrite</c>, FP6.6), detached, or null.
+        /// </summary>
+        public JsonNode? DataBase64 { get; set; } = null;
+
+        /// <summary>
         /// The body as an object: the body itself, or a new empty object (stored) when the body is absent or null.
         /// </summary>
         /// <returns>The object, or null when the body is present but not an object.</returns>

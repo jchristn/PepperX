@@ -430,6 +430,61 @@ namespace PepperX.Server.Api.Websockets
         /// <summary>
         /// List the moves of rebalance plan <c>Key</c> (<c>POST .../rebalance/plans/{id}/moves/enumerate</c>). Body (optional): the query.
         /// </summary>
-        RebalanceMoveList
+        RebalanceMoveList,
+
+        /// <summary>
+        /// Resolve a path in <c>Container</c> (<c>GET .../fs/resolve</c>). Body: <c>{ Path, PathBase64, FollowSymlinks }</c>.
+        /// </summary>
+        FileResolve,
+
+        /// <summary>
+        /// Read an object's attributes (<c>GET .../fs/objects/{id}</c>). Body: <c>{ ObjectId }</c>; ObjectId may be "root".
+        /// </summary>
+        FileObjectRead,
+
+        /// <summary>
+        /// Change attributes, truncate, or extend (<c>PATCH .../fs/objects/{id}</c>). Body: <c>{ ObjectId, IfMatch, ...FileAttributesUpdate }</c>.
+        /// </summary>
+        FileAttributesUpdate,
+
+        /// <summary>
+        /// List a folder by page (<c>POST .../fs/objects/{id}/entries/enumerate</c>). Body: <c>{ ObjectId, ...FileEntryQuery }</c>.
+        /// </summary>
+        FileEntryList,
+
+        /// <summary>
+        /// Create a file, folder, or link (<c>POST .../fs/objects/{id}/entries</c>). Body: <c>{ ObjectId, ...FileEntryCreateRequest }</c>. 201, or 200 for an existing entry when not exclusive.
+        /// </summary>
+        FileEntryCreate,
+
+        /// <summary>
+        /// Remove a name (<c>DELETE .../fs/objects/{id}/entries</c>). Body: <c>{ ObjectId, Name, NameBase64, ExpectKind }</c>. 204.
+        /// </summary>
+        FileEntryDelete,
+
+        /// <summary>
+        /// Rename or move a name (<c>POST .../fs/rename</c>). Body: the rename request.
+        /// </summary>
+        FileRename,
+
+        /// <summary>
+        /// Give a file another name (<c>POST .../fs/link</c>). Body: the link request. 201.
+        /// </summary>
+        FileLink,
+
+        /// <summary>
+        /// Read bytes (<c>GET .../fs/objects/{id}/data</c>). Body: <c>{ ObjectId, Offset, Count }</c>; the bytes come back in the response's <c>DataBase64</c>, and <c>Result.Eof</c> is true at the end of the file.
+        /// </summary>
+        FileDataRead,
+
+        /// <summary>
+        /// Write bytes at an offset (<c>PUT .../fs/objects/{id}/data</c>). Body: <c>{ ObjectId, Offset, Stable, IfMatch }</c>; the bytes in the request envelope's <c>DataBase64</c>.
+        /// </summary>
+        FileDataWrite,
+
+        /// <summary>
+        /// Commit buffered writes (<c>POST .../fs/objects/{id}/commit</c>). Body: <c>{ ObjectId }</c>.
+        /// </summary>
+        FileCommit
     }
 }

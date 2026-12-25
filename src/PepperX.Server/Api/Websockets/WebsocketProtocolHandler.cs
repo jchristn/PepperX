@@ -58,6 +58,11 @@ namespace PepperX.Server.Api.Websockets
         public StorageAdminServices? Storage { get; set; } = null;
 
         /// <summary>
+        /// The node filesystem API (FP6.6), or null when the node offers none; the File operations then answer 501.
+        /// </summary>
+        public FileSystemApiService? Files { get; set; } = null;
+
+        /// <summary>
         /// Memory surface for the <c>Memory</c>, <c>MemoryTopKeys</c>, and <c>MemoryUpdate</c> operations (M14-02),
         /// set by the host before <c>Start</c>; null answers them with 501.
         /// </summary>
@@ -417,6 +422,12 @@ namespace PepperX.Server.Api.Websockets
         private async Task<WsResponseEnvelope> DispatchAsync(Guid clientGuid, WsRequestEnvelope request)
         {
             CancellationToken ct = CancellationToken.None;
+
+            if (WsFileOperations.Handles(request.Operation))
+            {
+                if (Files == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "The filesystem API is not available on this node.");
+                return await new WsFileOperations(Files, _Serializer, _Settings.MaxMessageBytes).DispatchAsync(request, ct).ConfigureAwait(false);
+            }
 
             switch (request.Operation)
             {
