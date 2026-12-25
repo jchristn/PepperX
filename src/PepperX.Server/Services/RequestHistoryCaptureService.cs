@@ -159,6 +159,9 @@ namespace PepperX.Server.Services
             // The raw settings document carries credentials (database password, storage keys); its bodies are
             // never captured, whatever ExcludeBodyPaths says (M13-06).
             if (path.TrimEnd('/').EndsWith("/admin/settings/raw", StringComparison.OrdinalIgnoreCase)) return true;
+
+            // An SMB account's password is in the request that sets it and in the answer that generates it.
+            if (Uri.UnescapeDataString(path).Contains("/admin/smb/accounts", StringComparison.OrdinalIgnoreCase)) return true;
             foreach (Regex pattern in _ExcludeBodyPatterns)
             {
                 if (pattern.IsMatch(path)) return true;

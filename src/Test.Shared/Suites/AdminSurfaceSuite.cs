@@ -229,7 +229,8 @@ namespace Test.Shared.Suites
                     Check.True(settings.GetProperty("RequestHistoryMemoryMaxEntries").GetInt32() > 0, "ring size");
                     Check.Equal(0, settings.GetProperty("AppliedLive").GetArrayLength(), "nothing applied on a GET");
                     string raw = settings.GetRawText();
-                    Check.False(raw.Contains("pepperx_test", StringComparison.Ordinal) && raw.Contains("Password", StringComparison.Ordinal), "no database password");
+                    List<string> passwords = StringsNamed(settings, "password");
+                    Check.True(passwords.Count == 0, "no password value: " + String.Join(", ", passwords));
                 }),
 
                 Case("T-API-12", "Settings PUT applies notification flags and structured caps live and reports restart-only fields", skip, async ct =>
@@ -597,7 +598,7 @@ namespace Test.Shared.Suites
                     Check.True(schemas.GetProperty("ServerSettingsResponse").GetProperty("properties").TryGetProperty("AppliedLive", out _), "AppliedLive documented");
                 }),
 
-                Case("T-API-60", "Request history captures the new routes and never the raw settings body", skip, async ct =>
+                Case("T-API-60", "Request history captures the new routes and never the raw settings body or an SMB account's password", skip, async ct =>
                 {
                     await using (RestTestServer server = await StartAsync(null, ct))
                     {
@@ -606,6 +607,8 @@ namespace Test.Shared.Suites
                         await SendJsonAsync(server, HttpMethod.Put, "/v1.0/admin/settings", "{\"MaxRenderMembers\":2222}", 200, ct);
                         HttpResponseMessage raw = await server.Client.GetAsync("/v1.0/admin/settings/raw", ct);
                         Check.Equal(200, (int)raw.StatusCode, "raw settings read");
+                        await SendJsonAsync(server, HttpMethod.Post, "/v1.0/admin/smb/accounts", "{\"Name\":\"histuser\",\"Password\":\"history-secret-1\"}", 201, ct);
+                        await SendJsonAsync(server, HttpMethod.Put, "/v1.0/admin/smb/accounts/histuser/password", "{\"Password\":\"history-secret-2\"}", 200, ct);
 
                         Dictionary<string, JsonElement> found = new Dictionary<string, JsonElement>();
                         bool all = await TestWait.UntilAsync(async () =>
@@ -614,7 +617,8 @@ namespace Test.Shared.Suites
                             found.Clear();
                             foreach (JsonElement e in Entries(list)) found[e.GetProperty("Method").GetString() + " " + e.GetProperty("Path").GetString()] = e.Clone();
                             return found.ContainsKey("GET /v1.0/admin/memory") && found.ContainsKey("GET /v1.0/admin/memory/top-keys")
-                                && found.ContainsKey("PUT /v1.0/admin/settings") && found.ContainsKey("GET /v1.0/admin/settings/raw");
+                                && found.ContainsKey("PUT /v1.0/admin/settings") && found.ContainsKey("GET /v1.0/admin/settings/raw")
+                                && found.ContainsKey("POST /v1.0/admin/smb/accounts") && found.ContainsKey("PUT /v1.0/admin/smb/accounts/histuser/password");
                         }, ct);
                         Check.True(all, "every route captured: " + String.Join(", ", found.Keys));
 
@@ -623,6 +627,12 @@ namespace Test.Shared.Suites
                         JsonElement rawEntry = await GetJsonAsync(server, "/v1.0/api/request-history/" + found["GET /v1.0/admin/settings/raw"].GetProperty("Id").GetString(), 200, ct);
                         Check.Equal(String.Empty, Text(rawEntry, "ResponseBody"), "raw settings response body never captured");
                         Check.Equal(200, rawEntry.GetProperty("StatusCode").GetInt32(), "the raw read itself is recorded");
+                        foreach (string call in new string[] { "POST /v1.0/admin/smb/accounts", "PUT /v1.0/admin/smb/accounts/histuser/password" })
+                        {
+                            JsonElement account = await GetJsonAsync(server, "/v1.0/api/request-history/" + found[call].GetProperty("Id").GetString(), 200, ct);
+                            Check.Equal(String.Empty, Text(account, "RequestBody"), call + ": request body never captured");
+                            Check.Equal(String.Empty, Text(account, "ResponseBody"), call + ": response body never captured");
+                        }
                     }
                 }),
 
@@ -735,6 +745,26 @@ namespace Test.Shared.Suites
             char[] chars = (text ?? String.Empty).ToCharArray();
             Array.Sort(chars);
             return new string(chars);
+        }
+
+        // Names (never values) of the non-empty string properties whose name contains the word, at any depth.
+        private static List<string> StringsNamed(JsonElement element, string word)
+        {
+            List<string> found = new List<string>();
+            if (element.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in element.EnumerateArray()) found.AddRange(StringsNamed(item, word));
+            }
+            else if (element.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    if (property.Value.ValueKind != JsonValueKind.String) found.AddRange(StringsNamed(property.Value, word));
+                    else if (property.Name.Contains(word, StringComparison.OrdinalIgnoreCase) && !String.IsNullOrEmpty(property.Value.GetString())) found.Add(property.Name);
+                }
+            }
+
+            return found;
         }
 
         private static string Text(JsonElement e, string property)

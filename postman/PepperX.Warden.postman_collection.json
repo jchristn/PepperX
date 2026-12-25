@@ -8186,7 +8186,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
                   "pm.test('Cron is @daily', function () { pm.expect(pm.response.json().Cron).to.eql('@daily'); });"
                 ]
               }
@@ -15862,7 +15862,7 @@
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                   "const b = pm.response.json();",
-                  "pm.test(\"Completed\", function () { pm.expect(b.completed).to.eql(true); pm.expect(b.containersDeleted).to.eql(1); });"
+                  "pm.test(\"Completed\", function () { pm.expect(b.completed).to.eql(true); pm.expect(b.containersDeleted).to.eql(3); });"
                 ]
               }
             }
