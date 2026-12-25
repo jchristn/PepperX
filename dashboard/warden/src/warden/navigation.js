@@ -78,6 +78,8 @@ export const NAV_GROUPS = [
           tab('rolePermissions', 'role-permissions', TENANT_ADMIN, { tenantScoped: true }),
           tab('assignments', 'assignments', TENANT_ADMIN, { tenantScoped: true }),
           tab('effectivePermissions', 'effective-permissions', 'any'),
+          // FP9: the tenant's NFS settings and Kerberos realms. A new page, so no old URL.
+          tab('fileProtocols', 'file-protocols', TENANT_ADMIN, { tenantScoped: true, legacy: null }),
         ],
       },
       {

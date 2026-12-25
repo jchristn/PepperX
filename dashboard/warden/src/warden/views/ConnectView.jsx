@@ -6,6 +6,8 @@
  * The tenant's own `s3BaseDomain` comes from `GET /v1.0/tenants/{tenantGuid}`; the shared base domains and the signing
  * region from `GET /v1.0/settings`, which only system administrators may read, so anyone else is told that shared
  * domains, if any, come from the administrator. Either read failing leaves the page working in path-style.
+ *
+ * FP9: an NFS card below (`NfsConnect`) shows how to mount the tenant's containers with mutual TLS or Kerberos.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -13,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
+import NfsConnect from '../components/NfsConnect.jsx';
 import S3Connect, { S3DocsLink } from '../components/S3Connect.jsx';
 import { DEFAULT_REGION, S3_DOC_ANCHORS } from '../s3.js';
 
@@ -66,6 +69,7 @@ export default function ConnectView() {
           />
         ) : null}
       </Card>
+      <NfsConnect api={api} tenantId={tenantId} allows={allows} />
     </div>
   );
 }
