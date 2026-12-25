@@ -3,6 +3,7 @@
  */
 
 import { analyticsSettingsUpdateNames, toAnalyticsSettings } from './analytics.js';
+import { nfsSettingsUpdateNames, toNfsSettings } from './nfs-settings.js';
 import { smbSettingsUpdateNames, toSmbSettings } from './smb-settings.js';
 import { readKey } from './keys.js';
 import type {
@@ -758,6 +759,7 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
     },
     analytics: toAnalyticsSettings(d.Analytics),
     smb: toSmbSettings(d.Smb),
+    nfs: toNfsSettings(d.Nfs),
     appliedLive: d.AppliedLive ?? [],
     restartRequired: d.RestartRequired ?? [],
     warnings: d.Warnings ?? [],
@@ -848,6 +850,7 @@ const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
   distributedScrubBytesPerSecond: 'DistributedScrubBytesPerSecond',
   ...analyticsSettingsUpdateNames,
   ...smbSettingsUpdateNames,
+  ...nfsSettingsUpdateNames,
 };
 
 /** The server's name of a setting, from that name or from the field of a {@link SettingsUpdateRequest}. */

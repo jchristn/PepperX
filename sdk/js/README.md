@@ -926,6 +926,18 @@ mounted. Errors: an empty or invalid field is a `PepperXError` with `errorType` 
 names it), a missing container or folder `NotFound` (404), a taken name or `requireTls` without an `Nfs.Tls` certificate
 `Conflict` (409), and a `path` that names a file `NotADirectoryError` (409).
 
+### NFS settings
+
+`ServerSettings.nfs` is the `Nfs` block of the settings: hostname, ports, versions, `tls`, grace period, limits, and
+`proxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
+(`PEPPERX_NFS_FILE_HANDLE_SECRET`). `protocols` lists `NFS` with scheme `nfs`. `updateSettings` takes the fields below.
+`nfsGracePeriodSeconds` applies at once, the others at the next start; an empty string clears a TLS file.
+
+`nfsEnabled`, `nfsHostname`, `nfsPort`, `nfsMountPort`, `nfsLockManagerPort`, `nfsRpcBindPort`, `nfsEnableV3`,
+`nfsEnableV40`, `nfsEnableV41`, `nfsEnableV42`, `nfsTlsPemCertificateFile`, `nfsTlsPemPrivateKeyFile`,
+`nfsTlsRequired`, `nfsGracePeriodSeconds`, `nfsProxyProtocolEnabled`, `nfsTrustedProxies`,
+`nfsProxyProtocolHeaderTimeoutMs`, `nfsMaxConnections`, `nfsMaxIoBytes`.
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see

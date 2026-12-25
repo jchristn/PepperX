@@ -943,6 +943,18 @@ empty or invalid field is a `PepperXError` with `ApiError.BAD_REQUEST` (400; the
 container or folder `NOT_FOUND` (404), a taken name or `require_tls` without an `Nfs.Tls` certificate `CONFLICT` (409), and a
 `path` that names a file `NotADirectoryError` (409).
 
+### NFS settings
+
+`ServerSettings.nfs` is the `Nfs` block of the settings: hostname, ports, versions, `tls`, grace period, limits, and
+`proxy_protocol`. It never holds the file handle secret, which is set only in the controller's environment
+(`PEPPERX_NFS_FILE_HANDLE_SECRET`). `protocols` lists `NFS` with scheme `nfs`. `SettingsUpdateRequest` takes the fields below.
+`nfs_grace_period_seconds` applies at once, the others at the next start; an empty string clears a TLS file.
+
+`nfs_enabled`, `nfs_hostname`, `nfs_port`, `nfs_mount_port`, `nfs_lock_manager_port`, `nfs_rpc_bind_port`,
+`nfs_enable_v3`, `nfs_enable_v40`, `nfs_enable_v41`, `nfs_enable_v42`, `nfs_tls_pem_certificate_file`,
+`nfs_tls_pem_private_key_file`, `nfs_tls_required`, `nfs_grace_period_seconds`, `nfs_proxy_protocol_enabled`,
+`nfs_trusted_proxies`, `nfs_proxy_protocol_header_timeout_ms`, `nfs_max_connections`, `nfs_max_io_bytes`.
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see

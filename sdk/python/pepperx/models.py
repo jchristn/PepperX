@@ -2345,6 +2345,121 @@ class ClusterSettings:
 
 
 @dataclass
+class NfsTlsSettings:
+    """RPC-with-TLS (RFC 9289) for NFS.
+
+    - ``pem_certificate_file``: PEM file with the server certificate and its chain, or None for no TLS
+      (``Nfs.Tls.PemCertificateFile``).
+    - ``pem_private_key_file``: PEM file with the private key, or None when the certificate file holds it
+      (``Nfs.Tls.PemPrivateKeyFile``).
+    - ``required``: Whether connections without TLS are refused (``Nfs.Tls.Required``).
+    - ``configured``: Whether a certificate is configured. Read-only.
+    """
+
+    pem_certificate_file: str | None = None
+    pem_private_key_file: str | None = None
+    required: bool = False
+    configured: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> NfsTlsSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return NfsTlsSettings(
+            pem_certificate_file=data.get("PemCertificateFile"),
+            pem_private_key_file=data.get("PemPrivateKeyFile"),
+            required=bool(data.get("Required", False)),
+            configured=bool(data.get("Configured", False)),
+        )
+
+
+@dataclass
+class ProxyProtocolSettings:
+    """PROXY protocol on a listener: which load balancers may say what a client's address is.
+
+    - ``enabled``: Whether a PROXY protocol header is accepted from the trusted proxies (``ProxyProtocol.Enabled``).
+    - ``trusted_proxies``: Addresses and CIDR ranges that may send a header (``ProxyProtocol.TrustedProxies``).
+    - ``header_timeout_ms``: Milliseconds a header may take to finish once it has started
+      (``ProxyProtocol.HeaderTimeoutMs``).
+    """
+
+    enabled: bool = False
+    trusted_proxies: list[str] = field(default_factory=list)
+    header_timeout_ms: int = 5000
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> ProxyProtocolSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return ProxyProtocolSettings(
+            enabled=bool(data.get("Enabled", False)),
+            trusted_proxies=list(data.get("TrustedProxies") or []),
+            header_timeout_ms=data.get("HeaderTimeoutMs", 5000),
+        )
+
+
+@dataclass
+class NfsSettings:
+    """The ``Nfs`` block of the settings response, without the file handle secret, which the server never shows.
+
+    - ``enabled``: Whether the NFS listeners run (``Nfs.Enabled``).
+    - ``hostname``: Address the listeners bind, ``*`` for every IPv4 address (``Nfs.Hostname``).
+    - ``port``: The port of NFSv3 and every NFSv4 minor version (``Nfs.Port``).
+    - ``mount_port``: The MOUNT port, for NFSv3 clients (``Nfs.MountPort``).
+    - ``lock_manager_port``: The NLM (lock manager) port, for NFSv3 clients (``Nfs.LockManagerPort``).
+    - ``rpc_bind_port``: The rpcbind (portmapper) port, for NFSv3 clients. 0 when it is off (``Nfs.RpcBindPort``).
+    - ``enable_v3``: Whether NFSv3 is served, with MOUNT and NLM (``Nfs.EnableV3``).
+    - ``enable_v40``: Whether NFSv4.0 is served (``Nfs.EnableV40``).
+    - ``enable_v41``: Whether NFSv4.1 is served (``Nfs.EnableV41``).
+    - ``enable_v42``: Whether NFSv4.2 is served (``Nfs.EnableV42``).
+    - ``tls``: RPC-with-TLS (``Nfs.Tls``).
+    - ``grace_period_seconds``: Seconds clients have to reclaim their locks after a controller fails
+      (``Nfs.GracePeriodSeconds``).
+    - ``max_connections``: Most connections at once (``Nfs.MaxConnections``).
+    - ``max_io_bytes``: Largest read and write offered to clients, in bytes (``Nfs.MaxIoBytes``).
+    - ``proxy_protocol``: PROXY protocol from a load balancer (``Nfs.ProxyProtocol``).
+    """
+
+    enabled: bool = False
+    hostname: str = "*"
+    port: int = 2049
+    mount_port: int = 20048
+    lock_manager_port: int = 32803
+    rpc_bind_port: int = 111
+    enable_v3: bool = True
+    enable_v40: bool = True
+    enable_v41: bool = True
+    enable_v42: bool = True
+    tls: NfsTlsSettings = field(default_factory=NfsTlsSettings)
+    grace_period_seconds: int = 90
+    max_connections: int = 1024
+    max_io_bytes: int = 1048576
+    proxy_protocol: ProxyProtocolSettings = field(default_factory=ProxyProtocolSettings)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> NfsSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return NfsSettings(
+            enabled=bool(data.get("Enabled", False)),
+            hostname=data.get("Hostname", "*"),
+            port=data.get("Port", 2049),
+            mount_port=data.get("MountPort", 20048),
+            lock_manager_port=data.get("LockManagerPort", 32803),
+            rpc_bind_port=data.get("RpcBindPort", 111),
+            enable_v3=bool(data.get("EnableV3", True)),
+            enable_v40=bool(data.get("EnableV40", True)),
+            enable_v41=bool(data.get("EnableV41", True)),
+            enable_v42=bool(data.get("EnableV42", True)),
+            tls=NfsTlsSettings.from_wire(data.get("Tls")),
+            grace_period_seconds=data.get("GracePeriodSeconds", 90),
+            max_connections=data.get("MaxConnections", 1024),
+            max_io_bytes=data.get("MaxIoBytes", 1048576),
+            proxy_protocol=ProxyProtocolSettings.from_wire(data.get("ProxyProtocol")),
+        )
+
+
+@dataclass
 class SmbSettings:
     """The ``Smb`` block of the settings response, without the account key.
 
@@ -2436,6 +2551,7 @@ class ServerSettings:
     distributed: DistributedStorageSettings = field(default_factory=DistributedStorageSettings)
     analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
     smb: SmbSettings = field(default_factory=SmbSettings)
+    nfs: NfsSettings = field(default_factory=NfsSettings)
     applied_live: list[str] = field(default_factory=list)
     restart_required: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -2470,6 +2586,7 @@ class ServerSettings:
             distributed=DistributedStorageSettings.from_wire(data.get("Distributed") or {}),
             analytics=AnalyticsSettings.from_wire(data.get("Analytics")),
             smb=SmbSettings.from_wire(data.get("Smb")),
+            nfs=NfsSettings.from_wire(data.get("Nfs")),
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
             warnings=list(data.get("Warnings") or []),
@@ -2545,6 +2662,25 @@ _SETTINGS_UPDATE_FIELDS = {
     "smb_guest_gid": "SmbGuestGid",
     "smb_min_account_password_length": "SmbMinAccountPasswordLength",
     "smb_max_connections": "SmbMaxConnections",
+    "nfs_enabled": "NfsEnabled",
+    "nfs_hostname": "NfsHostname",
+    "nfs_port": "NfsPort",
+    "nfs_mount_port": "NfsMountPort",
+    "nfs_lock_manager_port": "NfsLockManagerPort",
+    "nfs_rpc_bind_port": "NfsRpcBindPort",
+    "nfs_enable_v3": "NfsEnableV3",
+    "nfs_enable_v40": "NfsEnableV40",
+    "nfs_enable_v41": "NfsEnableV41",
+    "nfs_enable_v42": "NfsEnableV42",
+    "nfs_tls_pem_certificate_file": "NfsTlsPemCertificateFile",
+    "nfs_tls_pem_private_key_file": "NfsTlsPemPrivateKeyFile",
+    "nfs_tls_required": "NfsTlsRequired",
+    "nfs_grace_period_seconds": "NfsGracePeriodSeconds",
+    "nfs_proxy_protocol_enabled": "NfsProxyProtocolEnabled",
+    "nfs_trusted_proxies": "NfsTrustedProxies",
+    "nfs_proxy_protocol_header_timeout_ms": "NfsProxyProtocolHeaderTimeoutMs",
+    "nfs_max_connections": "NfsMaxConnections",
+    "nfs_max_io_bytes": "NfsMaxIoBytes",
 }
 
 
@@ -2645,6 +2781,28 @@ class SettingsUpdateRequest:
     smb_guest_gid: int | None = None
     smb_min_account_password_length: int | None = None
     smb_max_connections: int | None = None
+    # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds applies at once, the rest at the
+    # next
+    # start. An empty string clears a TLS file; nfs_rpc_bind_port 0 turns rpcbind off.
+    nfs_enabled: bool | None = None
+    nfs_hostname: str | None = None
+    nfs_port: int | None = None
+    nfs_mount_port: int | None = None
+    nfs_lock_manager_port: int | None = None
+    nfs_rpc_bind_port: int | None = None
+    nfs_enable_v3: bool | None = None
+    nfs_enable_v40: bool | None = None
+    nfs_enable_v41: bool | None = None
+    nfs_enable_v42: bool | None = None
+    nfs_tls_pem_certificate_file: str | None = None
+    nfs_tls_pem_private_key_file: str | None = None
+    nfs_tls_required: bool | None = None
+    nfs_grace_period_seconds: int | None = None
+    nfs_proxy_protocol_enabled: bool | None = None
+    nfs_trusted_proxies: list[str] | None = None
+    nfs_proxy_protocol_header_timeout_ms: int | None = None
+    nfs_max_connections: int | None = None
+    nfs_max_io_bytes: int | None = None
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize the set fields to the server's JSON representation."""
