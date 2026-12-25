@@ -735,24 +735,6 @@ Log:
   ID. F5, F6, F10, and F20 were then answered, and then F7, F8, F9, and F11 (with F13's caching part); that added
   library gates L8 to L11. F13's ports were adopted as the standard defaults. Every decision is now answered. FP0.4 superseded: the library work shipped in 0.3.0.
 
-### FP27. Every long-running backend job on the unified framework
-
-Status: Not started · Depends on: FP3.10 · Size: M
-
-- [ ] FP27.1 Clones, backups, and restores run as jobs; their existing status routes read from the job and keep their
-      contracts.
-- [ ] FP27.2 Container deletes, FLUSHDB and FLUSHALL sweeps, and the tombstone sweeper run as jobs with progress.
-- [ ] FP27.3 Compaction (FP2.5) and the key-renames enumeration run as jobs.
-- [ ] FP27.4 The dashboards, SDKs, and docs show every kind in the one jobs view; per-feature progress views link to it.
-- [ ] FP27.5 `JobKindsSuite`: each kind survives a restart mid-run and completes, in Durable and Memory mode.
-
-Acceptance: every backend operation that outlives its request is visible as a job from start to completion, through
-any controller, after any restart.
-
-Log:
-
-- (none yet)
-
 ### L1. OpenNFS: caller identity in every request
 
 Status: Done (OpenNFS 0.3.0, 2026-12-23) · Depends on: FP0, FP21 · Size: M
@@ -1392,6 +1374,24 @@ what protects it at each step; every walkthrough matches the built product.
 Log:
 
 - 2026-12-23: first draft in design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md
+
+### FP27. Every long-running backend job on the unified framework
+
+Status: Not started · Depends on: FP3.10 · Size: M
+
+- [ ] FP27.1 Clones, backups, and restores run as jobs; their existing status routes read from the job and keep their
+      contracts.
+- [ ] FP27.2 Container deletes, FLUSHDB and FLUSHALL sweeps, and the tombstone sweeper run as jobs with progress.
+- [ ] FP27.3 Compaction (FP2.5) and the key-renames enumeration run as jobs.
+- [ ] FP27.4 The dashboards, SDKs, and docs show every kind in the one jobs view; per-feature progress views link to it.
+- [ ] FP27.5 `JobKindsSuite`: each kind survives a restart mid-run and completes, in Durable and Memory mode.
+
+Acceptance: every backend operation that outlives its request is visible as a job from start to completion, through
+any controller, after any restart.
+
+Log:
+
+- (none yet)
 
 ## Rollout
 
