@@ -34260,7 +34260,7 @@
                       "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
                       "const r = pm.response.json();",
                       "pm.test(\"The ID is prefixed nfx_\", function () { pm.expect(r.Id).to.match(/^nfx_/); });",
-                      "pm.test(\"It exports the container root\", function () { pm.expect(r.ContainerName).to.eql(pm.collectionVariables.replaceIn(\"{{container}}-sharing\")); pm.expect(r.Path).to.eql(\"\"); pm.expect(r.ObjectId).to.eql(0); });",
+                      "pm.test(\"It exports the container root\", function () { pm.expect(r.ContainerName).to.eql(pm.variables.replaceIn(\"{{container}}-sharing\")); pm.expect(r.Path).to.eql(\"\"); pm.expect(r.ObjectId).to.eql(0); });",
                       "pm.test(\"Defaults are applied\", function () { pm.expect(r.Squash).to.eql(\"Root\"); pm.expect(r.AnonymousUid).to.eql(65534); pm.expect(r.AnonymousGid).to.eql(65534); pm.expect(r.RequireTls).to.eql(false); });",
                       "pm.test(\"Warnings is a list\", function () { pm.expect(r.Warnings).to.be.an(\"array\"); });",
                       "pm.collectionVariables.set(\"nfsExportId\", r.Id);",
@@ -34363,7 +34363,7 @@
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const r = pm.response.json();",
                       "pm.test(\"The export matches the prefix\", function () { pm.expect(r.Objects.map(function (e) { return e.Id; })).to.include(pm.collectionVariables.get(\"nfsExportId\")); });",
-                      "pm.test(\"Every export starts with the prefix\", function () { const p = pm.collectionVariables.replaceIn(\"{{container}}-sharing\"); r.Objects.forEach(function (e) { pm.expect(e.Name.indexOf(p)).to.eql(0); }); });"
+                      "pm.test(\"Every export starts with the prefix\", function () { const p = pm.variables.replaceIn(\"{{container}}-sharing\"); r.Objects.forEach(function (e) { pm.expect(e.Name.indexOf(p)).to.eql(0); }); });"
                     ]
                   }
                 }
@@ -34414,7 +34414,7 @@
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const r = pm.response.json();",
                       "pm.test(\"It is the export created\", function () { pm.expect(r.Id).to.eql(pm.collectionVariables.get(\"nfsExportId\")); pm.expect(r.ClientNetworks).to.eql([\"10.0.4.0/24\"]); });",
-                      "pm.test(\"The last client fields are present\", function () { pm.expect(r).to.have.property(\"LastClientAddress\"); pm.expect(r).to.have.property(\"LastClientUtc\"); });"
+                      "pm.test(\"No client has mounted it yet\", function () { pm.expect(r.LastClientAddress == null).to.eql(true); pm.expect(r.LastClientUtc == null).to.eql(true); });"
                     ]
                   }
                 }
@@ -34435,7 +34435,7 @@
                   ],
                   "raw": "{{baseUrl}}/v1.0/admin/nfs/exports/{{nfsExportId}}"
                 },
-                "description": "Reads one export. LastClientAddress and LastClientUtc are the last client that mounted it (null until one has). A missing ID is 404 NotFound."
+                "description": "Reads one export. LastClientAddress and LastClientUtc are the last client that mounted it (left out of the answer until one has). A missing ID is 404 NotFound."
               },
               "response": [],
               "id": "3fda15cb-1055-5b51-8242-9d2e930b1d59"

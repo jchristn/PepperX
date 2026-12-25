@@ -2785,8 +2785,6 @@ curl -X POST http://127.0.0.1:8000/v1.0/admin/nfs/exports -H 'Content-Type: appl
   "AnonymousUid": 65534,
   "AnonymousGid": 65534,
   "RequireTls": false,
-  "LastClientAddress": null,
-  "LastClientUtc": null,
   "CreatedUtc": "2026-12-25T10:00:00.0000000Z",
   "LastUpdateUtc": "2026-12-25T10:00:00.0000000Z",
   "Warnings": []
@@ -2805,7 +2803,7 @@ curl -X POST http://127.0.0.1:8000/v1.0/admin/nfs/exports -H 'Content-Type: appl
 | `Squash` | `Root` (default): uid 0 acts as the anonymous ids. `All`: everyone does. `None`: ids as sent |
 | `AnonymousUid`, `AnonymousGid` | Who squashed and AUTH_NONE callers act as: 0 to 4294967294, default 65534 |
 | `RequireTls` | Refuse clients without RPC-with-TLS; needs an `Nfs.Tls` certificate |
-| `LastClientAddress`, `LastClientUtc` | The last client that mounted it, and when, or null |
+| `LastClientAddress`, `LastClientUtc` | The last client that mounted it, and when; left out until one has |
 | `Warnings` | On create and replace only: an export open to any address, `Squash` `None`, or NFS off on the answering node |
 
 Errors: `400 BadRequest` for a malformed field (with `Context.Field`), `404` for a missing export, container, or folder,
