@@ -1,0 +1,182 @@
+# SMB through Warden
+
+PepperX.Warden serves a tenant's containers to Windows, macOS, and Linux as SMB shares, with authentication, roles, and
+audit (FILE_PROTOCOLS_PLAN.md FP10). It hosts the [OpenCIFS](https://github.com/jchristn/OpenCIFS) 0.3.1 server itself
+(SMB 2.0.2 to 3.1.1) and reaches files through the nodes' [filesystem API](FILESYSTEM_API.md). SMB on a node, without
+Warden, is in [SMB.md](SMB.md).
+
+SMB is off in two places until someone turns it on: the listener (`dataPlane.smb.enabled`, the system administrator)
+and each tenant (`smb.enabled`, the tenant administrator).
+
+## Contents
+
+- [Turn it on](#turn-it-on)
+- [Signing in](#signing-in)
+- [Signing and encryption](#signing-and-encryption)
+- [Connecting](#connecting)
+- [Shares and tenants](#shares-and-tenants)
+- [Roles](#roles)
+- [Locks and share modes](#locks-and-share-modes)
+- [Audit, history, and telemetry](#audit-history-and-telemetry)
+- [Settings](#settings)
+- [Known gaps](#known-gaps)
+- [Testing](#testing)
+
+## Turn it on
+
+1. Enable the listener and restart Warden:
+
+   ```json
+   {
+     "dataPlane": {
+       "smb": {
+         "enabled": true,
+         "serverHostnames": [ "warden.example.com" ]
+       }
+     }
+   }
+   ```
+
+   Port 445 needs privileges on Linux and macOS. In a container, publish it (`-p 445:445`).
+
+2. As the tenant administrator, turn SMB on with at least one sign-in method, on the dashboard's **Access > File
+   protocols** page or with [the management API](WARDEN_REST_API.md#file-protocols):
+
+   ```bash
+   curl -X PUT http://127.0.0.1:9000/v1.0/tenants/$TENANT/file-protocols \
+     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"smb":{"enabled":true,"accessKey":true,"password":true}}'
+   ```
+
+3. For people who sign in with a password, set one on the user (**Access > Users > SMB password**, or
+   [the API](WARDEN_REST_API.md#smb-passwords)).
+
+## Signing in
+
+| Method | Tenant setting | User name | Password |
+|---|---|---|---|
+| Access key | `smb.accessKey` | The access key | The secret key. The credential's mode must be `SignedRequest` or `Hybrid` |
+| SMB password | `smb.password` | The user's ID (`usr_...`) | The user's SMB password |
+| Kerberos | `smb.kerberos` | | Not available: it needs OpenCIFS 0.4.0, and turning it on is refused |
+
+Both methods use NTLMv2. Guests, anonymous sessions, and SMB 1 are always refused.
+
+An SMB password is separate from the login password and must differ from it, because SMB needs a reusable hash of it.
+Warden keeps the NT hash, encrypted with `auth.secretEncryptionKey`, and never returns it. It has 12 to 256 characters.
+For an access key the hash is computed from the stored secret at each sign-in and is not kept.
+
+A session ends when its credential or user is disabled, its secret or SMB password changes, or the tenant turns SMB or the
+method off, or changes the encryption policy.
+
+## Signing and encryption
+
+Every session is signed. `smb.encryption` sets what SMB 3 sessions must do:
+
+| Policy | SMB 3.0, 3.0.2, 3.1.1 | SMB 2.0.2, 2.1 |
+|---|---|---|
+| `required` (default) | Encrypted; a client that cannot is refused | Signed, not encrypted |
+| `preferred` | Encrypted when the client can | Signed, not encrypted |
+| `off` | Signed | Signed, not encrypted |
+
+**SMB 2 sessions are never encrypted, even with `required`.** Anyone on the network path can read them. Set
+`dataPlane.smb.minDialect` to `3.0` to refuse them for every tenant.
+
+## Connecting
+
+The share is the container name. The dashboard's **Data > Connect** page fills these in.
+
+| Client | Command |
+|---|---|
+| Windows | `net use Z: \\warden.example.com\shop /user:ACCESS_KEY *` |
+| macOS | `open 'smb://ACCESS_KEY@warden.example.com/shop'` |
+| Linux | `sudo mount -t cifs -o username=ACCESS_KEY,vers=3.1.1,seal,nosharesock //warden.example.com/shop /mnt/shop` |
+| smbclient | `smbclient //warden.example.com/shop -U ACCESS_KEY --client-protection=encrypt` |
+
+- Most Windows versions connect only to port 445. Windows 11 24H2 and later accept `/TCPPORT:`.
+- **One tenant per connection.** The first sign-in ties the connection to its tenant, and a sign-in of another tenant on it is
+  refused and audited. The Linux client shares one connection between mounts of the same server, so give each mount
+  `nosharesock`. On Windows use a separate host name for each tenant.
+
+## Shares and tenants
+
+A connection sees its tenant's active containers, by name, ignoring case. A container made later appears on the next
+connection. At most 16384 are offered.
+
+| The share is | Answer |
+|---|---|
+| A container the caller may read | Connected |
+| A container of the tenant the caller may not read | `STATUS_ACCESS_DENIED`, audited |
+| Another tenant's container, or none at all | `STATUS_BAD_NETWORK_NAME`, the same for both |
+
+Shares cannot be listed by a client (`net view`, `smbclient -L`); type the name.
+
+## Roles
+
+Every request is authorized against the container, so a grant or a removal takes effect without a new connection. A refusal is
+audited with `protocol` `Smb`.
+
+| SMB operation | Permission |
+|---|---|
+| Tree connect | `Container:Read` |
+| Open to read, read, list a folder, query information | `Object:Read` |
+| Create a file or folder | `Object:Create`, and `Object:Update` when opened to write |
+| Open to write, write, flush, set attributes, times, or size, rename | `Object:Update` |
+| Byte-range lock, shared or exclusive | `Object:Update` |
+| Delete, delete on close, rename over an existing name | `Object:Delete` |
+
+A caller refused a lock sees `STATUS_INVALID_PARAMETER`.
+
+## Locks and share modes
+
+A caller who may only read cannot hold up a writer:
+
+- A caller without `Object:Update` cannot lock a byte range.
+- Its share modes block nobody. A viewer that opens a file with "deny write" still reads, and others still write.
+- Nobody gets an oplock or a lease, so no write waits for another client to answer.
+
+A caller who loses `Object:Update` loses its locks and share modes within a second or so.
+
+## Audit, history, and telemetry
+
+- Refused sign-ins, tree connects, and operations are audited with `protocol` `Smb`, as are setting and removing an SMB password
+  (`SmbPasswordSet`, `SmbPasswordRemoved`).
+- The first use of a credential in each `audit.credentialUsedIntervalSeconds` is audited. A sign-in with an SMB password is
+  not audited, but shows in request history.
+- Request history has one entry per connection, with its operations and denials.
+- Metrics use `protocol="smb"` on `warden_requests_total` and the connection gauge, and calls to nodes count under `smb` and
+  `smb_frontend`.
+
+## Settings
+
+Settings are under `dataPlane.smb` in `warden.json` and take effect at the next start, unless marked Live.
+
+| Setting | Environment | Range, default |
+|---|---|---|
+| `enabled` | `PEPPERX_WARDEN_SMB_ENABLED` | false |
+| `hostname` | | `*` or an IP address |
+| `serverHostnames` (Live) | `PEPPERX_WARDEN_SMB_SERVER_HOSTNAMES` | The names clients connect to; empty uses the machine's name |
+| `port` | `PEPPERX_WARDEN_SMB_PORT` | 1 to 65535, 445 |
+| `minDialect` | `PEPPERX_WARDEN_SMB_MIN_DIALECT` | `2.0.2`, `2.1`, `3.0`, `3.0.2`, `3.1.1`; 2.0.2 |
+| `maxDialect` | `PEPPERX_WARDEN_SMB_MAX_DIALECT` | The same; 3.1.1 |
+| `maxConnections` | | 1 to 65536, 1024 |
+| `nodeTimeoutMs` | | 1000 to 300000, 30000 |
+| `nodeConnections` | | 1 to 1024, 64 |
+
+`files.allowedSmbMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS`, Live) caps the methods tenants may turn on:
+`accessKey` and `password` by default. Removing one refuses it for every tenant.
+
+## Known gaps
+
+- **Locks, share modes, and pending deletes are kept per Warden.** Clients on two Wardens do not see each other's, nor those of
+  NFS clients or of SMB clients on a node, and they are lost when a Warden restarts. Where they matter, send every client
+  of a container to the same Warden.
+- **Change notifications** cover only changes made on the same connection. Refresh to see the others.
+- **No durable handles.** A client that loses its connection opens its files again.
+- **Kerberos** needs OpenCIFS 0.4.0.
+- **No PROXY protocol.** Behind a TCP load balancer the audit shows the balancer's address.
+- **Volume size** is a constant, not the space left.
+
+## Testing
+
+`WardenSmb` runs in process with the OpenCIFS client. [`tests/files/warden-smb`](../tests/files/warden-smb/README.md) runs
+`smbclient` and the Linux kernel client in a container.

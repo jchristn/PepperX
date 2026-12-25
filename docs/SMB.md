@@ -9,6 +9,8 @@ The listener is OpenCIFS (SMB 2.0.2 to 3.1.1, NTLMv2 sign-in, signing, and SMB 3
 Shares and accounts are managed over REST, WebSockets, the SDKs, and the dashboard (System > File sharing) whether or not
 the listener runs, so they can be prepared before it is turned on.
 
+SMB for tenants, with Warden's authentication and roles, is in [WARDEN_SMB.md](WARDEN_SMB.md).
+
 ## Contents
 
 - [Turn it on](#turn-it-on)
