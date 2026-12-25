@@ -115,7 +115,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP24 | Architecture document and block diagrams | FP0 | M | In progress (FP24.1 to FP24.3 and FP24.5 done 2026-12-23; FP24.4 and FP24.6 follow the milestones) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (draft merged 2026-12-23) |
-| FP27 | Every long-running backend job on the unified framework: clones, backups, restores, container and FLUSHDB sweeps, tombstone sweeps, compaction, key-renames enumeration | FP3.10 | M | Not started |
+| FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Not started |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
 node). M3: L10, L11, FP9, FP10 (Warden). M4: FP15 to FP18. Each milestone ships alone behind its own enable flag,
@@ -237,7 +237,7 @@ interactive questions on 2026-12-23.
 | F24 | Open design questions from the FP26 draft (OQ1 to OQ29) and the FP20 and FP21 design passes | Open for the FP0.3 review. Until then the drafts' choices are the working design, and items build to them. | FP0.3 |
 | F25 | Folder rename cost: rewriting descendants' stored keys in the rename's transaction misses H-F5 | **Partly asynchronous** (2026-12-25): the authoritative entry update is synchronous; a durable, monitored background job renames descendants and completes after a restart. Readers resolve through entries meanwhile. | FP3.10 |
 | F26 | Unlink while open | **Deferred-delete table** (2026-12-25) keyed by object ID, released at last close or lease lapse by a reaper. | FP3.11 |
-| F27 | Tracking long-running backend work | **One unified job framework** (2026-12-25) for every backend update and delete job: kinds from a registry, typed payloads, resumable cursors, progress, leases with takeover, restart recovery, retries, cancel, parent and child jobs, one admin API, telemetry, and one dashboard page. Storage jobs, renames, and deferred deletes first; the rest move in FP27. | FP3.10, FP27 |
+| F27 | Tracking long-running and background backend work | **One unified job architecture for all background work** (2026-12-25). Every piece of work that outlives its request is a job: kinds from a registry, typed payloads, resumable cursors, progress, leases with takeover and fencing, restart recovery, retries, cancel, dedupe, parent and child jobs, one admin API, telemetry, one dashboard jobs page. Recurring maintenance is a schedule that enqueues job runs. Only sub-second liveness loops (heartbeats, lease renewal, event delivery, eviction, telemetry flushing) stay hosted services, registered in one place with health and telemetry. FP3.10 builds it; FP27 moves everything onto it. | FP3.10, FP27 |
 | F19 | Packing small writes from different objects into shared extents | **Deferred** (recommended 2026-12-23): inline content covers the smallest files; revisit if FP17 shows extent counts hurting. | FP2 |
 
 ## Library gates
@@ -1375,19 +1375,46 @@ Log:
 
 - 2026-12-23: first draft in design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md
 
-### FP27. Every long-running backend job on the unified framework
+### FP27. All background work on the unified job architecture
 
-Status: Not started · Depends on: FP3.10 · Size: M
+Status: Not started · Depends on: FP3.10 · Size: L
 
-- [ ] FP27.1 Clones, backups, and restores run as jobs; their existing status routes read from the job and keep their
-      contracts.
-- [ ] FP27.2 Container deletes, FLUSHDB and FLUSHALL sweeps, and the tombstone sweeper run as jobs with progress.
-- [ ] FP27.3 Compaction (FP2.5) and the key-renames enumeration run as jobs.
-- [ ] FP27.4 The dashboards, SDKs, and docs show every kind in the one jobs view; per-feature progress views link to it.
-- [ ] FP27.5 `JobKindsSuite`: each kind survives a restart mid-run and completes, in Durable and Memory mode.
+F27 sets one architecture for all background work. FP3.10 builds it (with storage jobs, folder renames, and deferred
+deletes as its first kinds); this item moves everything else in PepperX onto it, so that every backend operation that
+outlives its request, and every recurring maintenance pass, is visible as a job from start to completion.
 
-Acceptance: every backend operation that outlives its request is visible as a job from start to completion, through
-any controller, after any restart.
+Inventory (from the code at `feature/v0.7.0`, 2026-12-25), by how each moves:
+
+- Finite work, becomes a job kind: clones and snapshot deletes (`SnapshotService`), backups and restores
+  (`BackupService`), container deletes, FLUSHDB and FLUSHALL sweeps, extent destruction (`TombstoneSweeper`), shard
+  deletion on storage nodes (`ShardDeleter`), extent reclaim (`ExtentReclaimer`), cleanup of abandoned writes
+  (`AbandonedWrites`), file compaction (`FileCompactionService`), the key-renames enumeration, health reads of every extent
+  (`StorageHealthService`), and data protection planning (`StorageMaintenance`, already on `storage_jobs`).
+- Recurring, becomes a schedule that enqueues job runs: the janitor passes (`JanitorService`: intent rows, retained
+  extents, backup retention, expired leases, FP5 file protocol state and grace periods), expiry sweeps
+  (`ExpirySweeperService`), version retention and lifecycle (`VersionRetentionService`), scheduled snapshots and
+  snapshot retention, structured snapshots and manifest passes (`ManifestWriterService`), and scrubs.
+- Liveness loops, stay hosted services but join one registry with health and telemetry: `NodeHeartbeatService`, lease
+  renewal (FP5 instances, job leases), `ObjectEventBus` and pub/sub delivery, WebSocket senders, Memory-mode eviction and
+  active expiry (`MemoryEvictor`, `MemoryActiveExpiry`), analytics and telemetry flushing (`AnalyticsFlushService`,
+  `TelemetryMonitorService`), cluster settings refresh, and request history capture.
+
+- [ ] FP27.1 Clones, snapshot deletes, backups, and restores run as jobs; their existing status routes, SDK methods, and
+      dashboard views read from the job and keep their contracts.
+- [ ] FP27.2 Container deletes, FLUSHDB and FLUSHALL sweeps, `TombstoneSweeper`, `ShardDeleter`, `ExtentReclaimer`, and
+      `AbandonedWrites` run as jobs with progress.
+- [ ] FP27.3 Compaction, the key-renames enumeration, and storage health reads run as jobs.
+- [ ] FP27.4 Recurring work runs as schedules that enqueue jobs: janitor passes, expiry, version retention and lifecycle,
+      snapshot schedules and retention, manifest passes, scrubs. Each schedule shows its last run, next run, and failures.
+- [ ] FP27.5 The liveness registry: every remaining hosted loop registered with health, last tick, and telemetry, shown
+      on the node dashboard.
+- [ ] FP27.6 Docs (`ARCHITECTURE.md`, `STORAGE.md`, `SNAPSHOTS.md`, `BACKUPS.md`, a new `JOBS.md`), dashboards in six
+      languages, SDKs, OpenAPI, Postman, and MCP tools show every kind in the one jobs view.
+- [ ] FP27.7 `JobKindsSuite`: each kind and each schedule survives a process kill mid-run and completes with exactly the
+      intended effect, in Durable and Memory mode; existing suites for every moved feature still pass.
+
+Acceptance: no background work in PepperX keeps its own status table, claim logic, or retry loop; the jobs view answers
+"what is the system doing, and will it finish?" for every node, after any restart.
 
 Log:
 
