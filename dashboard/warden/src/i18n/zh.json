@@ -2407,7 +2407,22 @@
     "mode": "模式",
     "owner": "所有者 (uid)",
     "group": "组 (gid)",
-    "modified": "修改时间"
+    "modified": "修改时间",
+    "linkCount": "链接数",
+    "changeCounter": "变更计数器",
+    "accessed": "访问时间",
+    "changed": "内容或属性的上次更改时间",
+    "created": "首次创建时间",
+    "windowsAttributes": "Windows 属性",
+    "windows": {
+      "ReadOnly": "只读",
+      "Hidden": "隐藏",
+      "System": "系统",
+      "Archive": "存档",
+      "Temporary": "临时",
+      "Offline": "脱机",
+      "NotContentIndexed": "不编入索引"
+    }
   },
   "jobs": {
     "title": "作业",
