@@ -92,13 +92,13 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Not started; OpenNFS 0.5.0 |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
-| FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (FP3.1 to FP3.9 merged; FP3.10 to FP3.12 open) |
+| FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Done on branch (2026-12-25) |
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25; FP4.9 gaps open) |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.7 gaps open) |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25; FP7.7 gaps open) |
-| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | In progress (2026-12-25) |
-| FP9 | NFS through Warden | FP7 | L | In progress (2026-12-25) |
+| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 gaps open) |
+| FP9 | NFS through Warden | FP7 | L | Done on branch (2026-12-25; FP9.8 gaps open) |
 | FP10 | SMB through Warden | FP8 | L | Not started |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Not started |
@@ -290,7 +290,9 @@ either release to NuGet waits for the maintainer's go-ahead.**
   library, to the specs: ACCESS answered through a host hook (RFC 1813 3.3.4, RFC 8881 18.1) instead of granted
   wholesale; a way to answer NFS3ERR_PERM and NFS4ERR_PERM; NFSv3 attributes carrying the host's owner and group; an
   optional built-in rpcbind (RFC 1833); PROXY protocol v1 and v2; an NFSv4 pseudo-filesystem joining exports (RFC 7530 7,
-  RFC 8881 7); space attributes and FSSTAT from the host; NLM through the state store without a host lock handler; MOUNT
+  RFC 8881 7); space attributes and FSSTAT from the host; NLM through the state store without a host lock handler, and
+  a host refusal during an NLM call answered with an NLM status instead of RPC `SYSTEM_ERR`, which makes a kernel client retry
+  UNLOCK forever; MOUNT
   checking an export's root under host policy. Acceptance: PepperX drops its rpcbind listener, PROXY relay, and
   synthetic root, and pjdfstest over the kernel mount gains the ACCESS and EPERM groups.
 
@@ -888,18 +890,18 @@ Log:
 
 ### FP2. File data path: partial writes, write-back, commit, truncate, compaction
 
-Status: Not started · Depends on: FP1 · Size: XL
+Status: Done on branch (merged 2026-12-23) · Depends on: FP1 · Size: XL
 
-- [ ] FP2.1 `FileDataService`: range read over pieces with holes; range write as a new extent plus a new piece list;
+- [x] FP2.1 `FileDataService`: range read over pieces with holes; range write as a new extent plus a new piece list;
       commit transaction (pieces, size, times, change counter).
-- [ ] FP2.2 Per-node write-back buffer with the flush triggers and limits in [Settings](#settings).
-- [ ] FP2.3 Write verifier per node (boot instance ID).
-- [ ] FP2.4 Truncate, extend, holes; NFSv4.2 `SEEK`, `ALLOCATE`, `DEALLOCATE` over pieces.
-- [ ] FP2.5 Background compactor within `Files.CompactionMaxBytesPerSecond`; readers on old piece lists unaffected.
-- [ ] FP2.6 RESP `SETRANGE` and `APPEND` and S3 multipart completion on piece lists (no payload rewrite).
-- [ ] FP2.7 Server-side copy and clone as piece-reference copies (NFS `COPY`, `CLONE`; SMB copychunk; S3 `CopyObject`).
-- [ ] FP2.8 Versioning: one version per committed change (F16).
-- [ ] FP2.9 `FsDataSuite`.
+- [x] FP2.2 Per-node write-back buffer with the flush triggers and limits in [Settings](#settings).
+- [x] FP2.3 Write verifier per node (boot instance ID).
+- [x] FP2.4 Truncate, extend, holes; NFSv4.2 `SEEK`, `ALLOCATE`, `DEALLOCATE` over pieces.
+- [x] FP2.5 Background compactor within `Files.CompactionMaxBytesPerSecond`; readers on old piece lists unaffected.
+- [x] FP2.6 RESP `SETRANGE` and `APPEND` and S3 multipart completion on piece lists (no payload rewrite).
+- [x] FP2.7 Server-side copy and clone as piece-reference copies (NFS `COPY`, `CLONE`; SMB copychunk; S3 `CopyObject`).
+- [x] FP2.8 Versioning: one version per committed change (F16).
+- [x] FP2.9 `FsDataSuite`.
 
 Acceptance: 1 GiB written in 4 KiB sequential writes costs at most 1.05 GiB of extent writes after compaction;
 concurrent writers on two nodes lose no acknowledged byte; a 4 KiB write into a 5 GiB object writes 4 KiB of data.
@@ -910,7 +912,7 @@ Log:
 
 ### FP3. Namespace by reference and namespace operations
 
-Status: In progress (FP3.1 to FP3.9 merged 2026-12-25; FP3.10 to FP3.12 open) · Depends on: FP1 · Size: L
+Status: Done on branch (merged 2026-12-25) · Depends on: FP1 · Size: L
 
 - [x] FP3.1 Entry table `(container_id, parent_id, name, object_id, kind)` with its unique index; directory objects; the
       migration builds entries from existing keys (no data moves) after applying the F20 renames, and drops the key as the
@@ -923,14 +925,14 @@ Status: In progress (FP3.1 to FP3.9 merged 2026-12-25; FP3.10 to FP3.12 open) ·
 - [x] FP3.7 Readdir with stable cookies and `EnumerationResult<T>` paging; the byte-ordered depth-first walk for S3.
 - [x] FP3.8 Setattr; delete-marker entries and version history by object ID. (Unlink while open moved to FP3.11.)
 - [x] FP3.9 `FsNamespaceSuite`; `ListingOrderSuite` (the walk equals a sort of full keys, for adversarial names).
-- [ ] FP3.10 Unified background-job framework (F27) and the partly asynchronous rename (F25) as its first new kind: the entry update commits synchronously and is authoritative at once; the
+- [x] FP3.10 Unified background-job framework (F27) and the partly asynchronous rename (F25) as its first new kind: the entry update commits synchronously and is authoritative at once; the
       descendants' stored keys are rewritten by a durable, monitored background job that resumes after a restart. Every
       reader resolves through entries while a job covers its path, so no reader sees a stale or missing name. Target H-F5:
       the rename call returns in under 50 ms at 100,000 descendants.
-- [ ] FP3.11 Unlink while open (F26): a deferred-delete table keyed by object ID holds the content referenced while any
+- [x] FP3.11 Unlink while open (F26): a deferred-delete table keyed by object ID holds the content referenced while any
       open handle (FP5 opens, cluster-wide) remains; a reaper frees it at last close or when the owning instance's lease
       lapses. Durable and Memory.
-- [ ] FP3.12 FP3 gaps: atomic rename with replace (Durable and Memory); renames recorded in manifest records so a rebuild
+- [x] FP3.12 FP3 gaps: atomic rename with replace (Durable and Memory); renames recorded in manifest records so a rebuild
       restores current names; hard links in Memory mode; a versioned Memory rename carries its history; a symlink
       overwritten by an object write becomes a file; the REST empty-key message reflects F15 (SDKs, dashboards, docs);
       T-BIN-45B and T-BIN-60 verified against Redis; the layout doc's folder sort name moved to kind 2.
@@ -947,6 +949,12 @@ Log:
   seeding 200k keys 12.5 s (2.7 s). H-F5 missed: a 100,000-descendant rename took 1.6 to 2.2 s because stored keys were
   rewritten in the rename's transaction (12.5 ms for the entry alone); F25 decides it. A Memory-mode folder regression
   from FP3.1 (`w0/1` beside `w0/10` judged a folder) was found by the integration run and fixed.
+- 2026-12-25: FP3.10 to FP3.12 merged (fp/fp3b). Migrations 29 (one job table, schedules, asynchronous folder rename), 30
+  (unlink while open), 31 (symbolic links overwritten by content), and 32 (container root folder attributes). Job kinds so far:
+  `Rename`, `DeferredDelete`, `ExpirySweep`, and the storage jobs, on every surface (`/v1.0/admin/jobs`, `docs/JOBS.md`). H-F5: a
+  rename of a 100,000-name folder returns in about 0.1 s; the 50 ms target is not met. After the merge: 389 server cases
+  passed across the FS, job, snapshot, backup, migration, storage, and Warden suites; both dashboards and the JavaScript and Python
+  SDK tests pass.
 
 ### FP4. Every object protocol on the model
 
@@ -966,7 +974,7 @@ Status: Done on branch (merged 2026-12-25; FP4.9 open) · Depends on: FP2, FP3 �
       MCP responses, SDK models in C#, JavaScript, and Python, the node dashboard's object view, Postman, and docs.
 - [x] FP4.8 `FsObjectViewSuite`; `ProtocolParitySuite`; the S3 client matrix against a container written over NFS.
 
-- [ ] FP4.9 FP4 gaps: the REST freeform metadata object survives partial writes (a column on piece-list rows); a hard
+- [ ] FP4.9 FP4 gaps (event names during an asynchronous rename are done, FP3.10): the REST freeform metadata object survives partial writes (a column on piece-list rows); a hard
       link's other names appear in `ListObjectVersions`, the default REST listing, and key-order listing with `Skip`;
       snapshot restores, rollbacks, and clones carry every name of a hard-linked object; write responses carry
       `FileAttributes`; the Warden dashboard object view shows attributes; events carry the current name during an
@@ -986,12 +994,12 @@ Log:
 
 ### FP5. Locks, opens, and share modes in PostgreSQL
 
-Status: Not started · Depends on: FP1 · Size: L
+Status: Done on branch (merged 2026-12-23) · Depends on: FP1 · Size: L
 
-- [ ] FP5.1 Migration: `fs_locks`, `fs_share_reservations`, `fs_opens` with lease expiry and owning node.
-- [ ] FP5.2 Conflict checks, renewal, expiry, and release on node death (janitor).
-- [ ] FP5.3 Implementations of L3's `INfsStateStore` (locks and shares) and L7's interfaces.
-- [ ] FP5.4 `FsLockSuite`.
+- [x] FP5.1 Migration: `fs_locks`, `fs_share_reservations`, `fs_opens` with lease expiry and owning node.
+- [x] FP5.2 Conflict checks, renewal, expiry, and release on node death (janitor).
+- [x] FP5.3 Implementations of L3's `INfsStateStore` (locks and shares) and L7's interfaces.
+- [x] FP5.4 `FsLockSuite`.
 
 Acceptance: conflicting locks from clients on two nodes are refused; a dead node's locks are released after lease plus
 grace.
@@ -1012,7 +1020,8 @@ Status: Done on branch (merged 2026-12-25; FP6.7 open) · Depends on: FP2, FP3, 
 - [x] FP6.5 MCP tools for listing and reading files (paged), writing small files; `docs/MCP_API.md`.
 - [x] FP6.6 WebSocket operations for the filesystem API, in `WsOperationEnum`, with tests.
 
-- [ ] FP6.7 FP6 gaps: parent folder mtime and ctime change on create, link, and remove (Durable and Memory); listings in
+- [ ] FP6.7 FP6 gaps: parent folder mtime and ctime change on create, link, and remove (Durable and Memory; check what
+      FP3.12 left open); listings in
       name byte order in both modes per DX.md, with `EntryCount`; case-insensitive lookups in case-insensitive containers;
       Memory-mode sparse writes past 2 GiB; symlink target length limit; `WriteBufferFull`, `ShareModeConflict`, and
       `TooManyLinks` raised by the routes; a `GET` for grants; every ordering honored or refused; FIFO, device, and socket
@@ -1043,8 +1052,8 @@ Status: Done on branch (merged 2026-12-25; FP7.7 open) · Depends on: L1, L2, L3
 
 - [ ] FP7.7 FP7 gaps: NFS settings in the SDKs (including `Nfs.RpcBindPort`); the dashboard export folder picker and the
       Hostname, file-handle secret, and PROXY header-timeout settings; the NFSv4.1 TLS path tested with a real
-      certificate; container root folder attributes (its mtime changes); EPERM and ACCESS answered by the node once L12
-      lands; Memory-mode hard links (with FP3.12).
+      certificate; container root folder attributes (its mtime changes; done, FP3.12); EPERM and ACCESS answered by the node once L12
+      lands; Memory-mode hard links (done, FP3.12).
 
 Acceptance: a Linux client mounts a container over v4.1, passes `pjdfstest`, and builds a real project tree.
 
@@ -1061,44 +1070,61 @@ Log:
 
 ### FP8. SMB on a node
 
-Status: Not started · Depends on: L4 to L7, FP6, FP21 · Size: L
+Status: Done on branch (merged 2026-12-25; FP8.6 open) · Depends on: L4 to L7, FP6, FP21 · Size: L
 
-- [ ] FP8.1 `SmbFrontend` hosting OpenCIFS behind `Smb.Enabled` over `IOpenCifsFileSystem`.
-- [ ] FP8.2 Share management; guest and node-local accounts (F9).
-- [ ] FP8.3 DOS attributes and Windows times mapped to the object's attributes.
-- [ ] FP8.4 Settings, environment overrides, analytics.
-- [ ] FP8.5 `SmbNodeSuite`; `smbtorture` and `mount.cifs` harness.
+- [x] FP8.1 `SmbFrontend` hosting OpenCIFS behind `Smb.Enabled` over `IOpenCifsFileSystem`.
+- [x] FP8.2 Share management; guest and node-local accounts (F9).
+- [x] FP8.3 DOS attributes and Windows times mapped to the object's attributes.
+- [x] FP8.4 Settings, environment overrides, analytics.
+- [x] FP8.5 `SmbNodeSuite`; `smbtorture` and `mount.cifs` harness.
+- [ ] FP8.6 FP8 gaps from the interop harness (`tests/files/smb/README.md`, Findings). Durable mode: a durable handle is
+      reclaimed after a disconnect; a failed multi-range LOCK releases the ranges it took; a lease break acknowledgement is
+      accepted while a rename waits on it; metadata latency (100 creates take 8.1 s). Both modes: LastWriteTime moves on
+      WRITE; requested allocation size is kept; parent folder times rechecked after FP3.12. OpenCIFS: replayed requests
+      accepted instead of dropping the connection; the credit limit raised and made a setting.
 
 Acceptance: Windows, macOS, and Linux clients copy, rename, and edit files on a share; cross-protocol suite passes.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP8.1 to FP8.5 merged (fp/fp8). Migration 28 (shares, accounts, server state). `docs/SMB.md`; harness
+  `tests/files/smb` (smbtorture, `mount.cifs` with pjdfstest, `smbclient`, cross-protocol), expected failures listed with
+  causes. After the merge with NFS: 238 server cases passed, 2 skipped. The Docker harness was not run again after the merge.
+  Windows and macOS clients are in the manual matrix (FP16.4).
 
 ### FP9. NFS through Warden
 
-Status: Not started · Depends on: FP7 · Size: L
+Status: Done on branch (merged 2026-12-25; FP9.8 open) · Depends on: FP7 · Size: L
 
-- [ ] FP9.1 `DataPlane/Nfs` in Warden hosting OpenNFS with RPC-with-TLS required, for every NFS version (F4); NFSv3
+- [x] FP9.1 `DataPlane/Nfs` in Warden hosting OpenNFS with RPC-with-TLS required, for every NFS version (F4); NFSv3
       also needs MOUNT and NLM through Warden, identified by the same TLS client certificate.
-- [ ] FP9.2 Client certificate registration on credentials (management API, dashboard, audit).
-- [ ] FP9.2a Kerberos for NFS (L11): tenant realm registration, keytab storage, principal mapping, krb5, krb5i, and
+- [x] FP9.2 Client certificate registration on credentials (management API, dashboard, audit).
+- [ ] FP9.2a (Registration, keytabs, and mappings done; accepting tickets and the KDC test wait for OpenNFS 0.4.0.) Kerberos for NFS (L11): tenant realm registration, keytab storage, principal mapping, krb5, krb5i, and
       krb5p, tested with a Linux client against an MIT KDC in Docker.
-- [ ] FP9.2b Tenant file-protocol settings (F7): enable NFS, allowed and required methods, minimum Kerberos flavor;
+- [x] FP9.2b Tenant file-protocol settings (F7): enable NFS, allowed and required methods, minimum Kerberos flavor;
       management API, Warden dashboard, SDKs, Postman, audit; system caps.
-- [ ] FP9.3 POSIX uid and gid on users and credentials, allocated per tenant (migration in all four providers).
-- [ ] FP9.4 `ClassifyNfs`, scope map rows, coverage evaluation.
-- [ ] FP9.5 Tenant export mapping to backend containers; node filesystem API client with connection reuse and an
+- [x] FP9.3 POSIX uid and gid on users and credentials, allocated per tenant (migration in all four providers).
+- [x] FP9.4 `ClassifyNfs`, scope map rows, coverage evaluation.
+- [x] FP9.5 Tenant export mapping to backend containers; node filesystem API client with connection reuse and an
       attribute cache invalidated by events.
-- [ ] FP9.6 `WardenNfsSuite`; breach-suite rows.
-- [ ] FP9.7 Warden Postman folders for certificate registration and tenant export settings; `ROUTES.md` rows.
+- [x] FP9.6 `WardenNfsSuite`; breach-suite rows.
+- [x] FP9.7 Warden Postman folders for certificate registration and tenant export settings; `ROUTES.md` rows.
+- [ ] FP9.8 FP9 gaps: locks and opens live in each Warden's memory, so they do not hold between Wardens or against clients
+      on a node, and are lost on a restart (F11): an `INfsStateStore` and lock handler over the nodes' `/state` routes; NLM
+      locks of a client that died or lost its access are released.
 
 Acceptance: a tenant's client mounts with its certificate, sees only its containers, and is refused (and audited) on an
 operation its role does not allow.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP9.1 to FP9.7 merged (fp/fp9), except accepting Kerberos tickets. Warden schema migration 5, checked on SQLite,
+  PostgreSQL, MySQL, and SQL Server. `docs/WARDEN_NFS.md`. Linux kernel client through Warden (`tests/files/warden-nfs`):
+  52 of 52 checks over v3, v4.0, v4.1, and v4.2 with client certificates, covering files, locks, roles, tenant isolation, and
+  AUTH_SYS refusal. It found that NLM was unanswered without a lock handler, which hung the kernel on UNLOCK; Warden now
+  serves it and authorizes LOCK as `Object:Update`. WardenNfs suite in Linux: 9 of 9. After the merge: 307 server cases
+  passed, 6 skipped (TLS 1.3 on macOS; they pass in Linux); the Warden dashboard and the JavaScript and Python SDK tests pass.
+  Also fixed: listing duplicate tenant names failed on MySQL's default `sql_mode`. The new Postman folders were not run live.
 
 ### FP10. SMB through Warden
 
