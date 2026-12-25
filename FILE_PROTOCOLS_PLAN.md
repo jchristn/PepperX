@@ -95,8 +95,8 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25; FP4.9 gaps open) |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.7 gaps open) |
-| FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Not started |
-| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Not started |
+| FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | In progress (2026-12-25) |
+| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | In progress (2026-12-25) |
 | FP9 | NFS through Warden | FP7 | L | Not started |
 | FP10 | SMB through Warden | FP8 | L | Not started |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
