@@ -375,6 +375,7 @@
     "downloadPayload": "Download payload",
     "extentId": "Extent",
     "checksum": "SHA-256",
+    "etag": "ETag",
     "noMetadataObject": "This object has no metadata object.",
     "deleteConfirm": "Delete object {{key}}? This cannot be undone.",
     "empty": "This container is empty.",
@@ -2920,7 +2921,9 @@
     "mode": "Mode",
     "owner": "Owner (uid)",
     "group": "Group (gid)",
-    "modified": "Modified"
+    "modified": "Modified",
+    "linkCount": "Links",
+    "changeCounter": "Change counter"
   },
   "keyRenames": {
     "title": "Renamed keys",

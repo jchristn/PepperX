@@ -118,7 +118,16 @@ def _ws_read_result(response: dict[str, Any]) -> ObjectReadResult:
         content_language=result.get("ContentLanguage"),
         cache_control=result.get("CacheControl"),
         expires_header=result.get("ExpiresHeader"),
+        etag=_quoted(result.get("Etag")),
+        file_attributes=FileAttributes.from_wire(result.get("FileAttributes")),
     )
+
+
+def _quoted(etag: str | None) -> str | None:
+    """The ETag quoted as REST sends it; the WebSocket result carries it bare."""
+    if not etag:
+        return None
+    return etag if etag.startswith('"') else '"' + etag + '"'
 
 
 async def _connect_with_headers(url: str, headers: dict[str, str]) -> Any:

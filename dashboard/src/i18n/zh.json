@@ -375,6 +375,7 @@
     "downloadPayload": "下载负载",
     "extentId": "Extent",
     "checksum": "SHA-256",
+    "etag": "ETag",
     "noMetadataObject": "此对象没有元数据对象。",
     "deleteConfirm": "删除对象 {{key}}？此操作无法撤销。",
     "empty": "此容器为空。",
@@ -2920,7 +2921,9 @@
     "mode": "模式",
     "owner": "所有者 (uid)",
     "group": "组 (gid)",
-    "modified": "修改时间"
+    "modified": "修改时间",
+    "linkCount": "链接数",
+    "changeCounter": "变更计数器"
   },
   "keyRenames": {
     "title": "已重命名的键",

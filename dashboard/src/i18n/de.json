@@ -375,6 +375,7 @@
     "downloadPayload": "Nutzlast herunterladen",
     "extentId": "Extent",
     "checksum": "SHA-256",
+    "etag": "ETag",
     "noMetadataObject": "Dieses Objekt hat kein Metadatenobjekt.",
     "deleteConfirm": "Objekt {{key}} löschen? Das lässt sich nicht rückgängig machen.",
     "empty": "Dieser Container ist leer.",
@@ -2920,7 +2921,9 @@
     "mode": "Modus",
     "owner": "Besitzer (uid)",
     "group": "Gruppe (gid)",
-    "modified": "Geändert"
+    "modified": "Geändert",
+    "linkCount": "Verknüpfungen",
+    "changeCounter": "Änderungszähler"
   },
   "keyRenames": {
     "title": "Umbenannte Schlüssel",

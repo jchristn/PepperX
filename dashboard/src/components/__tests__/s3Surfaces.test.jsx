@@ -256,6 +256,23 @@ describe('object detail file attributes (FP1.6)', () => {
     expect(screen.queryByRole('textbox', { name: 'Mode' })).toBeNull();
   });
 
+  it('shows the link count, change counter, and ETag of a file written in place (FP4.7)', () => {
+    renderWith(
+      client,
+      <ObjectDetailBody
+        container="logs"
+        detail={{
+          ...base,
+          Etag: '000000000000004e0000000000000007-0',
+          FileAttributes: { ObjectId: 78, Kind: 'File', Mode: '0644', Uid: 0, Gid: 0, LinkCount: 2, ChangeCounter: 7 },
+        }}
+      />,
+    );
+    expect(screen.getByText('Links').nextElementSibling).toHaveTextContent('2');
+    expect(screen.getByText('Change counter').nextElementSibling).toHaveTextContent('7');
+    expect(screen.getByText('ETag')).toBeInTheDocument();
+  });
+
   it('shows nothing when the metadata has no FileAttributes block', () => {
     renderWith(client, <ObjectDetailBody container="logs" detail={base} />);
     expect(screen.queryByRole('heading', { name: 'File attributes' })).toBeNull();

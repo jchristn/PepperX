@@ -415,6 +415,8 @@ namespace PepperX.Sdk
                 ? new ObjectReadResult()
                 : JsonSerializer.Deserialize<ObjectReadResult>(response.Result.Value.GetRawText(), SdkJson.Options) ?? new ObjectReadResult();
             result.Data = String.IsNullOrEmpty(response.DataBase64) ? Array.Empty<byte>() : Convert.FromBase64String(response.DataBase64);
+            // The server sends the ETag bare; quote it as REST does, so one value compares on both surfaces.
+            if (!String.IsNullOrEmpty(result.ETag) && !result.ETag.StartsWith("\"", StringComparison.Ordinal)) result.ETag = "\"" + result.ETag + "\"";
             return result;
         }
 

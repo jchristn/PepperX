@@ -54,8 +54,9 @@ namespace PepperX.Sdk.Models
         public long MemberCount { get; set; } = 0;
 
         /// <summary>
-        /// The object's ETag as REST sends it, quoted (the value S3 reports: the content MD5 of a string, or of a structured
-        /// value's rendered envelope), or null when not reported (WebSocket reads).
+        /// The object's ETag, quoted (the value S3 reports: the content MD5 of a string written whole, the multipart ETag,
+        /// the change-counter tag of content written in place, or the MD5 of a structured value's rendered envelope). REST
+        /// reads send it as a header; WebSocket reads of a string return it in the result, and the client quotes it.
         /// </summary>
         public string? ETag { get; set; } = null;
 
@@ -110,6 +111,13 @@ namespace PepperX.Sdk.Models
         /// <see cref="ExpiresUtc"/>.
         /// </summary>
         public string? ExpiresHeader { get; set; } = null;
+
+        /// <summary>
+        /// The string's file attributes (object ID, mode, owner, group, link count, times, change counter), as a WebSocket
+        /// read returns them; null for a structured value and for REST reads, which carry them as headers (read them with
+        /// the metadata call).
+        /// </summary>
+        public FileAttributes? FileAttributes { get; set; } = null;
 
         #endregion
 
