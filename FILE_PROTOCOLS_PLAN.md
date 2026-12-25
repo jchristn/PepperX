@@ -89,13 +89,14 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
+| L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Not started; OpenNFS 0.5.0 |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (FP3.1 to FP3.9 merged; FP3.10 to FP3.12 open) |
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25; FP4.9 gaps open) |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.7 gaps open) |
-| FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | In progress (2026-12-25) |
+| FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25; FP7.7 gaps open) |
 | FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | In progress (2026-12-25) |
 | FP9 | NFS through Warden | FP7 | L | Not started |
 | FP10 | SMB through Warden | FP8 | L | Not started |
@@ -285,6 +286,13 @@ either release to NuGet waits for the maintainer's go-ahead.**
 - **L11, OpenNFS per-realm Kerberos acceptor.** The RPCSEC_GSS acceptor takes service keys from a host callback chosen
   by the connection (and, after `SECINFO`, the export), so one server can accept principals from several tenant realms,
   with the principal and realm exposed in `NfsCallerContext`.
+- **L12, OpenNFS host hooks found by FP7 (OpenNFS 0.5.0).** FP7 built around these in PepperX; each belongs in the
+  library, to the specs: ACCESS answered through a host hook (RFC 1813 3.3.4, RFC 8881 18.1) instead of granted
+  wholesale; a way to answer NFS3ERR_PERM and NFS4ERR_PERM; NFSv3 attributes carrying the host's owner and group; an
+  optional built-in rpcbind (RFC 1833); PROXY protocol v1 and v2; an NFSv4 pseudo-filesystem joining exports (RFC 7530 7,
+  RFC 8881 7); space attributes and FSSTAT from the host; NLM through the state store without a host lock handler; MOUNT
+  checking an export's root under host policy. Acceptance: PepperX drops its rpcbind listener, PROXY relay, and
+  synthetic root, and pjdfstest over the kernel mount gains the ACCESS and EPERM groups.
 
 ## Unified storage model
 
@@ -1023,21 +1031,33 @@ Log:
 
 ### FP7. NFS on a node
 
-Status: Not started · Depends on: L1, L2, L3, FP6, FP21 · Size: L
+Status: Done on branch (merged 2026-12-25; FP7.7 open) · Depends on: L1, L2, L3, FP6, FP21 · Size: L
 
-- [ ] FP7.1 `NfsFrontend` hosting OpenNFS behind `Nfs.Enabled`; `INfsFileSystem`, capabilities, handles, id mapper
+- [x] FP7.1 `NfsFrontend` hosting OpenNFS behind `Nfs.Enabled`; `INfsFileSystem`, capabilities, handles, id mapper
       over the filesystem services.
-- [ ] FP7.2 Export management routes and storage; CIDR, read-only, squash.
-- [ ] FP7.3 Mode-bit enforcement from AUTH_SYS identities.
-- [ ] FP7.4 NFSv3 with MOUNT and NLM when `EnableV3`.
-- [ ] FP7.5 Settings, environment overrides, PROXY protocol, analytics.
-- [ ] FP7.6 `NfsNodeSuite`; Linux client harness.
+- [x] FP7.2 Export management routes and storage; CIDR, read-only, squash.
+- [x] FP7.3 Mode-bit enforcement from AUTH_SYS identities.
+- [x] FP7.4 NFSv3 with MOUNT and NLM when `EnableV3`.
+- [x] FP7.5 Settings, environment overrides, PROXY protocol, analytics.
+- [x] FP7.6 `NfsNodeSuite`; Linux client harness.
+
+- [ ] FP7.7 FP7 gaps: NFS settings in the SDKs (including `Nfs.RpcBindPort`); the dashboard export folder picker and the
+      Hostname, file-handle secret, and PROXY header-timeout settings; the NFSv4.1 TLS path tested with a real
+      certificate; container root folder attributes (its mtime changes); EPERM and ACCESS answered by the node once L12
+      lands; Memory-mode hard links (with FP3.12).
 
 Acceptance: a Linux client mounts a container over v4.1, passes `pjdfstest`, and builds a real project tree.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP7.1 to FP7.6 merged (fp/fp7). Migration 27 (`nfs_exports`, `nfs_server`). OpenNFS 0.3.0 to 0.3.1. The node
+  adds an rpcbind listener (`Nfs.RpcBindPort`, default 111, 0 off), a PROXY protocol relay, and a synthetic NFSv4 root
+  joining the exports, all of which the library lacks (L12). Linux kernel harness (`tests/files/linux-nfs`): 73 of 73
+  checks in Durable and Memory across v3, v4.0, v4.1, and v4.2 (file operations, locks on every version, S3 cross-protocol
+  both ways, untar and build Lua). pjdfstest over the v4.2 kernel mount: 56.6% of 8,743 points in Durable, 56.0% in Memory
+  (REST harness: about 54%); the failure groups are special files, ACCESS granted by the library, EACCES for EPERM, and
+  Memory hard links. Acceptance threshold proposed: 56.6% with those groups recorded. After the merge: 158 cases across
+  NFS, FS API, namespace, container delete, and Warden coverage suites, 142 passed, 16 skipped, 0 failed.
 
 ### FP8. SMB on a node
 
