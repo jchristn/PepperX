@@ -99,7 +99,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25; FP7.7 gaps open) |
 | FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 gaps open) |
 | FP9 | NFS through Warden | FP7 | L | Done on branch (2026-12-25; FP9.8 gaps open) |
-| FP10 | SMB through Warden | FP8 | L | Not started |
+| FP10 | SMB through Warden | FP8 | L | Done on branch (2026-12-25; FP10.2b and FP10.6 open) |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Not started |
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
@@ -1128,25 +1128,36 @@ Log:
 
 ### FP10. SMB through Warden
 
-Status: Not started · Depends on: FP8 · Size: L
+Status: Done on branch (merged 2026-12-25; FP10.2b and FP10.6 open) · Depends on: FP8 · Size: L
 
-- [ ] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
+- [x] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
       on 3.0 and later.
-- [ ] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
-- [ ] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
+- [x] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
+- [x] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
       NT hash, separate from the login password; migration in all four providers.
-- [ ] FP10.2b Kerberos for SMB (L10) over the tenant realm registration from FP9.2a; tested with Windows joined to Samba
+- [ ] FP10.2b (Waits for OpenCIFS 0.4.0; the setting exists and is refused.) Kerberos for SMB (L10) over the tenant realm registration from FP9.2a; tested with Windows joined to Samba
       AD in Docker and with an MIT KDC.
-- [ ] FP10.2c Tenant file-protocol settings for SMB (F8): enable SMB, allowed methods, encryption policy.
-- [ ] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
-- [ ] FP10.4 Share names as tenant container names; node API client as in FP9.5.
-- [ ] FP10.5 `WardenSmbSuite`; breach-suite rows.
+- [x] FP10.2c Tenant file-protocol settings for SMB (F8): enable SMB, allowed methods, encryption policy.
+- [x] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
+- [x] FP10.4 Share names as tenant container names; node API client as in FP9.5.
+- [x] FP10.5 `WardenSmbSuite`; breach-suite rows.
+- [ ] FP10.6 FP10 gaps: share modes, locks, and pending deletes live in each Warden's memory (F11), as in FP9.8; change
+      notifications reach only the connection that made the change (with FP12); no durable handles; Windows 11 (the acceptance)
+      and macOS clients not run yet (FP16.4). From OpenCIFS: events for failed sign-in and reauthentication (read from
+      diagnostic text today, so recheck on every upgrade), an asynchronous share resolver, share listing, PROXY protocol, and a
+      status for refused locks.
 
 Acceptance: Windows 11 with default policies connects with an access key and secret; operations follow RBAC.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP10.1 to FP10.5 merged (fp/fp10), except FP10.2b. Warden schema migration 6, checked on SQLite, PostgreSQL,
+  MySQL, and SQL Server. `docs/WARDEN_SMB.md`. A lock needs `Object:Update`, a reader's share modes block nobody, and no oplocks
+  or leases are granted. SMB 2 is signed but never encrypted, also when a tenant requires encryption; `minDialect` 3.0 refuses
+  SMB 2. Harness `tests/files/warden-smb`: 64 of 64 checks with `smbclient` (2.0.2 to 3.1.1) and `mount.cifs` (2.1 to 3.1.1).
+  Newman, Warden collection: 538 of 540 assertions; the two failures expected old behavior and are corrected, not rerun.
+  The review before the merge found two leaks into request history, both fixed with tests: a Kerberos keytab in Warden (FP9.2a)
+  and an SMB account's password on a node (FP8.2).
 
 ### FP11. Object-mode exports of ordinary containers
 
