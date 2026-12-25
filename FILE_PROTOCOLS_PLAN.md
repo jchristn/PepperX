@@ -88,10 +88,10 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L8 | OpenNFS: delegations with external grant checks and recall | L3 | L | Done on branch `feat/l8-delegations` (2026-12-23); ships in OpenNFS 0.4.0 |
 | L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
-| L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | In progress (2026-12-23) |
+| L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
-| FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (FP3.1, FP3.3, FP3.4 merged 2026-12-23) |
+| FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | In progress (FP3.1 to FP3.9 merged; FP3.10 to FP3.12 open) |
 | FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Not started |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Not started |
@@ -234,6 +234,8 @@ interactive questions on 2026-12-23.
 | F22 | SMB write durability | **Answered 2026-12-23: like Windows Server.** Buffered, with WRITE_THROUGH, FLUSH, and close committed before replying; a per-share `WriteThroughAlways` setting. | FP2, FP8 |
 | F23 | Clones | **Answered 2026-12-23: full, independent copies, exactly as today.** ~~A clone shares pieces.~~ | FP4 |
 | F24 | Open design questions from the FP26 draft (OQ1 to OQ29) and the FP20 and FP21 design passes | Open for the FP0.3 review. Until then the drafts' choices are the working design, and items build to them. | FP0.3 |
+| F25 | Folder rename cost: rewriting descendants' stored keys in the rename's transaction misses H-F5 | **Partly asynchronous** (2026-12-25): the authoritative entry update is synchronous; a durable, monitored background job renames descendants and completes after a restart. Readers resolve through entries meanwhile. | FP3.10 |
+| F26 | Unlink while open | **Deferred-delete table** (2026-12-25) keyed by object ID, released at last close or lease lapse by a reaper. | FP3.11 |
 | F19 | Packing small writes from different objects into shared extents | **Deferred** (recommended 2026-12-23): inline content covers the smallest files; revisit if FP17 shows extent counts hurting. | FP2 |
 
 ## Library gates
@@ -898,26 +900,43 @@ Log:
 
 ### FP3. Namespace by reference and namespace operations
 
-Status: Not started · Depends on: FP1 · Size: L
+Status: In progress (FP3.1 to FP3.9 merged 2026-12-25; FP3.10 to FP3.12 open) · Depends on: FP1 · Size: L
 
-- [ ] FP3.1 Entry table `(container_id, parent_id, name, object_id, kind)` with its unique index; directory objects; the
+- [x] FP3.1 Entry table `(container_id, parent_id, name, object_id, kind)` with its unique index; directory objects; the
       migration builds entries from existing keys (no data moves) after applying the F20 renames, and drops the key as the
       object's identity.
-- [ ] FP3.2 Path resolution (one recursive query) and the per-node entry cache invalidated by events.
-- [ ] FP3.3 Key validation at write on every protocol (F15), with each protocol's error.
-- [ ] FP3.4 Case-insensitive containers (F14): folded-name unique index and lookups.
-- [ ] FP3.5 Create, mkdir, symlink, hard link, remove, rmdir (empty only).
-- [ ] FP3.6 Rename as one entry update, with replace and the ancestor cycle check; lock order by object ID.
-- [ ] FP3.7 Readdir with stable cookies and `EnumerationResult<T>` paging; the byte-ordered depth-first walk for S3.
-- [ ] FP3.8 Setattr; unlink while open; delete-marker entries and version history by object ID.
-- [ ] FP3.9 `FsNamespaceSuite`; `ListingOrderSuite` (the walk equals a sort of full keys, for adversarial names).
+- [x] FP3.2 Path resolution (one recursive query) and the per-node entry cache invalidated by events.
+- [x] FP3.3 Key validation at write on every protocol (F15), with each protocol's error.
+- [x] FP3.4 Case-insensitive containers (F14): folded-name unique index and lookups.
+- [x] FP3.5 Create, mkdir, symlink, hard link, remove, rmdir (empty only).
+- [x] FP3.6 Rename as one entry update, with replace and the ancestor cycle check; lock order by object ID.
+- [x] FP3.7 Readdir with stable cookies and `EnumerationResult<T>` paging; the byte-ordered depth-first walk for S3.
+- [x] FP3.8 Setattr; delete-marker entries and version history by object ID. (Unlink while open moved to FP3.11.)
+- [x] FP3.9 `FsNamespaceSuite`; `ListingOrderSuite` (the walk equals a sort of full keys, for adversarial names).
+- [ ] FP3.10 Partly asynchronous rename (F25): the entry update commits synchronously and is authoritative at once; the
+      descendants' stored keys are rewritten by a durable, monitored background job that resumes after a restart. Every
+      reader resolves through entries while a job covers its path, so no reader sees a stale or missing name. Target H-F5:
+      the rename call returns in under 50 ms at 100,000 descendants.
+- [ ] FP3.11 Unlink while open (F26): a deferred-delete table keyed by object ID holds the content referenced while any
+      open handle (FP5 opens, cluster-wide) remains; a reaper frees it at last close or when the owning instance's lease
+      lapses. Durable and Memory.
+- [ ] FP3.12 FP3 gaps: atomic rename with replace (Durable and Memory); renames recorded in manifest records so a rebuild
+      restores current names; hard links in Memory mode; a versioned Memory rename carries its history; a symlink
+      overwritten by an object write becomes a file; the REST empty-key message reflects F15 (SDKs, dashboards, docs);
+      T-BIN-45B and T-BIN-60 verified against Redis; the layout doc's folder sort name moved to kind 2.
 
 Acceptance: `pjdfstest` passes through the REST API harness for the operations it covers; an S3 bucket written with
 `aws s3 sync` lists as the same tree over the file view.
 
 Log:
 
-- (none yet)
+- 2026-12-23: FP3.1 (entry table, F20 renames, `pepperx check-keys`, key-renames API), FP3.3 and FP3.4 merged.
+- 2026-12-25: FP3.2 (entry cache), FP3.5 to FP3.9 and the F20 dashboard page merged (fp/fp3). Migration 26 holds the
+  FP3.2+ SQL. Measurements against 0.6.0: ListObjectsV2 over 200k keys 3.1 to 3.5 s (0.6.0: 6.7 to 8.3 s); root delimiter
+  listing 643 to 728 ms (1831 to 1922 ms); GET p50 within 0.4 ms; single-write PUT p50 8.1 to 9.4 ms (7.3 to 7.9 ms);
+  seeding 200k keys 12.5 s (2.7 s). H-F5 missed: a 100,000-descendant rename took 1.6 to 2.2 s because stored keys were
+  rewritten in the rename's transaction (12.5 ms for the entry alone); F25 decides it. A Memory-mode folder regression
+  from FP3.1 (`w0/1` beside `w0/10` judged a folder) was found by the integration run and fixed.
 
 ### FP4. Every object protocol on the model
 
