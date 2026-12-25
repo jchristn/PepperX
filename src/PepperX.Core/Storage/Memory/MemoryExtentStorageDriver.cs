@@ -684,7 +684,8 @@ namespace PepperX.Core.Storage.Memory
                 version = entry.Version;
             }
 
-            if (text == null || text.Payload == null) return null;
+            // A value over stored content (inline or a piece list, FP4.1) has no payload record of its own to serve here.
+            if (text == null || text.ContentBacked || text.Payload == null) return null;
             if (text.Record != null) return text.Record.Header != null ? text.Record : null;
 
             ExtentHeader header = new ExtentHeader
