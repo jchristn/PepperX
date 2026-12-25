@@ -233,6 +233,36 @@ namespace PepperX.Sdk.Models
         /// <summary>Capture client names.</summary>
         public bool? AnalyticsCaptureClients { get; set; } = null;
 
+        /// <summary><c>Smb.Enabled</c>: run the SMB listener. At the next start.</summary>
+        public bool? SmbEnabled { get; set; } = null;
+
+        /// <summary><c>Smb.Port</c>, 1 to 65535. At the next start.</summary>
+        public int? SmbPort { get; set; } = null;
+
+        /// <summary><c>Smb.MinDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at most <c>Smb.MaxDialect</c>. At the next start.</summary>
+        public string? SmbMinDialect { get; set; } = null;
+
+        /// <summary><c>Smb.MaxDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at least <c>Smb.MinDialect</c>. At the next start.</summary>
+        public string? SmbMaxDialect { get; set; } = null;
+
+        /// <summary><c>Smb.ServerName</c>: 1 to 15 letters, digits, and '-'; an empty string clears it (the host name). At the next start.</summary>
+        public string? SmbServerName { get; set; } = null;
+
+        /// <summary><c>Smb.AllowGuest</c>: accept guest sessions. Live, for new connections.</summary>
+        public bool? SmbAllowGuest { get; set; } = null;
+
+        /// <summary><c>Smb.GuestUid</c>, 0 to 4294967294. Live.</summary>
+        public long? SmbGuestUid { get; set; } = null;
+
+        /// <summary><c>Smb.GuestGid</c>, 0 to 4294967294. Live.</summary>
+        public long? SmbGuestGid { get; set; } = null;
+
+        /// <summary><c>Smb.MinAccountPasswordLength</c>, 8 to 128. Live.</summary>
+        public int? SmbMinAccountPasswordLength { get; set; } = null;
+
+        /// <summary><c>Smb.MaxConnections</c>, 1 to 1000000. At the next start.</summary>
+        public int? SmbMaxConnections { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

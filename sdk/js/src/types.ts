@@ -3,6 +3,7 @@
  */
 
 import type { AnalyticsSettings, AnalyticsSettingsUpdate } from './analytics.js';
+import type { SmbSettings, SmbSettingsUpdate } from './smb-settings.js';
 import type { JsonData, ValueType } from './values.js';
 
 /** Machine-readable error classification returned by the server. */
@@ -1338,6 +1339,8 @@ export interface ServerSettings {
   distributed: DistributedStorageSettings;
   /** Analytics recording, retention, bounds, and privacy (the `Analytics` block). */
   analytics: AnalyticsSettings;
+  /** The SMB listener (the `Smb` block), without the account key. Its protocol entry is `SMB` with scheme `smb`. */
+  smb: SmbSettings;
   /** After an update, settings that took effect at once. Empty on a read. */
   appliedLive: string[];
   /** After an update, settings that apply at the next start. Empty on a read. */
@@ -1413,7 +1416,7 @@ export interface ClusterSettings {
  * A partial settings update for `PUT /v1.0/admin/settings`. Only the fields that are set are sent;
  * out-of-range values are refused with 400 naming the field.
  */
-export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate {
+export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate, SmbSettingsUpdate {
   logMinimumSeverity?: string;
   verifyChecksumOnRead?: boolean;
   deleteCoordinationMode?: 'Cluster' | 'Local';

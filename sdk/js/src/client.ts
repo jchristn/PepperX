@@ -116,7 +116,8 @@ import {
   updateMetadataToWire,
 } from './mappers.js';
 import { restDataReadResult, type FileRequest, type FileResponse } from './files.js';
-import { PepperXStorageClient, type StorageRequest } from './storage.js';
+import { PepperXSmbClient } from './smb.js';
+import type { StorageRequest } from './storage.js';
 import type {
   Backup,
   BackupCreateRequest,
@@ -343,7 +344,7 @@ export function backupRestoreToWire(request: BackupRestoreRequest): Record<strin
  * Every method returns a typed object. Failures raise {@link PepperXError} (or one of its
  * subclasses); reads of missing resources resolve to `null` instead.
  */
-export class PepperXClient extends PepperXStorageClient {
+export class PepperXClient extends PepperXSmbClient {
   /** Base URL of the target node. */
   readonly baseUrl: string;
 

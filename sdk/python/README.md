@@ -869,6 +869,59 @@ The file-path errors raise subclasses of `PepperXError`: `InvalidKeyError` (400;
 `RenameCycleError`, and `NameCaseConflictError` (409 each). `IsADirectoryError` and `NotADirectoryError` also subclass the
 built-in exceptions of the same names, so `except IsADirectoryError` catches them either way.
 
+## File sharing
+
+SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
+[docs/SMB.md](../../docs/SMB.md)). They work whether or not `Smb.Enabled` is set; a change reaches this controller's listener
+at once. Shares are addressed by ID (`shr_...`), accounts by name, ignoring case.
+
+```python
+from pepperx import SmbAccountRequest, SmbEncryption, SmbShareQuery, SmbShareRequest
+
+alice = client.create_smb_account(
+    SmbAccountRequest(name="alice", uid=1000, gid=1000, groups=[2000], password="correct horse battery")
+)
+share = client.create_smb_share(
+    SmbShareRequest(
+        name="shop",
+        container_name="shop",
+        path="",                                    # the container root; a folder follows renames
+        client_networks=["10.0.4.0/24"],
+        accounts=["alice"],                         # None: every account
+        encryption=SmbEncryption.REQUIRED,
+    )
+)
+for warning in share.warnings or []:                # SMB off, guests off, Memory mode
+    print(warning)
+
+print(client.generate_smb_account_password("alice").password)   # shown this once
+client.set_smb_account_password("alice", "another long password")
+
+for item in client.iterate_smb_shares(SmbShareQuery(container="shop")):
+    print(item.name, item.path, item.last_client_address)
+```
+
+| Method | Does |
+|---|---|
+| `create_smb_share`, `update_smb_share(id, request)` | Create a share; replace the whole share (a field left at its default takes that default) |
+| `enumerate_smb_shares`, `iterate_smb_shares` | One page, or every share across pages; `SmbShareQuery(container=, prefix=)`, ordered by name |
+| `read_smb_share(id)`, `delete_smb_share(id)` | None and False on 404; deleting leaves the files |
+| `create_smb_account`, `update_smb_account(name, request)` | Create an account; replace `uid`, `gid`, and `groups` (the password stays; `password` is refused) |
+| `enumerate_smb_accounts`, `iterate_smb_accounts` | One page, or every account; `SmbAccountQuery(source=SmbAccountSource.API, prefix=)` |
+| `read_smb_account(name)`, `delete_smb_account(name)` | None and False on 404 |
+| `set_smb_account_password(name, password)`, `generate_smb_account_password(name)` | An `SmbAccountPasswordResult`; `password` is set only when generated |
+
+Neither the password nor its NT one-way function value is ever returned: an account shows `has_password` and
+`password_set_utc`. Accounts from `Smb.Accounts` list with `source` `SmbAccountSource.SETTINGS`; changing or deleting one
+raises `PepperXError` with 409 `Conflict`. A `path` that names a file raises `NotADirectoryError`. `AsyncPepperXClient` and
+`AsyncPepperXWebsocketClient` have the same methods; over WebSockets they are the `SmbShare*` and `SmbAccount*` operations with
+the share ID or account name in `Key`.
+
+`ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme
+`smb`. `SettingsUpdateRequest` takes `smb_enabled`, `smb_port`, `smb_min_dialect`, `smb_max_dialect`, `smb_server_name`,
+and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_guest_uid`, `smb_guest_gid`, and
+`smb_min_account_password_length` (live).
+
 ## Server mode and memory
 
 A controller runs in Durable mode (PostgreSQL and storage nodes) or Memory mode (process memory only; data

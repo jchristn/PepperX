@@ -63,6 +63,21 @@ namespace PepperX.Server.Api.Websockets
         public FileSystemApiService? Files { get; set; } = null;
 
         /// <summary>
+        /// SMB shares for the SmbShare operations (FILE_PROTOCOLS_PLAN.md FP8.2), or null where SMB records are not kept.
+        /// </summary>
+        public PepperX.Core.Smb.SmbShareService? SmbShares { get; set; } = null;
+
+        /// <summary>
+        /// SMB accounts for the SmbAccount operations, or null where SMB records are not kept.
+        /// </summary>
+        public PepperX.Core.Smb.SmbAccountService? SmbAccounts { get; set; } = null;
+
+        /// <summary>
+        /// Returns the SMB listener, or null when SMB is off; share changes are applied to it at once.
+        /// </summary>
+        public Func<PepperX.Core.Smb.SmbFrontend?> SmbFrontend { get; set; } = () => null;
+
+        /// <summary>
         /// Memory surface for the <c>Memory</c>, <c>MemoryTopKeys</c>, and <c>MemoryUpdate</c> operations (M14-02),
         /// set by the host before <c>Start</c>; null answers them with 501.
         /// </summary>
@@ -427,6 +442,12 @@ namespace PepperX.Server.Api.Websockets
             {
                 if (Files == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "The filesystem API is not available on this node.");
                 return await new WsFileOperations(Files, _Serializer, _Settings.MaxMessageBytes).DispatchAsync(request, ct).ConfigureAwait(false);
+            }
+
+            if (WsSmbOperations.Handles(request.Operation))
+            {
+                if (SmbShares == null || SmbAccounts == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "SMB shares and accounts are not available on this node.");
+                return await new WsSmbOperations(SmbShares, SmbAccounts, SmbFrontend, _Serializer).DispatchAsync(request, ct).ConfigureAwait(false);
             }
 
             switch (request.Operation)

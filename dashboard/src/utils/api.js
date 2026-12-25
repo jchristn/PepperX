@@ -1216,6 +1216,75 @@ export default class ApiClient {
     return response.text();
   }
 
+  // ------------------------------------------------------ SMB shares and accounts
+
+  /**
+   * One page of SMB shares, ordered by name ignoring case (FILE_PROTOCOLS_PLAN.md FP8.2): `GET /v1.0/admin/smb/shares`.
+   * `container` is a container name; `prefix` filters on the share name, ignoring case.
+   */
+  async listSmbShares({ container, prefix, pageSize = 25, skip = 0, continuationToken } = {}) {
+    return toPage(
+      await this._request('GET', `/v1.0/admin/smb/shares${buildQuery({ container, prefix, maxResults: pageSize, skip: skip || undefined, continuationToken })}`),
+    );
+  }
+
+  /** One share by ID (`shr_...`), with its folder's current path and the last client that connected. */
+  readSmbShare(id) {
+    return this._request('GET', `/v1.0/admin/smb/shares/${encodeURIComponent(id)}`);
+  }
+
+  /** Create a share from an `SmbShareRequest`. The answer may carry `Warnings` (SMB off, guests off, Memory mode). */
+  createSmbShare(request) {
+    return this._request('POST', '/v1.0/admin/smb/shares', { body: request });
+  }
+
+  /** Replace a share; a field left out takes its default, so send the whole request. */
+  updateSmbShare(id, request) {
+    return this._request('PUT', `/v1.0/admin/smb/shares/${encodeURIComponent(id)}`, { body: request });
+  }
+
+  /** Delete a share. The files stay. */
+  deleteSmbShare(id) {
+    return this._request('DELETE', `/v1.0/admin/smb/shares/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * One page of SMB accounts, ordered by name ignoring case: `GET /v1.0/admin/smb/accounts`. `source` is `Api` (made
+   * here) or `Settings` (`Smb.Accounts`, read-only).
+   */
+  async listSmbAccounts({ source, prefix, pageSize = 25, skip = 0, continuationToken } = {}) {
+    return toPage(
+      await this._request('GET', `/v1.0/admin/smb/accounts${buildQuery({ source, prefix, maxResults: pageSize, skip: skip || undefined, continuationToken })}`),
+    );
+  }
+
+  readSmbAccount(name) {
+    return this._request('GET', `/v1.0/admin/smb/accounts/${encodeURIComponent(name)}`);
+  }
+
+  /** Create an account: `{ Name, Uid, Gid, Groups, Password? }`. Without a password it cannot sign in until one is set. */
+  createSmbAccount(request) {
+    return this._request('POST', '/v1.0/admin/smb/accounts', { body: request });
+  }
+
+  /** Replace an account's `Uid`, `Gid`, and `Groups`; the password is kept. */
+  updateSmbAccount(name, { Uid, Gid, Groups }) {
+    return this._request('PUT', `/v1.0/admin/smb/accounts/${encodeURIComponent(name)}`, { body: { Uid, Gid, Groups } });
+  }
+
+  deleteSmbAccount(name) {
+    return this._request('DELETE', `/v1.0/admin/smb/accounts/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * Set an account's password: `{ password }`, or `{ generate: true }` for one the server makes. A generated password is
+   * in the answer's `Password` once and never again.
+   */
+  setSmbAccountPassword(name, { password, generate = false } = {}) {
+    const body = generate ? { Generate: true } : { Password: password };
+    return this._request('PUT', `/v1.0/admin/smb/accounts/${encodeURIComponent(name)}/password`, { body });
+  }
+
   // ----------------------------------------------------------------- admin
 
   statistics() {

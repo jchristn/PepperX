@@ -1,0 +1,355 @@
+{
+  "Description": "SMB shares and accounts: every SDK method with the REST request and the WebSocket envelope it sends, one record of each model with every field set, a refusal for an account defined in Smb.Accounts, and the Smb block and SMB protocol entry of the settings response with the Smb fields of a settings update. The C#, JavaScript, and Python unit tests all run it.",
+  "Calls": [
+    {
+      "Name": "CreateSmbShare",
+      "Type": "SmbShareRequest",
+      "Request": {
+        "Name": "shop",
+        "ContainerName": "shop",
+        "Path": "reports/2026",
+        "ClientNetworks": [
+          "10.0.4.0/24",
+          "fd00:4::/64"
+        ],
+        "ReadOnly": true,
+        "Accounts": [
+          "alice",
+          "bob"
+        ],
+        "GuestAccess": "ReadOnly",
+        "Encryption": "Required",
+        "WriteThroughAlways": true
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/smb/shares"
+      },
+      "Websocket": {
+        "Operation": "SmbShareCreate"
+      },
+      "Status": 201,
+      "Returns": "SmbShare",
+      "Page": false
+    },
+    {
+      "Name": "EnumerateSmbShares",
+      "Type": "SmbShareQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "sh",
+        "CaseInsensitive": false,
+        "Container": "shop"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/smb/shares/enumerate"
+      },
+      "Websocket": {
+        "Operation": "SmbShareList"
+      },
+      "Status": 200,
+      "Returns": "SmbShare",
+      "Page": true
+    },
+    {
+      "Name": "ReadSmbShare",
+      "Id": "shr_mz9k3c4d_Hq2Lm9XvB7e",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/smb/shares/shr_mz9k3c4d_Hq2Lm9XvB7e"
+      },
+      "Websocket": {
+        "Operation": "SmbShareRead"
+      },
+      "Status": 200,
+      "Returns": "SmbShare",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "UpdateSmbShare",
+      "Id": "shr_mz9k3c4d_Hq2Lm9XvB7e",
+      "Type": "SmbShareRequest",
+      "Request": {
+        "Name": "shop",
+        "ContainerName": "shop",
+        "Path": "reports/2026",
+        "ClientNetworks": [
+          "10.0.4.0/24",
+          "fd00:4::/64"
+        ],
+        "ReadOnly": true,
+        "Accounts": [
+          "alice",
+          "bob"
+        ],
+        "GuestAccess": "ReadOnly",
+        "Encryption": "Required",
+        "WriteThroughAlways": true
+      },
+      "Rest": {
+        "Method": "PUT",
+        "Path": "/v1.0/admin/smb/shares/shr_mz9k3c4d_Hq2Lm9XvB7e"
+      },
+      "Websocket": {
+        "Operation": "SmbShareUpdate"
+      },
+      "Status": 200,
+      "Returns": "SmbShare",
+      "Page": false
+    },
+    {
+      "Name": "DeleteSmbShare",
+      "Id": "shr_mz9k3c4d_Hq2Lm9XvB7e",
+      "Rest": {
+        "Method": "DELETE",
+        "Path": "/v1.0/admin/smb/shares/shr_mz9k3c4d_Hq2Lm9XvB7e"
+      },
+      "Websocket": {
+        "Operation": "SmbShareDelete"
+      },
+      "Status": 204,
+      "MissingIsFalse": true
+    },
+    {
+      "Name": "CreateSmbAccount",
+      "Type": "SmbAccountRequest",
+      "Request": {
+        "Name": "alice",
+        "Uid": 1000,
+        "Gid": 1000,
+        "Groups": [
+          2000,
+          2001
+        ],
+        "Password": "correct horse battery"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/smb/accounts"
+      },
+      "Websocket": {
+        "Operation": "SmbAccountCreate"
+      },
+      "Status": 201,
+      "Returns": "SmbAccount",
+      "Page": false
+    },
+    {
+      "Name": "EnumerateSmbAccounts",
+      "Type": "SmbAccountQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "Prefix": "al",
+        "CaseInsensitive": false,
+        "Source": "Api"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/smb/accounts/enumerate"
+      },
+      "Websocket": {
+        "Operation": "SmbAccountList"
+      },
+      "Status": 200,
+      "Returns": "SmbAccount",
+      "Page": true
+    },
+    {
+      "Name": "ReadSmbAccount",
+      "Id": "alice",
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/admin/smb/accounts/alice"
+      },
+      "Websocket": {
+        "Operation": "SmbAccountRead"
+      },
+      "Status": 200,
+      "Returns": "SmbAccount",
+      "Page": false,
+      "MissingIsNull": true
+    },
+    {
+      "Name": "UpdateSmbAccount",
+      "Id": "alice",
+      "Type": "SmbAccountRequest",
+      "Request": {
+        "Uid": 1001,
+        "Gid": 1002,
+        "Groups": [
+          2000
+        ]
+      },
+      "Rest": {
+        "Method": "PUT",
+        "Path": "/v1.0/admin/smb/accounts/alice"
+      },
+      "Websocket": {
+        "Operation": "SmbAccountUpdate"
+      },
+      "Status": 200,
+      "Returns": "SmbAccount",
+      "Page": false
+    },
+    {
+      "Name": "DeleteSmbAccount",
+      "Id": "alice",
+      "Rest": {
+        "Method": "DELETE",
+        "Path": "/v1.0/admin/smb/accounts/alice"
+      },
+      "Websocket": {
+        "Operation": "SmbAccountDelete"
+      },
+      "Status": 204,
+      "MissingIsFalse": true
+    },
+    {
+      "Name": "SetSmbAccountPassword",
+      "Id": "alice",
+      "Password": "correct horse battery staple",
+      "Request": {
+        "Password": "correct horse battery staple"
+      },
+      "Rest": {
+        "Method": "PUT",
+        "Path": "/v1.0/admin/smb/accounts/alice/password"
+      },
+      "Websocket": {
+        "Operation": "SmbAccountSetPassword"
+      },
+      "Status": 200,
+      "Returns": "SmbAccountPasswordResult",
+      "Page": false
+    },
+    {
+      "Name": "GenerateSmbAccountPassword",
+      "Id": "alice",
+      "Request": {
+        "Generate": true
+      },
+      "Rest": {
+        "Method": "PUT",
+        "Path": "/v1.0/admin/smb/accounts/alice/password"
+      },
+      "Websocket": {
+        "Operation": "SmbAccountSetPassword"
+      },
+      "Status": 200,
+      "Returns": "SmbAccountPasswordGenerated",
+      "Page": false
+    }
+  ],
+  "Records": {
+    "SmbShare": {
+      "Id": "shr_mz9k3c4d_Hq2Lm9XvB7e",
+      "Name": "shop",
+      "ContainerName": "shop",
+      "ContainerId": "ctr_mry4fbo6_4XrvQxXgOey",
+      "Path": "reports/2026",
+      "FolderObjectId": 4180,
+      "ClientNetworks": [
+        "10.0.4.0/24",
+        "fd00:4::/64"
+      ],
+      "ReadOnly": true,
+      "Accounts": [
+        "alice",
+        "bob"
+      ],
+      "GuestAccess": "ReadOnly",
+      "Encryption": "Required",
+      "WriteThroughAlways": true,
+      "LastClientAddress": "10.0.4.17",
+      "LastClientUtc": "2026-12-23T10:40:00.123456Z",
+      "CreatedUtc": "2026-12-23T10:21:00.123456Z",
+      "LastUpdateUtc": "2026-12-23T10:22:00.123456Z",
+      "Warnings": [
+        "Guests cannot connect to 'shop' while Smb.AllowGuest is false. The setting is saved and applies once Smb.AllowGuest is true.",
+        "Guest sessions cannot encrypt, so Encryption Required keeps guests out of 'shop'."
+      ]
+    },
+    "SmbAccount": {
+      "Name": "alice",
+      "Uid": 1000,
+      "Gid": 1000,
+      "Groups": [
+        2000,
+        2001
+      ],
+      "HasPassword": true,
+      "PasswordSetUtc": "2026-12-23T10:22:00.123456Z",
+      "Source": "Api",
+      "CreatedUtc": "2026-12-23T10:22:00.123456Z",
+      "LastUpdateUtc": "2026-12-23T10:23:00.123456Z"
+    },
+    "SmbAccountPasswordResult": {
+      "Name": "alice",
+      "PasswordSetUtc": "2026-12-23T10:23:00.123456Z"
+    },
+    "SmbAccountPasswordGenerated": {
+      "Name": "alice",
+      "Password": "q7Vt-mN4c-Zr8w-Kd2p",
+      "PasswordSetUtc": "2026-12-23T10:23:00.123456Z"
+    }
+  },
+  "SettingsAccount": {
+    "Error": "Conflict",
+    "Message": "Account 'backup' is defined in Smb.Accounts. Change it in pepperx.json or the environment and restart.",
+    "StatusCode": 409
+  },
+  "Settings": {
+    "Protocols": [
+      {
+        "Name": "REST",
+        "Enabled": true,
+        "Hostname": "*",
+        "Port": 8000,
+        "Scheme": "http"
+      },
+      {
+        "Name": "SMB",
+        "Enabled": true,
+        "Hostname": "*",
+        "Port": 445,
+        "Scheme": "smb"
+      }
+    ],
+    "Smb": {
+      "Enabled": true,
+      "Hostname": "*",
+      "Port": 445,
+      "MinDialect": "2.0.2",
+      "MaxDialect": "3.1.1",
+      "ServerName": "FILES1",
+      "EffectiveServerName": "FILES1",
+      "AllowGuest": false,
+      "GuestUid": 65534,
+      "GuestGid": 65534,
+      "MinAccountPasswordLength": 12,
+      "MaxConnections": 1024,
+      "AccountKeySet": true,
+      "Accounts": [
+        "backup"
+      ]
+    }
+  },
+  "SettingsUpdate": {
+    "SmbEnabled": true,
+    "SmbPort": 1445,
+    "SmbMinDialect": "3.0",
+    "SmbMaxDialect": "3.1.1",
+    "SmbServerName": "FILES1",
+    "SmbAllowGuest": true,
+    "SmbGuestUid": 65534,
+    "SmbGuestGid": 65533,
+    "SmbMinAccountPasswordLength": 16,
+    "SmbMaxConnections": 2048
+  }
+}

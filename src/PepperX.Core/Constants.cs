@@ -127,6 +127,11 @@ namespace PepperX.Core
         public const string RebalanceMoveIdPrefix = "rbm_";
 
         /// <summary>
+        /// Prefix for SMB share identifiers (FILE_PROTOCOLS_PLAN.md FP8).
+        /// </summary>
+        public const string SmbShareIdPrefix = "shr_";
+
+        /// <summary>
         /// Identifier of the protection policy that exists from the start.
         /// </summary>
         public const string DefaultProtectionPolicyId = "pol_default";

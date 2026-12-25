@@ -72,6 +72,15 @@ namespace PepperX.Core.Helpers
         }
 
         /// <summary>
+        /// Generate an SMB share identifier (prefix <c>shr_</c>). K-sortable.
+        /// </summary>
+        /// <returns>Share identifier.</returns>
+        public static string GenerateSmbShareId()
+        {
+            return _Generator.GenerateKSortable(Constants.SmbShareIdPrefix, Constants.IdLength);
+        }
+
+        /// <summary>
         /// Generate a snapshot schedule identifier (prefix <c>sch_</c>). K-sortable.
         /// </summary>
         /// <returns>Schedule identifier.</returns>

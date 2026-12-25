@@ -1,6 +1,6 @@
 # Postman collection
 
-549 requests covering the PepperX REST API (407, in the **REST** folder) and its S3 surface (142, in
+617 requests covering the PepperX REST API (475, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -37,6 +37,8 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 | `requestId` | *(captured)* | A request-history record id, captured by **Request history > List requests** |
 | `analyticsFrom`, `analyticsTo`, `analyticsMonthAgo` | *(set)* | Window bounds the Analytics custom-window and too-many-points requests set before they run |
 | `analyticsCaptureKeys` | *(captured)* | `Analytics.CaptureKeys`, captured by **Analytics > Catalog** for the top-keys check |
+| `smbAccountName` | *(set by File sharing)* | The SMB account **File sharing** creates and deletes: `{{container}}-smb` (its last 32 characters) unless the environment sets it |
+| `smbShareId` | *(captured)* | The SMB share ID (`shr_...`), captured by **File sharing > Create an SMB share** |
 | `analyticsCapacityGauge` | *(set)* | `MemoryUsedBytes` or `DatabaseBytes`, set from `serverMode` by **Analytics > Gauges: capacity** |
 
 Upload ids (`partsUploadId` for the two-part upload), part ETags, the conditional-write ETag (`s3CasEtag`),
@@ -49,7 +51,7 @@ variables by the requests that produce them, so nothing needs pasting by hand.
 
 **REST** runs in this order: Health, Containers, Objects, Search, Data types, Redis 8 types and
 search, Backups, Snapshots, Admin, Storage, Request history, Analytics, Multipart, Binary and empty keys, Versioning,
-Memory mode, Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
+Memory mode, Files, File sharing, Cleanup. The destructive deletes live in **Cleanup** at the end (which also empties the container
 with `FLUSHDB` through the command interface), so running straight through does not delete what
 later folders depend on.
 
@@ -136,6 +138,15 @@ later folders depend on.
   1,000 points, an unknown metric), and reset without and then with `confirm=true`. The reset is
   last in the folder because it clears what the other requests read. Every request has a saved
   example written from the M25 contract; until a controller serves these routes they answer `404`.
+- **File sharing**: SMB shares and accounts ([docs/SMB.md](../docs/SMB.md)). Reads the `Smb` settings block and the `SMB`
+  protocol entry, then in its own container, `{{container}}-smb`, creates an account, lists and enumerates accounts, reads,
+  replaces, sets a password, and generates one (the only answer that carries a password); creates a share on a folder, lists
+  and enumerates shares by container, reads, replaces (leaving `Accounts` out lets every account in), and deletes it twice
+  (`204`, then `404`); deletes the account and reads it (`404`). The refusals are provoked on purpose: a taken name ignoring case
+  (`409 Conflict`), a short password and an update that carries one (`400 BadRequest`, `Context.Field`), a missing folder
+  (`404`), a file as the folder (`409 NotADirectory`), and no client networks (`400`). Shares and accounts work whether or not
+  `Smb.Enabled` is set, in either mode; `Warnings` on a created or replaced share says why clients cannot connect yet. No
+  SMB client connects. Captures `smbShareId`.
 
 The **S3** folder mirrors the S3-compatible surface (`{{s3BaseUrl}}`): Buckets, Objects, Multipart,
 Versioning, then its own Cleanup. Requests are signed with Postman's `awsv4` auth; presigned URLs and POST policies are

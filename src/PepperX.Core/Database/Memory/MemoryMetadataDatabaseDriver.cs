@@ -107,6 +107,9 @@ namespace PepperX.Core.Database.Memory
         /// <inheritdoc />
         public INamespaceMethods? Namespace => _Namespace;
 
+        /// <inheritdoc />
+        public ISmbMethods? Smb => _Smb;
+
         /// <summary>
         /// The store this driver adapts.
         /// </summary>
@@ -133,6 +136,7 @@ namespace PepperX.Core.Database.Memory
         private readonly MemoryMultipartMethods _Multipart;
         private readonly MemoryEventMethods _Events;
         private readonly MemorySnapshotMethods _Snapshots;
+        private readonly MemorySmbMethods _Smb = new MemorySmbMethods();
         private bool _Disposed = false;
 
         #endregion
