@@ -613,6 +613,65 @@ namespace PepperX.Server.Api.Mcp
                 continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
             }), async (a, ct) =>
                 Ok(await RequireStorage().Jobs.EnumerateAsync(Page(a, new StorageJobQuery { Kind = ParseEnum<StorageJobKindEnum>("kind", a.Kind), State = ParseEnum<StorageJobStateEnum>("state", a.State) }), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_list", "List background jobs of every kind, newest first: Rename (a folder rename's rewrite of stored keys), DeferredDelete (an object unlinked while a file client held it open), ExpirySweep (one pass of the expiry sweep), and the data protection kinds (Repair, Drain, Reprotect, Rebalance, OrphanPurge). Progress is UnitsDone of UnitsTotal in Unit. A Failed job stopped after repeated errors (Error and ErrorCode say why) and needs pepperx_job_retry. Finished jobs are kept for Jobs.RetentionHours.", Schema(new
+            {
+                kind = Prop("string", "Only jobs of this kind (pepperx_job_kinds lists them)."),
+                state = EnumProp<JobStateEnum>("Only jobs in this state."),
+                container = Prop("string", "Only jobs of this container (its name)."),
+                parentJobId = Prop("string", "Only the jobs that this job started."),
+                scheduleId = Prop("string", "Only the jobs that this schedule enqueued."),
+                maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                skip = Prop("integer", "Records to skip. Not with continuationToken."),
+                continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+            }), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.EnumerateAsync(Page(a, new JobQuery { Kind = String.IsNullOrEmpty(a.Kind) ? null : a.Kind, State = ParseEnum<JobStateEnum>("state", a.State), Container = String.IsNullOrEmpty(a.Container) ? null : a.Container, ParentJobId = String.IsNullOrEmpty(a.ParentJobId) ? null : a.ParentJobId, ScheduleId = String.IsNullOrEmpty(a.ScheduleId) ? null : a.ScheduleId }), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_get", "Read one background job: its state, progress (UnitsDone of UnitsTotal in Unit, bytes), payload, lease owner and epoch, attempts, and last error. Cancellable says whether pepperx_job_cancel applies now.", Schema(new
+            {
+                id = Prop("string", "Job identifier (job_...).")
+            }, "id"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.ReadAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_cancel", "Cancel a background job whose kind allows it. A Rename or DeferredDelete job cannot be cancelled: it would leave its work half done, so it answers Conflict. A Completed or Cancelled job answers Conflict too.", Schema(new
+            {
+                id = Prop("string", "Job identifier (job_...).")
+            }, "id"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.CancelAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_retry", "Queue a Failed background job again, from the last step it committed. A Queued or Running job answers Conflict: it goes on by itself.", Schema(new
+            {
+                id = Prop("string", "Job identifier (job_...).")
+            }, "id"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.RetryAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_summary", "Open background jobs at a glance: per kind the Queued, Running, and Failed counts, LagSeconds (the age of the oldest open job), and UnitsPerSecond; then Pending, Failed, and the largest lag over every kind.", SchemaNoArgs(), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.SummaryAsync(ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_kinds", "List the background job kinds: what each does, the unit its progress counts, whether its jobs can be cancelled or retried, and how many run at once on a controller.", SchemaNoArgs(), (a, ct) =>
+                Task.FromResult(Ok(RequireStorage().JobAdmin.ListKinds())));
+
+            Reg("pepperx_job_schedule_list", "List the job schedules: recurring work (such as expiry-sweep) that enqueues an ordinary job once for the cluster, on an interval or a cron expression, with Enabled, the next and last run, the last result, and the counters Runs, Failures, and Skipped.", SchemaNoArgs(), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.ListSchedulesAsync(ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_schedule_update", "Change a job schedule for the whole cluster: enabled, intervalSeconds or cron (not both), or reset alone to return it to its defaults. Returns the schedule after the change.", Schema(new
+            {
+                schedule = Prop("string", "Schedule identifier (jsc_...) or name, such as expiry-sweep."),
+                enabled = Prop("boolean", "Turn the schedule on or off."),
+                intervalSeconds = Prop("integer", "Run every this many seconds (1-2592000). Not with cron."),
+                cron = Prop("string", "Five-field cron expression (minute hour day-of-month month day-of-week), in UTC. Not with intervalSeconds."),
+                reset = Prop("boolean", "Return the schedule to its defaults. Alone.")
+            }, "schedule"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.UpdateScheduleAsync(RequireNonEmptyArg(a.Schedule, "schedule"), new JobScheduleUpdateRequest { Enabled = a.Enabled, IntervalSeconds = a.IntervalSeconds, Cron = a.Cron, Reset = a.Reset }, ct).ConfigureAwait(false)));
+
+            Reg("pepperx_job_schedule_run", "Enqueue a job schedule's job now, outside its timing. Returns the job (its ScheduleId names the schedule); when the schedule's last job is still open, that job is returned instead of a second one.", Schema(new
+            {
+                schedule = Prop("string", "Schedule identifier (jsc_...) or name, such as expiry-sweep.")
+            }, "schedule"), async (a, ct) =>
+                Ok(await RequireStorage().JobAdmin.RunScheduleNowAsync(RequireNonEmptyArg(a.Schedule, "schedule"), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_liveness_list", "List the in-process loops of this controller (jobs.scheduler, jobs.monitor, files.handle-lease) with State (Healthy, Degraded, Stalled, Stopped), the last tick, seconds since it, ticks, failures, and the last error. Use it when jobs or schedules seem not to move.", SchemaNoArgs(), (a, ct) =>
+                Task.FromResult(Ok(RequireStorage().JobAdmin.ListLiveness())));
         }
 
         private StorageAdminServices RequireStorage()
@@ -633,6 +692,12 @@ namespace PepperX.Server.Api.Mcp
             if (String.IsNullOrEmpty(value)) return null;
             if (!Char.IsLetter(value[0]) || !Enum.TryParse(value, true, out T parsed)) throw new ArgumentException(name + " must be one of " + String.Join(", ", Enum.GetNames<T>()) + ".");
             return parsed;
+        }
+
+        private static string RequireNonEmptyArg(string? value, string name)
+        {
+            if (String.IsNullOrEmpty(value)) throw new ArgumentException(name + " is required.");
+            return value;
         }
 
         private static object EnumProp<T>(string description) where T : struct, Enum
@@ -889,8 +954,8 @@ namespace PepperX.Server.Api.Mcp
 
         private static string ObjectKey(McpToolArgs a)
         {
-            // key or keyBase64 (M24.6); the object tools cannot address the empty key (D40), pepperx_command and
-            // pepperx_transaction can.
+            // key or keyBase64 (M24.6); the empty key is refused on every protocol (F15), and the object tools refuse it
+            // here with the message every object surface uses.
             string? key = RequestKeys.Resolve(a.Key, a.KeyBase64);
             if (key == null) throw new ArgumentException("key or keyBase64 is required.");
             if (key.Length == 0) throw new ArgumentException(ObjectWriteService.EmptyKeyMessage);
@@ -989,7 +1054,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop()
                 },
                 "container");
@@ -1001,7 +1066,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     versionId = new { type = new[] { "string", "null" }, description = versionIdDescription }
                 },
@@ -1068,7 +1133,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     dataBase64 = Prop("string", "Payload, base64-encoded. Omit for an empty object."),
                     contentType = Prop("string", "MIME type of the payload, for example application/json."),
@@ -1097,7 +1162,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). May contain slashes and any other character. The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path such as 'a/b.txt'. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     offset = new { type = "integer", minimum = 0, description = "Structured values: members to skip. Ignored for strings." },
                     count = new { type = "integer", minimum = 0, description = "Structured values: members to return. Ignored for strings." },
@@ -1175,7 +1240,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     ttlSeconds = Prop("integer", "Expire the object this many seconds from now. Zero or less expires it immediately."),
                     expiresUtc = Prop("string", "Expire the object at this ISO 8601 UTC time. A past time expires it immediately."),
@@ -1190,7 +1255,7 @@ namespace PepperX.Server.Api.Mcp
                 new
                 {
                     container = Prop("string", "Container name."),
-                    key = KeyProp("Object key (or keyBase64). The empty key is refused; use pepperx_command for it."),
+                    key = KeyProp("Object key (or keyBase64): a file path. The empty key is refused on every protocol."),
                     keyBase64 = KeyBase64Prop(),
                     labels = StringArray("Complete replacement label list. Omit to leave labels unchanged."),
                     tags = StringMap("Complete replacement tag map. Omit to leave tags unchanged."),

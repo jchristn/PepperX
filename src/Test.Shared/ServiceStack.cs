@@ -10,6 +10,8 @@ namespace Test.Shared
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Memory;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -91,6 +93,28 @@ namespace Test.Shared
         public FsNamespaceService Namespace { get; private set; }
 
         /// <summary>
+        /// This stack's job host (F27), with the Rename (Durable), DeferredDelete, and ExpirySweep (Durable) kinds registered. Not
+        /// started: a test runs jobs with <see cref="JobHostService.RunPendingAsync"/> or <see cref="JobHostService.RunOneStepAsync"/>,
+        /// so until then every reader sees a rename mid-job.
+        /// </summary>
+        public JobHostService Jobs { get; private set; }
+
+        /// <summary>
+        /// Jobs of every kind and their schedules, as the admin API sees them (F27).
+        /// </summary>
+        public JobService JobAdmin { get; private set; }
+
+        /// <summary>
+        /// The in-process liveness registry of this stack's loops.
+        /// </summary>
+        public LivenessRegistry Liveness { get; private set; } = new LivenessRegistry();
+
+        /// <summary>
+        /// Open handles by object ID and unlink while open (F26), on this stack's node, with the system clock.
+        /// </summary>
+        public FsHandleService Handles { get; private set; }
+
+        /// <summary>
         /// The compactor (FP2.5). Not started: tests compact explicitly.
         /// </summary>
         public FileCompactionService Compactor { get; private set; }
@@ -153,7 +177,13 @@ namespace Test.Shared
             ManifestWriter = ManifestWriterService.For(db, storage, settings);
             if (ManifestWriter != null) writes.ManifestFlush = ManifestWriter.FlushObjectAsync;
             FileData = new FileDataService(db, storage, writes, settings, null, nodeId);
-            Namespace = new FsNamespaceService(db, writes, deletes, settings);
+            Jobs = new JobHostService(db, settings, nodeId, Liveness);
+            Namespace = new FsNamespaceService(db, writes, deletes, settings) { Events = events, Jobs = Jobs, Reclaimer = deletes };
+            Handles = new FsHandleService(db, deletes, settings, nodeId, FileData);
+            if (db.RenameJobs != null) Jobs.Register(new RenameJobHandler(db, settings));
+            if (Handles.Available) Jobs.Register(new DeferredDeleteJobHandler(Handles, settings));
+            if (db.RenameJobs != null) Jobs.Register(new ExpirySweepJobHandler(sweeper));
+            JobAdmin = new JobService(db, settings, Jobs, null, Liveness);
             Compactor = new FileCompactionService(db, storage, writes, settings);
             writes.PieceListCommitted = Compactor.Enqueue;
         }
@@ -291,7 +321,9 @@ namespace Test.Shared
 
         public void Dispose()
         {
+            Jobs.DisposeAsync().AsTask().GetAwaiter().GetResult();
             Compactor.Dispose();
+            Handles.Dispose();
             FileData.Dispose();
             Sweeper.Dispose();
             Events.Dispose();

@@ -26,8 +26,9 @@ from urllib.parse import quote
 KeyLike = Union[str, bytes, bytearray, memoryview]
 """A key: UTF-8 text (``str``) or raw bytes."""
 
-EMPTY_KEY_MESSAGE = "The empty key is reachable only over RESP and the command interface."
-"""The message the REST, S3, WebSocket, and MCP object operations return for the empty key."""
+EMPTY_KEY_MESSAGE = "Keys must be file paths, so the empty key is refused on every protocol."
+"""The message the REST, S3, WebSocket, and MCP object operations return for the empty key: keys must be
+file paths (F15), so the empty key is refused on every protocol."""
 
 
 def key_to_bytes(key: KeyLike) -> bytes:

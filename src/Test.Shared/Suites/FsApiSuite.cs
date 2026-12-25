@@ -189,7 +189,9 @@ namespace Test.Shared.Suites
                     (await fs.SendAsync(HttpMethod.Patch, "/objects/" + id, "{\"Uid\":-1}", ct)).Expect(400, "negative uid");
                     (await fs.SendAsync(HttpMethod.Patch, "/objects/" + id, "{\"ObjectId\":5}", ct)).Expect(400, "read-only field");
                     (await fs.SendAsync(HttpMethod.Patch, "/objects/root", "{\"SizeBytes\":1}", ct)).ExpectError(409, "IsADirectory", "truncate a folder");
-                    (await fs.SendAsync(HttpMethod.Patch, "/objects/root", "{\"Mode\":\"0700\"}", ct)).Expect(400, "the root has no attributes of its own");
+                    FsApiReply rootMode = (await fs.SendAsync(HttpMethod.Patch, "/objects/root", "{\"Mode\":\"0750\",\"Uid\":1001}", ct)).Expect(200, "chmod and chown the root (FP3.12)");
+                    Check.Equal("0750", rootMode.Json.GetProperty("FileAttributes").GetProperty("Mode").GetString(), "root mode");
+                    Check.Equal(1001L, rootMode.Json.GetProperty("FileAttributes").GetProperty("Uid").GetInt64(), "root owner");
                     long folder = await fs.NewFolderAsync("sub", ct);
                     FsApiReply chmod = (await fs.SendAsync(HttpMethod.Patch, "/objects/" + folder, "{\"Mode\":\"0700\"}", ct)).Expect(200, "chmod a folder");
                     Check.Equal("0700", chmod.Json.GetProperty("FileAttributes").GetProperty("Mode").GetString(), "folder mode");
@@ -239,12 +241,12 @@ namespace Test.Shared.Suites
                     (await fs.PostAsync("/link", "{\"ObjectId\":" + folder + ",\"TargetPath\":\"l/sub2\"}", ct)).ExpectError(409, "IsADirectory", "link a folder");
                 }),
 
-                Case("T-FSAPI-12", "Memory mode refuses a hard link; Durable answers 201", async (fs, ct) =>
+                Case("T-FSAPI-12", "A hard link answers 201 in both modes (Memory hard links, FP3.12)", async (fs, ct) =>
                 {
                     long id = await fs.NewFileAsync("m.txt", ct);
                     FsApiReply link = await fs.PostAsync("/link", "{\"ObjectId\":" + id + ",\"TargetPath\":\"m2.txt\"}", ct);
-                    if (TestTarget.Current == TestTargetEnum.Memory) link.ExpectError(409, "NotSupportedInMode", "Memory refuses");
-                    else link.Expect(201, "Durable links");
+                    link.Expect(201, "links");
+                    Check.Equal(id, link.Long("ObjectId"), "the same object");
                 }),
 
                 Case("T-FSAPI-13", "Symlink: create, read the target, resolve with and without following", async (fs, ct) =>

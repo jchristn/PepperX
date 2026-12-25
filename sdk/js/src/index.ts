@@ -345,6 +345,15 @@ export {
   orphanPurgeRequestToWire,
   protectionPolicyRequestToWire,
   storageQueryToWire,
+  jobQueryToQueryString,
+  jobQueryToWire,
+  jobScheduleUpdateRequestToWire,
+  toJob,
+  toJobKindInfo,
+  toJobKindSummary,
+  toJobSchedule,
+  toJobSummary,
+  toLivenessLoop,
   toClusterControllerInfo,
   toClusterMember,
   toContainerProtection,
@@ -373,6 +382,16 @@ export type {
   ContainerProtectionRequest,
   FailureDomain,
   FailureDomainLevel,
+  Job,
+  JobKindInfo,
+  JobKindSummary,
+  JobQuery,
+  JobSchedule,
+  JobScheduleUpdateRequest,
+  JobState,
+  JobSummary,
+  LivenessLoop,
+  LivenessState,
   NodeRole,
   OrphanPurgeRequest,
   OrphanShard,
@@ -413,6 +432,34 @@ export type {
   VolumeHealth,
   WaitForStorageJobOptions,
 } from './storage.js';
+
+// File sharing: SMB shares and accounts
+export {
+  PepperXSmbClient,
+  smbAccountQueryToWire,
+  smbAccountRequestToWire,
+  smbSettingsUpdateNames,
+  smbShareQueryToWire,
+  smbShareRequestToWire,
+  toSmbAccount,
+  toSmbAccountPasswordResult,
+  toSmbSettings,
+  toSmbShare,
+} from './smb.js';
+export type {
+  SmbAccount,
+  SmbAccountPasswordResult,
+  SmbAccountQuery,
+  SmbAccountRequest,
+  SmbAccountSource,
+  SmbEncryption,
+  SmbGuestAccess,
+  SmbSettings,
+  SmbSettingsUpdate,
+  SmbShare,
+  SmbShareQuery,
+  SmbShareRequest,
+} from './smb.js';
 
 // Analytics (M25)
 export {

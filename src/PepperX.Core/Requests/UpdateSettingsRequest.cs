@@ -451,6 +451,71 @@ namespace PepperX.Core.Requests
         public int? FilesLockLeaseSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.RenameBatchKeys</c>: 10 to 100000. Live (the next batch).
+        /// </summary>
+        public int? FilesRenameBatchKeys { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.RenameWorkers</c>: 0 to 16. Restart.
+        /// </summary>
+        public int? FilesRenameWorkers { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DeferredDeleteIntervalSeconds</c>: 1 to 3600. Live (next reaper pass).
+        /// </summary>
+        public int? FilesDeferredDeleteIntervalSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DeferredDeleteBatchSize</c>: 1 to 10000. Live.
+        /// </summary>
+        public int? FilesDeferredDeleteBatchSize { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.DeferredDeleteWorkers</c>: 0 to 16. Restart.
+        /// </summary>
+        public int? FilesDeferredDeleteWorkers { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.LeaseSeconds</c>: 5 to 600. Live.
+        /// </summary>
+        public int? JobsLeaseSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.PollMs</c>: 100 to 60000. Live.
+        /// </summary>
+        public int? JobsPollMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.MaxAttempts</c>: 1 to 100. Live.
+        /// </summary>
+        public int? JobsMaxAttempts { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.BackoffBaseSeconds</c>: 1 to 3600. Live.
+        /// </summary>
+        public int? JobsBackoffBaseSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.BackoffMaxSeconds</c>: 1 to 86400. Live.
+        /// </summary>
+        public int? JobsBackoffMaxSeconds { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.RetentionHours</c>: 1 to 8760. Live.
+        /// </summary>
+        public int? JobsRetentionHours { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.SchedulerIntervalMs</c>: 250 to 60000. Live.
+        /// </summary>
+        public int? JobsSchedulerIntervalMs { get; set; } = null;
+
+        /// <summary>
+        /// <c>Jobs.SummaryIntervalSeconds</c>: 1 to 3600. Live.
+        /// </summary>
+        public int? JobsSummaryIntervalSeconds { get; set; } = null;
+
+        /// <summary>
         /// <c>Nfs.GracePeriodSeconds</c>: 15 to 600. Live (grace periods begun afterwards).
         /// </summary>
         public int? NfsGracePeriodSeconds { get; set; } = null;
@@ -539,6 +604,56 @@ namespace PepperX.Core.Requests
         /// <c>Nfs.MaxIoBytes</c>: 65536 to 4194304. Restart.
         /// </summary>
         public int? NfsMaxIoBytes { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.Enabled</c>. Restart.
+        /// </summary>
+        public bool? SmbEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.Port</c>: 1 to 65535. Restart.
+        /// </summary>
+        public int? SmbPort { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MinDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at most <c>Smb.MaxDialect</c>. Restart.
+        /// </summary>
+        public string? SmbMinDialect { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MaxDialect</c>: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1, at least <c>Smb.MinDialect</c>. Restart.
+        /// </summary>
+        public string? SmbMaxDialect { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.ServerName</c>: 1 to 15 letters, digits, and '-'; an empty string clears it (the host name). Restart.
+        /// </summary>
+        public string? SmbServerName { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.AllowGuest</c>. Live (new connections).
+        /// </summary>
+        public bool? SmbAllowGuest { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.GuestUid</c>: 0 to 4294967294. Live.
+        /// </summary>
+        public long? SmbGuestUid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.GuestGid</c>: 0 to 4294967294. Live.
+        /// </summary>
+        public long? SmbGuestGid { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MinAccountPasswordLength</c>: 8 to 128. Live.
+        /// </summary>
+        public int? SmbMinAccountPasswordLength { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MaxConnections</c>: 1 to 1000000. Restart.
+        /// </summary>
+        public int? SmbMaxConnections { get; set; } = null;
 
         /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
@@ -756,6 +871,19 @@ namespace PepperX.Core.Requests
             if (FilesWriteBackMaxAgeMs.HasValue) settings.Files.WriteBackMaxAgeMs = FilesWriteBackMaxAgeMs.Value;
             if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;
             if (FilesLockLeaseSeconds.HasValue) settings.Files.LockLeaseSeconds = FilesLockLeaseSeconds.Value;
+            if (FilesRenameBatchKeys.HasValue) settings.Files.RenameBatchKeys = FilesRenameBatchKeys.Value;
+            if (FilesRenameWorkers.HasValue) settings.Files.RenameWorkers = FilesRenameWorkers.Value;
+            if (FilesDeferredDeleteIntervalSeconds.HasValue) settings.Files.DeferredDeleteIntervalSeconds = FilesDeferredDeleteIntervalSeconds.Value;
+            if (FilesDeferredDeleteBatchSize.HasValue) settings.Files.DeferredDeleteBatchSize = FilesDeferredDeleteBatchSize.Value;
+            if (FilesDeferredDeleteWorkers.HasValue) settings.Files.DeferredDeleteWorkers = FilesDeferredDeleteWorkers.Value;
+            if (JobsLeaseSeconds.HasValue) settings.Jobs.LeaseSeconds = JobsLeaseSeconds.Value;
+            if (JobsPollMs.HasValue) settings.Jobs.PollMs = JobsPollMs.Value;
+            if (JobsMaxAttempts.HasValue) settings.Jobs.MaxAttempts = JobsMaxAttempts.Value;
+            if (JobsBackoffBaseSeconds.HasValue) settings.Jobs.BackoffBaseSeconds = JobsBackoffBaseSeconds.Value;
+            if (JobsBackoffMaxSeconds.HasValue) settings.Jobs.BackoffMaxSeconds = JobsBackoffMaxSeconds.Value;
+            if (JobsRetentionHours.HasValue) settings.Jobs.RetentionHours = JobsRetentionHours.Value;
+            if (JobsSchedulerIntervalMs.HasValue) settings.Jobs.SchedulerIntervalMs = JobsSchedulerIntervalMs.Value;
+            if (JobsSummaryIntervalSeconds.HasValue) settings.Jobs.SummaryIntervalSeconds = JobsSummaryIntervalSeconds.Value;
             if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
             if (FilesEnforceModeBits.HasValue) settings.Files.EnforceModeBits = FilesEnforceModeBits.Value;
             if (NfsEnabled.HasValue) settings.Nfs.Enabled = NfsEnabled.Value;
@@ -774,6 +902,16 @@ namespace PepperX.Core.Requests
             if (NfsTrustedProxies != null) settings.Nfs.ProxyProtocol.TrustedProxies = new List<string>(NfsTrustedProxies);
             if (NfsMaxConnections.HasValue) settings.Nfs.MaxConnections = NfsMaxConnections.Value;
             if (NfsMaxIoBytes.HasValue) settings.Nfs.MaxIoBytes = NfsMaxIoBytes.Value;
+            if (SmbEnabled.HasValue) settings.Smb.Enabled = SmbEnabled.Value;
+            if (SmbPort.HasValue) settings.Smb.Port = SmbPort.Value;
+            if (SmbMinDialect != null) settings.Smb.MinDialect = SmbMinDialect.Trim();
+            if (SmbMaxDialect != null) settings.Smb.MaxDialect = SmbMaxDialect.Trim();
+            if (SmbServerName != null) settings.Smb.ServerName = SmbServerName.Trim().Length == 0 ? null : SmbServerName.Trim();
+            if (SmbAllowGuest.HasValue) settings.Smb.AllowGuest = SmbAllowGuest.Value;
+            if (SmbGuestUid.HasValue) settings.Smb.GuestUid = SmbGuestUid.Value;
+            if (SmbGuestGid.HasValue) settings.Smb.GuestGid = SmbGuestGid.Value;
+            if (SmbMinAccountPasswordLength.HasValue) settings.Smb.MinAccountPasswordLength = SmbMinAccountPasswordLength.Value;
+            if (SmbMaxConnections.HasValue) settings.Smb.MaxConnections = SmbMaxConnections.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());

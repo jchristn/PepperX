@@ -21,7 +21,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     /// create increments, tombstone decrements, replace applies the byte delta, and purge does not change
     /// them.
     /// </summary>
-    public sealed class PostgresqlExtentMethods : IExtentMethods
+    public sealed partial class PostgresqlExtentMethods : IExtentMethods
     {
         #region Private-Members
 
@@ -145,9 +145,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<Extent?> ReadCurrentByObjectIdAsync(long objectId, CancellationToken token = default)
         {
             if (objectId <= 0) return null;
+            // F25: the object's name from the entry tree, not its stored key, which a rename job may not have rewritten yet.
             string? containerId = null;
             string? key = null;
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT container_id, object_key FROM extents WHERE object_id = @oid AND state = 'Active' LIMIT 1;"))
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT container_id, COALESCE(pepperx_object_path(object_id, false), object_key) FROM extents WHERE object_id = @oid AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("oid", objectId);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
@@ -159,7 +160,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
             }
-            if (containerId == null || key == null) return null;
+            // F26: an object unlinked while open has no 'Active' row and is read through its nameless one.
+            if (containerId == null || key == null) return await ReadUnlinkedByObjectIdAsync(objectId, token).ConfigureAwait(false);
             Extent? extent = await ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
             if (extent != null && extent.ObjectId == objectId) return extent;
 
@@ -269,7 +271,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
+        public Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, CancellationToken token = default)
+        {
+            return MarkDeletingAsync(containerId, key, liveOnly, false, token);
+        }
+
+        // deferOpen (F26): an object a file client holds open (a row of fs_opens names it) becomes 'Unlinked' instead of
+        // 'Deleting', with its deferred delete recorded in the same statement; the caller must not reclaim it.
+        private async Task<Extent?> MarkDeletingAsync(string containerId, string key, bool liveOnly, bool deferOpen, CancellationToken token)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
@@ -286,9 +295,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
                     batch.BatchCommands.Add(advisory);
 
-                    NpgsqlBatchCommand tombstone = new NpgsqlBatchCommand(
-                        "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active'" +
-                        (liveOnly ? " AND " + _Live : "") + " RETURNING " + KeyedColumns + ";");
+                    NpgsqlBatchCommand tombstone = new NpgsqlBatchCommand(TombstoneSql(liveOnly, deferOpen));
                     tombstone.Parameters.AddWithValue("cid", containerId);
                     tombstone.Parameters.Add(PostgresqlKeys.Param("key", key));
                     batch.BatchCommands.Add(tombstone);
@@ -441,16 +448,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 Extent? removed = await MarkDeletingConditionalAsync(containerId, key, liveOnly, condition, token).ConfigureAwait(false);
                 if (removed == null) return result;
                 result.Found = true;
-                result.Reclaimed.Add(removed);
+                result.Deferred = removed.State == ExtentStateEnum.Unlinked;
+                if (!result.Deferred) result.Reclaimed.Add(removed);
                 return result;
             }
 
             if (!PostgresqlVersioning.IsVersioned(versioning))
             {
-                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, token).ConfigureAwait(false);
+                Extent? tomb = await MarkDeletingAsync(containerId, key, liveOnly, true, token).ConfigureAwait(false);
                 if (tomb == null) return result;
                 result.Found = true;
-                result.Reclaimed.Add(tomb);
+                result.Deferred = tomb.State == ExtentStateEnum.Unlinked;
+                if (!result.Deferred) result.Reclaimed.Add(tomb);
                 return result;
             }
 
@@ -976,7 +985,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             AppendLabelFilter(where, parameters, query);
             AppendTagFilter(where, parameters, query);
 
-            if (CanWalk(containerId, query)) return await WalkAsync(containerId!, query, includeExpired, where.ToString(), parameters, token).ConfigureAwait(false);
+            bool walk = CanWalk(containerId, query);
+            // F25: the stored keys a range read selects on are brought up to date first while a move covers the range (the walk
+            // reads the entry tree; only its count reads stored keys).
+            if (!walk || query.IncludeTotals) await CatchUpAsync(containerId, query.Prefix, token).ConfigureAwait(false);
+            if (walk) return await WalkAsync(containerId!, query, includeExpired, where.ToString(), parameters, token).ConfigureAwait(false);
 
             long total = await CountAsync(where.ToString(), parameters, token).ConfigureAwait(false);
 
@@ -1160,7 +1173,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
                 more = ids.Count == page;
                 if (ids.Count == 0) break;
-                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExpirySweepQueries.ClaimStart + PrefixColumns() + Queries.ExpirySweepQueries.ClaimEnd))
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(Queries.ExpirySweepQueries.ClaimStart + PrefixColumns().Replace("e.object_key,", "c.k AS object_key,", StringComparison.Ordinal) + Queries.ExpirySweepQueries.ClaimEnd))
                 {
                     cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = ids.ToArray() });
                     cmd.Parameters.Add(new NpgsqlParameter("locks", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = locks.ToArray() });
@@ -1684,10 +1697,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 await LockKeyAsync(connection, tx, containerId, key, condition, false, token).ConfigureAwait(false);
 
                 Extent? extent = null;
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                    "UPDATE extents SET state = 'Deleting', version = version + 1, last_update_utc = now() WHERE " + NamespaceSql.LiveKey + " AND state = 'Active'" +
-                    (liveOnly ? " AND " + _Live : "") + " RETURNING " + KeyedColumns + ";",
-                    connection, tx))
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(TombstoneSql(liveOnly, true), connection, tx))
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -1741,6 +1751,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private async Task<List<Extent>> ReadVersionPageAsync(string containerId, string prefix, string? afterKey, long afterSeq, byte[]? fromBytes, int limit, CancellationToken token)
         {
+            await CatchUpAsync(containerId, prefix, token).ConfigureAwait(false);
             List<NpgsqlParameter> parameters = new List<NpgsqlParameter>();
             StringBuilder where = new StringBuilder("e.container_id = @cid AND ((e.state = 'Active' AND (e.expires_utc IS NULL OR e.expires_utc > now())) OR e.state IN ('Noncurrent', 'DeleteMarker'))");
             parameters.Add(new NpgsqlParameter("cid", containerId));
@@ -2164,6 +2175,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         // FP3.7: a key-ordered listing of one container with no filter but a prefix and a start key reads the entry tree.
+        // Brings the stored keys of a prefix range (the whole container without a prefix; every moving container without one) up to
+        // date while a rename job covers it (F25).
+        private Task CatchUpAsync(string? containerId, string? prefix, CancellationToken token)
+        {
+            byte[]? lo = String.IsNullOrEmpty(prefix) ? null : PostgresqlKeys.PrefixLow(prefix);
+            byte[]? hi = lo == null ? null : PostgresqlKeys.PrefixHigh(lo);
+            return PostgresqlRenameCatchUp.EnsureAsync(_DataSource, String.IsNullOrEmpty(containerId) ? null : containerId, lo, hi, token);
+        }
+
         private static bool CanWalk(string? containerId, EnumerationQuery query)
         {
             return !String.IsNullOrEmpty(containerId)

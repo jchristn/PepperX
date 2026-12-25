@@ -25,6 +25,7 @@ import ContainerLineageView from '@views/ContainerLineageView.jsx';
 import ContainerSnapshotsView from '@views/ContainerSnapshotsView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
 import HomeView from '@views/HomeView.jsx';
+import JobsView from '@views/JobsView.jsx';
 import KeyRenamesView from '@views/KeyRenamesView.jsx';
 import NfsExportsView from '@views/NfsExportsView.jsx';
 import ObjectsView from '@views/ObjectsView.jsx';
@@ -34,6 +35,8 @@ import RebalancePlanView from '@views/RebalancePlanView.jsx';
 import RebalanceView from '@views/RebalanceView.jsx';
 import SearchView from '@views/SearchView.jsx';
 import SettingsView from '@views/SettingsView.jsx';
+import SmbAccountsView from '@views/SmbAccountsView.jsx';
+import SmbSharesView from '@views/SmbSharesView.jsx';
 import SnapshotDetailView from '@views/SnapshotDetailView.jsx';
 import SnapshotsView from '@views/SnapshotsView.jsx';
 import StorageJobsView from '@views/StorageJobsView.jsx';
@@ -95,6 +98,7 @@ export default function App() {
           </Route>
           <Route path="cluster" element={<ClusterView />} />
           <Route path="cluster/storage-nodes/:id" element={<StorageNodeView />} />
+          <Route path="jobs" element={<JobsView />} />
           <Route path="storage" element={<SectionLayout section={SECTIONS.storage} />}>
             <Route index element={<Navigate to={tabPath('storage', 'overview')} replace />} />
             <Route path="overview" element={<StorageOverviewView />} />
@@ -108,6 +112,8 @@ export default function App() {
           <Route path="files" element={<SectionLayout section={SECTIONS.files} />}>
             <Route index element={<RedirectKeepingSearch to={tabPath('files', SECTIONS.files.tabs[0].id)} />} />
             <Route path="exports" element={<NfsExportsView />} />
+            <Route path="shares" element={<SmbSharesView />} />
+            <Route path="accounts" element={<SmbAccountsView />} />
             <Route path="key-renames" element={<KeyRenamesView />} />
             <Route path="*" element={<Navigate to={tabPath('files', SECTIONS.files.tabs[0].id)} replace />} />
           </Route>

@@ -67,6 +67,11 @@ namespace PepperX.Core
         public const string LeaseIdPrefix = "lse_";
 
         /// <summary>
+        /// Prefix of an open handle a file protocol host records (FILE_PROTOCOLS_PLAN.md F26).
+        /// </summary>
+        public const string HandleIdPrefix = "hdl_";
+
+        /// <summary>
         /// Identifier prefix for request history entries.
         /// </summary>
         public const string RequestHistoryIdPrefix = "req_";
@@ -122,6 +127,11 @@ namespace PepperX.Core
         public const string StorageJobIdPrefix = "job_";
 
         /// <summary>
+        /// Job schedule identifier prefix (FILE_PROTOCOLS_PLAN.md F27).
+        /// </summary>
+        public const string JobScheduleIdPrefix = "jsc_";
+
+        /// <summary>
         /// Rebalance plan identifier prefix.
         /// </summary>
         public const string RebalancePlanIdPrefix = "rbp_";
@@ -130,6 +140,11 @@ namespace PepperX.Core
         /// Rebalance move identifier prefix.
         /// </summary>
         public const string RebalanceMoveIdPrefix = "rbm_";
+
+        /// <summary>
+        /// Prefix for SMB share identifiers (FILE_PROTOCOLS_PLAN.md FP8).
+        /// </summary>
+        public const string SmbShareIdPrefix = "shr_";
 
         /// <summary>
         /// Identifier of the protection policy that exists from the start.

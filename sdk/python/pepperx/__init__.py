@@ -178,9 +178,19 @@ from .models import (
     FileWriteResult,
     HealthInfo,
     InvalidKeyReason,
+    Job,
+    JobKindInfo,
+    JobKindSummary,
+    JobQuery,
+    JobSchedule,
+    JobScheduleUpdateRequest,
+    JobState,
+    JobSummary,
     KeyRename,
     KeyRenameQuery,
     KeyRenameRule,
+    LivenessLoop,
+    LivenessState,
     MemoryContainerUsage,
     MemorySettings,
     MemoryStatistics,
@@ -225,6 +235,17 @@ from .models import (
     ServerSettings,
     SettingsState,
     SettingsUpdateRequest,
+    SmbAccount,
+    SmbAccountPasswordResult,
+    SmbAccountQuery,
+    SmbAccountRequest,
+    SmbAccountSource,
+    SmbEncryption,
+    SmbGuestAccess,
+    SmbSettings,
+    SmbShare,
+    SmbShareQuery,
+    SmbShareRequest,
     Snapshot,
     SnapshotCreateRequest,
     SnapshotKind,
@@ -276,6 +297,7 @@ from .models import (
 )
 from .nfs_exports import AsyncNfsExportMethods, NfsExportMethods
 from .rest import AsyncPepperXClient, PepperXClient
+from .smb import AsyncSmbMethods, SmbMethods
 from .values import (
     VALUE_CONTENT_TYPE,
     BloomFilterValue,
@@ -585,6 +607,14 @@ __all__ = [
     "ProtectionPolicy",
     "ContainerProtection",
     "StorageJob",
+    "Job",
+    "JobKindInfo",
+    "JobKindSummary",
+    "JobSchedule",
+    "JobState",
+    "JobSummary",
+    "LivenessLoop",
+    "LivenessState",
     "RebalancePlan",
     "RebalanceMove",
     "OrphanPurgeRequest",
@@ -595,6 +625,8 @@ __all__ = [
     "StorageVolumeQuery",
     "ProtectionPolicyQuery",
     "StorageJobQuery",
+    "JobQuery",
+    "JobScheduleUpdateRequest",
     "RebalancePlanQuery",
     "RebalanceMoveQuery",
     "UnreadableObjectQuery",
@@ -636,6 +668,23 @@ __all__ += [
     "NotAFileError",
     "RenameCycleError",
     "NameCaseConflictError",
+]
+
+# File sharing: SMB shares and accounts (FP8)
+__all__ += [
+    "AsyncSmbMethods",
+    "SmbMethods",
+    "SmbAccount",
+    "SmbAccountPasswordResult",
+    "SmbAccountQuery",
+    "SmbAccountRequest",
+    "SmbAccountSource",
+    "SmbEncryption",
+    "SmbGuestAccess",
+    "SmbSettings",
+    "SmbShare",
+    "SmbShareQuery",
+    "SmbShareRequest",
 ]
 
 # Node filesystem API (FP6)

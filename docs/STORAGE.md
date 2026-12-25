@@ -701,8 +701,15 @@ the error's `Context`: the record is written in the background, and a client mus
 `Files.ManifestCheckpointEvery` segments a container gets a checkpoint segment with its whole state, and earlier segments are deleted. A
 rebuild (`POST /v1.0/admin/rehydrate`) reads the segments after the extent headers and restores piece lists, inline content, attribute
 changes, and object IDs; for each object the newer of the record and the header (by change counter) wins. The report counts
-`ManifestSegmentsRead`, `ManifestVersionsRestored`, and `ObjectIdsRepaired`. A `Repair` over a live database also reads the records
+`ManifestSegmentsRead`, `ManifestVersionsRestored`, `ManifestRenamesApplied`, and `ObjectIdsRepaired`. A `Repair` over a live database also reads the records
 still waiting in the queue, which are newer than every segment, so a delete that is committed but not yet in a segment is not undone.
+
+Renames are recorded too. Whenever a current file row takes another key in its container (a namespace rename or move, a RESP
+`RENAME`, or a [rename job](#folder-renames-and-rename-jobs) rewriting the keys under a moved folder), the database queues a manifest
+record of kind `Rename` with the object ID, the version row, and its new key, one per object and transaction. A rebuild gives each
+object the key of its last rename record (found by the version row, after object IDs are made unique, and only while that row is still
+the object's current one) and counts it in `ManifestRenamesApplied`; an object whose last recorded key another object already holds keeps its
+key, and the report lists it under `Drift`. A `Verify` pass changes nothing and lists the renames it would apply.
 
 Inline and multi-piece content is written only once every live controller and storage node runs a version that reads it (see the
 upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRequired`.
@@ -797,7 +804,15 @@ acknowledged byte of either is lost elsewhere.
 | `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS` |
 | `Files.CompactionMaxBytesPerSecond` | 67108864 (64 MiB/s) | 0 (off) to 4294967296 | yes | `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND` |
 | `Files.LockLeaseSeconds` | 90 | 15 to 600 | yes, for instances registered after the change | `PEPPERX_FILES_LOCK_LEASE_SECONDS` |
+| `Files.DeferredDeleteIntervalSeconds` | 10 | 1 to 3600; how long a `DeferredDelete` job waits before it looks at a still-open object again | yes, at the job's next look | `PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS` |
+| `Files.DeferredDeleteBatchSize` | 100 | 1 to 10000 objects per batch of an on-demand reaper pass | yes | `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE` |
+| `Files.DeferredDeleteWorkers` | 1 | 0 to 16 `DeferredDelete` job workers on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_DEFERRED_DELETE_WORKERS` |
 | `Nfs.GracePeriodSeconds` | 90 | 15 to 600 | yes | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` |
+| `Files.RenameBatchKeys` | 1000 | 10 to 100000 names per batch of a folder rename job | yes | `PEPPERX_FILES_RENAME_BATCH_KEYS` |
+| `Files.RenameWorkers` | 2 | 0 to 16 rename jobs run at once on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_RENAME_WORKERS` |
+
+The job framework's own settings (`Jobs.LeaseSeconds`, `Jobs.MaxAttempts`, the backoff, the retention, and the scheduler) are in
+[JOBS.md](JOBS.md#settings).
 
 ### File protocol state
 
@@ -819,6 +834,77 @@ controller stops renewing (it died, or lost the database):
   NFS state is therefore released after the lock lease plus the grace period (plus at most one janitor interval).
 
 An NFS client whose own lease ends stops conflicting at once, and the janitor removes its state.
+
+### Unlink while open
+
+Removing the last name of a file that a client holds open (NFS `REMOVE` or a rename over it, SMB delete-on-close, or an S3, REST,
+WebSocket, or MCP delete of the key) removes the name at once on every protocol: the key no longer reads, lists, or matches a search,
+RESP `EXISTS`, `GET`, `SCAN`, `KEYS`, and `RANDOMKEY` do not see it, and the name can be created again at once as a new object. The
+content stays, keyed by the object ID, so reads and writes through the open handle keep working. It is freed when the last handle
+closes, or when the controller that holds the handle stops renewing its lease (`Files.LockLeaseSeconds`).
+
+- **Where it is kept.** In Durable mode the object's version row moves to the `Unlinked` state (no key-based reader selects it) and a
+  row in `fs_deferred_deletes` (migration 30) records the object ID, container, last name, size, and time. Any `fs_opens` row for the
+  object, of any protocol, holds it. Deleting a container frees its unlinked objects whatever handles remain. In Memory mode the object
+  is held in process memory and only handles opened through the controller's handle API count.
+- **Freeing.** A close frees its object at once when it was the last handle. Otherwise each unlinked object is a `DeferredDelete`
+  job ([JOBS.md](JOBS.md)), created with it and scoped to its container and object ID. A worker on any controller
+  (`Files.DeferredDeleteWorkers` per controller) frees it as soon as no live handle holds it, and otherwise looks again every
+  `Files.DeferredDeleteIntervalSeconds`. The job completes when the object is freed, whatever frees it: the last close, the job, or the
+  container's delete. Each controller's `files.handle-lease` liveness loop renews its handle lease every third of the lock lease and
+  removes the handles of controllers whose lease lapsed. Freed content goes through the ordinary delete path: its extents are
+  reclaimed and its shards released as for any delete.
+- **Versioned containers** do not defer: a delete is the ordinary versioned delete (a delete marker, the content kept as a noncurrent
+  version), so the content stays reachable by version ID, and the open handle's object ID no longer reads or writes (`ObjectNotFound`).
+- **Not deferred.** RESP `DEL`, `UNLINK`, `FLUSHDB`, and key expiry remove the key the way they always did, open or not.
+- **Telemetry.** `pepperx.files.deferred_deletes` (objects unlinked while open), `pepperx.files.deferred_freed` and
+  `pepperx.files.deferred_freed_bytes` (tagged `pepperx.reason` `close`, `reaper`, or `container`; `reaper` is a `DeferredDelete`
+  job or an on-demand pass), the gauge `pepperx.files.deferred_pending` (unlinked objects not yet freed, cluster-wide, as of the last
+  handle lease renewal), and the job metrics of the `DeferredDelete` kind.
+
+### Folder renames and rename jobs
+
+Renaming a folder is quick however much is under it. The folder's entry moves in the rename's transaction, and from the moment that
+transaction commits every protocol sees the new names: the old path is gone, the new one lists everything, and nothing in between is
+visible. The moved object's own rows (a file, a link, a structured value, or an explicit folder's key) take their new key in the same
+transaction. What stays behind is bookkeeping. Each object row also stores its full key (`extents.object_key`), and the keys of
+everything under the folder still carry the old prefix. A rename of a folder with children therefore records a **rename job** in the
+same transaction, and the job rewrites those stored keys in the background. A rename job is a `Rename` job of the
+[job framework](JOBS.md): a row of `storage_jobs` with the folder's object ID as its purpose key, its prefixes in its payload, and its
+cursor in `cursor_key`.
+
+Every controller runs `Files.RenameWorkers` workers (default 2). A worker claims the oldest due job with a lease of
+`Jobs.LeaseSeconds` (default 30), then walks the names under the folder in byte order relative to the folder,
+`Files.RenameBatchKeys` names at a time (default 1000). Each batch is one transaction that checks the claim's lease epoch, rewrites the
+stored keys of those names, their versions, and their delete markers, commits the job's cursor, and renews the lease. A controller
+that restarts takes its jobs back at once; one that stops for good stops renewing, and after the lease any controller takes the job
+over from the last committed batch under a new epoch, so a job always finishes and a stale worker's late batch changes nothing. A
+folder that moves again while its job is open restarts that job with its newest prefixes (`Moves` counts the moves). A batch that
+fails is tried again after the framework's backoff; after `Jobs.MaxAttempts` failures in a row (default 10) the job is `Failed`, keeps
+its cursor, and waits for `POST /v1.0/admin/jobs/{id}/retry`. A rename job cannot be cancelled. A completed job stays listed for
+`Jobs.RetentionHours` (default 168).
+
+Readers do not wait for jobs, and most of them never notice one. Point operations (GET, HEAD, PUT, DELETE, attribute changes, and
+namespace operations on every protocol) resolve a name through the entry tree and never read a stored key, so a rename job costs them
+nothing. Readers that select rows by stored key range are the exception: listings that do not walk the tree, version listings, `KEYS`
+and `RANDOMKEY`, search index refreshes, and backups. (`SCAN` walks entries, so it needs nothing.) Each of them first brings the range
+up to date. When the container has
+no open move this costs one probe of an empty index. When an old or new prefix of an open job meets the range, the reader runs that
+container's open jobs itself, 5000 names a batch, until they are done, and then reads. A listing that arrives right after a rename of a
+large folder can therefore take as long as the rewrite. Snapshot capture, expiry sweeps, and time series label queries do not wait:
+while a container has an open job they map each stored key through the entry tree to the name it has now.
+
+The container's old prefixes are kept in `fs_rename_prefixes` until none of its jobs is open (a `Failed` job counts as open), so a
+stored key under an old prefix is recognized as possibly stale for exactly as long as it can be. Memory mode renames synchronously and
+has no jobs.
+
+`GET /v1.0/admin/jobs?kind=Rename` lists rename jobs, `GET /v1.0/admin/jobs/summary` gives the counts and the lag of every kind, and
+the node dashboard's Jobs page shows both ([JOBS.md](JOBS.md), [REST_API.md](REST_API.md#jobs)). The job metrics tagged
+`pepperx_kind="Rename"` cover rename jobs: `pepperx_jobs_pending` (open jobs), `pepperx_jobs_failed` (waiting for a retry),
+`pepperx_jobs_lag` (how far stored keys lag behind names), `pepperx_jobs_units` (names visited), and `pepperx_jobs_steps` by outcome
+(`busy` is a batch that met a folder being changed and runs again shortly; `lost` is a job another controller holds now). A lag that
+grows while no batch completes means no controller runs workers (`Files.RenameWorkers` 0 everywhere) or every batch fails; the job's
+`Error` says why.
 
 ## Settings
 

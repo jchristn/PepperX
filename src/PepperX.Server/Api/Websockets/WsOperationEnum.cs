@@ -388,6 +388,63 @@ namespace PepperX.Server.Api.Websockets
         StorageJobCancel,
 
         /// <summary>
+        /// List background jobs of every kind (<c>POST /v1.0/admin/jobs/enumerate</c>). Body (optional): the query (<c>Kind</c>,
+        /// <c>State</c>, <c>Container</c>, <c>TenantId</c>, <c>ParentJobId</c>, <c>ScheduleId</c>, paging).
+        /// </summary>
+        JobList,
+
+        /// <summary>
+        /// Read job <c>Key</c> (<c>GET /v1.0/admin/jobs/{id}</c>).
+        /// </summary>
+        JobRead,
+
+        /// <summary>
+        /// Cancel job <c>Key</c> when its kind allows it (<c>POST /v1.0/admin/jobs/{id}/cancel</c>).
+        /// </summary>
+        JobCancel,
+
+        /// <summary>
+        /// Queue Failed job <c>Key</c> again (<c>POST /v1.0/admin/jobs/{id}/retry</c>). 202.
+        /// </summary>
+        JobRetry,
+
+        /// <summary>
+        /// Open jobs per kind and their lag (<c>GET /v1.0/admin/jobs/summary</c>).
+        /// </summary>
+        JobSummary,
+
+        /// <summary>
+        /// The job kinds and what each allows (<c>GET /v1.0/admin/jobs/kinds</c>).
+        /// </summary>
+        JobKindList,
+
+        /// <summary>
+        /// List the job schedules (<c>GET /v1.0/admin/jobs/schedules</c>).
+        /// </summary>
+        JobScheduleList,
+
+        /// <summary>
+        /// Read schedule <c>Key</c>, an identifier or a name (<c>GET /v1.0/admin/jobs/schedules/{idOrName}</c>).
+        /// </summary>
+        JobScheduleRead,
+
+        /// <summary>
+        /// Change schedule <c>Key</c> (<c>PUT /v1.0/admin/jobs/schedules/{idOrName}</c>). Body: <c>Enabled</c>,
+        /// <c>IntervalSeconds</c>, <c>Cron</c>, or <c>Reset</c>.
+        /// </summary>
+        JobScheduleUpdate,
+
+        /// <summary>
+        /// Enqueue the job of schedule <c>Key</c> now (<c>POST /v1.0/admin/jobs/schedules/{idOrName}/run</c>). Result: the job, 202.
+        /// </summary>
+        JobScheduleRun,
+
+        /// <summary>
+        /// The in-process loops of this controller and their health (<c>GET /v1.0/admin/jobs/liveness</c>).
+        /// </summary>
+        LivenessList,
+
+        /// <summary>
         /// Work out a rebalance plan (<c>POST .../rebalance/plans</c>). Body (optional): <c>TolerancePercent</c>. Result: the plan, 202.
         /// </summary>
         RebalancePlanCreate,
@@ -510,6 +567,62 @@ namespace PepperX.Server.Api.Websockets
         /// <summary>
         /// Delete an NFS export (<c>DELETE /v1.0/admin/nfs/exports/{id}</c>). Body: <c>{ Id }</c>. 204.
         /// </summary>
-        NfsExportDelete
+        NfsExportDelete,
+
+        /// <summary>
+        /// List SMB shares (<c>POST /v1.0/admin/smb/shares/enumerate</c>). Body: the query.
+        /// </summary>
+        SmbShareList,
+
+        /// <summary>
+        /// Create an SMB share (<c>POST /v1.0/admin/smb/shares</c>). Body: the share.
+        /// </summary>
+        SmbShareCreate,
+
+        /// <summary>
+        /// Read an SMB share (<c>GET /v1.0/admin/smb/shares/{id}</c>). Key: the share ID.
+        /// </summary>
+        SmbShareRead,
+
+        /// <summary>
+        /// Replace an SMB share (<c>PUT /v1.0/admin/smb/shares/{id}</c>). Key: the share ID; Body: the share.
+        /// </summary>
+        SmbShareUpdate,
+
+        /// <summary>
+        /// Delete an SMB share (<c>DELETE /v1.0/admin/smb/shares/{id}</c>). Key: the share ID.
+        /// </summary>
+        SmbShareDelete,
+
+        /// <summary>
+        /// List SMB accounts (<c>POST /v1.0/admin/smb/accounts/enumerate</c>). Body: the query.
+        /// </summary>
+        SmbAccountList,
+
+        /// <summary>
+        /// Create an SMB account (<c>POST /v1.0/admin/smb/accounts</c>). Body: the account.
+        /// </summary>
+        SmbAccountCreate,
+
+        /// <summary>
+        /// Read an SMB account (<c>GET /v1.0/admin/smb/accounts/{name}</c>). Key: the account name.
+        /// </summary>
+        SmbAccountRead,
+
+        /// <summary>
+        /// Replace an SMB account's IDs (<c>PUT /v1.0/admin/smb/accounts/{name}</c>). Key: the account name; Body: the account.
+        /// </summary>
+        SmbAccountUpdate,
+
+        /// <summary>
+        /// Delete an SMB account (<c>DELETE /v1.0/admin/smb/accounts/{name}</c>). Key: the account name.
+        /// </summary>
+        SmbAccountDelete,
+
+        /// <summary>
+        /// Set or generate an SMB account's password (<c>PUT /v1.0/admin/smb/accounts/{name}/password</c>). Key: the account
+        /// name; Body: <c>{ Password }</c> or <c>{ Generate: true }</c>.
+        /// </summary>
+        SmbAccountSetPassword
     }
 }

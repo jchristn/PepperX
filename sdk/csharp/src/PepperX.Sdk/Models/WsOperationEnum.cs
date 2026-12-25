@@ -200,6 +200,39 @@ namespace PepperX.Sdk.Models
         /// <summary>Stop storage job <c>Key</c>.</summary>
         StorageJobCancel,
 
+        /// <summary>List jobs of every kind (body: an optional <c>JobQuery</c>).</summary>
+        JobList,
+
+        /// <summary>Read job <c>Key</c>.</summary>
+        JobRead,
+
+        /// <summary>Cancel job <c>Key</c>.</summary>
+        JobCancel,
+
+        /// <summary>Queue Failed job <c>Key</c> again.</summary>
+        JobRetry,
+
+        /// <summary>Read the open jobs by kind and their lag.</summary>
+        JobSummary,
+
+        /// <summary>List the job kinds of the registry.</summary>
+        JobKindList,
+
+        /// <summary>List the job schedules.</summary>
+        JobScheduleList,
+
+        /// <summary>Read job schedule <c>Key</c> (identifier or name).</summary>
+        JobScheduleRead,
+
+        /// <summary>Change job schedule <c>Key</c> (identifier or name).</summary>
+        JobScheduleUpdate,
+
+        /// <summary>Run job schedule <c>Key</c> (identifier or name) now.</summary>
+        JobScheduleRun,
+
+        /// <summary>List the liveness loops of the controller.</summary>
+        LivenessList,
+
         /// <summary>Work out a rebalance plan.</summary>
         RebalancePlanCreate,
 
@@ -273,6 +306,39 @@ namespace PepperX.Sdk.Models
         FileDataWrite,
 
         /// <summary>Commit the buffered writes of file <c>Body.ObjectId</c>.</summary>
-        FileCommit
+        FileCommit,
+
+        /// <summary>List SMB shares; the body is the query.</summary>
+        SmbShareList,
+
+        /// <summary>Create an SMB share; the body is the share.</summary>
+        SmbShareCreate,
+
+        /// <summary>Read SMB share <c>Key</c> (its ID).</summary>
+        SmbShareRead,
+
+        /// <summary>Replace SMB share <c>Key</c> (its ID) with the body.</summary>
+        SmbShareUpdate,
+
+        /// <summary>Delete SMB share <c>Key</c> (its ID).</summary>
+        SmbShareDelete,
+
+        /// <summary>List SMB accounts; the body is the query.</summary>
+        SmbAccountList,
+
+        /// <summary>Create an SMB account; the body is the account.</summary>
+        SmbAccountCreate,
+
+        /// <summary>Read SMB account <c>Key</c> (its name).</summary>
+        SmbAccountRead,
+
+        /// <summary>Replace the IDs of SMB account <c>Key</c> (its name) with the body.</summary>
+        SmbAccountUpdate,
+
+        /// <summary>Delete SMB account <c>Key</c> (its name).</summary>
+        SmbAccountDelete,
+
+        /// <summary>Set or generate the password of SMB account <c>Key</c> (its name); the body is <c>{ Password }</c> or <c>{ Generate: true }</c>.</summary>
+        SmbAccountSetPassword
     }
 }

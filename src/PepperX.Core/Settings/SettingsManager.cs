@@ -238,6 +238,19 @@ namespace PepperX.Core.Settings
             settings.Files.WriteBackMaxAgeMs = OverrideInt("PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS", settings.Files.WriteBackMaxAgeMs);
             settings.Files.CompactionMaxBytesPerSecond = OverrideLong("PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND", settings.Files.CompactionMaxBytesPerSecond);
             settings.Files.LockLeaseSeconds = OverrideInt("PEPPERX_FILES_LOCK_LEASE_SECONDS", settings.Files.LockLeaseSeconds);
+            settings.Files.RenameBatchKeys = OverrideInt("PEPPERX_FILES_RENAME_BATCH_KEYS", settings.Files.RenameBatchKeys);
+            settings.Files.RenameWorkers = OverrideInt("PEPPERX_FILES_RENAME_WORKERS", settings.Files.RenameWorkers);
+            settings.Files.DeferredDeleteIntervalSeconds = OverrideInt("PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS", settings.Files.DeferredDeleteIntervalSeconds);
+            settings.Files.DeferredDeleteBatchSize = OverrideInt("PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE", settings.Files.DeferredDeleteBatchSize);
+            settings.Files.DeferredDeleteWorkers = OverrideInt("PEPPERX_FILES_DEFERRED_DELETE_WORKERS", settings.Files.DeferredDeleteWorkers);
+            settings.Jobs.LeaseSeconds = OverrideInt("PEPPERX_JOBS_LEASE_SECONDS", settings.Jobs.LeaseSeconds);
+            settings.Jobs.PollMs = OverrideInt("PEPPERX_JOBS_POLL_MS", settings.Jobs.PollMs);
+            settings.Jobs.MaxAttempts = OverrideInt("PEPPERX_JOBS_MAX_ATTEMPTS", settings.Jobs.MaxAttempts);
+            settings.Jobs.BackoffBaseSeconds = OverrideInt("PEPPERX_JOBS_BACKOFF_BASE_SECONDS", settings.Jobs.BackoffBaseSeconds);
+            settings.Jobs.BackoffMaxSeconds = OverrideInt("PEPPERX_JOBS_BACKOFF_MAX_SECONDS", settings.Jobs.BackoffMaxSeconds);
+            settings.Jobs.RetentionHours = OverrideInt("PEPPERX_JOBS_RETENTION_HOURS", settings.Jobs.RetentionHours);
+            settings.Jobs.SchedulerIntervalMs = OverrideInt("PEPPERX_JOBS_SCHEDULER_INTERVAL_MS", settings.Jobs.SchedulerIntervalMs);
+            settings.Jobs.SummaryIntervalSeconds = OverrideInt("PEPPERX_JOBS_SUMMARY_INTERVAL_SECONDS", settings.Jobs.SummaryIntervalSeconds);
             settings.Files.EnforceModeBits = OverrideBool("PEPPERX_FILES_ENFORCE_MODE_BITS", settings.Files.EnforceModeBits);
             settings.Nfs.GracePeriodSeconds = OverrideInt("PEPPERX_NFS_GRACE_PERIOD_SECONDS", settings.Nfs.GracePeriodSeconds);
             settings.Nfs.Enabled = OverrideBool("PEPPERX_NFS_ENABLED", settings.Nfs.Enabled);
@@ -261,6 +274,7 @@ namespace PepperX.Core.Settings
             if (!String.IsNullOrWhiteSpace(nfsKey)) settings.Nfs.Tls.PemPrivateKeyFile = nfsKey;
             settings.Nfs.Tls.Required = OverrideBool("PEPPERX_NFS_TLS_REQUIRED", settings.Nfs.Tls.Required);
             OverrideProxyProtocol("PEPPERX_NFS_PROXY_PROTOCOL", "PEPPERX_NFS_TRUSTED_PROXIES", settings.Nfs.ProxyProtocol);
+            ApplySmbOverrides(settings.Smb);
             settings.Storage.PendingExtentTimeoutSeconds = OverrideInt("PEPPERX_PENDING_EXTENT_TIMEOUT_SECONDS", settings.Storage.PendingExtentTimeoutSeconds);
             settings.Storage.VersionRetentionSweepIntervalSeconds = OverrideInt("PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS", settings.Storage.VersionRetentionSweepIntervalSeconds);
             settings.Storage.MaxUserMetadataBytes = OverrideInt("PEPPERX_MAX_USER_METADATA_BYTES", settings.Storage.MaxUserMetadataBytes);
@@ -379,6 +393,55 @@ namespace PepperX.Core.Settings
                 if (volume == null) throw new ArgumentException("PEPPERX_STORAGE_INITIALIZE_VOLUMES '" + path + "' is not valid: use paths that are in Storage.Distributed.InProcessStorageNode.Volumes.");
                 volume.Initialize = true;
             }
+        }
+
+        private static void ApplySmbOverrides(SmbSettings smb)
+        {
+            smb.Enabled = OverrideBool("PEPPERX_SMB_ENABLED", smb.Enabled);
+            string? hostname = Environment.GetEnvironmentVariable("PEPPERX_SMB_HOSTNAME");
+            if (!String.IsNullOrWhiteSpace(hostname)) smb.Hostname = hostname;
+            smb.Port = (int)OverrideStrict("PEPPERX_SMB_PORT", smb.Port, 1, 65535);
+            string? minDialect = Environment.GetEnvironmentVariable("PEPPERX_SMB_MIN_DIALECT");
+            if (!String.IsNullOrWhiteSpace(minDialect)) smb.MinDialect = minDialect.Trim();
+            string? maxDialect = Environment.GetEnvironmentVariable("PEPPERX_SMB_MAX_DIALECT");
+            if (!String.IsNullOrWhiteSpace(maxDialect)) smb.MaxDialect = maxDialect.Trim();
+            string? serverName = Environment.GetEnvironmentVariable("PEPPERX_SMB_SERVER_NAME");
+            if (!String.IsNullOrWhiteSpace(serverName)) smb.ServerName = serverName.Trim();
+            smb.AllowGuest = OverrideBool("PEPPERX_SMB_ALLOW_GUEST", smb.AllowGuest);
+            smb.GuestUid = OverrideStrict("PEPPERX_SMB_GUEST_UID", smb.GuestUid, 0, FilesSettings.MaxPosixId);
+            smb.GuestGid = OverrideStrict("PEPPERX_SMB_GUEST_GID", smb.GuestGid, 0, FilesSettings.MaxPosixId);
+            smb.MaxConnections = (int)OverrideStrict("PEPPERX_SMB_MAX_CONNECTIONS", smb.MaxConnections, 1, SmbSettings.MaxConnectionsCeiling);
+            string? accountKey = Environment.GetEnvironmentVariable("PEPPERX_SMB_ACCOUNT_KEY");
+            if (!String.IsNullOrWhiteSpace(accountKey)) smb.AccountKey = accountKey.Trim();
+
+            // PEPPERX_SMB_ACCOUNTS: name:uid:gid[:group;group], comma-separated; it replaces Smb.Accounts when set.
+            string? accounts = Environment.GetEnvironmentVariable("PEPPERX_SMB_ACCOUNTS");
+            if (String.IsNullOrWhiteSpace(accounts)) return;
+            List<SmbAccountSetting> parsed = new List<SmbAccountSetting>();
+            foreach (string entry in accounts.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                string[] parts = entry.Split(':');
+                long uid = 0;
+                long gid = 0;
+                if (parts.Length < 3 || parts.Length > 4 || !SmbSettings.IsValidAccountName(parts[0])
+                    || !Int64.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out uid) || uid > FilesSettings.MaxPosixId
+                    || !Int64.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out gid) || gid > FilesSettings.MaxPosixId)
+                {
+                    throw new ArgumentException("PEPPERX_SMB_ACCOUNTS entry '" + entry + "' is not valid: write name:uid:gid or name:uid:gid:group;group, for example alice:1000:1000,bob:1001:1001.");
+                }
+                SmbAccountSetting account = new SmbAccountSetting { Name = parts[0], Uid = uid, Gid = gid };
+                if (parts.Length == 4)
+                {
+                    foreach (string group in parts[3].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (!Int64.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out long g) || g > FilesSettings.MaxPosixId)
+                            throw new ArgumentException("PEPPERX_SMB_ACCOUNTS entry '" + entry + "' has group '" + group + "', which is not a group ID from 0 to " + FilesSettings.MaxPosixId + ".");
+                        account.Groups.Add(g);
+                    }
+                }
+                parsed.Add(account);
+            }
+            smb.Accounts = parsed;
         }
 
         private static List<string> OverridePaths(string variable)

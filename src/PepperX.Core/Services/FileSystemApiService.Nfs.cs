@@ -146,7 +146,9 @@ namespace PepperX.Core.Services
                 row = await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false);
                 if (row != null && !String.Equals(row.ContainerId, container.Id, StringComparison.Ordinal)) row = null;
             }
-            return new NfsObjectRecord(entry, row, CursorOf(entry));
+            // The container's root has no row; its attributes are kept apart (FP3.12).
+            FsRootAttributes? root = entry.Path.Length == 0 ? await Names.ReadRootAttributesAsync(container.Id, token).ConfigureAwait(false) : null;
+            return new NfsObjectRecord(entry, row, CursorOf(entry), root);
         }
 
         #endregion

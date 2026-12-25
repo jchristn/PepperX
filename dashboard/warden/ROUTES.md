@@ -23,13 +23,14 @@ the sidebar, the router, the tab strips, page titles, and the tour.
 | Govern | Activity | Request history `activity/requests`, Audit `activity/audit`, Sessions `activity/sessions` |
 | System | Cluster | `cluster` (and `cluster/storage-nodes/:id`) |
 | System | Storage | Overview `storage/overview`, Volumes `storage/volumes`, Policies `storage/policies`, Jobs `storage/jobs`, Rebalance `storage/rebalance` (and `storage/rebalance/:id`) |
+| System | Jobs | `jobs` |
 | System | Controller | Capacity `node/capacity`, Clients `node/clients`, Controller settings `node/settings` |
 | System | System | Settings `system/settings`, Proxy `system/proxy`, Administrators `system/administrators`, Server `system/server` |
 | System | API Explorer | `explorer` |
 
 Every page's old URL (`/dashboard/users`, `/dashboard/node-settings`, `/dashboard/containers/:container`) redirects to
 its tab with the query string and hash, and so do the copied PepperX views' absolute paths (`/containers/:container`,
-`/data/objects?...`, `/node/settings#analytics-settings`, `/analytics/:tab`, `/cluster/...`, `/storage/...`).
+`/data/objects?...`, `/node/settings#analytics-settings`, `/analytics/:tab`, `/cluster/...`, `/storage/...`, `/jobs`).
 
 The page tables below keep their plan sections (Start, Data, Provision, Govern, Observe, System); the table above is
 where each page sits in the sidebar.
@@ -129,7 +130,8 @@ says where it looked.
 | `/dashboard/storage/overview` | Know whether data is safe | Global admin | Data plane `GET /v1.0/admin/storage/health`, `/nodes`, `/volumes`, `/jobs`, `/policies`, `/orphans`; `POST .../orphans/purge` | None | Files without a record (look, then delete with a typed word) | Unknown when there is no answer, never "healthy" | Built |
 | `/dashboard/storage/volumes` | Find a full or failing disk | Global admin | Data plane `GET /v1.0/admin/storage/volumes` and its actions | Storage node, state, and health; server paging | Drain, cancel, return to service, retire | None match | Built |
 | `/dashboard/storage/policies` | Decide how data is protected, and which tenants may choose what | Global admin | Data plane `/v1.0/admin/storage/policies`; management `GET` and `PUT /v1.0/protection-policies/{policyId}/publication`, `GET /v1.0/tenants` | Server paging; "Published to" column (one request per row) | New, edit, make default, delete, Publish to tenants (none, all, or 1 to 1000 chosen; the tenants are searched and paged on the server) | A publication that cannot be read says so in its cell, with Retry; a refused save stays in the dialog | Built |
-| `/dashboard/storage/jobs` | See what repair and drains are doing | Global admin | Data plane `GET /v1.0/admin/storage/jobs` | Kind, state, storage node; server paging | Details, retry | None | Built |
+| `/dashboard/storage/jobs` | See what repair, drains, and the other data protection jobs are doing, with the extents they could not do | Global admin | Data plane `GET /v1.0/admin/storage/jobs`, `GET /v1.0/admin/storage/jobs/{id}`, `POST .../jobs/{id}/retry`, `/cancel` | Kind, state, storage node; server paging | Details, retry, cancel; a link to `/dashboard/jobs` | None | Built |
+| `/dashboard/jobs` | See every background job (folder renames, deferred deletes, expiry sweeps, data protection), cancel or retry one, run and time the schedules, and check that the loops tick (FP3.10) | Global admin (forwarded to system administrators: reads are `StorageRead`, cancel `JobCancel`, retry `JobRetry`, schedule changes `JobScheduleUpdate`, run now `JobScheduleRun`) | Data plane `GET /v1.0/admin/jobs`, `/jobs/summary`, `/jobs/kinds`, `/jobs/{id}`, `/jobs/schedules`, `/jobs/liveness`; `POST /v1.0/admin/jobs/{id}/cancel`, `/retry`; `PUT /v1.0/admin/jobs/schedules/{idOrName}`; `POST /v1.0/admin/jobs/schedules/{idOrName}/run` | Kind, state, container name; server paging. Summary per kind with totals; schedules and loops are short lists | Detail (`?job=ID`: units and bytes, payload JSON, lease owner, epoch and expiry, attempts, error and code, schedule and parent): Cancel with confirmation (enabled only when `Cancellable`), Retry (only when Failed). Schedules: on or off, edit the interval (1 to 2,592,000 seconds) or the cron expression, reset to defaults, run now. A note says the jobs serve every tenant; a link to Storage jobs | A card that fails says so with Retry while the rest stays; 403 says the role is not allowed; a controller without the routes says it runs an older version; 409 on cancel or retry is shown as a toast | Built |
 | `/dashboard/storage/rebalance`, `/:id` | Even out the fill of the storage nodes | Global admin | Data plane `/v1.0/admin/storage/rebalance/plans` | Server paging | Dry run, start, pause, resume, cancel | No plans | Built |
 | `/dashboard/node/settings` | Edit PepperX node settings | Global admin | Data plane `GET` and `PUT /v1.0/admin/settings` (`?scope=cluster` for all controllers) and `/settings/raw`, `GET /v1.0/admin/settings/cluster`, `DELETE /v1.0/admin/settings/cluster/{name}`, `POST /v1.0/admin/restart`, analytics settings and reset (forwarded to system administrators, Q9) | None | As PepperX, without the Appearance card (theme and language are in the topbar); a note links to Warden's own settings | As PepperX | Built |
 | `/dashboard/system/server` | Confirm which server, version, session, and identity are in use | All | `GET /v1.0/api/health`, `/v1.0/api/ready`, `GET /v1.0/token/details`, `GET /v1.0/whoami` | None | Copy server URLs and IDs | Unreachable | Built |
@@ -140,6 +142,6 @@ The topbar shows the management server, the active tenant (with a switcher for g
 badge, live health from `/v1.0/api/health` every 15 seconds, the repository link, the language selector, the theme
 toggle, and logout. Below 1280 px the role badge goes, and below 960 px the tenant label, the address's copy button,
 and the language globe; the server address is what gives way (it ellipsizes, with the full URL in its title), so
-nothing overlaps at 768 px. The sidebar has four groups (Start, Data, Govern, System) and twelve entries, and hides what the role
+nothing overlaps at 768 px. The sidebar has four groups (Start, Data, Govern, System) and thirteen entries, and hides what the role
 cannot use (see "Navigation" above): a viewer never sees Tenants, Setup, or Controller, and only global admins see
 Cluster, Storage, the Tenants, Accounts, Administrators, Proxy, Settings, Clients, and Controller settings tabs and the PepperX view of Capacity.

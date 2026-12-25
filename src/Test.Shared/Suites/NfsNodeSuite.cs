@@ -78,7 +78,7 @@ namespace Test.Shared.Suites
                 Case("T-NFS-11", "NLM locks on one node: a conflicting owner is denied, released locks are granted", LocksOneNodeAsync),
                 Case("T-NFS-12", "NLM locks conflict across two nodes on one database", LocksTwoNodesAsync),
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
-                Case("T-NFS-14", "Hard links over NFS (Durable) or refused (Memory), and symbolic links", LinksAsync)
+                Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync)
             };
             return new TestSuiteDescriptor(SuiteId, "NFS on a node (FP7)", cases);
         }
@@ -436,19 +436,13 @@ namespace Test.Shared.Suites
                 NfsTestResult soft = await m.HandleAsync("l/soft", ct);
                 OpenNfsV3ReadLinkResult target = await m.Client.Files.ReadLinkV3Async(soft.Handle!, ct);
                 Check.Equal("orig.txt", target.TargetPath, "readlink");
+                // Both modes link (Memory hard links, FP3.12).
                 NfsTestResult hard = await m.LinkAsync("l/orig.txt", "l/hard.txt", ct);
-                if (n.Server.Target == TestTargetEnum.Durable)
-                {
-                    Ok(hard, "hard link");
-                    Check.Equal(2U, (await m.GetAttributesAsync("l/orig.txt", ct)).Attributes!.LinkCount, "two names");
-                    Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "same bytes");
-                    Ok(await m.RemoveAsync("l/orig.txt", ct), "remove one name");
-                    Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "the other name keeps the bytes");
-                }
-                else
-                {
-                    Check.False(hard.Ok, "Memory mode refuses hard links");
-                }
+                Ok(hard, "hard link");
+                Check.Equal(2U, (await m.GetAttributesAsync("l/orig.txt", ct)).Attributes!.LinkCount, "two names");
+                Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "same bytes");
+                Ok(await m.RemoveAsync("l/orig.txt", ct), "remove one name");
+                Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "the other name keeps the bytes");
             }
         }
 

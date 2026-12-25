@@ -142,7 +142,7 @@ def test_format_key() -> None:
 
 
 def test_empty_key_message() -> None:
-    assert EMPTY_KEY_MESSAGE == "The empty key is reachable only over RESP and the command interface."
+    assert EMPTY_KEY_MESSAGE == "Keys must be file paths, so the empty key is refused on every protocol."
 
 
 # --------------------------------------------------------------------------------- request bodies

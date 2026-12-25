@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Generic, TypeVar
+from urllib.parse import quote
 
 from .analytics import ANALYTICS_SETTINGS_UPDATE_FIELDS, AnalyticsSettings
 from .keys import key_from_wire
@@ -211,8 +212,9 @@ class ObjectEventType(str, Enum):
 
     The snapshot and clone events carry ``snapshot_id``, and ``reason`` holds the snapshot's name; on a clone event
     the container fields name the clone (the new container). ``SNAPSHOT_CREATED`` and ``CLONE_READY`` (and
-    ``CLONE_FAILED``) set ``size_bytes`` to the snapshot's total bytes and the bytes copied. An event type this SDK does
-    not know is kept as its string, never dropped.
+    ``CLONE_FAILED``) set ``size_bytes`` to the snapshot's total bytes and the bytes copied. ``RENAMED`` carries the old
+    key in ``previous_key`` (and ``previous_key_bytes``). An event type this SDK does not know is kept as its string,
+    never dropped.
     """
 
     WRITTEN = "Written"
@@ -228,6 +230,11 @@ class ObjectEventType(str, Enum):
     CLONE_READY = "CloneReady"
     CLONE_FAILED = "CloneFailed"
     """A clone's copy failed, leaving a partial container to delete."""
+    RENAMED = "Renamed"
+    """A name moved to another path in its container: a file, link, or structured value, or a folder with everything
+    under it. ``key`` is the new key and ``previous_key`` the old one; a folder's keys end in ``/``. One event for a
+    folder, not one for each name under it. A rename that replaced a target also publishes ``DELETED`` for the
+    target."""
 
 
 _EVENT_TYPE_VALUES = {t.value for t in ObjectEventType}
@@ -825,7 +832,9 @@ class ObjectEvent:
     ``event_type`` is ``MODIFIED`` when a data-type command changed a structured value in place, in
     which case ``command`` names it (for example ``hset``). An event type this SDK does not know is
     kept as its string. On a snapshot or clone event ``snapshot_id`` is the snapshot (``snp_...``; ``key`` also holds
-    it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction.
+    it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction. On a
+    ``RENAMED`` event ``key`` is the new key and ``previous_key`` the old one (None, with ``previous_key_bytes`` set,
+    when the old key is not valid UTF-8); a folder's keys end in ``/``.
     """
 
     event_id: str = ""
@@ -844,11 +853,14 @@ class ObjectEvent:
     version: int | None = None
     reason: str | None = None
     snapshot_id: str | None = None
+    previous_key: str | None = None
+    previous_key_bytes: bytes | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectEvent:
         """Build from the server's JSON representation."""
         key, key_bytes = key_from_wire(data)
+        previous_key, previous_key_bytes = key_from_wire(data, "PreviousKey", None)
         return ObjectEvent(
             event_id=data.get("EventId", ""),
             event_type=_parse_event_type(data.get("EventType")),
@@ -866,6 +878,8 @@ class ObjectEvent:
             version=data.get("Version"),
             reason=data.get("Reason"),
             snapshot_id=data.get("SnapshotId"),
+            previous_key=previous_key,
+            previous_key_bytes=previous_key_bytes,
         )
 
 
@@ -2331,6 +2345,61 @@ class ClusterSettings:
 
 
 @dataclass
+class SmbSettings:
+    """The ``Smb`` block of the settings response, without the account key.
+
+    - ``enabled``: Whether the SMB listener runs (``Smb.Enabled``). Changes at the next start.
+    - ``hostname``: Address the listener binds (``Smb.Hostname``), ``*`` for every address.
+    - ``port``: TCP port (``Smb.Port``).
+    - ``min_dialect``, ``max_dialect``: Lowest dialect accepted and highest offered: 2.0.2, 2.1, 3.0, 3.0.2, or 3.1.1.
+    - ``server_name``: NetBIOS name as set (``Smb.ServerName``), or None for the host name.
+    - ``effective_server_name``: The NetBIOS name the server uses.
+    - ``allow_guest``: Whether guest sessions are accepted (``Smb.AllowGuest``).
+    - ``guest_uid``, ``guest_gid``: POSIX IDs of guests.
+    - ``min_account_password_length``: Shortest password an account may have.
+    - ``max_connections``: Most connections at once.
+    - ``account_key_set``: Whether ``Smb.AccountKey`` is set. The key itself is never shown.
+    - ``accounts``: Names of the accounts defined in ``Smb.Accounts``.
+    """
+
+    enabled: bool = False
+    hostname: str = "*"
+    port: int = 445
+    min_dialect: str = ""
+    max_dialect: str = ""
+    server_name: str | None = None
+    effective_server_name: str = ""
+    allow_guest: bool = False
+    guest_uid: int = 65534
+    guest_gid: int = 65534
+    min_account_password_length: int = 12
+    max_connections: int = 1024
+    account_key_set: bool = False
+    accounts: list[str] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> SmbSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return SmbSettings(
+            enabled=bool(data.get("Enabled", False)),
+            hostname=data.get("Hostname", "*"),
+            port=data.get("Port", 445),
+            min_dialect=data.get("MinDialect", ""),
+            max_dialect=data.get("MaxDialect", ""),
+            server_name=data.get("ServerName"),
+            effective_server_name=data.get("EffectiveServerName", ""),
+            allow_guest=bool(data.get("AllowGuest", False)),
+            guest_uid=data.get("GuestUid", 65534),
+            guest_gid=data.get("GuestGid", 65534),
+            min_account_password_length=data.get("MinAccountPasswordLength", 12),
+            max_connections=data.get("MaxConnections", 1024),
+            account_key_set=bool(data.get("AccountKeySet", False)),
+            accounts=list(data.get("Accounts") or []),
+        )
+
+
+@dataclass
 class ServerSettings:
     """Node settings from ``GET`` and ``PUT /v1.0/admin/settings``.
 
@@ -2366,6 +2435,7 @@ class ServerSettings:
     scripting: ScriptingSettings = field(default_factory=ScriptingSettings)
     distributed: DistributedStorageSettings = field(default_factory=DistributedStorageSettings)
     analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
+    smb: SmbSettings = field(default_factory=SmbSettings)
     applied_live: list[str] = field(default_factory=list)
     restart_required: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -2399,6 +2469,7 @@ class ServerSettings:
             scripting=ScriptingSettings.from_wire(data.get("Scripting") or {}),
             distributed=DistributedStorageSettings.from_wire(data.get("Distributed") or {}),
             analytics=AnalyticsSettings.from_wire(data.get("Analytics")),
+            smb=SmbSettings.from_wire(data.get("Smb")),
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
             warnings=list(data.get("Warnings") or []),
@@ -2464,6 +2535,16 @@ _SETTINGS_UPDATE_FIELDS = {
     "distributed_scrub_interval_hours": "DistributedScrubIntervalHours",
     "distributed_scrub_bytes_per_second": "DistributedScrubBytesPerSecond",
     **ANALYTICS_SETTINGS_UPDATE_FIELDS,
+    "smb_enabled": "SmbEnabled",
+    "smb_port": "SmbPort",
+    "smb_min_dialect": "SmbMinDialect",
+    "smb_max_dialect": "SmbMaxDialect",
+    "smb_server_name": "SmbServerName",
+    "smb_allow_guest": "SmbAllowGuest",
+    "smb_guest_uid": "SmbGuestUid",
+    "smb_guest_gid": "SmbGuestGid",
+    "smb_min_account_password_length": "SmbMinAccountPasswordLength",
+    "smb_max_connections": "SmbMaxConnections",
 }
 
 
@@ -2551,6 +2632,19 @@ class SettingsUpdateRequest:
     analytics_key_sample_rate: int | None = None
     analytics_top_keys_per_container: int | None = None
     analytics_capture_clients: bool | None = None
+    # SMB (FP8): the flat Smb* fields of the settings API. smb_enabled, smb_port, the dialects, smb_server_name (an
+    # empty string clears it), and smb_max_connections apply at the next start; the guest fields and
+    # smb_min_account_password_length apply at once.
+    smb_enabled: bool | None = None
+    smb_port: int | None = None
+    smb_min_dialect: str | None = None
+    smb_max_dialect: str | None = None
+    smb_server_name: str | None = None
+    smb_allow_guest: bool | None = None
+    smb_guest_uid: int | None = None
+    smb_guest_gid: int | None = None
+    smb_min_account_password_length: int | None = None
+    smb_max_connections: int | None = None
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize the set fields to the server's JSON representation."""
@@ -3812,6 +3906,367 @@ class StorageJob:
         )
 
 
+class JobState(str, Enum):
+    """State of a job of any kind."""
+
+    # It waits for a controller (or for its next attempt).
+    QUEUED = "Queued"
+    # A controller holds its lease and works on it.
+    RUNNING = "Running"
+    # It is done.
+    COMPLETED = "Completed"
+    # It gave up after its attempts and waits for a retry or a cancel. A failed job is still open.
+    FAILED = "Failed"
+    # An operator stopped it.
+    CANCELLED = "Cancelled"
+
+
+class LivenessState(str, Enum):
+    """Health of a liveness loop."""
+
+    # It ticked within its expected interval and its last tick did not fail.
+    HEALTHY = "Healthy"
+    # Its last tick failed, or it has not ticked for more than two expected intervals (but less than three).
+    DEGRADED = "Degraded"
+    # It has not ticked for three expected intervals or more.
+    STALLED = "Stalled"
+    # It was stopped (its service was disposed).
+    STOPPED = "Stopped"
+
+
+@dataclass
+class Job:
+    """A unit of background work that outlives the request that started it: a folder rename, a deferred delete, an
+    expiry sweep, or a data protection job of the storage layer (repair, drain, reprotect, rebalance, orphan purge).
+
+    - ``id``: Identifier, prefix job_.
+    - ``kind``: The kind, one of the registry's: for example ``Rename``, ``DeferredDelete``, ``ExpirySweep``,
+      ``Repair``, ``Drain``, ``Reprotect``, ``Rebalance``, or ``OrphanPurge``.
+    - ``state``: State.
+    - ``priority``: Work with a lower number goes first.
+    - ``parent_job_id``: The job that this one is a part of.
+    - ``schedule_id``: The schedule whose run this is (prefix jsc_), if any.
+    - ``purpose_key``: What the job is for, unique among the open jobs of its kind.
+    - ``tenant_id``: The tenant the job belongs to, when it is tenant-scoped.
+    - ``container_id``: The container the job is about, if any.
+    - ``container_name``: The name of the container, when it still exists.
+    - ``object_id``: The object the job is about, if any.
+    - ``node_id``: The node the job is about, if any (for a storage job, the storage node).
+    - ``payload``: The parameters and results of the kind, as the server sent them (PascalCase JSON).
+    - ``cursor``: Where the job resumes, opaque to everyone but the handler of its kind.
+    - ``unit``: What the units of progress count (for example ``keys``, ``objects``, ``extents``).
+    - ``units_done``: Units done.
+    - ``units_total``: Units in all, or 0 when the kind does not know in advance.
+    - ``bytes_done``: Bytes done.
+    - ``bytes_total``: Bytes in all, or 0 when the kind does not count bytes or does not know in advance.
+    - ``progress``: Fraction done, 0 to 1, from units (or bytes) done and in all; 0 when the total is not known.
+    - ``owner_node_id``: The controller that holds the lease of the job.
+    - ``lease_expires_utc``: When the lease of the owner lapses unless it renews it.
+    - ``lease_epoch``: Incremented on every claim of the job.
+    - ``attempts``: Failed attempts since the job was created or last retried.
+    - ``next_attempt_utc``: When the job may run next.
+    - ``error``: The last failure.
+    - ``error_code``: The code of the last failure.
+    - ``cancel_requested``: A cancel was asked for while the job ran; it stops after the batch in hand.
+    - ``cancellable``: Whether an operator may cancel the job now: its kind can be cancelled and it is not Completed
+      or Cancelled.
+    - ``created_utc``: Created.
+    - ``started_utc``: First claimed.
+    - ``last_update_utc``: Last changed.
+    - ``completed_utc``: Completed or cancelled.
+    """
+
+    id: str = ""
+    kind: str = ""
+    state: JobState = JobState.QUEUED
+    priority: int = 0
+    parent_job_id: str | None = None
+    schedule_id: str | None = None
+    purpose_key: str | None = None
+    tenant_id: str | None = None
+    container_id: str | None = None
+    container_name: str | None = None
+    object_id: int | None = None
+    node_id: str | None = None
+    payload: dict[str, Any] | None = None
+    cursor: str | None = None
+    unit: str | None = None
+    units_done: int = 0
+    units_total: int = 0
+    bytes_done: int = 0
+    bytes_total: int = 0
+    progress: float = 0.0
+    owner_node_id: str | None = None
+    lease_expires_utc: datetime | None = None
+    lease_epoch: int = 0
+    attempts: int = 0
+    next_attempt_utc: datetime = field(default_factory=lambda: datetime.min)
+    error: str | None = None
+    error_code: str | None = None
+    cancel_requested: bool = False
+    cancellable: bool = False
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    started_utc: datetime | None = None
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    completed_utc: datetime | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> Job:
+        """Build from the server's JSON representation."""
+        return Job(
+            id=data.get("Id", ""),
+            kind=data.get("Kind", ""),
+            state=_parse_lenient(JobState, data.get("State")) or JobState.QUEUED,
+            priority=data.get("Priority", 0),
+            parent_job_id=data.get("ParentJobId"),
+            schedule_id=data.get("ScheduleId"),
+            purpose_key=data.get("PurposeKey"),
+            tenant_id=data.get("TenantId"),
+            container_id=data.get("ContainerId"),
+            container_name=data.get("ContainerName"),
+            object_id=data.get("ObjectId"),
+            node_id=data.get("NodeId"),
+            payload=data.get("Payload"),
+            cursor=data.get("Cursor"),
+            unit=data.get("Unit"),
+            units_done=data.get("UnitsDone", 0),
+            units_total=data.get("UnitsTotal", 0),
+            bytes_done=data.get("BytesDone", 0),
+            bytes_total=data.get("BytesTotal", 0),
+            progress=data.get("Progress", 0.0),
+            owner_node_id=data.get("OwnerNodeId"),
+            lease_expires_utc=_parse_optional_datetime(data.get("LeaseExpiresUtc")),
+            lease_epoch=data.get("LeaseEpoch", 0),
+            attempts=data.get("Attempts", 0),
+            next_attempt_utc=_parse_datetime(data.get("NextAttemptUtc")),
+            error=data.get("Error"),
+            error_code=data.get("ErrorCode"),
+            cancel_requested=data.get("CancelRequested", False),
+            cancellable=data.get("Cancellable", False),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            started_utc=_parse_optional_datetime(data.get("StartedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            completed_utc=_parse_optional_datetime(data.get("CompletedUtc")),
+        )
+
+
+@dataclass
+class JobKindSummary:
+    """The open jobs of one kind across the cluster, and the rate of the controller that answered.
+
+    - ``kind``: Kind.
+    - ``queued``: Jobs waiting for a controller.
+    - ``running``: Jobs a controller works on.
+    - ``failed``: Jobs that gave up and wait for a retry.
+    - ``lag_seconds``: Age of the oldest open job (queued, running, or failed), in seconds; 0 when there is none.
+    - ``units_per_second``: Units of progress per second the controller's workers made recently (a moving average).
+    """
+
+    kind: str = ""
+    queued: int = 0
+    running: int = 0
+    failed: int = 0
+    lag_seconds: float = 0.0
+    units_per_second: float = 0.0
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> JobKindSummary:
+        """Build from the server's JSON representation."""
+        return JobKindSummary(
+            kind=data.get("Kind", ""),
+            queued=data.get("Queued", 0),
+            running=data.get("Running", 0),
+            failed=data.get("Failed", 0),
+            lag_seconds=data.get("LagSeconds", 0.0),
+            units_per_second=data.get("UnitsPerSecond", 0.0),
+        )
+
+
+@dataclass
+class JobSummary:
+    """The open jobs of the cluster at a glance, by kind.
+
+    - ``pending``: Open jobs of every kind: queued, running, and failed.
+    - ``failed``: Jobs of every kind that gave up and wait for a retry.
+    - ``lag_seconds``: Age of the oldest open job of any kind, in seconds.
+    - ``kinds``: Each kind with open jobs or a registered handler, in kind order.
+    - ``timestamp_utc``: When the summary was read.
+    """
+
+    pending: int = 0
+    failed: int = 0
+    lag_seconds: float = 0.0
+    kinds: list[JobKindSummary] = field(default_factory=list)
+    timestamp_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> JobSummary:
+        """Build from the server's JSON representation."""
+        return JobSummary(
+            pending=data.get("Pending", 0),
+            failed=data.get("Failed", 0),
+            lag_seconds=data.get("LagSeconds", 0.0),
+            kinds=[JobKindSummary.from_wire(item) for item in data.get("Kinds") or []],
+            timestamp_utc=_parse_datetime(data.get("TimestampUtc")),
+        )
+
+
+@dataclass
+class JobKindInfo:
+    """One entry of the job kind registry.
+
+    - ``kind``: Kind.
+    - ``description``: What jobs of the kind do.
+    - ``unit``: What the units of progress of the kind count.
+    - ``cancellable``: Whether an operator may cancel a job of the kind.
+    - ``retryable``: Whether a failed job of the kind may be retried.
+    - ``concurrency``: How many jobs of the kind the controller that answered runs at once (0: none there).
+    - ``storage``: Whether the kind is a data protection job of the storage layer, which also has routes under
+      ``/v1.0/admin/storage/jobs``.
+    """
+
+    kind: str = ""
+    description: str = ""
+    unit: str = ""
+    cancellable: bool = False
+    retryable: bool = True
+    concurrency: int = 0
+    storage: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> JobKindInfo:
+        """Build from the server's JSON representation."""
+        return JobKindInfo(
+            kind=data.get("Kind", ""),
+            description=data.get("Description", ""),
+            unit=data.get("Unit", ""),
+            cancellable=data.get("Cancellable", False),
+            retryable=data.get("Retryable", True),
+            concurrency=data.get("Concurrency", 0),
+            storage=data.get("Storage", False),
+        )
+
+
+@dataclass
+class JobSchedule:
+    """Recurring work: a schedule enqueues an ordinary job of its kind every interval, or at each time its cron
+    expression gives.
+
+    - ``id``: Identifier, prefix jsc_.
+    - ``name``: Name, unique (for example ``expiry-sweep``).
+    - ``kind``: The kind of job each run is.
+    - ``description``: What the schedule does.
+    - ``enabled``: Whether it fires.
+    - ``interval_seconds``: Seconds between runs; None when a cron expression sets the times.
+    - ``cron``: A five-field cron expression in UTC, or None when an interval sets the times.
+    - ``overridden``: Whether an operator changed it from the defaults its settings give.
+    - ``payload``: The payload each run gets, as the server sent it (PascalCase JSON).
+    - ``next_run_utc``: When it fires next.
+    - ``last_run_utc``: When it last fired.
+    - ``last_job_id``: The job its last firing enqueued.
+    - ``last_result``: How its last finished run ended (Completed, Failed, or Cancelled), or None.
+    - ``last_error``: The error of its last run that failed.
+    - ``last_completed_utc``: When its last run finished.
+    - ``runs``: Times it fired.
+    - ``failures``: Runs that failed.
+    - ``skipped``: Times it was due while its last run was still open (the run is not enqueued twice).
+    - ``created_utc``: Created.
+    - ``last_update_utc``: Last changed.
+    """
+
+    id: str = ""
+    name: str = ""
+    kind: str = ""
+    description: str = ""
+    enabled: bool = True
+    interval_seconds: int | None = None
+    cron: str | None = None
+    overridden: bool = False
+    payload: dict[str, Any] | None = None
+    next_run_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_run_utc: datetime | None = None
+    last_job_id: str | None = None
+    last_result: JobState | None = None
+    last_error: str | None = None
+    last_completed_utc: datetime | None = None
+    runs: int = 0
+    failures: int = 0
+    skipped: int = 0
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> JobSchedule:
+        """Build from the server's JSON representation."""
+        return JobSchedule(
+            id=data.get("Id", ""),
+            name=data.get("Name", ""),
+            kind=data.get("Kind", ""),
+            description=data.get("Description", ""),
+            enabled=data.get("Enabled", True),
+            interval_seconds=data.get("IntervalSeconds"),
+            cron=data.get("Cron"),
+            overridden=data.get("Overridden", False),
+            payload=data.get("Payload"),
+            next_run_utc=_parse_datetime(data.get("NextRunUtc")),
+            last_run_utc=_parse_optional_datetime(data.get("LastRunUtc")),
+            last_job_id=data.get("LastJobId"),
+            last_result=_parse_lenient(JobState, data.get("LastResult")),
+            last_error=data.get("LastError"),
+            last_completed_utc=_parse_optional_datetime(data.get("LastCompletedUtc")),
+            runs=data.get("Runs", 0),
+            failures=data.get("Failures", 0),
+            skipped=data.get("Skipped", 0),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class LivenessLoop:
+    """A hosted loop of the controller that answered that is not a job (for example ``jobs.scheduler``,
+    ``jobs.monitor``, ``files.handle-lease``), as it last ticked.
+
+    - ``name``: Name, unique on the controller.
+    - ``description``: What the loop does.
+    - ``state``: Health.
+    - ``expected_interval_ms``: Milliseconds between ticks the loop expects.
+    - ``registered_utc``: When it registered.
+    - ``last_tick_utc``: When it last ticked, or None.
+    - ``seconds_since_tick``: Seconds since its last tick (or since it registered, when it never ticked).
+    - ``ticks``: Ticks since it registered.
+    - ``failures``: Ticks that failed.
+    - ``last_error``: The message of the last failure, cleared by a tick that succeeds.
+    """
+
+    name: str = ""
+    description: str = ""
+    state: LivenessState = LivenessState.HEALTHY
+    expected_interval_ms: int = 0
+    registered_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_tick_utc: datetime | None = None
+    seconds_since_tick: float = 0.0
+    ticks: int = 0
+    failures: int = 0
+    last_error: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> LivenessLoop:
+        """Build from the server's JSON representation."""
+        return LivenessLoop(
+            name=data.get("Name", ""),
+            description=data.get("Description", ""),
+            state=_parse_lenient(LivenessState, data.get("State")) or LivenessState.HEALTHY,
+            expected_interval_ms=data.get("ExpectedIntervalMs", 0),
+            registered_utc=_parse_datetime(data.get("RegisteredUtc")),
+            last_tick_utc=_parse_optional_datetime(data.get("LastTickUtc")),
+            seconds_since_tick=data.get("SecondsSinceTick", 0.0),
+            ticks=data.get("Ticks", 0),
+            failures=data.get("Failures", 0),
+            last_error=data.get("LastError"),
+        )
+
+
 @dataclass
 class RebalancePlan:
     """Moves that bring every volume near the mean fill.
@@ -4157,6 +4612,88 @@ class StorageJobQuery(EnumerationQuery):
             )
         )
         return body
+
+
+@dataclass
+class JobQuery(EnumerationQuery):
+    """Which jobs to list. Filters that are None match everything. Without ``parent_job_id``, only jobs that are not a
+    part of another are listed.
+
+    - ``kind``: Only jobs of this kind.
+    - ``state``: Only jobs in this state.
+    - ``container``: Only jobs about this container (its name).
+    - ``tenant_id``: Only jobs of this tenant.
+    - ``parent_job_id``: Only the parts of this job.
+    - ``schedule_id``: Only the runs of this schedule (prefix jsc_).
+    """
+
+    kind: str | None = None
+    state: JobState | None = None
+    container: str | None = None
+    tenant_id: str | None = None
+    parent_job_id: str | None = None
+    schedule_id: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects (``POST /v1.0/admin/jobs/enumerate`` and ``JobList``)."""
+        body = super().to_wire()
+        body.update(
+            _compact(
+                {
+                    "Kind": self.kind,
+                    "State": self.state,
+                    "Container": self.container,
+                    "TenantId": self.tenant_id,
+                    "ParentJobId": self.parent_job_id,
+                    "ScheduleId": self.schedule_id,
+                }
+            )
+        )
+        return body
+
+    def to_query_string(self) -> str:
+        """The query string of ``GET /v1.0/admin/jobs``, with its leading ``?``: filters, page, and order."""
+        ordering = self.ordering.value if isinstance(self.ordering, Enum) else self.ordering
+        parameters = _compact(
+            {
+                "kind": self.kind,
+                "state": self.state,
+                "container": self.container,
+                "tenantId": self.tenant_id,
+                "parentJobId": self.parent_job_id,
+                "scheduleId": self.schedule_id,
+                "maxResults": max(1, min(self.max_results, 1000)),
+                "skip": self.skip or None,
+                "continuationToken": self.continuation_token,
+                "ordering": ordering,
+                "createdAfterUtc": self.created_after_utc.isoformat() if self.created_after_utc else None,
+                "createdBeforeUtc": self.created_before_utc.isoformat() if self.created_before_utc else None,
+            }
+        )
+        return "?" + "&".join(f"{name}={quote(str(value), safe='')}" for name, value in parameters.items())
+
+
+@dataclass
+class JobScheduleUpdateRequest:
+    """A change to a job schedule. Fields that are None keep their values. Give at least one field;
+    ``interval_seconds`` and ``cron`` not both; ``reset`` alone.
+
+    - ``enabled``: Whether it fires.
+    - ``interval_seconds``: Seconds between runs, 1 to 2592000 (30 days). Clears a cron expression.
+    - ``cron``: A five-field cron expression in UTC. Clears an interval.
+    - ``reset``: Return the schedule to the defaults its settings give (the other fields must be None).
+    """
+
+    enabled: bool | None = None
+    interval_seconds: int | None = None
+    cron: str | None = None
+    reset: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return _compact(
+            {"Enabled": self.enabled, "IntervalSeconds": self.interval_seconds, "Cron": self.cron, "Reset": self.reset}
+        )
 
 
 @dataclass
@@ -4532,6 +5069,276 @@ class NfsExportQuery:
             )
         )
         return body
+
+
+# ------------------------------------------------------------------------------ SMB shares and accounts
+
+
+class SmbGuestAccess(str, Enum):
+    """What guest sessions may do on an SMB share. Guests are accepted only while ``Smb.AllowGuest`` is true."""
+
+    NONE = "None"
+    """Guests cannot connect to the share (default)."""
+    READ_ONLY = "ReadOnly"
+    """Guests can read."""
+    READ_WRITE = "ReadWrite"
+    """Guests can read and write."""
+
+
+class SmbEncryption(str, Enum):
+    """Encryption on an SMB share."""
+
+    PREFERRED = "Preferred"
+    """Sessions are encrypted when the client can encrypt (SMB 3 with an account); SMB 2 and guest sessions are not
+    (default)."""
+    REQUIRED = "Required"
+    """Only encrypted sessions can connect, which refuses SMB 2 dialects and guests."""
+    OFF = "Off"
+    """The share asks for nothing more. A session the controller encrypts for another reason stays encrypted."""
+
+
+class SmbAccountSource(str, Enum):
+    """Where an SMB account is defined."""
+
+    API = "Api"
+    """Created over the API or the dashboard."""
+    SETTINGS = "Settings"
+    """Defined in ``Smb.Accounts``, with its password in the environment; read-only over the API."""
+
+
+@dataclass
+class SmbShare:
+    """An SMB share: a container, or a folder in it, offered to SMB clients on given networks. The share holds the
+    folder's object ID, so it follows a rename of the folder.
+
+    - ``id``: Identifier, prefixed ``shr_``.
+    - ``name``: Share name clients connect to (``\\\\server\\name``), unique on the controller ignoring case.
+    - ``container_name``, ``container_id``: The container.
+    - ``path``: The folder's current path relative to the container root; empty for the root.
+    - ``folder_object_id``: Object ID of the shared folder.
+    - ``client_networks``: CIDR ranges, IPv4 or IPv6, that may connect.
+    - ``read_only``: Whether clients can only read.
+    - ``accounts``: Accounts that may connect, or None for every account.
+    - ``guest_access``: What guest sessions may do. A value this SDK does not know stays its string.
+    - ``encryption``: Encryption the share asks for. A value this SDK does not know stays its string.
+    - ``write_through_always``: Whether every write is made durable before it is acknowledged.
+    - ``last_client_address``, ``last_client_utc``: The last client that connected, or None.
+    - ``created_utc``, ``last_update_utc``: When the share was created and last changed.
+    - ``warnings``: On create and update only: why clients cannot connect yet (SMB off, guests off), or why the share
+      is lost on restart (Memory mode). None otherwise.
+    """
+
+    id: str = ""
+    name: str = ""
+    container_name: str = ""
+    container_id: str = ""
+    path: str = ""
+    folder_object_id: int = 0
+    client_networks: list[str] = field(default_factory=list)
+    read_only: bool = False
+    accounts: list[str] | None = None
+    guest_access: SmbGuestAccess | str = SmbGuestAccess.NONE
+    encryption: SmbEncryption | str = SmbEncryption.PREFERRED
+    write_through_always: bool = False
+    last_client_address: str | None = None
+    last_client_utc: datetime | None = None
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+    warnings: list[str] | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SmbShare:
+        """Build from the server's JSON representation."""
+        accounts = data.get("Accounts")
+        warnings = data.get("Warnings")
+        return SmbShare(
+            id=data.get("Id", ""),
+            name=data.get("Name", ""),
+            container_name=data.get("ContainerName", ""),
+            container_id=data.get("ContainerId", ""),
+            path=data.get("Path", ""),
+            folder_object_id=data.get("FolderObjectId", 0),
+            client_networks=list(data.get("ClientNetworks") or []),
+            read_only=bool(data.get("ReadOnly", False)),
+            accounts=None if accounts is None else list(accounts),
+            guest_access=_parse_lenient(SmbGuestAccess, data.get("GuestAccess")) or SmbGuestAccess.NONE,
+            encryption=_parse_lenient(SmbEncryption, data.get("Encryption")) or SmbEncryption.PREFERRED,
+            write_through_always=bool(data.get("WriteThroughAlways", False)),
+            last_client_address=data.get("LastClientAddress"),
+            last_client_utc=_parse_optional_datetime(data.get("LastClientUtc")),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+            warnings=None if warnings is None else list(warnings),
+        )
+
+
+@dataclass
+class SmbShareRequest:
+    """An SMB share to create, or the whole share to replace it with. An update replaces every field: a field left at
+    its default takes that default.
+
+    - ``container_name``: Container name. Must exist.
+    - ``client_networks``: 1 to 64 CIDR ranges, IPv4 or IPv6, that may connect.
+    - ``name``: Share name, 1 to 80 characters, none of ``\\ / : * ? " < > |`` or control characters, not ending in
+      ``.``, space, or ``$``; unique ignoring case. None uses the container name.
+    - ``path``: A folder in the container, empty or None for the root. A file raises
+      :class:`~pepperx.NotADirectoryError`.
+    - ``read_only``: Whether clients can only read.
+    - ``accounts``: Accounts that may connect, each of which must exist; None for every account. An empty list is
+      refused.
+    - ``guest_access``: What guest sessions may do. Saved even when ``Smb.AllowGuest`` is false, with a warning.
+    - ``encryption``: Encryption the share asks for.
+    - ``write_through_always``: Make every write durable before it is acknowledged.
+    """
+
+    container_name: str | None = None
+    client_networks: list[str] | None = None
+    name: str | None = None
+    path: str | None = None
+    read_only: bool = False
+    accounts: list[str] | None = None
+    guest_access: SmbGuestAccess = SmbGuestAccess.NONE
+    encryption: SmbEncryption = SmbEncryption.PREFERRED
+    write_through_always: bool = False
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects: every field, with the defaults it would take."""
+        body = _compact(
+            {
+                "Name": self.name,
+                "ContainerName": self.container_name,
+                "Path": self.path,
+                "ClientNetworks": self.client_networks,
+                "Accounts": self.accounts,
+            }
+        )
+        body["ReadOnly"] = self.read_only
+        body["GuestAccess"] = SmbGuestAccess(self.guest_access).value
+        body["Encryption"] = SmbEncryption(self.encryption).value
+        body["WriteThroughAlways"] = self.write_through_always
+        return body
+
+
+@dataclass
+class SmbShareQuery(EnumerationQuery):
+    """Which SMB shares to list, ordered by name ignoring case. ``prefix`` matches the start of the name, ignoring
+    case. Filters that are None match everything.
+
+    - ``container``: Only shares of this container (name).
+    """
+
+    container: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Container": self.container}))
+        return body
+
+
+@dataclass
+class SmbAccount:
+    """An SMB account on the controllers: a user name and password for SMB clients, with the POSIX IDs files are
+    created with. Neither the password nor its NT one-way function value is ever returned.
+
+    - ``name``: User name, 1 to 32 of letters, digits, ``.``, ``_``, ``-``; unique ignoring case.
+    - ``uid``, ``gid``: POSIX IDs files are created with.
+    - ``groups``: Supplementary POSIX group IDs.
+    - ``has_password``: Whether a password is set. Without one the account cannot sign in.
+    - ``password_set_utc``: When the password was last set, or None.
+    - ``source``: Where the account is defined. A ``SETTINGS`` account cannot be changed or deleted over the API (409).
+    - ``created_utc``, ``last_update_utc``: When the account was created and last changed.
+    """
+
+    name: str = ""
+    uid: int = 0
+    gid: int = 0
+    groups: list[int] = field(default_factory=list)
+    has_password: bool = False
+    password_set_utc: datetime | None = None
+    source: SmbAccountSource | str = SmbAccountSource.API
+    created_utc: datetime = field(default_factory=lambda: datetime.min)
+    last_update_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SmbAccount:
+        """Build from the server's JSON representation."""
+        return SmbAccount(
+            name=data.get("Name", ""),
+            uid=data.get("Uid", 0),
+            gid=data.get("Gid", 0),
+            groups=list(data.get("Groups") or []),
+            has_password=bool(data.get("HasPassword", False)),
+            password_set_utc=_parse_optional_datetime(data.get("PasswordSetUtc")),
+            source=_parse_lenient(SmbAccountSource, data.get("Source")) or SmbAccountSource.API,
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            last_update_utc=_parse_datetime(data.get("LastUpdateUtc")),
+        )
+
+
+@dataclass
+class SmbAccountRequest:
+    """An SMB account to create, or the IDs to replace an account's with. An update replaces ``uid``, ``gid``, and
+    ``groups``, keeps the password, and refuses ``password``. Only the fields that are set are sent.
+
+    - ``name``: User name. Required when creating; on update it may repeat the name, and accounts cannot be renamed.
+    - ``uid``, ``gid``: POSIX IDs, 0 to 4294967294. None uses 65534.
+    - ``groups``: Supplementary POSIX group IDs, at most 32.
+    - ``password``: At least ``Smb.MinAccountPasswordLength`` characters. Only when creating; without one the account
+      cannot sign in until a password is set.
+    """
+
+    name: str | None = None
+    uid: int | None = None
+    gid: int | None = None
+    groups: list[int] | None = None
+    password: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return _compact(
+            {"Name": self.name, "Uid": self.uid, "Gid": self.gid, "Groups": self.groups, "Password": self.password}
+        )
+
+
+@dataclass
+class SmbAccountQuery(EnumerationQuery):
+    """Which SMB accounts to list, ordered by name ignoring case. ``prefix`` matches the start of the name, ignoring
+    case. Filters that are None match everything.
+
+    - ``source``: Only accounts from this source.
+    """
+
+    source: SmbAccountSource | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(_compact({"Source": self.source}))
+        return body
+
+
+@dataclass
+class SmbAccountPasswordResult:
+    """The answer to setting or generating an SMB account's password.
+
+    - ``name``: Account name.
+    - ``password``: The generated password, shown this once; None when the password was set rather than generated.
+    - ``password_set_utc``: When the password was set.
+    """
+
+    name: str = ""
+    password: str | None = None
+    password_set_utc: datetime = field(default_factory=lambda: datetime.min)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SmbAccountPasswordResult:
+        """Build from the server's JSON representation."""
+        return SmbAccountPasswordResult(
+            name=data.get("Name", ""),
+            password=data.get("Password"),
+            password_set_utc=_parse_datetime(data.get("PasswordSetUtc")),
+        )
 
 
 # ------------------------------------------------------------------------------ node filesystem API

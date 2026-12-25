@@ -49,7 +49,7 @@ const ALL_PAGES = [
   'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'analytics/connections', 'analytics/capacity',
   'tenancy/tenants', 'tenancy/accounts', 'access/users', 'access/credentials', 'access/roles', 'access/permissions',
   'access/role-permissions', 'access/assignments', 'access/effective-permissions', 'activity/requests', 'activity/audit',
-  'activity/sessions', 'cluster', 'storage/overview', 'storage/volumes', 'storage/policies', 'storage/jobs', 'storage/rebalance', 'node/capacity', 'node/clients', 'node/settings', 'system/settings', 'system/proxy', 'system/administrators',
+  'activity/sessions', 'cluster', 'storage/overview', 'storage/volumes', 'storage/policies', 'storage/jobs', 'storage/rebalance', 'jobs', 'node/capacity', 'node/clients', 'node/settings', 'system/settings', 'system/proxy', 'system/administrators',
   'system/server', 'explorer',
 ];
 

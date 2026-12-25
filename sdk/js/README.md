@@ -466,12 +466,13 @@ Helpers: `formatKey` (redis-cli quoted form for display), `keyOf` (the key to pa
 `keyToBytes`, `keyBytesToText` (null when not valid UTF-8), `isTextKey`, `isEmptyKey`, `readKey`,
 `keyToWire`, `keyToQuery`, and `EMPTY_KEY_MESSAGE`.
 
-Where the empty key works: the command interface (`executeCommand`, `executeCommandRequest`,
-`executeTransaction`, the convenience wrappers) over REST and WebSockets. The object methods
-(`writeObject`, `readObject`, `readObjectMetadata`, `updateExpiry`, `deleteObject`, `readValue`,
-`writeValue`, and their WebSocket forms) cannot address it: the server answers 400 with
-"The empty key is reachable only over RESP and the command interface." and the SDK raises a
-`PepperXError` carrying that message. Listings still return the empty key, as `key: ""`.
+Keys must be file paths (F15), so the server refuses the empty key on every protocol. On the
+command interface (`executeCommand`, `executeCommandRequest`, `executeTransaction`, the convenience
+wrappers) `""` still names it, distinct from a keyless command, and a command that writes it fails
+with `InvalidKey`. The object methods (`writeObject`, `readObject`, `readObjectMetadata`,
+`updateExpiry`, `deleteObject`, `readValue`, `writeValue`, and their WebSocket forms) get a 400 with
+"Keys must be file paths, so the empty key is refused on every protocol." and the SDK raises a
+`PepperXError` carrying that message.
 
 Over the command interface, replies that hold keys (`SCAN`, `KEYS`, `FT.SEARCH` ids) arrive base64
 when any key in them is binary; read them with `asBytes()`.
@@ -757,7 +758,26 @@ console.log(done.state === 'Completed' ? 'drained' : `stopped: ${done.error}`);
 check `state`. After `timeoutMs`, when you give one, it rejects with an `Error` named `TimeoutError`.
 
 `enumerate...` methods return one page and take a query. `allStorageNodes`, `allStorageVolumes`, `allStorageJobs`,
-`allRebalanceMoves`, `allUnreadableObjects`, and `allOrphanShards` read every page.
+`allJobs`, `allRebalanceMoves`, `allUnreadableObjects`, and `allOrphanShards` read every page.
+
+Every background job, whatever its kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the storage kinds `Repair`, `Drain`,
+`Reprotect`, `Rebalance`, `OrphanPurge`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+`listJobs` sends a `JobQuery` (`kind`, `state`, `container`, `tenantId`, `parentJobId`, `scheduleId`, and the paging fields) in the
+query string, `enumerateJobs` sends it as a body, and `allJobs` reads every page. `readJob` reads one (null when there is none),
+`cancelJob` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `retryJob` queues a `Failed` one
+again (409 `Conflict` for any other state). `readJobSummary` returns `pending`, `failed`, `lagSeconds`, and the same for each kind;
+`listJobKinds` lists the kind registry. `listJobSchedules`, `readJobSchedule`, `updateJobSchedule` (`enabled`, `intervalSeconds` or
+`cron`, or `reset` alone), and `runJobSchedule` manage the schedules by identifier or name; `listLivenessLoops` lists the liveness
+loops of the controller. The WebSocket client has the same methods.
+
+```ts
+const summary = await client.readJobSummary();
+if (summary.failed > 0) {
+  for await (const job of client.allJobs({ state: 'Failed' })) await client.retryJob(job.id);
+}
+await client.updateJobSchedule('expiry-sweep', { intervalSeconds: 600 });
+const run = await client.runJobSchedule('expiry-sweep');
+```
 
 ```ts
 for await (const volume of client.allStorageVolumes({ minFillPercent: 80, fullestFirst: true })) {
@@ -906,6 +926,53 @@ mounted. Errors: an empty or invalid field is a `PepperXError` with `errorType` 
 names it), a missing container or folder `NotFound` (404), a taken name or `requireTls` without an `Nfs.Tls` certificate
 `Conflict` (409), and a `path` that names a file `NotADirectoryError` (409).
 
+## File sharing
+
+SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
+[docs/SMB.md](../../docs/SMB.md)). They work whether or not `Smb.Enabled` is set; a change reaches this controller's listener at
+once. Shares are addressed by ID (`shr_...`), accounts by name, ignoring case. `PepperXClient` and `PepperXWebsocketClient` have
+the same methods.
+
+```ts
+await client.createSmbAccount({ name: 'alice', uid: 1000, gid: 1000, groups: [2000], password: 'correct horse battery' });
+
+const share = await client.createSmbShare({
+  name: 'shop',
+  containerName: 'shop',
+  path: '', // the container root; a folder follows renames
+  clientNetworks: ['10.0.4.0/24'],
+  accounts: ['alice'], // left out or null: every account
+  encryption: 'Required',
+});
+for (const warning of share.warnings ?? []) console.warn(warning); // SMB off, guests off, Memory mode
+
+const { password } = await client.generateSmbAccountPassword('alice'); // shown this once
+await client.setSmbAccountPassword('alice', 'another long password');
+
+for await (const item of client.allSmbShares({ container: 'shop' })) {
+  console.log(item.name, item.path, item.lastClientAddress);
+}
+```
+
+| Method | Does |
+|---|---|
+| `createSmbShare(request)`, `updateSmbShare(id, request)` | Create a share; replace the whole share (a field left out takes its default) |
+| `enumerateSmbShares(query)`, `allSmbShares(query)` | One page, or every share; filters `container`, `prefix`; ordered by name |
+| `readSmbShare(id)`, `deleteSmbShare(id)` | null and false on 404; deleting leaves the files |
+| `createSmbAccount(request)`, `updateSmbAccount(name, request)` | Create an account; replace `uid`, `gid`, and `groups` (the password stays; `password` is refused) |
+| `enumerateSmbAccounts(query)`, `allSmbAccounts(query)` | One page, or every account; filters `source` (`'Api'`, `'Settings'`), `prefix` |
+| `readSmbAccount(name)`, `deleteSmbAccount(name)` | null and false on 404 |
+| `setSmbAccountPassword(name, password)`, `generateSmbAccountPassword(name)` | `{ name, password, passwordSetUtc }`; `password` is null unless generated |
+
+Neither the password nor its NT one-way function value is ever returned: an account shows `hasPassword` and
+`passwordSetUtc`. Accounts from `Smb.Accounts` list with `source` `'Settings'`; changing or deleting one throws a `PepperXError`
+with 409 `Conflict`. A `path` that names a file throws `NotADirectoryError`. Over WebSockets the methods are the `SmbShare*` and
+`SmbAccount*` operations with the share ID or account name in `Key`.
+
+`ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme `smb`.
+`updateSettings` takes `smbEnabled`, `smbPort`, `smbMinDialect`, `smbMaxDialect`, `smbServerName`, and `smbMaxConnections` (at
+the next start) and `smbAllowGuest`, `smbGuestUid`, `smbGuestGid`, and `smbMinAccountPasswordLength` (live).
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):
@@ -953,7 +1020,10 @@ Subscribe a connection to object changes and receive them as listener callbacks.
 `Written`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified` (a command
 changed a structured value in place; `event.command` names it, for example `hset`, and
 `event.valueType` and `event.version` describe the result), and for a container's snapshots and clones
-`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`. Every filter field is optional, including
+`SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`, and
+`Renamed`: one event per rename, also for a folder with everything under it, with `key` the new key and `previousKey`
+the old one (a folder's keys end in `/`; `previousKeyBytes` holds the bytes, also when the old key is not valid UTF-8).
+A rename that replaced a target also sends `Deleted` for the target. Every filter field is optional, including
 `valueTypes`, which limits events to keys of the listed value types.
 
 ```ts

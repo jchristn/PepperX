@@ -32,6 +32,7 @@ const ROUTES = [
   ['policies', '/storage/policies'],
   ['jobs', '/storage/jobs'],
   ...(jobs.length ? [['job', `/storage/jobs?job=${jobs[0].Id}`]] : []),
+  ['all-jobs', '/jobs'],
   ['rebalance', '/storage/rebalance'],
   ...(plans.length ? [['plan', `/storage/rebalance/${plans[0].Id}`]] : []),
   ['containers', '/data/containers'],

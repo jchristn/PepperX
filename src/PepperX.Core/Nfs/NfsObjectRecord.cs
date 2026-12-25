@@ -26,6 +26,12 @@ namespace PepperX.Core.Nfs
         /// </summary>
         internal string Cursor { get; }
 
+        /// <summary>
+        /// The container root folder's attributes that differ from the container's defaults (FP3.12), for the root's record;
+        /// null otherwise.
+        /// </summary>
+        internal FsRootAttributes? RootAttributes { get; }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -36,11 +42,13 @@ namespace PepperX.Core.Nfs
         /// <param name="entry">Entry.</param>
         /// <param name="row">Row, or null.</param>
         /// <param name="cursor">Listing cursor.</param>
-        internal NfsObjectRecord(FsEntry entry, Extent? row, string cursor)
+        /// <param name="rootAttributes">The root folder's attributes, for the container root's record; null otherwise.</param>
+        internal NfsObjectRecord(FsEntry entry, Extent? row, string cursor, FsRootAttributes? rootAttributes = null)
         {
             Entry = entry ?? throw new ArgumentNullException(nameof(entry));
             Row = row;
             Cursor = cursor ?? String.Empty;
+            RootAttributes = rootAttributes;
         }
 
         #endregion

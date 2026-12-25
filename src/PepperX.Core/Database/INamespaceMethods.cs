@@ -1,5 +1,6 @@
 namespace PepperX.Core.Database
 {
+    using System;
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
@@ -75,6 +76,24 @@ namespace PepperX.Core.Database
         Task<long> RenameAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default);
 
         /// <summary>
+        /// Move a name over an existing target in one transaction (FILE_PROTOCOLS_PLAN.md FP3.12, atomic rename with replace): the
+        /// target goes (its last name deletes its object as a delete of its key does; a versioned container keeps its versions; a
+        /// name of an object with other names goes alone) and the source takes its name, so no reader sees the target missing. A
+        /// file replaces a file and a folder replaces an empty folder. Only where <see cref="RenamesInPlace"/>.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="sourcePath">Path of the name.</param>
+        /// <param name="targetPath">Path of the target, which exists.</param>
+        /// <param name="targetIsDirectory">Whether the target is a folder.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What the target's removal did: the rows to reclaim, and a versioned container's delete marker.</returns>
+        /// <exception cref="System.NotSupportedException">The driver renames key by key.</exception>
+        Task<ExtentCurrentDeleteResult> RenameReplacingAsync(string containerId, string sourcePath, string targetPath, bool targetIsDirectory, CancellationToken token = default)
+        {
+            throw new System.NotSupportedException("This metadata driver renames key by key.");
+        }
+
+        /// <summary>
         /// One page of a folder's names (FP3.7), in an order that is stable while the folder changes: the continuation token is
         /// the cookie of the last name returned, and a name added or removed meanwhile never moves the others.
         /// </summary>
@@ -118,5 +137,36 @@ namespace PepperX.Core.Database
         /// <param name="token">Cancellation token.</param>
         /// <returns>The path without a trailing '/', or null.</returns>
         Task<string?> PathOfAsync(string containerId, long objectId, CancellationToken token = default);
+
+        /// <summary>
+        /// The attributes of the container's root folder that differ from the container's defaults (FILE_PROTOCOLS_PLAN.md
+        /// FP3.12), or null when nothing changed them.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The attributes, or null.</returns>
+        Task<FsRootAttributes?> ReadRootAttributesAsync(string containerId, CancellationToken token = default);
+
+        /// <summary>
+        /// Change attributes of the container's root folder: each non-null property of <paramref name="update"/> (mode, owner,
+        /// group, Windows attributes, access and modification times) replaces the stored value; the change time becomes
+        /// <paramref name="nowUtc"/> and the change counter goes up by one.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="update">Attributes to change; <see cref="FsRootAttributes.ChangedUtc"/> and the counter are ignored.</param>
+        /// <param name="nowUtc">The time of the change.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The attributes afterwards.</returns>
+        Task<FsRootAttributes> UpdateRootAttributesAsync(string containerId, FsRootAttributes update, DateTime nowUtc, CancellationToken token = default);
+
+        /// <summary>
+        /// Record a change of the root folder's names (a name created, linked, removed, or renamed in it): its modification and
+        /// change times become <paramref name="nowUtc"/> and its change counter goes up by one, as POSIX does for any folder.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="nowUtc">The time of the change.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        Task TouchRootAsync(string containerId, DateTime nowUtc, CancellationToken token = default);
     }
 }

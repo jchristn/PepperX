@@ -1,0 +1,311 @@
+# SMB
+
+Since 0.7.0 a PepperX controller can serve containers to SMB clients: Windows Explorer and `net use`, the macOS Finder
+and `mount_smbfs`, and Linux `mount.cifs` and `smbclient`. A share is a container, or a folder in it, offered to the
+client networks you name. Files an SMB client writes are the same objects S3, REST, RESP, WebSockets, MCP, and the
+[filesystem API](FILESYSTEM_API.md) read and write, and the other way around.
+
+The listener is OpenCIFS (SMB 2.0.2 to 3.1.1, NTLMv2 sign-in, signing, and SMB 3.x encryption). It is off by default.
+Shares and accounts are managed over REST, WebSockets, the SDKs, and the dashboard (System > File sharing) whether or not
+the listener runs, so they can be prepared before it is turned on.
+
+## Contents
+
+- [Turn it on](#turn-it-on)
+- [Accounts](#accounts)
+- [Shares](#shares)
+- [Connect a client](#connect-a-client)
+- [Durability](#durability)
+- [Names, attributes, and times](#names-attributes-and-times)
+- [Opens, locks, oplocks, and leases](#opens-locks-oplocks-and-leases)
+- [Several controllers](#several-controllers)
+- [Memory mode](#memory-mode)
+- [Settings](#settings)
+- [REST routes](#rest-routes)
+- [WebSockets](#websockets)
+- [Logs, analytics, and telemetry](#logs-analytics-and-telemetry)
+- [What is not supported](#what-is-not-supported)
+- [Testing](#testing)
+
+## Turn it on
+
+```json
+{
+  "Smb": {
+    "Enabled": true,
+    "Hostname": "*",
+    "Port": 445
+  }
+}
+```
+
+Or `PEPPERX_SMB_ENABLED=true`. Restart the controller. It logs:
+
+```
+SMB listening on *:445 (dialects 2.0.2 to 3.1.1, guest off, 1 accounts)
+```
+
+Port 445 needs privileges on Linux and macOS. In containers publish it (`-p 445:445`); on a workstation pick a high
+port with `Smb.Port` and give it to the client (`port=` for `mount.cifs`, `-p` for `smbclient`; Windows and the macOS
+Finder only use 445).
+
+## Accounts
+
+An account is a user name and password for SMB clients, with the POSIX uid, gid, and groups that files it creates are
+owned by. The controller keeps the NT one-way function value of the password (what NTLM needs), encrypted with AES-256-GCM
+under `Smb.AccountKey`, never the password, and never returns either.
+
+```bash
+curl -X POST "$PX/v1.0/admin/smb/accounts" -H 'Content-Type: application/json' \
+  -d '{"Name":"alice","Uid":1000,"Gid":1000,"Groups":[2000],"Password":"correct horse battery"}'
+
+# Or let the server choose one; it is in this answer only.
+curl -X PUT "$PX/v1.0/admin/smb/accounts/alice/password" -H 'Content-Type: application/json' -d '{"Generate":true}'
+```
+
+- Names are 1 to 32 letters, digits, `.`, `_`, `-`, unique ignoring case.
+- Passwords are at least `Smb.MinAccountPasswordLength` (12) characters.
+- `Uid` and `Gid` default to 65534 (nobody); `Groups` holds at most 32 IDs.
+- An account without a password exists but cannot sign in.
+
+Accounts can also come from settings, for deployments that keep everything in `pepperx.json` or the environment:
+
+```json
+{ "Smb": { "Accounts": [ { "Name": "backup", "Uid": 1500, "Gid": 1500 } ] } }
+```
+
+with the password in `PEPPERX_SMB_ACCOUNT_PASSWORD_BACKUP` (upper case; `.` and `-` become `_`), or the list in
+`PEPPERX_SMB_ACCOUNTS=backup:1500:1500,scan:1501:1501:2000;2001`. A listed account whose password variable is missing
+stops the controller at start:
+
+```
+Smb.Accounts lists 'backup', but PEPPERX_SMB_ACCOUNT_PASSWORD_BACKUP is not set. Set it, or remove the account.
+```
+
+These accounts list with `Source: "Settings"`; changing or deleting one over the API is `409 Conflict`. They are read
+when the controller starts.
+
+### The account key
+
+`Smb.AccountKey` (`PEPPERX_SMB_ACCOUNT_KEY`, 32 bytes in base64) encrypts the stored password hashes. When it is not
+set the controller makes one and keeps it in the metadata database, shared by every controller, and warns once in
+Durable mode that the key sits beside the data it protects. Set it explicitly in production, the same on every
+controller. Changing it makes stored passwords unreadable; set them again.
+
+## Shares
+
+```bash
+curl -X POST "$PX/v1.0/admin/smb/shares" -H 'Content-Type: application/json' -d '{
+  "Name": "shop",
+  "ContainerName": "shop",
+  "Path": "",
+  "ClientNetworks": ["10.0.4.0/24"],
+  "Accounts": ["alice", "bob"],
+  "GuestAccess": "None",
+  "Encryption": "Preferred",
+  "WriteThroughAlways": false
+}'
+```
+
+| Field | Rules |
+|---|---|
+| `Name` | Default the container name. 1 to 80 characters, none of `\ / : * ? " < > \|` or control characters, not ending in `.`, a space, or `$`; unique ignoring case |
+| `ContainerName` | Must exist |
+| `Path` | A folder in the container (default the root). The share holds the folder's object ID, so it follows a rename of the folder; `GET` shows the current path |
+| `ClientNetworks` | 1 to 64 CIDR ranges, IPv4 or IPv6. `0.0.0.0/0` or `::/0` is allowed with a warning |
+| `ReadOnly` | Every session is read-only |
+| `Accounts` | `null` (default): every account. A list: only those, each must exist; an empty list is `400` |
+| `GuestAccess` | `None` (default), `ReadOnly`, `ReadWrite`. Needs `Smb.AllowGuest`; saved either way, with a warning |
+| `Encryption` | `Preferred` (default), `Required`, `Off`. See below |
+| `WriteThroughAlways` | Commit every write before answering it. See [Durability](#durability) |
+
+A create or update answer carries `Warnings` when clients cannot connect yet (SMB off, guests off), when a guest share
+requires encryption (guests cannot encrypt), when a network lets any address in, or in Memory mode. A share goes when
+its container is deleted. Deleting a share leaves the files; connected clients get `STATUS_NETWORK_NAME_DELETED` at their
+next request.
+
+Changes reach the listener of the controller that made them at once and the other controllers within a third of
+`Files.LockLeaseSeconds`. A change to `ReadOnly`, `WriteThroughAlways`, `ClientNetworks`, `Accounts`, guest access, or
+encryption applies at the next request or tree connect. A new share is seen by connections made after it exists.
+
+### Encryption and signing
+
+With `Smb.AllowGuest` false (the default) every session must sign, and SMB 3.x sessions must encrypt. With guests
+allowed the listener cannot require either globally (a guest has no session key), so:
+
+- `Encryption: Required` refuses a session that is not encrypted (so guests, and SMB 2.x, which cannot encrypt).
+- `Preferred` encrypts whenever the client can.
+- `Off` cannot turn encryption off where the listener requires it.
+
+## Connect a client
+
+The dashboard's Controller > Connect page builds these commands from the listener's own settings. None of them holds a
+password.
+
+Linux:
+
+```bash
+sudo mkdir -p /mnt/shop
+printf 'username=alice\npassword=...\n' | sudo tee /root/.smb-shop >/dev/null && sudo chmod 600 /root/.smb-shop
+sudo mount -t cifs //pepperx.example.com/shop /mnt/shop -o credentials=/root/.smb-shop,vers=3.1.1,uid=$(id -u),gid=$(id -g)
+```
+
+macOS:
+
+```bash
+open 'smb://alice@pepperx.example.com/shop'
+```
+
+Windows:
+
+```bat
+net use S: \\pepperx.example.com\shop /user:alice *
+```
+
+`smbclient //pepperx.example.com/shop -U alice -m SMB3` lists and copies without mounting.
+
+A guest signs in with the user name `guest` and any password (`smbclient //pepperx.example.com/shop -U 'guest%'`), on a
+share with guest access while `Smb.AllowGuest` is true.
+
+## Durability
+
+SMB on PepperX follows the rules a Windows file server follows (F22):
+
+- A write is buffered by the controller and answered at once.
+- `FLUSH`, a write on an open made with `FILE_WRITE_THROUGH` (or unbuffered), and `CLOSE` commit the file's buffered
+  writes before they answer. A client that saved a file and closed it has it committed.
+- Setting a file's times or attributes commits its buffered writes first, so the times stay as set.
+- `WriteThroughAlways` on a share commits every write before answering it, for applications that never flush.
+
+Committed data is the same data the other protocols read: an object `GET` after an SMB `FLUSH` or close returns the new
+bytes, and an SMB read after an S3 or REST write returns the new object. Buffered writes are also committed in the
+background by the controller's write-back (`Files.WriteBackMaxAgeMs`, `Files.WriteBackMaxBytes`).
+
+## Names, attributes, and times
+
+- Paths map to keys: `docs\2026\report.pdf` in share `shop` is the key `docs/2026/report.pdf` in container `shop`.
+- Case: a container created with `NameCase: "Insensitive"` answers SMB names in any case, keeps the case a name was first
+  written with, and allows a rename that changes only case. That is what Windows and macOS clients expect; create
+  containers for Windows users that way. A case-sensitive container (the default) is offered as case-sensitive, and
+  `Name.txt` and `NAME.TXT` are two files.
+- DOS attributes: ReadOnly, Hidden, System, Archive, Temporary, Offline, and NotContentIndexed are kept in the object's
+  `FileAttributes.DosAttributes`, visible on every surface. Folders report Directory.
+- Times: the last write time is the object's `ModifiedUtc`, the last access time its `AccessedUtc`, the creation time its
+  `BirthUtc`, and the change time its `ChangedUtc`. Clients can set the last write and last access times; the creation
+  and change times are kept by the server.
+- Owners: files and folders a session creates are owned by the account's uid and gid (guests: `Smb.GuestUid` and
+  `Smb.GuestGid`). Access is decided per share (accounts, read-only, guest access); POSIX mode bits are kept but not
+  checked for SMB sessions.
+- File IDs are object IDs and the volume ID is the container ID, so every controller gives the same IDs.
+- Symbolic links and structured values (RESP hashes, lists, and other non-string types) list as read-only files;
+  opening a structured value is refused.
+
+## Opens, locks, oplocks, and leases
+
+Share modes, byte-range locks, delete-on-close and delete-pending, oplocks (Level II, exclusive, batch), and file leases
+work as on a Windows server. Their state lives in the file protocol state store every controller shares (PostgreSQL in
+Durable mode), so they hold across controllers: an open that denies writes on controller A refuses a writer on
+controller B, and a batch oplock held through A is broken when B opens the file.
+
+A write over S3, REST, or the filesystem API does not yet break an SMB client's read or write cache; it is seen at the
+client's next uncached read.
+
+## Several controllers
+
+Every controller with `Smb.Enabled` serves every share. Put them behind DNS or a TCP load balancer that keeps a client on
+one controller (SMB is one long TCP connection). Each listener registers an instance in the shared state store and renews
+it every third of `Files.LockLeaseSeconds`. When a controller dies its opens, locks, oplocks, and leases stay until that
+lease lapses, then another controller's janitor releases them, and clients reconnecting elsewhere can open the files.
+Set `Smb.AccountKey` the same on every controller.
+
+## Memory mode
+
+SMB works in Memory mode with the same behaviour. Shares, accounts, files, and protocol state are in memory and are lost
+when the controller restarts; share create answers warn about it.
+
+## Settings
+
+| Setting | Update field (`PUT /v1.0/admin/settings`) | Environment | Default | Range | Applies |
+|---|---|---|---|---|---|
+| `Smb.Enabled` | `SmbEnabled` | `PEPPERX_SMB_ENABLED` | false | | Restart |
+| `Smb.Hostname` | | `PEPPERX_SMB_HOSTNAME` | `*` | IP address, host name, or `*` | Restart |
+| `Smb.Port` | `SmbPort` | `PEPPERX_SMB_PORT` | 445 | 1 to 65535 | Restart |
+| `Smb.MinDialect`, `Smb.MaxDialect` | `SmbMinDialect`, `SmbMaxDialect` | `PEPPERX_SMB_MIN_DIALECT`, `PEPPERX_SMB_MAX_DIALECT` | `2.0.2`, `3.1.1` | `2.0.2`, `2.1`, `3.0`, `3.0.2`, `3.1.1`; min at most max | Restart |
+| `Smb.ServerName` | `SmbServerName` | `PEPPERX_SMB_SERVER_NAME` | host name, upper case, 15 characters | 1 to 15 letters, digits, `-` | Restart |
+| `Smb.AllowGuest` | `SmbAllowGuest` | `PEPPERX_SMB_ALLOW_GUEST` | false | | Live (new connections) |
+| `Smb.GuestUid`, `Smb.GuestGid` | `SmbGuestUid`, `SmbGuestGid` | `PEPPERX_SMB_GUEST_UID`, `PEPPERX_SMB_GUEST_GID` | 65534 | 0 to 4294967294 | Live |
+| `Smb.Accounts` | | `PEPPERX_SMB_ACCOUNTS`, `PEPPERX_SMB_ACCOUNT_PASSWORD_<NAME>` | `[]` | | Restart |
+| `Smb.MinAccountPasswordLength` | `SmbMinAccountPasswordLength` | | 12 | 8 to 128 | Live |
+| `Smb.MaxConnections` | `SmbMaxConnections` | `PEPPERX_SMB_MAX_CONNECTIONS` | 1024 | 1 to 1000000 | Restart |
+| `Smb.AccountKey` | | `PEPPERX_SMB_ACCOUNT_KEY` | made and kept in the database | 32 bytes, base64 | Restart |
+
+`GET /v1.0/admin/settings` shows the `Smb` section (without the key; `AccountKeySet` says whether it is set) and a
+`Protocols` entry `{ "Name": "SMB", "Scheme": "smb", "Hostname": "*", "Port": 445, "Enabled": true }`. The instance
+lease, the write-back buffer, and the largest read and write come from `Files` (`LockLeaseSeconds`, `WriteBack*`,
+`MaxRangeIoBytes`).
+
+The controller refuses to start with a message naming the fix when `Smb.MinDialect` is above `Smb.MaxDialect`
+(`Smb.MinDialect 3.1.1 is above Smb.MaxDialect 3.0. Set the lowest version at or below the highest.`), a dialect is not
+one of the five, `Smb.ServerName` breaks NetBIOS rules, a settings account has no password variable, or the port cannot
+be bound.
+
+## REST routes
+
+All under the REST port, in `/openapi.json` under **File sharing**. Through Warden they are system-only.
+
+| Route | |
+|---|---|
+| `GET /v1.0/admin/smb/shares?container=&prefix=&maxResults=&skip=&continuationToken=` | List shares by name |
+| `POST /v1.0/admin/smb/shares/enumerate` | The same with the query in the body |
+| `POST /v1.0/admin/smb/shares` | Create (`201`) |
+| `GET`, `PUT`, `DELETE /v1.0/admin/smb/shares/{id}` | Read, replace, delete (`204`) |
+| `GET /v1.0/admin/smb/accounts?source=&prefix=&...` | List accounts by name |
+| `POST /v1.0/admin/smb/accounts/enumerate` | The same with the query in the body |
+| `POST /v1.0/admin/smb/accounts` | Create (`201`) |
+| `GET`, `PUT`, `DELETE /v1.0/admin/smb/accounts/{name}` | Read, replace IDs, delete (`204`) |
+| `PUT /v1.0/admin/smb/accounts/{name}/password` | `{ "Password": "..." }` or `{ "Generate": true }` |
+
+Errors use the usual body. A bad field is `400 BadRequest` with `Context.Field` naming it; a missing container, folder,
+or account is `404`; a taken name is `409 Conflict`; a share folder that is a file is `409 NotADirectory`.
+
+## WebSockets
+
+`SmbShareList`, `SmbShareCreate`, `SmbShareRead`, `SmbShareUpdate`, `SmbShareDelete`, `SmbAccountList`,
+`SmbAccountCreate`, `SmbAccountRead`, `SmbAccountUpdate`, `SmbAccountDelete`, and `SmbAccountSetPassword`. The envelope's
+`Key` is the share ID or account name and `Body` the REST body. See [WEBSOCKETS_API.md](WEBSOCKETS_API.md).
+
+## Logs, analytics, and telemetry
+
+| Severity | Line |
+|---|---|
+| Info | `SMB listening on {host}:{port} (dialects {min} to {max}, guest {on/off}, {n} accounts)` |
+| Warn | `SMB session from {client} refused: {reason}` (unknown account, no password, address not in the share's networks, guest access off, account not listed, encryption required) |
+| Warn | `Smb.AccountKey is not set, so SMB account secrets are encrypted with a key kept in the database. ...` (once, Durable mode, SMB on) |
+
+Analytics records SMB as its own protocol (`Smb`): per-command series (`CREATE`, `READ`, `WRITE`, `FLUSH`, `CLOSE`,
+`QUERY_INFO`, `SET_INFO`, `QUERY_DIRECTORY`, `DELETE`, `IOCTL`) with latency, bytes in and out, and status class, per
+container, and the open connection gauge. OpenTelemetry metrics and spans from the `OpenCIFS.Server` meter and activity
+source (connections, sessions, commands, storage calls) are exported with the controller's own when telemetry is on.
+
+## What is not supported
+
+- Alternate data streams (named streams such as `file:Zone.Identifier`): refused. Windows copies that carry a stream
+  drop it.
+- Setting creation and change times; security descriptors beyond the defaults; hard links and symbolic links over SMB;
+  extended attributes.
+- Directory leases and Kerberos sign-in (a later release, with OpenCIFS 0.4).
+- SMB 1.
+- The PROXY protocol in front of SMB (so `Smb.ProxyProtocol` is not offered); put SMB behind a TCP load balancer that
+  keeps the client address, or allow the balancer's network in `ClientNetworks`.
+
+## Testing
+
+- `SmbNode` and `SmbNodeMemory` (Test.Automated, Test.Xunit, Test.Nunit) run a real SMB client against a controller:
+  the REST routes, a copy, rename, and edit of a tree, attributes and times, case-insensitive containers, share modes,
+  locks, delete-on-close, guest and account access, durability, cross-protocol reads, and two controllers on one database
+  (share modes, oplock breaks, and a killed controller's opens released after its lease).
+- The SMB file tree writer (`smb` in `FileTreeWriters`) seeds containers for the object-view and client-matrix suites
+  through an SMB client.
+- `tests/files/smb/` runs smbtorture, `mount.cifs` with pjdfstest, `smbclient`, and cross-protocol checks in Docker
+  against a controller, with the expected failures and their reasons. Its README lists the latest results and the known
+  gaps (no SMB2 replay flag in OpenCIFS 0.3.1, 64 credits, allocation size not kept, parent folder times).

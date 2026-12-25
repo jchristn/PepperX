@@ -192,6 +192,7 @@ namespace PepperX.Core.Services
             if (extent == null)
             {
                 result.FileAttributes = FolderDefaults(container, entry.ObjectId);
+                if (entry.Path.Length == 0) ApplyRoot(result.FileAttributes, await Names.ReadRootAttributesAsync(container.Id, token).ConfigureAwait(false));
                 return result;
             }
 
@@ -210,6 +211,20 @@ namespace PepperX.Core.Services
             if (entry.Kind == FsEntryKindEnum.Symlink) result.SymlinkTarget = await SymlinkTargetAsync(entry, token).ConfigureAwait(false);
             else result.ContentType = extent.ContentType;
             return result;
+        }
+
+        // The root folder's attributes that differ from the defaults (FP3.12) over the defaults.
+        private static void ApplyRoot(FileAttributes attributes, FsRootAttributes? root)
+        {
+            if (root == null) return;
+            if (root.Mode.HasValue) attributes.Mode = FileAttributes.FormatMode(root.Mode.Value);
+            if (root.Uid.HasValue) attributes.Uid = root.Uid.Value;
+            if (root.Gid.HasValue) attributes.Gid = root.Gid.Value;
+            if (root.DosAttributes.HasValue) attributes.DosAttributes = FileAttributes.DosNames(root.DosAttributes.Value);
+            if (root.AccessedUtc.HasValue) attributes.AccessedUtc = root.AccessedUtc.Value;
+            if (root.ModifiedUtc.HasValue) attributes.ModifiedUtc = root.ModifiedUtc.Value;
+            if (root.ChangedUtc.HasValue) attributes.ChangedUtc = root.ChangedUtc.Value;
+            attributes.ChangeCounter = root.ChangeCounter;
         }
 
         private FileAttributes FolderDefaults(Container container, long objectId)

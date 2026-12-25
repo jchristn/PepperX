@@ -53,6 +53,12 @@ namespace PepperX.Sdk.Models
         /// <summary>A clone's copy failed, leaving a partial container that should be deleted. The container fields
         /// name the clone; <see cref="ObjectEvent.SnapshotId"/> and <see cref="ObjectEvent.Reason"/> name the snapshot
         /// it copied, and <see cref="ObjectEvent.SizeBytes"/> holds the bytes copied before it failed.</summary>
-        CloneFailed
+        CloneFailed,
+
+        /// <summary>A name moved to another path in its container: a file, link, or structured value, or a folder with
+        /// everything under it. <see cref="ObjectEvent.Key"/> is the new key and <see cref="ObjectEvent.PreviousKey"/> the
+        /// old one; a folder's keys end in '/'. One event for a folder, not one for each name under it. A rename that
+        /// replaced a target also publishes <see cref="Deleted"/> for the target.</summary>
+        Renamed
     }
 }

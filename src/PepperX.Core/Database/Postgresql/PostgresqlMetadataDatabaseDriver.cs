@@ -143,6 +143,12 @@ namespace PepperX.Core.Database.Postgresql
         public IStorageJobMethods? StorageJobs => _StorageJobs;
 
         /// <inheritdoc />
+        public IRenameJobMethods? RenameJobs => _RenameJobs;
+
+        /// <inheritdoc />
+        public IJobMethods? Jobs => _Jobs;
+
+        /// <inheritdoc />
         public IRebalanceMethods? Rebalance => _Rebalance;
 
         /// <inheritdoc />
@@ -158,10 +164,16 @@ namespace PepperX.Core.Database.Postgresql
         public INfsExportMethods? NfsExports => _NfsExports;
 
         /// <inheritdoc />
+        public ISmbMethods? Smb => _Smb;
+
+        /// <inheritdoc />
         public EntryCache? EntryCache => _EntryCache;
 
         /// <inheritdoc />
         public INamespaceMethods? Namespace => _Namespace;
+
+        /// <inheritdoc />
+        public IDeferredDeleteMethods? DeferredDeletes => _DeferredDeletes;
 
         #endregion
 
@@ -196,13 +208,17 @@ namespace PepperX.Core.Database.Postgresql
         private PostgresqlStorageClusterMethods? _StorageCluster;
         private PostgresqlClusterSettingsMethods? _ClusterSettings;
         private PostgresqlStorageJobMethods? _StorageJobs;
+        private PostgresqlRenameJobMethods? _RenameJobs;
+        private PostgresqlJobMethods? _Jobs;
         private PostgresqlRebalanceMethods? _Rebalance;
         private PostgresqlStorageAuditMethods? _StorageAudit;
         private PostgresqlStorageConversionMethods? _StorageConversion;
         private PostgresqlKeyRenameMethods? _KeyRenames;
         private PostgresqlNfsExportMethods? _NfsExports;
+        private PostgresqlSmbMethods? _Smb;
         private readonly EntryCache _EntryCache = new EntryCache();
         private PostgresqlNamespaceMethods? _Namespace;
+        private PostgresqlDeferredDeleteMethods? _DeferredDeletes;
         private bool _Disposed;
 
         #endregion
@@ -275,12 +291,16 @@ namespace PepperX.Core.Database.Postgresql
             _Shards = new PostgresqlExtentShardMethods(_ShardChangeSource, _ShardSource, _Logging);
             _StorageCluster = new PostgresqlStorageClusterMethods(_DataSource);
             _StorageJobs = new PostgresqlStorageJobMethods(_DataSource, _ShardSource);
+            _RenameJobs = new PostgresqlRenameJobMethods(_DataSource);
+            _Jobs = new PostgresqlJobMethods(_DataSource);
             _Rebalance = new PostgresqlRebalanceMethods(_DataSource, _ShardSource);
             _StorageAudit = new PostgresqlStorageAuditMethods(_DataSource, _ShardSource);
             _StorageConversion = new PostgresqlStorageConversionMethods(_DataSource);
             _KeyRenames = new PostgresqlKeyRenameMethods(_DataSource);
             _NfsExports = new PostgresqlNfsExportMethods(_DataSource);
+            _Smb = new PostgresqlSmbMethods(_DataSource);
             _Namespace = new PostgresqlNamespaceMethods(_DataSource);
+            _DeferredDeletes = new PostgresqlDeferredDeleteMethods(_DataSource);
 
             _Logging?.Info(_Header + "initialized");
         }

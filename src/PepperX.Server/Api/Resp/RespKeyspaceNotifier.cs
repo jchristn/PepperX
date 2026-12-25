@@ -281,6 +281,18 @@ namespace PepperX.Server.Api.Resp
                             await SafeNotifyAsync(held, NotifyPartEnum.All, token).ConfigureAwait(false);
                             held = null;
                         }
+                        if (evt.EventType == ObjectEventTypeEnum.Renamed)
+                        {
+                            // A name moved in the entry tree (FP3.10) notifies like RENAME: "new" and "rename_to" for the new key
+                            // around "rename_from" for the old one.
+                            ObjectEvent? source = RenameSource(evt);
+                            if (source == null) continue;
+                            ObjectEvent destination = RenameDestination(evt);
+                            await SafeNotifyAsync(destination, NotifyPartEnum.NewOnly, token).ConfigureAwait(false);
+                            await SafeNotifyAsync(source, NotifyPartEnum.All, token).ConfigureAwait(false);
+                            await SafeNotifyAsync(destination, NotifyPartEnum.WithoutNew, token).ConfigureAwait(false);
+                            continue;
+                        }
                         if (IsMoveSource(evt))
                         {
                             held = evt;
@@ -294,6 +306,51 @@ namespace PepperX.Server.Api.Resp
             {
                 // Shutdown.
             }
+        }
+
+        /// <summary>
+        /// The Redis keyspace events of a <see cref="ObjectEventTypeEnum.Renamed"/> event, as the two events RENAME publishes: the
+        /// old key's <c>rename_from</c> and the new key's <c>rename_to</c> (with <c>new</c>). Exposed for tests.
+        /// </summary>
+        /// <param name="evt">A Renamed event.</param>
+        /// <returns>The old key's event then the new key's, or an empty list when the event is not a rename with a previous key.</returns>
+        public static List<ObjectEvent> SplitRename(ObjectEvent evt)
+        {
+            List<ObjectEvent> list = new List<ObjectEvent>(2);
+            ObjectEvent? source = evt == null ? null : RenameSource(evt);
+            if (source == null) return list;
+            list.Add(source);
+            list.Add(RenameDestination(evt!));
+            return list;
+        }
+
+        private static ObjectEvent? RenameSource(ObjectEvent evt)
+        {
+            if (evt.EventType != ObjectEventTypeEnum.Renamed || evt.PreviousKey == null) return null;
+            return new ObjectEvent
+            {
+                EventType = ObjectEventTypeEnum.Deleted,
+                Command = "rename_from",
+                ContainerId = evt.ContainerId,
+                ContainerName = evt.ContainerName,
+                Key = evt.PreviousKey,
+                ValueType = evt.ValueType,
+                NodeId = evt.NodeId
+            };
+        }
+
+        private static ObjectEvent RenameDestination(ObjectEvent evt)
+        {
+            return new ObjectEvent
+            {
+                EventType = ObjectEventTypeEnum.Written,
+                Command = "rename_to",
+                ContainerId = evt.ContainerId,
+                ContainerName = evt.ContainerName,
+                Key = evt.Key,
+                ValueType = evt.ValueType,
+                NodeId = evt.NodeId
+            };
         }
 
         private static bool IsMoveSource(ObjectEvent evt)

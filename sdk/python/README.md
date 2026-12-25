@@ -286,7 +286,10 @@ A WebSocket connection can subscribe to object events across the whole cluster: 
 `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, and `Modified`. A command that changes a
 structured value in place raises `Modified`, with `event.command` naming it and `event.value_type`
 and `event.version` set. Snapshots and clones raise `SnapshotCreated`, `SnapshotDeleted`,
-`SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. Every filter is optional. Delivery is at-most-once with no replay, and
+`SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. A rename raises one
+`Renamed` event, also for a folder with everything under it: `event.key` is the new key and `event.previous_key` the old
+one (a folder's keys end in `/`; `event.previous_key_bytes` holds the bytes, also when the old key is not valid UTF-8). A
+rename that replaced a target also raises `Deleted` for the target. Every filter is optional. Delivery is at-most-once with no replay, and
 subscriptions end when the connection closes.
 
 ```python
@@ -493,9 +496,10 @@ A key is a byte string, as in Redis. Every method that takes a key accepts `str`
 - `""` is the empty key on the command interface (REST `/command` and `/transaction`, WebSocket
   `Command` and `Transaction`), sent as `"Key": ""`. `None` means a keyless command. The SDK never
   turns one into the other.
-- The REST, S3, WebSocket, and MCP object operations cannot address the empty key. The server
-  refuses it with a 400 error whose message is `pepperx.EMPTY_KEY_MESSAGE` ("The empty key is
-  reachable only over RESP and the command interface."). Use `execute_command` for it.
+- Keys must be file paths (F15), so the server refuses the empty key on every protocol. The REST,
+  S3, WebSocket, and MCP object operations answer a 400 error whose message is
+  `pepperx.EMPTY_KEY_MESSAGE` ("Keys must be file paths, so the empty key is refused on every
+  protocol."); a command that writes it fails with `InvalidKey`.
 
 Models that carry a key (`ObjectMetadata`, `ObjectWriteResult`, `ObjectExpiryResult`, `ObjectEvent`,
 `TopKeyEntry`, `ValueReadResult`) have `key` and `key_bytes`. For a text key `key` is the text and
@@ -737,7 +741,29 @@ print("drained" if done.state is StorageJobState.COMPLETED else f"stopped: {done
 state, so check `state`. It raises `TimeoutError` after `timeout` seconds, when you give one.
 
 `enumerate_...` methods return one page and take a query. `iterate_storage_nodes`, `iterate_storage_volumes`,
-`iterate_storage_jobs`, `iterate_rebalance_moves`, `iterate_unreadable_objects`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
+`iterate_storage_jobs`, `iterate_jobs`, `iterate_rebalance_moves`, `iterate_unreadable_objects`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
+
+Every background job, whatever its kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the storage kinds `Repair`, `Drain`,
+`Reprotect`, `Rebalance`, `OrphanPurge`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+`list_jobs` sends a `JobQuery` (`kind`, `state`, `container`, `tenant_id`, `parent_job_id`, `schedule_id`, and the paging fields) in
+the query string, `enumerate_jobs` sends it as a body, and `iterate_jobs` reads every page. `read_job` reads one (None when there is
+none), `cancel_job` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `retry_job` queues a `FAILED`
+one again (409 `Conflict` for any other state). `read_job_summary` returns `pending`, `failed`, `lag_seconds`, and the same for each
+kind; `list_job_kinds` lists the kind registry. `list_job_schedules`, `read_job_schedule`, `update_job_schedule` (a
+`JobScheduleUpdateRequest`: `enabled`, `interval_seconds` or `cron`, or `reset` alone), and `run_job_schedule` manage the schedules
+by identifier or name; `list_liveness_loops` lists the liveness loops of the controller. The async and WebSocket clients have the
+same methods.
+
+```python
+from pepperx import JobQuery, JobScheduleUpdateRequest, JobState
+
+summary = client.read_job_summary()
+if summary.failed:
+    for job in client.iterate_jobs(JobQuery(state=JobState.FAILED)):
+        client.retry_job(job.id)
+client.update_job_schedule("expiry-sweep", JobScheduleUpdateRequest(interval_seconds=600))
+run = client.run_job_schedule("expiry-sweep")
+```
 
 ```python
 from pepperx.models import StorageVolumeQuery
@@ -916,6 +942,59 @@ mount, and when `squash` is `NONE`. `last_client_address` and `last_client_utc` 
 empty or invalid field is a `PepperXError` with `ApiError.BAD_REQUEST` (400; the body's `Context.Field` names it), a missing
 container or folder `NOT_FOUND` (404), a taken name or `require_tls` without an `Nfs.Tls` certificate `CONFLICT` (409), and a
 `path` that names a file `NotADirectoryError` (409).
+
+## File sharing
+
+SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
+[docs/SMB.md](../../docs/SMB.md)). They work whether or not `Smb.Enabled` is set; a change reaches this controller's listener
+at once. Shares are addressed by ID (`shr_...`), accounts by name, ignoring case.
+
+```python
+from pepperx import SmbAccountRequest, SmbEncryption, SmbShareQuery, SmbShareRequest
+
+alice = client.create_smb_account(
+    SmbAccountRequest(name="alice", uid=1000, gid=1000, groups=[2000], password="correct horse battery")
+)
+share = client.create_smb_share(
+    SmbShareRequest(
+        name="shop",
+        container_name="shop",
+        path="",                                    # the container root; a folder follows renames
+        client_networks=["10.0.4.0/24"],
+        accounts=["alice"],                         # None: every account
+        encryption=SmbEncryption.REQUIRED,
+    )
+)
+for warning in share.warnings or []:                # SMB off, guests off, Memory mode
+    print(warning)
+
+print(client.generate_smb_account_password("alice").password)   # shown this once
+client.set_smb_account_password("alice", "another long password")
+
+for item in client.iterate_smb_shares(SmbShareQuery(container="shop")):
+    print(item.name, item.path, item.last_client_address)
+```
+
+| Method | Does |
+|---|---|
+| `create_smb_share`, `update_smb_share(id, request)` | Create a share; replace the whole share (a field left at its default takes that default) |
+| `enumerate_smb_shares`, `iterate_smb_shares` | One page, or every share across pages; `SmbShareQuery(container=, prefix=)`, ordered by name |
+| `read_smb_share(id)`, `delete_smb_share(id)` | None and False on 404; deleting leaves the files |
+| `create_smb_account`, `update_smb_account(name, request)` | Create an account; replace `uid`, `gid`, and `groups` (the password stays; `password` is refused) |
+| `enumerate_smb_accounts`, `iterate_smb_accounts` | One page, or every account; `SmbAccountQuery(source=SmbAccountSource.API, prefix=)` |
+| `read_smb_account(name)`, `delete_smb_account(name)` | None and False on 404 |
+| `set_smb_account_password(name, password)`, `generate_smb_account_password(name)` | An `SmbAccountPasswordResult`; `password` is set only when generated |
+
+Neither the password nor its NT one-way function value is ever returned: an account shows `has_password` and
+`password_set_utc`. Accounts from `Smb.Accounts` list with `source` `SmbAccountSource.SETTINGS`; changing or deleting one
+raises `PepperXError` with 409 `Conflict`. A `path` that names a file raises `NotADirectoryError`. `AsyncPepperXClient` and
+`AsyncPepperXWebsocketClient` have the same methods; over WebSockets they are the `SmbShare*` and `SmbAccount*` operations with
+the share ID or account name in `Key`.
+
+`ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme
+`smb`. `SettingsUpdateRequest` takes `smb_enabled`, `smb_port`, `smb_min_dialect`, `smb_max_dialect`, `smb_server_name`,
+and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_guest_uid`, `smb_guest_gid`, and
+`smb_min_account_password_length` (live).
 
 ## Server mode and memory
 

@@ -14,7 +14,7 @@
  * that path, and the router redirects it to the tab, with its query string and hash.
  */
 
-import { AnalyticsIcon, CapacityIcon, ContainerIcon, ExplorerIcon, HistoryIcon, HomeIcon, NodeIcon, PlayIcon, SettingsIcon } from '@components/Icons.jsx';
+import { ActivityIcon, AnalyticsIcon, CapacityIcon, ContainerIcon, ExplorerIcon, HistoryIcon, HomeIcon, NodeIcon, PlayIcon, SettingsIcon } from '@components/Icons.jsx';
 import { ClusterIcon, KeyIcon, TenantIcon } from './components/WardenIcons.jsx';
 
 /** Base path of every authenticated route. */
@@ -111,6 +111,8 @@ export const NAV_GROUPS = [
           tab('storageRebalance', 'rebalance', GLOBAL_ADMIN, { legacy: null }),
         ],
       },
+      // FP3.10: every background job, its schedules, and the liveness loops, for system administrators. A new page, so no old URL.
+      { id: 'jobs', path: 'jobs', Icon: ActivityIcon, requires: GLOBAL_ADMIN, status: 'built' },
       {
         id: 'node',
         path: 'node',

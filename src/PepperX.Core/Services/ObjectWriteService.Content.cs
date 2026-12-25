@@ -130,7 +130,7 @@ namespace PepperX.Core.Services
                     EventType = ObjectEventTypeEnum.MetadataUpdated,
                     ContainerId = container.Id,
                     ContainerName = container.Name,
-                    Key = updated.Key,
+                    Key = EventKey(key, updated.Key),
                     ExtentId = updated.Id,
                     SizeBytes = updated.SizeBytes,
                     ExpiresUtc = updated.ExpiresUtc,
@@ -261,6 +261,22 @@ namespace PepperX.Core.Services
             }
         }
 
+        // An event names an object by its current name (FP4.9, F25). A row found by object ID carries its stored key, which can
+        // lag behind a folder rename until the rename job reaches it; only then is the entry tree asked. A key the caller gave
+        // is already current.
+        private async Task<string> CurrentKeyAsync(Container container, long objectId, string storedKey, CancellationToken token)
+        {
+            if (objectId <= 0 || _Db.RenameJobs == null) return storedKey;
+            return await _Db.RenameJobs.CurrentKeyAsync(container.Id, objectId, storedKey, token).ConfigureAwait(false);
+        }
+
+        // The caller's key is current; the stored key differs from it only in case (a case-insensitive container keeps the
+        // spelling of the first write) or because a rename job has not reached the row yet.
+        private static string EventKey(string requested, string stored)
+        {
+            return String.Equals(requested, stored, StringComparison.OrdinalIgnoreCase) ? stored : requested;
+        }
+
         /// <summary>
         /// The current string row of an object, by its ID.
         /// </summary>
@@ -341,12 +357,18 @@ namespace PepperX.Core.Services
                         row.CommitDataExtents = data.Count > 0 ? data : null;
                     }
                     ApplyCommitOptions(row, current, options);
+                    // F26: an object unlinked while open stays nameless: its new version replaces its unlinked row, and nothing
+                    // that follows a name (events, manifest records, the compactor's queue) hears of it.
+                    bool unlinked = current != null && current.State == ExtentStateEnum.Unlinked;
+                    if (unlinked) row.State = ExtentStateEnum.Unlinked;
 
                     ObjectWriteCondition condition = current != null ? ObjectWriteCondition.Current(current.Id, current.Version) : ObjectWriteCondition.Absent();
                     ExtentReplaceResult result;
                     try
                     {
-                        result = await _Db.Extents.ReplaceWithResultAsync(row, condition, token).ConfigureAwait(false);
+                        result = unlinked
+                            ? await _Db.Extents.ReplaceUnlinkedAsync(row, current!.Id, token).ConfigureAwait(false)
+                            : await _Db.Extents.ReplaceWithResultAsync(row, condition, token).ConfigureAwait(false);
                     }
                     catch (Exception ex) when ((ex is ConditionalWriteConflictException || ex is ConcurrentModificationException) && attempt < attempts - 1 && !options.FailOnConflict)
                     {
@@ -358,6 +380,7 @@ namespace PepperX.Core.Services
 
                     committed = true;
                     foreach (string oldId in result.ReclaimedIds) FinishOldExtent(oldId);
+                    if (unlinked) return CommitResult(row, written, materialized, key, container);
                     _Cache.Get(container.Id)?.Remove(key);
                     if (options.KeepIdentity)
                     {
@@ -366,12 +389,13 @@ namespace PepperX.Core.Services
                     }
                     else if (options.EventCommand != null && _Events != null && _Events.Active)
                     {
+                        string eventKey = await CurrentKeyAsync(container, objectId, key, token).ConfigureAwait(false);
                         _Events.Publish(new PepperX.Core.Events.ObjectEvent
                         {
                             EventType = ObjectEventTypeEnum.Written,
                             ContainerId = container.Id,
                             ContainerName = container.Name,
-                            Key = key,
+                            Key = eventKey,
                             ExtentId = row.Id,
                             SizeBytes = row.SizeBytes,
                             ExpiresUtc = row.ExpiresUtc,
@@ -381,29 +405,17 @@ namespace PepperX.Core.Services
                             TimestampUtc = DateTime.UtcNow
                         });
                     }
-                    else
+                    else if (_Events != null && _Events.Active)
                     {
-                        _Events?.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, key, row.Id, row.SizeBytes, row.ExpiresUtc);
+                        string eventKey = await CurrentKeyAsync(container, objectId, key, token).ConfigureAwait(false);
+                        _Events.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, eventKey, row.Id, row.SizeBytes, row.ExpiresUtc);
                     }
                     if (row.ContentForm == ContentFormEnum.Pieces && !options.KeepIdentity) PieceListCommitted?.Invoke(row.ObjectId);
                     // F21: inline content lives only in the row and its manifest record, so the record is on the storage nodes
                     // before the write is acknowledged, and a small object is as rebuildable as it was in 0.6.0.
                     if (options.SyncManifest || row.ContentForm == ContentFormEnum.Inline) await FlushManifestAsync(container.Id, row.ObjectId, row.Version, token).ConfigureAwait(false);
 
-                    return new ContentCommitResult
-                    {
-                        ObjectId = row.ObjectId,
-                        ExtentId = row.Id,
-                        VersionId = row.VersionId,
-                        ChangeCounter = row.Version,
-                        SizeBytes = row.SizeBytes,
-                        ContentForm = row.ContentForm,
-                        PieceCount = row.CommitPieces?.Count ?? 0,
-                        Etag = row.Etag ?? row.Md5,
-                        DataBytesWritten = (written?.Data.SizeBytes ?? 0) + SumSizes(materialized.Values),
-                        Key = key,
-                        ContainerName = container.Name
-                    };
+                    return CommitResult(row, written, materialized, key, container);
                 }
             }
             finally
@@ -414,6 +426,24 @@ namespace PepperX.Core.Services
                     foreach (Extent data in materialized.Values) await AbandonWriteAsync(data.State == ExtentStateEnum.Pending, data.Id, data.StorageLocation).ConfigureAwait(false);
                 }
             }
+        }
+
+        private static ContentCommitResult CommitResult(Extent row, WrittenSpans? written, Dictionary<string, Extent> materialized, string key, Container container)
+        {
+            return new ContentCommitResult
+            {
+                ObjectId = row.ObjectId,
+                ExtentId = row.Id,
+                VersionId = row.VersionId,
+                ChangeCounter = row.Version,
+                SizeBytes = row.SizeBytes,
+                ContentForm = row.ContentForm,
+                PieceCount = row.CommitPieces?.Count ?? 0,
+                Etag = row.Etag ?? row.Md5,
+                DataBytesWritten = (written?.Data.SizeBytes ?? 0) + SumSizes(materialized.Values),
+                Key = key,
+                ContainerName = container.Name
+            };
         }
 
         private static long SumSizes(IEnumerable<Extent> extents)
@@ -511,7 +541,8 @@ namespace PepperX.Core.Services
                 State = ExtentStateEnum.Active,
                 SizeBytes = size,
                 Sha256 = String.Empty,
-                ContentType = options.ContentType ?? current?.ContentType,
+                // FP3.12: content written to a symbolic link makes it an ordinary file, so the link's content type does not carry over.
+                ContentType = options.ContentType ?? (current != null && String.Equals(current.ContentType, PepperX.Core.Database.Memory.MemoryNamespaceMethods.SymlinkContentType, StringComparison.Ordinal) ? null : current?.ContentType),
                 StorageDriver = _Storage.Type,
                 StorageLocation = String.Empty,
                 ValueType = ValueTypeEnum.String,

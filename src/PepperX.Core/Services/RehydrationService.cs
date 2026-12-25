@@ -17,6 +17,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Responses;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Format;
+    using PepperX.Core.Storage.Manifest;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
 
@@ -260,8 +261,9 @@ namespace PepperX.Core.Services
 
                 // FP1.5: inline content, piece lists, and attribute changes come back from the manifest records, over what the
                 // headers said; then object IDs are made unique and the sequence moved past them.
-                await RestoreManifestsAsync(dataFiles, versioned, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                List<ManifestRecord> renames = await RestoreManifestsAsync(dataFiles, versioned, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
                 if (mutate && _Db.Manifests != null) report.ObjectIdsRepaired += await _Db.Manifests.RepairObjectIdsAsync(_AllocatedObjectIds, token).ConfigureAwait(false);
+                await ApplyManifestRenamesAsync(renames, mutate, report, token).ConfigureAwait(false);
 
                 // SN8: snapshots come back once the live objects are, so a file a live object has is shared with them
                 // and a file only snapshots hold (marked as deleted when it stopped being live) gets a Retained row.

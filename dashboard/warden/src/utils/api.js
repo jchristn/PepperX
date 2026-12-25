@@ -412,6 +412,84 @@ export default class ApiClient {
     return this._storageAction('jobs', id, 'cancel');
   }
 
+  // ------------------------------------------------------------------ jobs
+
+  /** One page of jobs of every kind: `kind`, `state`, `container` (a name), `parentJobId`, and `scheduleId` filter them. */
+  jobs(query = {}) {
+    return this._storageList('/v1.0/admin/jobs', query);
+  }
+
+  /** The same list from a `JobQuery` body; empty fields are left out, because the server refuses unknown ones. */
+  async enumerateJobs({ kind, state, container, tenantId, parentJobId, scheduleId, pageSize = 25, skip = 0, continuationToken, ordering, createdAfterUtc, createdBeforeUtc } = {}) {
+    const fields = {
+      Kind: kind,
+      State: state,
+      Container: container,
+      TenantId: tenantId,
+      ParentJobId: parentJobId,
+      ScheduleId: scheduleId,
+      MaxResults: pageSize,
+      Skip: skip,
+      ContinuationToken: continuationToken,
+      Ordering: ordering,
+      CreatedAfterUtc: createdAfterUtc,
+      CreatedBeforeUtc: createdBeforeUtc,
+    };
+    const body = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined && value !== null && value !== ''));
+    return toPage(await this._request('POST', '/v1.0/admin/jobs/enumerate', { body }));
+  }
+
+  /** Pending and failed jobs, the lag, and the same per kind with units per second. */
+  jobSummary() {
+    return this._request('GET', '/v1.0/admin/jobs/summary');
+  }
+
+  /** Every kind of job: its unit, whether it can be cancelled or retried, and whether it is a data protection kind. */
+  jobKinds() {
+    return this._request('GET', '/v1.0/admin/jobs/kinds');
+  }
+
+  job(id) {
+    return this._request('GET', `/v1.0/admin/jobs/${encodeURIComponent(id)}`);
+  }
+
+  /** 409 Conflict when the kind cannot be cancelled or the job has ended. */
+  cancelJob(id) {
+    return this._request('POST', `/v1.0/admin/jobs/${encodeURIComponent(id)}/cancel`);
+  }
+
+  /** Queue a Failed job again (202); any other state answers 409 Conflict. */
+  retryJob(id) {
+    return this._request('POST', `/v1.0/admin/jobs/${encodeURIComponent(id)}/retry`);
+  }
+
+  jobSchedules() {
+    return this._request('GET', '/v1.0/admin/jobs/schedules');
+  }
+
+  /** One schedule, by its ID (`jsc_...`) or its name. */
+  jobSchedule(idOrName) {
+    return this._request('GET', `/v1.0/admin/jobs/schedules/${encodeURIComponent(idOrName)}`);
+  }
+
+  /**
+   * Change a schedule: `{ Enabled }`, `{ IntervalSeconds }` (1 to 2592000), `{ Cron }`, or `{ Reset: true }` (back to its
+   * defaults). An interval and a cron expression are never sent together.
+   */
+  updateJobSchedule(idOrName, request) {
+    return this._request('PUT', `/v1.0/admin/jobs/schedules/${encodeURIComponent(idOrName)}`, { body: request });
+  }
+
+  /** Enqueue the schedule's job now; answers the job (202). */
+  runJobSchedule(idOrName) {
+    return this._request('POST', `/v1.0/admin/jobs/schedules/${encodeURIComponent(idOrName)}/run`);
+  }
+
+  /** The loops that drive background work, with their last tick and failures. */
+  livenessLoops() {
+    return this._request('GET', '/v1.0/admin/jobs/liveness');
+  }
+
   /** Objects that cannot be read now; `isLost` tells those that cannot return from the others. */
   unreadableObjects(query = {}) {
     return this._storageList('/v1.0/admin/storage/unreadable', query);

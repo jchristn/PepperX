@@ -69,6 +69,7 @@ from .models import (
     format_expiry,
     update_metadata_to_wire,
 )
+from .smb import AsyncSmbMethods
 from .storage import AsyncStorageMethods, _page, _StorageRequest
 from .values import (
     Argument,
@@ -142,7 +143,9 @@ async def _connect_with_headers(url: str, headers: dict[str, str]) -> Any:
     return await websockets.connect(url, max_size=None, extra_headers=headers)
 
 
-class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, AsyncStorageMethods, AsyncFileMethods):
+class AsyncPepperXWebsocketClient(
+    DataTypeCommands, AnalyticsWebsocketMethods, AsyncStorageMethods, AsyncFileMethods, AsyncSmbMethods
+):
     """Asynchronous client for the PepperX WebSocket surface.
 
     Call :meth:`connect` before issuing operations, then :meth:`close` when finished, or use the
@@ -337,7 +340,7 @@ class AsyncPepperXWebsocketClient(DataTypeCommands, AnalyticsWebsocketMethods, A
         if_none_match: str | None = None,
     ) -> ObjectWriteResult:
         """Write an object. A key is ``str`` or ``bytes``; a key that is not valid UTF-8 travels as the
-        envelope's ``KeyBase64``. Object operations refuse the empty key (use :meth:`execute_command`).
+        envelope's ``KeyBase64``. The server refuses the empty key on every protocol.
 
         Pass at most one of ``ttl_seconds``, ``expires_utc``, and ``no_expiry``; with none, the
         container's default TTL applies, if it has one.

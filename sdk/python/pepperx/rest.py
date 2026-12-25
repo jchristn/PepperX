@@ -87,6 +87,7 @@ from .models import (
     update_metadata_to_wire,
 )
 from .nfs_exports import AsyncNfsExportMethods, NfsExportMethods
+from .smb import AsyncSmbMethods, SmbMethods
 from .snapshots import AsyncSnapshotMethods, SnapshotMethods, snapshot_object_path
 from .storage import AsyncStorageMethods, StorageMethods, _StorageRequest
 from .values import (
@@ -715,6 +716,7 @@ class PepperXClient(
     KeyRenameMethods,
     NfsExportMethods,
     FileMethods,
+    SmbMethods,
 ):
     """Synchronous client for the PepperX native REST API.
 
@@ -949,8 +951,8 @@ class PepperXClient(
         if_none_match: str | None = None,
     ) -> ObjectWriteResult:
         """Write an object. A key is ``str`` or ``bytes`` and may hold any bytes, including slashes;
-        a key that is not valid UTF-8 is sent as ``keyBase64``. Object routes refuse the empty key
-        (use :meth:`execute_command` with ``""``).
+        a key that is not valid UTF-8 is sent as ``keyBase64``. Keys must be file paths, so the server refuses the
+        empty key on every protocol (:data:`EMPTY_KEY_MESSAGE`).
 
         Pass at most one of ``ttl_seconds``, ``expires_utc`` (a :class:`~datetime.datetime`, naive
         meaning UTC, or an ISO-8601 string), and ``no_expiry``. With none, the container's default
@@ -1532,6 +1534,7 @@ class AsyncPepperXClient(
     AsyncKeyRenameMethods,
     AsyncNfsExportMethods,
     AsyncFileMethods,
+    AsyncSmbMethods,
 ):
     """Asynchronous client for the PepperX native REST API.
 

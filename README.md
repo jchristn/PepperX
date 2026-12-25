@@ -838,6 +838,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | [REST API](docs/REST_API.md) | The complete surface |
 | [Filesystem API](docs/FILESYSTEM_API.md) | A container as folders, files and symlinks over REST, WebSockets, MCP and the SDKs |
 | [NFS](docs/NFS.md) | Containers over NFS v3, v4.0, v4.1 and v4.2: exports, mounting, squash, mode bits, locks across nodes, settings |
+| [SMB](docs/SMB.md) | Containers as SMB shares for Windows, macOS and Linux clients: shares, accounts, durability, and several controllers |
 | [S3](docs/S3_API.md), [RESP](docs/RESP_API.md), [WebSockets](docs/WEBSOCKETS_API.md), [MCP](docs/MCP_API.md) | Per-protocol references, each with a "Through Warden" section |
 | [S3 compatibility](docs/S3_COMPATIBILITY.md), [RESP compatibility](docs/RESP_COMPATIBILITY.md) | What PepperX supports of S3 and Redis, what differs, what is not supported, and every extension beyond them |
 | [Data types](docs/DATA_TYPES.md) | Every type, the JSON envelope, how each protocol reads and writes it, and the command interface |
@@ -848,6 +849,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | [Backups](docs/BACKUPS.md) | Backups, restores, and extent references in Durable mode |
 | [Snapshots and clones](docs/SNAPSHOTS.md) | Point-in-time container snapshots: reading them in place, rollback, restore, clones, schedules, and costs |
 | [Telemetry](docs/TELEMETRY.md) | Metrics, traces, logs, and the Grafana dashboards |
+| [Background jobs](docs/JOBS.md) | Background jobs, schedules, and liveness loops |
 | [Analytics](docs/ANALYTICS.md) | Built-in request, latency, and capacity analytics: what is measured, tiers, privacy, and the routes |
 | [Caching](docs/CACHING.md) | The per-container object cache: settings, coherence across controllers, tuning |
 | [Architecture](docs/ARCHITECTURE.md) | The processes, where data lives, and the deployment shapes in diagrams |

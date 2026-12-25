@@ -29,7 +29,7 @@ namespace PepperX.Server.Api.Rest
 
         private const int _ChunkBytes = 65536;
         // M24.6: the key of an object route, in either form.
-        internal const string KeyParameterText = "Object key, percent-decoded to octets (%FF is the byte 0xFF). Give key or keyBase64. The empty key is refused with 400 (\"The empty key is reachable only over RESP and the command interface.\")";
+        internal const string KeyParameterText = "Object key, percent-decoded to octets (%FF is the byte 0xFF). Give key or keyBase64. The empty key is refused with 400 (\"Keys must be file paths, so the empty key is refused on every protocol.\")";
         internal const string VersionIdParameterText = "Version ID from a listing or a write, or null for the null version (the version an unversioned or suspended container writes). Omit for the current version";
         // S12.5: the conditional read headers, as S3 GetObject and HeadObject evaluate them.
         private const string IfMatchText = "Entity tags (quoted or not, comma-separated, or *). When none matches the object's ETag, 412 PreconditionFailed. When present, If-Unmodified-Since is not evaluated";

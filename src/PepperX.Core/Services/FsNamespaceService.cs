@@ -18,6 +18,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8) in both modes: create a file, folder, or symbolic link,
@@ -47,6 +48,24 @@ namespace PepperX.Core.Services
         /// renames are in place.
         /// </summary>
         public IDataTypeEngine? KeyEngine { get; set; } = null;
+
+        /// <summary>
+        /// Where a rename publishes <see cref="ObjectEventTypeEnum.Renamed"/> (and a replaced target <see cref="ObjectEventTypeEnum.Deleted"/>),
+        /// or null.
+        /// </summary>
+        public PepperX.Core.Events.ObjectEventBus? Events { get; set; } = null;
+
+        /// <summary>
+        /// This controller's job host (F27), whose <c>Rename</c> workers are woken when a folder rename leaves stored keys to
+        /// rewrite (F25); null when no jobs run here (a worker on another controller, or the next poll, takes the job).
+        /// </summary>
+        public PepperX.Core.Jobs.JobHostService? Jobs { get; set; } = null;
+
+        /// <summary>
+        /// Removes the rows a rename with replace took the target's name from (Durable mode): waits for reads in flight and frees
+        /// the payload, as a delete does. Null leaves them to the janitor.
+        /// </summary>
+        public ObjectDeleteService? Reclaimer { get; set; } = null;
 
         #endregion
 
@@ -130,7 +149,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Give a file one more name (FP3.5). Durable mode only.
+        /// Give a file one more name (FP3.5; Memory mode FP3.12).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="sourcePath">Path of the file.</param>
@@ -157,7 +176,9 @@ namespace PepperX.Core.Services
 
         /// <summary>
         /// Remove a file, symbolic link, or structured value (FP3.5). A name of an object with other names goes alone; the last
-        /// name deletes the object, as a delete of its key does (a versioned container keeps its versions).
+        /// name deletes the object, as a delete of its key does (a versioned container keeps its versions). In an unversioned
+        /// container, an object a file client holds open (<see cref="FsHandleService"/>, any controller) loses its name at once
+        /// and keeps its content, readable and writable by object ID, until its last handle closes (F26, FP3.11).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="path">Path.</param>
@@ -196,7 +217,7 @@ namespace PepperX.Core.Services
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
             if (entry.Kind != FsEntryKindEnum.Directory) throw NotADirectory(path);
             if (await Names.HasChildrenAsync(container.Id, path, token).ConfigureAwait(false))
-                throw new PepperXException(ApiErrorEnum.NotEmpty, 409, "Folder '" + RedisKeyCodec.Display(path) + "' is not empty. Remove its entries first.");
+                throw NotEmpty(path);
             // An explicit folder is its zero-byte key; an implicit one with no names left is already gone.
             await _Deletes.DeleteAsync(containerName, path + "/", token).ConfigureAwait(false);
             await TouchFolderAsync(containerName, ParentOf(path), token).ConfigureAwait(false);
@@ -205,8 +226,9 @@ namespace PepperX.Core.Services
         /// <summary>
         /// Move a name to a new path (FP3.6): a file, link, structured value, or a folder with everything under it. The target's
         /// folder must exist. An existing target fails with AlreadyExists unless <paramref name="replace"/> is set; then a file
-        /// replaces a file and a folder replaces an empty folder (the target is removed first, so a reader can see neither name
-        /// for that moment in Memory mode and between the two statements in Durable mode).
+        /// replaces a file and a folder replaces an empty folder, in one step: Durable mode removes the target and moves the name in
+        /// one transaction, Memory mode under the container's gate (FP3.12), so no reader sees neither name. A replaced file that a
+        /// file client holds open is unlinked, not freed, as <see cref="RemoveAsync"/> leaves it (F26).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="sourcePath">Path of the name.</param>
@@ -224,8 +246,21 @@ namespace PepperX.Core.Services
             FsEntry source = await Names.LookupAsync(container.Id, sourcePath, token).ConfigureAwait(false) ?? throw NotFound(sourcePath);
             if (String.Equals(sourcePath, targetPath, StringComparison.Ordinal)) return source;
             if (source.Kind == FsEntryKindEnum.Directory && targetPath.StartsWith(sourcePath + "/", StringComparison.Ordinal))
-                throw new PepperXException(ApiErrorEnum.RenameCycle, 409, "Cannot move '" + RedisKeyCodec.Display(sourcePath) + "' into '" + RedisKeyCodec.Display(targetPath) + "', which is inside it.");
+                throw RenameCycle(sourcePath, targetPath);
             await RequireFolderAsync(container.Id, ParentOf(targetPath), token).ConfigureAwait(false);
+
+            // Memory mode (FP3.12): one step under the container's gate, replace included; key by key only for a time series.
+            MemoryNamespaceMethods? memory = Names as MemoryNamespaceMethods;
+            if (memory != null)
+            {
+                FsEntry? replaced = replace ? await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) : null;
+                if (await memory.RenameAsync(container.Id, sourcePath, targetPath, replace, token).ConfigureAwait(false))
+                {
+                    if (replaced != null && replaced.ObjectId != source.ObjectId)
+                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, replaced.Kind == FsEntryKindEnum.Directory ? targetPath + "/" : targetPath, null, null, null);
+                    return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+                }
+            }
 
             FsEntry? target = await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false);
             if (target != null)
@@ -233,6 +268,20 @@ namespace PepperX.Core.Services
                 if (!replace) throw AlreadyExists(targetPath);
                 // Two names of one object: POSIX leaves both.
                 if (target.ObjectId != 0 && target.ObjectId == source.ObjectId && target.Kind == source.Kind) return source;
+                if (Names.RenamesInPlace)
+                {
+                    // FP3.12: the target goes and the source takes its name in one transaction.
+                    if (source.Kind == FsEntryKindEnum.Directory && target.Kind != FsEntryKindEnum.Directory) throw NotADirectory(targetPath);
+                    if (source.Kind != FsEntryKindEnum.Directory && target.Kind == FsEntryKindEnum.Directory) throw IsADirectory(targetPath);
+                    bool targetIsDirectory = target.Kind == FsEntryKindEnum.Directory;
+                    ExtentCurrentDeleteResult removed = await Names.RenameReplacingAsync(container.Id, sourcePath, targetPath, targetIsDirectory, token).ConfigureAwait(false);
+                    if (removed.Deferred) FileDataTelemetry.RecordDeferred();
+                    if (Reclaimer != null)
+                        foreach (Extent tomb in removed.Reclaimed) await Reclaimer.ReclaimAsync(tomb, token).ConfigureAwait(false);
+                    if (removed.Found || removed.Marker != null)
+                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, targetIsDirectory ? targetPath + "/" : targetPath, null, null, null);
+                    return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+                }
                 if (source.Kind == FsEntryKindEnum.Directory)
                 {
                     if (target.Kind != FsEntryKindEnum.Directory) throw NotADirectory(targetPath);
@@ -253,9 +302,28 @@ namespace PepperX.Core.Services
             {
                 await RenameByKeyAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
             }
-            await TouchFolderAsync(containerName, ParentOf(sourcePath), token).ConfigureAwait(false);
+            return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+        }
+
+        // After a rename commits: wakes this controller's rename workers for a folder's job and publishes Renamed.
+        private async Task<FsEntry> RenamedAsync(Container container, FsEntry source, string sourcePath, string targetPath, CancellationToken token)
+        {
+            await TouchFolderAsync(container.Name, ParentOf(sourcePath), token).ConfigureAwait(false);
             if (!String.Equals(ParentOf(sourcePath), ParentOf(targetPath), StringComparison.Ordinal))
-                await TouchFolderAsync(containerName, ParentOf(targetPath), token).ConfigureAwait(false);
+                await TouchFolderAsync(container.Name, ParentOf(targetPath), token).ConfigureAwait(false);
+            bool folder = source.Kind == FsEntryKindEnum.Directory;
+            if (folder) Jobs?.Wake(PepperX.Core.Jobs.JobKinds.Rename);
+            if (Events != null && Events.Active)
+            {
+                Events.Publish(new PepperX.Core.Events.ObjectEvent
+                {
+                    EventType = ObjectEventTypeEnum.Renamed,
+                    ContainerId = container.Id,
+                    ContainerName = container.Name,
+                    Key = folder ? targetPath + "/" : targetPath,
+                    PreviousKey = folder ? sourcePath + "/" : sourcePath
+                });
+            }
             return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
         }
 
@@ -275,7 +343,7 @@ namespace PepperX.Core.Services
             path = Trim(path);
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
             if (entry.Kind != FsEntryKindEnum.Directory) return await _Writes.SetAttributesAsync(containerName, path, update, false, token).ConfigureAwait(false);
-            if (path.Length == 0) throw new ArgumentException("The root folder has no attributes of its own.");
+            if (path.Length == 0) throw new ArgumentException("The root folder has no version row; change its attributes with SetRootAttributesAsync.");
             string key = path + "/";
             try
             {
@@ -291,6 +359,34 @@ namespace PepperX.Core.Services
                 }
                 return await _Writes.SetAttributesAsync(containerName, key, update, false, token).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Change the attributes of the container's root folder (FILE_PROTOCOLS_PLAN.md FP3.12): mode, owner, group, access and
+        /// modification times, Windows attributes. The root has no version row; its attributes are kept apart, and the ones
+        /// nobody changed stay the container's defaults.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="update">Attributes to change; a property left out keeps its value.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The root's attributes afterwards.</returns>
+        /// <exception cref="ArgumentException">A read-only property is set, or a value is out of range.</exception>
+        public async Task<FsRootAttributes> SetRootAttributesAsync(string containerName, PepperX.Core.Models.FileAttributes update, CancellationToken token = default)
+        {
+            if (update == null) throw new ArgumentNullException(nameof(update));
+            Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+            // The same checks as any object's attributes: read-only properties and values out of range are refused.
+            update.ApplyTo(PosixAttributes.Defaults);
+            FsRootAttributes change = new FsRootAttributes
+            {
+                Mode = update.Mode != null ? PepperX.Core.Models.FileAttributes.ParseMode(update.Mode) : null,
+                Uid = update.Uid,
+                Gid = update.Gid,
+                DosAttributes = update.DosAttributes != null ? PepperX.Core.Models.FileAttributes.ParseDos(update.DosAttributes) : null,
+                AccessedUtc = update.AccessedUtc,
+                ModifiedUtc = update.ModifiedUtc
+            };
+            return await Names.UpdateRootAttributesAsync(container.Id, change, DateTime.UtcNow, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -337,10 +433,15 @@ namespace PepperX.Core.Services
 
         // POSIX: creating, linking, removing, or renaming a name changes its folder's mtime and ctime, which NFS and SMB clients
         // use to revalidate cached listings. Only a folder with a key of its own carries attributes: an implicit folder is not
-        // made explicit here (it would outlive its last name), and the root has no attributes of its own.
+        // made explicit here (it would outlive its last name). The root keeps its attributes apart (FP3.12).
         private async Task TouchFolderAsync(string containerName, string folder, CancellationToken token)
         {
-            if (folder.Length == 0) return;
+            if (folder.Length == 0)
+            {
+                Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
+                await Names.TouchRootAsync(container.Id, DateTime.UtcNow, token).ConfigureAwait(false);
+                return;
+            }
             try
             {
                 await _Writes.SetAttributesAsync(containerName, folder + "/", new PepperX.Core.Models.FileAttributes { ModifiedUtc = DateTime.UtcNow }, false, token).ConfigureAwait(false);
@@ -389,22 +490,32 @@ namespace PepperX.Core.Services
             return Convert.ToString(mode, _OctalBase).PadLeft(_ModeDigits, '0');
         }
 
-        private static PepperXException NotFound(string path)
+        internal static PepperXException NotFound(string path)
         {
             return new PepperXException(ApiErrorEnum.NotFound, 404, "'" + RedisKeyCodec.Display(path) + "' was not found.");
         }
 
-        private static PepperXException AlreadyExists(string path)
+        internal static PepperXException AlreadyExists(string path)
         {
             return new PepperXException(ApiErrorEnum.AlreadyExists, 409, "'" + RedisKeyCodec.Display(path) + "' already exists. Choose another name.");
         }
 
-        private static PepperXException NotADirectory(string path)
+        internal static PepperXException NotADirectory(string path)
         {
             return new PepperXException(ApiErrorEnum.NotADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is a file, so nothing can be inside it.");
         }
 
-        private static PepperXException IsADirectory(string path)
+        internal static PepperXException NotEmpty(string path)
+        {
+            return new PepperXException(ApiErrorEnum.NotEmpty, 409, "Folder '" + RedisKeyCodec.Display(path) + "' is not empty. Remove its entries first.");
+        }
+
+        internal static PepperXException RenameCycle(string sourcePath, string targetPath)
+        {
+            return new PepperXException(ApiErrorEnum.RenameCycle, 409, "Cannot move '" + RedisKeyCodec.Display(sourcePath) + "' into '" + RedisKeyCodec.Display(targetPath) + "', which is inside it.");
+        }
+
+        internal static PepperXException IsADirectory(string path)
         {
             return new PepperXException(ApiErrorEnum.IsADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is a folder. Remove it with rmdir once it is empty.");
         }

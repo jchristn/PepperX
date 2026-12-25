@@ -49,7 +49,7 @@ flowchart TB
         handlers["Protocol handlers: REST, S3, WebSockets, MCP, RESP"]
         services["Object services: write, read, delete, expiry, multipart, search, backup, snapshot"]
         engine["Data-type engine"]
-        workers["Background work: janitor (with snapshot schedules and expiry), sweepers, snapshot writer, manifest writer, retention, heartbeat"]
+        workers["Background work: job host (rename, deferred delete, expiry sweep jobs; schedules), janitor (with snapshot schedules), snapshot writer, manifest writer, retention, heartbeat"]
         meta["IMetadataDatabaseDriver"]
         storage["IExtentStorageDriver"]
         handlers --> services
@@ -440,6 +440,84 @@ Storage has background work of its own, which any controller with `Storage.Distr
 re-protecting extents, drains, rebalancing, and comparing storage nodes with the database. Claims in PostgreSQL keep two controllers off the same
 extent, and another one goes on when the first stops. Storage nodes check their own files in the meantime and report damage when a controller asks.
 
+## Folder renames
+
+A folder rename has to be quick however much the folder holds, and every reader has to see the new names the moment it returns. Names
+live in the entry tree (`entries`, one row per name, pointing at its parent and its object), so moving a folder is one row update. Each
+object row also stores its full key (`extents.object_key`), though, and that key is what the range readers and the storage-level
+records use. Rewriting those keys for everything under a large folder in the rename's own transaction made a 100,000-name rename take
+two seconds. Decision F25 of the file protocols plan splits the work: the entry moves synchronously, and a durable job rewrites the
+stored keys afterwards.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant N as Controller
+    participant P as PostgreSQL
+    participant W as Rename worker (any controller)
+    C->>N: Rename folder a/ to b/
+    N->>P: In one transaction: move the entry, rekey the folder's own row, record the job and the old prefix a/
+    P-->>N: Committed
+    N-->>C: Success (every protocol sees b/ now)
+    N->>N: Publish one Renamed event for the folder
+    loop Until the walk ends
+        W->>P: Claim the Rename job with a lease of Jobs.LeaseSeconds and a new lease epoch (FOR UPDATE SKIP LOCKED)
+        W->>P: One transaction: check the epoch, rewrite the stored keys of the next Files.RenameBatchKeys names, commit the cursor, renew the lease
+    end
+    W->>P: Mark the job Completed, then release a/ once the container has no open job
+```
+
+The job is a `Rename` job of the [job framework](#background-jobs-and-schedules): a row of `storage_jobs` (migration 29) with the
+folder's object ID as its purpose key, and its old prefix is registered in `fs_rename_prefixes`. Workers (`Files.RenameWorkers` on
+every controller, 2 by default) walk the names under the folder in byte order relative to it, so the cursor of the last committed batch
+is enough to resume after a crash or a restart; a restarted controller takes its jobs back at once, and any controller takes over a job
+whose lease has lapsed, under a new lease epoch that fences the old holder's late batches off. A folder that moves again while its job
+is open restarts the job with the new prefixes. A batch that fails is retried with the framework's backoff, and after
+`Jobs.MaxAttempts` failures in a row the job is `Failed` until an operator retries it (`POST /v1.0/admin/jobs/{id}/retry`).
+
+Readers pay only where they read stored keys. Point reads and namespace operations resolve names through the entry tree and do not
+notice the job. Readers that select by stored key range (listings that do not walk the tree, version listings, `KEYS`, `RANDOMKEY`,
+search index refreshes, backups) call `pepperx_rename_catch_up` first: one index probe when the container has no move, and otherwise
+they run the container's open jobs to the end before they read. Snapshot capture, expiry sweeps, and time series label queries map
+each stored key through `pepperx_key_now` to its current name while the container has an open job. A job's rewrite, like any other
+change of a current file row's key, queues a `Rename` manifest record, so a rebuild from the storage nodes restores current names. Memory
+mode renames synchronously and has no rename jobs. [STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs) has the settings and metrics.
+
+## Background jobs and schedules
+
+Background work that must survive a restart runs on one job framework (decision F27 of the file protocols plan; [JOBS.md](JOBS.md)).
+A job is a row of `storage_jobs` in Durable mode (an in-memory store in Memory mode) with a kind, a scope (tenant, container, object
+ID, node), a typed JSON payload, a cursor, generic progress, a lease with an owner and an epoch, attempts with backoff, a purpose key
+for deduplication, a parent, and a cancel flag. Each controller's job host runs the workers of every registered kind:
+
+```mermaid
+flowchart LR
+    subgraph Controller["Each controller"]
+        host["Job host: workers per kind (claim, step, save cursor, renew lease)"]
+        scheduler["jobs.scheduler loop: fire due schedules"]
+        monitor["jobs.monitor loop: summary metrics, retention"]
+        liveness["Liveness registry: loops report ticks"]
+    end
+    db[("storage_jobs, job_schedules")]
+    host -- "claim with FOR UPDATE SKIP LOCKED; writes fenced by lease epoch" --> db
+    scheduler -- "compare-and-set next run, insert the run" --> db
+    monitor --> db
+    scheduler -.-> liveness
+    monitor -.-> liveness
+```
+
+A handler does one idempotent step at a time from the saved cursor; the host saves the step with the lease epoch of its claim, so a
+worker whose lease was taken over writes nothing. A restarted controller releases the jobs it held; a stopped one's jobs are claimed
+by others after `Jobs.LeaseSeconds`. A schedule enqueues an ordinary job of its kind once for the cluster: the controller that wins the
+compare-and-set on the schedule's next run inserts the run, and the run's purpose key keeps a second one from being enqueued while it
+is open. The few loops that must tick on every controller at a short period (the scheduler, the monitor, the file handle lease) stay
+hosted services and report to the liveness registry.
+
+The kinds so far are `Rename` (above), `DeferredDelete` (an object unlinked while a file client held it open, freed once no live
+handle holds it), and `ExpirySweep` (the expiry sweep, run by the `expiry-sweep` schedule). The data protection jobs share the table
+and keep their own rules. Clones, backups, restores, container-delete and `FLUSHDB` sweeps, the tombstone sweeper, compaction, and
+the janitor's passes move onto the framework in FP27.
+
 ## Snapshots and clones
 
 A container snapshot is a read-only view of one container at one instant; a clone is a new container copied from one.
@@ -579,7 +657,8 @@ In Memory mode both passes write through the ordinary write service and the data
 
 `rehydrate --mode Rebuild` (and `Repair`) rebuilds the database from the storage nodes. Piece lists, inline content,
 attribute changes, and object IDs come back from the object manifest segments after the extent headers, and for each
-object the newer of the record and the header (by change counter) wins. Snapshots come back from their manifests, after
+object the newer of the record and the header (by change counter) wins. Each object then takes the key of its last `Rename`
+record, so renames made after an object's content was written survive the rebuild. Snapshots come back from their manifests, after
 the live objects and before files that no row names are reported.
 
 ```mermaid
@@ -593,7 +672,7 @@ flowchart TB
     subgraph rh["RehydrationService"]
         r1["1. Containers and function libraries from their manifests"]
         r2["2. Live objects and versions from extent headers"]
-        r2b["3. Piece lists, inline content, attributes, and object IDs<br/>from object manifest segments"]
+        r2b["3. Piece lists, inline content, attributes, object IDs,<br/>and last renames from object manifest segments"]
         r3["4. SnapshotService.RegisterFromManifestsAsync:<br/>each manifest whose snapshot the database does not know"]
         r4["5. Report files that no row names"]
     end
@@ -617,8 +696,8 @@ flowchart TB
 
 A clone needs no step of its own: its files name it in their headers, so step 2 rebuilds it as an ordinary container.
 An entry whose file is missing from storage is left out with a warning, and the report counts registered snapshots in
-`SnapshotsRestored`; manifest segments are counted in `ManifestSegmentsRead`, `ManifestVersionsRestored`, and
-`ObjectIdsRepaired`.
+`SnapshotsRestored`; manifest segments are counted in `ManifestSegmentsRead`, `ManifestVersionsRestored`,
+`ManifestRenamesApplied`, and `ObjectIdsRepaired`.
 
 ## Telemetry
 

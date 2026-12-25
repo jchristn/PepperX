@@ -1532,7 +1532,7 @@ namespace PepperX.Server.Api.S3
             {
                 if (String.IsNullOrEmpty(obj.Key))
                 {
-                    // The empty key is reachable only over RESP and the command interface (D40).
+                    // Keys must be file paths, so the empty key is refused on every protocol (F15).
                     result.Errors.Add(new Error(ErrorCode.InvalidArgument, obj.Key ?? String.Empty));
                     continue;
                 }

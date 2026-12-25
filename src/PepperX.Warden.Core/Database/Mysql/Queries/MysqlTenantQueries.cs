@@ -42,8 +42,9 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
 
         /// <summary>
         /// Every tenant whose name, ignoring case, is shared with another tenant (UT-11), in name order.
+        /// Grouped in a derived table: MySQL rewrites IN over a GROUP BY into a form only_full_group_by refuses.
         /// </summary>
-        public const string ReadDuplicateNames = "SELECT guid, accountguid, parentguid, name, region, s3basedomain, restbasedomain, isprotected, active, createdutc, lastupdateutc FROM tenants WHERE LOWER(name) IN (SELECT LOWER(name) FROM tenants GROUP BY LOWER(name) HAVING COUNT(*) > 1) ORDER BY LOWER(name), createdutc, id";
+        public const string ReadDuplicateNames = "SELECT guid, accountguid, parentguid, name, region, s3basedomain, restbasedomain, isprotected, active, createdutc, lastupdateutc FROM tenants WHERE LOWER(name) IN (SELECT d.lowername FROM (SELECT LOWER(name) AS lowername, COUNT(*) AS total FROM tenants GROUP BY LOWER(name)) d WHERE d.total > 1) ORDER BY LOWER(name), createdutc, id";
 
         /// <summary>
         /// Cascade step 0 of a delete (children before parents).

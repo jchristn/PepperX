@@ -257,13 +257,14 @@ namespace Test.Shared.Suites.Warden
                 "pepperx_object_write", "pepperx_search", "pepperx_stats", "pepperx_transaction",
                 "pepperx_container_set_versioning", "pepperx_container_set_retention", "pepperx_object_versions", "pepperx_object_restore_version",
                 "pepperx_cluster", "pepperx_storage_health", "pepperx_storage_policy_list", "pepperx_storage_job_list",
+                "pepperx_job_cancel", "pepperx_job_get", "pepperx_job_kinds", "pepperx_job_list", "pepperx_job_retry", "pepperx_job_schedule_list", "pepperx_job_schedule_run", "pepperx_job_schedule_update", "pepperx_job_summary", "pepperx_liveness_list",
                 "pepperx_snapshot_create", "pepperx_snapshot_list", "pepperx_snapshot_read", "pepperx_snapshot_object_list", "pepperx_snapshot_object_read",
                 "pepperx_snapshot_delete", "pepperx_snapshot_restore", "pepperx_snapshot_space", "pepperx_snapshot_schedule_list", "pepperx_snapshot_schedule_read",
                 "pepperx_clone_create", "pepperx_clone_read", "pepperx_container_lineage",
                 "pepperx_file_list", "pepperx_file_stat", "pepperx_file_read", "pepperx_file_write", "pepperx_key_renames"
             };
-            Check.Equal(55, tools.Length, "tool count");
-            Check.Equal(55, OperationScopeMap.McpTools.Count, "the map has exactly the 55 tools");
+            Check.Equal(65, tools.Length, "tool count");
+            Check.Equal(65, OperationScopeMap.McpTools.Count, "the map has exactly the 65 tools");
             foreach (string tool in tools) Check.True(OperationScopeMap.ClassifyMcp("tools/call", tool).IsMapped, "MCP tool " + tool);
             Check.False(OperationScopeMap.ClassifyMcp("tools/call", "pepperx_nope").IsMapped, "unknown tool");
             Check.True(OperationScopeMap.ClassifyMcp("initialize", null).IsMapped, "initialize");

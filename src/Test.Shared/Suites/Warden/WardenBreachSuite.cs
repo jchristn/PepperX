@@ -237,10 +237,13 @@ namespace Test.Shared.Suites.Warden
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/api/request-history", null, "node request history", ct).ConfigureAwait(false);
                 await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/backups", "{\"Name\":\"node\"}", "a node-wide backup", ct).ConfigureAwait(false);
 
-                foreach (string read in new string[] { "/v1.0/admin/cluster", "/v1.0/admin/storage/health", "/v1.0/admin/storage/nodes", "/v1.0/admin/storage/volumes", "/v1.0/admin/storage/policies", "/v1.0/admin/storage/jobs", "/v1.0/admin/storage/orphans", "/v1.0/admin/storage/unreadable", "/v1.0/admin/storage/rebalance/plans" })
+                foreach (string read in new string[] { "/v1.0/admin/cluster", "/v1.0/admin/storage/health", "/v1.0/admin/storage/nodes", "/v1.0/admin/storage/volumes", "/v1.0/admin/storage/policies", "/v1.0/admin/storage/jobs", "/v1.0/admin/jobs", "/v1.0/admin/jobs/summary", "/v1.0/admin/jobs/kinds", "/v1.0/admin/jobs/schedules", "/v1.0/admin/jobs/schedules/expiry-sweep", "/v1.0/admin/jobs/liveness", "/v1.0/admin/jobs/job_x", "/v1.0/admin/storage/orphans", "/v1.0/admin/storage/unreadable", "/v1.0/admin/storage/rebalance/plans" })
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Get, read, null, "storage administration " + read, ct).ConfigureAwait(false);
                 foreach (string change in new string[] { "nodes/stn_x/drain", "nodes/stn_x/undrain", "nodes/stn_x/retire", "volumes/vol_x/drain", "volumes/vol_x/retire", "policies", "orphans/purge", "rebalance/plans" })
                     await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/admin/storage/" + change, "{}", "storage administration " + change, ct).ConfigureAwait(false);
+                foreach (string change in new string[] { "enumerate", "job_x/cancel", "job_x/retry", "schedules/expiry-sweep/run" })
+                    await RestAttemptAsync(s, s.AdminA, HttpMethod.Post, "/v1.0/admin/jobs/" + change, "{}", "job administration " + change, ct).ConfigureAwait(false);
+                await RestAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/admin/jobs/schedules/expiry-sweep", "{\"Enabled\":false}", "job administration schedule update", ct).ConfigureAwait(false);
 
                 // The management API: tenant B's identities and the platform routes.
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/users", null, "list B's users", ct).ConfigureAwait(false);
@@ -503,6 +506,17 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Ws(s.AdminA, "storage administration StorageVolumeList", "{\"RequestId\":\"$id\",\"Operation\":\"StorageVolumeList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration ProtectionPolicyList", "{\"RequestId\":\"$id\",\"Operation\":\"ProtectionPolicyList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration StorageJobList", "{\"RequestId\":\"$id\",\"Operation\":\"StorageJobList\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobList", "{\"RequestId\":\"$id\",\"Operation\":\"JobList\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobRead", "{\"RequestId\":\"$id\",\"Operation\":\"JobRead\",\"Key\":\"job_x\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobCancel", "{\"RequestId\":\"$id\",\"Operation\":\"JobCancel\",\"Key\":\"job_x\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobRetry", "{\"RequestId\":\"$id\",\"Operation\":\"JobRetry\",\"Key\":\"job_x\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobSummary", "{\"RequestId\":\"$id\",\"Operation\":\"JobSummary\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobKindList", "{\"RequestId\":\"$id\",\"Operation\":\"JobKindList\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobScheduleList", "{\"RequestId\":\"$id\",\"Operation\":\"JobScheduleList\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobScheduleRead", "{\"RequestId\":\"$id\",\"Operation\":\"JobScheduleRead\",\"Key\":\"expiry-sweep\"}"));
+            calls.Add(Ws(s.AdminA, "job administration JobScheduleUpdate", "{\"RequestId\":\"$id\",\"Operation\":\"JobScheduleUpdate\",\"Key\":\"expiry-sweep\",\"Body\":{\"Enabled\":false}}"));
+            calls.Add(Ws(s.AdminA, "job administration JobScheduleRun", "{\"RequestId\":\"$id\",\"Operation\":\"JobScheduleRun\",\"Key\":\"expiry-sweep\"}"));
+            calls.Add(Ws(s.AdminA, "job administration LivenessList", "{\"RequestId\":\"$id\",\"Operation\":\"LivenessList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration UnreadableObjectList", "{\"RequestId\":\"$id\",\"Operation\":\"UnreadableObjectList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration OrphanShardList", "{\"RequestId\":\"$id\",\"Operation\":\"OrphanShardList\"}"));
             calls.Add(Ws(s.AdminA, "storage administration RebalancePlanList", "{\"RequestId\":\"$id\",\"Operation\":\"RebalancePlanList\"}"));
@@ -701,6 +715,16 @@ namespace Test.Shared.Suites.Warden
             calls.Add(Mcp(s.AdminA, "node stats", "pepperx_stats", "{}"));
             calls.Add(Mcp(s.AdminA, "storage administration pepperx_storage_health", "pepperx_storage_health", "{}"));
             calls.Add(Mcp(s.AdminA, "storage administration pepperx_storage_job_list", "pepperx_storage_job_list", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_cancel", "pepperx_job_cancel", "{\"id\":\"job_x\"}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_get", "pepperx_job_get", "{\"id\":\"job_x\"}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_kinds", "pepperx_job_kinds", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_list", "pepperx_job_list", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_retry", "pepperx_job_retry", "{\"id\":\"job_x\"}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_schedule_list", "pepperx_job_schedule_list", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_schedule_run", "pepperx_job_schedule_run", "{\"schedule\":\"expiry-sweep\"}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_schedule_update", "pepperx_job_schedule_update", "{\"schedule\":\"expiry-sweep\",\"enabled\":false}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_job_summary", "pepperx_job_summary", "{}"));
+            calls.Add(Mcp(s.AdminA, "job administration pepperx_liveness_list", "pepperx_liveness_list", "{}"));
             calls.Add(Mcp(s.AdminA, "storage administration pepperx_storage_policy_list", "pepperx_storage_policy_list", "{}"));
             calls.Add(Mcp(s.AdminA, "node list", "pepperx_nodes", "{}"));
             calls.Add(Mcp(s.AdminA, "node memory", "pepperx_memory_stats", "{}"));
