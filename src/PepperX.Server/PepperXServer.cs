@@ -180,6 +180,35 @@ namespace PepperX.Server
         public FileStateService? FileState { get; private set; }
 
         /// <summary>
+        /// The file data path (FILE_PROTOCOLS_PLAN.md FP2): range reads and writes by object ID, the write-back buffer, and
+        /// commits. The NFS and SMB frontends write through it. Null until started.
+        /// </summary>
+        public FileDataService? FileData
+        {
+            get
+            {
+                return _FileData;
+            }
+        }
+
+        /// <summary>
+        /// The background compactor of piece lists (FILE_PROTOCOLS_PLAN.md FP2.5). Null until started.
+        /// </summary>
+        public FileCompactionService? Compactor
+        {
+            get
+            {
+                return _Compactor;
+            }
+        }
+
+        /// <summary>
+        /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8): create, link, remove, rename, setattr, and
+        /// readdir over the entry tree, as the file protocols see it. Null until started.
+        /// </summary>
+        public FsNamespaceService? Namespace { get; private set; }
+
+        /// <summary>
         /// Container snapshots and clones (archive/SNAPSHOTS_AND_CLONES_PLAN.md), available after start. Without a metadata database that
         /// keeps them it refuses every operation.
         /// </summary>
@@ -458,6 +487,8 @@ namespace PepperX.Server
                 ContainerSnapshots.MemoryWrites = writes;
                 ContainerSnapshots.MemoryEngine = _DataTypes;
             }
+            // FP4.8: the namespace operations the file protocols use, over the same services as every object protocol.
+            Namespace = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes };
             SnapshotService snapshotsForJanitor = ContainerSnapshots;
             if (_Db.Snapshots != null)
             {

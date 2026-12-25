@@ -145,9 +145,38 @@ All notable changes to PepperX are documented here. The format follows
 - **FsDataSuite** (FP2.9): file data path tests on Durable and Memory, including the FP2 acceptance measurements (write amplification
   of sequential 4 KiB writes, a 4 KiB write into a large object, two controllers writing one object with the compactor running). Sizes
   can be raised for one-off runs with `PEPPERX_FSDATA_SEQUENTIAL_BYTES`, `PEPPERX_FSDATA_LARGE_OBJECT_BYTES`, and `PEPPERX_FSDATA_SYNC_BYTES`.
+- **Every object protocol on the storage model** (FP4). Content written in place through the file data path (inline or a piece
+  list) reads byte for byte over S3, REST, WebSockets, MCP, and RESP, ranges across pieces and holes included. WebSocket
+  `ObjectRead` and MCP `pepperx_object_read` of a string now return `Etag` and `FileAttributes`; the C#, JavaScript, and
+  Python SDK read results expose them (`ETag`/`FileAttributes`, `etag`/`fileAttributes`, `etag`/`file_attributes`). The
+  OpenAPI document describes `FileAttributes` and `ObjectMetadata` and the `x-pepperx-file-*` request headers. The node
+  dashboard's object view shows the ETag, link count, and change counter in all six languages.
+- **ETags for content written in place** (FP4.3): a tag of the object ID and change counter (32 hex digits and `-0`), the
+  same on every surface, moved by each content commit and left by attribute, tag, and metadata changes and by compaction.
+  `If-Match` and `If-None-Match` work with it on S3 and REST. Documented in `docs/S3_API.md` (A note on ETags).
+- **An event for every committed change** (FP4.4): file attribute changes publish `MetadataUpdated` (`Command` `setattr`), a
+  new hard link `Written` (created) for its name, removing one name of a hard-linked file `Deleted` for that name.
+  Compaction publishes nothing. RESP keyspace notifications follow (`set`, `new`, `del`).
+- **Backup export format 3** (FP4.6): records of files with hard links carry their other names (`Links`), and a restore brings
+  them back as one object; a restore gives each object the record's object ID when it is free, so a restore in place keeps
+  object IDs; symbolic links come back as links. Format 1 and 2 exports restore unchanged (`BackupFormatCompatibilitySuite`
+  restores a real 0.6.0 backup).
+- **FsObjectViewSuite and the file tree harness** (FP4.8): a container written as a file client writes it (folders, partial
+  writes, holes, truncation, modes, symbolic and hard links) by every registered writer is listed and read over every
+  protocol, with ETags, events, snapshots, clones, and backups, in Durable and Memory mode; `ProtocolParity` gains a
+  file-written case; `ExternalClient` cases T-EXT-140 to T-EXT-144 run aws, mc, rclone, s3cmd, and boto3 against such a
+  container. FP7 and FP8 register NFS and SMB writers with `FileTreeWriters.Register`. `PEPPERX_TEST_DOCKER_PREFIX` names
+  the external client containers.
 
 ### Fixed
 
+- **A tag or metadata update of content written in place changed its ETag** to the MD5 of the rewritten object; it now
+  keeps the ETag, as for any other object (FP4.3).
+- **Memory mode: RESP reads of content written in place** returned zero bytes for inline and piece-list values; they now
+  read the content (FP4.1).
+- **Memory mode: snapshots of content written in place** left inline and piece-list objects out of the snapshot with a
+  warning; they now hold them, sharing the pieces' payloads (FP4.5).
+- **Rollback deleted a hard link's second name** of an object the snapshot holds; it now keeps it (FP4.5).
 - **Writes inside a long transaction (a script, MULTI) slowed down with every key they wrote** (regression in this release): a
   statement that finds a key's object compared each candidate row with the namespace lookup. The lookup now runs once per statement.
   A script that sets 1,000 strings and 1,000 hashes took about 31 s and now takes about 12 s (T-SRAC-15).
@@ -189,6 +218,8 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Documentation
 
+- `S3_API.md`, `REST_API.md`, `WEBSOCKETS_API.md`, `MCP_API.md`, `RESP_API.md`, `BACKUPS.md`, and `SNAPSHOTS.md` describe the
+  object view of file content: ETags, attributes on every surface, events, snapshot and clone capture, and backup format 3 (FP4).
 - **`docs/ARCHITECTURE.md` checked against the compose files, settings, and code (FP24.1).** It now describes object IDs, file
   attributes, the three content forms (single extent, piece list, inline), `content_pieces`, the manifest queue and `ObjectManifest`
   segments, the manifest writer, the cluster feature gate, and the rebuild step that restores piece lists from manifest segments.
