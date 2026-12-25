@@ -10,10 +10,15 @@ namespace Test.Shared.Suites
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
+    using Amazon.Runtime;
+    using Amazon.S3;
+    using Amazon.S3.Model;
     using OpenCIFS.Client;
     using OpenCIFS.Protocol;
+    using OpenNFS.Client;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
+    using PepperX.Core.Requests;
     using PepperX.Core.Settings;
     using PepperX.Core.Smb;
     using PepperX.Server;
@@ -40,6 +45,7 @@ namespace Test.Shared.Suites
         {
             { "ShareModeAcrossNodes", "Two controllers on one database exist only in Durable mode" },
             { "OplockBreakAcrossNodes", "Two controllers on one database exist only in Durable mode" },
+            { "NotifyAcrossNodes", "Two controllers on one database exist only in Durable mode" },
             { "KilledNodeReleases", "Two controllers on one database exist only in Durable mode" },
             { "SharesSurviveRestart", "Memory mode keeps shares in memory; they are lost on restart by design (F6)" }
         };
@@ -92,6 +98,9 @@ namespace Test.Shared.Suites
                     Case("FlushCommits", "A flushed write is visible to the object API before close (F22)", FlushCommitsAsync),
                     Case("WriteThroughAlways", "A WriteThroughAlways share commits every write (F22)", WriteThroughAlwaysAsync),
                     Case("ObjectWriteVisible", "An object written over REST reads back over SMB", ObjectWriteVisibleAsync),
+                    Case("NotifyOtherProtocols", "A client that watches a folder hears of changes over REST, S3, RESP, NFS, and another share", NotifyOtherProtocolsAsync),
+                    Case("NotifySharedFolder", "A share of a folder reports paths from that folder, and what enters and leaves it", NotifySharedFolderAsync),
+                    Case("NotifyOnce", "A change through a share is reported to its watchers once", NotifyOnceAsync),
                     Case("GuestAccess", "Guests: refused by default, read-only or read-write per share", GuestAccessAsync),
                     Case("AccessRefusals", "Wrong password, unlisted account, outside ClientNetworks, and read-only shares are refused", AccessRefusalsAsync),
                     Case("ShareRevoked", "A deleted share answers STATUS_NETWORK_NAME_DELETED to connected clients", ShareRevokedAsync),
@@ -102,6 +111,7 @@ namespace Test.Shared.Suites
                     Case("SharesSurviveRestart", "Shares and accounts survive a restart and the account still signs in", SharesSurviveRestartAsync),
                     Case("ShareModeAcrossNodes", "A share mode on one controller refuses an open on another", ShareModeAcrossNodesAsync),
                     Case("OplockBreakAcrossNodes", "An open on one controller breaks a batch oplock held through another", OplockBreakAcrossNodesAsync),
+                    Case("NotifyAcrossNodes", "A client that watches a folder hears of changes made through another controller", NotifyAcrossNodesAsync),
                     Case("KilledNodeReleases", "A killed controller's opens are released after its instance lease", KilledNodeReleasesAsync)
                 });
         }
@@ -1160,6 +1170,143 @@ namespace Test.Shared.Suites
             OpenCifsClientOpenHandle second = await open.ConfigureAwait(false);
             await b.Connection.CloseAsync(second, false, ct).ConfigureAwait(false);
             await a.Connection.CloseAsync(held, false, ct).ConfigureAwait(false);
+        }
+
+        private static Task<SmbWatcher> WatchAsync(int port, string share, string folder, CancellationToken ct)
+        {
+            return SmbWatcher.StartAsync(port, share, folder, _User, _Password, ct);
+        }
+
+        private static async Task DeleteObjectAsync(HttpClient http, string container, string key, CancellationToken token)
+        {
+            HttpResponseMessage response = await http.DeleteAsync("/v1.0/containers/" + container + "/object?key=" + Uri.EscapeDataString(key), token).ConfigureAwait(false);
+            if ((int)response.StatusCode >= 300) throw new InvalidOperationException("DELETE object " + key + " answered " + (int)response.StatusCode);
+        }
+
+        private static async Task CommandAsync(HttpClient http, string container, string key, string command, CancellationToken token, params string[] arguments)
+        {
+            string body = JsonSerializer.Serialize(new { Command = command, Arguments = arguments });
+            FsApiReply reply = await SendAsync(http, HttpMethod.Post, "/v1.0/containers/" + container + "/command?key=" + Uri.EscapeDataString(key), body, token).ConfigureAwait(false);
+            Check.True(reply.Status < 300, command + " answered " + reply.Status);
+        }
+
+        private static async Task NotifyOtherProtocolsAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, true, false, false, false, settings =>
+            {
+                settings.Smb.Enabled = true;
+                settings.Smb.Hostname = "127.0.0.1";
+                settings.Smb.Port = FreePort();
+                NfsNodeSuite.EnableNfs(settings);
+            }, ct).ConfigureAwait(false);
+            await server.Server.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _User, Password = _Password }, ct).ConfigureAwait(false);
+            HttpClient http = server.Client;
+            string container = await NewContainerAsync(http, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct, request => request.Name = container + "-2").ConfigureAwait(false);
+            await PutObjectAsync(http, container, "docs/old.txt", Bytes("old"), ct).ConfigureAwait(false);
+            await using SmbWatcher watcher = await WatchAsync(Port(server), container, String.Empty, ct).ConfigureAwait(false);
+
+            List<string> seen = await watcher.ExpectAsync("a REST write", () => PutObjectAsync(http, container, "docs/rest.txt", Bytes("1"), ct), ct, "Added docs\\rest.txt").ConfigureAwait(false);
+            Check.True(!seen.Contains("Added docs"), "a folder that was there is not reported as new");
+            await watcher.ExpectAsync("a REST replacement", () => PutObjectAsync(http, container, "docs/rest.txt", Bytes("22"), ct), ct, "Modified docs\\rest.txt").ConfigureAwait(false);
+            await watcher.ExpectAsync("a write that makes its folders", () => PutObjectAsync(http, container, "new/deep/a.txt", Bytes("1"), ct), ct, "Added new", "Added new\\deep", "Added new\\deep\\a.txt").ConfigureAwait(false);
+            await watcher.ExpectAsync("a delete that takes its folders", () => DeleteObjectAsync(http, container, "new/deep/a.txt", ct), ct, "Removed new\\deep\\a.txt", "Removed new\\deep", "Removed new").ConfigureAwait(false);
+
+            AmazonS3Config config = new AmazonS3Config { ServiceURL = server.S3ServiceUrl, ForcePathStyle = true, AuthenticationRegion = "us-east-1" };
+            using (AmazonS3Client s3 = new AmazonS3Client(new BasicAWSCredentials("pepperx", "pepperx"), config))
+            {
+                await watcher.ExpectAsync("an S3 upload", () => s3.PutObjectAsync(new PutObjectRequest { BucketName = container, Key = "docs/s3.txt", ContentBody = "s3" }, ct), ct, "Added docs\\s3.txt").ConfigureAwait(false);
+                await watcher.ExpectAsync("an S3 copy", () => s3.CopyObjectAsync(new CopyObjectRequest { SourceBucket = container, SourceKey = "docs/s3.txt", DestinationBucket = container, DestinationKey = "docs/copy.txt" }, ct), ct, "Added docs\\copy.txt").ConfigureAwait(false);
+                await watcher.ExpectAsync("an S3 delete", () => s3.DeleteObjectAsync(container, "docs/s3.txt", ct), ct, "Removed docs\\s3.txt").ConfigureAwait(false);
+            }
+
+            await watcher.ExpectAsync("a data-type command", () => CommandAsync(http, container, "docs/tags", "SADD", ct, "a", "b"), ct, "Added docs\\tags").ConfigureAwait(false);
+            await watcher.ExpectAsync("a second command", () => CommandAsync(http, container, "docs/tags", "SADD", ct, "c"), ct, "Modified docs\\tags").ConfigureAwait(false);
+
+            NfsExport export = await server.Server.NfsExports!.CreateAsync(new NfsExportRequest { Name = container, ContainerName = container, ClientNetworks = new List<string> { "127.0.0.1" }, Squash = NfsSquashEnum.None }, ct).ConfigureAwait(false);
+            await using (NfsTestMount nfs = await NfsTestMount.MountAsync("127.0.0.1", server.Settings!.Nfs.Port, server.Settings!.Nfs.MountPort, "/" + export.Name, 0, 0, ct).ConfigureAwait(false))
+            {
+                await watcher.ExpectAsync("an NFS create", () => nfs.CreateFileAsync("docs/nfs.txt", ct), ct, "Added docs\\nfs.txt").ConfigureAwait(false);
+                await watcher.ExpectAsync("an NFS write and commit", async () =>
+                {
+                    await nfs.WriteAsync("docs/nfs.txt", 0, Bytes("nfs"), OpenNfsWriteStability.FileSync, ct).ConfigureAwait(false);
+                }, ct, "Modified docs\\nfs.txt").ConfigureAwait(false);
+                await watcher.ExpectAsync("an NFS rename", () => nfs.RenameAsync("docs/nfs.txt", "docs/renamed.txt", ct), ct, "RenamedOldName docs\\nfs.txt", "RenamedNewName docs\\renamed.txt").ConfigureAwait(false);
+                await watcher.ExpectAsync("an NFS folder", () => nfs.MakeDirectoryAsync("made", ct), ct, "Added made").ConfigureAwait(false);
+                await watcher.ExpectAsync("an NFS folder rename", () => nfs.RenameAsync("made", "moved", ct), ct, "RenamedOldName made", "RenamedNewName moved").ConfigureAwait(false);
+                await watcher.ExpectAsync("an NFS rmdir", () => nfs.RemoveDirectoryAsync("moved", ct), ct, "Removed moved").ConfigureAwait(false);
+                await watcher.ExpectAsync("an NFS remove", () => nfs.RemoveAsync("docs/renamed.txt", ct), ct, "Removed docs\\renamed.txt").ConfigureAwait(false);
+            }
+
+            await using (SmbTestClient other = await SmbTestClient.ConnectAsync(Port(server), container + "-2", _User, _Password, ct).ConfigureAwait(false))
+            {
+                await watcher.ExpectAsync("a write through another share", () => other.Share.Files.WriteAllBytesAsync("docs\\share.txt", Bytes("s"), ct), ct, "Added docs\\share.txt").ConfigureAwait(false);
+                await watcher.ExpectAsync("a delete through another share", () => other.Share.Files.DeleteAsync("docs\\share.txt", ct), ct, "Removed docs\\share.txt").ConfigureAwait(false);
+            }
+        }
+
+        private static async Task NotifySharedFolderAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            HttpClient http = server.Client;
+            string container = await NewContainerAsync(http, false, ct).ConfigureAwait(false);
+            await PutObjectAsync(http, container, "team/plans/q1.txt", Bytes("1"), ct).ConfigureAwait(false);
+            await PutObjectAsync(http, container, "other/x.txt", Bytes("x"), ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct, request => request.Path = "team").ConfigureAwait(false);
+            await using SmbWatcher watcher = await WatchAsync(Port(server), container, String.Empty, ct).ConfigureAwait(false);
+            List<string> seen = await watcher.ExpectAsync("writes in and beside the folder", async () =>
+            {
+                await PutObjectAsync(http, container, "other/y.txt", Bytes("y"), ct).ConfigureAwait(false);
+                await PutObjectAsync(http, container, "teams.txt", Bytes("y"), ct).ConfigureAwait(false);
+                await PutObjectAsync(http, container, "team/plans/q2.txt", Bytes("2"), ct).ConfigureAwait(false);
+            }, ct, "Added plans\\q2.txt").ConfigureAwait(false);
+            Check.True(seen.TrueForAll(line => line.EndsWith("plans\\q2.txt", StringComparison.Ordinal)), "only the shared folder is reported: " + String.Join(", ", seen));
+
+            await watcher.ExpectAsync("a file that moves in", () => MoveAsync(http, container, "other/x.txt", "team/x.txt", ct), ct, "Added x.txt").ConfigureAwait(false);
+            await watcher.ExpectAsync("a file that moves out", () => MoveAsync(http, container, "team/x.txt", "other/x.txt", ct), ct, "Removed x.txt").ConfigureAwait(false);
+        }
+
+        private static async Task MoveAsync(HttpClient http, string container, string from, string to, CancellationToken token)
+        {
+            string body = JsonSerializer.Serialize(new { SourcePath = from, TargetPath = to });
+            FsApiReply reply = await SendAsync(http, HttpMethod.Post, "/v1.0/containers/" + container + "/fs/rename", body, token).ConfigureAwait(false);
+            Check.True(reply.Status < 300, "rename answered " + reply.Status);
+        }
+
+        private static async Task NotifyOnceAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient client = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await using SmbWatcher watcher = await WatchAsync(Port(server), container, String.Empty, ct).ConfigureAwait(false);
+            List<string> seen = await watcher.ExpectAsync("a client's create and delete", async () =>
+            {
+                await client.Share.Files.WriteAllBytesAsync("mine.txt", Bytes("1"), ct).ConfigureAwait(false);
+                await client.Share.Files.DeleteAsync("mine.txt", ct).ConfigureAwait(false);
+                await PutObjectAsync(server.Client, container, "last.txt", Bytes("1"), ct).ConfigureAwait(false);
+            }, ct, "Added last.txt").ConfigureAwait(false);
+            Check.Equal(1, seen.Count(line => line == "Added mine.txt"), "one Added: " + String.Join(", ", seen));
+            Check.Equal(1, seen.Count(line => line == "Removed mine.txt"), "one Removed: " + String.Join(", ", seen));
+        }
+
+        private static async Task NotifyAcrossNodesAsync(CancellationToken ct)
+        {
+            await using TwoNodeCluster cluster = await TwoNodesAsync(ct).ConfigureAwait(false);
+            string container = await TwoNodeShareAsync(cluster, ct).ConfigureAwait(false);
+            using HttpClient http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + cluster.SettingsA.Rest.Port) };
+            await using SmbWatcher watcher = await WatchAsync(cluster.SettingsB.Smb.Port, container, String.Empty, ct).ConfigureAwait(false);
+            await watcher.ExpectAsync("a REST write on node A", () => PutObjectAsync(http, container, "new/a.txt", Bytes("1"), ct), ct, "Added new", "Added new\\a.txt").ConfigureAwait(false);
+            await using (SmbTestClient a = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false))
+            {
+                await watcher.ExpectAsync("an SMB write on node A", () => a.Share.Files.WriteAllBytesAsync("new\\smb.txt", Bytes("s"), ct), ct, "Added new\\smb.txt").ConfigureAwait(false);
+                await watcher.ExpectAsync("an SMB delete on node A", () => a.Share.Files.DeleteAsync("new\\smb.txt", ct), ct, "Removed new\\smb.txt").ConfigureAwait(false);
+            }
+            await watcher.ExpectAsync("a rename on node A", () => MoveAsync(http, container, "new", "renamed", ct), ct, "RenamedOldName new", "RenamedNewName renamed").ConfigureAwait(false);
+            await watcher.ExpectAsync("a REST delete on node A", () => DeleteObjectAsync(http, container, "renamed/a.txt", ct), ct, "Removed renamed\\a.txt").ConfigureAwait(false);
+            await watcher.ExpectAsync("a write on node A", () => PutObjectAsync(http, container, "brief/b.txt", Bytes("1"), ct), ct, "Added brief", "Added brief\\b.txt").ConfigureAwait(false);
+            await watcher.ExpectAsync("a delete on node A that takes the folder", () => DeleteObjectAsync(http, container, "brief/b.txt", ct), ct, "Removed brief\\b.txt", "Removed brief").ConfigureAwait(false);
         }
 
         private static async Task KilledNodeReleasesAsync(CancellationToken ct)
