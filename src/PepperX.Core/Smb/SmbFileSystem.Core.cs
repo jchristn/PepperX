@@ -91,6 +91,9 @@ namespace PepperX.Core.Smb
             string prefix = await PrefixAsync(token).ConfigureAwait(false);
             string relative = sharePath.Replace('\\', '/').Trim('/');
             if (relative.Length == 0) return prefix;
+            // A key holds at most Storage.MaxKeyBytes; a longer path is a bad name, not a full disk.
+            if (System.Text.Encoding.UTF8.GetByteCount(prefix) + 1 + System.Text.Encoding.UTF8.GetByteCount(relative) > _Frontend.Settings.Storage.MaxKeyBytes)
+                throw new OpenCifsFileSystemException(NtStatus.ObjectNameInvalid, "The path is longer than Storage.MaxKeyBytes.");
             if (!_Insensitive) return Join(prefix, relative);
             if (!keepLeaf) return await CanonicalAsync(prefix, relative, token).ConfigureAwait(false);
             int slash = relative.LastIndexOf('/');
@@ -337,6 +340,12 @@ namespace PepperX.Core.Smb
             catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.AlreadyExists || ex.ErrorType == ApiErrorEnum.NameCaseConflict)
             {
                 return null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Two clients created the name at once and the namespace refused the loser some other way: it lost the race.
+                if (await TryResolveAsync(path, token).ConfigureAwait(false) != null) return null;
+                throw;
             }
             FileObject created = await TryResolveAsync(path, token).ConfigureAwait(false)
                 ?? throw new OpenCifsFileSystemException(NtStatus.ObjectNameNotFound, "The new entry was removed while it was created.");
