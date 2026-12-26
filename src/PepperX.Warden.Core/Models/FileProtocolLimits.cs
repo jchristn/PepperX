@@ -41,8 +41,8 @@ namespace PepperX.Warden.Core.Models
         public List<SmbAuthMethodEnum> AllowedSmbMethods { get; set; } = new List<SmbAuthMethodEnum>();
 
         /// <summary>
-        /// Whether this version of Warden can accept Kerberos tickets over SMB. False until OpenCIFS 0.4.0 is used, whatever
-        /// <see cref="AllowedSmbMethods"/> lists.
+        /// Whether this version of Warden can accept Kerberos tickets over SMB. <see cref="AllowedSmbMethods"/> says whether tenants may
+        /// turn it on.
         /// </summary>
         public bool SmbKerberosAvailable { get; set; } = false;
 

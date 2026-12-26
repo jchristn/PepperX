@@ -57,8 +57,9 @@ namespace Test.Shared.Suites
                 Case("FolderExport", "NFS: an export of a folder shows that folder's versions through a rename, never another folder's", FolderExportAsync),
                 Case("LargeFolder", "NFS: a large folder of files and nested folders lists each name once", LargeFolderAsync),
                 Case("Settings", "Both: the settings turn .snapshot and previous versions off and on live", SettingsAsync),
-                Case("Tokens", "SMB: tokens, paths that hold one, and the answer to FSCTL_SRV_ENUMERATE_SNAPSHOTS", TokensAsync),
+                Case("Tokens", "SMB: tokens, paths that hold one, and the state key of a version", TokensAsync),
                 Case("Versions", "SMB: a path with a time lists and reads the snapshot, and restores a file", VersionsAsync),
+                Case("VersionsByTime", "SMB: an open with its time in a create context (TWrp) lists and reads the snapshot, shares state with an open by path, and changes nothing", VersionsByTimeAsync),
                 Case("VersionsReadOnly", "SMB: every change to a previous version is refused", VersionsReadOnlyAsync),
                 Case("FolderShare", "SMB: a share of a folder shows that folder's versions through a rename, never another folder's", FolderShareAsync),
                 Case("SmbState", "SMB: opens, share modes, and locks on a previous version are between its own clients, never with the live file, and leave nothing", SmbStateAsync),
@@ -321,17 +322,9 @@ namespace Test.Shared.Suites
             List<SnapshotFolder> folders = new List<SnapshotFolder>();
             foreach (double seconds in new[] { 60.7, 60.2, 0.0 }) folders.Add(new SnapshotFolder(new Snapshot { Name = "at" + seconds, AsOfUtc = time.AddSeconds(seconds) }, String.Empty));
             Check.Equal("at60.7", SmbPreviousVersions.Find(folders, time.AddSeconds(60))!.Snapshot.Name, "the newest of a second");
-            OpenCifsServerIoctlCallbackResult full = SmbPreviousVersions.Answer(folders, 4096);
-            SrvSnapshotArray array = SrvSnapshotArray.ReadFrom(full.Response.OutputBuffer);
-            Check.Equal("@GMT-2026.03.07-14.31.05,@GMT-2026.03.07-14.30.05", String.Join(",", array.Snapshots), "each second once, newest first");
-            Check.Equal(2U, array.NumberOfSnapshots, "how many");
-            byte[] small = SmbPreviousVersions.Answer(folders, 16).Response.OutputBuffer;
-            Check.Equal(16, small.Length, "the short answer");
-            Check.Equal(2U, BinaryPrimitives.ReadUInt32LittleEndian(small), "says how many there are");
-            Check.Equal(0U, BinaryPrimitives.ReadUInt32LittleEndian(small.AsSpan(4)), "returns none");
-            Check.Equal((uint)(full.Response.OutputBuffer.Length - 12), BinaryPrimitives.ReadUInt32LittleEndian(small.AsSpan(8)), "and says how much room they need");
-            Check.Equal(0, SrvSnapshotArray.ReadFrom(SmbPreviousVersions.Answer(new List<SnapshotFolder>(), 16).Response.OutputBuffer).Snapshots.Length, "no versions");
-            Check.Equal(NtStatus.InvalidParameter, SmbPreviousVersions.Answer(folders, 8).Status, "no room for an answer");
+            OpenCifsSharedFileKey live = new OpenCifsSharedFileKey("ctr_1", 7);
+            Check.True(ReferenceEquals(live, SmbPreviousVersions.StateKeyOf(live)), "the key of a live file stays");
+            Check.Equal(new OpenCifsSharedFileKey("ctr_1", 9), SmbPreviousVersions.StateKeyOf(new OpenCifsSharedFileKey("ctr_1@snapshot-01DCADF5D0F2A480", 9)), "a version is kept under its container");
             return Task.CompletedTask;
         }
 
@@ -362,6 +355,46 @@ namespace Test.Shared.Suites
             await n.Server.Server.ContainerSnapshots!.DeleteByIdAsync(one.Id, ct);
             await Task.Delay(SnapshotTreeService.FolderCacheMs + 200, ct);
             await FailsAsync(() => smb.Share.Files.ReadAllBytesAsync(at + "\\docs\\readme.txt", ct), "after the snapshot is deleted");
+        }
+
+        private static async Task VersionsByTimeAsync(NfsNode n, CancellationToken ct)
+        {
+            await using SmbTestClient smb = await ShareAsync(n, n.Container, String.Empty, ct);
+            await using SmbTestClient other = await SmbTestClient.ConnectAsync(n.Server.Settings!.Smb.Port, n.Container, _User, _Password, ct);
+            Snapshot one = await SnapshotAsync(n, "one", ct);
+            DateTime at = one.AsOfUtc!.Value;
+            await smb.Share.Files.WriteAllBytesAsync("docs\\readme.txt", Encoding.UTF8.GetBytes("changed"), ct);
+            await smb.Share.Files.WriteAllBytesAsync("docs\\later.txt", new byte[1], ct);
+            DateTime[] times = await smb.Share.PreviousVersions.ListAsync("docs\\readme.txt", ct);
+            Check.Equal(SmbPreviousVersions.TokenOf(at), String.Join(",", Array.ConvertAll(times, SmbPreviousVersions.TokenOf)), "the versions of a file");
+            Check.Equal("readme", Text(await smb.Share.PreviousVersions.ReadAllBytesAsync("docs\\readme.txt", times[0], ct)), "the old content, by the time listed");
+            Check.Equal("readme", Text(await smb.Share.PreviousVersions.ReadAllBytesAsync("docs\\readme.txt", at, ct)), "and by the exact time");
+            List<string> names = new List<string>();
+            foreach (OpenCifsClientDirectoryEntry entry in await smb.Share.PreviousVersions.EnumerateDirectoryAsync("docs", at, null, ct)) if (entry.FileName != "." && entry.FileName != "..") names.Add(entry.FileName);
+            Check.Equal("readme.txt", String.Join(",", names), "the folder as it was");
+            await Warden.WardenSmbFixture.RefusedAsync(() => smb.Share.PreviousVersions.ReadAllBytesAsync("docs\\later.txt", at, ct), NtStatus.ObjectNameNotFound, "a name it does not hold");
+            await Warden.WardenSmbFixture.RefusedAsync(() => smb.Share.PreviousVersions.ReadAllBytesAsync("docs\\readme.txt", at.AddYears(-20), ct), NtStatus.ObjectNameNotFound, "a time without a snapshot");
+
+            // The open is granted, as Windows does; the write is not.
+            OpenCifsClientOpenHandle version = await smb.Connection.OpenPreviousVersionAsync(smb.Tree, "docs\\readme.txt", at, SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateOptions.NonDirectoryFile, ct);
+            await Warden.WardenSmbFixture.RefusedAsync(() => smb.Connection.WriteAsync(version, new byte[1], 0, ct), NtStatus.MediaWriteProtected, "a write");
+            await FailsAsync(() => other.OpenAsync(SmbPreviousVersions.TokenOf(at) + "/docs/readme.txt", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), "the same version by its path, open without sharing");
+            OpenCifsClientOpenHandle live = await other.OpenAsync("docs/readme.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct);
+            await other.Connection.CloseAsync(live, false, ct);
+            Check.Equal(1, (await n.Server.Server.FileState!.Smb.ReadStatisticsAsync(ct)).Opens, "the open is recorded");
+            await smb.Connection.CloseAsync(version, false, ct);
+            Check.Equal("changed", Text(await smb.Share.Files.ReadAllBytesAsync("docs\\readme.txt", ct)), "the live file is as it was");
+
+            await PutSettingsAsync(n, "{\"SmbPreviousVersions\":false}", ct);
+            Check.Equal(0, (await smb.Share.PreviousVersions.ListAsync("docs\\readme.txt", ct)).Length, "none are listed when the setting is off");
+            await FailsAsync(() => smb.Share.PreviousVersions.ReadAllBytesAsync("docs\\readme.txt", at, ct), "or open");
+            await PutSettingsAsync(n, "{\"SmbPreviousVersions\":true}", ct);
+            version = await smb.Connection.OpenPreviousVersionAsync(smb.Tree, "docs\\readme.txt", at, cancellationToken: ct);
+            await n.Server.Server.ContainerSnapshots!.DeleteByIdAsync(one.Id, ct);
+            await Task.Delay(SnapshotTreeService.FolderCacheMs + 200, ct);
+            await FailsAsync(() => smb.Connection.ReadAsync(version, 4, 0, 0, ct), "an open of a deleted snapshot");
+            await smb.Connection.CloseAsync(version, false, ct);
+            Check.Equal(0, (await n.Server.Server.FileState!.Smb.ReadStatisticsAsync(ct)).Opens, "nothing is left");
         }
 
         private static async Task VersionsReadOnlyAsync(NfsNode n, CancellationToken ct)

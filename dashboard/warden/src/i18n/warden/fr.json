@@ -797,11 +797,11 @@
       "cardTitle": "S3 du locataire {{tenant}}"
     },
     "fileProtocols": {
-      "summary": "Comment les clients NFS et SMB du locataire entrent via Warden. NFS accepte un certificat client avec TLS mutuel, Kerberos, ou les deux, jamais AUTH_SYS seul ; SMB accepte des clés d'accès ou des mots de passe SMB, jamais un invité."
+      "summary": "Comment les clients NFS et SMB du locataire entrent via Warden. NFS accepte un certificat client avec TLS mutuel, Kerberos, ou les deux, jamais AUTH_SYS seul ; SMB accepte des clés d'accès, des mots de passe SMB ou Kerberos, jamais un invité."
     },
     "kerberosRealms": {
       "title": "Royaumes Kerberos",
-      "summary": "Les royaumes dont les clients NFS du locataire présentent les tickets. Chacun a besoin d'un keytab avec le principal de service nfs/ de chaque nom d'hôte que les clients montent.",
+      "summary": "Les royaumes dont les clients NFS et SMB du locataire présentent les tickets. Chacun a besoin d'un keytab avec le principal de service nfs/ ou cifs/ de chaque nom d'hôte auquel les clients se connectent.",
       "noun": "royaume Kerberos",
       "empty": "Aucun royaume Kerberos dans ce locataire pour l'instant."
     }
@@ -924,7 +924,7 @@
     },
     "sectionHelp": {
       "scripting": "Scripts Lua et fonctions via RESP, ainsi que scripts et appels de fonctions via REST et WebSockets, qui nécessitent aussi le paramètre Resp.Scripting.AllowOnCommandInterface du contrôleur. MCP n'exécute aucun script. Tant que enabled est désactivé, Warden refuse toutes les commandes de script. Chaque champ s'applique immédiatement. 0 dans maxConcurrentPerTenant ou maxDurationMs signifie la limite du contrôleur.",
-      "files": "NFS et SMB pour tous les locataires. allowedNfsMethods liste les méthodes que les locataires peuvent activer (tls, kerberos) ; une méthode absente est refusée pour tous. enforceModeBits vérifie les bits de mode POSIX en plus des autorisations de Warden. posixIdFirst et posixIdLast forment la plage dans laquelle les nouveaux utilisateurs et identifiants reçoivent leurs ID POSIX (de 1000 à 2147483646). Chaque champ ici s'applique immédiatement. allowedSmbMethods liste les méthodes de connexion SMB que les locataires peuvent activer (accessKey, password).",
+      "files": "NFS et SMB pour tous les locataires. allowedNfsMethods liste les méthodes que les locataires peuvent activer (tls, kerberos) ; une méthode absente est refusée pour tous. enforceModeBits vérifie les bits de mode POSIX en plus des autorisations de Warden. posixIdFirst et posixIdLast forment la plage dans laquelle les nouveaux utilisateurs et identifiants reçoivent leurs ID POSIX (de 1000 à 2147483646). Chaque champ ici s'applique immédiatement. allowedSmbMethods liste les méthodes de connexion SMB que les locataires peuvent activer (accessKey, password, kerberos).",
       "dataPlane": "Les écouteurs de Warden. dataPlane.nfs est l'écouteur NFS : ses noms d'hôte, ports, versions NFS, fichiers de certificat et limites demandent un redémarrage ; serverHostnames s'applique immédiatement. rpcBindPort 0 désactive le mappeur de ports. dataPlane.smb est l'écouteur SMB : son port, ses versions SMB et ses limites demandent un redémarrage ; serverHostnames s'applique immédiatement."
     },
     "notPersisted": "Appliqué au serveur en cours d'exécution, mais le fichier de paramètres n'a pas pu être écrit ; la modification sera perdue au redémarrage.",
@@ -1550,7 +1550,7 @@
     "keytabAction": "Keytab",
     "mapsAction": "Associations de principaux",
     "keytabTitle": "Keytab de {{realm}}",
-    "keytabHelp": "Le keytab de service avec lequel Warden accepte les tickets de {{realm}}. Il doit contenir une clé AES du principal nfs/ de chaque nom d'hôte que les clients montent. Il est chiffré au repos et n'est plus jamais affiché ; seules ses entrées sont listées, jamais une clé.",
+    "keytabHelp": "Le keytab de service avec lequel Warden accepte les tickets de {{realm}}. Il doit contenir une clé AES du principal nfs/ (pour NFS) ou du principal cifs/ (pour SMB) de chaque nom d'hôte auquel les clients se connectent. Il est chiffré au repos et n'est plus jamais affiché ; seules ses entrées sont listées, jamais une clé.",
     "expected": "Principaux que les clients demanderont :",
     "keytabStored": "Keytab enregistré le {{date}}.",
     "noKeytab": "Aucun keytab enregistré : les tickets de ce royaume sont refusés.",
@@ -1647,12 +1647,13 @@
     "discard": "Annuler les modifications SMB",
     "save": "Enregistrer les paramètres SMB",
     "listenerOff": "L'écouteur SMB de Warden est désactivé (dataPlane.smb.enabled) : aucun client ne peut encore se connecter. Un administrateur système l'active dans Système > Paramètres.",
-    "needsMethod": "Activez les clés d'accès ou les mots de passe SMB pour activer SMB.",
+    "needsMethod": "Activez les clés d'accès, les mots de passe SMB ou Kerberos pour activer SMB.",
     "accessKeyHelp": "La clé d'accès est le nom d'utilisateur et sa clé secrète le mot de passe. L'identifiant doit pouvoir signer des requêtes.",
     "accessKeyNotAllowed": "Le système n'autorise pas les clés d'accès pour SMB (files.allowedSmbMethods). Un administrateur système peut les autoriser dans Système > Paramètres.",
     "passwordNotAllowed": "Le système n'autorise pas les mots de passe SMB (files.allowedSmbMethods). Un administrateur système peut les autoriser dans Système > Paramètres.",
     "kerberosHelp": "Le client présente un ticket de l'un des royaumes ci-dessous, associé à un utilisateur du locataire.",
-    "kerberosNotAllowed": "Cette version de Warden ne peut pas encore accepter Kerberos sur SMB.",
+    "kerberosNotAllowed": "Le système n'autorise pas Kerberos pour SMB (files.allowedSmbMethods). Un administrateur système peut l'autoriser dans Système > Paramètres.",
+    "kerberosConnectHelp": "Obtenez d'abord un ticket : connectez-vous au domaine ou exécutez kinit. Connectez-vous par un nom d'hôte pour lequel le keytab du royaume contient un principal cifs/, pas par une adresse IP.",
     "encryption": "Chiffrement (SMB 3)",
     "encryptionHelp": "Les clients SMB 2 ne peuvent pas chiffrer : leurs sessions sont signées, mais lisibles par tous sur le réseau.",
     "listener": "Écouteur SMB",
@@ -1699,6 +1700,10 @@
       "signIn": {
         "means": "Le nom d'utilisateur ou le mot de passe est incorrect, cette méthode est désactivée, ou la clé d'accès ou l'utilisateur n'a aucun rôle qui lise ce conteneur.",
         "action": "Utilisez la clé d'accès et sa clé secrète, ou l'ID d'utilisateur et le mot de passe SMB, pas le mot de passe de connexion."
+      },
+      "ticket": {
+        "means": "Le client n'a pas de ticket Kerberos pour ce nom d'hôte.",
+        "action": "Exécutez kinit, puis klist. Utilisez un nom d'hôte pour lequel le keytab du royaume contient un principal cifs/."
       },
       "dialect": {
         "means": "Le client a demandé une version de SMB que Warden ne propose pas, ou n'a pas chiffré.",

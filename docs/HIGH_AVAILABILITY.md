@@ -228,8 +228,9 @@ accept the header closes every connection that starts with one. PepperX v0.2.0 d
 `docker/switchboard/sb.json` ships with `None` for RESP and MCP over TCP.
 
 NFS needs it, because exports admit clients by address: `sb.json` sends the header on the NFS, MOUNT, and lock ports, and `compose.yaml` makes the
-controllers accept it (`PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES`). rpcbind only tells port numbers and goes without. SMB does not
-support the header: a share sees Switchboard's address, and its `ClientNetworks` must admit it.
+controllers accept it (`PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES`). rpcbind only tells port numbers and goes without. SMB on a controller
+does not support the header: a share sees Switchboard's address, and its `ClientNetworks` must admit it. SMB through Warden does
+([WARDEN_SMB.md](WARDEN_SMB.md#settings)).
 
 The protocol details are in
 [RESP_API.md](RESP_API.md#behind-a-tcp-load-balancer-proxy-protocol-v2).

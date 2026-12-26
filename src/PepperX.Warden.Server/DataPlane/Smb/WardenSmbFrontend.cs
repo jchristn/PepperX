@@ -4,11 +4,14 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Security.Cryptography;
+    using System.Net;
+    using System.Net.Sockets;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Server;
     using FileHoldOrder = PepperX.Core.Models.FileHoldOrder;
     using PepperX.Core.Enums;
+    using PepperX.Core.Nfs;
     using PepperX.Core.Services;
     using PepperX.Core.Smb;
     using PepperX.Warden.Core.Database;
@@ -86,6 +89,27 @@ namespace PepperX.Warden.Server.DataPlane.Smb
 
         internal FileProtocolService Protocols { get; }
 
+        internal KerberosRealmService Kerberos { get; }
+
+        /// <summary>
+        /// The address of the client of a connection: with the PROXY protocol, what the load balancer said.
+        /// </summary>
+        /// <param name="host">The connection's host, or null.</param>
+        /// <returns>Address, or null.</returns>
+        internal IPAddress? AddressOf(OpenCifsServerHost? host)
+        {
+            IPEndPoint? remote = WardenSmbHostAccess.ClientOf(host);
+            NfsProxyRelay? relay = _Relay;
+            IPAddress? address = relay == null ? remote?.Address : relay.ClientOf(remote);
+            return address != null && address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        }
+
+        /// <summary>
+        /// The Kerberos authenticators accepted in the last minutes, over all connections. Another Warden does not see them: a replay there
+        /// signs in, but every session is signed, so without the ticket's session key it can do nothing.
+        /// </summary>
+        internal IOpenCifsKerberosReplayCache Replays { get; } = new OpenCifsKerberosInMemoryReplayCache();
+
         internal NfsNodeClient Node { get; }
 
         /// <summary>
@@ -131,6 +155,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private Task? _Settle = null;
         private WardenSmbNotifier? _Notifier = null;
         private int _Epoch = 0;
+        private const int _LoopbackAttempts = 5;
+        private NfsProxyRelay? _Relay = null;
 
         /// <summary>
         /// Instantiate. Call <see cref="Start"/> to listen.
@@ -140,6 +166,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <param name="authentication">Authentication service.</param>
         /// <param name="authorization">Authorization evaluator; its audit sink records refusals.</param>
         /// <param name="protocols">Tenant file-protocol settings.</param>
+        /// <param name="kerberos">Kerberos realms of the tenants, with their keytabs.</param>
         /// <param name="posix">POSIX ids, which own new files.</param>
         /// <param name="node">Node filesystem client that keeps node error codes.</param>
         /// <param name="state">Node client for the calls about share modes and locks, apart from <paramref name="node"/> so that they never
@@ -150,13 +177,14 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <param name="history">Request history now, or null.</param>
         /// <param name="logging">Logging, or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public WardenSmbFrontend(SmbListenerSettings settings, DatabaseDriverBase database, AuthenticationService authentication, AuthorizationEvaluator authorization, FileProtocolService protocols, PosixIdService posix, NfsNodeClient node, NfsNodeClient state, NodeEventFeed? events, AuditService? audit, AuthzVersionMonitor? monitor, Func<RequestHistoryRecorder?> history, LoggingModule? logging)
+        public WardenSmbFrontend(SmbListenerSettings settings, DatabaseDriverBase database, AuthenticationService authentication, AuthorizationEvaluator authorization, FileProtocolService protocols, KerberosRealmService kerberos, PosixIdService posix, NfsNodeClient node, NfsNodeClient state, NodeEventFeed? events, AuditService? audit, AuthzVersionMonitor? monitor, Func<RequestHistoryRecorder?> history, LoggingModule? logging)
         {
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Database = database ?? throw new ArgumentNullException(nameof(database));
             Authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
             Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
             Protocols = protocols ?? throw new ArgumentNullException(nameof(protocols));
+            Kerberos = kerberos ?? throw new ArgumentNullException(nameof(kerberos));
             _Posix = posix ?? throw new ArgumentNullException(nameof(posix));
             Node = node ?? throw new ArgumentNullException(nameof(node));
             Snapshots = new WardenSnapshotTree(Node);
@@ -185,7 +213,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             _Settle = Task.WhenAll(State.RunAsync(_Stop.Token), _Instance.RunReleasesAsync(ReleaseAsync, _Stop.Token));
             if (_Events != null) _Notifier = new WardenSmbNotifier(this, _Events);
             _Instance.Start();
-            LogInfo("SMB listening on " + _Settings.Hostname + ":" + _Settings.Port + " (dialects " + _Settings.MinDialect + " to " + _Settings.MaxDialect + ", signing required)");
+            LogInfo("SMB listening on " + _Settings.Hostname + ":" + _Settings.Port + " (dialects " + _Settings.MinDialect + " to " + _Settings.MaxDialect + ", signing required)"
+                + (_Settings.ProxyProtocol.Enabled ? "; PROXY protocol accepted from " + String.Join(", ", _Settings.ProxyProtocol.TrustedProxies) : String.Empty));
         }
 
         /// <summary>
@@ -310,7 +339,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <summary>
         /// A sign-in failed: it goes to the request history, as a connection that never signed in has no entry of its own.
         /// </summary>
-        internal void SignInFailed(WardenSmbConnection connection, NtlmSignIn signIn)
+        internal void SignInFailed(WardenSmbConnection connection, SmbSignIn signIn)
         {
             WardenTelemetry.RecordRequest(ProtocolEnum.Smb, WardenTelemetry.OutcomeOf(_Unauthorized));
             if (_Connections.ContainsKey(connection.InstanceId)) return;
@@ -354,9 +383,59 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             return null;
         }
 
+        // With the PROXY protocol on, clients reach a relay on the port, and OpenCIFS listens behind it on loopback.
         private void Listen()
         {
+            if (!_Settings.ProxyProtocol.Enabled)
+            {
+                Listen(_Settings.Hostname == "*" ? _AnyAddress : _Settings.Hostname, _Settings.Port);
+                return;
+            }
+
+            for (int attempt = 1; ; attempt++)
+            {
+                int port = FreeLoopbackPort();
+                try
+                {
+                    Listen(IPAddress.Loopback.ToString(), port);
+                }
+                catch (InvalidOperationException) when (attempt < _LoopbackAttempts)
+                {
+                    // Something else took the port since.
+                    continue;
+                }
+
+                NfsProxyRelay relay = new NfsProxyRelay(_Settings.ProxyProtocol, _Logging);
+                try
+                {
+                    relay.Relay(_Settings.Hostname == "*" ? IPAddress.Any : IPAddress.Parse(_Settings.Hostname), _Settings.Port, port);
+                }
+                catch (SocketException ex)
+                {
+                    CancellationTokenSource? stop = Interlocked.Exchange(ref _StopServer, null);
+                    stop?.Cancel();
+                    throw new InvalidOperationException("SMB could not listen on " + _Settings.Hostname + ":" + _Settings.Port + ": " + ex.Message, ex);
+                }
+
+                _Relay = relay;
+                return;
+            }
+        }
+
+        private static int FreeLoopbackPort()
+        {
+            using (Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+            {
+                socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+                return ((IPEndPoint)socket.LocalEndPoint!).Port;
+            }
+        }
+
+        private void Listen(string address, int port)
+        {
             OpenCifsServerOptions options = CreateOptions();
+            options.BindAddress = address;
+            options.BindPort = port;
             OpenCifsDirectTcpServer server = new OpenCifsDirectTcpServer(options, new OpenCifsServerSharedState(options), _ => new WardenSmbConnection(this).CreateHost(CreateOptions()), ex => LogDebug("connection failed: " + ex.Message));
             CancellationTokenSource stop = new CancellationTokenSource();
             Task run = server.RunAsync(stop.Token);
@@ -364,7 +443,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             {
                 Exception failure = run.Exception!.GetBaseException();
                 stop.Dispose();
-                throw new InvalidOperationException("SMB could not listen on " + _Settings.Hostname + ":" + _Settings.Port + ": " + failure.Message, failure);
+                throw new InvalidOperationException("SMB could not listen on " + address + ":" + port + ": " + failure.Message, failure);
             }
 
             _Server = server;
@@ -376,6 +455,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             CancellationTokenSource? stop = Interlocked.Exchange(ref _StopServer, null);
             if (stop == null) return;
+            NfsProxyRelay? relay = Interlocked.Exchange(ref _Relay, null);
+            if (relay != null) await relay.DisposeAsync().ConfigureAwait(false);
             stop.Cancel();
             await EndAsync(_Run).ConfigureAwait(false);
             foreach (WardenSmbConnection connection in _Connections.Values) Closed(connection);
@@ -436,8 +517,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             return new OpenCifsServerOptions
             {
                 ServerName = _ServerName,
-                BindAddress = _Settings.Hostname == "*" ? _AnyAddress : _Settings.Hostname,
-                BindPort = _Settings.Port,
                 MinimumDialect = SmbFrontend.DialectOf(_Settings.MinDialect),
                 MaximumDialect = SmbFrontend.DialectOf(_Settings.MaxDialect),
                 RequireSigning = true,
@@ -446,6 +525,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 AllowAnonymous = false,
                 MapUnknownUsersToGuest = false,
                 EnableSmb1 = false,
+                EnableDirectoryLeasing = false,
                 MaximumConnections = _Settings.MaxConnections
             };
         }

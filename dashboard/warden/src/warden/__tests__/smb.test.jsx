@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe('SMB rules', () => {
-  const system = { allowedSmbMethods: ['AccessKey', 'password'], smbKerberosAvailable: false };
+  const system = { allowedSmbMethods: ['AccessKey', 'password', 'Kerberos'], smbKerberosAvailable: true };
 
   it('reads the settings, with an unknown policy as the strictest', () => {
     expect(smbDraft(null)).toEqual(OFF);
@@ -49,6 +49,7 @@ describe('SMB rules', () => {
     expect(smbProblem(OFF, { ...OFF, enabled: true }, system)).toBe('needsMethod');
     expect(smbProblem(OFF, { ...OFF, enabled: true, accessKey: true }, system)).toBeNull();
     expect(smbProblem(OFF, { ...OFF, kerberos: true }, { allowedSmbMethods: ['kerberos'] })).toBe('kerberosNotAllowed');
+    expect(smbProblem(OFF, { ...OFF, enabled: true, kerberos: true }, system)).toBeNull();
     expect(smbProblem(OFF, { ...OFF, password: true }, { allowedSmbMethods: ['accessKey'] })).toBe('passwordNotAllowed');
     const on = { ...OFF, enabled: true, password: true };
     expect(smbProblem(on, { ...on, encryption: 'off' }, { allowedSmbMethods: [] })).toBeNull();
@@ -82,6 +83,11 @@ describe('SMB rules', () => {
     expect(other.linux).toContain('nosharesock,port=1445 //h/CONTAINER /mnt/pepperx');
     expect(other.linux).not.toContain('seal');
     expect(other.smbclient).toBe("smbclient //h/CONTAINER -U 'usr_1' -p 1445");
+    const ticket = smbCommands({ host: 'files.example.com', container: 'media', kerberos: true });
+    expect(ticket.windows).toBe('net use Z: \\\\files.example.com\\media');
+    expect(ticket.macos).toBe("open 'smb://files.example.com/media'");
+    expect(ticket.linux).toContain('mount -t cifs -o sec=krb5,cruid=$(id -u),uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //files.example.com/media');
+    expect(ticket.smbclient).toBe('smbclient //files.example.com/media --use-kerberos=required --client-protection=encrypt');
     expect(smbHosts({ smbHostnames: [] }, BASE)).toEqual(['127.0.0.1']);
     expect(smbHosts({ smbHostnames: ['files.example.com'] }, BASE)).toEqual(['files.example.com']);
   });
@@ -110,14 +116,14 @@ const WHOAMI = {
 };
 const ACME = { id: 'ten_acme', name: 'acme', isProtected: false, active: true, createdUtc: '2026-12-09T00:00:00Z' };
 
-function mockServer({ smb = OFF, allowed = ['accessKey', 'password'], listening = true, port = 445, smbPasswordSetUtc = null } = {}) {
+function mockServer({ smb = OFF, allowed = ['accessKey', 'password', 'kerberos'], listening = true, port = 445, smbPasswordSetUtc = null } = {}) {
   let current = {
     tenantId: 'ten_acme',
     nfs: { enabled: false, tls: 'off', kerberos: 'off', kerberosMinimumFlavor: 'krb5', kerberosFlavors: [] },
     smb,
     system: {
       nfsListening: true, allowedNfsMethods: ['tls'], nfsHostnames: ['nfs.acme.test'], nfsPort: 2049,
-      smbListening: listening, allowedSmbMethods: allowed, smbKerberosAvailable: false, smbHostnames: ['files.acme.test'], smbPort: port, smbMinDialect: '2.0.2',
+      smbListening: listening, allowedSmbMethods: allowed, smbKerberosAvailable: true, smbHostnames: ['files.acme.test'], smbPort: port, smbMinDialect: '2.0.2',
     },
   };
   let user = { id: 'usr_ada', tenantId: 'ten_acme', firstName: 'Ada', lastName: 'Long', email: 'ada@acme.test', active: true, smbPasswordSetUtc, createdUtc: '2026-12-09T00:00:00Z' };
@@ -156,7 +162,7 @@ function renderAt(path) {
 const sent = (fetchMock, method, path) => fetchMock.mock.calls.filter(([url, init]) => url.endsWith(path) && init?.method === method);
 
 describe('Access > File protocols, SMB', () => {
-  it('needs a method, disables Kerberos and what the system does not allow, and saves only the changes', async () => {
+  it('needs a method, disables what the system does not allow, and saves only the changes', async () => {
     const fetchMock = mockServer({ allowed: ['accessKey'] });
     vi.stubGlobal('fetch', fetchMock);
     renderAt('/dashboard/access/file-protocols');
@@ -164,12 +170,12 @@ describe('Access > File protocols, SMB', () => {
     const enabled = await screen.findByLabelText('SMB on for this tenant');
     expect(document.getElementById('smb-kerberos')).toBeDisabled();
     expect(document.getElementById('smb-password')).toBeDisabled();
-    expect(screen.getByText(/cannot accept Kerberos over SMB yet/)).toBeInTheDocument();
+    expect(screen.getByText(/The system does not allow Kerberos for SMB/)).toBeInTheDocument();
     expect(screen.getByText(/The system does not allow SMB passwords/)).toBeInTheDocument();
     expect(screen.getByText('files.acme.test')).toBeInTheDocument();
 
     fireEvent.click(enabled);
-    expect(await screen.findByText('Turn on access keys or SMB passwords to turn SMB on.')).toBeInTheDocument();
+    expect(await screen.findByText('Turn on access keys, SMB passwords, or Kerberos to turn SMB on.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save SMB settings' })).toBeDisabled();
     fireEvent.click(document.getElementById('smb-accessKey'));
     fireEvent.click(screen.getByRole('button', { name: 'Save SMB settings' }));
@@ -245,5 +251,21 @@ describe('Connect, SMB', () => {
     expect(screen.getByText('net use Z: \\\\files.acme.test\\media /user:usr_ta * /TCPPORT:1445')).toBeInTheDocument();
     expect(screen.getByText(/The SMB port is 1445, not 445/)).toBeInTheDocument();
     expect(screen.getByText(/SMB 2 clients cannot encrypt/)).toBeInTheDocument();
+  });
+
+  it('uses the ticket the person has when the tenant takes Kerberos', async () => {
+    vi.stubGlobal('fetch', mockServer({ smb: { ...OFF, enabled: true, accessKey: true, kerberos: true } }));
+    renderAt('/dashboard/data/connect');
+    fireEvent.change(await screen.findByLabelText('Share (container)'), { target: { value: 'media' } });
+    const method = screen.getByLabelText('Sign in with');
+    expect(within(method).getAllByRole('option')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: /Troubleshooting/ }));
+    expect(screen.getByText('mount error(13)')).toBeInTheDocument();
+    expect(screen.queryByText('mount error(126)')).not.toBeInTheDocument();
+    fireEvent.change(method, { target: { value: 'kerberos' } });
+    expect(screen.getByText('net use Z: \\\\files.acme.test\\media')).toBeInTheDocument();
+    expect(document.getElementById('smb-user')).toBeNull();
+    expect(screen.queryByText(/Each command asks for the password/)).not.toBeInTheDocument();
+    expect(screen.getByText('mount error(126)')).toBeInTheDocument();
   });
 });

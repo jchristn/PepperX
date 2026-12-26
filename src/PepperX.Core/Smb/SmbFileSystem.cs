@@ -24,7 +24,7 @@ namespace PepperX.Core.Smb
     /// store, FP5) keys an object the same way. Writes are buffered and committed by a write-through write, FLUSH, and CLOSE
     /// before the reply (F22), or by every write when the share has <c>WriteThroughAlways</c>. Thread-safe.
     /// </summary>
-    public sealed partial class SmbFileSystem : IOpenCifsFileSystem, IOpenCifsFileSystemServerSideCopy, IOpenCifsSharedStateVolume
+    public sealed partial class SmbFileSystem : IOpenCifsFileSystem, IOpenCifsFileSystemServerSideCopy, IOpenCifsFileSystemPreviousVersions, IOpenCifsSharedStateVolume
     {
         #region Public-Members
 
@@ -124,6 +124,8 @@ namespace PepperX.Core.Smb
                 SupportsOpenByFileId = false,
                 SupportsLocking = true,
                 SupportsNotifications = true,
+                // Whether any are offered is a live setting, asked on each request.
+                SupportsPreviousVersions = true,
                 FileSystemName = _FileSystemName,
                 MaximumComponentNameLength = _MaxComponentLength
             };

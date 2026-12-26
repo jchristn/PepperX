@@ -44,6 +44,10 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             d["DeleteAsync"] = new[] { "SET_INFO:Delete" };
             d["EnumerateDirectoryAsync"] = new[] { "QUERY_DIRECTORY" };
 
+            // IOpenCifsFileSystemPreviousVersions.
+            d["LookupPreviousVersionAsync"] = new[] { "QUERY_INFO", "CREATE:Share", "SNAPSHOT" };
+            d["EnumerateSnapshotsAsync"] = new[] { "QUERY_INFO", "SNAPSHOT" };
+
             // IOpenCifsSharedStateVolume.
             d["get_SharedStateVolumeId"] = none;
 
@@ -57,8 +61,10 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             d["WaitForFileStateChangeAsync"] = none;
             d["SendBreakAsync"] = none;
 
-            // IOpenCifsCredentialResolver: before anyone is signed in.
+            // IOpenCifsCredentialResolver and IOpenCifsKerberosAcceptor: before anyone is signed in.
             d["ResolveAsync"] = none;
+            d["GetServiceKeysAsync"] = none;
+            d["MapPrincipalAsync"] = none;
             return d;
         }
     }

@@ -24,8 +24,8 @@ namespace PepperX.Sdk.Warden
         public bool Password { get; set; } = false;
 
         /// <summary>
-        /// Whether Kerberos signs in. Warden refuses to turn it on while <see cref="WardenFileProtocolLimits.SmbKerberosAvailable"/> is
-        /// false.
+        /// Whether a Kerberos ticket signs in. A Warden whose <see cref="WardenFileProtocolLimits.SmbKerberosAvailable"/> is false refuses
+        /// to turn it on.
         /// </summary>
         public bool Kerberos { get; set; } = false;
 

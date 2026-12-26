@@ -4,11 +4,12 @@ namespace PepperX.Warden.Core.Security
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
-    /// One NTLMv2 sign-in over SMB (FILE_PROTOCOLS_PLAN.md FP10.2), from looking up who the client says it is to the check of its
-    /// proof, which the SMB server makes against <see cref="NtHash"/>. When the lookup refuses, there is no hash and
-    /// <see cref="Refusal"/> says why, for the audit record only: the client is told the same as for a wrong password.
+    /// One sign-in over SMB (FILE_PROTOCOLS_PLAN.md FP10.2). With NTLMv2 it runs from looking up who the client says it is to the
+    /// check of its proof, which the SMB server makes against <see cref="NtHash"/>. With Kerberos (FP10.2b) the server has checked
+    /// the ticket first, and the lookup only finds the user of its principal. When the lookup refuses, <see cref="Refusal"/> says
+    /// why, for the audit record only: the client is told the same as for a wrong password.
     /// </summary>
-    public sealed class NtlmSignIn
+    public sealed class SmbSignIn
     {
         /// <summary>
         /// The method the user name stands for.
@@ -16,7 +17,7 @@ namespace PepperX.Warden.Core.Security
         public SmbAuthMethodEnum Method { get; set; } = SmbAuthMethodEnum.AccessKey;
 
         /// <summary>
-        /// The user name as presented: an access key or a user ID.
+        /// The user name as presented: an access key, a user ID, or a Kerberos principal with its realm (<c>name@REALM</c>).
         /// </summary>
         public string UserName { get; set; } = String.Empty;
 
@@ -26,9 +27,14 @@ namespace PepperX.Warden.Core.Security
         public RequestContext Context { get; }
 
         /// <summary>
-        /// The NT hash to check the client's proof against, or null when the sign-in is refused. Never logged or stored.
+        /// The NT hash to check the client's proof against, or null when the sign-in is refused or by Kerberos. Never logged or stored.
         /// </summary>
         public byte[]? NtHash { get; set; } = null;
+
+        /// <summary>
+        /// The realm of the Kerberos ticket, whose keytab decrypted it; empty for NTLM.
+        /// </summary>
+        public string ServiceRealm { get; set; } = String.Empty;
 
         /// <summary>
         /// Why the lookup refused, or null.
@@ -46,7 +52,7 @@ namespace PepperX.Warden.Core.Security
         /// </summary>
         /// <param name="context">Request context.</param>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
-        public NtlmSignIn(RequestContext context)
+        public SmbSignIn(RequestContext context)
         {
             Context = context ?? throw new ArgumentNullException(nameof(context));
         }

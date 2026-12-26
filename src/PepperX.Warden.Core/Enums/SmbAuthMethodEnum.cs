@@ -17,7 +17,7 @@ namespace PepperX.Warden.Core.Enums
         Password,
 
         /// <summary>
-        /// A Kerberos ticket for a principal mapped to a user in the tenant's realm. Not served yet: it needs OpenCIFS 0.4.0.
+        /// A Kerberos ticket for a principal mapped to a user in the tenant's realm.
         /// </summary>
         Kerberos
     }

@@ -1,6 +1,6 @@
 # SMB interoperability harness
 
-This directory checks the PepperX SMB listener (FILE_PROTOCOLS_PLAN.md FP8.5; OpenCIFS.Server 0.3.1, SMB 2.0.2 to
+This directory checks the PepperX SMB listener (FILE_PROTOCOLS_PLAN.md FP8.5; OpenCIFS.Server 0.4.0, SMB 2.0.2 to
 3.1.1) against real clients, all from one privileged Linux container:
 
 * **torture**: Samba's `smbtorture` SMB2 suites (Debian bookworm, Samba 4.17.12).
@@ -73,7 +73,7 @@ be used. A line whose pattern has a `*`, or whose reason says "intermittent", ma
 
 ## Results
 
-Measured on 2026-12-26 against PepperX 0.7.0 development (OpenCIFS.Server 0.3.1), Docker Desktop on
+Measured on 2026-12-26 against PepperX 0.7.0 development (OpenCIFS.Server 0.4.0), Docker Desktop on
 macOS (linuxkit kernel 7.0.14), Memory mode and Durable mode (PostgreSQL 17 in Docker, one in-process storage node),
 `Smb.AllowGuest` true. Counts are results: smbtorture subtests, mount and smbclient checks, pjdfstest test points.
 
@@ -164,7 +164,7 @@ Every line of `expected-failures.txt` has a reason. The causes:
   POSIX modes, checks permissions locally against one identity, never shows an access time older than the write time,
   and treats a case-only rename on a case-insensitive share as a rename onto the same inode (a no-op; smbclient's
   case-only rename works).
-* **(d) OpenCIFS.Server 0.3.1 library behavior**, shared with its own sample server: spec-conformant answers that a
+* **(d) OpenCIFS.Server 0.4.0 library behavior**, shared with its own sample server: spec-conformant answers that a
   test written against Windows or smbd does not accept (compound error propagation, durable reconnect status order,
   lease response versions, break queueing, no 8.3 names), its 64 KiB MaxTransactSize, and its handling of
   `SMB2_FLAGS_REPLAY_OPERATION` (below).
@@ -187,7 +187,7 @@ Behavior that looks like a PepperX (or OpenCIFS library) defect, with the eviden
    A create the namespace refuses is now reported as a collision when the name exists afterwards.
 5. **Fixed: a requested allocation size was not kept.** It is reported until the last open of the file on that controller
    closes, as NTFS keeps it. It lives in memory, so another controller does not show it.
-6. **OpenCIFS.Server 0.3.1: a request with SMB2_FLAGS_REPLAY_OPERATION drops the connection** at every dialect,
+6. **OpenCIFS.Server 0.4.0: a request with SMB2_FLAGS_REPLAY_OPERATION drops the connection** at every dialect,
    including 3.x where the flag is defined for replaying a request after a reconnect. Server log:
    `Warn [SmbFrontend] connection failed: The SMB2 request header contains flags that are not supported in the current
    SMB 2.0.2 slice. (Parameter 'requestHeader')`. smbtorture `smb2.replay.*` (28 of 56 fail, 27 skip). A Windows client

@@ -364,7 +364,9 @@ namespace PepperX.Core.Smb
 
         private async Task<OpenCifsFileSystemCreateResult> CreateCoreAsync(OpenCifsServerCallerContext context, OpenCifsFileSystemCreateRequest request, CancellationToken token)
         {
-            VersionLookup? version = await VersionOfAsync(request.Path, token).ConfigureAwait(false);
+            VersionLookup? version = request.SnapshotTimestampUtc.HasValue
+                ? await VersionAtAsync(request.Path, request.SnapshotTimestampUtc.Value, token).ConfigureAwait(false)
+                : await VersionOfAsync(request.Path, token).ConfigureAwait(false);
             if (version != null) return OpenVersion(version, request);
             string target = await ContainerPathAsync(request.Path, false, token).ConfigureAwait(false);
             long mark = _Frontend.Data.CommitMark();

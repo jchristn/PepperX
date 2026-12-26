@@ -1,6 +1,7 @@
 /**
  * Connect, SMB (FP10): the commands that open one of the tenant's containers as a share from Windows, macOS, Linux, and
- * `smbclient`, for the sign-in methods the tenant allows only. Each command asks for the password. A tenant with SMB off
+ * `smbclient`, for the sign-in methods the tenant allows only. Each command asks for the password, or uses the Kerberos ticket
+ * the person has. A tenant with SMB off
  * is told who turns it on. A caller who may not read the settings gets both methods, with a note.
  */
 
@@ -12,14 +13,14 @@ import { Command, Troubleshooting } from '@components/ConnectParts.jsx';
 import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { Card } from '@components/PageHeader.jsx';
-import { DEFAULT_SMB_PORT, publicPort, smbCommands, smbDraft, smbHosts } from '../fileProtocols.js';
+import { DEFAULT_SMB_PORT, SMB_METHODS, publicPort, smbCommands, smbDraft, smbHosts } from '../fileProtocols.js';
 import { enumLabel } from '../format.js';
 import { pathFor } from '../navigation.js';
 
 const CLIENTS = ['windows', 'macos', 'linux', 'smbclient'];
 
 /** What the client prints, by row of the troubleshooting table. */
-const SMB_ERRORS = { signIn: 'mount error(13)', dialect: 'mount error(95)', share: 'mount error(2)', denied: 'Permission denied' };
+const SMB_ERRORS = { signIn: 'mount error(13)', ticket: 'mount error(126)', dialect: 'mount error(95)', share: 'mount error(2)', denied: 'Permission denied' };
 
 /**
  * @param {object} props
@@ -67,15 +68,16 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
   const { answer, error } = state;
   const system = answer?.system;
   const settings = answer?.smb ? smbDraft(answer) : { enabled: true, accessKey: true, password: true, encryption: 'required' };
-  const methods = ['accessKey', 'password'].filter((entry) => settings[entry]);
+  const methods = SMB_METHODS.filter((entry) => settings[entry]);
   const chosen = methods.includes(method) ? method : methods[0];
+  const kerberos = chosen === 'kerberos';
   const hosts = smbHosts(system, api.baseUrl);
   const chosenHost = hosts.includes(host) ? host : hosts[0];
   const port = publicPort('smb', system);
   const [signIn, setSignIn] = chosen === 'password' ? [userId, setUserId] : [accessKey, setAccessKey];
   // An ID holds no spaces or quotes, and nothing else may end up in a command to paste.
   const user = signIn.replace(/[^\w.@-]/g, '') || (chosen === 'password' ? 'USER_ID' : 'ACCESS_KEY');
-  const commands = smbCommands({ host: chosenHost, port, container, user, encryption: settings.encryption });
+  const commands = smbCommands({ host: chosenHost, port, container, user, kerberos, encryption: settings.encryption });
   const settingsLink = allows('tenantAdmin') ? <Link to={pathFor('fileProtocols')}>{t('warden.smb.openSettings')}</Link> : null;
 
   return (
@@ -110,14 +112,16 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
                   ))}
                 </select>
                 <p className="field-hint">
-                  {t(`warden.smb.${chosen}Help`)} {chosen === 'accessKey' ? t('warden.smb.roleNote') : null}
+                  {t(kerberos ? 'warden.smb.kerberosConnectHelp' : `warden.smb.${chosen}Help`)} {chosen === 'accessKey' ? t('warden.smb.roleNote') : null}
                 </p>
               </div>
-              <div className="form-field">
-                <label htmlFor="smb-user">{t(chosen === 'password' ? 'warden.smb.userId' : 'warden.smb.accessKey')}</label>
-                <input id="smb-user" className="mono" value={signIn} autoComplete="off" spellCheck={false} onChange={(event) => setSignIn(event.target.value)} />
-                {signIn ? null : <p className="field-hint">{t('warden.smb.userMissing')}</p>}
-              </div>
+              {kerberos ? null : (
+                <div className="form-field">
+                  <label htmlFor="smb-user">{t(chosen === 'password' ? 'warden.smb.userId' : 'warden.smb.accessKey')}</label>
+                  <input id="smb-user" className="mono" value={signIn} autoComplete="off" spellCheck={false} onChange={(event) => setSignIn(event.target.value)} />
+                  {signIn ? null : <p className="field-hint">{t('warden.smb.userMissing')}</p>}
+                </div>
+              )}
               {hosts.length > 1 ? (
                 <div className="form-field">
                   <label htmlFor="smb-host">{t('warden.smb.host')}</label>
@@ -136,9 +140,9 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
               <Command key={client} label={t(`warden.smb.client.${client}`)} value={commands[client]} />
             ))}
             <p className="field-hint">
-              {t('warden.smb.asksPassword')} {t('warden.smb.encryptionHelp')}
+              {kerberos ? null : t('warden.smb.asksPassword')} {t('warden.smb.encryptionHelp')}
             </p>
-            <Troubleshooting rows={Object.entries(SMB_ERRORS).map(([id, says]) => ({ id, says, means: t(`warden.smb.trouble.${id}.means`), action: t(`warden.smb.trouble.${id}.action`) }))} />
+            <Troubleshooting rows={Object.entries(SMB_ERRORS).filter(([id]) => kerberos || id !== 'ticket').map(([id, says]) => ({ id, says, means: t(`warden.smb.trouble.${id}.means`), action: t(`warden.smb.trouble.${id}.action`) }))} />
           </>
         ) : null}
       </div>

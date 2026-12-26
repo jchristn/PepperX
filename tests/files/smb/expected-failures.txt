@@ -1,4 +1,4 @@
-# SMB interop expected failures for the PepperX SMB listener (OpenCIFS.Server 0.3.1)
+# SMB interop expected failures for the PepperX SMB listener (OpenCIFS.Server 0.4.0)
 #
 # Measured on PepperX 0.7.0 development (branch fp/fp8), Memory and Durable mode, Docker Desktop (linuxkit 7.0 kernel),
 # Debian bookworm clients: smbtorture and smbclient 4.17.12, cifs-utils 7.0, pjdfstest commit 85a8aea9.
@@ -15,7 +15,7 @@
 #       security descriptors, directory leases, quotas, object IDs, multichannel, anonymous sessions)
 #   (c) a client, test, or environment limitation (Windows-only or Samba-only expectations, the Linux client's own
 #       rules, kernel configuration)
-#   (d) OpenCIFS.Server 0.3.1 library behavior, shared with its sample server (spec-conformant choices that the test,
+#   (d) OpenCIFS.Server 0.4.0 library behavior, shared with its sample server (spec-conformant choices that the test,
 #       written against Windows or smbd, does not accept)
 
 ## smbtorture
@@ -64,7 +64,7 @@ smb2.compound.invalid2  both  (d) same as invalid1
 smb2.compound.invalid3  both  (d) same as invalid1
 smb2.compound.invalid4  both  (d) a related request with the undefined command code 0xFF: [MS-SMB2] 3.3.5.2.6 MUST disconnect; Windows and smbd answer it
 smb2.compound.interim2  both  (d) CHANGE_NOTIFY in the middle of a related chain: [MS-SMB2] 3.3.5.2.7 lets the server fail it (STATUS_INTERNAL_ERROR) and the next related request inherits that error
-smb2.compound_find.compound_find_close  both  (d) asks for 8 MiB of directory entries in one request; OpenCIFS.Server 0.3.1 offers a MaxTransactSize of 65536, and [MS-SMB2] 3.3.5.18 refuses more with STATUS_INVALID_PARAMETER
+smb2.compound_find.compound_find_close  both  (d) asks for 8 MiB of directory entries in one request; OpenCIFS.Server 0.4.0 offers a MaxTransactSize of 65536, and [MS-SMB2] 3.3.5.18 refuses more with STATUS_INVALID_PARAMETER
 smb2.compound.compound-padding  both  (b) named streams: the chain opens a stream name
 smb2.session.reauth2  both  (b) anonymous sessions are refused (AllowAnonymous is off): the test re-authenticates as anonymous and gets STATUS_LOGON_FAILURE
 smb2.session.reauth3  both  (b) security descriptors: queries SMB2_0_INFO_SECURITY on the handle after re-authentication
@@ -88,7 +88,7 @@ smb2.ioctl.compress_notsup_get  both  (d) compression is optional ([MS-FSA] 2.1.
 smb2.ioctl.compress_notsup_set  both  (d) same as compress_notsup_get, for FSCTL_SET_COMPRESSION
 smb2.ioctl.bug14769  both  (c) sends FSCTL_SMBTORTURE_IOCTL_RESPONSE_BODY_PADDING8, a Samba-private FSCTL
 smb2.ioctl.bug14788.NETWORK_INTERFACE  both  (b) multichannel: FSCTL_QUERY_NETWORK_INTERFACE_INFO is answered only by multichannel servers
-smb2.replay.*  both  (d) OpenCIFS.Server 0.3.1 drops the connection on any request with SMB2_FLAGS_REPLAY_OPERATION ("The SMB2 request header contains flags that are not supported in the current SMB 2.0.2 slice"), even at 3.x where [MS-SMB2] 2.2.1.2 defines the flag and 3.3.5.2.10 says how to treat it; see README.md "Findings"
+smb2.replay.*  both  (d) OpenCIFS.Server 0.4.0 drops the connection on any request with SMB2_FLAGS_REPLAY_OPERATION ("The SMB2 request header contains flags that are not supported in the current SMB 2.0.2 slice"), even at 3.x where [MS-SMB2] 2.2.1.2 defines the flag and 3.3.5.2.10 says how to treat it; see README.md "Findings"
 
 # Durable runs only (PostgreSQL shared state)
 smb2.lease.rename_wait  Durable  (c) intermittent, README Finding 12: the test acknowledges the break it expects before the answer to its next CREATE; a Durable node reads PostgreSQL first and sends the break 1 ms after that answer, so the test acknowledges an all-zero lease key and gets STATUS_OBJECT_NAME_NOT_FOUND, as [MS-SMB2] 3.3.5.22.2 says. No order between the two is promised

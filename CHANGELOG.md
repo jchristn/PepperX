@@ -121,8 +121,8 @@ All notable changes to PepperX are documented here. The format follows
   the ports are uncommented. [docs/FILES.md](docs/FILES.md#turn-it-on) has the steps.
 - **Snapshots over NFS and SMB** (FP25), on a node and through Warden, in Durable and Memory mode:
   - NFS: every folder has a hidden, read-only `.snapshot/{name}/` ([docs/NFS.md](docs/NFS.md#snapshots)).
-  - SMB: snapshots are previous versions, listed on request and opened with `@GMT-YYYY.MM.DD-HH.MM.SS` in the path. Opening one from
-    Windows Explorer needs a later OpenCIFS ([docs/SMB.md](docs/SMB.md#previous-versions)).
+  - SMB: snapshots are previous versions, listed on request and opened with `@GMT-YYYY.MM.DD-HH.MM.SS` in the path, with
+    `mount.cifs -o snapshot=`, or with `smbclient`. Windows Explorer uses the same request but has not been tried ([docs/SMB.md](docs/SMB.md#previous-versions)).
   - Renamed folders keep their snapshots. Opens and locks in a snapshot never meet those of the live file.
   - Through Warden both need `SnapshotContent:Read` beside the permission on the live path.
   - Settings `Nfs.SnapshotDirectory` and `Smb.PreviousVersions` (live; in the API, SDKs, and dashboard), and
@@ -201,7 +201,15 @@ All notable changes to PepperX are documented here. The format follows
   (methods and encryption policy, capped by `Files.AllowedSmbMethods`), and `PUT` and `DELETE`
   `/v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password`, in the C#, JavaScript, and Python SDKs, Postman, and the dashboard
   (Access > File protocols, a user's SMB password, and an SMB card on Connect).
-- **`WardenSmb` and `WardenSmbClients` suites**; the second runs `smbclient` and `mount.cifs` in a container with
+- **Kerberos for SMB through Warden** (FP10.2b, [docs/WARDEN_SMB.md](docs/WARDEN_SMB.md#kerberos)). A client with a ticket of a realm
+  the tenant registered signs in as the user its principal maps to. The realm of the ticket names the tenant, and a client of another
+  tenant's realm is refused. Keytabs take `cifs/` keys as well as `nfs/`. `smb.kerberos` turns it on for a tenant, and
+  `Files.AllowedSmbMethods` now allows `Kerberos` by default. In the SDKs, Postman, and the dashboard (File protocols, Connect). Tested
+  with an MIT KDC and `smbclient`, not with Windows, macOS, or Active Directory.
+- **PROXY protocol for SMB through Warden** (FP10.6): `DataPlane.Smb.ProxyProtocol` with `PEPPERX_WARDEN_SMB_PROXY_PROTOCOL` and
+  `PEPPERX_WARDEN_SMB_TRUSTED_PROXIES`, in the SDKs, and on in the Docker stack. The audit log and the limit on failed sign-ins then use each
+  client's address.
+- **`WardenSmb`, `WardenSmbKerberos`, and `WardenSmbClients` suites**; the last runs `smbclient`, an MIT KDC, and `mount.cifs` in a container with
   `tests/files/warden-smb`.
 - **SMB change notification for every protocol** (FP12.1). An SMB client that watches a folder hears of changes made over NFS, S3,
   REST, RESP, WebSockets, and MCP, through another share, and on another controller, so Windows Explorer shows a file added over S3

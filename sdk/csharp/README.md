@@ -1440,8 +1440,9 @@ lists its keytab's entries (`KeytabEntries`) but never the keytab itself. Users 
 
 ### SMB through Warden
 
-A tenant offers SMB when it turns it on with access keys, SMB passwords, or both. A client signs in with an access key and
-its secret key, or with a user's ID and the SMB password an administrator set. Kerberos over SMB is not available yet.
+A tenant offers SMB when it turns it on with access keys, SMB passwords, Kerberos, or any of them together. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. With
+Kerberos it presents a ticket of a realm the tenant registered, whose keytab holds the `cifs/<host>@REALM` key.
 
 ```csharp
 await admin.UpdateSmbListenerSettingsAsync(new WardenSmbListenerSettings { Enabled = true, ServerHostnames = new List<string> { "files.example.com" } });   // needs a restart

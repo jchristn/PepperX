@@ -49,7 +49,7 @@ and the upgrade to 0.7.0 renames the ones it finds ([Key renames](REST_API.md#ke
 |---|---|---|
 | Suits | Linux servers and applications, build machines | People's desktops, Windows, mixed offices |
 | Who the client is, on a controller | Its network address. The user IDs it sends are believed | An account with a password |
-| Who the client is, through Warden | A client certificate registered on a credential | An access key, or a user's SMB password |
+| Who the client is, through Warden | A client certificate registered on a credential | An access key, a user's SMB password, or a [Kerberos ticket](WARDEN_SMB.md#kerberos) |
 | Encryption | Optional (RPC-with-TLS), on Linux clients that support it | On by default from SMB 3.0 |
 | After a controller fails | The client goes on. Locks can be reclaimed, if it moves late enough | The client reconnects and opens its files again |
 
@@ -109,7 +109,7 @@ server images of version 0.7.0 or later, or [a local build](../docker/README.md#
 **Client addresses.** Which addresses `ClientNetworks` has to name depends on what a controller sees:
 
 - **NFS** through Switchboard shows each client's own address, because Switchboard passes it on in a PROXY protocol header.
-- **SMB** has no PROXY protocol in this version. Behind Switchboard every SMB client has Switchboard's address, so a share must
+- **SMB** on a controller has no PROXY protocol in this version (Warden's SMB has, see [WARDEN_SMB.md](WARDEN_SMB.md#settings)). Behind Switchboard every SMB client has Switchboard's address, so a share must
   admit the compose network, and cannot tell clients apart. Restrict who reaches port 445 with a firewall.
 - **Docker Desktop** (macOS, Windows) hides the addresses of clients that come in through a published port. In a test on macOS they all
   appeared as `192.168.65.1`, so an export has to admit that address.
@@ -163,8 +163,8 @@ macOS and Windows.
   versioning ([STORAGE.md](STORAGE.md#unlink-while-open), [NFS.md](NFS.md#filehandles)).
 - **Locks and share modes** hold across controllers and between NFS and SMB. S3, RESP, and the object routes also respect share modes: they are
   refused while a client has the file open without sharing it.
-- **Snapshots** appear as a hidden `.snapshot` folder over NFS, and as previous versions over SMB. Opening one from the Previous Versions tab of
-  Windows does not work yet ([SMB.md](SMB.md#previous-versions)).
+- **Snapshots** appear as a hidden `.snapshot` folder over NFS, and as previous versions over SMB. The Previous Versions tab of
+  Windows has not been tried yet ([SMB.md](SMB.md#previous-versions)).
 
 ## Limits
 
@@ -178,7 +178,7 @@ macOS and Windows.
 | Uncommitted writes on one controller | 256 MiB, then writers wait | `Files.WriteBackMaxBytes` |
 | Connections to one controller | 1024 for each protocol | `Nfs.MaxConnections`, `Smb.MaxConnections` |
 
-Not supported: Kerberos, NFS delegations, extended attributes, Windows named streams and access control lists, and SMB 1. Free space is not
+Not supported: Kerberos (except [SMB through Warden](WARDEN_SMB.md#kerberos)), NFS delegations, extended attributes, Windows named streams and access control lists, and SMB 1. Free space is not
 reported to NFS clients. The references list every gap: [NFS](NFS.md#known-gaps), [SMB](SMB.md#what-is-not-supported).
 
 ## Clients

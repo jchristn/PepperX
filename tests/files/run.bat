@@ -16,6 +16,8 @@ setlocal enabledelayedexpansion
 ::   pjdfstest    pjdfstest over the filesystem REST API
 ::   pynfs        pynfs, the NFSv4.0, 4.1, and 4.2 conformance suite
 ::   smb          smbtorture, mount.cifs, smbclient, Python smbprotocol
+::   snapshots    .snapshot over NFS and previous versions over SMB, with the
+::                kernel clients and smbclient
 ::   failover     two nodes; one is killed or paused under NFS and SMB clients
 ::   warden-nfs   Linux kernel NFS client through Warden
 ::   warden-smb   smbclient and mount.cifs through Warden
@@ -36,7 +38,7 @@ setlocal enabledelayedexpansion
 ::=============================================================================
 set "HERE=%~dp0"
 if "%HERE:~-1%"=="\" set "HERE=%HERE:~0,-1%"
-set "ALL=linux-nfs pjdfstest pynfs smb failover warden-nfs warden-smb"
+set "ALL=linux-nfs pjdfstest pynfs smb snapshots failover warden-nfs warden-smb"
 set "MODE=both"
 set "RESULTS=%CD%\files-results"
 set "KEEP=0"
@@ -144,6 +146,7 @@ if "%1"=="linux-nfs" call "%HERE%\linux-nfs\run.bat" --network "%NET%" --host "%
 if "%1"=="pjdfstest" call "%HERE%\pjdfstest\run.bat" --network "%NET%" --url "http://%NODE%:8000" --label "%2" --name "%PROJECT%-harness" --results "%OUT%" !REST!
 if "%1"=="pynfs" call "%HERE%\pynfs\run.bat" --network "%NET%" --host "%NODE%" --mode "%2" --name "%PROJECT%-harness" --results "%OUT%" !REST!
 if "%1"=="smb" call "%HERE%\smb\run.bat" --network "%NET%" --url "http://%NODE%:8000" --label "%2" --name "%PROJECT%-harness" --results "%OUT%" !REST!
+if "%1"=="snapshots" call "%HERE%\snapshots\run.bat" --network "%NET%" --host "%NODE%" --name "%PROJECT%-harness" --results "%OUT%" !REST!
 set "RC=%ERRORLEVEL%"
 :: The node's log stays in the container, which goes.
 %COMPOSE% cp "%NODE%:/app/logs/pepperx.log" "%OUT%\node.log" >nul 2>&1

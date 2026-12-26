@@ -130,7 +130,7 @@ class Pair:
         else:
             command = "mount -t nfs -o vers=%s,proto=tcp,hard %s:/%s %s" % (self.protocol, address, export, self.mount)
         # A share or an export made on another node arrives within a third of the lease. A connection serves the shares that existed
-        # when it was made (OpenCIFS 0.3.1), so every mount gets one of its own (nosharesock).
+        # when it was made (OpenCIFS 0.4.0), so every mount gets one of its own (nosharesock).
         run(client, "mkdir -p %s; for i in $(seq 30); do %s 2>/tmp/mount.err && exit 0; sleep 2; done; cat /tmp/mount.err; exit 1" % (self.mount, command))
 
     def start(self, client, role, path):

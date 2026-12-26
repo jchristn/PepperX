@@ -850,10 +850,10 @@ Whether the tenant offers NFS and SMB, and how their clients authenticate. Every
 `system` object shows the system's side: `nfsListening`, `allowedNfsMethods`, `nfsHostnames`, and `nfsPort`. Enabling NFS
 with no method, or with one the system does not allow, is `400 BadRequest`. Changes are audited as `FileProtocolsUpdated`.
 
-For SMB, `accessKey` and `password` turn the sign-in methods on, and `encryption` is `off`, `preferred`, or `required`, for
+For SMB, `accessKey`, `password`, and `kerberos` turn the sign-in methods on, and `encryption` is `off`, `preferred`, or `required`, for
 SMB 3 ([WARDEN_SMB.md](WARDEN_SMB.md#signing-and-encryption)). `system` adds `smbListening`, `allowedSmbMethods`,
-`smbKerberosAvailable` (`false`), `smbHostnames`, `smbPort`, and `smbMinDialect`. Enabling SMB with no method, with one the
-system does not allow, or with `kerberos` is `400 BadRequest`.
+`smbKerberosAvailable` (`true`), `smbHostnames`, `smbPort`, and `smbMinDialect`. Enabling SMB with no method, or with one the
+system does not allow, is `400 BadRequest`.
 
 ### Open files and locks
 
@@ -892,7 +892,7 @@ Realms, keytabs, and mappings can be registered now; NFS accepts tickets once Op
 
 A realm has `realm`, `kdcs`, `mappingRule`, `mappingDomain`, and `active`. A realm name belongs to one tenant in the whole
 system. The keytab is encrypted at rest and never returned; the realm shows `hasKeytab` and `keytabEntries`. It must hold
-an AES key of an `nfs/` principal.
+an AES key of an `nfs/` principal (for NFS) or a `cifs/` principal (for SMB); one keytab may hold both.
 
 | `mappingRule` | `alice@CORP.EXAMPLE` is |
 |---|---|

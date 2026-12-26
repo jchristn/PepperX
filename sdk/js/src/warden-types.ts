@@ -720,7 +720,7 @@ export interface WardenSmbTenantSettings {
   accessKey: boolean;
   /** User ID as the user name, SMB password as the password. */
   password: boolean;
-  /** Refused by Warden while `system.smbKerberosAvailable` is false. */
+  /** A Kerberos ticket. A Warden whose `system.smbKerberosAvailable` is false refuses to turn it on. */
   kerberos: boolean;
   /** Default `required`. */
   encryption: WardenSmbEncryption;
@@ -1302,10 +1302,14 @@ export interface WardenSmbSettings {
   nodeConnections: number;
   /** Snapshots as previous versions, for callers with `SnapshotContent:Read`. Default true. */
   previousVersions: boolean;
+  /** PROXY headers of a load balancer, for the client's address. */
+  proxyProtocol: WardenProxyProtocolSettings;
 }
 
 /** A change to the SMB listener's settings: only the fields set are sent. */
-export type WardenSmbSettingsUpdate = Partial<WardenSmbSettings>;
+export type WardenSmbSettingsUpdate = Partial<Omit<WardenSmbSettings, 'proxyProtocol'>> & {
+  proxyProtocol?: Partial<WardenProxyProtocolSettings>;
+};
 
 /** One refused field of a `400 InvalidSettings` answer (`details[]`). */
 export interface WardenFieldError {

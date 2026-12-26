@@ -62,7 +62,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
 | Files over NFS and SMB | Off by default: see [`FILES.md`](FILES.md#through-warden) for both |
 | NFS data plane (FP9) | Built with client certificates, off by default: see [`WARDEN_NFS.md`](WARDEN_NFS.md). Kerberos tickets wait for OpenNFS 0.4.0 |
-| SMB data plane (FP10) | Built with access keys and SMB passwords, off by default: see [`WARDEN_SMB.md`](WARDEN_SMB.md). Kerberos waits for OpenCIFS 0.4.0 |
+| SMB data plane (FP10) | Built with access keys, SMB passwords, and Kerberos, off by default: see [`WARDEN_SMB.md`](WARDEN_SMB.md) |
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
 | Controller status and drain through the API (W14.5), `docker/warden/rolling-restart.sh` (W14.6) | Built: see [Proxy](WARDEN_REST_API.md#proxy) |
 | Failover drills under load (W14.7) | Run on 2026-12-16: see [Failover drills](#failover-drills) |
@@ -94,7 +94,7 @@ replicas behind it, and two or more PepperX controllers behind those:
                                   │
                       ┌───────────┴───────────┐
                       │    edge (Switchboard) │  vanilla image: L7 pass-through for HTTP,
-                      │                       │  L4 with PROXY v2 for RESP, MCP/TCP, NFS
+                      │                       │  L4 with PROXY v2 for RESP, MCP/TCP, NFS, SMB
                       └───────────┬───────────┘
                    ┌──────────────┴──────────────┐
              warden-1                       warden-2         PepperX.Warden (embeds Switchboard):
@@ -112,7 +112,7 @@ services, ports, and default credentials.
 
 | Component | Role |
 |---|---|
-| **Edge Switchboard** | The standalone Switchboard image and the only container that publishes ports. HTTP is passed through to the `warden` service, health-checked at `/v1.0/api/ready`. RESP and MCP over TCP are passed through at layer 4 with a PROXY protocol v2 header, so Warden learns the client's address; so is NFS, and SMB without the header. Configured in `docker/warden/edge/sb.json`. |
+| **Edge Switchboard** | The standalone Switchboard image and the only container that publishes ports. HTTP is passed through to the `warden` service, health-checked at `/v1.0/api/ready`. RESP and MCP over TCP are passed through at layer 4 with a PROXY protocol v2 header, so Warden learns the client's address; so are NFS and SMB. Configured in `docker/warden/edge/sb.json`. |
 | **Warden replica** | One `PepperX.Warden` process. It runs a Watson server for the management API (port 9000) and one embedded `SwitchboardDaemon` for the six data-plane listeners, and serves NFS and SMB itself when they are turned on. Replicas are interchangeable: anything they must agree on lives in the Warden database or the shared state container. |
 | **PepperX controllers** | Ordinary PepperX controllers in Durable mode. In the Warden stack they publish no port (decision D12), so the only way in is through Warden. A controller that is reachable directly is exactly as open as it is without Warden. |
 | **Warden database** | Warden's own database, separate from PepperX's: identity, sessions, signed-request nonces, roles and grants, audit records, request history, leases, and the authorization version counters. SQLite by default; MySQL, PostgreSQL, and SQL Server are supported. Every replica must point at the same server database. |
@@ -1373,7 +1373,7 @@ are refused when the file loads, with the field and its limits in the message.
 The Docker stack's `docker/warden/warden.json` differs from these defaults in a few places, among them: the
 database is PostgreSQL with `database.maxPoolSize` 50, `requestHistory.retentionDays` is 60, the listeners bind
 `0.0.0.0` and trust the private address ranges, the edge's RESP and MCP over TCP connections carry PROXY v2
-(`acceptProxyProtocol`),
+(`acceptProxyProtocol`), as do NFS and SMB (`nfs.proxyProtocol`, `smb.proxyProtocol`),
 `security.allowSecretsWithoutTls` is true, metrics and traces are exported, and the keys come from environment
 variables.
 

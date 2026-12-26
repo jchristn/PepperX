@@ -7,6 +7,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using System.Threading.Tasks;
     using OpenCIFS.Protocol;
     using OpenCIFS.Server;
+    using PepperX.Core.Smb;
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
@@ -58,7 +59,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public Task<OpenCifsSharedFileState> GetFileStateAsync(OpenCifsSharedFileKey file, CancellationToken cancellationToken)
         {
-            return _Store.GetAsync(file, _Connection.Generation, cancellationToken);
+            return _Store.GetAsync(SmbPreviousVersions.StateKeyOf(file), _Connection.Generation, cancellationToken);
         }
 
         /// <inheritdoc />
@@ -129,7 +130,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public Task WaitForFileStateChangeAsync(OpenCifsSharedFileKey file, long version, TimeSpan maximumWait, CancellationToken cancellationToken)
         {
-            return _Store.WaitAsync(file, version, maximumWait, cancellationToken);
+            return _Store.WaitAsync(SmbPreviousVersions.StateKeyOf(file), version, maximumWait, cancellationToken);
         }
 
         /// <inheritdoc />

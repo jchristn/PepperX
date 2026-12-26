@@ -60,7 +60,7 @@ Defaults are documented in `src/PepperX.Warden.Server/Settings/`. What this file
 
 - Every listener binds `0.0.0.0` (the default is `127.0.0.1`, which a container cannot be reached on).
 - The HTTP data-plane listeners trust `X-Forwarded-For` from the compose network (the edge). The RESP and MCP
-  over TCP listeners require a PROXY v2 header from the compose network, and so does NFS (`dataPlane.nfs.proxyProtocol`); the edge
+  over TCP listeners require a PROXY v2 header from the compose network, and so do NFS and SMB (`dataPlane.nfs.proxyProtocol`, `dataPlane.smb.proxyProtocol`); the edge
   sends one.
 - `database` is the stack's PostgreSQL, database `warden`, role `warden` / `warden`. `maxPoolSize` is 50 (the
   default is 100), so each replica opens at most 50 connections. The controllers (`node.json`, `Database.MaxPoolSize`
@@ -153,7 +153,7 @@ Built from `switchboard/sb.json` with these differences:
   connections per replica, and Switchboard's default of 10 refused the 21st RESP client of a two-replica stack.
 - A `warden-management` listener on 9000 passes Warden's management API through; the edge's own management API
   moves to 9001.
-- The RESP and MCP over TCP endpoints, like the NFS, MOUNT, and lock ones, send PROXY v2 (`"ProxyProtocol": "V2"`), so Warden sees each client's own
+- The RESP and MCP over TCP endpoints, like the NFS, MOUNT, lock, and SMB ones, send PROXY v2 (`"ProxyProtocol": "V2"`), so Warden sees each client's own
   address.
 - Its database is `edge` (role `edge` / `edge`). `Telemetry.ServiceName` stays `switchboard`, so the provisioned
   Switchboard dashboards show the edge.

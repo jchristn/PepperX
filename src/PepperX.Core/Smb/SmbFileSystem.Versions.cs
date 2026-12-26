@@ -10,29 +10,46 @@ namespace PepperX.Core.Smb
     using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
 
     /// <summary>
-    /// Previous versions (FILE_PROTOCOLS_PLAN.md FP25): the snapshots that hold the share's folder, read-only, by the time in a path
-    /// (<c>folder\@GMT-2026.03.07-14.30.05\file</c>). Whoever may read the share may read them. OpenCIFS 0.3.1 and 0.4.0 refuse an
-    /// open that carries its time in a create context (TWRP), as Windows and smbclient send it, before it reaches a file system.
+    /// Previous versions (FILE_PROTOCOLS_PLAN.md FP25): the snapshots that hold the share's folder, read-only. A client names the time
+    /// in a create context (TWRP), as Windows, smbclient, and <c>mount -o snapshot=</c> do, or in the path
+    /// (<c>folder\@GMT-2026.03.07-14.30.05\file</c>). Both open the same file, with the same share modes and locks. Whoever may read
+    /// the share may read them.
     /// </summary>
     public sealed partial class SmbFileSystem
     {
-        #region Internal-Methods
+        #region Public-Methods
 
-        /// <summary>
-        /// Answer a client that asks for the previous versions of a file or folder of the share.
-        /// </summary>
-        /// <param name="maxOutput">Bytes the client has room for.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>Answer.</returns>
-        internal Task<OpenCifsServerIoctlCallbackResult> EnumerateVersionsAsync(uint maxOutput, CancellationToken token)
+        /// <inheritdoc />
+        public Task<OpenCifsFileInformation?> LookupPreviousVersionAsync(OpenCifsServerCallerContext context, string path, DateTime snapshotTimestampUtc, CancellationToken cancellationToken)
         {
-            return RunAsync("IOCTL", 0, async () => SmbPreviousVersions.Answer(await VersionsAsync(token).ConfigureAwait(false), maxOutput), token);
+            ArgumentNullException.ThrowIfNull(path);
+            CifsStateFlow.NameClient(context?.Identity?.Principal ?? context?.UserName, context?.ClientEndPoint?.Address);
+            return RunAsync<OpenCifsFileInformation?>("QUERY_INFO", 0, async () =>
+            {
+                VersionLookup version = await VersionAtAsync(path, snapshotTimestampUtc, cancellationToken).ConfigureAwait(false);
+                return version.Handle == null ? null : InformationOf(version.Handle.Folder.Snapshot, version.Handle.Node);
+            }, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<DateTime>> EnumerateSnapshotsAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, CancellationToken cancellationToken)
+        {
+            return RunAsync<IReadOnlyList<DateTime>>("IOCTL", 0, async () =>
+            {
+                List<DateTime> times = new List<DateTime>();
+                foreach (SnapshotFolder folder in await VersionsAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    if (folder.Snapshot.AsOfUtc.HasValue) times.Add(folder.Snapshot.AsOfUtc.Value);
+                }
+                return times;
+            }, cancellationToken);
         }
 
         #endregion
@@ -59,9 +76,17 @@ namespace PepperX.Core.Smb
         // that name. A time without a snapshot, or a name the snapshot does not hold, gives a version without a node.
         private async Task<VersionLookup?> VersionOfAsync(string sharePath, CancellationToken token)
         {
-            SnapshotTreeService? tree = SnapshotTree;
-            if (tree == null || !SmbPreviousVersions.TryFind(sharePath, out string upToToken, out string rest, out DateTime time)) return null;
+            if (SnapshotTree == null || !SmbPreviousVersions.TryFind(sharePath, out string upToToken, out string rest, out DateTime time)) return null;
             if (await TryResolveAsync(await ContainerPathAsync(upToToken, false, token).ConfigureAwait(false), token).ConfigureAwait(false) != null) return null;
+            return await VersionAtAsync(rest, time, token).ConfigureAwait(false);
+        }
+
+        // What the share held at a path at a time.
+        private async Task<VersionLookup> VersionAtAsync(string sharePath, DateTime time, CancellationToken token)
+        {
+            SnapshotTreeService? tree = SnapshotTree;
+            if (tree == null) return new VersionLookup(null, NtStatus.ObjectPathNotFound);
+            string rest = sharePath.Replace('\\', '/').Trim('/');
             SnapshotFolder? folder = SmbPreviousVersions.Find(await VersionsAsync(token).ConfigureAwait(false), time);
             if (folder == null) return new VersionLookup(null, NtStatus.ObjectPathNotFound);
             SnapshotTreeNode? node = await tree.LookupAsync(_Container, folder.Snapshot, Join(folder.Path, rest), token).ConfigureAwait(false);
@@ -73,7 +98,9 @@ namespace PepperX.Core.Smb
         private OpenCifsFileSystemCreateResult OpenVersion(VersionLookup version, OpenCifsFileSystemCreateRequest request)
         {
             bool open = request.Disposition == Smb2CreateDisposition.Open || request.Disposition == Smb2CreateDisposition.OpenIf;
-            if (!open || (request.DesiredAccess & SmbPreviousVersions.ChangeAccess) != 0 || (request.CreateOptions & Smb2CreateOptions.DeleteOnClose) != 0)
+            // With its time in a create context, OpenCIFS knows the open is of a read-only volume: it grants write access, as Windows
+            // does, and refuses each write itself. A path does not tell it, so the open is refused here.
+            if (!request.SnapshotTimestampUtc.HasValue && (!open || (request.DesiredAccess & SmbPreviousVersions.ChangeAccess) != 0 || (request.CreateOptions & Smb2CreateOptions.DeleteOnClose) != 0))
                 return OpenCifsFileSystemCreateResult.Failure(NtStatus.AccessDenied);
             if (version.Handle == null) return OpenCifsFileSystemCreateResult.Failure(request.Disposition == Smb2CreateDisposition.OpenIf ? NtStatus.AccessDenied : version.Status);
             if (request.IsDirectory && !version.Handle.IsDirectory) return OpenCifsFileSystemCreateResult.Failure(NtStatus.NotADirectory);

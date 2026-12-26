@@ -14,11 +14,9 @@ The node needs NFS, SMB, and REST without credentials. `run.sh` without argument
   symbolic links, modes, distinct inode numbers, `find`, `cp`, and `cp -r`, every kind of change refused, and a lock on the live file
   that does not reach the snapshot (not v3, which is mounted with `nolock`).
 - **SMB** 2.1, 3.0, and 3.1.1 with `mount.cifs`: the list of versions, reading and copying back with `@GMT-` paths, changes refused,
-  and the same lock check.
+  and the same lock check; at 3.1.1 also a mount of the whole share at a time (`-o snapshot=`). `smbclient` lists the versions (`allinfo`)
+  and gets one.
 - **A snapshot deleted under a reader** is gone for both, and the other one stays.
-- **Known gaps** are reported as `GAP` and fail nothing: `mount.cifs -o snapshot=`, `smbclient` with an `@GMT-` path, and
-  `smbclient allinfo`. They need OpenCIFS to pass the time of a create request to its host and to answer a query for the alternate
-  name.
 
 The script makes its own container, share, export, and snapshots, and removes them.
 

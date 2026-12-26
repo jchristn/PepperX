@@ -364,7 +364,7 @@ namespace Test.Shared.Suites.Warden
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers/open/retention", "{\"NoncurrentVersionExpirationDays\":1}", "viewer changes retention", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers", "{\"Name\":\"viewerbox\"}", "viewer creates a container", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots", "{\"Name\":\"v\"}", "viewer takes a snapshot", ct).ConfigureAwait(false);
-            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Get, "/v1.0/containers/open/snapshots", null, "viewer lists snapshots", ct).ConfigureAwait(false);
+            await RestAttemptAsync(s, s.ViewerA, HttpMethod.Get, "/v1.0/containers/open/snapshots/daily/object?key=k", null, "viewer reads an object from a snapshot", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/rollback", "{}", "viewer rolls back", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/containers/open/snapshots/daily/restore", "{\"All\":true}", "viewer restores a snapshot", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Delete, "/v1.0/containers/open/snapshots/daily", null, "viewer deletes a snapshot", ct).ConfigureAwait(false);
@@ -549,7 +549,7 @@ namespace Test.Shared.Suites.Warden
             }
 
             calls.Add(Ws(s.ViewerA, "viewer takes a snapshot", "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotCreate\",\"Container\":\"open\"}"));
-            calls.Add(Ws(s.ViewerA, "viewer reads a snapshot", "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotRead\",\"Container\":\"open\",\"Snapshot\":\"daily\"}"));
+            calls.Add(Ws(s.ViewerA, "viewer reads an object from a snapshot", "{\"RequestId\":\"$id\",\"Operation\":\"SnapshotObjectRead\",\"Container\":\"open\",\"Snapshot\":\"daily\",\"Key\":\"k\"}"));
 
             calls.Add(Ws(s.AdminA, "read B's backup", "{\"RequestId\":\"$id\",\"Operation\":\"BackupRead\",\"Key\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
             calls.Add(Ws(s.AdminA, "delete B's backup", "{\"RequestId\":\"$id\",\"Operation\":\"BackupDelete\",\"Key\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
@@ -762,7 +762,7 @@ namespace Test.Shared.Suites.Warden
             }
 
             calls.Add(Mcp(s.ViewerA, "viewer takes a snapshot", "pepperx_snapshot_create", "{\"container\":\"open\"}"));
-            calls.Add(Mcp(s.ViewerA, "viewer reads a snapshot", "pepperx_snapshot_read", "{\"container\":\"open\",\"snapshot\":\"daily\"}"));
+            calls.Add(Mcp(s.ViewerA, "viewer reads an object from a snapshot", "pepperx_snapshot_object_read", "{\"container\":\"open\",\"snapshot\":\"daily\",\"key\":\"k\"}"));
 
             calls.Add(Mcp(s.AdminA, "read B's backup", "pepperx_backup_read", "{\"backupId\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));
             calls.Add(Mcp(s.AdminA, "delete B's backup", "pepperx_backup_delete", "{\"backupId\":\"" + WardenBreachScenario.ForeignBackupId + "\"}"));

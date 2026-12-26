@@ -154,6 +154,23 @@ namespace PepperX.Warden.Server.Settings
             }
         }
 
+        /// <summary>
+        /// PROXY protocol (v1 and v2) from a load balancer, so the audit log, the limit on failed sign-ins, and open files show the
+        /// client's address and not the load balancer's.
+        /// </summary>
+        public ProxyProtocolSettings ProxyProtocol
+        {
+            get
+            {
+                return _ProxyProtocol;
+            }
+            set
+            {
+                _ProxyProtocol = value ?? new ProxyProtocolSettings();
+            }
+        }
+
+        private ProxyProtocolSettings _ProxyProtocol = new ProxyProtocolSettings();
         private string _Hostname = "*";
         private List<string> _ServerHostnames = new List<string>();
         private int _Port = 445;

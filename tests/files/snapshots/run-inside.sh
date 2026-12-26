@@ -1,10 +1,9 @@
 #!/bin/bash
 # Runs inside the privileged harness container. Creates a PepperX container, an NFS export, an SMB account and share, and
 # two snapshots through REST, then reads the snapshots back with the Linux kernel NFS client (.snapshot), the kernel SMB
-# client (@GMT- paths, and the list of versions with versions.py), and smbclient. Removes what it created.
+# client (@GMT- paths, mount -o snapshot=, and the list of versions with versions.py), and smbclient. Removes what it created.
 #
-# A line in /results/checks.txt is PASS, FAIL, or GAP: GAP is a way of opening a previous version that the client and
-# the SMB library do not manage together yet (mostly the TWrp create context); when one starts to work the line says so and becomes a PASS.
+# A line in /results/checks.txt is PASS or FAIL.
 #
 # Environment: PX_HOST, PX_REST_PORT, PX_NFS_PORT, PX_MOUNT_PORT, PX_SMB_PORT, NFS_VERSIONS, SMB_VERSIONS.
 set -u
@@ -18,7 +17,6 @@ OUT=/results/checks.txt
 fails=0
 : > "${OUT}"
 pass() { echo "PASS $*" | tee -a "${OUT}"; }
-gap() { echo "GAP  $*" | tee -a "${OUT}"; }
 fail() { echo "FAIL $*" | tee -a "${OUT}"; fails=$((fails + 1)); }
 check() { local name="$1"; shift; if "$@"; then pass "${name}"; else fail "${name}"; fi; }
 refused() { local name="$1"; shift; if "$@" 2>"${WORK}/err"; then fail "${name}: it was allowed"; else pass "${name} ($(tail -1 "${WORK}/err" | sed 's/.*: //'))"; fi; }
@@ -140,19 +138,25 @@ for v in ${SMB_VERSIONS}; do
   check "cifs ${v}: cp restores a file" is "$(cp "${s}/removed.txt" "${m}/docs/smb-${v}.txt" && cat "${m}/docs/smb-${v}.txt")" "gone"
   umount "${m}" || fail "cifs ${v}: umount"
 done
-if cifs 3.1.1 /mnt/cifs-snapshot ",snapshot=${TOKEN}" 2>"${WORK}/err" && [ "$(cat /mnt/cifs-snapshot/docs/a.txt 2>>"${WORK}/err")" = first ]; then pass "cifs: mount with snapshot= (TWrp) now works"
-else gap "cifs: mount with snapshot= needs the TWrp create context ($(tail -1 "${WORK}/err"))"; fi
-mountpoint -q /mnt/cifs-snapshot && umount /mnt/cifs-snapshot
+# The time in a create context (TWrp) of every open.
+if cifs 3.1.1 /mnt/cifs-snapshot ",snapshot=${TOKEN}" 2>"${WORK}/err"; then
+  m=/mnt/cifs-snapshot
+  check "cifs snapshot=: the old bytes" is "$(cat "${m}/docs/a.txt" "${m}/docs/removed.txt" | tr '\n' ' ')" "first gone "
+  check "cifs snapshot=: the listing" is "$(ls "${m}/docs" | grep -v '^link$' | tr '\n' ' ')" "a.txt big.bin hard removed.txt sub "
+  check "cifs snapshot=: a 3 MB file" cmp "${WORK}/big.bin" "${m}/docs/big.bin"
+  refused "cifs snapshot=: write" dd if=/dev/zero of="${m}/docs/a.txt" bs=1 count=4 conv=notrunc,fsync status=none
+  refused "cifs snapshot=: create" touch "${m}/docs/planted"
+  refused "cifs snapshot=: remove" rm "${m}/docs/a.txt"
+  umount "${m}" || fail "cifs snapshot=: umount"
+else fail "cifs: mount with snapshot= ($(tail -1 "${WORK}/err"))"; fi
 
 # ----------------------------------------------------------------------------------------------------- SMB: smbclient
 smb() { smbclient "//${PX_HOST}/${NAME}" -p "${PX_SMB_PORT}" -A "${WORK}/cred" -m "$1" --option="client min protocol=SMB2_02" -c "$2" > "${WORK}/smb" 2>&1; }
 smb SMB3_11 'allinfo docs\a.txt'
-if grep -q "${TOKEN}" "${WORK}/smb"; then pass "smbclient: allinfo now lists the versions"
-else gap "smbclient: allinfo stops before the versions because the server has no 8.3 names ($(head -1 "${WORK}/smb"))"; fi
+check "smbclient: allinfo lists the versions" grep -q "${TOKEN}" "${WORK}/smb"
 rm -f "${WORK}/old.txt"
 smb SMB3_11 "get ${TOKEN}\\docs\\a.txt ${WORK}/old.txt"
-if [ "$(cat "${WORK}/old.txt" 2>/dev/null)" = first ]; then pass "smbclient: get of a previous version (TWrp) now works"
-else gap "smbclient: get of a previous version needs the TWrp create context ($(grep -o 'NT_STATUS_[A-Z_]*' "${WORK}/smb" | head -1))"; fi
+check "smbclient: get of a previous version" is "$(cat "${WORK}/old.txt" 2>/dev/null)" first
 
 # ------------------------------------------------------------------------------------- a snapshot deleted under a reader
 nfs 4.2 /mnt/late && cifs 3.1.1 /mnt/late-smb
@@ -167,5 +171,5 @@ check "cifs: the deleted version is not listed" is "$(/opt/pxsnap/versions.py /m
 check "cifs: the other version is still there" is "$(cat "/mnt/late-smb/${TOKEN}/docs/a.txt")" "first"
 umount /mnt/late /mnt/late-smb
 
-echo "checks: $(grep -c '^PASS' "${OUT}") passed, $(grep -c '^FAIL' "${OUT}") failed, $(grep -c '^GAP' "${OUT}") known gaps"
+echo "checks: $(grep -c '^PASS' "${OUT}") passed, $(grep -c '^FAIL' "${OUT}") failed"
 [ "${fails}" -eq 0 ]

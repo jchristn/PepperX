@@ -763,7 +763,7 @@ through: an unknown REST route is a `404`, an S3 operation PepperX does not impl
 | What | State |
 |---|---|
 | All six data planes (REST, S3, WebSockets, MCP over HTTP, MCP over TCP, RESP), authentication, RBAC, audit, request history | Built; the suites run with Warden's database on SQLite, PostgreSQL, MySQL, and SQL Server |
-| NFS and SMB for tenants ([FILES.md](docs/FILES.md#through-warden)) | Built, off by default. Kerberos is not available yet |
+| NFS and SMB for tenants ([FILES.md](docs/FILES.md#through-warden)) | Built, off by default. Kerberos works for SMB, and not yet for NFS |
 | Management API, OpenAPI, controller status and drain, rolling restarts, listener TLS | Built |
 | Warden dashboard (`dashboard/warden`) | Built |
 | Docker stack, factory reset and seed data, `smoke.py --warden` with breach checks | Built |

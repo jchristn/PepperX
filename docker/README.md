@@ -465,7 +465,7 @@ continues from here: create a tenant, a user, and a credential, then use it over
 - **The edge** is the vanilla Switchboard image and the only container that publishes ports (Prometheus and Tempo
   aside). It resolves the service name `warden` into one origin per replica and checks each replica's
   `/v1.0/api/ready` every 2 seconds; a replica that is not ready (no database, no healthy controller, or draining) gets
-  no traffic on any surface. RESP, MCP over TCP, and NFS carry each client's address to Warden in a PROXY v2 header.
+  no traffic on any surface. RESP, MCP over TCP, NFS, and SMB carry each client's address to Warden in a PROXY v2 header.
 - **NFS and SMB** are off, and their ports are commented out. [docs/FILES.md](../docs/FILES.md#through-warden) turns them on.
 - **Warden** runs `WARDEN_REPLICAS` replicas (2). Each one serves the management API on 9000 and the six
   data planes through an embedded Switchboard, whose origins are the `node` service, and NFS and SMB by itself when they are on. Replicas share the

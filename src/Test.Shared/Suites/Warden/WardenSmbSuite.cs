@@ -2,7 +2,10 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
+    using System.Net;
     using System.Net.Http;
+    using System.Net.Sockets;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -16,6 +19,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server.DataPlane.Smb;
+    using PepperX.Warden.Server.Settings;
     using Test.Shared.FileProtocols;
     using Touchstone.Core;
 
@@ -51,6 +55,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Revoked", "Disabling a credential, removing an SMB password, removing a role, and deleting a container reach open sessions, and drop their locks", RevokedAsync),
                     new TestCaseDescriptor(_SuiteId, "Dialects", "DataPlane.Smb.MinDialect 3.0 refuses SMB 2 clients", DialectsAsync),
                     new TestCaseDescriptor(_SuiteId, "RateLimit", "Repeated wrong secrets are rate limited by client address", RateLimitAsync),
+                    new TestCaseDescriptor(_SuiteId, "ProxyProtocol", "Behind a load balancer that sends PROXY v1 or v2 headers, the audit log and the limit on failed sign-ins use each client's address; a header from an address that is not trusted ends the connection", ProxyProtocolAsync),
                     new TestCaseDescriptor(_SuiteId, "History", "Request history has one entry per connection with its requests and refusals, and one for a connection that never signed in", HistoryAsync)
                 });
         }
@@ -458,6 +463,91 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 Check.NotNull(limited, "sign-ins from the address are limited after repeated failures");
+            }
+        }
+
+        private static async Task ProxyProtocolAsync(CancellationToken ct)
+        {
+            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(s =>
+            {
+                s.DataPlane.Smb.ProxyProtocol.Enabled = true;
+                s.DataPlane.Smb.ProxyProtocol.TrustedProxies = new List<string> { "127.0.0.1" };
+                s.Auth.LoginRateLimitAttempts = 3;
+            }, ct).ConfigureAwait(false))
+            {
+                Tenant a = await f.Harness.TenantAsync("smb-a", ct).ConfigureAwait(false);
+                CredentialSecret admin = await f.Harness.CredentialAsync(a.Id, "admin@smb-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                await f.ContainerAsync(admin, "open", ct).ConfigureAwait(false);
+                await f.PutAsync(admin, "open", "k", "v", ct).ConfigureAwait(false);
+                await f.SmbAsync(a.Id, true, true, false, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
+                await using (SmbTestClient c = await f.ConnectAsync(admin, "open", ct).ConfigureAwait(false)) Check.Equal("v", await TextAsync(c, "k", ct).ConfigureAwait(false), "a trusted address may leave the header out");
+
+                byte[] v1 = Encoding.ASCII.GetBytes("PROXY TCP4 203.0.113.7 10.0.0.1 51000 445\r\n");
+                byte[] v2 = { 0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A, 0x51, 0x55, 0x49, 0x54, 0x0A, 0x21, 0x11, 0x00, 0x0C, 198, 51, 100, 9, 10, 0, 0, 1, 0xC7, 0x38, 0x01, 0xBD };
+                for (int i = 0; i < 12; i++)
+                {
+                    await WardenSmbFixture.RefusedAsync(() => ThroughProxyAsync(f.Port, v1, admin.Credential.AccessKey, "wrong " + i, ct), NtStatus.LogonFailure, "a wrong secret through the balancer").ConfigureAwait(false);
+                }
+
+                AuditRecord? limited = await f.AuditedAsync(null, AuditEventTypeEnum.AuthFailure, "rate limited", ct).ConfigureAwait(false);
+                Check.NotNull(limited, "the client's address is limited");
+                Check.Equal("203.0.113.7", limited!.SourceIp, "by the address of the PROXY v1 header");
+                await ThroughProxyAsync(f.Port, v2, admin.Credential.AccessKey, admin.SecretKey, ct).ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => ThroughProxyAsync(f.Port, v2, "nosuchaccesskey", "x", ct), NtStatus.LogonFailure, "an unknown name").ConfigureAwait(false);
+                AuditRecord? unknown = await f.AuditedAsync(null, AuditEventTypeEnum.AuthFailure, "unknown access key", ct).ConfigureAwait(false);
+                Check.Equal("198.51.100.9", unknown?.SourceIp, "another client behind the same balancer still signs in, with the address of the v2 header");
+            }
+
+            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(s =>
+            {
+                s.DataPlane.Smb.ProxyProtocol.Enabled = true;
+                s.DataPlane.Smb.ProxyProtocol.TrustedProxies = new List<string> { "192.0.2.1" };
+            }, ct).ConfigureAwait(false))
+            {
+                await Check.ThrowsAsync<OpenCifsClientException>(() => ThroughProxyAsync(f.Port, Encoding.ASCII.GetBytes("PROXY TCP4 203.0.113.7 10.0.0.1 51000 445\r\n"), "someone", "x", ct), "a header from an address that is not trusted").ConfigureAwait(false);
+            }
+
+            await Check.ThrowsAsync<WardenConfigurationException>(() => WardenSmbFixture.StartAsync(x => x.DataPlane.Smb.ProxyProtocol.Enabled = true, ct), "no load balancer is listed").ConfigureAwait(false);
+        }
+
+        // A load balancer for one connection: it sends a header first and then copies both ways.
+        private static async Task ThroughProxyAsync(int port, byte[] header, string user, string password, CancellationToken ct)
+        {
+            TcpListener balancer = new TcpListener(IPAddress.Loopback, 0);
+            balancer.Start();
+            try
+            {
+                Task<SmbTestClient> connecting = SmbTestClient.ConnectAsync(((IPEndPoint)balancer.LocalEndpoint).Port, "open", user, password, ct);
+                using (TcpClient client = await balancer.AcceptTcpClientAsync(ct).ConfigureAwait(false))
+                using (TcpClient server = new TcpClient())
+                {
+                    await server.ConnectAsync(IPAddress.Loopback, port, ct).ConfigureAwait(false);
+                    await server.GetStream().WriteAsync(header, ct).ConfigureAwait(false);
+                    Task up = CopyAsync(client, server, ct);
+                    Task down = CopyAsync(server, client, ct);
+                    await using (SmbTestClient c = await connecting.ConfigureAwait(false)) await TextAsync(c, "k", ct).ConfigureAwait(false);
+                    await Task.WhenAll(up, down).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                balancer.Stop();
+            }
+        }
+
+        // Closes the other side when this one ends, as a balancer does.
+        private static async Task CopyAsync(TcpClient from, TcpClient to, CancellationToken ct)
+        {
+            try
+            {
+                await from.GetStream().CopyToAsync(to.GetStream(), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException || ex is InvalidOperationException)
+            {
+            }
+            finally
+            {
+                to.Close();
             }
         }
 

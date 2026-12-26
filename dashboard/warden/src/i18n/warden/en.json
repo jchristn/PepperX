@@ -797,11 +797,11 @@
       "cardTitle": "S3 for tenant {{tenant}}"
     },
     "fileProtocols": {
-      "summary": "How the tenant's NFS and SMB clients get in through Warden. NFS takes a client certificate over mutual TLS, Kerberos, or both, and never AUTH_SYS alone; SMB takes access keys or SMB passwords, and never a guest."
+      "summary": "How the tenant's NFS and SMB clients get in through Warden. NFS takes a client certificate over mutual TLS, Kerberos, or both, and never AUTH_SYS alone; SMB takes access keys, SMB passwords, or Kerberos, and never a guest."
     },
     "kerberosRealms": {
       "title": "Kerberos realms",
-      "summary": "Realms whose tickets the tenant's NFS clients present. Each needs a keytab with the nfs/ service principal of every host name clients mount.",
+      "summary": "Realms whose tickets the tenant's NFS and SMB clients present. Each needs a keytab with the nfs/ or cifs/ service principal of every host name clients connect to.",
       "noun": "Kerberos realm",
       "empty": "No Kerberos realms in this tenant yet."
     }
@@ -924,7 +924,7 @@
     },
     "sectionHelp": {
       "scripting": "Lua scripts and functions over RESP, and scripts and function calls over REST and WebSockets, which also need the controller's setting Resp.Scripting.AllowOnCommandInterface. MCP runs no scripts. While enabled is off, Warden denies every script command. Every field here applies live. 0 in maxConcurrentPerTenant or maxDurationMs means the controller's own limit.",
-      "files": "NFS and SMB for every tenant. allowedNfsMethods lists the methods tenants may turn on (tls, kerberos); a method left out is refused for all of them. enforceModeBits checks POSIX mode bits as well as Warden's permissions. posixIdFirst and posixIdLast are the range new users and credentials get their POSIX IDs from (1000 to 2147483646). Every field here applies live. allowedSmbMethods lists the SMB sign-in methods tenants may turn on (accessKey, password).",
+      "files": "NFS and SMB for every tenant. allowedNfsMethods lists the methods tenants may turn on (tls, kerberos); a method left out is refused for all of them. enforceModeBits checks POSIX mode bits as well as Warden's permissions. posixIdFirst and posixIdLast are the range new users and credentials get their POSIX IDs from (1000 to 2147483646). Every field here applies live. allowedSmbMethods lists the SMB sign-in methods tenants may turn on (accessKey, password, kerberos).",
       "dataPlane": "Warden's listeners. dataPlane.nfs is the NFS listener: its host names, ports, NFS versions, certificate files, and limits need a restart; serverHostnames applies live. rpcBindPort 0 turns the port mapper off. dataPlane.smb is the SMB listener: its port, SMB versions, and limits need a restart; serverHostnames applies live."
     },
     "notPersisted": "Applied to the running server, but the settings file could not be written; the change is lost on restart.",
@@ -1550,7 +1550,7 @@
     "keytabAction": "Keytab",
     "mapsAction": "Principal mappings",
     "keytabTitle": "Keytab of {{realm}}",
-    "keytabHelp": "The service keytab Warden uses to accept tickets of {{realm}}. It must hold an AES key of the nfs/ principal of every host name clients mount. It is encrypted at rest and never shown again; only its entries are listed, never a key.",
+    "keytabHelp": "The service keytab Warden uses to accept tickets of {{realm}}. It must hold an AES key of the nfs/ principal (for NFS) or the cifs/ principal (for SMB) of every host name clients connect to. It is encrypted at rest and never shown again; only its entries are listed, never a key.",
     "expected": "Principals clients will ask for:",
     "keytabStored": "Keytab stored {{date}}.",
     "noKeytab": "No keytab is stored, so tickets of this realm are refused.",
@@ -1647,12 +1647,13 @@
     "discard": "Discard SMB changes",
     "save": "Save SMB settings",
     "listenerOff": "Warden's SMB listener is off (dataPlane.smb.enabled), so no client can connect yet. A system administrator turns it on in System > Settings.",
-    "needsMethod": "Turn on access keys or SMB passwords to turn SMB on.",
+    "needsMethod": "Turn on access keys, SMB passwords, or Kerberos to turn SMB on.",
     "accessKeyHelp": "The access key is the user name and its secret key the password. The credential must be allowed to sign requests.",
     "accessKeyNotAllowed": "The system does not allow access keys for SMB (files.allowedSmbMethods). A system administrator can allow them in System > Settings.",
     "passwordNotAllowed": "The system does not allow SMB passwords (files.allowedSmbMethods). A system administrator can allow them in System > Settings.",
     "kerberosHelp": "The client presents a ticket from one of the realms below, mapped to a user of the tenant.",
-    "kerberosNotAllowed": "This version of Warden cannot accept Kerberos over SMB yet.",
+    "kerberosNotAllowed": "The system does not allow Kerberos for SMB (files.allowedSmbMethods). A system administrator can allow it in System > Settings.",
+    "kerberosConnectHelp": "Get a ticket first: sign in to the domain, or run kinit. Connect by a host name the realm's keytab has a cifs/ principal for, not by an IP address.",
     "encryption": "Encryption (SMB 3)",
     "encryptionHelp": "SMB 2 clients cannot encrypt: their sessions are signed, but anyone on the network can read them.",
     "listener": "SMB listener",
@@ -1699,6 +1700,10 @@
       "signIn": {
         "means": "The user name or password is not correct, this sign-in method is off, or the access key or user has no role that reads this container.",
         "action": "Use the access key and its secret key, or the user ID and the SMB password, not the login password."
+      },
+      "ticket": {
+        "means": "The client has no Kerberos ticket for this host name.",
+        "action": "Run kinit, then klist. Use a host name the realm's keytab has a cifs/ principal for."
       },
       "dialect": {
         "means": "The client asked for an SMB version Warden does not offer, or did not encrypt.",

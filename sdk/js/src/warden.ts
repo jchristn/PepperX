@@ -265,7 +265,7 @@ export function toS3ProtocolSettings(data: Record<string, any>): WardenS3Protoco
 export function toFilesSettings(data: Record<string, any>): WardenFilesSettings {
   return {
     allowedNfsMethods: Array.isArray(data.allowedNfsMethods) ? data.allowedNfsMethods.map(String) : ['tls', 'kerberos'],
-    allowedSmbMethods: Array.isArray(data.allowedSmbMethods) ? data.allowedSmbMethods.map(String) : ['accessKey', 'password'],
+    allowedSmbMethods: Array.isArray(data.allowedSmbMethods) ? data.allowedSmbMethods.map(String) : ['accessKey', 'password', 'kerberos'],
     enforceModeBits: data.enforceModeBits === true,
     posixIdFirst: typeof data.posixIdFirst === 'number' ? data.posixIdFirst : 100000,
     posixIdLast: typeof data.posixIdLast === 'number' ? data.posixIdLast : 2147483646,
@@ -310,6 +310,7 @@ export function toNfsSettings(data: Record<string, any>): WardenNfsSettings {
 
 /** Map `dataPlane.smb` from Warden's settings, with Warden's defaults for missing fields. */
 export function toWardenSmbSettings(data: Record<string, any>): WardenSmbSettings {
+  const proxy = (data.proxyProtocol ?? {}) as Record<string, any>;
   const number = (value: unknown, fallback: number): number => (typeof value === 'number' ? value : fallback);
   const text = (value: unknown, fallback: string): string => (typeof value === 'string' ? value : fallback);
   return {
@@ -323,6 +324,11 @@ export function toWardenSmbSettings(data: Record<string, any>): WardenSmbSetting
     nodeTimeoutMs: number(data.nodeTimeoutMs, 30000),
     nodeConnections: number(data.nodeConnections, 64),
     previousVersions: data.previousVersions !== false,
+    proxyProtocol: {
+      enabled: proxy.enabled === true,
+      trustedProxies: Array.isArray(proxy.trustedProxies) ? proxy.trustedProxies.map(String) : [],
+      headerTimeoutMs: number(proxy.headerTimeoutMs, 5000),
+    },
   };
 }
 
@@ -692,7 +698,7 @@ export class WardenKerberosPrincipalMapCollection extends WardenReadCollection<W
 export class WardenKerberosRealmCollection extends WardenCollection<WardenKerberosRealm, WardenKerberosRealmRequest> {
   /**
    * Upload the realm's service keytab (`PUT .../keytab`, sent base64-encoded). An MIT keytab of at most 1 MiB that
-   * holds an AES key of an `nfs/` principal of the realm; it replaces any earlier keytab.
+   * holds an AES key of an `nfs/` or `cifs/` principal of the realm; it replaces any earlier keytab.
    */
   uploadKeytab(realmId: string, keytab: Uint8Array | ArrayBuffer): Promise<WardenKerberosRealm> {
     const bytes = keytab instanceof Uint8Array ? keytab : new Uint8Array(keytab);
@@ -1101,7 +1107,9 @@ export class WardenManagementClient {
    * @throws {WardenError} `InvalidSettings` (400) for a refused value; {@link WardenError.fieldErrors} names the field.
    */
   updateSmbSettings(update: WardenSmbSettingsUpdate): Promise<WardenSettingsUpdateResult> {
-    return this.updateSettings({ dataPlane: { smb: wardenRequestBody(update) } });
+    const smb = wardenRequestBody(update);
+    if (update.proxyProtocol) smb.proxyProtocol = wardenRequestBody(update.proxyProtocol);
+    return this.updateSettings({ dataPlane: { smb } });
   }
 
   /** Ask Warden to drain and exit (`POST /v1.0/restart`); a supervisor is expected to start it again. */

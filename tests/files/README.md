@@ -17,6 +17,7 @@ tests\files\run.bat pynfs --mode Durable
 | [pjdfstest](pjdfstest/README.md) | `run.sh pjdfstest` | pjdfstest over the filesystem REST API | 3 min a mode |
 | [pynfs](pynfs/README.md) | `run.sh pynfs` | The NFSv4.0, 4.1, and 4.2 server conformance suites | 75 min a mode |
 | [smb](smb/README.md) | `run.sh smb` | smbtorture, `mount.cifs`, `smbclient`, Python `smbprotocol`, pjdfstest over the mount, REST against SMB | 60 min a mode |
+| [snapshots](snapshots/README.md) | `run.sh snapshots` | `.snapshot` over NFS and previous versions over SMB with the kernel clients and `smbclient` | 5 min a mode |
 | [failover](failover/README.md) | `run.sh failover` | Two nodes on one database: one is killed or paused under NFS and SMB clients that hold locks and write | 25 min |
 | [storage-layout](storage-layout/README.md) | its own `run.sh`, against a node that runs already | The walkthroughs of [MULTIPROTOCOL_STORAGE_LAYOUT.md](../../docs/MULTIPROTOCOL_STORAGE_LAYOUT.md): rows, pieces, records, and shard files after each kind of write | 2 min |
 | [warden-nfs](warden-nfs/README.md) | `run.sh warden-nfs` | Linux kernel client through Warden | see its README |

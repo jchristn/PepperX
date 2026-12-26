@@ -279,8 +279,8 @@ class WardenNfsAuthMethod(_CaseInsensitiveEnum):
 
 
 class WardenSmbAuthMethod(_CaseInsensitiveEnum):
-    """An SMB sign-in method: a credential's access key and secret key, a user's ID and SMB password, or Kerberos (not
-    available in this version of Warden)."""
+    """An SMB sign-in method: a credential's access key and secret key, a user's ID and SMB password, or a Kerberos
+    ticket."""
 
     ACCESS_KEY = "accessKey"
     PASSWORD = "password"

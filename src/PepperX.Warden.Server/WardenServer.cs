@@ -690,6 +690,7 @@ namespace PepperX.Warden.Server
             limits.NfsPort = _Settings.DataPlane.Nfs.Port;
             limits.SmbListening = _Settings.DataPlane.Smb.Enabled;
             limits.AllowedSmbMethods = new List<SmbAuthMethodEnum>(_Settings.Files.AllowedSmbMethods);
+            limits.SmbKerberosAvailable = true;
             limits.SmbHostnames = _Settings.DataPlane.Smb.ServerHostnames.Count > 0 ? new List<string>(_Settings.DataPlane.Smb.ServerHostnames) : new List<string> { System.Net.Dns.GetHostName() };
             limits.SmbPort = _Settings.DataPlane.Smb.Port;
             limits.SmbMinDialect = _Settings.DataPlane.Smb.MinDialect;
@@ -1008,10 +1009,13 @@ namespace PepperX.Warden.Server
         {
             if (Database == null || Authentication == null || Authorization == null || FileProtocols == null || PosixIds == null)
                 throw new WardenConfigurationException("DataPlane.Smb.Enabled needs the database, authentication, and authorization to be running.");
+            byte[]? secretKey;
+            if (!KeyMaterial.TryDecode(_Settings.Auth.SecretEncryptionKey, out secretKey) || secretKey == null) throw new WardenConfigurationException("Auth.SecretEncryptionKey is not a valid key.");
             SmbListenerSettings smb = _Settings.DataPlane.Smb;
+            if (!smb.ProxyProtocol.Validate("DataPlane.Smb.ProxyProtocol", out string? invalid)) throw new WardenConfigurationException(invalid!);
             _SmbNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), smb.NodeConnections, TimeSpan.FromMilliseconds(smb.NodeTimeoutMs), "smb", true, _Settings.Backend.ConnectTimeoutMs);
             _SmbState = NewStateClient(smb.NodeTimeoutMs, "smb");
-            WardenSmbFrontend frontend = new WardenSmbFrontend(smb, Database, Authentication, Authorization, FileProtocols, PosixIds, _SmbNode, _SmbState, _NodeEvents, Audit, _AuthzMonitor, () => RequestHistory, _Logging);
+            WardenSmbFrontend frontend = new WardenSmbFrontend(smb, Database, Authentication, Authorization, FileProtocols, new KerberosRealmService(Database, new SecretProtector(secretKey)), PosixIds, _SmbNode, _SmbState, _NodeEvents, Audit, _AuthzMonitor, () => RequestHistory, _Logging);
             frontend.Start();
             Smb = frontend;
         }

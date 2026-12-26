@@ -9,7 +9,7 @@ namespace PepperX.Core.Smb
     using OpenCIFS.Server;
 
     /// <summary>
-    /// The non-public members of OpenCIFS.Server 0.3.1 that a controller needs, all in this class.
+    /// The non-public members of OpenCIFS.Server 0.4.0 that a controller needs, all in this class.
     /// </summary>
     /// <remarks>
     /// The library has no public way to say that a file changed outside SMB, which CHANGE_NOTIFY needs, or to learn that a lost

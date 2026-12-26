@@ -797,11 +797,11 @@
       "cardTitle": "S3 für Mandant {{tenant}}"
     },
     "fileProtocols": {
-      "summary": "Wie NFS- und SMB-Clients des Mandanten über Warden hineinkommen. NFS nimmt ein Client-Zertifikat über gegenseitiges TLS, Kerberos oder beides, nie AUTH_SYS allein; SMB nimmt Zugriffsschlüssel oder SMB-Passwörter, nie einen Gast."
+      "summary": "Wie NFS- und SMB-Clients des Mandanten über Warden hineinkommen. NFS nimmt ein Client-Zertifikat über gegenseitiges TLS, Kerberos oder beides, nie AUTH_SYS allein; SMB nimmt Zugriffsschlüssel, SMB-Passwörter oder Kerberos, nie einen Gast."
     },
     "kerberosRealms": {
       "title": "Kerberos-Realms",
-      "summary": "Realms, deren Tickets die NFS-Clients des Mandanten vorlegen. Jeder braucht eine Keytab mit dem nfs/-Dienstprinzipal jedes Hostnamens, den Clients einhängen.",
+      "summary": "Realms, deren Tickets die NFS- und SMB-Clients des Mandanten vorlegen. Jeder braucht eine Keytab mit dem nfs/- oder cifs/-Dienstprinzipal jedes Hostnamens, mit dem sich Clients verbinden.",
       "noun": "Kerberos-Realm",
       "empty": "Noch keine Kerberos-Realms in diesem Mandanten."
     }
@@ -924,7 +924,7 @@
     },
     "sectionHelp": {
       "scripting": "Lua-Skripte und Funktionen über RESP sowie Skripte und Funktionsaufrufe über REST und WebSockets, für die der Controller außerdem die Einstellung Resp.Scripting.AllowOnCommandInterface braucht. MCP führt keine Skripte aus. Solange enabled ausgeschaltet ist, lehnt Warden jeden Skriptbefehl ab. Alle Felder hier gelten sofort. 0 bei maxConcurrentPerTenant oder maxDurationMs bedeutet das Limit des Controllers.",
-      "files": "NFS und SMB für alle Mandanten. allowedNfsMethods nennt die Methoden, die Mandanten einschalten dürfen (tls, kerberos); eine fehlende Methode wird für alle abgelehnt. enforceModeBits prüft zusätzlich zu den Berechtigungen von Warden die POSIX-Modusbits. posixIdFirst und posixIdLast sind der Bereich, aus dem neue Benutzer und Anmeldedaten ihre POSIX-IDs erhalten (1000 bis 2147483646). Jedes Feld hier wirkt sofort. allowedSmbMethods nennt die SMB-Anmeldemethoden, die Mandanten einschalten dürfen (accessKey, password).",
+      "files": "NFS und SMB für alle Mandanten. allowedNfsMethods nennt die Methoden, die Mandanten einschalten dürfen (tls, kerberos); eine fehlende Methode wird für alle abgelehnt. enforceModeBits prüft zusätzlich zu den Berechtigungen von Warden die POSIX-Modusbits. posixIdFirst und posixIdLast sind der Bereich, aus dem neue Benutzer und Anmeldedaten ihre POSIX-IDs erhalten (1000 bis 2147483646). Jedes Feld hier wirkt sofort. allowedSmbMethods nennt die SMB-Anmeldemethoden, die Mandanten einschalten dürfen (accessKey, password, kerberos).",
       "dataPlane": "Die Listener von Warden. dataPlane.nfs ist der NFS-Listener: Hostnamen, Ports, NFS-Versionen, Zertifikatsdateien und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort. rpcBindPort 0 schaltet den Portmapper aus. dataPlane.smb ist der SMB-Listener: Port, SMB-Versionen und Grenzen brauchen einen Neustart; serverHostnames wirkt sofort."
     },
     "notPersisted": "Auf den laufenden Server angewendet, aber die Einstellungsdatei konnte nicht geschrieben werden; die Änderung geht beim Neustart verloren.",
@@ -1550,7 +1550,7 @@
     "keytabAction": "Keytab",
     "mapsAction": "Prinzipal-Zuordnungen",
     "keytabTitle": "Keytab von {{realm}}",
-    "keytabHelp": "Die Dienst-Keytab, mit der Warden Tickets von {{realm}} annimmt. Sie muss einen AES-Schlüssel des nfs/-Prinzipals jedes Hostnamens enthalten, den Clients einhängen. Sie wird verschlüsselt gespeichert und nie wieder angezeigt; nur ihre Einträge werden aufgeführt, nie ein Schlüssel.",
+    "keytabHelp": "Die Dienst-Keytab, mit der Warden Tickets von {{realm}} annimmt. Sie muss einen AES-Schlüssel des nfs/-Prinzipals (für NFS) oder des cifs/-Prinzipals (für SMB) jedes Hostnamens enthalten, mit dem sich Clients verbinden. Sie wird verschlüsselt gespeichert und nie wieder angezeigt; nur ihre Einträge werden aufgeführt, nie ein Schlüssel.",
     "expected": "Prinzipale, nach denen Clients fragen werden:",
     "keytabStored": "Keytab gespeichert am {{date}}.",
     "noKeytab": "Keine Keytab gespeichert, daher werden Tickets dieses Realms abgelehnt.",
@@ -1647,12 +1647,13 @@
     "discard": "SMB-Änderungen verwerfen",
     "save": "SMB-Einstellungen speichern",
     "listenerOff": "Der SMB-Listener von Warden ist aus (dataPlane.smb.enabled), daher kann sich noch kein Client verbinden. Ein Systemadministrator schaltet ihn unter System > Einstellungen ein.",
-    "needsMethod": "Schalten Sie Zugriffsschlüssel oder SMB-Passwörter ein, um SMB einzuschalten.",
+    "needsMethod": "Schalten Sie Zugriffsschlüssel, SMB-Passwörter oder Kerberos ein, um SMB einzuschalten.",
     "accessKeyHelp": "Der Zugriffsschlüssel ist der Benutzername und sein geheimer Schlüssel das Passwort. Die Anmeldedaten müssen Anfragen signieren dürfen.",
     "accessKeyNotAllowed": "Das System erlaubt Zugriffsschlüssel für SMB nicht (files.allowedSmbMethods). Ein Systemadministrator kann sie unter System > Einstellungen erlauben.",
     "passwordNotAllowed": "Das System erlaubt keine SMB-Passwörter (files.allowedSmbMethods). Ein Systemadministrator kann sie unter System > Einstellungen erlauben.",
     "kerberosHelp": "Der Client legt ein Ticket aus einem der Realms unten vor, das einem Benutzer des Mandanten zugeordnet ist.",
-    "kerberosNotAllowed": "Diese Version von Warden kann Kerberos über SMB noch nicht annehmen.",
+    "kerberosNotAllowed": "Das System erlaubt Kerberos für SMB nicht (files.allowedSmbMethods). Ein Systemadministrator kann es unter System > Einstellungen erlauben.",
+    "kerberosConnectHelp": "Holen Sie zuerst ein Ticket: Melden Sie sich an der Domäne an oder führen Sie kinit aus. Verbinden Sie sich über einen Hostnamen, für den die Keytab des Realms einen cifs/-Prinzipal enthält, nicht über eine IP-Adresse.",
     "encryption": "Verschlüsselung (SMB 3)",
     "encryptionHelp": "SMB-2-Clients können nicht verschlüsseln: Ihre Sitzungen sind signiert, aber im Netzwerk für jeden lesbar.",
     "listener": "SMB-Listener",
@@ -1699,6 +1700,10 @@
       "signIn": {
         "means": "Der Benutzername oder das Passwort stimmt nicht, diese Anmeldemethode ist ausgeschaltet, oder der Zugriffsschlüssel oder Benutzer hat keine Rolle, die diesen Container liest.",
         "action": "Verwenden Sie den Zugriffsschlüssel mit seinem geheimen Schlüssel oder die Benutzer-ID mit dem SMB-Passwort, nicht das Anmeldepasswort."
+      },
+      "ticket": {
+        "means": "Der Client hat kein Kerberos-Ticket für diesen Hostnamen.",
+        "action": "Führen Sie kinit und dann klist aus. Verwenden Sie einen Hostnamen, für den die Keytab des Realms einen cifs/-Prinzipal enthält."
       },
       "dialect": {
         "means": "Der Client hat eine SMB-Version verlangt, die Warden nicht anbietet, oder nicht verschlüsselt.",

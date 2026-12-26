@@ -16,7 +16,7 @@ namespace PepperX.Sdk.Warden
         Password,
 
         /// <summary>
-        /// Kerberos. Not available in this version of Warden.
+        /// A Kerberos ticket for a principal that maps to a user, in a realm the tenant registered.
         /// </summary>
         Kerberos
     }

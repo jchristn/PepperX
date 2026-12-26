@@ -797,11 +797,11 @@
       "cardTitle": "テナント {{tenant}} の S3"
     },
     "fileProtocols": {
-      "summary": "テナントの NFS と SMB のクライアントが Warden 経由で接続する方法。NFS は相互 TLS のクライアント証明書、Kerberos、またはその両方を受け付け、AUTH_SYS のみは受け付けません。SMB はアクセスキーまたは SMB パスワードを受け付け、ゲストは受け付けません。"
+      "summary": "テナントの NFS と SMB のクライアントが Warden 経由で接続する方法。NFS は相互 TLS のクライアント証明書、Kerberos、またはその両方を受け付け、AUTH_SYS のみは受け付けません。SMB はアクセスキー、SMB パスワード、または Kerberos を受け付け、ゲストは受け付けません。"
     },
     "kerberosRealms": {
       "title": "Kerberos レルム",
-      "summary": "テナントの NFS クライアントがチケットを提示するレルムです。各レルムには、クライアントがマウントするすべてのホスト名の nfs/ サービスプリンシパルを含むキータブが必要です。",
+      "summary": "テナントの NFS と SMB のクライアントがチケットを提示するレルムです。各レルムには、クライアントが接続するすべてのホスト名の nfs/ または cifs/ サービスプリンシパルを含むキータブが必要です。",
       "noun": "Kerberos レルム",
       "empty": "このテナントにはまだ Kerberos レルムがありません。"
     }
@@ -924,7 +924,7 @@
     },
     "sectionHelp": {
       "scripting": "RESP 経由の Lua スクリプトと関数、および REST と WebSocket 経由のスクリプトと関数呼び出しです。REST と WebSocket ではコントローラーの設定 Resp.Scripting.AllowOnCommandInterface も必要です。MCP ではスクリプトは実行されません。enabled がオフの間、Warden はすべてのスクリプトコマンドを拒否します。ここの項目はすべてすぐに反映されます。maxConcurrentPerTenant または maxDurationMs の 0 はコントローラー自身の上限を意味します。",
-      "files": "すべてのテナントの NFS と SMB です。allowedNfsMethods はテナントがオンにできる方式 (tls、kerberos) の一覧で、含まれない方式はすべてのテナントで拒否されます。enforceModeBits は Warden の権限に加えて POSIX モードビットも検査します。posixIdFirst と posixIdLast は、新しいユーザーと認証情報に POSIX ID を割り当てる範囲です (1000 から 2147483646)。ここのすべての項目はすぐに反映されます。allowedSmbMethods はテナントがオンにできる SMB サインイン方式 (accessKey、password) の一覧です。",
+      "files": "すべてのテナントの NFS と SMB です。allowedNfsMethods はテナントがオンにできる方式 (tls、kerberos) の一覧で、含まれない方式はすべてのテナントで拒否されます。enforceModeBits は Warden の権限に加えて POSIX モードビットも検査します。posixIdFirst と posixIdLast は、新しいユーザーと認証情報に POSIX ID を割り当てる範囲です (1000 から 2147483646)。ここのすべての項目はすぐに反映されます。allowedSmbMethods はテナントがオンにできる SMB サインイン方式 (accessKey、password、kerberos) の一覧です。",
       "dataPlane": "Warden のリスナーです。dataPlane.nfs は NFS リスナーで、ホスト名、ポート、NFS バージョン、証明書ファイル、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。rpcBindPort を 0 にするとポートマッパーがオフになります。dataPlane.smb は SMB リスナーで、ポート、SMB バージョン、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。"
     },
     "notPersisted": "実行中のサーバーには適用されましたが、設定ファイルを書き込めませんでした。再起動すると変更は失われます。",
@@ -1550,7 +1550,7 @@
     "keytabAction": "キータブ",
     "mapsAction": "プリンシパルのマッピング",
     "keytabTitle": "{{realm}} のキータブ",
-    "keytabHelp": "Warden が {{realm}} のチケットを受け付けるためのサービスキータブです。クライアントがマウントするすべてのホスト名の nfs/ プリンシパルの AES キーを含む必要があります。保存時に暗号化され、二度と表示されません。一覧に表示されるのはエントリのみで、キーは表示されません。",
+    "keytabHelp": "Warden が {{realm}} のチケットを受け付けるためのサービスキータブです。クライアントが接続するすべてのホスト名について、nfs/ プリンシパル (NFS 用) または cifs/ プリンシパル (SMB 用) の AES キーを含む必要があります。保存時に暗号化され、二度と表示されません。一覧に表示されるのはエントリのみで、キーは表示されません。",
     "expected": "クライアントが要求するプリンシパル:",
     "keytabStored": "キータブの保存日時: {{date}}。",
     "noKeytab": "キータブが保存されていないため、このレルムのチケットは拒否されます。",
@@ -1647,12 +1647,13 @@
     "discard": "SMB の変更を破棄",
     "save": "SMB 設定を保存",
     "listenerOff": "Warden の SMB リスナーがオフのため (dataPlane.smb.enabled)、まだどのクライアントも接続できません。システム管理者が システム > 設定 でオンにします。",
-    "needsMethod": "SMB をオンにするには、アクセスキーまたは SMB パスワードをオンにしてください。",
+    "needsMethod": "SMB をオンにするには、アクセスキー、SMB パスワード、または Kerberos をオンにしてください。",
     "accessKeyHelp": "アクセスキーがユーザー名、そのシークレットキーがパスワードです。リクエストに署名できる認証情報が必要です。",
     "accessKeyNotAllowed": "システムは SMB のアクセスキーを許可していません (files.allowedSmbMethods)。システム管理者が システム > 設定 で許可できます。",
     "passwordNotAllowed": "システムは SMB パスワードを許可していません (files.allowedSmbMethods)。システム管理者が システム > 設定 で許可できます。",
     "kerberosHelp": "クライアントは、下のレルムのいずれかのチケットを提示します。チケットはテナントのユーザーに対応付けられます。",
-    "kerberosNotAllowed": "このバージョンの Warden は、SMB での Kerberos をまだ受け付けられません。",
+    "kerberosNotAllowed": "システムは SMB の Kerberos を許可していません (files.allowedSmbMethods)。システム管理者が システム > 設定 で許可できます。",
+    "kerberosConnectHelp": "先にチケットを取得してください。ドメインにサインインするか、kinit を実行します。IP アドレスではなく、レルムのキータブに cifs/ プリンシパルがあるホスト名で接続してください。",
     "encryption": "暗号化 (SMB 3)",
     "encryptionHelp": "SMB 2 のクライアントは暗号化できません。セッションは署名されますが、ネットワーク上の誰でも読み取れます。",
     "listener": "SMB リスナー",
@@ -1699,6 +1700,10 @@
       "signIn": {
         "means": "ユーザー名またはパスワードが正しくないか、このサインイン方法がオフか、アクセスキーまたはユーザーにこのコンテナーを読み取れるロールがありません。",
         "action": "アクセスキーとそのシークレットキー、またはユーザー ID と SMB パスワードを使ってください。ログインパスワードは使えません。"
+      },
+      "ticket": {
+        "means": "クライアントにこのホスト名の Kerberos チケットがありません。",
+        "action": "kinit、続いて klist を実行してください。レルムのキータブに cifs/ プリンシパルがあるホスト名を使ってください。"
       },
       "dialect": {
         "means": "クライアントが Warden の提供しない SMB バージョンを要求したか、暗号化しませんでした。",

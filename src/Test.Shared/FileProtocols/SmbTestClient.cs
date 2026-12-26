@@ -94,9 +94,25 @@ namespace Test.Shared.FileProtocols
         /// <param name="encryption">Whether the client offers SMB 3 encryption.</param>
         /// <param name="signing">Whether a signed-in client requires signing. A server that makes it a guest cannot sign.</param>
         /// <returns>Connected client.</returns>
-        public static async Task<SmbTestClient> ConnectAsync(int port, string share, string? user, string? password, CancellationToken token, SmbDialect maximumDialect = SmbDialect.Smb311, bool encryption = true, bool signing = true)
+        public static Task<SmbTestClient> ConnectAsync(int port, string share, string? user, string? password, CancellationToken token, SmbDialect maximumDialect = SmbDialect.Smb311, bool encryption = true, bool signing = true)
         {
-            bool guest = user == null;
+            return ConnectAsync(port, share, new OpenCifsClientCredential { UserName = user ?? _GuestUser, Password = password ?? _GuestPassword }, user == null, token, maximumDialect, encryption, signing);
+        }
+
+        /// <summary>
+        /// Connect with a credential of any kind, such as a Kerberos ticket, and connect a share.
+        /// </summary>
+        /// <param name="port">Listener port on 127.0.0.1.</param>
+        /// <param name="share">Share name.</param>
+        /// <param name="credential">Credential.</param>
+        /// <param name="guest">Whether it is the guest's, who has no session key to sign with.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <param name="maximumDialect">Highest dialect to offer.</param>
+        /// <param name="encryption">Whether the client offers SMB 3 encryption.</param>
+        /// <param name="signing">Whether a signed-in client requires signing. A server that makes it a guest cannot sign.</param>
+        /// <returns>Connected client.</returns>
+        public static async Task<SmbTestClient> ConnectAsync(int port, string share, OpenCifsClientCredential credential, bool guest, CancellationToken token, SmbDialect maximumDialect = SmbDialect.Smb311, bool encryption = true, bool signing = true)
+        {
             OpenCifsClient client = new OpenCifsClientBuilder()
                 .WithServer("127.0.0.1", port)
                 .WithDialectRange(SmbDialect.Smb2002, maximumDialect)
@@ -106,7 +122,7 @@ namespace Test.Shared.FileProtocols
                 .Build();
             try
             {
-                await client.ConnectAsync(new OpenCifsClientCredential { UserName = user ?? _GuestUser, Password = password ?? _GuestPassword }, token).ConfigureAwait(false);
+                await client.ConnectAsync(credential, token).ConfigureAwait(false);
                 OpenCifsShareSession session = await client.OpenShareAsync(share, token).ConfigureAwait(false);
                 OpenCifsClientTreeHandle tree = await client.AdvancedConnection.TreeConnectAsync(share, token).ConfigureAwait(false);
                 return new SmbTestClient(client, session, tree);

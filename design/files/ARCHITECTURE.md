@@ -58,7 +58,7 @@ sequenceDiagram
 
 ## Kerberos through Warden
 
-Waits for library releases. It adds a third way to identify a client; authorization and the tenant mapping after it are those of
+SMB ships this (FP10.2b) and `docs/ARCHITECTURE.md` shows it; NFS waits for OpenNFS 0.4.0. It adds a third way to identify a client; authorization and the tenant mapping after it are those of
 `docs/ARCHITECTURE.md`.
 
 ```mermaid

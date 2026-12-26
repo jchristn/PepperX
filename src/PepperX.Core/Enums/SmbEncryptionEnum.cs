@@ -16,7 +16,7 @@ namespace PepperX.Core.Enums
         Required,
 
         /// <summary>
-        /// The share asks for nothing more. OpenCIFS 0.3.1 encrypts per session, not per share, so a session the controller
+        /// The share asks for nothing more. OpenCIFS 0.4.0 encrypts per session, not per share, so a session the controller
         /// encrypts for another reason stays encrypted on this share too.
         /// </summary>
         Off

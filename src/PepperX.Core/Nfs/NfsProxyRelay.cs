@@ -18,7 +18,8 @@ namespace PepperX.Core.Nfs
     /// NFS, MOUNT, and NLM port is this relay: it accepts the client's connection, reads a PROXY v1 or v2 header when the
     /// peer is a trusted proxy, and forwards the bytes both ways to OpenNFS listening on loopback. It remembers which client
     /// address each loopback connection stands for, so export client networks, logs, and analytics see the client, not
-    /// the load balancer. Bytes are relayed unchanged, so RPC-with-TLS passes through to OpenNFS.
+    /// the load balancer. Bytes are relayed unchanged, so RPC-with-TLS passes through to OpenNFS. Nothing in it is about NFS:
+    /// Warden's SMB listener uses it too (<c>DataPlane.Smb.ProxyProtocol</c>, FP10.6).
     /// </summary>
     public sealed class NfsProxyRelay : IAsyncDisposable
     {
