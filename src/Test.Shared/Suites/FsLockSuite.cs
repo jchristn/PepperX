@@ -83,6 +83,7 @@ namespace Test.Shared.Suites
                     Case("SmbShareModeRace", "Concurrent exclusive SMB opens from two controllers: one wins", SmbShareModeRaceAsync),
                     Case("SmbLeaseRoundTrip", "SMB oplocks, file leases, and directory leases round-trip", SmbLeaseRoundTripAsync),
                     Case("SmbNodeDeathReleases", "A dead controller's SMB state is released when its lease lapses", SmbNodeDeathReleasesAsync),
+                    Case("SmbStatistics", "SMB opens, locks, and caching grants are counted", SmbStatisticsAsync),
                     Case("SmbBreakAcrossNodes", "A break request reaches the controller that owns the open", SmbBreakAcrossNodesAsync),
                     Case("SmbWaitForChange", "A waiter on one controller wakes when another changes the file", SmbWaitForChangeAsync),
                     Case("ReservationColumns", "Share reservations are stored with protocol-neutral access and deny bits", ReservationColumnsAsync),
@@ -700,18 +701,40 @@ namespace Test.Shared.Suites
             Check.Equal(1, noB.Opens.Count, "unregistering B releases B's open");
             Check.True(noB.Version > lastOnly.Version, "with a new version");
 
-            if (nodes.Durable)
+            // The last close leaves the mark for the deletion that follows it, and a server that died in between leaves it for ever.
+            OpenCifsSharedFileKey left = NewSmbFile();
+            OpenCifsSharedFileState none = await nodes.B.Smb.GetFileStateAsync(left, ct);
+            Check.True(await nodes.B.Smb.TryReplaceFileStateAsync(none, none.WithDeletePending(true), ct), "marked, with no open");
+            await nodes.B.RunMaintenanceAsync(ct);
+            Check.True((await nodes.B.Smb.GetFileStateAsync(left, ct)).IsDeletePending, "the mark stays while the deletion may be on its way");
+            await nodes.AdvanceAsync(TimeSpan.FromSeconds(61), _None, _OnlyB, ct);
+            await nodes.B.RunMaintenanceAsync(ct);
+            Check.False((await nodes.B.Smb.GetFileStateAsync(left, ct)).IsDeletePending, "an abandoned mark is removed");
+        }
+
+        private static async Task SmbStatisticsAsync(FsStateNodes nodes, CancellationToken ct)
+        {
+            await RegisterSmbAsync(nodes, new FsTestBreakHandler(_InstanceA), new FsTestBreakHandler(_InstanceB), ct);
+            FileStateStatistics before = await nodes.A.Smb.ReadStatisticsAsync(ct);
+            OpenCifsSharedFileKey key = NewSmbFile();
+            OpenCifsSharedOpen cached = new OpenCifsSharedOpen("open-" + Guid.NewGuid().ToString("N"), _InstanceA, _SmbReadData, 7U, false, Smb2OplockLevel.LevelII, Guid.NewGuid(), null, Smb2LeaseState.ReadCaching, false, false);
+            OpenCifsSharedOpen plain = SmbOpen(_InstanceB, _SmbReadData, 7U);
+            OpenCifsSharedFileState empty = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.True(await nodes.A.Smb.TryReplaceFileStateAsync(empty, empty.WithOpen(cached).WithOpen(plain).WithLocks(new List<OpenCifsSharedByteRangeLock>
             {
-                // The last close leaves the mark for the deletion that follows it, and a controller that died in between leaves it for ever.
-                OpenCifsSharedFileKey left = NewSmbFile();
-                OpenCifsSharedFileState none = await nodes.B.Smb.GetFileStateAsync(left, ct);
-                Check.True(await nodes.B.Smb.TryReplaceFileStateAsync(none, none.WithDeletePending(true), ct), "marked, with no open");
-                await nodes.B.RunMaintenanceAsync(ct);
-                Check.True((await nodes.B.Smb.GetFileStateAsync(left, ct)).IsDeletePending, "the mark stays while the deletion may be on its way");
-                await nodes.AdvanceAsync(TimeSpan.FromSeconds(61), _None, _OnlyB, ct);
-                await nodes.B.RunMaintenanceAsync(ct);
-                Check.False((await nodes.B.Smb.GetFileStateAsync(left, ct)).IsDeletePending, "an abandoned mark is removed");
-            }
+                new OpenCifsSharedByteRangeLock(cached.OpenId, 0, 10, true)
+            }), ct), "two opens, one of them caching, and a lock");
+            FileStateStatistics held = await nodes.A.Smb.ReadStatisticsAsync(ct);
+            Check.Equal(2L, held.Opens - before.Opens, "both opens are counted");
+            Check.Equal(1L, held.Locks - before.Locks, "the lock is counted");
+            Check.Equal(1L, held.CachingGrants - before.CachingGrants, "the oplock is counted");
+
+            OpenCifsSharedFileState current = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.True(await nodes.A.Smb.TryReplaceFileStateAsync(current, current.WithoutOpen(cached.OpenId).WithoutOpen(plain.OpenId), ct), "both close");
+            FileStateStatistics after = await nodes.A.Smb.ReadStatisticsAsync(ct);
+            Check.Equal(before.Opens, after.Opens, "no open is left");
+            Check.Equal(before.Locks, after.Locks, "no lock is left");
+            Check.Equal(before.CachingGrants, after.CachingGrants, "no oplock is left");
         }
 
         private static async Task SmbBreakAcrossNodesAsync(FsStateNodes nodes, CancellationToken ct)
