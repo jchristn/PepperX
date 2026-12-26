@@ -120,9 +120,45 @@ namespace PepperX.Core.Jobs
             return fence.Pending == null || fence.PendingSaved ? fence.VerifyAsync(connection, transaction, token) : fence.SaveAsync(connection, transaction, fence.Pending, token);
         }
 
+        /// <summary>
+        /// Add the check that <see cref="CheckAsync"/> makes to a batch, as its last command, which saves a round trip. Outside a job,
+        /// and when a step's progress is still to be saved with the record, the batch stays as it is and <see cref="CommitAsync"/>
+        /// has the work to do.
+        /// </summary>
+        /// <param name="batch">Batch of a transaction.</param>
+        /// <returns>The fence whose check was added, for <see cref="RequireHeldAsync"/>, or null.</returns>
+        internal static JobFence? AddCheck(NpgsqlBatch batch)
+        {
+            JobFence? fence = _Current.Value;
+            if (fence == null || (fence.Pending != null && !fence.PendingSaved)) return null;
+            NpgsqlBatchCommand check = new NpgsqlBatchCommand(_Check);
+            fence.Bind(check.Parameters);
+            batch.BatchCommands.Add(check);
+            return fence;
+        }
+
+        /// <summary>
+        /// Read the answer of the check that <see cref="AddCheck"/> added, from a reader at the result before it.
+        /// </summary>
+        /// <param name="reader">Reader of the batch.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="JobLeaseLostException">The job is no longer held.</exception>
+        internal async Task RequireHeldAsync(NpgsqlDataReader reader, CancellationToken token)
+        {
+            if (!await reader.NextResultAsync(token).ConfigureAwait(false) || !await reader.ReadAsync(token).ConfigureAwait(false)) throw new JobLeaseLostException(JobId);
+        }
+
         #endregion
 
         #region Private-Methods
+
+        private void Bind(NpgsqlParameterCollection parameters)
+        {
+            parameters.AddWithValue("id", JobId);
+            parameters.AddWithValue("node", NodeId);
+            parameters.AddWithValue("epoch", LeaseEpoch);
+        }
 
         private async Task SaveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, JobStepSave save, CancellationToken token)
         {
@@ -134,9 +170,7 @@ namespace PepperX.Core.Jobs
         {
             await using (NpgsqlCommand cmd = new NpgsqlCommand(_Check, connection, transaction))
             {
-                cmd.Parameters.AddWithValue("id", JobId);
-                cmd.Parameters.AddWithValue("node", NodeId);
-                cmd.Parameters.AddWithValue("epoch", LeaseEpoch);
+                Bind(cmd.Parameters);
                 object? held = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 if (held == null || held is DBNull) throw new JobLeaseLostException(JobId);
             }

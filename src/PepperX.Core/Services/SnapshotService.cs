@@ -1900,7 +1900,10 @@ namespace PepperX.Core.Services
             {
                 // The snapshot is gone; the job frees what it held, here and now, or on another controller if this one stops.
                 ServiceJobHandler handler = new ServiceJobHandler(_DeleteJobs.Describe(_AllSettings), _ => _WorkersPerKind, (context, ct) => RunDeleteStepAsync(context, deleted.Released, ct));
-                (await _Jobs.StartHere(deleted.Job, handler).WaitAsync(token).ConfigureAwait(false)).ThrowUnlessCompleted();
+                Task<JobRun> freeing = _Jobs.StartHere(deleted.Job, handler);
+                // With nothing to free, only the manifest is left, which nobody waits for. A job that could not free everything is
+                // tried again and says why; the snapshot is gone all the same.
+                if (deleted.Released.Count > 0) await freeing.WaitAsync(token).ConfigureAwait(false);
             }
             _Logging?.Info(_Header + (expired ? "expired" : "deleted") + " snapshot " + snapshot.Id + " (" + snapshot.Name + ") of container '" + snapshot.ContainerName + "'");
             Publish(ObjectEventTypeEnum.SnapshotDeleted, snapshot.ContainerId, snapshot.ContainerName, snapshot.Id, snapshot.Name, null);

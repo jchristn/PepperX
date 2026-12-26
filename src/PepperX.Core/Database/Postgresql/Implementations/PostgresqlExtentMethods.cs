@@ -289,6 +289,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
                 Extent? extent = null;
+                Jobs.JobFence? held;
                 await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
                 {
                     // The key lock first (E5.1), in the same round trip; the update sees what is committed once it has it.
@@ -301,11 +302,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     tombstone.Parameters.AddWithValue("cid", containerId);
                     tombstone.Parameters.Add(PostgresqlKeys.Param("key", key));
                     batch.BatchCommands.Add(tombstone);
+                    held = Jobs.JobFence.AddCheck(batch);
 
                     await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         await reader.NextResultAsync(token).ConfigureAwait(false);
                         if (await reader.ReadAsync(token).ConfigureAwait(false)) extent = Converters.ReadExtent(reader);
+                        if (held != null) await held.RequireHeldAsync(reader, token).ConfigureAwait(false);
                     }
                 }
 
@@ -316,7 +319,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
 
                 await AdjustCountersAsync(connection, tx, containerId, -1, -extent.SizeBytes, token).ConfigureAwait(false);
-                await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
+                if (held == null) await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 return extent;
             }
