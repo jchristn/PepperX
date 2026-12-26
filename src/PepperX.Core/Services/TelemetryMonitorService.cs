@@ -4,6 +4,7 @@ namespace PepperX.Core.Services
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Memory;
     using SyslogLogging;
 
@@ -17,6 +18,11 @@ namespace PepperX.Core.Services
     public sealed class TelemetryMonitorService : IDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// How often counters are read. Default 5 seconds; at least 100 milliseconds.
@@ -89,6 +95,7 @@ namespace PepperX.Core.Services
 
         #region Private-Members
 
+        private LivenessHandle? _Live = null;
         private readonly string _Header = "[TelemetryMonitor] ";
         private readonly MemoryStore? _Store;
         private readonly StatisticsService? _Statistics;
@@ -149,6 +156,7 @@ namespace PepperX.Core.Services
             {
                 if (_Disposed) throw new ObjectDisposedException(nameof(TelemetryMonitorService));
                 if (_Timer != null) return;
+                _Live = Liveness?.Register("telemetry.monitor", "Counts keys and memory for the metrics, and warns of evictions.", _CheckInterval);
                 _Timer = new Timer(_ => Tick(), null, _CheckInterval, _CheckInterval);
             }
         }
@@ -188,6 +196,7 @@ namespace PepperX.Core.Services
                 if (_Disposed) return;
                 _Disposed = true;
                 _Timer?.Dispose();
+                _Live?.Dispose();
                 _Timer = null;
             }
         }
@@ -204,9 +213,11 @@ namespace PepperX.Core.Services
                 try
                 {
                     await CheckAsync(CancellationToken.None).ConfigureAwait(false);
+                    _Live?.Tick();
                 }
                 catch (Exception ex)
                 {
+                    _Live?.Fail(ex.Message);
                     _Logging?.Debug(_Header + "check failed: " + ex.Message);
                 }
                 finally

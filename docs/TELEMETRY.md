@@ -318,7 +318,7 @@ only where they go over the network.
 #### Background workflows
 | Metric | Type | Labels |
 |---|---|---|
-| `pepperx_janitor_run_duration` / `pepperx_janitor_runs` | histogram / counter | `pepperx_status` |
+| `pepperx_janitor_run_duration` / `pepperx_janitor_runs` | histogram / counter | `pepperx_status`; each controller's own upkeep. The cleanup of the cluster is in the [job metrics](JOBS.md#metrics) |
 | `pepperx_janitor_items` | counter | `pepperx_step` (`leases`, `temp_files`, `request_history`, `pending_extents`, `retained_extents`) |
 | `pepperx_heartbeat_beats` | counter | `pepperx_status` |
 | `pepperx_rehydration_duration` / `pepperx_rehydration_runs` | histogram / counter | `pepperx_operation` (mode), `pepperx_status` |
@@ -482,7 +482,7 @@ here is how far a rebuild from the storage nodes would be behind the database.
 | `pepperx_snapshot_dirty` | gauge | none; structured values changed since their last snapshot |
 
 **Backups and extent references** (Durable mode; see [BACKUPS.md](BACKUPS.md)). The gauges show the
-values last published by the janitor and the backup service.
+values that each controller last refreshed.
 
 | Metric | Type | Labels |
 |---|---|---|
@@ -607,7 +607,7 @@ with `{service_name="PepperX"}`.
   memory (Memory mode, at most once a minute each), and snapshot lag above 60 seconds (Durable mode, at
   most once a minute). A change of the memory limit or eviction policy is logged at Info with the old
   and new values. These lines never name keys or values; keys appear only in `Debug` lines, and values
-  never appear in any log line. Shard files with no database row are logged at Warn by the janitor's
+  never appear in any log line. Shard files with no database row are logged at Warn by the `unreferenced-files` schedule's
   unreferenced-file pass, which runs hourly.
 - **Delivery.** Records are batched and sent about once a second, and flushed on shutdown. Lines written
   before the telemetry module starts (the startup banner and settings load) are not exported. The

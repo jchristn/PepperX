@@ -4,7 +4,38 @@
  */
 
 /** Kinds the controller knows today. The page asks the server for its list and falls back to this one. */
-export const ALL_JOB_KINDS = ['Rename', 'DeferredDelete', 'ExpirySweep', 'Repair', 'Drain', 'Reprotect', 'Rebalance', 'OrphanPurge'];
+export const ALL_JOB_KINDS = [
+  'Rename',
+  'DeferredDelete',
+  'ExpirySweep',
+  'Backup',
+  'Restore',
+  'BackupDelete',
+  'Clone',
+  'SnapshotDelete',
+  'ContainerDelete',
+  'TombstoneSweep',
+  'ShardDelete',
+  'Compaction',
+  'StorageHealth',
+  'ClusterCleanup',
+  'HistoryPrune',
+  'MultipartExpiry',
+  'ExtentCleanup',
+  'UnreferencedFiles',
+  'BackupRetention',
+  'SnapshotSchedule',
+  'SnapshotMaintenance',
+  'VersionRetention',
+  'ManifestPass',
+  'StructuredSnapshotPickup',
+  'AnalyticsRetention',
+  'Repair',
+  'Drain',
+  'Reprotect',
+  'Rebalance',
+  'OrphanPurge',
+];
 
 /** Data protection kinds: they also have their own page, Storage jobs, with the extents that failed. */
 export const STORAGE_JOB_KINDS = ['Repair', 'Drain', 'Reprotect', 'Rebalance', 'OrphanPurge'];

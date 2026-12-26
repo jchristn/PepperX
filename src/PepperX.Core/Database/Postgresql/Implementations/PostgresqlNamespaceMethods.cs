@@ -101,13 +101,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
             try
             {
-                await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_link(@cid, @src, @dst);"))
+                // In a job the link is a record's write: the job's progress is saved with it.
+                return Convert.ToInt64(await ScalarAsync("SELECT pepperx_fs_link(@cid, @src, @dst);", cmd =>
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
                     cmd.Parameters.Add(PostgresqlKeys.Param("dst", targetPath));
-                    return Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false));
-                }
+                }, Jobs.JobFence.CommitAsync, token).ConfigureAwait(false), CultureInfo.InvariantCulture);
             }
             catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
             {
@@ -120,12 +120,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (path == null) throw new ArgumentNullException(nameof(path));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_unlink_name(@cid, @key);"))
+            return (bool)(await ScalarAsync("SELECT pepperx_fs_unlink_name(@cid, @key);", cmd =>
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
-                return (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
-            }
+            }, (connection, tx, ct) => Jobs.JobFence.CheckAsync(connection, tx, ct), token).ConfigureAwait(false))!;
         }
 
         /// <inheritdoc />
@@ -554,6 +553,32 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
 
         #region Private-Methods
+
+        // One function call. In a job's step it runs in a transaction that checks the job's lease (or saves its progress) before the commit.
+        private async Task<object?> ScalarAsync(string sql, Action<NpgsqlCommand> bind, Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task> fence, CancellationToken token)
+        {
+            if (Jobs.JobFence.Current == null)
+            {
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
+                {
+                    bind(cmd);
+                    return await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                }
+            }
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                object? value;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(sql, connection, tx))
+                {
+                    bind(cmd);
+                    value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                }
+                await fence(connection, tx, token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                return value;
+            }
+        }
 
         // The live names of a folder, those with a prefix when one is given; adds the parameters.
         private static string WhereNames(NpgsqlCommand cmd, string containerId, string path, string? prefix)

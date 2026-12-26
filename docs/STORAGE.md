@@ -340,6 +340,10 @@ All data is readable. 36 extents can lose no more shards. 1 of 4 storage nodes i
 Repair starts at 2026-12-19T15:14:05Z.
 ```
 
+One controller counts for the cluster, as a `StorageHealth` job, and the others read its answer. It is kept for
+`Storage.Distributed.StorageNodeHealthIntervalSeconds`, or longer on a large cluster, where counting is expensive; `ComputedUtc` says how
+old it is.
+
 | `Status` | Meaning | What to do |
 |---|---|---|
 | `Healthy` | Every extent has all the shards that its policy asks for | Nothing |
@@ -687,7 +691,7 @@ in 0.6.0. A range write or a resize (the file protocols' writes) makes a **piece
 extents (state `Piece`), and ranges no piece covers read as zeros. Content up to `Files.InlineMaxBytes`, where the writer allows it, is
 **inline** in the object's row. Reads through every protocol return the same bytes whatever the form. A data extent is held by every
 version whose piece list names it (and by snapshots of them); the database refuses to remove an extent something references, and the
-janitor reclaims a data extent once nothing does.
+`extent-cleanup` schedule reclaims a data extent once nothing does.
 
 A database row is not enough to rebuild a piece list or inline content from the storage nodes, so every change to either, and every
 attribute change, queues a **manifest record** in the same transaction. Each controller writes queued records to the storage nodes in
@@ -754,7 +758,9 @@ as new pieces of one new data extent (holes stay holes), and commits the new pie
 digests, times, attributes, and content; only the change counter moves, so manifest records of the object never tie. It applies only
 while the row it read is still current, so a concurrent write always wins and the object is queued again. A reader that opened the old
 piece list keeps reading it; its extents are reclaimed with the old row like any replaced version. Rewrites are paced to
-`Files.CompactionMaxBytesPerSecond` per controller (64 MiB at most per commit); 0 turns compaction off.
+`Files.CompactionMaxBytesPerSecond` per controller (64 MiB at most per commit); 0 turns compaction off. Each compaction is a
+`Compaction` job. The queue is in memory, so the hourly `compaction-scan` schedule finds files whose controller stopped before it
+compacted them.
 
 **RESP and S3 on piece lists.** RESP `APPEND` and `SETRANGE` on a string larger than `Files.InlineMaxBytes` write only the new
 bytes, as a range commit: the rest of the value keeps its pieces. They take the data-type engine's path (which rewrites the value)
@@ -833,14 +839,14 @@ wrote it, and the protocol server instance that owns it. In Memory mode the stat
 Each controller holds a lease for its protocol server instances and renews it every third of `Files.LockLeaseSeconds`. When a
 controller stops renewing (it died, or lost the database):
 
-- **SMB**: its opens, locks, oplocks, and leases stop counting as soon as its lease lapses, and the janitor removes them. A controller
+- **SMB**: its opens, locks, oplocks, and leases stop counting as soon as its lease lapses, and the `cluster-cleanup` schedule removes them. A controller
   whose lease lapsed is fenced: it must register again, with no state, before it can record anything.
-- **NFS**: its state is held, still conflicting, until the next janitor pass. The janitor then turns it into reclaim records and starts
+- **NFS**: its state is held, still conflicting, until the next `cluster-cleanup` pass. That pass turns it into reclaim records and starts
   a grace period of `Nfs.GracePeriodSeconds`, during which the clients that held it may reclaim it through any controller, and
-  conflicting I/O from other clients is refused. When the grace period ends the janitor ends it and the records go. A dead controller's
-  NFS state is therefore released after the lock lease plus the grace period (plus at most one janitor interval).
+  conflicting I/O from other clients is refused. When the grace period ends a later pass ends it and the records go. A dead controller's
+  NFS state is therefore released after the lock lease plus the grace period (plus at most one `Cluster.JanitorIntervalSeconds`).
 
-An NFS client whose own lease ends stops conflicting at once, and the janitor removes its state.
+An NFS client whose own lease ends stops conflicting at once, and `cluster-cleanup` removes its state.
 
 ### Unlink while open
 

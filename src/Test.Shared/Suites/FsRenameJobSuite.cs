@@ -530,7 +530,7 @@ namespace Test.Shared.Suites
             JobHostService taker = RenameHost(db, server.Settings!, "rename-taker");
             await using (taker.ConfigureAwait(false))
             {
-                Job? early = await db.Jobs.ClaimAsync(JobKinds.Rename, "rename-taker", lease, ct).ConfigureAwait(false);
+                Job? early = await db.Jobs.ClaimAsync(JobKinds.Rename, "rename-taker", lease, null, ct).ConfigureAwait(false);
                 Check.True(early == null, "a live lease is not taken over");
                 await WaitUntilAsync(async () => await taker.RunPendingAsync(JobKinds.Rename, ct).ConfigureAwait(false) > 0, "taken over after the lease lapsed", ct, TimeSpan.FromSeconds(lease * 3)).ConfigureAwait(false);
             }

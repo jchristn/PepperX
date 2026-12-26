@@ -614,7 +614,7 @@ namespace PepperX.Server.Api.Mcp
             }), async (a, ct) =>
                 Ok(await RequireStorage().Jobs.EnumerateAsync(Page(a, new StorageJobQuery { Kind = ParseEnum<StorageJobKindEnum>("kind", a.Kind), State = ParseEnum<StorageJobStateEnum>("state", a.State) }), ct).ConfigureAwait(false)));
 
-            Reg("pepperx_job_list", "List background jobs of every kind, newest first: Rename (a folder rename's rewrite of stored keys), DeferredDelete (an object unlinked while a file client held it open), ExpirySweep (one pass of the expiry sweep), and the data protection kinds (Repair, Drain, Reprotect, Rebalance, OrphanPurge). Progress is UnitsDone of UnitsTotal in Unit. A Failed job stopped after repeated errors (Error and ErrorCode say why) and needs pepperx_job_retry. Finished jobs are kept for Jobs.RetentionHours.", Schema(new
+            Reg("pepperx_job_list", "List background jobs of every kind, newest first: backups, restores, clones, container and snapshot deletes, folder renames, sweeps, compaction, cleanup and retention passes, and the data protection kinds. pepperx_job_kinds lists them all. Progress is UnitsDone of UnitsTotal in Unit. A Failed job stopped after repeated errors (Error and ErrorCode say why) and needs pepperx_job_retry. Finished jobs are kept for Jobs.RetentionHours.", Schema(new
             {
                 kind = Prop("string", "Only jobs of this kind (pepperx_job_kinds lists them)."),
                 state = EnumProp<JobStateEnum>("Only jobs in this state."),
@@ -633,7 +633,7 @@ namespace PepperX.Server.Api.Mcp
             }, "id"), async (a, ct) =>
                 Ok(await RequireStorage().JobAdmin.ReadAsync(RequireNonEmptyArg(a.Id, "id"), ct).ConfigureAwait(false)));
 
-            Reg("pepperx_job_cancel", "Cancel a background job whose kind allows it. A Rename or DeferredDelete job cannot be cancelled: it would leave its work half done, so it answers Conflict. A Completed or Cancelled job answers Conflict too.", Schema(new
+            Reg("pepperx_job_cancel", "Cancel a background job whose kind allows it. Some kinds cannot be cancelled (Rename, BackupDelete, and others: pepperx_job_kinds says which), because that would leave their work half done; they answer Conflict. A Completed or Cancelled job answers Conflict too.", Schema(new
             {
                 id = Prop("string", "Job identifier (job_...).")
             }, "id"), async (a, ct) =>

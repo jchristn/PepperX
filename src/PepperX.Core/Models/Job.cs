@@ -17,8 +17,8 @@ namespace PepperX.Core.Models
         public string Id { get; set; } = String.Empty;
 
         /// <summary>
-        /// The kind, one of the registry's (<c>GET /v1.0/admin/jobs/kinds</c>), for example <c>Rename</c>, <c>DeferredDelete</c>,
-        /// <c>ExpirySweep</c>, or a storage job kind (<c>Repair</c>, <c>Drain</c>, <c>Reprotect</c>, <c>Rebalance</c>,
+        /// The kind, one of the registry's (<c>GET /v1.0/admin/jobs/kinds</c>), for example <c>Backup</c>, <c>Clone</c>,
+        /// <c>ContainerDelete</c>, or a storage job kind (<c>Repair</c>, <c>Drain</c>, <c>Reprotect</c>, <c>Rebalance</c>,
         /// <c>OrphanPurge</c>). A string, so that a client keeps working when a server adds kinds.
         /// </summary>
         public string Kind { get; set; } = String.Empty;

@@ -9,6 +9,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -23,6 +24,15 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class ClusterSettingsService : IAsyncDisposable
     {
+        #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
+
+        #endregion
+
         #region Private-Members
 
         private static readonly TimeSpan _LookAgain = TimeSpan.FromSeconds(10);
@@ -218,6 +228,7 @@ namespace PepperX.Core.Services
 
         private async Task WatchAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.Register("settings.watch", "Applies the settings of the cluster.", _LookAgain);
             while (!token.IsCancellationRequested)
             {
                 try
@@ -229,6 +240,7 @@ namespace PepperX.Core.Services
                         // One look covers all that came so far.
                     }
                     await SyncAsync(token).ConfigureAwait(false);
+                    live?.Tick();
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -236,6 +248,7 @@ namespace PepperX.Core.Services
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "could not read the settings of the cluster, and will look again: " + ex.Message);
                 }
             }
@@ -243,11 +256,16 @@ namespace PepperX.Core.Services
 
         private async Task ListenAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.RegisterWaiting("settings.listener", "Hears of changed settings of the cluster.");
             while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    await _Methods.ListenAsync(() => _Changed.Release(), token).ConfigureAwait(false);
+                    await _Methods.ListenAsync(() =>
+                    {
+                        live?.Tick();
+                        _Changed.Release();
+                    }, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -255,6 +273,7 @@ namespace PepperX.Core.Services
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Debug(_Header + "lost the notifications of changed settings, connecting again: " + ex.Message);
                     await Task.Delay(_Reconnect, token).ContinueWith(ignored => { }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).ConfigureAwait(false);
                 }

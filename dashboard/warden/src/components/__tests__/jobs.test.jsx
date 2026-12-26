@@ -12,7 +12,8 @@ import '@testing-library/jest-dom/vitest';
 import i18n from '../../i18n/index.js';
 import AppContext from '../../context/AppContext.jsx';
 import ApiClient, { ApiError } from '../../utils/api.js';
-import { jobButtons, jobPercent, openJobCount, scheduleDraft, scheduleTimingRequest, summaryTotals } from '../../utils/jobs.js';
+import resources from '../../i18n/resources.js';
+import { ALL_JOB_KINDS, jobButtons, jobPercent, openJobCount, scheduleDraft, scheduleTimingRequest, summaryTotals } from '../../utils/jobs.js';
 import JobsView from '../../views/JobsView.jsx';
 
 const page = (items) => ({ items, totalCount: items.length });
@@ -87,6 +88,7 @@ const schedule = (fields = {}) => ({
 const LOOPS = [
   { Name: 'jobs.scheduler', State: 'Healthy', ExpectedIntervalMs: 1000, LastTickUtc: '2026-12-25T10:01:59Z', SecondsSinceTick: 1, Ticks: 500, Failures: 0, LastError: null },
   { Name: 'files.handle-lease', State: 'Stalled', ExpectedIntervalMs: 5000, LastTickUtc: '2026-12-25T09:00:00Z', SecondsSinceTick: 3720, Ticks: 20, Failures: 3, LastError: 'lease table locked' },
+  { Name: 'events.listener', State: 'Healthy', ExpectedIntervalMs: 0, LastTickUtc: null, SecondsSinceTick: 90, Ticks: 0, Failures: 0, LastError: null },
 ];
 
 function fakeClient(overrides = {}) {
@@ -292,6 +294,8 @@ describe('Jobs page', () => {
 
   it('shows the liveness loops: state, ticks, failures, and the last error', async () => {
     renderWith(fakeClient());
+    const waiting = (await screen.findByText('events.listener')).closest('tr');
+    expect(within(waiting).getByText('Waits for events')).toBeInTheDocument();
     const stalled = (await screen.findByText('files.handle-lease')).closest('tr');
     expect(within(stalled).getByText('Stalled')).toBeInTheDocument();
     expect(within(stalled).getByText('lease table locked')).toBeInTheDocument();
@@ -309,6 +313,18 @@ describe('Jobs page', () => {
   it('says when the controller has no jobs routes', async () => {
     renderWith(fakeClient({ jobs: vi.fn().mockRejectedValue(new ApiError(404, 'NotFound', 'No matching route.')) }));
     expect(await screen.findByText(/does not answer the jobs routes/)).toBeInTheDocument();
+  });
+});
+
+describe('job catalogs', () => {
+  it('names every kind and unit of the API in every locale', () => {
+    const units = ['keys', 'objects', 'extents', 'backups', 'files', 'reads', 'records', 'shards', 'snapshots', 'uploads', 'values', 'versions'];
+    expect(ALL_JOB_KINDS).toHaveLength(30);
+    for (const [locale, { translation }] of Object.entries(resources)) {
+      for (const kind of ALL_JOB_KINDS) expect(translation.jobs.kind[kind], `${locale} jobs.kind.${kind}`).toBeTruthy();
+      for (const unit of units) expect(translation.jobs.unit[unit], `${locale} jobs.unit.${unit}`).toBeTruthy();
+      expect(translation.jobs.liveness.waits, `${locale} jobs.liveness.waits`).toBeTruthy();
+    }
   });
 });
 

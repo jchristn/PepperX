@@ -7,7 +7,7 @@ namespace PepperX.Sdk.Models
     public class JobQuery : EnumerationQuery
     {
         /// <summary>
-        /// Only jobs of this kind (for example <c>Rename</c>, <c>DeferredDelete</c>, <c>ExpirySweep</c>, <c>Repair</c>).
+        /// Only jobs of this kind (for example <c>Backup</c>, <c>Clone</c>, <c>ContainerDelete</c>, <c>Rename</c>, <c>Repair</c>).
         /// </summary>
         public string? Kind { get; set; } = null;
 

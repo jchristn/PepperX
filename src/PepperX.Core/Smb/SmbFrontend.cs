@@ -13,6 +13,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Enums;
     using PepperX.Core.FileState;
     using PepperX.Core.Events;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -30,6 +31,11 @@ namespace PepperX.Core.Smb
     public sealed class SmbFrontend : IAsyncDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// Longest volume label reported (the container name, cut).
@@ -136,6 +142,7 @@ namespace PepperX.Core.Smb
 
         #region Private-Members
 
+        private LivenessHandle? _Live = null;
         private const string _Header = "[SmbFrontend] ";
         private const string _InstancePrefix = "smb-";
 
@@ -250,9 +257,10 @@ namespace PepperX.Core.Smb
                 throw new InvalidOperationException("SMB could not listen on " + smb.Hostname + ":" + smb.Port + ": " + failure.Message, failure);
             }
 
-            if (Events != null && internals.Available) _Notifier = new SmbChangeNotifier(this, internals, Events, _Logging);
+            if (Events != null && internals.Available) _Notifier = new SmbChangeNotifier(this, internals, Events, _Logging, Liveness);
 
             TimeSpan interval = TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerSecond, _State.InstanceLease.Ticks / _RefreshesPerLease));
+            _Live = Liveness?.Register("smb.refresh", "Loads the SMB shares and accounts again.", interval);
             _RefreshTimer = new Timer(_ => RefreshTick(), null, interval, interval);
             _Logging?.Info(_Header + "SMB listening on " + smb.Hostname + ":" + smb.Port + " (dialects " + smb.MinDialect + " to " + smb.MaxDialect + ", guest "
                 + (smb.AllowGuest ? "on" : "off") + ", " + (await CountAccountsAsync(token).ConfigureAwait(false)) + " accounts)");
@@ -514,9 +522,11 @@ namespace PepperX.Core.Smb
             try
             {
                 await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
+                _Live?.Tick();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                _Live?.Fail(ex.Message);
                 _Logging?.Debug(_Header + "share refresh failed: " + ex.Message);
             }
         }
@@ -526,6 +536,7 @@ namespace PepperX.Core.Smb
             Timer? timer = Interlocked.Exchange(ref _RefreshTimer, null);
             timer?.Dispose();
             Interlocked.Exchange(ref _Notifier, null)?.Dispose();
+            _Live?.Dispose();
             if (crash) _Store.Sever();
             CancellationTokenSource? stop = Interlocked.Exchange(ref _Stop, null);
             Task? run = _RunTask;

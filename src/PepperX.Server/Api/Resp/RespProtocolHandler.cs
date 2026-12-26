@@ -20,6 +20,7 @@ namespace PepperX.Server.Api.Resp
     using PepperX.Core.DataTypes.Parsing;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -142,6 +143,15 @@ namespace PepperX.Server.Api.Resp
                 _MaxBufferedOutputBytes = Math.Clamp(value, 4096, 16777216);
             }
         }
+
+        #endregion
+
+        #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         #endregion
 
@@ -324,6 +334,7 @@ namespace PepperX.Server.Api.Resp
         public void Start()
         {
             _Cts = new CancellationTokenSource();
+            if (_ScriptCluster != null) _ScriptCluster.Liveness = Liveness;
             _ScriptCluster?.Start();
             PepperX.Core.Settings.ProxyProtocolSettings proxy = _RespSettings.ProxyProtocol;
 

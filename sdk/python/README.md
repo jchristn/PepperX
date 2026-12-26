@@ -744,8 +744,7 @@ state, so check `state`. It raises `TimeoutError` after `timeout` seconds, when 
 `enumerate_...` methods return one page and take a query. `iterate_storage_nodes`, `iterate_storage_volumes`,
 `iterate_storage_jobs`, `iterate_jobs`, `iterate_rebalance_moves`, `iterate_unreadable_objects`, and `iterate_orphan_shards` read every page; on the async clients use `async for`.
 
-Every background job, whatever its kind (`Rename`, `DeferredDelete`, `ExpirySweep`, and the storage kinds `Repair`, `Drain`,
-`Reprotect`, `Rebalance`, `OrphanPurge`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
+Every background job, whatever its kind (`Backup`, `Clone`, `ContainerDelete`, `Rename`, and the others of `GET /v1.0/admin/jobs/kinds`), is read through the jobs routes under `/v1.0/admin/jobs` (global administrators only).
 `list_jobs` sends a `JobQuery` (`kind`, `state`, `container`, `tenant_id`, `parent_job_id`, `schedule_id`, and the paging fields) in
 the query string, `enumerate_jobs` sends it as a body, and `iterate_jobs` reads every page. `read_job` reads one (None when there is
 none), `cancel_job` cancels one (409 `Conflict` when its kind cannot be cancelled or it has ended), and `retry_job` queues a `FAILED`

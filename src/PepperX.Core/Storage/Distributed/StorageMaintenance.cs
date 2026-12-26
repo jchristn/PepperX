@@ -11,6 +11,7 @@ namespace PepperX.Core.Storage.Distributed
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -45,6 +46,11 @@ namespace PepperX.Core.Storage.Distributed
             }
         }
 
+        /// <summary>
+        /// Time between two passes of the planner.
+        /// </summary>
+        internal static readonly TimeSpan PassInterval = TimeSpan.FromSeconds(5);
+
         #endregion
 
         #region Private-Members
@@ -55,7 +61,6 @@ namespace PepperX.Core.Storage.Distributed
         private const int _PurgeParallelism = 16;
         private static readonly TimeSpan _Lease = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan _RenewInterval = TimeSpan.FromMinutes(1);
-        private static readonly TimeSpan _PassInterval = TimeSpan.FromSeconds(5);
         private static readonly TimeSpan _IdleInterval = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan _CompareInterval = TimeSpan.FromHours(1);
         private static readonly TimeSpan _PruneInterval = TimeSpan.FromHours(1);
@@ -205,6 +210,7 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task PlanLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = _Cluster.Liveness?.Register("storage.plan", "Plans repairs, drains, and rebalancing on the one controller that leads.", PassInterval);
             IStorageLeadership? leadership = null;
             while (!token.IsCancellationRequested)
             {
@@ -218,6 +224,7 @@ namespace PepperX.Core.Storage.Distributed
                     }
                     if (mayRun) leadership ??= await _Audit.TryLeadAsync(token).ConfigureAwait(false);
                     if (leadership != null) await PassAsync(token).ConfigureAwait(false);
+                    live?.Tick();
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -225,9 +232,10 @@ namespace PepperX.Core.Storage.Distributed
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "could not plan the storage work, trying again: " + ex.Message);
                 }
-                await PauseAsync(_PassInterval, token).ConfigureAwait(false);
+                await PauseAsync(PassInterval, token).ConfigureAwait(false);
             }
             if (leadership != null) await leadership.DisposeAsync().ConfigureAwait(false);
         }
@@ -553,6 +561,7 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task WorkLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = _Cluster.Liveness?.RegisterWaiting("storage.work", "Takes storage jobs and carries them out.");
             List<Task> working = new List<Task>();
             while (!token.IsCancellationRequested)
             {
@@ -562,6 +571,7 @@ namespace PepperX.Core.Storage.Distributed
                     int free = _Cluster.Settings.RunBackgroundJobs ? _Cluster.Settings.RepairConcurrency - working.Count : 0;
                     List<Task> more = free > 0 ? await TakeAsync(free, token).ConfigureAwait(false) : new List<Task>();
                     working.AddRange(more);
+                    live?.Tick();
                     if (working.Count > 0 && working.Count >= _Cluster.Settings.RepairConcurrency) await Task.WhenAny(working).ConfigureAwait(false);
                     else if (more.Count == 0) await _Wake.WaitAsync(_IdleInterval, token).ConfigureAwait(false);
                 }
@@ -571,6 +581,7 @@ namespace PepperX.Core.Storage.Distributed
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "could not take storage work, trying again: " + ex.Message);
                     await PauseAsync(_IdleInterval, token).ConfigureAwait(false);
                 }
@@ -580,17 +591,25 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task RenewLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = _Cluster.Liveness?.Register("storage.renew", "Renews the leases of the storage jobs this controller works on.", _RenewInterval);
             while (!token.IsCancellationRequested)
             {
                 await PauseAsync(_RenewInterval, token).ConfigureAwait(false);
                 List<string> ids = _Active.Keys.ToList();
-                if (ids.Count == 0 || token.IsCancellationRequested) continue;
+                if (token.IsCancellationRequested) return;
+                if (ids.Count == 0)
+                {
+                    live?.Tick();
+                    continue;
+                }
                 try
                 {
                     await _Jobs.RenewAsync(_Cluster.ControllerId, ids, _Lease, token).ConfigureAwait(false);
+                    live?.Tick();
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Debug(_Header + "could not renew storage work: " + ex.Message);
                 }
             }

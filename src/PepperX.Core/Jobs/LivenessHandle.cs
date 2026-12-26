@@ -17,6 +17,7 @@ namespace PepperX.Core.Jobs
         private readonly TimeProvider _Clock;
         private readonly object _Lock = new object();
         private readonly DateTimeOffset _Registered;
+        private TimeSpan _ExpectedInterval;
         private DateTimeOffset? _LastTick = null;
         private long _Ticks = 0;
         private long _Failures = 0;
@@ -38,9 +39,20 @@ namespace PepperX.Core.Jobs
         public string Description { get; }
 
         /// <summary>
-        /// How often the loop expects to tick.
+        /// How often the loop expects to tick; zero when it waits for events. A loop whose setting changes keeps it up to date.
         /// </summary>
-        public TimeSpan ExpectedInterval { get; }
+        public TimeSpan ExpectedInterval
+        {
+            get
+            {
+                lock (_Lock) return _ExpectedInterval;
+            }
+            set
+            {
+                if (value < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(ExpectedInterval));
+                lock (_Lock) _ExpectedInterval = value;
+            }
+        }
 
         #endregion
 
@@ -52,7 +64,7 @@ namespace PepperX.Core.Jobs
             _Clock = clock;
             Name = name;
             Description = description;
-            ExpectedInterval = expectedInterval;
+            _ExpectedInterval = expectedInterval;
             _Registered = clock.GetUtcNow();
         }
 
@@ -112,15 +124,15 @@ namespace PepperX.Core.Jobs
                 TimeSpan since = now - (_LastTick ?? _Registered);
                 LivenessStateEnum state;
                 if (_Stopped) state = LivenessStateEnum.Stopped;
-                else if (since >= ExpectedInterval * _StalledIntervals) state = LivenessStateEnum.Stalled;
-                else if (_LastError != null || (_LastTick.HasValue && since > ExpectedInterval * 2)) state = LivenessStateEnum.Degraded;
+                else if (_ExpectedInterval > TimeSpan.Zero && since >= _ExpectedInterval * _StalledIntervals) state = LivenessStateEnum.Stalled;
+                else if (_LastError != null || (_ExpectedInterval > TimeSpan.Zero && _LastTick.HasValue && since > _ExpectedInterval * 2)) state = LivenessStateEnum.Degraded;
                 else state = LivenessStateEnum.Healthy;
                 return new LivenessLoop
                 {
                     Name = Name,
                     Description = Description,
                     State = state,
-                    ExpectedIntervalMs = (long)ExpectedInterval.TotalMilliseconds,
+                    ExpectedIntervalMs = (long)_ExpectedInterval.TotalMilliseconds,
                     RegisteredUtc = _Registered.UtcDateTime,
                     LastTickUtc = _LastTick?.UtcDateTime,
                     SecondsSinceTick = since.TotalSeconds,

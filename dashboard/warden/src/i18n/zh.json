@@ -2426,7 +2426,7 @@
   },
   "jobs": {
     "title": "作业",
-    "subtitle": "所有控制器上的后台工作：文件夹重命名、延迟删除、过期清扫以及数据保护作业。显示正在运行、等待和失败的作业，启动作业的计划，以及驱动它们的循环。",
+    "subtitle": "所有控制器上的后台工作：备份、克隆、删除、文件夹重命名、清理以及数据保护作业。显示正在运行、等待和失败的作业，启动作业的计划，以及驱动它们的循环。",
     "storageLink": "存储作业",
     "refused": "您的角色不包括管理后台作业。请联系系统管理员。",
     "unsupported": "此控制器不响应作业路由 (/v1.0/admin/jobs)。它运行的是较旧版本的 PepperX。",
@@ -2434,6 +2434,28 @@
       "Rename": "文件夹重命名",
       "DeferredDelete": "延迟删除",
       "ExpirySweep": "过期清扫",
+      "Backup": "备份",
+      "Restore": "恢复",
+      "BackupDelete": "删除备份",
+      "Clone": "克隆",
+      "SnapshotDelete": "删除快照",
+      "ContainerDelete": "删除容器",
+      "TombstoneSweep": "清扫已删除数据",
+      "ShardDelete": "删除分片",
+      "Compaction": "文件压实",
+      "StorageHealth": "存储健康检查",
+      "ClusterCleanup": "集群清理",
+      "HistoryPrune": "请求历史清理",
+      "MultipartExpiry": "分段上传过期",
+      "ExtentCleanup": "区段清理",
+      "UnreferencedFiles": "未引用文件检查",
+      "BackupRetention": "备份保留",
+      "SnapshotSchedule": "计划快照",
+      "SnapshotMaintenance": "快照维护",
+      "VersionRetention": "版本保留",
+      "ManifestPass": "写入清单",
+      "StructuredSnapshotPickup": "结构化值副本",
+      "AnalyticsRetention": "分析数据保留",
       "Repair": "修复",
       "Drain": "排空",
       "Reprotect": "重新保护",
@@ -2443,7 +2465,16 @@
     "unit": {
       "keys": "个键",
       "objects": "个对象",
-      "extents": "个区段"
+      "extents": "个区段",
+      "backups": "个备份",
+      "files": "个文件",
+      "reads": "次读取",
+      "records": "条记录",
+      "shards": "个分片",
+      "snapshots": "个快照",
+      "uploads": "个上传",
+      "values": "个值",
+      "versions": "个版本"
     },
     "summary": {
       "title": "概览",
@@ -2469,7 +2500,7 @@
       "progress": "进度",
       "cancelRequested": "已请求取消",
       "noMatch": "没有符合这些筛选条件的作业。",
-      "empty": "尚无作业。当控制器重命名文件夹、在后台删除、清扫过期对象或保护数据时，作业会显示在这里。",
+      "empty": "尚无作业。当控制器进行备份、克隆、重命名文件夹、在后台删除、清理或保护数据时，作业会显示在这里。",
       "actionsFor": "作业 {{id}} 的操作"
     },
     "detail": {
@@ -2558,7 +2589,7 @@
     },
     "liveness": {
       "title": "活跃状态",
-      "help": "驱动后台工作的循环。停止运转的循环会使其驱动的工作停滞。",
+      "help": "此控制器始终运行的循环。停止运转的循环会使其工作停滞。",
       "name": "循环",
       "state": "状态",
       "states": {
@@ -2574,7 +2605,8 @@
       "ticks": "运转次数",
       "failures": "失败次数",
       "lastError": "最近错误",
-      "empty": "没有已注册的循环。"
+      "empty": "没有已注册的循环。",
+      "waits": "等待事件"
     }
   }
 }

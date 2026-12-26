@@ -42,16 +42,28 @@ namespace PepperX.Core.Jobs
         /// </summary>
         /// <param name="name">Name, unique on the controller (for example <c>files.handle-lease</c>).</param>
         /// <param name="description">What the loop does.</param>
-        /// <param name="expectedInterval">How often the loop expects to tick.</param>
+        /// <param name="expectedInterval">How often the loop expects to tick; zero for one that waits for events.</param>
         /// <returns>The handle the loop ticks through; disposing it marks the loop stopped.</returns>
         public LivenessHandle Register(string name, string description, TimeSpan expectedInterval)
         {
             if (String.IsNullOrEmpty(name)) throw new ArgumentNullException(nameof(name));
-            if (expectedInterval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(expectedInterval));
+            if (expectedInterval < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(expectedInterval));
             LivenessHandle handle = new LivenessHandle(this, name, description ?? String.Empty, expectedInterval, _Clock);
             _Loops[name] = handle;
-            JobTelemetry.TrackLoop(name, () => handle.SecondsSinceTick());
+            if (expectedInterval > TimeSpan.Zero) JobTelemetry.TrackLoop(name, () => handle.SecondsSinceTick());
             return handle;
+        }
+
+        /// <summary>
+        /// Register a loop that waits for events (a notification, a queued message) and has no period: it is healthy however long
+        /// nothing comes, and degraded from a failure until its next good tick.
+        /// </summary>
+        /// <param name="name">Name, unique on the controller.</param>
+        /// <param name="description">What the loop does.</param>
+        /// <returns>The handle the loop ticks through; disposing it marks the loop stopped.</returns>
+        public LivenessHandle RegisterWaiting(string name, string description)
+        {
+            return Register(name, description, TimeSpan.Zero);
         }
 
         /// <summary>

@@ -12,6 +12,7 @@ namespace Test.Shared.Suites
     using System.Threading.Tasks;
     using Npgsql;
     using PepperX.Core.Settings;
+    using PepperX.Core.Storage.Distributed;
     using PepperX.StorageNode.Core.Models;
     using Touchstone.Core;
 
@@ -485,11 +486,21 @@ namespace Test.Shared.Suites
 
             await SendAsync(server, "POST", node + "/retire?confirmDataLoss=true", null, 200, ct).ConfigureAwait(false);
             Check.Equal(unreadable.ToString(), Text(await SendAsync(server, "POST", _Base + "unreadable/enumerate", new { IsLost = true, Container = "data" }, 200, ct).ConfigureAwait(false), "TotalRecords"), "lost objects");
-            // No repair waits for what cannot be repaired.
-            await WaitAsync(server, _Base + "jobs?state=Running", "TotalRecords", "0", ct).ConfigureAwait(false);
-            await Task.Delay(3000, ct).ConfigureAwait(false);
-            foreach (string open in new string[] { "Queued", "Running" }) Check.Equal("0", Text(await GetAsync(server, _Base + "jobs?state=" + open, ct).ConfigureAwait(false), "TotalRecords"), open + " jobs");
-            Check.True(long.Parse(Text(await GetAsync(server, _Base + "jobs", ct).ConfigureAwait(false), "TotalRecords")) <= 1, "no job is made over and over");
+            // No repair waits for what cannot be repaired. The planner looks every few seconds: its first pass after the loss may make one
+            // repair, which finds nothing to do and ends. Once it has, further passes leave no job open and make no other one.
+            await WaitAsync(server, _Base + "jobs?state=Queued", "TotalRecords", "0", ct).ConfigureAwait(false);
+            DateTime planned = DateTime.UtcNow + StorageMaintenance.PassInterval * 1.5;
+            while (DateTime.UtcNow < planned && Text(await GetAsync(server, _Base + "jobs", ct).ConfigureAwait(false), "TotalRecords") == "0") await Task.Delay(100, ct).ConfigureAwait(false);
+            foreach (string open in new string[] { "Queued", "Running" }) await WaitAsync(server, _Base + "jobs?state=" + open, "TotalRecords", "0", ct).ConfigureAwait(false);
+            string made = Text(await GetAsync(server, _Base + "jobs", ct).ConfigureAwait(false), "TotalRecords");
+            Check.True(long.Parse(made) <= 1, "one repair at most: " + made);
+            DateTime passed = DateTime.UtcNow + StorageMaintenance.PassInterval * 2.5;
+            while (DateTime.UtcNow < passed)
+            {
+                foreach (string open in new string[] { "Queued", "Running" }) Check.Equal("0", Text(await GetAsync(server, _Base + "jobs?state=" + open, ct).ConfigureAwait(false), "TotalRecords"), open + " jobs");
+                await Task.Delay(250, ct).ConfigureAwait(false);
+            }
+            Check.Equal(made, Text(await GetAsync(server, _Base + "jobs", ct).ConfigureAwait(false), "TotalRecords"), "no job is made over and over");
 
             foreach (JsonElement item in all) await SendAsync(server, "DELETE", "/v1.0/containers/data/object?key=" + Text(item, "Key"), null, 204, ct).ConfigureAwait(false);
             Check.Equal("0", Text(await GetAsync(server, _Base + "unreadable", ct).ConfigureAwait(false), "TotalRecords"), "deleted objects are no longer listed");

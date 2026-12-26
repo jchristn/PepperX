@@ -7,6 +7,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
 
@@ -45,6 +46,7 @@ namespace PepperX.Core.Services
         private readonly object _Lock = new object();
         private readonly SemaphoreSlim _Signal = new SemaphoreSlim(0, 1);
         private readonly CancellationTokenSource _Stop = new CancellationTokenSource();
+        private readonly LivenessHandle? _Live;
         private readonly Task _Pump;
         private Dictionary<string, HashSet<string>> _Pending = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         private int _PendingCount = 0;
@@ -60,13 +62,15 @@ namespace PepperX.Core.Services
         /// <param name="events">The controller's event bus.</param>
         /// <param name="names">Namespace methods of the metadata driver.</param>
         /// <param name="logging">Logging, or null.</param>
-        internal FolderTimeService(ObjectEventBus events, INamespaceMethods names, LoggingModule? logging = null)
+        /// <param name="liveness">Registry that shows the loop, or null.</param>
+        internal FolderTimeService(ObjectEventBus events, INamespaceMethods names, LoggingModule? logging = null, LivenessRegistry? liveness = null)
         {
             _Events = events ?? throw new ArgumentNullException(nameof(events));
             _Names = names ?? throw new ArgumentNullException(nameof(names));
             _Logging = logging;
             _Observer = Observe;
             _Events.AddObserver(_Observer);
+            _Live = liveness?.RegisterWaiting("files.folder-times", "Moves the times of folders whose names the object protocols change.");
             _Pump = Task.Run(() => PumpAsync(_Stop.Token));
         }
 
@@ -89,6 +93,7 @@ namespace PepperX.Core.Services
             catch (AggregateException)
             {
             }
+            _Live?.Dispose();
             _Stop.Dispose();
             _Signal.Dispose();
         }
@@ -211,12 +216,14 @@ namespace PepperX.Core.Services
                 {
                     await _Names.TouchFoldersAsync(containerId, folders, true, DateTime.UtcNow, CancellationToken.None).ConfigureAwait(false);
                     FileDataTelemetry.RecordFolderTimes(folders.Count);
+                    _Live?.Tick();
                     return;
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     if (attempt < _Attempts) continue;
                     PepperXTelemetry.EventDropped("folder_times_failed");
+                    _Live?.Fail(ex.Message);
                     _Logging?.Debug(_Header + "folder times were not moved: " + ex.GetType().Name + ": " + ex.Message);
                     return;
                 }

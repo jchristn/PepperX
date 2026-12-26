@@ -156,7 +156,8 @@ namespace PepperX.Core.Jobs
             }
             if (!job.Cancellable) throw Conflict("A " + job.Kind + " job cannot be cancelled: it would leave its work half done. It finishes by itself; a Failed one is retried.");
             if (job.State == JobStateEnum.Completed || job.State == JobStateEnum.Cancelled) throw Conflict("Job '" + id + "' is already " + job.State + ".");
-            Job? after = await Require().CancelAsync(id, token).ConfigureAwait(false);
+            Job? after = await Require().CancelAsync(id, _Host.HandlerOf(job.Kind)?.EndsWithWork ?? false, token).ConfigureAwait(false);
+            if (after != null && after.State == JobStateEnum.Queued) _Host.Wake(after.Kind);
             if (after == null) throw new JobNotFoundException(id);
             Describe(after, KindMap());
             return after;
@@ -181,6 +182,8 @@ namespace PepperX.Core.Jobs
             }
             if (job.State != JobStateEnum.Failed)
                 throw Conflict("Job '" + id + "' is " + job.State + "; only a Failed job is retried. A Queued or Running job goes on by itself.");
+            if (KindMap().TryGetValue(job.Kind, out JobKindInfo? info) && !info.Retryable)
+                throw Conflict("A " + job.Kind + " job is not retried: start the operation again. Cancel this job to take it off the list.");
             Job? after = await Require().RetryAsync(id, token).ConfigureAwait(false);
             if (after == null) throw new JobNotFoundException(id);
             _Host.Wake(after.Kind);

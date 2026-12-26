@@ -65,21 +65,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<bool> CreateAsync(Snapshot snapshot, CancellationToken token = default)
         {
             if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.Insert))
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                cmd.Parameters.AddWithValue("id", snapshot.Id);
-                cmd.Parameters.AddWithValue("cid", snapshot.ContainerId);
-                cmd.Parameters.AddWithValue("cname", snapshot.ContainerName);
-                cmd.Parameters.AddWithValue("name", snapshot.Name);
-                cmd.Parameters.Add(Text("desc", snapshot.Description));
-                cmd.Parameters.AddWithValue("state", snapshot.State.ToString());
-                cmd.Parameters.AddWithValue("kind", snapshot.Kind.ToString());
-                cmd.Parameters.Add(Varchar("node", snapshot.NodeId));
-                cmd.Parameters.Add(Time("exp", snapshot.ExpiresUtc));
-                cmd.Parameters.Add(Varchar("sch", snapshot.ScheduleId));
-                cmd.Parameters.AddWithValue("cu", Converters.AsUtc(snapshot.CreatedUtc));
-                object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-                return value != null && value != DBNull.Value;
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.Insert, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", snapshot.Id);
+                    cmd.Parameters.AddWithValue("cid", snapshot.ContainerId);
+                    cmd.Parameters.AddWithValue("cname", snapshot.ContainerName);
+                    cmd.Parameters.AddWithValue("name", snapshot.Name);
+                    cmd.Parameters.Add(Text("desc", snapshot.Description));
+                    cmd.Parameters.AddWithValue("state", snapshot.State.ToString());
+                    cmd.Parameters.AddWithValue("kind", snapshot.Kind.ToString());
+                    cmd.Parameters.Add(Varchar("node", snapshot.NodeId));
+                    cmd.Parameters.Add(Time("exp", snapshot.ExpiresUtc));
+                    cmd.Parameters.Add(Varchar("sch", snapshot.ScheduleId));
+                    cmd.Parameters.AddWithValue("cu", Converters.AsUtc(snapshot.CreatedUtc));
+                    object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    bool inserted = value != null && value != DBNull.Value;
+                    await tx.CommitAsync(token).ConfigureAwait(false);
+                    return inserted;
+                }
             }
         }
 
@@ -242,21 +249,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<Snapshot?> CompleteAsync(Snapshot snapshot, string? manifestLocation, CancellationToken token = default)
         {
             if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.Complete))
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                cmd.Parameters.AddWithValue("id", snapshot.Id);
-                cmd.Parameters.Add(Time("asof", snapshot.AsOfUtc));
-                cmd.Parameters.AddWithValue("oc", snapshot.ObjectCount);
-                cmd.Parameters.AddWithValue("vc", snapshot.VersionCount);
-                cmd.Parameters.AddWithValue("tb", snapshot.TotalBytes);
-                cmd.Parameters.AddWithValue("stall", snapshot.CaptureStallMs);
-                cmd.Parameters.Add(Text("loc", manifestLocation));
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
+                Snapshot? completed = null;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.Complete, connection, tx))
                 {
-                    if (await reader.ReadAsync(token).ConfigureAwait(false)) return ReadSnapshot(reader);
+                    cmd.Parameters.AddWithValue("id", snapshot.Id);
+                    cmd.Parameters.Add(Time("asof", snapshot.AsOfUtc));
+                    cmd.Parameters.AddWithValue("oc", snapshot.ObjectCount);
+                    cmd.Parameters.AddWithValue("vc", snapshot.VersionCount);
+                    cmd.Parameters.AddWithValue("tb", snapshot.TotalBytes);
+                    cmd.Parameters.AddWithValue("stall", snapshot.CaptureStallMs);
+                    cmd.Parameters.Add(Text("loc", manifestLocation));
+                    await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                    {
+                        if (await reader.ReadAsync(token).ConfigureAwait(false)) completed = ReadSnapshot(reader);
+                    }
                 }
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return completed;
             }
-            return null;
         }
 
         /// <inheritdoc />
@@ -313,6 +327,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                 // The row first: a capture that completed meanwhile is Ready, and keeps its entries.
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.Fail, connection, tx))
                 {
@@ -330,16 +345,37 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <inheritdoc />
         public async Task<IReadOnlyList<Extent>?> DeleteAsync(string id, CancellationToken token = default)
         {
+            return (await DeleteCoreAsync(id, null, token).ConfigureAwait(false))?.Released;
+        }
+
+        /// <inheritdoc />
+        public Task<ReleasedDelete?> DeleteAsync(string id, JobCreate job, CancellationToken token = default)
+        {
+            if (job == null) throw new ArgumentNullException(nameof(job));
+            return DeleteCoreAsync(id, job, token);
+        }
+
+        private async Task<ReleasedDelete?> DeleteCoreAsync(string id, JobCreate? job, CancellationToken token)
+        {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
             List<Extent> released = new List<Extent>();
             List<string> ids;
+            JobCreateResult? created = null;
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.HoldNone, connection, tx))
                 {
                     cmd.Parameters.AddWithValue("id", id);
                     if (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is not true) throw new SnapshotInUseException(id);
+                }
+                // The lock says who reads it now; the job says who will go on reading it after a controller died.
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.ReadByClone, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", id);
+                    cmd.Parameters.AddWithValue("self", Jobs.JobFence.Current?.JobId ?? String.Empty);
+                    if (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is true) throw new SnapshotInUseException(id);
                 }
                 ids = await DeleteEntriesAsync(connection, tx, id, token).ConfigureAwait(false);
                 bool found;
@@ -354,12 +390,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await tx.RollbackAsync(token).ConfigureAwait(false);
                     return null;
                 }
+                if (job != null) created = await PostgresqlJobMethods.CreateAsync(connection, tx, job, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
             }
 
             // After the commit, so that a capture that ends meanwhile cannot see the references as still held.
             await ReleaseAsync(ids, released, token).ConfigureAwait(false);
-            return released;
+            return new ReleasedDelete(released, created);
         }
 
         /// <inheritdoc />
@@ -754,16 +791,28 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<bool> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, CancellationToken token = default)
+        public async Task<ReleasedDelete?> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, JobCreate job, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.ClaimRun))
+            ArgumentNullException.ThrowIfNull(job);
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                cmd.Parameters.AddWithValue("id", id);
-                cmd.Parameters.AddWithValue("expected", Converters.AsUtc(expectedNextRunUtc));
-                cmd.Parameters.Add(Time("next", nextRunUtc));
-                object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-                return value != null && value != DBNull.Value;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.ClaimRun, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", id);
+                    cmd.Parameters.AddWithValue("expected", Converters.AsUtc(expectedNextRunUtc));
+                    cmd.Parameters.Add(Time("next", nextRunUtc));
+                    object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    if (value == null || value == DBNull.Value)
+                    {
+                        await tx.RollbackAsync(token).ConfigureAwait(false);
+                        return null;
+                    }
+                }
+                JobCreateResult created = await PostgresqlJobMethods.CreateAsync(connection, tx, job, token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return new ReleasedDelete(Array.Empty<Extent>(), created);
             }
         }
 
@@ -771,12 +820,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task RecordScheduleRunAsync(string id, string? snapshotId, string? error, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.RecordRun))
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                cmd.Parameters.AddWithValue("id", id);
-                cmd.Parameters.Add(Varchar("sid", snapshotId));
-                cmd.Parameters.Add(Text("err", error));
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.RecordRun, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", id);
+                    cmd.Parameters.Add(Varchar("sid", snapshotId));
+                    cmd.Parameters.Add(Text("err", error));
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
             }
         }
 
@@ -788,7 +843,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task CreateCloneAsync(CloneRecord clone, CancellationToken token = default)
         {
             if (clone == null) throw new ArgumentNullException(nameof(clone));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.InsertClone))
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                await InsertCloneAsync(connection, null, clone, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<JobCreateResult?> CreateCloneAsync(CloneRecord clone, JobCreate job, CancellationToken token = default)
+        {
+            if (clone == null) throw new ArgumentNullException(nameof(clone));
+            if (job == null) throw new ArgumentNullException(nameof(job));
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await InsertCloneAsync(connection, tx, clone, token).ConfigureAwait(false);
+                JobCreateResult created = await PostgresqlJobMethods.CreateAsync(connection, tx, job, token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return created;
+            }
+        }
+
+        private static async Task InsertCloneAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, CloneRecord clone, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.InsertClone, connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", clone.ContainerId);
                 cmd.Parameters.AddWithValue("cname", clone.ContainerName);
@@ -825,8 +903,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task UpdateCloneAsync(CloneRecord clone, CancellationToken token = default)
         {
             if (clone == null) throw new ArgumentNullException(nameof(clone));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.UpdateClone))
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.UpdateClone, connection, tx))
             {
+                await Jobs.JobFence.CheckAsync(connection, tx, token).ConfigureAwait(false);
                 cmd.Parameters.AddWithValue("cid", clone.ContainerId);
                 cmd.Parameters.AddWithValue("state", clone.State.ToString());
                 cmd.Parameters.AddWithValue("total", clone.TotalObjects);
@@ -836,6 +917,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.Add(Text("err", clone.Error));
                 cmd.Parameters.Add(Time("done", clone.CompletedUtc));
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
             }
         }
 

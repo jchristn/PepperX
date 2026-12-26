@@ -3057,7 +3057,7 @@
   },
   "jobs": {
     "title": "Aufträge",
-    "subtitle": "Hintergrundarbeit auf allen Controllern: Ordnerumbenennungen, verzögerte Löschungen, Ablaufbereinigungen und die Datenschutzaufträge. Was läuft, was wartet, was fehlgeschlagen ist, die Zeitpläne, die Aufträge starten, und die Schleifen, die sie antreiben.",
+    "subtitle": "Hintergrundarbeit auf allen Controllern: Sicherungen, Klone, Löschungen, Ordnerumbenennungen, Aufräumarbeiten und die Datenschutzaufträge. Was läuft, was wartet, was fehlgeschlagen ist, die Zeitpläne, die Aufträge starten, und die Schleifen, die sie antreiben.",
     "storageLink": "Speicheraufträge",
     "refused": "Ihre Rolle umfasst nicht die Verwaltung von Hintergrundaufträgen. Wenden Sie sich an einen Systemadministrator.",
     "unsupported": "Dieser Controller beantwortet die Auftragsrouten (/v1.0/admin/jobs) nicht. Er läuft mit einer älteren PepperX-Version.",
@@ -3065,6 +3065,28 @@
       "Rename": "Ordnerumbenennung",
       "DeferredDelete": "Verzögertes Löschen",
       "ExpirySweep": "Ablaufbereinigung",
+      "Backup": "Sicherung",
+      "Restore": "Wiederherstellung",
+      "BackupDelete": "Sicherung löschen",
+      "Clone": "Klon",
+      "SnapshotDelete": "Snapshot löschen",
+      "ContainerDelete": "Container löschen",
+      "TombstoneSweep": "Gelöschte Daten bereinigen",
+      "ShardDelete": "Shards löschen",
+      "Compaction": "Dateikomprimierung",
+      "StorageHealth": "Speicherzustand prüfen",
+      "ClusterCleanup": "Cluster aufräumen",
+      "HistoryPrune": "Anfrageverlauf bereinigen",
+      "MultipartExpiry": "Ablauf von Multipart-Uploads",
+      "ExtentCleanup": "Extents bereinigen",
+      "UnreferencedFiles": "Prüfung auf nicht referenzierte Dateien",
+      "BackupRetention": "Aufbewahrung von Sicherungen",
+      "SnapshotSchedule": "Geplanter Snapshot",
+      "SnapshotMaintenance": "Snapshot-Wartung",
+      "VersionRetention": "Aufbewahrung von Versionen",
+      "ManifestPass": "Manifeste schreiben",
+      "StructuredSnapshotPickup": "Kopien strukturierter Werte",
+      "AnalyticsRetention": "Aufbewahrung von Analysedaten",
       "Repair": "Reparatur",
       "Drain": "Entleerung",
       "Reprotect": "Neuer Schutz",
@@ -3074,7 +3096,16 @@
     "unit": {
       "keys": "Schlüssel",
       "objects": "Objekte",
-      "extents": "Extents"
+      "extents": "Extents",
+      "backups": "Sicherungen",
+      "files": "Dateien",
+      "reads": "Lesevorgänge",
+      "records": "Datensätze",
+      "shards": "Shards",
+      "snapshots": "Snapshots",
+      "uploads": "Uploads",
+      "values": "Werte",
+      "versions": "Versionen"
     },
     "summary": {
       "title": "Übersicht",
@@ -3100,7 +3131,7 @@
       "progress": "Fortschritt",
       "cancelRequested": "Abbruch angefordert",
       "noMatch": "Keine Aufträge entsprechen diesen Filtern.",
-      "empty": "Noch keine Aufträge. Aufträge erscheinen hier, wenn ein Controller einen Ordner umbenennt, im Hintergrund löscht, abgelaufene Objekte bereinigt oder Daten schützt.",
+      "empty": "Noch keine Aufträge. Aufträge erscheinen hier, wenn ein Controller sichert, klont, einen Ordner umbenennt, im Hintergrund löscht, aufräumt oder Daten schützt.",
       "actionsFor": "Aktionen für Auftrag {{id}}"
     },
     "detail": {
@@ -3189,7 +3220,7 @@
     },
     "liveness": {
       "title": "Lebendigkeit",
-      "help": "Die Schleifen, die die Hintergrundarbeit antreiben. Eine Schleife, die nicht mehr tickt, hält die Arbeit an, die sie antreibt.",
+      "help": "Die Schleifen, die dieser Controller ständig ausführt. Eine Schleife, die nicht mehr tickt, hält ihre Arbeit an.",
       "name": "Schleife",
       "state": "Zustand",
       "states": {
@@ -3205,7 +3236,8 @@
       "ticks": "Ticks",
       "failures": "Fehlschläge",
       "lastError": "Letzter Fehler",
-      "empty": "Keine Schleifen registriert."
+      "empty": "Keine Schleifen registriert.",
+      "waits": "Wartet auf Ereignisse"
     }
   },
   "exports": {

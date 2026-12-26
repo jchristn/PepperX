@@ -159,6 +159,8 @@ namespace Test.Shared
                     TestTarget.Retarget(FsNamespaceSuite.Build(), TestTargetEnum.Memory, FsNamespaceSuite.MemorySkips),
                     FsRenameJobSuite.Build(),
                     JobFrameworkSuite.Build(),
+                    JobKindsSuite.Build(),
+                    TestTarget.Retarget(JobKindsSuite.BuildShared(), TestTargetEnum.Memory),
                     TestTarget.Retarget(JobFrameworkSuite.Build(), TestTargetEnum.Memory, JobFrameworkSuite.MemorySkips),
                     FsRenameBenchSuite.Build(),
                     ObjectLatencyBenchSuite.Build(),

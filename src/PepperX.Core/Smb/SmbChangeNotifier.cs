@@ -8,6 +8,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
@@ -39,11 +40,12 @@ namespace PepperX.Core.Smb
         /// <param name="internals">Its access to the library's notifications, probed.</param>
         /// <param name="events">The controller's event bus.</param>
         /// <param name="logging">Logging, or null.</param>
-        internal SmbChangeNotifier(SmbFrontend frontend, SmbServerInternals internals, ObjectEventBus events, LoggingModule? logging)
+        /// <param name="liveness">Registry that shows the feed, or null.</param>
+        internal SmbChangeNotifier(SmbFrontend frontend, SmbServerInternals internals, ObjectEventBus events, LoggingModule? logging, LivenessRegistry? liveness)
         {
             _Frontend = frontend ?? throw new ArgumentNullException(nameof(frontend));
             _Internals = internals ?? throw new ArgumentNullException(nameof(internals));
-            _Feed = new ObjectChangeFeed(events, IsWanted, Capture, NotifyAsync, logging);
+            _Feed = new ObjectChangeFeed(events, IsWanted, Capture, NotifyAsync, logging, liveness?.RegisterWaiting("smb.change-feed", "Tells SMB clients that watch folders of changes made elsewhere."));
         }
 
         #endregion

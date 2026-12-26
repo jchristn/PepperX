@@ -87,16 +87,6 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string CountStale = "SELECT count(*) FROM extents WHERE " + Stale + ";";
 
         /// <summary>
-        /// Take the cluster-wide snapshot claim on a dedicated session. Parameter <c>@lock</c> bigint.
-        /// </summary>
-        internal const string TryClaim = "SELECT pg_try_advisory_lock(@lock);";
-
-        /// <summary>
-        /// Release the snapshot claim. Parameter <c>@lock</c> bigint.
-        /// </summary>
-        internal const string ReleaseClaim = "SELECT pg_advisory_unlock(@lock);";
-
-        /// <summary>
         /// Set a restored value's counters and snapshot time. Parameters <c>@mc</c>, <c>@mb</c>, <c>@snap</c>.
         /// </summary>
         internal const string SetRestoredCounters =

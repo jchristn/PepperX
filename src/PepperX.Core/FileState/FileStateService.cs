@@ -8,6 +8,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Database;
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Settings;
     using SyslogLogging;
 
@@ -31,6 +32,11 @@ namespace PepperX.Core.FileState
     public sealed class FileStateService : IAsyncDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// The NFS state store.
@@ -78,6 +84,7 @@ namespace PepperX.Core.FileState
 
         #region Private-Members
 
+        private LivenessHandle? _Live = null;
         private readonly string _Header = "[FileStateService] ";
         private readonly PepperXSettings _Settings;
         private readonly TimeProvider _Clock;
@@ -148,6 +155,8 @@ namespace PepperX.Core.FileState
         public void Start()
         {
             TimeSpan interval = RenewalInterval();
+            _Live = Liveness?.Register("files.state-lease", "Renews this controller's leases on NFS and SMB state.", interval);
+            if (Smb is PostgresqlCifsSharedStateStore shared) shared.Liveness = Liveness;
             _RenewalTimer = new Timer(_ => RenewTick(), null, interval, interval);
         }
 
@@ -235,6 +244,7 @@ namespace PepperX.Core.FileState
         {
             if (Interlocked.Exchange(ref _Disposed, 1) != 0) return;
             _RenewalTimer?.Dispose();
+            _Live?.Dispose();
             _RenewalTimer = null;
             await Nfs.DisposeAsync().ConfigureAwait(false);
             await Smb.DisposeAsync().ConfigureAwait(false);
@@ -258,10 +268,13 @@ namespace PepperX.Core.FileState
                 try
                 {
                     await RenewAsync(CancellationToken.None).ConfigureAwait(false);
+                    _Live?.Tick();
+                    if (_Live != null) _Live.ExpectedInterval = RenewalInterval();
                     _RenewalTimer?.Change(RenewalInterval(), RenewalInterval());
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
+                    _Live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "instance lease renewal failed: " + ex.Message);
                 }
                 finally

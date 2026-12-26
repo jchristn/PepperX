@@ -6,6 +6,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -21,6 +22,7 @@ namespace PepperX.Core.Services
         private readonly IMetadataDatabaseDriver _Db;
         private readonly ObjectDeleteService _Deletes;
         private readonly Container _Target;
+        private readonly Func<BackupObjectRecord, string, bool>? _WasRestored;
         private readonly HashSet<string> _Restored = new HashSet<string>(StringComparer.Ordinal);
 
         #endregion
@@ -33,11 +35,14 @@ namespace PepperX.Core.Services
         /// <param name="db">Database driver.</param>
         /// <param name="deletes">Delete service.</param>
         /// <param name="target">Container that is written.</param>
-        internal HardLinkRestorer(IMetadataDatabaseDriver db, ObjectDeleteService deletes, Container target)
+        /// <param name="wasRestored">For a job, which another controller may finish: whether another name of a record was already
+        /// restored, told from the job's saved progress. Null for an operation that one controller does alone.</param>
+        internal HardLinkRestorer(IMetadataDatabaseDriver db, ObjectDeleteService deletes, Container target, Func<BackupObjectRecord, string, bool>? wasRestored = null)
         {
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Deletes = deletes ?? throw new ArgumentNullException(nameof(deletes));
             _Target = target ?? throw new ArgumentNullException(nameof(target));
+            _WasRestored = wasRestored;
         }
 
         #endregion
@@ -66,6 +71,10 @@ namespace PepperX.Core.Services
             foreach (string name in record.Links)
             {
                 if (_Restored.Contains(name)) return name;
+                if (_WasRestored == null || !_WasRestored(record, name)) continue;
+                // Unless somebody deleted it since.
+                FsEntry? there = await _Db.Namespace.LookupAsync(_Target.Id, name, token).ConfigureAwait(false);
+                if (there != null && there.Kind == FsEntryKindEnum.File) return name;
             }
             if (record.ObjectId <= 0 || !String.Equals(_Target.Id, record.ContainerId, StringComparison.Ordinal)) return null;
             foreach (string name in record.Links)
@@ -110,15 +119,19 @@ namespace PepperX.Core.Services
         /// <param name="source">Existing name.</param>
         /// <param name="name">Key to link.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="removed">Called when the file the key held is gone and the key is not linked yet, or null.</param>
         /// <returns>True when the name was linked; false when it already was.</returns>
-        internal async Task<bool> LinkNameAsync(string source, string name, CancellationToken token)
+        internal async Task<bool> LinkNameAsync(string source, string name, CancellationToken token, Func<Task>? removed = null)
         {
             if (await AreOneObjectAsync(source, name, token).ConfigureAwait(false)) return false;
+            // Before anything is removed for it.
+            if (await _Db.Namespace!.LookupAsync(_Target.Id, source, token).ConfigureAwait(false) == null) throw new InvalidOperationException("the file it is a name of was not restored.");
             FsEntry? existing = await _Db.Namespace!.LookupAsync(_Target.Id, name, token).ConfigureAwait(false);
             if (existing != null)
             {
                 if (existing.Kind == FsEntryKindEnum.Directory) throw new InvalidOperationException("the name is a folder.");
-                await RemoveNameAsync(name, token).ConfigureAwait(false);
+                await JobFence.BeforeRecordAsync(() => RemoveNameAsync(name, token)).ConfigureAwait(false);
+                if (removed != null) await removed().ConfigureAwait(false);
             }
             await _Db.Namespace.LinkAsync(_Target.Id, source, name, token).ConfigureAwait(false);
             return true;

@@ -211,12 +211,12 @@ namespace Test.Shared.Suites
                         await using JobHostService takerHost = Host(stack, "node-b", handler);
                         IJobMethods jobs = stack.Db.Jobs!;
                         Job job = (await takerHost.CreateAsync(handler.Job(3), ct).ConfigureAwait(false)).Job;
-                        Job? held = await jobs.ClaimAsync(handler.Kind, "node-a", _LeaseSeconds, ct).ConfigureAwait(false);
+                        Job? held = await jobs.ClaimAsync(handler.Kind, "node-a", _LeaseSeconds, null, ct).ConfigureAwait(false);
                         Check.True(held != null && held.OwnerNodeId == "node-a", "node A holds the job");
                         long stale = held!.LeaseEpoch;
-                        Check.True(await jobs.ClaimAsync(handler.Kind, "node-b", _LeaseSeconds, ct).ConfigureAwait(false) == null, "a live lease is not taken over");
+                        Check.True(await jobs.ClaimAsync(handler.Kind, "node-b", _LeaseSeconds, null, ct).ConfigureAwait(false) == null, "a live lease is not taken over");
                         Check.True(await jobs.RenewAsync(job.Id, "node-a", stale, _LeaseSeconds, ct).ConfigureAwait(false), "the holder renews");
-                        await WaitUntilAsync(async () => await jobs.ClaimAsync(handler.Kind, "node-b", _LeaseSeconds, ct).ConfigureAwait(false) != null, "taken over after the lease lapsed", ct, TimeSpan.FromSeconds(_LeaseSeconds * 4)).ConfigureAwait(false);
+                        await WaitUntilAsync(async () => await jobs.ClaimAsync(handler.Kind, "node-b", _LeaseSeconds, null, ct).ConfigureAwait(false) != null, "taken over after the lease lapsed", ct, TimeSpan.FromSeconds(_LeaseSeconds * 4)).ConfigureAwait(false);
                         Job taken = await ReadAsync(stack, job.Id, ct).ConfigureAwait(false);
                         Check.Equal("node-b", taken.OwnerNodeId, "node B holds it");
                         Check.True(taken.LeaseEpoch > stale, "a new epoch");
@@ -406,6 +406,17 @@ namespace Test.Shared.Suites
                         LivenessLoop? stopped = registry.Read("test.loop");
                         Check.True(stopped == null || stopped.State == LivenessStateEnum.Stopped, "stopped when disposed");
 
+                        LivenessHandle waiting = registry.RegisterWaiting("test.waiting", "A test loop that waits for events.");
+                        clock.Advance(TimeSpan.FromHours(1));
+                        LivenessLoop idle = registry.Read("test.waiting")!;
+                        Check.Equal(LivenessStateEnum.Healthy, idle.State, "a loop that waits for events is healthy however long nothing comes");
+                        Check.Equal(0L, idle.ExpectedIntervalMs, "and has no interval");
+                        waiting.Fail("lost connection");
+                        Check.Equal(LivenessStateEnum.Degraded, registry.Read("test.waiting")!.State, "degraded after a failure");
+                        waiting.Tick();
+                        Check.Equal(LivenessStateEnum.Healthy, registry.Read("test.waiting")!.State, "healthy when it works again");
+                        waiting.Dispose();
+
                         LivenessRegistry live = new LivenessRegistry();
                         CounterJobHandler handler = new CounterJobHandler(CounterJobHandler.NewKind("Live"));
                         await using (JobHostService host = new JobHostService(stack.Db, stack.Settings, "node-live", live))
@@ -534,6 +545,128 @@ namespace Test.Shared.Suites
                         Check.True(mine != null && mine.Queued == 2, "two queued");
                         Check.True(mine!.LagSeconds >= 0, "a lag");
                         Check.True(summary.Kinds.Exists(k => k.Kind == JobKinds.DeferredDelete), "a registered kind with no jobs is listed");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "RunHere", "A job a request runs is claimed as it is created; its caller gets the first error while the job itself is retried", async (stack, ct) =>
+                    {
+                        Tune(stack.Settings);
+                        string kind = CounterJobHandler.NewKind("Here");
+                        int calls = 0;
+                        await using JobHostService host = new JobHostService(stack.Db, stack.Settings, "node-here");
+                        host.Register(new ServiceJobHandler(new JobKindInfo { Kind = kind }, _ => 1, (context, _) =>
+                        {
+                            if (++calls == 1) throw new InvalidOperationException("first try");
+                            return Task.FromResult(JobStepResult.Done(3));
+                        }));
+                        JobRun failed = await host.RunHereAsync(new JobCreate { Kind = kind, PurposeKey = "one" }, null, ct).ConfigureAwait(false);
+                        Check.True(failed.Error is InvalidOperationException, "the caller gets what the step threw");
+                        Check.Equal(JobStateEnum.Queued, failed.Job.State, "the job is queued again");
+                        await WaitUntilAsync(async () => await host.RunPendingAsync(kind, ct).ConfigureAwait(false) > 0, "retried after its backoff", ct).ConfigureAwait(false);
+                        Check.Equal(JobStateEnum.Completed, (await ReadAsync(stack, failed.Job.Id, ct).ConfigureAwait(false)).State, "and completed by a worker");
+
+                        JobRun run = await host.RunHereAsync(new JobCreate { Kind = kind, PurposeKey = "one" }, null, ct).ConfigureAwait(false);
+                        Job done = run.ThrowUnlessCompleted();
+                        Check.True(done.Id != failed.Job.Id, "a new job");
+                        Check.Equal(1L, done.LeaseEpoch, "claimed once, at creation");
+                        Check.Equal(3L, (await ReadAsync(stack, done.Id, ct).ConfigureAwait(false)).UnitsDone, "units");
+
+                        // Held by another controller: the call waits for its end instead of running it a second time.
+                        int before = calls;
+                        Job held = (await stack.Db.Jobs!.CreateAsync(new JobCreate { Kind = kind, PurposeKey = "two", ClaimNodeId = "node-other", ClaimLeaseSeconds = 60 }, ct).ConfigureAwait(false)).Job;
+                        Check.Equal(JobStateEnum.Running, held.State, "created running");
+                        Check.Equal("node-other", held.OwnerNodeId, "by its creator");
+                        Task<JobRun> waiting = host.RunHereAsync(new JobCreate { Kind = kind, PurposeKey = "two" }, null, ct);
+                        await Task.Delay(300, ct).ConfigureAwait(false);
+                        Check.False(waiting.IsCompleted, "waits for the holder");
+                        Check.True(await stack.Db.Jobs.CompleteAsync(new JobStepSave { JobId = held.Id, NodeId = "node-other", LeaseEpoch = held.LeaseEpoch, LeaseSeconds = 60 }, ct).ConfigureAwait(false), "the holder completes it");
+                        Check.Equal(held.Id, (await waiting.ConfigureAwait(false)).ThrowUnlessCompleted().Id, "and the caller gets that job");
+                        Check.Equal(before, calls, "nothing ran twice");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "Rerun", "Work asked for while its job runs is not lost: the job runs once more, however often it was asked", async (stack, ct) =>
+                    {
+                        Tune(stack.Settings);
+                        string kind = CounterJobHandler.NewKind("Rerun");
+                        int calls = 0;
+                        await using JobHostService host = new JobHostService(stack.Db, stack.Settings, "node-rerun");
+                        host.Register(new ServiceJobHandler(new JobKindInfo { Kind = kind }, _ => 1, async (context, _) =>
+                        {
+                            if (++calls == 1)
+                            {
+                                for (int i = 0; i < 3; i++) Check.False((await host.CreateAsync(new JobCreate { Kind = kind, PurposeKey = "x", Rerun = true }, ct).ConfigureAwait(false)).Created, "one open job");
+                            }
+                            return JobStepResult.Done(1);
+                        }));
+                        await host.CreateAsync(new JobCreate { Kind = kind, PurposeKey = "x", Rerun = true }, ct).ConfigureAwait(false);
+                        await host.RunPendingAsync(kind, ct).ConfigureAwait(false);
+                        await host.RunPendingAsync(kind, ct).ConfigureAwait(false);
+                        Check.Equal(2, calls, "once, and once more");
+                        Check.True(await stack.Db.Jobs!.ReadOpenAsync(kind, "x", ct).ConfigureAwait(false) == null, "then it is over");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "EndsWithWork", "A kind tidies up before its job is Cancelled or Failed; when tidying up fails, the job stays open until it succeeds", async (stack, ct) =>
+                    {
+                        Tune(stack.Settings);
+                        string kind = CounterJobHandler.NewKind("Ends");
+                        List<string> ended = new List<string>();
+                        bool tidy = false;
+                        await using JobHostService host = new JobHostService(stack.Db, stack.Settings, "node-ends");
+                        host.Register(new ServiceJobHandler(new JobKindInfo { Kind = kind, Cancellable = true, Retryable = true }, _ => 1, (context, _) => Task.FromResult(JobStepResult.Fail(new InvalidOperationException("final"))),
+                            (context, state, error, _) =>
+                            {
+                                ended.Add(state + ":" + error);
+                                if (!tidy) throw new System.IO.IOException("cannot tidy up yet");
+                                return Task.CompletedTask;
+                            }));
+                        JobService admin = Admin(stack, host);
+                        Job job = (await host.CreateAsync(new JobCreate { Kind = kind }, ct).ConfigureAwait(false)).Job;
+                        await host.RunPendingAsync(kind, ct).ConfigureAwait(false);
+                        Job open = await ReadAsync(stack, job.Id, ct).ConfigureAwait(false);
+                        Check.Equal(JobStateEnum.Queued, open.State, "not Failed while it is half ended");
+                        Check.True(open.Error!.Contains("cannot tidy up yet", StringComparison.Ordinal), "says why: " + open.Error);
+                        tidy = true;
+                        await WaitUntilAsync(async () =>
+                        {
+                            await host.RunPendingAsync(kind, ct).ConfigureAwait(false);
+                            return (await ReadAsync(stack, job.Id, ct).ConfigureAwait(false)).State == JobStateEnum.Failed;
+                        }, "tried again", ct).ConfigureAwait(false);
+                        Job failed = await ReadAsync(stack, job.Id, ct).ConfigureAwait(false);
+                        Check.Equal(JobStateEnum.Failed, failed.State, "a terminal failure is Failed at its first attempt");
+                        Check.Equal("final", failed.Error, "with the step's error");
+                        Check.Equal("Failed:final,Failed:final", String.Join(",", ended), "tidied up");
+
+                        ended.Clear();
+                        Job queued = (await host.CreateAsync(new JobCreate { Kind = kind }, ct).ConfigureAwait(false)).Job;
+                        Check.Equal(JobStateEnum.Queued, (await admin.CancelAsync(queued.Id, ct).ConfigureAwait(false)).State, "a queued job of such a kind is ended by a worker");
+                        await host.RunPendingAsync(kind, ct).ConfigureAwait(false);
+                        Check.Equal(JobStateEnum.Cancelled, (await ReadAsync(stack, queued.Id, ct).ConfigureAwait(false)).State, "cancelled");
+                        Check.Equal("Cancelled:", String.Join(",", ended), "tidied up, and no step ran");
+                    }),
+
+                    DbTest.StackCase(SuiteId, "ReportCancels", "Progress inside a long step is saved as it goes, and is where the step learns that it was cancelled or taken over", async (stack, ct) =>
+                    {
+                        Tune(stack.Settings);
+                        string kind = CounterJobHandler.NewKind("Report");
+                        await using JobHostService host = new JobHostService(stack.Db, stack.Settings, "node-report");
+                        JobService admin = Admin(stack, host);
+                        long seen = 0;
+                        int reports = 0;
+                        host.Register(new ServiceJobHandler(new JobKindInfo { Kind = kind, Cancellable = true }, _ => 1, async (context, token) =>
+                        {
+                            await context.ReportAsync(4, 10, 40, token).ConfigureAwait(false);
+                            reports++;
+                            Job now = await ReadAsync(stack, context.Job.Id, ct).ConfigureAwait(false);
+                            seen = now.UnitsDone + now.BytesDone + now.UnitsTotal;
+                            await admin.CancelAsync(context.Job.Id, ct).ConfigureAwait(false);
+                            await context.ReportAsync(1, null, 0, token).ConfigureAwait(false);
+                            reports++;
+                            return JobStepResult.Done(0);
+                        }));
+                        Job job = (await host.CreateAsync(new JobCreate { Kind = kind }, ct).ConfigureAwait(false)).Job;
+                        await host.RunPendingAsync(kind, ct).ConfigureAwait(false);
+                        Check.Equal(54L, seen, "4 of 10 units and 40 bytes, seen during the step");
+                        Check.Equal(1, reports, "stopped by the second report");
+                        Check.Equal(JobStateEnum.Cancelled, (await ReadAsync(stack, job.Id, ct).ConfigureAwait(false)).State, "cancelled inside the step");
                     })
                 });
         }
@@ -573,7 +706,7 @@ namespace Test.Shared.Suites
         private static async Task<string> CompleteOneAsync(IJobMethods jobs, string kind, CancellationToken ct)
         {
             string id = (await jobs.CreateAsync(new JobCreate { Kind = kind }, ct).ConfigureAwait(false)).Job.Id;
-            Job claimed = (await jobs.ClaimAsync(kind, "node-keep", _LeaseSeconds, ct).ConfigureAwait(false))!;
+            Job claimed = (await jobs.ClaimAsync(kind, "node-keep", _LeaseSeconds, null, ct).ConfigureAwait(false))!;
             Check.True(await jobs.CompleteAsync(new JobStepSave { JobId = id, NodeId = "node-keep", LeaseEpoch = claimed.LeaseEpoch, LeaseSeconds = _LeaseSeconds }, ct).ConfigureAwait(false), "completed");
             return id;
         }
