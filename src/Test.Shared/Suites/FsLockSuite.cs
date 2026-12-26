@@ -51,6 +51,7 @@ namespace Test.Shared.Suites
         {
             { "ReservationColumns", "Memory mode keeps the library's own records; there are no reservation rows" },
             { "NfsGraceCountsNlm", "Memory mode has one controller, and its state ends with it: there is nothing to reclaim" },
+            { "NfsClientLapsesBeforeNode", "Memory mode has one controller, and its state ends with it: there is nothing to reclaim" },
             { "ServerWiring", "Two controllers sharing state exist only in Durable mode" }
         };
 
@@ -79,6 +80,7 @@ namespace Test.Shared.Suites
                     Case("NfsGraceReclaim", "A dead controller's NFS state is reclaimed through another controller in the grace period", NfsGraceReclaimAsync),
                     Case("NfsNodeDeathReleases", "A dead controller's NFS state is released after the lease plus the grace period", NfsNodeDeathReleasesAsync),
                     Case("NfsGraceCountsNlm", "Grace starts without the janitor, and an NFSv4.1 client that finishes reclaiming does not end it for an NLM client", NfsGraceCountsNlmAsync),
+                    Case("NfsClientLapsesBeforeNode", "The lock of a client whose lease ends shortly before its dead controller's is held for reclaim", NfsClientLapsesBeforeNodeAsync),
                     Case("SmbCompareAndSwap", "SMB file state round-trips between controllers and replaces by version", SmbCompareAndSwapAsync),
                     Case("SmbLockIdentity", "A failed SMB LOCK can take back the lock objects it added", SmbLockIdentityAsync),
                     Case("SmbDetachMark", "A lost SMB connection's open is marked detached; a released one does not come back", SmbDetachMarkAsync),
@@ -483,6 +485,26 @@ namespace Test.Shared.Suites
             // OpenNFS ends the grace period when RECLAIM_COMPLETE leaves nobody with anything to reclaim.
             Check.Equal(1, await nodes.B.Nfs.CompleteReclaimAsync(identity, ct), "the NLM client is still to reclaim after the NFSv4.1 client has finished");
             Check.True(await nodes.B.Nfs.HasReclaimableConflictAsync(file, "bystander", NfsStateIoKind.Write, 0, 1, nodes.Clock.GetUtcNow(), ct), "and its lock is protected");
+        }
+
+        private static async Task NfsClientLapsesBeforeNodeAsync(FsStateNodes nodes, CancellationToken ct)
+        {
+            // The client renewed last a little before the controller did, and the controller died: both leases end, the client's first.
+            await RegisterNfsAsync(nodes, ct);
+            string file = NewFile();
+            string ca = await ClientAsync(nodes.A.Nfs, "early", _InstanceA, In(nodes, FsStateNodes.LeaseSeconds - 10), ct);
+            string cb = await ClientAsync(nodes.B.Nfs, "other", _InstanceB, In(nodes, 6000), ct);
+            Check.True((await nodes.A.Nfs.TryAcquireLockAsync(Lock(file, ca, _InstanceA, "p", 0, 0, true), NfsStateConflictScope.AllInstances, nodes.Clock.GetUtcNow(), ct)).Granted, "A's client locks the file");
+
+            await nodes.AdvanceAsync(TimeSpan.FromSeconds(FsStateNodes.LeaseSeconds - 5), _OnlyB, _None, ct);
+            DateTimeOffset between = nodes.Clock.GetUtcNow();
+            Check.False((await nodes.B.Nfs.TryAcquireLockAsync(Lock(file, cb, _InstanceB, "p", 0, 0, true), NfsStateConflictScope.AllInstances, between, ct)).Granted, "between the client's lapse and the controller's, the lock is not given away");
+            Check.Equal(0, (await nodes.B.Nfs.RemoveExpiredClientsAsync(between, ct)).Count, "and the client is not removed");
+
+            await nodes.AdvanceAsync(TimeSpan.FromSeconds(10), _OnlyB, _None, ct);
+            Check.False((await nodes.B.Nfs.TryAcquireLockAsync(Lock(file, cb, _InstanceB, "p", 0, 0, true), NfsStateConflictScope.AllInstances, nodes.Clock.GetUtcNow(), ct)).Granted, "nor after the controller's lapse, before the grace period");
+            Check.Equal(1, await nodes.B.FailLapsedNfsInstancesAsync(ct), "the grace period begins");
+            Check.True(await nodes.B.Nfs.HasReclaimableConflictAsync(file, "bystander", NfsStateIoKind.Write, 0, 1, nodes.Clock.GetUtcNow(), ct), "and protects the lock");
         }
 
         private static OpenCifsSharedOpen SmbOpen(string instanceId, uint access, uint share)

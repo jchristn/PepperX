@@ -34,7 +34,7 @@ namespace PepperX.Core.FileState
         private const string _LiveNfsClient =
             "NOT EXISTS (SELECT 1 FROM fs_clients c LEFT JOIN fs_state_instances i ON i.protocol = 'Nfs' AND i.instance_id = c.instance_id " +
             "WHERE c.client_key = {0}.client_key AND c.expires_utc IS NOT NULL AND c.expires_utc <= @now " +
-            "AND NOT (i.instance_id IS NOT NULL AND i.expires_utc <= @now AND c.expires_utc > i.expires_utc))";
+            "AND NOT " + FileStateSql.HeldByInstance + ")";
 
         private const string _LiveSmbInstance =
             "EXISTS (SELECT 1 FROM fs_state_instances i WHERE i.protocol = 'Smb' AND i.instance_id = {0}.instance_id AND i.expires_utc > @now)";

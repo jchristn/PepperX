@@ -39,6 +39,14 @@ namespace PepperX.Core.FileState
         /// </summary>
         internal const string Channel = "pepperx_fs_state";
 
+        /// <summary>
+        /// Whether NFS client <c>c</c>, whose lease has ended, still counts because of its instance <c>i</c> (left joined): the client
+        /// was live when the instance last renewed its own lease, so the instance may have failed before it could renew the client.
+        /// An instance's last renewal is its expiry less its lease. A live instance settles the question at its next renewal.
+        /// </summary>
+        internal const string HeldByInstance =
+            "(i.instance_id IS NOT NULL AND c.expires_utc > i.expires_utc - make_interval(secs => i.lease_ms / 1000.0))";
+
         #endregion
 
         #region Internal-Methods

@@ -261,7 +261,7 @@ namespace PepperX.Core.FileState
             HashSet<string> capturedClients = new HashSet<string>(StringComparer.Ordinal);
             Dictionary<string, string> identityByClient = new Dictionary<string, string>(StringComparer.Ordinal);
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT c.client_key, c.identity, (c.expires_utc IS NULL OR c.expires_utc > @now OR (i.instance_id IS NOT NULL AND i.expires_utc <= @now AND c.expires_utc > i.expires_utc)) " +
+                "SELECT c.client_key, c.identity, (c.expires_utc IS NULL OR c.expires_utc > @now OR " + FileStateSql.HeldByInstance + ") " +
                 "FROM fs_clients c LEFT JOIN fs_state_instances i ON i.protocol = @p AND i.instance_id = c.instance_id WHERE c.instance_id = ANY(@ids);", connection, tx))
             {
                 FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);

@@ -184,6 +184,8 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   `NFS4ERR_GRACE`). The failed node's clients may reclaim exactly the locks they held, through any node. When it ends,
   whatever was not reclaimed is released. It ends early once every client has said it is done, which only v4.1 and v4.2
   clients do: a v3 or v4.0 client with something to reclaim keeps it going to the end.
+- **A client's own lease:** an NFSv4 client that goes silent loses its state when its lease ends. Because its node may be the one
+  that failed, other nodes keep that state until the node's next lease renewal, up to a third of `Files.LockLeaseSeconds` more.
 - **Restarts:** a node that restarts while it still has state begins a grace period for its own clients.
 - **A lapsed lease:** a node that runs but cannot reach the database for as long as its lease loses it too. When it notices, at
   its next renewal, it logs a warning, closes its NFS connections, and starts its listeners again, so its clients reclaim their

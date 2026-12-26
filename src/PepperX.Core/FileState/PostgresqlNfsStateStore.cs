@@ -18,8 +18,9 @@ namespace PepperX.Core.FileState
     /// <remarks>
     /// <para>
     /// Liveness. A record counts in conflict checks while its client is live: the client has no record (NLM), or its lease has
-    /// not ended, or the instance that owns it has failed (its lease lapsed) while the client was still live, in which case
-    /// the record is held until the janitor hands it to a grace period (<see cref="BeginGraceAsync"/>). This is what makes a
+    /// not ended, or it was live when the instance that owns it last renewed its own lease. The instance may have failed since
+    /// then, and the client may be waiting for it; so the record is held until the instance renews and shows that it is there and
+    /// the client is not, or until the janitor hands it to a grace period (<see cref="BeginGraceAsync"/>). This is what makes a
     /// failed controller's locks last for <c>Files.LockLeaseSeconds</c> plus <c>Nfs.GracePeriodSeconds</c>.
     /// </para>
     /// <para>
@@ -238,7 +239,7 @@ namespace PepperX.Core.FileState
                 // A client of a failed instance is held for the janitor's grace capture, not removed here.
                 await using (NpgsqlCommand cmd = new NpgsqlCommand(
                     "DELETE FROM fs_clients c WHERE c.expires_utc IS NOT NULL AND c.expires_utc <= @now AND NOT EXISTS (" +
-                    "  SELECT 1 FROM fs_state_instances i WHERE i.protocol = @p AND i.instance_id = c.instance_id AND i.expires_utc <= @now AND c.expires_utc > i.expires_utc) " +
+                    "  SELECT 1 FROM fs_state_instances i WHERE i.protocol = @p AND i.instance_id = c.instance_id AND " + FileStateSql.HeldByInstance + ") " +
                     "RETURNING c.client_key, c.identity, c.instance_id, c.client_protocol, c.expires_utc;", connection, tx))
                 {
                     FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
@@ -271,7 +272,7 @@ namespace PepperX.Core.FileState
                 "LEFT JOIN fs_state_instances i ON i.protocol = s.protocol AND i.instance_id = s.instance_id " +
                 "LEFT JOIN fs_clients c ON s.protocol = @nfs AND c.client_key = o.client_key " +
                 "WHERE ((s.container_id = @cid AND s.object_id = @oid) OR s.file_match = @m) AND " + denied + " AND COALESCE(o.client_key, '') <> @c " +
-                "AND CASE WHEN s.protocol = @nfs THEN c.expires_utc IS NULL OR c.expires_utc > @now OR (i.expires_utc <= @now AND c.expires_utc > i.expires_utc) " +
+                "AND CASE WHEN s.protocol = @nfs THEN c.expires_utc IS NULL OR c.expires_utc > @now OR " + FileStateSql.HeldByInstance + " " +
                 "ELSE i.expires_utc > @now AND (s.access_read OR s.access_write OR s.access_delete) END LIMIT 1;"))
             {
                 FileStateSql.AddText(cmd, "nfs", FileStateSql.Nfs);
@@ -425,7 +426,7 @@ namespace PepperX.Core.FileState
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
                 "SELECT c.client_key FROM fs_clients c LEFT JOIN fs_state_instances i ON i.protocol = @p AND i.instance_id = c.instance_id " +
                 "WHERE c.client_key = ANY(@keys) AND c.expires_utc IS NOT NULL AND c.expires_utc <= @now " +
-                "AND NOT (i.instance_id IS NOT NULL AND i.expires_utc <= @now AND c.expires_utc > i.expires_utc);", connection, tx))
+                "AND NOT " + FileStateSql.HeldByInstance + ";", connection, tx))
             {
                 FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
                 FileStateSql.AddTextArray(cmd, "keys", keys);
