@@ -63,11 +63,12 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "LeaseLost", "A Warden whose lease ended closes its SMB connections, registers under a new name, and serves again", LeaseLostAsync, null, durable),
                     new TestCaseDescriptor(_SuiteId, "Notifications", "A client that watches a folder hears of changes made over REST, by another connection, through another Warden, and at a node; clients of another tenant or without the right to read do not", NotificationsAsync, null, durable),
                     new TestCaseDescriptor(_SuiteId, "RecordedOnce", "A lock, a refused lock, and an unlock through Warden are recorded once by Warden and once by the node, and the node's gauges count what Warden's clients hold", RecordedOnceAsync, null, durable),
-                    new TestCaseDescriptor(_SuiteId, "SizesDuringFlush", "Asking either Warden for a file while a client's writes are being committed gives the size with the writes, never the one before", SizesDuringFlushAsync)
+                    new TestCaseDescriptor(_SuiteId, "SizesDuringFlush", "Asking either Warden for a file while a client's writes are being committed gives the size with the writes, never the one before", SizesDuringFlushAsync),
+                    new TestCaseDescriptor(_SuiteId, "HoldRelease", "An administrator of the tenant, and a system administrator over REST, WebSockets, and MCP, lists and releases what a client of another Warden holds; other tenants and roles cannot; every release is audited", HoldReleaseAsync)
                 });
         }
 
-        private static async Task<WardenSmbStateSetup> SetupAsync(CancellationToken ct, int nodes = 2)
+        private static async Task<WardenSmbStateSetup> SetupAsync(CancellationToken ct, int nodes = 2, bool everySurface = false)
         {
             WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct, o =>
             {
@@ -75,6 +76,8 @@ namespace Test.Shared.Suites.Warden
                 bool durable = TestTarget.Current == TestTargetEnum.Durable;
                 o.NodeCount = durable ? nodes : 1;
                 o.Cluster = durable;
+                o.Websockets = everySurface;
+                o.McpHttp = everySurface;
                 o.ConfigureNode = s =>
                 {
                     s.Files.LockLeaseSeconds = _LeaseSeconds;
@@ -100,6 +103,110 @@ namespace Test.Shared.Suites.Warden
             {
                 await f.DisposeAsync().ConfigureAwait(false);
                 throw;
+            }
+        }
+
+        private static async Task HoldReleaseAsync(CancellationToken ct)
+        {
+            await using (WardenSmbStateSetup s = await SetupAsync(ct, 2, true).ConfigureAwait(false))
+            {
+                WardenHarness h = s.Fixture.Harness;
+                WardenHoldApi api = new WardenHoldApi(h, s.Tenant.Id);
+                Dictionary<string, string> admin = WardenHarness.Headers(s.Admin);
+                string systemToken = await h.AdminTokenAsync(ct).ConfigureAwait(false);
+                Dictionary<string, string> system = WardenHarness.Bearer(systemToken, null);
+                Tenant other = await h.TenantAsync("smb-b", ct).ConfigureAwait(false);
+                CredentialSecret stranger = await h.CredentialAsync(other.Id, "admin@smb-b.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                Dictionary<string, string> foreign = WardenHarness.Headers(stranger);
+                WardenHoldApi others = new WardenHoldApi(h, other.Id);
+
+                await using SmbTestClient a = await s.FirstAsync(s.Admin, ct).ConfigureAwait(false);
+                await using SmbTestClient b = await s.SecondAsync(s.Editor, ct).ConfigureAwait(false);
+                OpenCifsClientOpenHandle hb = await b.OpenAsync("k", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                await b.Connection.LockAsync(hb, new Smb2LockElement[] { new Smb2LockElement { Offset = 0, Length = 4, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct).ConfigureAwait(false);
+
+                List<System.Text.Json.JsonElement> holds = await api.ListAsync(admin, String.Empty, ct).ConfigureAwait(false);
+                Check.Equal(2, holds.Count, "an open and a lock: " + String.Join(" ", holds.Select(x => x.GetRawText())));
+                System.Text.Json.JsonElement held = holds.Single(x => String.Equals(WardenHoldApi.Text(x, "kind"), "lock", StringComparison.OrdinalIgnoreCase));
+                System.Text.Json.JsonElement open = holds.Single(x => String.Equals(WardenHoldApi.Text(x, "kind"), "open", StringComparison.OrdinalIgnoreCase));
+                Check.Equal("open", WardenHoldApi.Text(open, "container"), "the tenant's name of the container, not the node's");
+                Check.Equal("k", WardenHoldApi.Text(open, "path"), "path");
+                Check.True(WardenHoldApi.Text(open, "clientName").Contains("127.0.0.1", StringComparison.Ordinal), "the client behind Warden, not Warden: " + open.GetRawText());
+                string lockId = WardenHoldApi.Text(held, "id");
+                string openId = WardenHoldApi.Text(open, "id");
+                string client = WardenHoldApi.Text(open, "clientId");
+
+                Dictionary<string, string> editor = WardenHarness.Headers(s.Editor);
+                await api.CallAsync(editor, String.Empty, null, 403, "an editor cannot list", ct).ConfigureAwait(false);
+                await api.CallAsync(editor, "/release", new { Id = lockId }, 403, "or release, not even its own", ct).ConfigureAwait(false);
+                await api.CallAsync(foreign, String.Empty, null, 404, "another tenant's administrator does not see the tenant", ct).ConfigureAwait(false);
+                await api.CallAsync(foreign, "/release", new { Id = lockId }, 404, "or release in it", ct).ConfigureAwait(false);
+                Check.Equal(0, (await others.ListAsync(foreign, String.Empty, ct).ConfigureAwait(false)).Count, "a tenant without containers sees nothing");
+                await others.CallAsync(foreign, "/release", new { Id = lockId }, 404, "the ID of another tenant's lock is unknown in its own", ct).ConfigureAwait(false);
+                await others.CallAsync(foreign, "/release", new { ClientId = client }, 404, "and so is the client", ct).ConfigureAwait(false);
+                await others.CallAsync(foreign, "/release", new { ClientId = client, Containers = new string[] { s.BackendName, "open" } }, 404, "whatever containers it names", ct).ConfigureAwait(false);
+                foreach (Dictionary<string, string> refused in new Dictionary<string, string>[] { admin, foreign, editor })
+                {
+                    WardenRestReply list = await h.RestAsync(HttpMethod.Get, "/v1.0/admin/files/holds", refused, null, ct).ConfigureAwait(false);
+                    Check.Equal(403, list.Status, "the nodes' list is for system administrators: " + list);
+                    WardenRestReply release = await h.RestAsync(HttpMethod.Post, "/v1.0/admin/files/holds/release", refused, "{\"Id\":\"" + lockId + "\"}", ct).ConfigureAwait(false);
+                    Check.Equal(403, release.Status, "and so is the release: " + release);
+                }
+
+                await api.CallAsync(admin, "/release", new { }, 400, "neither an ID nor a client", ct).ConfigureAwait(false);
+                Check.Equal(2, (await api.ListAsync(admin, String.Empty, ct).ConfigureAwait(false)).Count, "nothing was released so far");
+
+                await api.ReleaseAsync(admin, new { Id = lockId, Reason = "ticket 7" }, 1, "the lock", ct).ConfigureAwait(false);
+                AuditRecord record = (await api.AuditedAsync(s.Tenant.Id, "ticket 7", 1, ct).ConfigureAwait(false))[0];
+                Check.True(record.StatusDescription!.Contains("open/k", StringComparison.Ordinal) && record.StatusDescription.Contains("1 released", StringComparison.Ordinal), "what was released: " + record.StatusDescription);
+                Check.Equal(s.Admin.Credential.Id, record.PrincipalId, "and by whom");
+                OpenCifsClientOpenHandle ha = await a.OpenAsync("k", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                await a.Connection.LockAsync(ha, new Smb2LockElement[] { new Smb2LockElement { Offset = 0, Length = 4, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } }, ct).ConfigureAwait(false);
+                await FsHoldSuite.ExpectAsync(() => b.Connection.LockAsync(hb, new Smb2LockElement[] { new Smb2LockElement { Offset = 0, Length = 4, Flags = Smb2LockFlags.Unlock } }, ct), NtStatus.RangeNotLocked, "Warden B's memory let the lock go").ConfigureAwait(false);
+                await a.Connection.CloseAsync(ha, false, ct).ConfigureAwait(false);
+
+                await api.ReleaseAsync(admin, new { ClientId = client }, 1, "all of the client", ct).ConfigureAwait(false);
+                await FsHoldSuite.ExpectAsync(() => b.Connection.WriteAsync(hb, new byte[1], 0, ct), NtStatus.FileClosed, "Warden B closed the open").ConfigureAwait(false);
+                Check.Equal(0, (await api.ListAsync(admin, String.Empty, ct).ConfigureAwait(false)).Count, "nothing is held");
+
+                // The system administrator, over the nodes' own operations.
+                for (int i = 0; i < 3; i++)
+                {
+                    await b.OpenAsync("system" + i, SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Create, ct).ConfigureAwait(false);
+                }
+
+                WardenRestReply all = await h.RestAsync(HttpMethod.Get, "/v1.0/admin/files/holds?protocol=Smb", system, null, ct).ConfigureAwait(false);
+                Check.Equal(200, all.Status, "a system administrator lists: " + all);
+                List<System.Text.Json.JsonElement> listed = all.Json().RootElement.GetProperty("Objects").EnumerateArray().ToList();
+                Check.Equal(3, listed.Count, "three opens: " + all);
+                Check.True(listed.All(x => WardenHoldApi.Text(x, "Container") == s.BackendName), "with the nodes' names");
+                string[] ids = listed.Select(x => WardenHoldApi.Text(x, "Id")).ToArray();
+                WardenRestReply rest = await h.RestAsync(HttpMethod.Post, "/v1.0/admin/files/holds/release", system, "{\"Id\":\"" + ids[0] + "\",\"Reason\":\"rest\"}", ct).ConfigureAwait(false);
+                Check.Equal(200, rest.Status, "REST: " + rest);
+                Check.Equal(1, rest.Json().RootElement.GetProperty("Released").GetInt32(), "REST: " + rest);
+                await using (WardenWsClient ws = await h.WebsocketAsync(WardenHarness.Bearer(systemToken, s.Tenant.Id), ct).ConfigureAwait(false))
+                {
+                    string answer = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"FileHoldRelease\",\"Body\":{\"Id\":\"" + ids[1] + "\",\"Reason\":\"websocket\"}}", ct).ConfigureAwait(false);
+                    Check.True(answer.Contains("\"Released\":1", StringComparison.Ordinal), "WebSocket: " + answer);
+                }
+
+                WardenMcpHttpClient mcp = h.Mcp(system);
+                await mcp.InitializeAsync(ct).ConfigureAwait(false);
+                WardenRestReply tool = await mcp.CallAsync("pepperx_file_hold_release", "{\"id\":\"" + ids[2] + "\",\"reason\":\"mcp\"}", ct).ConfigureAwait(false);
+                Check.False(WardenMcpHttpClient.Failed(tool), "MCP: " + tool);
+                Check.Equal(0, (await api.ListAsync(admin, String.Empty, ct).ConfigureAwait(false)).Count, "all three are released");
+                for (int i = 0; i < 3; i++) await api.AuditedAsync(null, ids[i], 1, ct).ConfigureAwait(false);
+                await api.AuditedAsync(null, String.Empty, 5, ct).ConfigureAwait(false);
+
+                WardenMcpHttpClient tenantMcp = h.Mcp(admin);
+                await tenantMcp.InitializeAsync(ct).ConfigureAwait(false);
+                WardenRestReply hidden = await tenantMcp.CallAsync("pepperx_file_hold_list", "{}", ct).ConfigureAwait(false);
+                Check.True(WardenMcpHttpClient.Failed(hidden), "a tenant administrator has no such tool: " + hidden);
+                await using (WardenWsClient ws = await h.WebsocketAsync(admin, ct).ConfigureAwait(false))
+                {
+                    string answer = await ws.RequestAsync("{\"RequestId\":\"$id\",\"Operation\":\"FileHoldEnumerate\",\"Body\":{}}", ct).ConfigureAwait(false);
+                    Check.True(answer.Contains("403", StringComparison.Ordinal), "nor the WebSocket operation: " + answer);
+                }
             }
         }
 

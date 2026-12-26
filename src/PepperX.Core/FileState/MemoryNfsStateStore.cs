@@ -2,12 +2,14 @@ namespace PepperX.Core.FileState
 {
     using System;
     using System.Collections.Generic;
+    using System.Runtime.CompilerServices;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server.Delegations;
     using OpenCIFS.Server;
     using OpenNFS.Server.State;
     using PepperX.Core.Enums;
+    using PepperX.Core.Models;
 
     /// <summary>
     /// <see cref="IClusterNfsStateStore"/> for Memory mode (FILE_PROTOCOLS_PLAN.md F6): the OpenNFS
@@ -60,6 +62,10 @@ namespace PepperX.Core.FileState
         private readonly Dictionary<string, Dictionary<string, NfsStateOpen>> _Opens = new Dictionary<string, Dictionary<string, NfsStateOpen>>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _OpenFiles = new Dictionary<string, string>(StringComparer.Ordinal);
         private volatile bool _HasOpens = false;
+        // Since when opens and lock ranges are held, and the record of each client with the time it was last renewed.
+        private readonly ConditionalWeakTable<NfsStateOpen, StrongBox<DateTimeOffset>> _OpenSince = new ConditionalWeakTable<NfsStateOpen, StrongBox<DateTimeOffset>>();
+        private readonly ConditionalWeakTable<NfsStateLock, StrongBox<DateTimeOffset>> _LockSince = new ConditionalWeakTable<NfsStateLock, StrongBox<DateTimeOffset>>();
+        private readonly Dictionary<string, KeyValuePair<NfsStateClient, DateTimeOffset>> _ClientSeen = new Dictionary<string, KeyValuePair<NfsStateClient, DateTimeOffset>>(StringComparer.Ordinal);
         private readonly HashSet<string> _Recalls = new HashSet<string>(StringComparer.Ordinal);
         private const int _MaxInstanceIdLength = 256;
 
@@ -265,6 +271,7 @@ namespace PepperX.Core.FileState
             lock (_Lock)
             {
                 _Clients[client.ClientKey] = client.ExpiresUtc;
+                _ClientSeen[client.ClientKey] = new KeyValuePair<NfsStateClient, DateTimeOffset>(client, _Clock.GetUtcNow());
             }
             return _Inner.UpsertClientAsync(client, cancellationToken);
         }
@@ -291,6 +298,7 @@ namespace PepperX.Core.FileState
                 PruneOpens(clientKey, null);
                 PruneLocks(clientKey, null);
                 _Clients.Remove(clientKey);
+                _ClientSeen.Remove(clientKey);
             }
         }
 
@@ -312,6 +320,7 @@ namespace PepperX.Core.FileState
                     PruneOpens(client.ClientKey, null);
                     PruneLocks(client.ClientKey, null);
                     _Clients.Remove(client.ClientKey);
+                    _ClientSeen.Remove(client.ClientKey);
                 }
             }
             return removed;
@@ -541,7 +550,11 @@ namespace PepperX.Core.FileState
                             if (String.Equals(range.InstanceId, id, StringComparison.Ordinal)) _Reclaimable.Add(range);
                         }
                     }
-                    foreach (string client in ClientsOf(id)) _Clients.Remove(client);
+                    foreach (string client in ClientsOf(id))
+                    {
+                        _Clients.Remove(client);
+                        _ClientSeen.Remove(client);
+                    }
                     PruneDelegations(null, id);
                     PruneOpens(null, id);
                     PruneLocks(null, id);
@@ -580,6 +593,48 @@ namespace PepperX.Core.FileState
         public Task<int> CompleteReclaimAsync(string identity, CancellationToken cancellationToken)
         {
             return _Inner.CompleteReclaimAsync(identity, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task<List<FileHoldRecord>> ListHoldsAsync(FileHoldFilter filter, DateTimeOffset now, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(filter);
+            List<FileHoldRecord> holds = new List<FileHoldRecord>();
+            lock (_Lock)
+            {
+                foreach (Dictionary<string, NfsStateOpen> file in _Opens.Values)
+                {
+                    foreach (NfsStateOpen open in file.Values)
+                    {
+                        FileStateObjectReference? target = FileKeyResolver?.Invoke(open.FileKey);
+                        if (!filter.Takes(open.ClientKey, target?.ContainerId)) continue;
+                        FileHoldRecord hold = Describe(FileHoldRecord.Of(open, target), now);
+                        if (_OpenSince.TryGetValue(open, out StrongBox<DateTimeOffset>? since)) hold.SinceUtc = since.Value;
+                        holds.Add(hold);
+                    }
+                }
+
+                Dictionary<string, FileHoldRecord> owners = new Dictionary<string, FileHoldRecord>(StringComparer.Ordinal);
+                foreach (List<NfsStateLock> file in _Held.Values)
+                {
+                    foreach (NfsStateLock range in file)
+                    {
+                        FileStateObjectReference? target = FileKeyResolver?.Invoke(range.FileKey);
+                        if (!filter.Takes(range.ClientKey, target?.ContainerId)) continue;
+                        FileHoldRecord hold = FileHoldRecord.Of(range, target);
+                        DateTimeOffset since = _LockSince.TryGetValue(range, out StrongBox<DateTimeOffset>? changed) ? changed.Value : now;
+                        if (!owners.TryGetValue(hold.Id, out FileHoldRecord? known))
+                        {
+                            owners[hold.Id] = known = Describe(hold, now);
+                            known.SinceUtc = since;
+                            holds.Add(known);
+                        }
+                        if (since > known.SinceUtc) known.SinceUtc = since;
+                        known.Ranges.Add(new FileStateRange { Offset = range.Range.Offset, Length = range.Range.Length, Exclusive = range.Exclusive });
+                    }
+                }
+            }
+            return Task.FromResult(holds);
         }
 
         /// <inheritdoc />
@@ -764,6 +819,21 @@ namespace PepperX.Core.FileState
 
         #region Private-Methods
 
+        // The caller holds the lock.
+        private FileHoldRecord Describe(FileHoldRecord hold, DateTimeOffset now)
+        {
+            hold.NodeId = NodeId;
+            hold.InstanceLive = _Instances.TryGetValue(hold.InstanceId, out FileStateInstanceLease? lease) && lease.ExpiresUtc > now;
+            if (_ClientSeen.TryGetValue(hold.ClientKey, out KeyValuePair<NfsStateClient, DateTimeOffset> seen))
+            {
+                hold.ClientProtocol = seen.Key.Protocol;
+                hold.Identity = seen.Key.Identity;
+                hold.LastSeenUtc = seen.Value;
+                hold.ExpiresUtc = seen.Key.ExpiresUtc;
+            }
+            return hold;
+        }
+
         // Client keys are instance|client. The caller holds the lock.
         private List<string> ClientsOf(string instanceId)
         {
@@ -830,7 +900,9 @@ namespace PepperX.Core.FileState
             {
                 if (!_OpenFiles.TryGetValue(openKey, out string? match)) return;
                 NfsStateOpen was = _Opens[match][openKey];
-                _Opens[match][openKey] = new NfsStateOpen(openKey, was.FileKey, was.ClientKey, was.OwnerKey, was.InstanceId, shareAccess, shareDeny);
+                NfsStateOpen now = new NfsStateOpen(openKey, was.FileKey, was.ClientKey, was.OwnerKey, was.InstanceId, shareAccess, shareDeny);
+                if (_OpenSince.TryGetValue(was, out StrongBox<DateTimeOffset>? since)) _OpenSince.TryAdd(now, since);
+                _Opens[match][openKey] = now;
             }
         }
 
@@ -857,7 +929,10 @@ namespace PepperX.Core.FileState
             {
                 ForgetOpen(open.OpenKey);
                 if (!_Opens.TryGetValue(match, out Dictionary<string, NfsStateOpen>? file)) _Opens[match] = file = new Dictionary<string, NfsStateOpen>(StringComparer.Ordinal);
+                StrongBox<DateTimeOffset> since = file.TryGetValue(open.OpenKey, out NfsStateOpen? was) && _OpenSince.TryGetValue(was, out StrongBox<DateTimeOffset>? before)
+                    ? before : new StrongBox<DateTimeOffset>(_Clock.GetUtcNow());
                 file[open.OpenKey] = open;
+                _OpenSince.TryAdd(open, since);
                 _OpenFiles[open.OpenKey] = match;
                 _HasOpens = true;
             }
@@ -939,7 +1014,10 @@ namespace PepperX.Core.FileState
                 if (!_Held.TryGetValue(match, out all)) all = new List<NfsStateLock>();
                 List<NfsStateLock> own = all.FindAll(l => l.IsSameOwner(range));
                 all.RemoveAll(l => l.IsSameOwner(range));
-                all.AddRange(held ? NfsLockRanges.With(own, range) : NfsLockRanges.Without(own, range));
+                List<NfsStateLock> kept = held ? NfsLockRanges.With(own, range) : NfsLockRanges.Without(own, range);
+                StrongBox<DateTimeOffset> now = new StrongBox<DateTimeOffset>(_Clock.GetUtcNow());
+                foreach (NfsStateLock part in kept) _LockSince.AddOrUpdate(part, now);
+                all.AddRange(kept);
                 if (all.Count > 0) _Held[match] = all;
                 else _Held.Remove(match);
             }

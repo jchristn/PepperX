@@ -14,6 +14,11 @@ namespace PepperX.Core.FileState
         /// </summary>
         internal OpenCifsSharedFileKey? Refused { get; set; } = null;
 
+        /// <summary>
+        /// Who sent the CREATE, or null when it is not known yet.
+        /// </summary>
+        internal string? ClientName { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

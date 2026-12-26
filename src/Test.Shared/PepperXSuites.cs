@@ -30,6 +30,8 @@ namespace Test.Shared
                     VersioningStructuredMemorySuite.Build(),
                     FsLockSuite.Build(),
                     TestTarget.Retarget(FsLockSuite.Build(), TestTargetEnum.Memory, FsLockSuite.MemorySkips),
+                    FsHoldSuite.Build(),
+                    TestTarget.Retarget(FsHoldSuite.Build(), TestTargetEnum.Memory, FsHoldSuite.MemorySkips),
                     FsStateInstanceSuite.Build(),
                     TestTarget.Retarget(FsStateInstanceSuite.Build(), TestTargetEnum.Memory),
                     SmbNodeSuite.Build(),

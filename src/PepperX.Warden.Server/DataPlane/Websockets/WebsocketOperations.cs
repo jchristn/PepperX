@@ -92,6 +92,13 @@ namespace PepperX.Warden.Server.DataPlane.Websockets
                 AuthorizationDecision system = await Surface.AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
                 if (!system.IsPermitted) return Answer(state, Surface.Denied(state, context, scope, system), null);
                 state.AcceptedAudit = StorageChanges.NodeRecord(context, scope.RequestType, WebsocketEnvelope.StringOf(request.Key));
+                if (FileHoldAudit.IsRelease(scope.RequestType))
+                {
+                    JsonObject? release = request.BodyObject();
+                    if (release == null) return BadRequest("Body must be an object with an Id or a ClientId.");
+                    state.AcceptedAudit = FileHoldAudit.Record(context, release);
+                }
+
                 return WebsocketDispatch.Send(WebsocketEnvelope.Canonical(request, request.Container), Pending(request, state, RestRewriteModeEnum.None));
             }
 

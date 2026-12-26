@@ -453,6 +453,12 @@ namespace PepperX.Server.Api.Websockets
                 return await new WsFileOperations(Files, _Serializer, _Settings.MaxMessageBytes).DispatchAsync(request, ct).ConfigureAwait(false);
             }
 
+            if (WsFileHoldOperations.Handles(request.Operation))
+            {
+                if (Files == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "The filesystem API is not available on this node.");
+                return await new WsFileHoldOperations(Files, _Serializer).DispatchAsync(request, ct).ConfigureAwait(false);
+            }
+
             if (WsNfsExportOperations.Handles(request.Operation))
             {
                 if (NfsExports == null) return Fail(request.RequestId, ApiErrorEnum.NotImplemented, 501, "NFS export management is not available on this node.");

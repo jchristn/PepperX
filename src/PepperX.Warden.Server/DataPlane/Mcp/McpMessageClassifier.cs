@@ -110,6 +110,14 @@ namespace PepperX.Warden.Server.DataPlane.Mcp
             {
                 AuthorizationDecision system = await AuthorizeAsync(context, scope, null, token).ConfigureAwait(false);
                 if (!system.IsPermitted) return Router.Denied(message, context, scope, system);
+                if (FileHoldAudit.IsRelease(scope.RequestType))
+                {
+                    // Recorded when it is forwarded, without the node's status, like the permanent delete of a version.
+                    await state.TakeSlotAsync(token).ConfigureAwait(false);
+                    state.AcceptedAudit = FileHoldAudit.Record(context, message.Arguments!);
+                    _Surface.AuditAccepted(state, null);
+                }
+
                 return McpOutcome.Send(McpReplyPlanEnum.None);
             }
 

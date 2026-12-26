@@ -1,6 +1,7 @@
 namespace PepperX.Core.FileState
 {
     using System;
+    using System.Net;
     using System.Threading;
     using OpenCIFS.Protocol;
     using OpenCIFS.Server;
@@ -38,6 +39,29 @@ namespace PepperX.Core.FileState
         public static bool IsCreate()
         {
             return _Mark.Value != null;
+        }
+
+        /// <summary>
+        /// Note who sent the CREATE the calling flow serves, for the people who read the list of open files.
+        /// </summary>
+        /// <param name="user">User name.</param>
+        /// <param name="address">Address it connected from, or null.</param>
+        public static void NameClient(string? user, IPAddress? address)
+        {
+            CifsStateFlowMark? mark = _Mark.Value;
+            if (mark == null || mark.ClientName != null) return;
+            if (address != null && address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+            string name = String.IsNullOrEmpty(user) ? String.Empty : user;
+            mark.ClientName = address == null ? name : name + "@" + address;
+        }
+
+        /// <summary>
+        /// Who sent the CREATE the calling flow serves, or null.
+        /// </summary>
+        /// <returns>User and address.</returns>
+        public static string? ClientName()
+        {
+            return _Mark.Value?.ClientName;
         }
 
         /// <summary>

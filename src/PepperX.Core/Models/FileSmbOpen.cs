@@ -61,6 +61,11 @@ namespace PepperX.Core.Models
         /// </summary>
         public bool IsBreaking { get; set; } = false;
 
+        /// <summary>
+        /// Who opened the file, user and address, for the list of open files; at most 512 characters. Null in answers.
+        /// </summary>
+        public string? ClientName { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

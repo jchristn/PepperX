@@ -34,7 +34,7 @@ namespace PepperX.Core.FileState
     /// reclaim it; when the grace period ends, the janitor ends it and the records go.
     /// </para>
     /// </remarks>
-    public sealed class FileStateService : IAsyncDisposable
+    public sealed partial class FileStateService : IAsyncDisposable
     {
         #region Public-Members
 
@@ -132,8 +132,9 @@ namespace PepperX.Core.FileState
         /// <param name="clock">Clock; null for the system clock.</param>
         /// <param name="logging">Logging module, or null.</param>
         /// <param name="owners">Instances of servers outside the cluster, or null.</param>
+        /// <param name="orders">Orders to release what a client holds; null to keep them in this process.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public FileStateService(IClusterNfsStateStore nfs, IClusterCifsStateStore smb, PepperXSettings settings, bool isClusterWide, TimeProvider? clock = null, LoggingModule? logging = null, IFileStateOwnerStore? owners = null)
+        public FileStateService(IClusterNfsStateStore nfs, IClusterCifsStateStore smb, PepperXSettings settings, bool isClusterWide, TimeProvider? clock = null, LoggingModule? logging = null, IFileStateOwnerStore? owners = null, IFileHoldOrderStore? orders = null)
         {
             Nfs = nfs ?? throw new ArgumentNullException(nameof(nfs));
             Smb = smb ?? throw new ArgumentNullException(nameof(smb));
@@ -141,6 +142,7 @@ namespace PepperX.Core.FileState
             NodeId = nfs.NodeId;
             IsClusterWide = isClusterWide;
             Owners = owners;
+            Orders = orders ?? new MemoryFileHoldOrderStore();
             Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
             _Clock = clock ?? TimeProvider.System;
             _Logging = logging;
@@ -166,7 +168,7 @@ namespace PepperX.Core.FileState
             {
                 PostgresqlNfsStateStore nfs = new PostgresqlNfsStateStore(postgres.DataSource, nodeId, clock);
                 PostgresqlCifsSharedStateStore smb = new PostgresqlCifsSharedStateStore(postgres.DataSource, postgres.Events, nodeId, clock, logging);
-                return new FileStateService(nfs, smb, settings, true, clock, logging, new PostgresqlFileStateOwnerStore(postgres.DataSource, clock));
+                return new FileStateService(nfs, smb, settings, true, clock, logging, new PostgresqlFileStateOwnerStore(postgres.DataSource, clock), new PostgresqlFileHoldOrderStore(postgres.DataSource, clock));
             }
             MemoryNfsStateStore memoryNfs = new MemoryNfsStateStore(nodeId, clock);
             MemoryCifsSharedStateStore memorySmb = new MemoryCifsSharedStateStore(nodeId, clock);
@@ -198,6 +200,7 @@ namespace PepperX.Core.FileState
             _Live = Liveness?.Register("files.state-lease", "Renews this controller's leases on NFS and SMB state.", interval);
             if (Smb is PostgresqlCifsSharedStateStore shared) shared.Liveness = Liveness;
             _RenewalTimer = new Timer(_ => RenewTick(), null, interval, interval);
+            if (IsClusterWide) _OrderTimer = new Timer(_ => OrderTick(), null, _OrderInterval, _OrderInterval);
         }
 
         /// <summary>
@@ -315,6 +318,7 @@ namespace PepperX.Core.FileState
             if (smbExpired.Count > 0) _Logging?.Warn(_Header + "SMB instance lease lapsed for " + String.Join(", ", smbExpired) + "; its opens, locks, oplocks, and leases were released");
 
             if (Owners != null) await Owners.PurgeAsync(now.Subtract(_ItemRetention), now.Subtract(_InstanceRetention), token).ConfigureAwait(false);
+            await Orders.PurgeAsync(now.Subtract(_ItemRetention), token).ConfigureAwait(false);
             result.BreakRequestsPurged = await Smb.PurgeBreakRequestsAsync(TimeSpan.FromSeconds(_Settings.Files.LockLeaseSeconds * _BreakRequestRetentionLeases), token).ConfigureAwait(false);
             return result;
         }
@@ -337,6 +341,7 @@ namespace PepperX.Core.FileState
         {
             if (Interlocked.Exchange(ref _Disposed, 1) != 0) return;
             _RenewalTimer?.Dispose();
+            _OrderTimer?.Dispose();
             _Live?.Dispose();
             _RenewalTimer = null;
             if (_Memory != null)

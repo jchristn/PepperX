@@ -14,6 +14,7 @@ namespace PepperX.Core.Nfs
     using OpenNFS.Server.State;
     using PepperX.Core.Database;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.Enums;
     using PepperX.Core.FileState;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -25,7 +26,7 @@ namespace PepperX.Core.Nfs
     /// file state (FP5), an rpcbind for NFSv3 clients, and an optional PROXY protocol relay. Started when
     /// <c>Nfs.Enabled</c> is true; every setting needs a restart.
     /// </summary>
-    public sealed class NfsFrontend : IAsyncDisposable
+    public sealed class NfsFrontend : IAsyncDisposable, IFileHoldReleaser
     {
         #region Public-Members
 
@@ -113,6 +114,7 @@ namespace PepperX.Core.Nfs
         private readonly LoggingModule? _Logging;
         private readonly NfsConnectionCounter _Connections = new NfsConnectionCounter();
         private OpenNfsServerApplication? _App;
+        private NfsStateRevoker? _Revoker = null;
         private NfsProxyRelay? _Relay;
         private NfsRpcBindListener? _RpcBind;
 
@@ -198,6 +200,24 @@ namespace PepperX.Core.Nfs
             return new FileStateObjectReference(value.Substring(0, slash), objectId);
         }
 
+        /// <inheritdoc />
+        public async Task<string?> ReleaseAsync(FileHoldRecord hold, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(hold);
+            if (NfsStateRevoker.IsInMemory(hold))
+            {
+                NfsStateRevoker? revoker = _Revoker;
+                if (revoker == null) return "This node cannot release what an NFSv4 client holds: its NFS server is starting, or its OpenNFS version has no way to.";
+                if (hold.Kind == FileHoldKindEnum.Open)
+                {
+                    List<KeyValuePair<string, string>> locksGone = await revoker.RevokeOpenAsync(hold.OpenKey!, token).ConfigureAwait(false);
+                    if (locksGone.Count > 0) await _FileState.ReleaseLocksOfOpenAsync(hold, locksGone, token).ConfigureAwait(false);
+                }
+                else await revoker.RevokeLocksAsync(hold.ClientKey, hold.Lock!.Owner.OwnerHandle, hold.Lock.FileKey, token).ConfigureAwait(false);
+            }
+            return await _FileState.ReleaseInStoreAsync(hold, token).ConfigureAwait(false);
+        }
+
         /// <summary>
         /// Stop the listeners. Uncommitted writes stay in the file data path, which commits them when it is disposed.
         /// </summary>
@@ -270,6 +290,8 @@ namespace PepperX.Core.Nfs
 
         private async Task StopListenersAsync()
         {
+            _FileState.RemoveReleaser(_NodeId);
+            _Revoker = null;
             if (_Relay != null)
             {
                 await _Relay.DisposeAsync().ConfigureAwait(false);
@@ -381,6 +403,9 @@ namespace PepperX.Core.Nfs
             };
             _App = builder.BuildApplication(app);
             await _App.StartAsync(token).ConfigureAwait(false);
+            _Revoker = NfsStateRevoker.Find(_App, nfs.EnableV40, nfs.EnableV41 || nfs.EnableV42, out string? missing);
+            if (missing != null) _Logging?.Warn(_Header + "this OpenNFS version does not let an administrator release what an NFSv4 client holds: " + missing);
+            _FileState.AddReleaser(_NodeId, this);
 
             Port = nfs.Port;
             MountPort = nfs.EnableV3 ? nfs.MountPort : 0;

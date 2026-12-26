@@ -62,7 +62,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "LeaseLost", "A Warden whose lease ended starts its NFS server again and serves", LeaseLostAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "Isolation", "A client of another tenant or principal that uses the same client name, lock owner, and NFSv4 client ID neither shares nor releases a lock", IsolationAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "NlmRelease", "NLM locks are released when the client restarts, when its principal loses the right to lock, and when it is silent and does not answer; a client that answers keeps them", NlmReleaseAsync, null, skip),
-                    new TestCaseDescriptor(_SuiteId, "RecordedOnce", "Opens, locks, refusals, unlocks, and closes through Warden are recorded once by Warden and once by the node, and the node's gauges count what Warden's clients hold", RecordedOnceAsync, null, skip)
+                    new TestCaseDescriptor(_SuiteId, "RecordedOnce", "Opens, locks, refusals, unlocks, and closes through Warden are recorded once by Warden and once by the node, and the node's gauges count what Warden's clients hold", RecordedOnceAsync, null, skip),
+                    new TestCaseDescriptor(_SuiteId, "HoldRelease", "The administrator of a tenant releases the NLM lock and the NFSv4 state of a client of the other Warden, whose memory lets them go; another tenant with the same client name keeps its own", HoldReleaseAsync, null, skip)
                 });
         }
 
@@ -117,6 +118,70 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 Check.True(await TestWait.UntilAsync(() => s.Warden(0).Nfs!.StateCount + s.Warden(1).Nfs!.StateCount == 0, ct, _Limit).ConfigureAwait(false), "nothing is left");
+            }
+        }
+
+        private static async Task HoldReleaseAsync(CancellationToken ct)
+        {
+            await using (WardenNfsStateSetup s = await WardenNfsStateSetup.StartAsync(2, true, ct).ConfigureAwait(false))
+            {
+                WardenHarness h = s.Fixture.Harness;
+                WardenHoldApi api = new WardenHoldApi(h, s.Tenant.Id);
+                Dictionary<string, string> admin = WardenHarness.Headers(s.Admin);
+                await using NfsLockClient a = await s.LocksAsync(0, s.AdminCertificate, ct).ConfigureAwait(false);
+                await using (NfsLockClient gone = await s.LocksAsync(1, s.EditorCertificate, ct).ConfigureAwait(false))
+                {
+                    await GrantedAsync(gone, s.Handle, "vanished", 0, 5, "NLM through Warden B", ct).ConfigureAwait(false);
+                }
+
+                await DeniedAsync(a, s.Handle, "waiting", 0, 5, "held for a client that is gone", ct).ConfigureAwait(false);
+                List<System.Text.Json.JsonElement> holds = await api.ListAsync(admin, String.Empty, ct).ConfigureAwait(false);
+                Check.Equal(1, holds.Count, "one lock");
+                Check.Equal("vanished", WardenHoldApi.Text(holds[0], "clientName"), "client name: " + holds[0].GetRawText());
+                Check.Equal("nfs3", WardenHoldApi.Text(holds[0], "clientProtocol"), "protocol");
+                Check.Equal("open", WardenHoldApi.Text(holds[0], "container"), "the tenant's name of the container");
+
+                Tenant other = await h.TenantAsync("nfs-b", ct).ConfigureAwait(false);
+                CredentialSecret stranger = await h.CredentialAsync(other.Id, "admin@nfs-b.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                await s.OfferAsync(other, stranger, ct).ConfigureAwait(false);
+                WardenHoldApi others = new WardenHoldApi(h, other.Id);
+                Check.Equal(0, (await others.ListAsync(WardenHarness.Headers(stranger), String.Empty, ct).ConfigureAwait(false)).Count, "another tenant sees nothing of it");
+                await others.CallAsync(WardenHarness.Headers(stranger), "/release", new { Id = WardenHoldApi.Text(holds[0], "id") }, 404, "and cannot release it", ct).ConfigureAwait(false);
+
+                await api.ReleaseAsync(admin, new { Id = WardenHoldApi.Text(holds[0], "id"), Reason = "nlm" }, 1, "the NLM lock", ct).ConfigureAwait(false);
+                await api.AuditedAsync(s.Tenant.Id, "nlm", 1, ct).ConfigureAwait(false);
+                await GrantedAsync(a, s.Handle, "waiting", 0, 5, "another client gets it", ct).ConfigureAwait(false);
+                await using (NfsLockClient back = await s.LocksAsync(1, s.EditorCertificate, ct).ConfigureAwait(false))
+                {
+                    await UnlockedAsync(back, s.Handle, "vanished", 0, 5, ct).ConfigureAwait(false);
+                    await DeniedAsync(back, s.Handle, "vanished", 0, 5, "the client that comes back", ct).ConfigureAwait(false);
+                }
+
+                await UnlockedAsync(a, s.Handle, "waiting", 0, 0, ct).ConfigureAwait(false);
+
+                await using NfsTestMount ma = await s.MountAsync(0, s.AdminCertificate, ct).ConfigureAwait(false);
+                await using NfsTestMount mb = await s.MountAsync(1, s.EditorCertificate, ct).ConfigureAwait(false);
+                NfsV40TestClient ca = await NfsV40TestClient.StartAsync(ma.Client, "four-a", "open", ct).ConfigureAwait(false);
+                NfsV40TestClient cb = await NfsV40TestClient.StartAsync(mb.Client, "four-b", "open", ct).ConfigureAwait(false);
+                OpenNfsV40StateId oa = await OpenedAsync(ca, OpenNfsV40ShareDeny.None, "NFSv4 through Warden A", ct).ConfigureAwait(false);
+                OpenNfsV40StateId ob = await OpenedAsync(cb, OpenNfsV40ShareDeny.None, "NFSv4 through Warden B", ct).ConfigureAwait(false);
+                OpenNfsV40LockResult lb = await cb.LockAsync(s.Handle, ob, 0, 5, ct).ConfigureAwait(false);
+                Check.Equal(OpenNfsV40Status.Ok, lb.Status, "LOCK through Warden B");
+                Check.Equal(OpenNfsV40Status.Denied, (await ca.LockAsync(s.Handle, oa, 0, 5, ct).ConfigureAwait(false)).Status, "LOCK through Warden A");
+                holds = await api.ListAsync(admin, "?kind=Lock", ct).ConfigureAwait(false);
+                Check.Equal(1, holds.Count, "one NFSv4 lock");
+                Check.Equal("four-b", WardenHoldApi.Text(holds[0], "clientName"), "client name: " + holds[0].GetRawText());
+                await api.ReleaseAsync(admin, new { ClientId = WardenHoldApi.Text(holds[0], "clientId") }, 2, "the open and the lock of the client", ct).ConfigureAwait(false);
+                Check.Equal(OpenNfsV40Status.BadStateId, (await cb.UnlockAsync(s.Handle, lb.StateId!, 0, 5, ct).ConfigureAwait(false)).Status, "Warden B's memory let the lock go");
+                Check.Equal(OpenNfsV40Status.BadStateId, await cb.CloseAsync(s.Handle, ob, ct).ConfigureAwait(false), "and the open");
+                OpenNfsV40LockResult la = await ca.LockAsync(s.Handle, oa, 0, 5, ct).ConfigureAwait(false);
+                Check.Equal(OpenNfsV40Status.Ok, la.Status, "Warden A's client gets the lock");
+                holds = await api.ListAsync(admin, String.Empty, ct).ConfigureAwait(false);
+                Check.True(holds.Count == 2 && holds.TrueForAll(x => WardenHoldApi.Text(x, "clientName") == "four-a"), "only its state is left");
+                System.Text.Json.JsonElement opened = holds.Find(x => String.Equals(WardenHoldApi.Text(x, "kind"), "open", StringComparison.OrdinalIgnoreCase));
+                await api.ReleaseAsync(admin, new { Id = WardenHoldApi.Text(opened, "id") }, 1, "its open", ct).ConfigureAwait(false);
+                Check.Equal(0, (await api.ListAsync(admin, String.Empty, ct).ConfigureAwait(false)).Count, "whose lock went with it");
+                await GrantedAsync(a, s.Handle, "waiting", 0, 5, "the range is free", ct).ConfigureAwait(false);
             }
         }
 

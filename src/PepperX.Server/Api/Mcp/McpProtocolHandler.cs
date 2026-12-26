@@ -242,6 +242,7 @@ namespace PepperX.Server.Api.Mcp
             RegisterStorageTools();
             RegisterMemoryTools();
             RegisterFileTools();
+            RegisterHoldTools();
             if (_Analytics != null)
             {
                 RegisterAnalyticsTool();

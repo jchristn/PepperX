@@ -31,12 +31,16 @@ namespace PepperX.Core.Services
         /// </summary>
         public const int MaxGrantsListed = 1000;
 
+        /// <summary>
+        /// What follows the node ID in the name of the instance that keeps the state these routes record.
+        /// </summary>
+        public const string ApiInstanceSuffix = "-api";
+
         #endregion
 
         #region Private-Members
 
         private const string _IdentityScheme = "pepperx";
-        private const string _InstanceSuffix = "-api";
         private const int _MaxClientIdLength = 256;
         private const char _IdSeparator = '\u001f';
         private readonly SemaphoreSlim _InstanceGate = new SemaphoreSlim(1, 1);
@@ -337,7 +341,7 @@ namespace PepperX.Core.Services
         // The state the API records belongs to an instance of its own on this controller, renewed with the controller's others.
         private async Task<string> InstanceAsync(CancellationToken token)
         {
-            string instance = _NodeId + _InstanceSuffix;
+            string instance = _NodeId + ApiInstanceSuffix;
             if (_InstanceRegistered) return instance;
             await _InstanceGate.WaitAsync(token).ConfigureAwait(false);
             try

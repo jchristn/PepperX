@@ -9,6 +9,7 @@ the real helper binary. For the same suite run through the REST shim, see `../pj
 |---|---|
 | `Dockerfile` | Debian bookworm-slim with nfs-common, rpcbind, the pjdfstest build, and a checksum-verified Lua 5.4.6 tarball. The build context is `tests/files` |
 | `run-inside.sh` | Container entry point. It creates a PepperX container and an export over REST, then runs the checks below |
+| `hold_release.py` | An administrator releases the lock or open file of the client: nothing is held any more, and what the program sees |
 | `cross_protocol.py` | NFS and S3 against each other: writes on one side, read back on the other |
 | `run.sh`, `run.bat` | Build the image and run it (`docker run --rm --privileged`) |
 

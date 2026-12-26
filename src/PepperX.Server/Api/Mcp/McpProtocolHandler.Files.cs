@@ -120,6 +120,32 @@ namespace PepperX.Server.Api.Mcp
             });
         }
 
+        private void RegisterHoldTools()
+        {
+            Reg("pepperx_file_hold_list", "List the files NFS and SMB clients have open and the byte ranges they have locked, on every node and every Warden, the oldest first. Each row has the id to release it with, kind (Open or Lock), protocol, clientId, client name, container, path, node, age, and for NFSv4 when the client was last seen. Use it when a file cannot be opened, locked, or deleted because another client holds it.", SchemaHoldList(), async (a, ct) =>
+            {
+                FileHoldQuery query = new FileHoldQuery();
+                if (!String.IsNullOrEmpty(a.Kind))
+                {
+                    if (!Enum.TryParse(a.Kind, true, out FileHoldKindEnum kind) || !Enum.IsDefined(kind)) return Err("kind must be Open or Lock.");
+                    query.Kind = kind;
+                }
+                if (!String.IsNullOrEmpty(a.Protocol))
+                {
+                    if (!Enum.TryParse(a.Protocol, true, out FileStateProtocolEnum protocol) || !Enum.IsDefined(protocol)) return Err("protocol must be Nfs or Smb.");
+                    query.Protocol = protocol;
+                }
+                if (!String.IsNullOrEmpty(a.ClientId)) query.ClientId = a.ClientId;
+                if (!String.IsNullOrEmpty(a.Container)) query.Containers = new List<string> { a.Container };
+                if (a.MaxResults.HasValue) query.MaxResults = a.MaxResults.Value;
+                if (!String.IsNullOrEmpty(a.ContinuationToken)) query.ContinuationToken = a.ContinuationToken;
+                return Ok(await RequireFiles().EnumerateHoldsAsync(query, ct).ConfigureAwait(false));
+            });
+
+            Reg("pepperx_file_hold_release", "Release one open file or lock (id from pepperx_file_hold_list), or everything one client holds (clientId). Only for a client that is known to be gone: a client that is still there loses its lock without being asked, and another client can then change the file under it. Returns the outcome of each: Released, Pending (the server that serves the client has not answered yet), or Failed.", SchemaHoldRelease(), async (a, ct) =>
+                Ok(await RequireFiles().ReleaseHoldsAsync(new FileHoldReleaseRequest { Id = a.Id, ClientId = a.ClientId, Reason = a.Reason }, "MCP client", ct).ConfigureAwait(false)));
+        }
+
         // The file a write goes to: the existing one, or a new one (with its folders when asked).
         private static async Task<long> FileIdForWriteAsync(FileSystemApiService files, string container, string path, bool createParents, string? mode, CancellationToken token)
         {
@@ -219,6 +245,31 @@ namespace PepperX.Server.Api.Mcp
                     mode = Prop("string", "Permissions for a new file as an octal string such as 0644. Defaults to the container's.")
                 },
                 "container", "path");
+        }
+
+        private static object SchemaHoldList()
+        {
+            return Schema(
+                new
+                {
+                    kind = Prop("string", "Only Open or only Lock."),
+                    protocol = Prop("string", "Only Nfs or only Smb."),
+                    clientId = Prop("string", "Only what this client holds."),
+                    container = Prop("string", "Only files of this container."),
+                    maxResults = Prop("integer", "Maximum results to return (1-1000). Defaults to 100."),
+                    continuationToken = Prop("string", "ContinuationToken from the previous page, to fetch the next one.")
+                });
+        }
+
+        private static object SchemaHoldRelease()
+        {
+            return Schema(
+                new
+                {
+                    id = Prop("string", "Id of one open file or lock. Give this or clientId."),
+                    clientId = Prop("string", "Release everything this client holds. Give this or id."),
+                    reason = Prop("string", "Why, for the node's log (at most 256 characters).")
+                });
         }
 
         private static object SchemaKeyRenames()

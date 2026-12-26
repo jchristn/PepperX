@@ -36,7 +36,7 @@ namespace PepperX.Core.FileState
 
         private const string _OpenColumns =
             "o.open_key, o.instance_id, o.desired_access, s.share_access, o.is_directory, o.client_key, o.is_detached, " +
-            "g.oplock_level, g.lease_key, g.lease_state, g.is_breaking, (i.instance_id IS NOT NULL AND i.expires_utc > @now)";
+            "g.oplock_level, g.lease_key, g.lease_state, g.is_breaking, (i.instance_id IS NOT NULL AND i.expires_utc > @now), o.created_utc, o.client_name";
 
         private const string _SelectVersion = "SELECT version, is_delete_pending, delete_by FROM fs_smb_files WHERE volume_id = @v AND file_id = @f";
 
@@ -45,7 +45,10 @@ namespace PepperX.Core.FileState
             "LEFT JOIN fs_state_instances i ON i.protocol = @p AND i.instance_id = o.instance_id WHERE o.protocol = @p AND o.file_match = @m ORDER BY o.ordinal, o.id";
 
         private const string _SelectLocks =
-            "SELECT owner_key, range_offset, range_length, exclusive FROM fs_locks WHERE protocol = @p AND file_match = @m ORDER BY ordinal, id";
+            "SELECT owner_key, range_offset, range_length, exclusive, created_utc FROM fs_locks WHERE protocol = @p AND file_match = @m ORDER BY ordinal, id";
+
+        // What a rewrite of the rows carries over.
+        private const string _SelectHeldOpens = "SELECT open_key, created_utc, client_name FROM fs_opens WHERE protocol = @p AND file_match = @m";
 
         // Whether NFS clients hold locks on the object, or may reclaim some.
         private const string _SelectForeign =
@@ -151,6 +154,7 @@ namespace PepperX.Core.FileState
             List<OpenCifsSharedOpen> opens = new List<OpenCifsSharedOpen>();
             List<OpenCifsSharedByteRangeLock> locks = new List<OpenCifsSharedByteRangeLock>();
             HashSet<string> lapsed = new HashSet<string>(StringComparer.Ordinal);
+            CifsHeldRows held = new CifsHeldRows();
             _Known.TryGetValue(match, out OpenCifsSharedFileState? known);
             List<OpenCifsSharedByteRangeLock>? knownLocks = known == null || known.Locks.Count == 0 ? null : new List<OpenCifsSharedByteRangeLock>(known.Locks);
 
@@ -180,10 +184,15 @@ namespace PepperX.Core.FileState
                         OpenCifsSharedOpen open = ReadOpen(reader);
                         opens.Add(open);
                         if (!reader.GetBoolean(11)) lapsed.Add(open.OpenId);
+                        held.Opens[open.OpenId] = new KeyValuePair<DateTimeOffset, string?>(FileStateSql.ReadTime(reader, 12), FileStateSql.ReadNullableText(reader, 13));
                     }
                     await reader.NextResultAsync(token).ConfigureAwait(false);
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
-                        locks.Add(Same(knownLocks, reader.GetString(0), FileStateSql.ReadUnsigned(reader, 1), FileStateSql.ReadUnsigned(reader, 2), reader.GetBoolean(3)));
+                    {
+                        OpenCifsSharedByteRangeLock row = Same(knownLocks, reader.GetString(0), FileStateSql.ReadUnsigned(reader, 1), FileStateSql.ReadUnsigned(reader, 2), reader.GetBoolean(3));
+                        locks.Add(row);
+                        held.Locks[CifsHeldRows.LockKey(row.OwnerOpenId, row.Offset, row.Length, row.IsExclusive)] = FileStateSql.ReadTime(reader, 4);
+                    }
                     await reader.NextResultAsync(token).ConfigureAwait(false);
                     long last = await reader.ReadAsync(token).ConfigureAwait(false) ? reader.GetInt64(0) : 0L;
                     if (last != version) return null;
@@ -195,13 +204,13 @@ namespace PepperX.Core.FileState
             if (version == 0)
             {
                 OpenCifsSharedFileState empty = OpenCifsSharedFileState.CreateEmpty(key, 0);
-                return new CifsStateRead(empty, empty, null, foreign);
+                return new CifsStateRead(empty, empty, null, foreign, held);
             }
             OpenCifsSharedFileState state = new OpenCifsSharedFileState(key, version, opens, locks, deletePending);
-            if (lapsed.Count == 0) return new CifsStateRead(state, state, deleteBy, foreign);
+            if (lapsed.Count == 0) return new CifsStateRead(state, state, deleteBy, foreign, held);
             opens.RemoveAll(open => lapsed.Contains(open.OpenId));
-            locks.RemoveAll(held => lapsed.Contains(held.OwnerOpenId));
-            return new CifsStateRead(state, new OpenCifsSharedFileState(key, version, opens, locks, deletePending && opens.Count > 0), deleteBy, foreign);
+            locks.RemoveAll(row => lapsed.Contains(row.OwnerOpenId));
+            return new CifsStateRead(state, new OpenCifsSharedFileState(key, version, opens, locks, deletePending && opens.Count > 0), deleteBy, foreign, held);
         }
 
         // The remembered lock object of a row, taken once, or a new one.
@@ -234,7 +243,7 @@ namespace PepperX.Core.FileState
         }
 
         // Take the file's lock for the transaction, then read its version and which owners of the opens are live.
-        private static async Task<long> LockAndReadVersionAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OpenCifsSharedFileKey key, string lockName, IReadOnlyList<OpenCifsSharedOpen> opens, DateTimeOffset now, HashSet<string> live, CancellationToken token)
+        private static async Task<long> LockAndReadVersionAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OpenCifsSharedFileKey key, string lockName, IReadOnlyList<OpenCifsSharedOpen> opens, DateTimeOffset now, HashSet<string> live, CifsHeldRows held, CancellationToken token)
         {
             HashSet<string> owners = new HashSet<string>(StringComparer.Ordinal);
             foreach (OpenCifsSharedOpen open in opens) owners.Add(open.InstanceId);
@@ -251,6 +260,9 @@ namespace PepperX.Core.FileState
                 forLive.Add(Text("p", FileStateSql.Smb));
                 forLive.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = ids });
                 forLive.Add(Time("now", now));
+                string match = key.ToString();
+                AddMatch(Add(batch, _SelectHeldOpens), match);
+                AddMatch(Add(batch, _SelectLocks), match);
 
                 await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
@@ -258,6 +270,12 @@ namespace PepperX.Core.FileState
                     long version = await reader.ReadAsync(token).ConfigureAwait(false) ? reader.GetInt64(0) : 0L;
                     await reader.NextResultAsync(token).ConfigureAwait(false);
                     while (await reader.ReadAsync(token).ConfigureAwait(false)) live.Add(reader.GetString(0));
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        held.Opens[reader.GetString(0)] = new KeyValuePair<DateTimeOffset, string?>(FileStateSql.ReadTime(reader, 1), FileStateSql.ReadNullableText(reader, 2));
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        held.Locks[CifsHeldRows.LockKey(reader.GetString(0), FileStateSql.ReadUnsigned(reader, 1), FileStateSql.ReadUnsigned(reader, 2), reader.GetBoolean(3))] = FileStateSql.ReadTime(reader, 4);
                     return version;
                 }
             }
@@ -331,7 +349,7 @@ namespace PepperX.Core.FileState
         /// the file's advisory lock), and queue the change notification. One round trip.
         /// </summary>
         /// <returns>The version written; 0 when the state is empty and the file has no rows left.</returns>
-        private async Task<long> WriteStateAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OpenCifsSharedFileState state, string match, string? deleteBy, CancellationToken token)
+        private async Task<long> WriteStateAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OpenCifsSharedFileState state, string match, string? deleteBy, CifsHeldRows held, CancellationToken token)
         {
             OpenCifsSharedFileKey key = state.Key;
             FileStateObjectReference? target = Resolve(key);
@@ -366,14 +384,15 @@ namespace PepperX.Core.FileState
                 foreach (OpenCifsSharedOpen open in state.Opens)
                 {
                     instanceByOpen[open.OpenId] = open.InstanceId;
-                    AddOpen(batch, match, target, open, ordinal++, now);
+                    AddOpen(batch, match, target, open, ordinal++, held, now);
                 }
                 ordinal = 0;
-                foreach (OpenCifsSharedByteRangeLock held in state.Locks)
+                foreach (OpenCifsSharedByteRangeLock range in state.Locks)
                 {
                     string? instanceId;
-                    if (!instanceByOpen.TryGetValue(held.OwnerOpenId, out instanceId)) instanceId = String.Empty;
-                    AddLock(batch, match, target, held, instanceId, ordinal++, now);
+                    if (!instanceByOpen.TryGetValue(range.OwnerOpenId, out instanceId)) instanceId = String.Empty;
+                    DateTimeOffset since = held.Locks.TryGetValue(CifsHeldRows.LockKey(range.OwnerOpenId, range.Offset, range.Length, range.IsExclusive), out DateTimeOffset taken) ? taken : now;
+                    AddLock(batch, match, target, range, instanceId, ordinal++, since);
                 }
 
                 NpgsqlParameterCollection notify = Add(batch, "SELECT pg_notify(@ch, @payload)");
@@ -392,13 +411,22 @@ namespace PepperX.Core.FileState
             return version;
         }
 
-        private void AddOpen(NpgsqlBatch batch, string match, FileStateObjectReference? target, OpenCifsSharedOpen open, int ordinal, DateTimeOffset now)
+        private void AddOpen(NpgsqlBatch batch, string match, FileStateObjectReference? target, OpenCifsSharedOpen open, int ordinal, CifsHeldRows held, DateTimeOffset now)
         {
+            DateTimeOffset since = now;
+            string? client;
+            if (held.Opens.TryGetValue(open.OpenId, out KeyValuePair<DateTimeOffset, string?> row))
+            {
+                since = row.Key;
+                client = row.Value;
+            }
+            else if (held.NewNames == null) client = CifsStateFlow.ClientName();
+            else client = held.NewNames.TryGetValue(open.OpenId, out string? name) ? name : null;
             bool caches = open.OplockLevel != Smb2OplockLevel.None || open.LeaseKey.HasValue || open.LeaseState != Smb2LeaseState.None;
             // SMB share access names what others may do; the neutral deny bits are its complement.
             string sql =
-                "WITH added AS (INSERT INTO fs_opens (protocol, open_key, file_key, file_match, container_id, object_id, client_key, owner_key, instance_id, node_id, desired_access, is_directory, is_detached, ordinal, created_utc) " +
-                "VALUES (@p, @k, @m, @m, @cid, @oid, @c, NULL, @i, @n, @da, @dir, @det, @ord, @now) RETURNING id)" +
+                "WITH added AS (INSERT INTO fs_opens (protocol, open_key, file_key, file_match, container_id, object_id, client_key, owner_key, instance_id, node_id, desired_access, is_directory, is_detached, ordinal, created_utc, client_name) " +
+                "VALUES (@p, @k, @m, @m, @cid, @oid, @c, NULL, @i, @n, @da, @dir, @det, @ord, @since, @who) RETURNING id)" +
                 (caches
                     ? ", granted AS (INSERT INTO fs_caching_grants (protocol, grant_key, kind, file_key, file_match, container_id, object_id, open_id, client_key, instance_id, node_id, " +
                       "oplock_level, lease_key, lease_state, is_breaking, granted_utc) SELECT @p, @k, @kind, @m, @m, @cid, @oid, id, @c, @i, @n, @ol, @lk, @ls, @br, @now FROM added)"
@@ -417,7 +445,8 @@ namespace PepperX.Core.FileState
             parameters.AddWithValue("dir", open.IsDirectory);
             parameters.AddWithValue("det", open.IsDetached);
             parameters.AddWithValue("ord", ordinal);
-            parameters.Add(Time("now", now));
+            parameters.Add(Time("since", since));
+            parameters.Add(Text("who", client));
             parameters.AddWithValue("ar", open.HasReadAccess);
             parameters.AddWithValue("aw", open.HasWriteAccess);
             parameters.AddWithValue("ad", open.HasDeleteAccess);
@@ -427,6 +456,7 @@ namespace PepperX.Core.FileState
             parameters.AddWithValue("sa", (int)open.ShareAccess);
             parameters.AddWithValue("sd", (int)(~open.ShareAccess & 7U));
             if (!caches) return;
+            parameters.Add(Time("now", now));
 
             FileCachingGrantKindEnum kind = open.OplockLevel == Smb2OplockLevel.Lease || open.LeaseKey.HasValue
                 ? (open.IsDirectory ? FileCachingGrantKindEnum.DirectoryLease : FileCachingGrantKindEnum.Lease)

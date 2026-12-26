@@ -2,12 +2,14 @@ namespace PepperX.Core.FileState
 {
     using System;
     using System.Collections.Generic;
+    using System.Runtime.CompilerServices;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Protocol;
     using OpenCIFS.Server;
     using OpenNFS.Server.State;
     using PepperX.Core.Enums;
+    using PepperX.Core.Models;
     using PepperX.Core.Services;
 
     /// <summary>
@@ -44,6 +46,9 @@ namespace PepperX.Core.FileState
         private readonly HashSet<string> _Used = new HashSet<string>(StringComparer.Ordinal);
         private MemoryNfsStateStore? _Nfs = null;
         private MemoryFileStateOwnerStore? _Owners = null;
+        // Since when each open is held and by whom, and since when each lock. The library's objects of a lock stay the same.
+        private readonly Dictionary<string, KeyValuePair<DateTimeOffset, string?>> _OpenSince = new Dictionary<string, KeyValuePair<DateTimeOffset, string?>>(StringComparer.Ordinal);
+        private readonly ConditionalWeakTable<OpenCifsSharedByteRangeLock, StrongBox<DateTimeOffset>> _LockSince = new ConditionalWeakTable<OpenCifsSharedByteRangeLock, StrongBox<DateTimeOffset>>();
         private readonly Dictionary<string, FileStateInstanceLease> _Instances = new Dictionary<string, FileStateInstanceLease>(StringComparer.Ordinal);
 
         #endregion
@@ -173,7 +178,7 @@ namespace PepperX.Core.FileState
                 if (current.Version != own.Version) return CifsReplaceOutcomeEnum.Changed;
                 OpenCifsSharedFileState next = own.Over(current, guard.InstanceId);
                 if (CifsOwnState.Overreaches(current, next)) return CifsReplaceOutcomeEnum.Changed;
-                CifsReplaceOutcomeEnum outcome = await ReplaceAsync(current, next, token).ConfigureAwait(false);
+                CifsReplaceOutcomeEnum outcome = await ReplaceAsync(current, next, own.ClientNames, token).ConfigureAwait(false);
                 if (outcome != CifsReplaceOutcomeEnum.Replaced) return outcome;
                 lock (_Lock)
                 {
@@ -204,11 +209,11 @@ namespace PepperX.Core.FileState
         {
             ArgumentNullException.ThrowIfNull(expected);
             ArgumentNullException.ThrowIfNull(replacement);
-            if (_Nfs == null) return await StoreAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+            if (_Nfs == null) return await StoreAsync(expected, replacement, null, cancellationToken).ConfigureAwait(false);
             await _Nfs.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                CifsReplaceOutcomeEnum outcome = await ReplaceAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+                CifsReplaceOutcomeEnum outcome = await ReplaceAsync(expected, replacement, null, cancellationToken).ConfigureAwait(false);
                 if (outcome == CifsReplaceOutcomeEnum.ShareConflict) CifsStateFlow.Refuse(expected.Key);
                 return outcome == CifsReplaceOutcomeEnum.Replaced;
             }
@@ -306,6 +311,44 @@ namespace PepperX.Core.FileState
                 }
             }
             return stats;
+        }
+
+        /// <inheritdoc />
+        public async Task<List<FileHoldRecord>> ListHoldsAsync(FileHoldFilter filter, DateTimeOffset now, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(filter);
+            List<FileHoldRecord> holds = new List<FileHoldRecord>();
+            foreach (OpenCifsSharedFileKey file in ListFiles())
+            {
+                OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false);
+                foreach (OpenCifsSharedOpen open in state.Opens)
+                {
+                    if (!filter.Takes(open.ClientGuid.ToString("N"), file.VolumeId)) continue;
+                    FileHoldRecord hold = Describe(FileHoldRecord.Of(FileHoldKindEnum.Open, file, open, TargetOf(file)), now);
+                    holds.Add(hold);
+                    FileHoldRecord? locks = null;
+                    foreach (OpenCifsSharedByteRangeLock held in state.Locks)
+                    {
+                        if (!String.Equals(held.OwnerOpenId, open.OpenId, StringComparison.Ordinal)) continue;
+                        DateTimeOffset since = _LockSince.TryGetValue(held, out StrongBox<DateTimeOffset>? taken) ? taken.Value : hold.SinceUtc;
+                        if (locks == null)
+                        {
+                            locks = Describe(FileHoldRecord.Of(FileHoldKindEnum.Lock, file, open, TargetOf(file)), now);
+                            locks.SinceUtc = since;
+                            holds.Add(locks);
+                        }
+                        if (since > locks.SinceUtc) locks.SinceUtc = since;
+                        locks.Ranges.Add(new FileStateRange { Offset = held.Offset, Length = held.Length, Exclusive = held.IsExclusive });
+                    }
+                }
+            }
+            return holds;
+        }
+
+        /// <inheritdoc />
+        public Task<bool> ReleaseLocksAsync(OpenCifsSharedFileKey file, string openId, CancellationToken token)
+        {
+            return FileStateAcrossProtocols.ReleaseSmbLocksAsync(this, file, openId, token);
         }
 
         /// <inheritdoc />
@@ -420,6 +463,21 @@ namespace PepperX.Core.FileState
 
         #region Private-Methods
 
+        private FileHoldRecord Describe(FileHoldRecord hold, DateTimeOffset now)
+        {
+            hold.NodeId = NodeId;
+            lock (_Lock)
+            {
+                if (_OpenSince.TryGetValue(hold.OpenKey!, out KeyValuePair<DateTimeOffset, string?> made))
+                {
+                    hold.SinceUtc = made.Key;
+                    hold.ClientName = made.Value;
+                }
+                hold.InstanceLive = _Instances.TryGetValue(hold.InstanceId, out FileStateInstanceLease? lease) && lease.ExpiresUtc > now;
+            }
+            return hold;
+        }
+
         private static OpenCifsSharedFileKey KeyOf(FileStateObjectReference target)
         {
             return new OpenCifsSharedFileKey(target.ContainerId, unchecked((ulong)target.ObjectId));
@@ -438,7 +496,7 @@ namespace PepperX.Core.FileState
         }
 
         // The caller holds the gate.
-        private async Task<CifsReplaceOutcomeEnum> ReplaceAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken token)
+        private async Task<CifsReplaceOutcomeEnum> ReplaceAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, Dictionary<string, string>? names, CancellationToken token)
         {
             OpenCifsSharedFileState next = FileStateAcrossProtocols.WithoutForeign(replacement);
             FileStateObjectReference? target = TargetOf(expected.Key);
@@ -455,11 +513,13 @@ namespace PepperX.Core.FileState
                 }
                 if (locks.Count > 0 && FileStateAcrossProtocols.Conflicts(locks, _Nfs!.LocksForSmb(target))) return CifsReplaceOutcomeEnum.Changed;
             }
-            return await StoreAsync(expected, next, token).ConfigureAwait(false) ? CifsReplaceOutcomeEnum.Replaced : CifsReplaceOutcomeEnum.Changed;
+            return await StoreAsync(expected, next, names, token).ConfigureAwait(false) ? CifsReplaceOutcomeEnum.Replaced : CifsReplaceOutcomeEnum.Changed;
         }
 
-        private async Task<bool> StoreAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState next, CancellationToken token)
+        private async Task<bool> StoreAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState next, Dictionary<string, string>? names, CancellationToken token)
         {
+            // Read in the flow of the CREATE.
+            string? client = CifsStateFlow.ClientName();
             // Noted first, so state is never held unlisted; the statistics forget a file whose state turns out empty.
             lock (_Lock)
             {
@@ -467,8 +527,44 @@ namespace PepperX.Core.FileState
                 if (next.Opens.Count > 0 || next.Locks.Count > 0) _Used.Add(expected.Key.ToString());
             }
             bool replaced = await _Inner.TryReplaceFileStateAsync(expected, next, token).ConfigureAwait(false);
+            if (replaced) NoteSince(expected, next, names, client);
             if (!replaced || (next.Opens.Count == 0 && next.Locks.Count == 0)) await ReviewUseAsync(expected.Key, token).ConfigureAwait(false);
             return replaced;
+        }
+
+        private void NoteSince(OpenCifsSharedFileState expected, OpenCifsSharedFileState next, Dictionary<string, string>? names, string? client)
+        {
+            DateTimeOffset now = _Clock.GetUtcNow();
+            lock (_Lock)
+            {
+                foreach (OpenCifsSharedOpen open in expected.Opens)
+                {
+                    if (next.FindOpen(open.OpenId) == null) _OpenSince.Remove(open.OpenId);
+                }
+                foreach (OpenCifsSharedOpen open in next.Opens)
+                {
+                    string? name = names == null ? client : names.GetValueOrDefault(open.OpenId);
+                    _OpenSince.TryAdd(open.OpenId, new KeyValuePair<DateTimeOffset, string?>(now, name));
+                }
+            }
+            foreach (OpenCifsSharedByteRangeLock held in next.Locks) _LockSince.TryAdd(held, new StrongBox<DateTimeOffset>(now));
+        }
+
+        // Forget the opens that ended with their instance.
+        private async Task PruneSinceAsync(CancellationToken token)
+        {
+            HashSet<string> open = new HashSet<string>(StringComparer.Ordinal);
+            foreach (OpenCifsSharedFileKey file in ListFiles())
+            {
+                foreach (OpenCifsSharedOpen held in (await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false)).Opens) open.Add(held.OpenId);
+            }
+            lock (_Lock)
+            {
+                foreach (string id in new List<string>(_OpenSince.Keys))
+                {
+                    if (!open.Contains(id)) _OpenSince.Remove(id);
+                }
+            }
         }
 
         // Note whether a file still has opens or locks, from the library's store.
@@ -493,6 +589,7 @@ namespace PepperX.Core.FileState
                     lock (_Lock) used = _Used.Contains(file.ToString());
                     if (used) await ReviewUseAsync(file, token).ConfigureAwait(false);
                 }
+                await PruneSinceAsync(token).ConfigureAwait(false);
             }
             finally
             {

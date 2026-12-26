@@ -652,6 +652,9 @@ namespace PepperX.Warden.Core.Security
             // File protocols (FP9): tenant settings, client certificates on credentials, Kerberos realms. Admin-class.
             r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols", Admin("FileProtocolsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("PUT", _Tenant + "/file-protocols", Admin("FileProtocolsUpdate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols/holds", Admin("FileHoldsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/file-protocols/holds/enumerate", Admin("FileHoldsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
+            r.Add(new RouteTemplate("POST", _Tenant + "/file-protocols/holds/release", Admin("FileHoldsRelease", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
             Collection(r, _Tenant + "/credentials/{credentialGuid}/certificates", "certificateGuid", ResourceTypeEnum.Credential, "ClientCertificate", false);
             Collection(r, _Tenant + "/kerberos-realms", "realmGuid", ResourceTypeEnum.Tenant, "KerberosRealm", false);
             r.Add(new RouteTemplate("PUT", _Tenant + "/kerberos-realms/{realmGuid}/keytab", Admin("KerberosKeytabUpload", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
@@ -763,6 +766,8 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", instances + "/renew", SystemOnly("FileStateInstanceRenew", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
             r.Add(new RouteTemplate("DELETE", instances, SystemOnly("FileStateInstanceRemove", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
             r.Add(new RouteTemplate("POST", instances + "/nfs", SystemOnly("FileStateNfs", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("GET", instances + "/releases", SystemOnly("FileStateReleases", ResourceTypeEnum.Object, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", instances + "/releases", SystemOnly("FileStateReleaseAnswer", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
             r.Add(new RouteTemplate("POST", instances + "/smb", SystemOnly("FileStateSmb", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
 
             // Payload-classified commands and transactions.
@@ -859,6 +864,11 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("PUT", "/v1.0/admin/smb/accounts/{name}", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("DELETE", "/v1.0/admin/smb/accounts/{name}", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("PUT", "/v1.0/admin/smb/accounts/{name}/password", SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
+
+            // FP16.6: what clients of every tenant hold. Tenant administrators have /v1.0/tenants/{tenantGuid}/file-protocols/holds.
+            r.Add(new RouteTemplate("GET", "/v1.0/admin/files/holds", SystemOnly("FileHoldRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/files/holds/enumerate", SystemOnly("FileHoldRead", ResourceTypeEnum.Node, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("POST", "/v1.0/admin/files/holds/release", SystemOnly("FileHoldRelease", ResourceTypeEnum.Node, OperationTypeEnum.Admin)));
 
             // FP7: NFS exports serve a container to the network under AUTH_SYS, outside Warden's credentials, so only the
             // system principal manages them (tenants are denied).
@@ -1077,6 +1087,8 @@ namespace PepperX.Warden.Core.Security
             d["SmbAccountUpdate"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["SmbAccountDelete"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["SmbAccountSetPassword"] = SystemOnly("SmbAccountWrite", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
+            d["FileHoldEnumerate"] = SystemOnly("FileHoldRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["FileHoldRelease"] = SystemOnly("FileHoldRelease", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             d["Subscribe"] = Authorized("ChannelSubscribe", ResourceTypeEnum.Channel, OperationTypeEnum.Read);
             d["Unsubscribe"] = AuthenticatedOnly("ChannelUnsubscribe");
             d["Command"] = Payload("Command", "container");
@@ -1222,6 +1234,8 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_file_read"] = Authorized("FileDataRead", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["pepperx_file_write"] = Authorized("FileDataWrite", ResourceTypeEnum.Object, OperationTypeEnum.Update, "container");
             d["pepperx_key_renames"] = SystemOnly("KeyRenameRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_file_hold_list"] = SystemOnly("FileHoldRead", ResourceTypeEnum.Node, OperationTypeEnum.Read);
+            d["pepperx_file_hold_release"] = SystemOnly("FileHoldRelease", ResourceTypeEnum.Node, OperationTypeEnum.Admin);
             return d;
         }
 

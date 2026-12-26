@@ -215,5 +215,14 @@ namespace PepperX.Core.FileState
         /// <returns>Task.</returns>
         /// <exception cref="FileStateRefusedException">When the guard does not hold.</exception>
         Task RemoveClientAsync(string clientKey, FileStateGuard guard, CancellationToken token);
+
+        /// <summary>
+        /// Everything clients hold: each open, and the locks of each lock owner on each file.
+        /// </summary>
+        /// <param name="filter">Which ones.</param>
+        /// <param name="now">Current time.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Records, in no order.</returns>
+        Task<List<FileHoldRecord>> ListHoldsAsync(FileHoldFilter filter, DateTimeOffset now, CancellationToken token);
     }
 }

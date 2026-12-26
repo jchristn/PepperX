@@ -42,6 +42,11 @@ namespace PepperX.Core.FileState
         /// </summary>
         public bool ChangesLocksOnly { get; private set; } = false;
 
+        /// <summary>
+        /// Who opened the file, by open ID, where the instance said so.
+        /// </summary>
+        public Dictionary<string, string> ClientNames { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
         #endregion
 
         #region Constructors-and-Factories

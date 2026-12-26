@@ -7,6 +7,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Server;
+    using FileHoldOrder = PepperX.Core.Models.FileHoldOrder;
     using PepperX.Core.Enums;
     using PepperX.Core.Services;
     using PepperX.Core.Smb;
@@ -181,7 +182,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             Listen();
             _Stop = new CancellationTokenSource();
             _Sweep = SweepAsync(_Stop.Token);
-            _Settle = State.RunAsync(_Stop.Token);
+            _Settle = Task.WhenAll(State.RunAsync(_Stop.Token), _Instance.RunReleasesAsync(ReleaseAsync, _Stop.Token));
             if (_Events != null) _Notifier = new WardenSmbNotifier(this, _Events);
             _Instance.Start();
             LogInfo("SMB listening on " + _Settings.Hostname + ":" + _Settings.Port + " (dialects " + _Settings.MinDialect + " to " + _Settings.MaxDialect + ", signing required)");
@@ -327,6 +328,30 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         internal void LogDebug(string message)
         {
             _Logging?.Debug(_Header + message);
+        }
+
+        // An administrator ordered it (FILE_PROTOCOLS_PLAN.md FP16.6).
+        private async Task<string?> ReleaseAsync(FileHoldOrder order)
+        {
+            string? openId = State.LocalOpenId(order.OpenId);
+            if (openId == null) return "The open is not of this Warden's current registration.";
+            if (order.Kind == FileHoldKindEnum.Lock)
+            {
+                await State.ReleaseLocksAsync(openId).ConfigureAwait(false);
+                return null;
+            }
+
+            // OpenCIFS names an open after its connection: <instance>:<number>.
+            int colon = openId.LastIndexOf(':');
+            OpenCifsServerHost? host = colon > 0 && _Connections.TryGetValue(openId.Substring(0, colon), out WardenSmbConnection? connection) ? connection.Host : null;
+            if (host != null)
+            {
+                if (SmbOpenCloser.Missing != null) return "This Warden's OpenCIFS version has no way to close a client's file: " + SmbOpenCloser.Missing;
+                await SmbOpenCloser.CloseAsync(host, openId, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await State.RelaxAsync(new HashSet<string>(StringComparer.Ordinal) { openId }).ConfigureAwait(false);
+            return null;
         }
 
         private void Listen()

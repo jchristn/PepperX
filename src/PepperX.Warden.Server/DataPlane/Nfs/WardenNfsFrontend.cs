@@ -117,6 +117,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private readonly List<Task> _Tasks = new List<Task>();
         private int _Stopped = 0;
         private OpenNfsServerApplication? _App;
+        private NfsStateRevoker? _Revoker = null;
         private NfsProxyRelay? _Relay;
         private NfsRpcBindListener? _RpcBind;
         private X509Certificate2Collection? _ClientCas;
@@ -160,6 +161,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 frontend.LockManagerPort = settings.EnableV3 ? settings.LockManagerPort : 0;
                 frontend._Instance.Start();
                 frontend._Tasks.Add(frontend.State.RunAsync(frontend._Stop.Token));
+                frontend._Tasks.Add(frontend._Instance.RunReleasesAsync(order => frontend.State.ReleaseAsync(order, frontend._Revoker), frontend._Stop.Token));
                 frontend._Tasks.Add(frontend.Locks.RunAsync(frontend._Stop.Token));
                 frontend._Tasks.Add(identity.RunAsync(frontend._Stop.Token));
                 if (!await frontend._Instance.WaitAsync(_StartWait, token).ConfigureAwait(false))
@@ -267,6 +269,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 _RpcBind = null;
             }
 
+            _Revoker = null;
             if (_App != null)
             {
                 try
@@ -337,6 +340,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             };
             _App = builder.BuildApplication(app);
             await _App.StartAsync(token).ConfigureAwait(false);
+            _Revoker = NfsStateRevoker.Find(_App, nfs.EnableV40, nfs.EnableV41 || nfs.EnableV42, out string? missing);
+            if (missing != null) _Logging?.Warn(_Header + "this OpenNFS version does not let an administrator release what an NFSv4 client holds: " + missing);
 
             Port = nfs.Port;
             MountPort = nfs.EnableV3 ? nfs.MountPort : 0;

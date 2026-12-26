@@ -261,10 +261,10 @@ namespace Test.Shared.Suites.Warden
                 "pepperx_snapshot_create", "pepperx_snapshot_list", "pepperx_snapshot_read", "pepperx_snapshot_object_list", "pepperx_snapshot_object_read",
                 "pepperx_snapshot_delete", "pepperx_snapshot_restore", "pepperx_snapshot_space", "pepperx_snapshot_schedule_list", "pepperx_snapshot_schedule_read",
                 "pepperx_clone_create", "pepperx_clone_read", "pepperx_container_lineage",
-                "pepperx_file_list", "pepperx_file_stat", "pepperx_file_read", "pepperx_file_write", "pepperx_key_renames"
+                "pepperx_file_list", "pepperx_file_stat", "pepperx_file_read", "pepperx_file_write", "pepperx_file_hold_list", "pepperx_file_hold_release", "pepperx_key_renames"
             };
-            Check.Equal(65, tools.Length, "tool count");
-            Check.Equal(65, OperationScopeMap.McpTools.Count, "the map has exactly the 65 tools");
+            Check.Equal(67, tools.Length, "tool count");
+            Check.Equal(67, OperationScopeMap.McpTools.Count, "the map has exactly the 67 tools");
             foreach (string tool in tools) Check.True(OperationScopeMap.ClassifyMcp("tools/call", tool).IsMapped, "MCP tool " + tool);
             Check.False(OperationScopeMap.ClassifyMcp("tools/call", "pepperx_nope").IsMapped, "unknown tool");
             Check.True(OperationScopeMap.ClassifyMcp("initialize", null).IsMapped, "initialize");
