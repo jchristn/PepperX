@@ -13,6 +13,7 @@ This page explains the model, turns the protocols on in the Docker stacks, and s
 | [WARDEN_NFS.md](WARDEN_NFS.md), [WARDEN_SMB.md](WARDEN_SMB.md) | The same through PepperX.Warden, with tenants, credentials, and roles |
 | [FILESYSTEM_API.md](FILESYSTEM_API.md) | The folder tree over REST, WebSockets, and MCP |
 | [ARCHITECTURE.md](ARCHITECTURE.md#files-nfs-smb-and-the-filesystem-api) | How it is built, in diagrams |
+| [MULTIPROTOCOL_STORAGE_LAYOUT.md](MULTIPROTOCOL_STORAGE_LAYOUT.md) | What each read and write does to rows, extents, and storage nodes, and what protects the data |
 
 ## Contents
 

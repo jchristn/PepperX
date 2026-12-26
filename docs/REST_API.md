@@ -2735,6 +2735,11 @@ The body also counts what the object manifests brought back: `ManifestSegmentsRe
 `ManifestRenamesApplied`, `HardLinksRestored` (names given back to hard-linked files, beside the first name of each), and
 `ObjectIdsRepaired` ([STORAGE.md](STORAGE.md)).
 
+Three counters are about [container snapshots](SNAPSHOTS.md#rebuilding-from-storage): `SnapshotsRestored`;
+`SnapshotObjectsMissing`, the objects and versions that snapshots could not get back; and `SnapshotObjectsAdded`, those that this run
+added to snapshots an earlier run had registered without them. `Drift` has a line for each missing one, up to 1000, with the
+snapshot, the container, the key, and the reason.
+
 Run `Verify` first. `Rebuild` on a large deployment reads every extent header on disk. A storage-only
 `Rebuild` does not recover `Retained` objects; restore those with `FromBackup`.
 
@@ -3566,6 +3571,7 @@ manage the schedules that enqueue recurring jobs, and report the liveness of eac
 | `BackupRetention` | `backups` | yes | Deletes expired backups |
 | `SnapshotSchedule` | `snapshots` | yes | Takes the snapshot a snapshot schedule asks for and applies its keep rules |
 | `SnapshotMaintenance` | `snapshots` | yes | Starts due snapshot schedules, deletes expired snapshots, and measures `ExclusiveBytes` |
+| `SnapshotManifests` | `snapshots` | yes | Writes the manifest of each snapshot that has none in the current format, once |
 | `VersionRetention` | `versions` | yes | Deletes the versions that containers' retention settings no longer keep. [VERSIONING.md](VERSIONING.md) |
 | `ManifestPass` | `records` | yes | Writes queued manifest records to storage |
 | `StructuredSnapshotPickup` | `values` | yes | Writes the storage copies of structured values that a stopped controller did not write |

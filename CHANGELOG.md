@@ -23,6 +23,10 @@ All notable changes to PepperX are documented here. The format follows
 - **Migration 45 (release of open files and locks) adds a table and a column and moves no data**: `fs_hold_releases`, and `client_name` on
   `fs_opens`. During a rolling upgrade a node or Warden that still runs the older version does not carry out releases for its clients:
   they stay `Pending`.
+- **Migration 46 (snapshot manifests with the pieces of files) adds a column, an index, and a trigger and moves no data.** The new
+  `SnapshotManifests` job then writes the manifests of existing snapshots that lack the pieces of files, once each and without anything
+  to do for an operator. It also queues a manifest record for each deleted version that only snapshots or backups keep. An earlier build
+  that rebuilds from a new manifest leaves those files out of the snapshot, as it did before.
 - **`.snapshot` is a special name over NFS** (`Nfs.SnapshotDirectory`, on by default): NFS clients cannot create it. An existing file or
   folder of that name stays as it is.
 - **Upgrade every controller before relying on locks between NFS and SMB.** A controller of an earlier version does not check the
@@ -119,7 +123,7 @@ All notable changes to PepperX are documented here. The format follows
 - **All background work runs as jobs** (FP27, decision F27; [JOBS.md](docs/JOBS.md)). New kinds: `Backup`, `Restore`, `BackupDelete`,
   `Clone`, `SnapshotRollback`, `SnapshotRestore`, `SnapshotDelete`, `ContainerDelete`, `TombstoneSweep`, `ShardDelete`, `Compaction`, `StorageHealth`, `ClusterCleanup`,
   `HistoryPrune`, `MultipartExpiry`, `ExtentCleanup`, `UnreferencedFiles`, `BackupRetention`, `SnapshotSchedule`,
-  `SnapshotMaintenance`, `VersionRetention`, `ManifestPass`, `StructuredSnapshotPickup`, and `AnalyticsRetention`. When a controller
+  `SnapshotMaintenance`, `SnapshotManifests`, `VersionRetention`, `ManifestPass`, `StructuredSnapshotPickup`, and `AnalyticsRetention`. When a controller
   dies, another one finishes its work: a backup, a restore, a clone, a snapshot rollback, or a container delete goes on from where it was.
   Asking for a rollback again while its job is open waits for that job and takes no second safety snapshot (FP27.8). The routes, SDK
   methods, and dashboard pages of these features are unchanged and read their progress from the job.
@@ -536,6 +540,15 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **A rebuild from storage left files out of snapshots** (FP26). Every file that was a piece list when the snapshot was taken (written in
+  place over NFS, SMB, or the filesystem API, or completed from S3 parts), and every folder and symbolic link of that kind, was missing
+  from the restored snapshot, with only a line in the log. Manifests of snapshots now have the pieces, and the files come back with
+  content, holes, attributes, names, and entity tag. The report counts and names what a snapshot could not get back
+  (`SnapshotObjectsMissing`, also in the dashboard), and a later `Repair` adds it (`SnapshotObjectsAdded`).
+- **A rebuild from storage could make a deleted version live again when a snapshot still held it** (FP26).
+- **A rebuild could lose a file whose whole content had just been replaced** (FP26), by a write in place or a server-side copy: the old
+  content was destroyed before the manifest record of the new one was in storage. It stays until then now.
+- **The manifest of a capture that was given up stayed in storage** (FP26), and a rebuild brought the snapshot back.
 - **A database rebuild kept too little of a file changed in the last seconds before the loss** (FP26). Three faults:
   a file whose first partial write was committed but whose manifest record was still queued came back missing instead of with its
   content before that write, because the file under the new piece list was marked as replaced at once (it is marked now when the

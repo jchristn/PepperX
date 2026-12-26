@@ -108,6 +108,7 @@ A job has:
 | `BackupRetention` | none | backups | yes | Deletes expired backups |
 | `SnapshotSchedule` | container | snapshots | yes | Takes the snapshot a snapshot schedule asks for and applies its keep rules |
 | `SnapshotMaintenance` | none | snapshots | yes | Starts due snapshot schedules, deletes expired snapshots, and measures `ExclusiveBytes` |
+| `SnapshotManifests` | none | snapshots | yes | Writes the manifest of each snapshot that has none in the current format, once. [SNAPSHOTS.md](SNAPSHOTS.md#rebuilding-from-storage) |
 | `VersionRetention` | none | versions | yes | Deletes the versions that containers' retention settings no longer keep. [VERSIONING.md](VERSIONING.md) |
 | `ManifestPass` | none | records | yes | Writes queued manifest records to storage |
 | `StructuredSnapshotPickup` | none | values | yes | Writes the storage copies of structured values that a stopped controller did not write |
@@ -183,6 +184,7 @@ there are.
 | `multipart-expiry` | `MultipartExpiry` | every 60 seconds | `Cluster.JanitorIntervalSeconds` |
 | `analytics-retention` | `AnalyticsRetention` | every 60 seconds | `Cluster.JanitorIntervalSeconds` |
 | `snapshot-maintenance` | `SnapshotMaintenance` | every 60 seconds | `Cluster.JanitorIntervalSeconds` |
+| `snapshot-manifests` | `SnapshotManifests` | every 300 seconds, Durable mode | none |
 | `backup-retention` | `BackupRetention` | every 60 seconds, Durable mode | `Cluster.JanitorIntervalSeconds` |
 | `extent-cleanup` | `ExtentCleanup` | every 60 seconds, Durable mode | `Cluster.JanitorIntervalSeconds` |
 | `tombstone-sweep` | `TombstoneSweep` | every 60 seconds | `Cluster.JanitorIntervalSeconds` |

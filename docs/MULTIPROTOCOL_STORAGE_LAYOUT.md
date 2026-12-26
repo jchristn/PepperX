@@ -865,18 +865,20 @@ times, and a deleted file stayed deleted.
 **What can be missing.** Records that were still in the queue: changes of about the last 5 seconds
 (`Storage.StructuredSnapshotDelaySeconds`), longer when the storage nodes could not be written. A file changed in that time comes back
 with its content before the change. This is so because the extents of the earlier content are marked as replaced only after the record
-that replaces them is in a segment, and `extent-cleanup` waits for the queue as well.
+that replaces them is in a segment, and they are not removed before that, also when a write or a copy replaced all of the content.
+
+**Known limit.** A file that is replaced by renaming another one over it, as many editors and `rsync` save, is not covered. The old
+file is another object and is removed at once, while the record of the new one is still queued. If the database is lost in those
+seconds, a rebuild finds neither. The test `RebuildBeforeReplaceRecord` of the suite `ManifestRehydration` shows it and fails until this
+is fixed.
 
 | Written | Comes back from |
 |---|---|
 | Whole object | Its header, complete as soon as the write was answered |
 | Piece list, attributes, names, folders | The last record in a segment |
 | Structured value | Its last storage copy |
+| Snapshot | Its own manifest, which has the pieces of every file in it. The report names what could not be given back |
 | Locks, opens, waiting writes | Never. Clients open and lock again |
-
-**Known limit.** A snapshot that is restored by a rebuild lacks every file that was a piece list when the snapshot was taken. The
-report does not list them; the log has a warning for each. The live files are not affected. The test `T-SNP-14-Pieces` of the suite
-`Snapshot` shows it and fails until this is fixed. [Backups](BACKUPS.md) record the pieces.
 
 ### 8.6 Shared extents: snapshots, versions, copies, and backups
 
@@ -908,7 +910,7 @@ flowchart TB
     f --> g["Shard files are deleted"]
 ```
 
-The question about the queue is asked for files with a piece list. The database adds a last guard: a foreign key refuses to remove an
+The question about the queue is asked for what the piece list of a file replaced. The database adds a last guard: a foreign key refuses to remove an
 extent that a piece names. A storage node that is down gets its deletes when it returns.
 
 ### 8.8 Failure scenarios
