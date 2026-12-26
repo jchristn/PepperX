@@ -68,6 +68,7 @@ namespace PepperX.Warden.Server.DataPlane
         private readonly TaskCompletionSource<bool> _First = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private FileStateInstance? _Registration = null;
         private Task _Run = Task.CompletedTask;
+        private long _LeaseEndsMs = 0;
         private long _Unavailable = 0;
         private int _Disposed = 0;
 
@@ -179,7 +180,8 @@ namespace PepperX.Warden.Server.DataPlane
         private async Task<T?> SendAsync<T>(string route, object request, string operation, bool changes, CancellationToken token) where T : class
         {
             FileStateInstance? held = Volatile.Read(ref _Registration);
-            if (held == null)
+            // A node may believe for a moment longer that the lease runs; what was held may be another's by then.
+            if (held == null || Environment.TickCount64 > Volatile.Read(ref _LeaseEndsMs))
             {
                 Interlocked.Increment(ref _Unavailable);
                 return null;
@@ -257,8 +259,14 @@ namespace PepperX.Warden.Server.DataPlane
                         await _Wake.WaitAsync(TimeSpan.FromSeconds((double)lease / _RenewalsPerLease), token).ConfigureAwait(false);
                         while (Volatile.Read(ref _Registration) != null)
                         {
+                            long asked = Environment.TickCount64;
                             NodeAnswer renewed = await _Node.StateAsync(HttpMethod.Post, _Base + held.InstanceId + "/renew?protocol=" + _Protocol, null, held.Token, "state_renew", token).ConfigureAwait(false);
-                            if (renewed.Status >= 200 && renewed.Status < 300) break;
+                            if (renewed.Status >= 200 && renewed.Status < 300)
+                            {
+                                Volatile.Write(ref _LeaseEndsMs, asked + ((long)lease * 1000));
+                                break;
+                            }
+
                             if (renewed.Status == _LostStatus) Lose(held);
                             else await Task.Delay(_Retry, token).ConfigureAwait(false);
                         }
@@ -269,6 +277,7 @@ namespace PepperX.Warden.Server.DataPlane
                     // A lost registration asks for the identity again: its name may be another server's by now.
                     identity ??= await _Host.IdentifyAsync(refused, token).ConfigureAwait(false);
                     refused = null;
+                    long sent = Environment.TickCount64;
                     NodeAnswer answer = await _Node.StateAsync(HttpMethod.Put, _Base + identity.InstanceId, new FileStateInstanceRequest { Protocol = _Protocol, Secret = identity.Secret }, null, "state_register", token).ConfigureAwait(false);
                     if (answer.Status == _TakenStatus)
                     {
@@ -288,6 +297,7 @@ namespace PepperX.Warden.Server.DataPlane
 
                     FileStateInstance instance = _Json.DeserializeJson<FileStateInstance>(answer.Bytes);
                     await _Host.RegisteredAsync(instance, again, token).ConfigureAwait(false);
+                    Volatile.Write(ref _LeaseEndsMs, sent + ((long)(instance.LeaseSeconds > 0 ? instance.LeaseSeconds : _DefaultLeaseSeconds) * 1000));
                     Volatile.Write(ref _Registration, instance);
                     _Logging?.Info(_Header + "registered as " + instance.InstanceId + " (lease " + instance.LeaseSeconds.ToString(CultureInfo.InvariantCulture) + " s"
                         + (instance.Restarted ? ", clients may reclaim for " + instance.GraceSeconds.ToString(CultureInfo.InvariantCulture) + " s)" : ")"));
