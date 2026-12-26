@@ -89,7 +89,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
-| L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Not started; OpenNFS 0.5.0 |
+| L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Mostly done in the library (2026-12-26, OpenNFS branch `feat/l12-host-hooks`, not merged or published); PepperX has not adopted it |
 | L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done on branch (OpenCIFS release/0.4.0, 2026-12-25); PepperX restarts its listener meanwhile |
 | L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Done in the library (2026-12-25, OpenCIFS branch `feat/l14-previous-versions`, not merged or published) |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
@@ -300,6 +300,22 @@ either release to NuGet waits for the maintainer's go-ahead.**
   callbacks for blocked locks that do nothing; NSM not served; NLM reclaims accepted without asking the store; a 4.1
   RECLAIM_COMPLETE that can end the grace period before NLM clients reclaim; a race in 4.0 open upgrades. Acceptance: PepperX drops its rpcbind listener, PROXY relay, and
   synthetic root, and pjdfstest over the kernel mount gains the ACCESS and EPERM groups.
+  2026-12-26: Written on the OpenNFS branch `feat/l12-host-hooks` (14 commits on `release/0.4.0`, head `6f04e39`). Done: SM_NOTIFY and NSM,
+  try again later, access checks and EPERM, uid and gid, the v4.0 lease setting, rpcbind, PROXY v1 and v2, space, locking by the
+  state store alone, and revocation of opens, locks, and clients. Run on the final commit, Linux clients included: 1666 cases,
+  1663 passed, 3 failed. The three are not from L12: two release checks want "Windows has not been tested." in the README, and
+  `IdMapSuites.LinuxMountedOwnerMappingRoundTrip` cannot pass on Docker Desktop (it fails the same way on `release/0.4.0`; see the
+  library's `docs/known-limitations.md`).
+  Not started, each needs its own item: the NFSv4 pseudo-filesystem, extended attributes (RFC 8276), NFSv4 identity from TLS
+  certificates, NLM_GRANTED callbacks, NLM SHARE in the store. COPY, CLONE, and SEEK need work in PepperX only.
+  To adopt it in PepperX, once a package exists:
+  - Set `NfsStateSettings.ReportRevokedState = false`. With the flag a Linux client drops every lock it holds when one is revoked.
+  - Implement the six monitored-client methods of `INfsStateStore` in every store and every wrapper (`NfsStateRecorder`,
+    `WardenNfsStateStore`, the cluster stores), with a test for each: the defaults do nothing, so a missing one loses records silently.
+  - Send notifications from a surviving node, after grace has begun.
+  - Replace `NfsStateRevoker`, `NfsProxyRelay`, `NfsRpcBindListener`, `NfsStoreArbitratedLocking`, and the 30 second hold in
+    `NfsWriteWait`. NFSv3 locks keep their own release path: the revocation API does not cover them.
+  - Document the risk of `EnableNsmUdp`: a forged SM_NOTIFY can release a client's NFSv3 locks, as with Linux `rpc.statd`.
 - **L13, OpenCIFS serves again after a lapsed lease.** `FencedToken` stayed canceled after the instance registered again, so
   every later connection was closed at once. Fixed in 0.4.0. With 0.3.1 PepperX starts a new listener when the token is
   canceled (`SmbFrontend.RestartLapsedAsync`), which it may keep: it is harmless with the fix.
