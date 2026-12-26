@@ -2351,6 +2351,115 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
+        /// Whether this transaction wrote a string: its extent file may not be on disk yet, and names the key it was written under.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        /// <returns>True when it was written here.</returns>
+        internal bool IsStaged(Extent extent)
+        {
+            return _StagedById.ContainsKey(extent.Id);
+        }
+
+        /// <summary>
+        /// Move a string to another key of its container without versions (RENAME): the row, and with it the object, its content, and
+        /// its attributes, takes the key in one update, and a value at the destination goes. Of a file with several names (hard links) the
+        /// one name moves, and the others stay.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="source">Row, not written by this transaction.</param>
+        /// <param name="destinationKey">New key.</param>
+        /// <param name="destination">Live row at the new key, or null.</param>
+        /// <param name="fromCommand">Redis event name for the <c>Deleted</c> event.</param>
+        /// <param name="toCommand">Redis event name for the <c>Written</c> event.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task MoveStringAsync(DataTypeContainer container, Extent source, string destinationKey, Extent? destination, string fromCommand, string toCommand, CancellationToken token)
+        {
+            string sourceKey = source.Key;
+            long version = source.Version + 1;
+            if (destination != null)
+            {
+                version = Math.Max(version, destination.Version + 1);
+                await DeleteAsync(container, destination, false, token).ConfigureAwait(false);
+                await ReleaseLinkNameAsync(container, destination, token).ConfigureAwait(false);
+            }
+            else
+            {
+                // A value that has expired but was not swept yet still holds the key.
+                foreach (Extent p in await SupersedeKeyAsync(container, destinationKey, token).ConfigureAwait(false)) version = Math.Max(version, p.Version + 1);
+            }
+            QueueEvent(ObjectEventTypeEnum.Deleted, container, source, fromCommand);
+            if (source.Posix != null && source.Posix.LinkCount > 1 && source.ObjectId > 0)
+            {
+                // One more name, then one less: the object is never without one.
+                await using (NpgsqlCommand cmd = Command("SELECT set_config('pepperx.ns_link', 'on', true); " +
+                    "SELECT pepperx_entry_create(@cid, @key, @oid, 1::smallint, false); SELECT set_config('pepperx.ns_link', 'off', true); SELECT pepperx_fs_unlink_name(@cid, @from);"))
+                {
+                    cmd.Parameters.Add(PostgresqlKeys.Param("from", sourceKey));
+                    cmd.Parameters.AddWithValue("cid", container.Id);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("key", destinationKey));
+                    cmd.Parameters.AddWithValue("oid", source.ObjectId);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await PostgresqlExtentMethods.PruneFolderOfAsync(Connection, Transaction, container.Id, sourceKey, token).ConfigureAwait(false);
+            }
+            else await using (NpgsqlCommand cmd = Command(EngineQueries.MoveRow))
+            {
+                cmd.Parameters.AddWithValue("id", source.Id);
+                cmd.Parameters.AddWithValue("dcid", container.Id);
+                cmd.Parameters.Add(PostgresqlKeys.Param("dkey", destinationKey));
+                cmd.Parameters.AddWithValue("ver", version);
+                if (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is long moved) source.Version = moved;
+            }
+            source.Key = destinationKey;
+            if (String.Equals(source.ContentType, PostgresqlSymlinkSchema.SymlinkContentType, StringComparison.Ordinal))
+            {
+                // The entry was made again as a file's; a symbolic link stays one.
+                byte[] target = await ReadStringAsync(container, source, token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = Command("SELECT pepperx_fs_mark_symlink(@cid, @key, @target);"))
+                {
+                    cmd.Parameters.AddWithValue("cid", container.Id);
+                    cmd.Parameters.Add(PostgresqlKeys.Param("key", destinationKey));
+                    cmd.Parameters.AddWithValue("target", target);
+                    await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                }
+            }
+            DropCached(container.Id, sourceKey, destinationKey);
+            AfterCommit(() =>
+            {
+                DropCached(container.Id, sourceKey, destinationKey);
+                return Task.CompletedTask;
+            });
+            QueueEvent(ObjectEventTypeEnum.Written, container, source, toCommand);
+        }
+
+        /// <summary>
+        /// Let another object take the name of a symbolic link that this transaction deleted: the entry of a deleted object stays until
+        /// the commit, and only a link's refuses to be taken over.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="deleted">The deleted row.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task ReleaseLinkNameAsync(DataTypeContainer container, Extent deleted, CancellationToken token)
+        {
+            if (!String.Equals(deleted.ContentType, PostgresqlSymlinkSchema.SymlinkContentType, StringComparison.Ordinal)) return;
+            await using (NpgsqlCommand cmd = Command("UPDATE entries SET kind = 1, symlink_target = NULL WHERE entry_id = pepperx_entry_at(@cid, @key) AND kind = 3;"))
+            {
+                cmd.Parameters.AddWithValue("cid", container.Id);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", deleted.Key));
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private void DropCached(string containerId, string first, string second)
+        {
+            ContainerCache? cache = Engine.Cache.Get(containerId);
+            cache?.Remove(first);
+            cache?.Remove(second);
+        }
+
+        /// <summary>
         /// Supersede a key's current value ahead of a new value (versioned containers keep a string as a noncurrent
         /// version; everything else is tombstoned and destroyed after commit). Returns the superseded rows.
         /// </summary>

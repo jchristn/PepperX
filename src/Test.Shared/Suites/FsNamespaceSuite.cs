@@ -295,11 +295,39 @@ namespace Test.Shared.Suites
                         Check.True(await stack.Namespace.LookupAsync(c, "d", ct).ConfigureAwait(false) == null, "the folder is gone");
                         await RefusedWithAsync(ApiErrorEnum.NotFound, () => stack.Namespace.RemoveDirectoryAsync(c, "d", ct)).ConfigureAwait(false);
 
-                        // An implicit folder (only names under it) is removed with its last name.
+                        // OQ10: an implicit folder (only names under it) a file protocol empties stays, the same object, with a key of its
+                        // own; an object delete that empties one takes it along.
                         await UnifiedStorageSuite.WriteAsync(stack, c, "i/j", "x", ct).ConfigureAwait(false);
-                        Check.Equal(FsEntryKindEnum.Directory, (await stack.Namespace.LookupAsync(c, "i", ct).ConfigureAwait(false))!.Kind, "an implicit folder is a folder");
+                        FsEntry implicitFolder = (await stack.Namespace.LookupAsync(c, "i", ct).ConfigureAwait(false))!;
+                        Check.Equal(FsEntryKindEnum.Directory, implicitFolder.Kind, "an implicit folder is a folder");
+                        Check.True(implicitFolder.ObjectId > 0, "an implicit folder has an object ID");
+                        Check.False(await HasKeyAsync(stack, c, "i/", ct).ConfigureAwait(false), "looking at it writes no key");
                         await stack.Namespace.RemoveAsync(c, "i/j", ct).ConfigureAwait(false);
-                        Check.True(await stack.Namespace.LookupAsync(c, "i", ct).ConfigureAwait(false) == null, "the implicit folder went with its last name");
+                        FsEntry? kept = await stack.Namespace.LookupAsync(c, "i", ct).ConfigureAwait(false);
+                        Check.True(kept != null, "the folder stays when a file protocol removes its last name");
+                        Check.Equal(implicitFolder.ObjectId, kept!.ObjectId, "it is the same object");
+                        Check.True(await HasKeyAsync(stack, c, "i/", ct).ConfigureAwait(false), "it has a key of its own now");
+                        await stack.Namespace.RemoveDirectoryAsync(c, "i", ct).ConfigureAwait(false);
+                        Check.True(await stack.Namespace.LookupAsync(c, "i", ct).ConfigureAwait(false) == null, "rmdir removes it");
+
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "m/n", "x", ct).ConfigureAwait(false);
+                        long moved = (await stack.Namespace.LookupAsync(c, "m", ct).ConfigureAwait(false))!.ObjectId;
+                        await stack.Namespace.RenameAsync(c, "m/n", "n", false, ct).ConfigureAwait(false);
+                        Check.Equal(moved, (await stack.Namespace.LookupAsync(c, "m", ct).ConfigureAwait(false))?.ObjectId ?? 0, "a rename that empties a folder leaves it");
+                        Check.True(await HasKeyAsync(stack, c, "m/", ct).ConfigureAwait(false), "with a key of its own");
+
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "o/p/q", "x", ct).ConfigureAwait(false);
+                        Check.True(await stack.Namespace.LookupAsync(c, "o/p", ct).ConfigureAwait(false) != null, "both folders exist");
+                        await stack.Deletes.DeleteAsync(c, "o/p/q", ct).ConfigureAwait(false);
+                        Check.True(await stack.Namespace.LookupAsync(c, "o/p", ct).ConfigureAwait(false) == null, "an object delete takes the folder it empties");
+                        Check.True(await stack.Namespace.LookupAsync(c, "o", ct).ConfigureAwait(false) == null, "and the one above");
+
+                        // A folder that loses its key while names are under it is implicit again, the same object.
+                        await stack.Namespace.CreateAsync(c, "r", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "r/s", "x", ct).ConfigureAwait(false);
+                        long explicitId = (await stack.Namespace.LookupAsync(c, "r", ct).ConfigureAwait(false))!.ObjectId;
+                        await stack.Deletes.DeleteAsync(c, "r/", ct).ConfigureAwait(false);
+                        Check.Equal(explicitId, (await stack.Namespace.LookupAsync(c, "r", ct).ConfigureAwait(false))?.ObjectId ?? 0, "the folder without its key is the same object");
                     }),
 
                     DbTest.StackCase(SuiteId, "LinkLimit", "FP6.8: Files.MaxLinkCount holds for links made at the same moment", (stack, ct) => LinkLimitAsync(new ServiceStack[] { stack }, ct)),
@@ -735,6 +763,12 @@ namespace Test.Shared.Suites
             FsEntry entry = (await nodes[0].Namespace.LookupAsync(c, "f", ct).ConfigureAwait(false))!;
             string cid = await UnifiedStorageSuite.ContainerIdAsync(nodes[0], c, ct).ConfigureAwait(false);
             Check.Equal(limit, (await nodes[0].Db.Namespace!.NamesOfAsync(cid, entry.ObjectId, ct).ConfigureAwait(false)).Count, "the names");
+        }
+
+        private static async Task<bool> HasKeyAsync(ServiceStack stack, string container, string key, CancellationToken token)
+        {
+            Container found = (await stack.Db.Containers.ReadByNameAsync(container, token).ConfigureAwait(false))!;
+            return await stack.Db.Extents.ReadActiveAsync(found.Id, key, token).ConfigureAwait(false) != null;
         }
 
         private static async Task RefusedAsync(ServiceStack stack, string container, string key, InvalidKeyReasonEnum reason, CancellationToken ct, string content = "x")

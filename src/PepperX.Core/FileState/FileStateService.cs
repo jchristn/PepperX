@@ -112,6 +112,10 @@ namespace PepperX.Core.FileState
         private Timer? _RenewalTimer;
         private int _Renewing;
         private volatile bool _NfsRegistered = false;
+        // The store whose limit the state counts against, in Memory mode.
+        private MemoryStore? _Memory = null;
+        private MemoryNfsStateStore? _MemoryNfs = null;
+        private MemoryCifsSharedStateStore? _MemorySmb = null;
         private int _Disposed;
 
         #endregion
@@ -173,9 +177,10 @@ namespace PepperX.Core.FileState
             if (db is MemoryMetadataDatabaseDriver memory)
             {
                 memory.Store.ShareModes = new MemoryShareModes(memory.Store, service);
-                // As pepperx_fs_has_opens does in Durable mode: a file that is open keeps its content when its last name goes (F26).
-                memory.Store.Unlinked.OpenElsewhere = (containerId, objectId, now) =>
-                    memoryNfs.IsOpen(FileSystemApiService.StateFileKey(containerId, objectId), now) || memorySmb.IsOpen(containerId, objectId);
+                service._Memory = memory.Store;
+                service._MemoryNfs = memoryNfs;
+                service._MemorySmb = memorySmb;
+                memory.Store.FileUses.Add(service.IsOpenInMemory, memoryNfs.IsLocked);
             }
             return service;
         }
@@ -313,6 +318,7 @@ namespace PepperX.Core.FileState
             FileStateStatistics nfs = await Nfs.ReadStatisticsAsync(_Clock.GetUtcNow(), token).ConfigureAwait(false);
             FileStateStatistics smb = await Smb.ReadStatisticsAsync(token).ConfigureAwait(false);
             FileStateTelemetry.SetStatistics(nfs, smb);
+            _Memory?.FileUses.CountState(nfs.Clients + nfs.Opens + nfs.Locks + nfs.CachingGrants + smb.Opens + smb.Locks + smb.CachingGrants + _Memory.Unlinked.HandleCount);
         }
 
         /// <inheritdoc />
@@ -322,6 +328,12 @@ namespace PepperX.Core.FileState
             _RenewalTimer?.Dispose();
             _Live?.Dispose();
             _RenewalTimer = null;
+            if (_Memory != null)
+            {
+                _Memory.FileUses.Remove(IsOpenInMemory);
+                _Memory.FileUses.Remove(_MemoryNfs!.IsLocked);
+                _Memory.FileUses.CountState(0);
+            }
             await Nfs.DisposeAsync().ConfigureAwait(false);
             await Smb.DisposeAsync().ConfigureAwait(false);
         }
@@ -329,6 +341,11 @@ namespace PepperX.Core.FileState
         #endregion
 
         #region Private-Methods
+
+        private bool IsOpenInMemory(string containerId, long objectId)
+        {
+            return _MemoryNfs!.IsOpen(containerId, objectId) || _MemorySmb!.IsOpen(containerId, objectId);
+        }
 
         private TimeSpan RenewalInterval()
         {
@@ -344,6 +361,7 @@ namespace PepperX.Core.FileState
                 try
                 {
                     await RenewAsync(CancellationToken.None).ConfigureAwait(false);
+                    if (_Memory != null) await PublishStatisticsAsync(CancellationToken.None).ConfigureAwait(false);
                     _Live?.Tick();
                     if (_Live != null) _Live.ExpectedInterval = RenewalInterval();
                     _RenewalTimer?.Change(RenewalInterval(), RenewalInterval());

@@ -49,6 +49,7 @@ namespace Test.Shared.Suites
                 Case("NfsLocks", "NFS locks of two instances conflict, and one cannot release the other's", NfsLocksAsync),
                 Case("LateRequests", "A request that arrives late changes nothing", LateRequestsAsync),
                 Case("Restart", "A restarted NFS instance's locks wait for their client in the grace period", RestartAsync),
+                Case("RestartNlm", "Locks of NFSv3 clients, which have no client record, are held for reclaim after a restart too, and go with their instance", RestartNlmAsync),
                 Case("SmbShare", "SMB opens of two instances obey share modes, and a restart releases them", SmbShareAsync),
                 Case("LocksAcross", "An NFS lock and an SMB lock on the same bytes are never both held", LocksAcrossAsync),
                 Case("ShareAcross", "Share modes hold between NFS and SMB", ShareAcrossAsync),
@@ -297,6 +298,31 @@ namespace Test.Shared.Suites
             Check.Equal("Done", Outcome(await ReplaceAsync(fs, smb, token, file, 9, Array.Empty<object>(), Array.Empty<object>(), ct).ConfigureAwait(false)), "close");
             Check.Equal(1, Recorded(capture, "smb", "LOCK"), "a close is no unlock");
             await RemoveAsync(fs, smb, "Smb", token, ct).ConfigureAwait(false);
+        }
+
+        private static async Task RestartNlmAsync(FsApiClient fs, RestTestServer _, CancellationToken ct)
+        {
+            await using (RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, false, false, false, settings => settings.Nfs.GracePeriodSeconds = 60, ct).ConfigureAwait(false))
+            {
+                fs = await FsApiClient.CreateAsync(server.Client, null, ct).ConfigureAwait(false);
+                string id = NewId();
+                string other = NewId();
+                string secret = NewSecret();
+                string token = (await RegisterAsync(fs, id, "Nfs", secret, ct).ConfigureAwait(false)).Str("Token")!;
+                string theirs = (await RegisterAsync(fs, other, "Nfs", NewSecret(), ct).ConfigureAwait(false)).Str("Token")!;
+                long file = await fs.NewFileAsync("nlm", ct).ConfigureAwait(false);
+                Check.Equal("Done", Outcome(await NfsAsync(fs, id, token, LockBody("AcquireLock", fs, id, file, "a", 1, 0, 10, true), ct).ConfigureAwait(false)), "the first lock");
+                Check.Equal("Conflict", Outcome(await NfsAsync(fs, other, theirs, LockBody("AcquireLock", fs, other, file, "b", 1, 0, 10, true), ct).ConfigureAwait(false)), "held");
+                await RemoveAsync(fs, id, "Nfs", token, ct).ConfigureAwait(false);
+                Check.Equal("Done", Outcome(await NfsAsync(fs, other, theirs, LockBody("AcquireLock", fs, other, file, "b", 2, 0, 10, true), ct).ConfigureAwait(false)), "gone with its instance");
+
+                id = NewId();
+                token = (await RegisterAsync(fs, id, "Nfs", secret, ct).ConfigureAwait(false)).Str("Token")!;
+                Check.Equal("Done", Outcome(await NfsAsync(fs, id, token, LockBody("AcquireLock", fs, id, file, "a", 1, 100, 10, true), ct).ConfigureAwait(false)), "another lock");
+                FsApiReply again = await RegisterAsync(fs, id, "Nfs", secret, ct).ConfigureAwait(false);
+                Check.True(again.Json.GetProperty("Restarted").GetBoolean(), "the lock is held for reclaim");
+                Check.True(again.Json.GetProperty("Grace").GetProperty("RemainingMs").GetInt64() > 1000, "in a grace period");
+            }
         }
 
         private static async Task RestartAsync(FsApiClient fs, RestTestServer _, CancellationToken ct)

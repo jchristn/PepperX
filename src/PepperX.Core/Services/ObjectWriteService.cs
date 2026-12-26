@@ -315,6 +315,7 @@ namespace PepperX.Core.Services
                         ExpiresUtc = extent.ExpiresUtc,
                         Version = extent.Version,
                         Created = !replaced,
+                        Reason = ChangeOrigin.KeepsFolder ? ObjectEvent.FolderKept : null,
                         TimestampUtc = DateTime.UtcNow
                     });
                 }

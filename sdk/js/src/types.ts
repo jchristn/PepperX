@@ -1104,7 +1104,8 @@ export interface ObjectEvent {
   command: string | null;
   /** Value version after the change, when reported. */
   version: number | null;
-  /** Extra detail, or null: `Evicted` for a Memory-mode eviction, or the snapshot's name on a snapshot or clone event. */
+  /** Extra detail, or null: `Evicted` for a Memory-mode eviction, `FolderKept` when a folder that existed only through its files
+   * got a key of its own, or the snapshot's name on a snapshot or clone event. */
   reason: string | null;
   /**
    * The snapshot identifier (`snp_...`) on a snapshot or clone event, otherwise null. On a clone event it is the

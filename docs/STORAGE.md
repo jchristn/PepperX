@@ -870,7 +870,7 @@ closes, or when the controller that holds the handle stops renewing its lease (`
 - **Where it is kept.** In Durable mode the object's version row moves to the `Unlinked` state (no key-based reader selects it) and a
   row in `fs_deferred_deletes` (migration 30) records the object ID, container, last name, size, and time. Any `fs_opens` row for the
   object, of any protocol, holds it. Deleting a container frees its unlinked objects whatever handles remain. In Memory mode the object
-  is held in process memory and only handles opened through the controller's handle API count.
+  is held in process memory, counts against the memory limit, and any open file over NFS or SMB, or handle of the filesystem API, holds it.
 - **Freeing.** A close frees its object at once when it was the last handle. Otherwise each unlinked object is a `DeferredDelete`
   job ([JOBS.md](JOBS.md)), created with it and scoped to its container and object ID. A worker on any controller
   (`Files.DeferredDeleteWorkers` per controller) frees it as soon as no live handle holds it, and otherwise looks again every

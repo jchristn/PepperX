@@ -110,7 +110,6 @@ namespace PepperX.Core.Services
             FsEntry entry = followSymlinks
                 ? await WalkAsync(container, path, true, token).ConfigureAwait(false)
                 : await LookupAsync(container, path, token).ConfigureAwait(false) ?? await WalkAsync(container, path, false, token).ConfigureAwait(false);
-            entry = await IdentifyAsync(container, entry, token).ConfigureAwait(false);
             long parentId = entry.Path.Length == 0 ? container.RootObjectId : await ObjectIdAtAsync(container, ParentOf(entry.Path), token).ConfigureAwait(false);
             return new FileResolution
             {
@@ -150,7 +149,7 @@ namespace PepperX.Core.Services
         {
             if (update == null) throw new ArgumentNullException(nameof(update));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await IdentifyAsync(container, await LocateFileAsync(container, objectId, token).ConfigureAwait(false), token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, objectId, token).ConfigureAwait(false);
             FileObject current = await ObjectOfAsync(container, entry, token).ConfigureAwait(false);
             RequireMatch(ifMatch, current);
             ValidateMode(update.Mode);
@@ -205,8 +204,7 @@ namespace PepperX.Core.Services
             if (more) names.RemoveAt(names.Count - 1);
             foreach (FsEntry entry in names)
             {
-                FsEntry identified = await IdentifyAsync(container, entry, token).ConfigureAwait(false);
-                result.Objects.Add(await EntryOfAsync(container, identified, query.IncludeAttributes, token).ConfigureAwait(false));
+                result.Objects.Add(await EntryOfAsync(container, entry, query.IncludeAttributes, token).ConfigureAwait(false));
             }
 
             // Counted from the last name of the page, so the numbers fit it while the folder changes.
@@ -252,8 +250,7 @@ namespace PepperX.Core.Services
             if (existing != null)
             {
                 if (request.Exclusive || existing.Kind != kind) throw AlreadyExists(container, existing);
-                FsEntry found = await IdentifyAsync(container, existing, token).ConfigureAwait(false);
-                return new FileEntryCreateResult { Created = false, Entry = await EntryOfAsync(container, found, true, token).ConfigureAwait(false) };
+                return new FileEntryCreateResult { Created = false, Entry = await EntryOfAsync(container, existing, true, token).ConfigureAwait(false) };
             }
 
             FsCreateRequest create = new FsCreateRequest
@@ -268,7 +265,6 @@ namespace PepperX.Core.Services
                 Exclusive = true
             };
             FsEntry created = await _Namespace.CreateAsync(container.Name, path, create, token).ConfigureAwait(false);
-            created = await IdentifyAsync(container, created, token).ConfigureAwait(false);
             return new FileEntryCreateResult { Created = true, Entry = await EntryOfAsync(container, created, true, token).ConfigureAwait(false) };
         }
 
@@ -333,7 +329,6 @@ namespace PepperX.Core.Services
             if (replaced != null && replaced.ObjectId != moving.ObjectId) await RequireShareAsync(container, replaced, FileShareAccessEnum.Delete, shareClient, token).ConfigureAwait(false);
 
             FsEntry moved = await _Namespace.RenameAsync(container.Name, source, target, request.Replace, token).ConfigureAwait(false);
-            moved = await IdentifyAsync(container, moved, token).ConfigureAwait(false);
             long? replacedId = replaced != null && replaced.ObjectId > 0 && replaced.ObjectId != moving.ObjectId ? replaced.ObjectId : null;
             return new FileRenameResult
             {
@@ -426,8 +421,7 @@ namespace PepperX.Core.Services
             }
             string? path = await Names.PathOfAsync(container.Id, objectId, token).ConfigureAwait(false);
             FsEntry? entry = path != null ? await LookupAsync(container, path, token).ConfigureAwait(false) : null;
-            if (entry == null || (entry.ObjectId != objectId && entry.ObjectId != 0)) throw Stale(container, objectId);
-            if (entry.ObjectId == 0) entry.ObjectId = objectId;
+            if (entry == null || entry.ObjectId != objectId) throw Stale(container, objectId);
             return entry;
         }
 
@@ -465,21 +459,12 @@ namespace PepperX.Core.Services
             return AttributesOf(update).Any();
         }
 
-        // A folder that exists only because names are under it has no object ID in Memory mode; the filesystem API addresses
-        // objects by ID, so such a folder gets its own key (and with it an ID) the first time the API names it.
-        private async Task<FsEntry> IdentifyAsync(Container container, FsEntry entry, CancellationToken token)
-        {
-            if (entry.ObjectId != 0 || entry.Kind != FsEntryKindEnum.Directory || entry.Path.Length == 0) return entry;
-            await _Namespace.SetAttributesAsync(container.Name, entry.Path, new FileAttributes(), token).ConfigureAwait(false);
-            return await LookupAsync(container, entry.Path, token).ConfigureAwait(false) ?? entry;
-        }
-
         private async Task<long> ObjectIdAtAsync(Container container, string path, CancellationToken token)
         {
             if (path.Length == 0) return container.RootObjectId;
             FsEntry? entry = await LookupAsync(container, path, token).ConfigureAwait(false);
             if (entry == null) return 0;
-            return (await IdentifyAsync(container, entry, token).ConfigureAwait(false)).ObjectId;
+            return entry.ObjectId;
         }
 
         // Walk a path part by part for a precise error, following links when asked to.

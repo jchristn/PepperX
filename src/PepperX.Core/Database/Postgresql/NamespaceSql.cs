@@ -1,5 +1,7 @@
 namespace PepperX.Core.Database.Postgresql
 {
+    using System;
+
     /// <summary>
     /// SQL fragments that name an object by key through the entry tree (FILE_PROTOCOLS_PLAN.md FP3.1, FP3.2). A key is never
     /// matched against <c>extents.object_key</c>, which holds the key a row was written under (OQ3): it is resolved to an object
@@ -17,6 +19,31 @@ namespace PepperX.Core.Database.Postgresql
         /// <summary>
         /// The object whose version history <c>@key</c> names in <c>@cid</c>: its live entry, else its delete-marker entry.
         /// </summary>
+        /// <summary>
+        /// One more column for a statement that starts a transaction, which marks the transaction as a file protocol's when the flow is
+        /// one (OQ10): an implicit folder it empties then stays, and <see cref="PepperX.Core.Services.FsNamespaceService"/> gives it a
+        /// key. Empty for any other change, whose emptied implicit folders go.
+        /// </summary>
+        internal static string OriginColumn
+        {
+            get
+            {
+                return PepperX.Core.Events.ChangeOrigin.MovesFolderTimes ? ", " + _MarkFile : String.Empty;
+            }
+        }
+
+        /// <summary>
+        /// A statement that is one function call in a transaction of its own, marked as <see cref="OriginColumn"/> says.
+        /// </summary>
+        /// <param name="call">The call.</param>
+        /// <returns>Statement.</returns>
+        internal static string Call(string call)
+        {
+            return PepperX.Core.Events.ChangeOrigin.MovesFolderTimes ? "SELECT CASE WHEN " + _MarkFile + " IS NOT NULL THEN " + call + " END;" : "SELECT " + call + ";";
+        }
+
+        private const string _MarkFile = "set_config('pepperx.ns_origin', 'file', true)";
+
         /// <summary>
         /// <see cref="LiveObject"/> through the entry cache (FP3.2): <c>@coid</c> while the container's namespace generation is still
         /// <c>@cgen</c> and that object is current, else a full resolution.

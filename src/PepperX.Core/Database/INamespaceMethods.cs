@@ -231,6 +231,16 @@ namespace PepperX.Core.Database
         Task<DateTime?> ReadFolderTimeAsync(string containerId, long objectId, CancellationToken token = default);
 
         /// <summary>
+        /// Whether a folder exists with no key of its own and no name under it: a file protocol removed its last name, and the folder
+        /// stays (OQ10) and is due a key.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">Folder path, without a trailing '/'.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when it is one.</returns>
+        Task<bool> IsEmptyImplicitFolderAsync(string containerId, string path, CancellationToken token = default);
+
+        /// <summary>
         /// How many of the folders above a new name appeared with it, counted from the nearest: 2 for the first key
         /// <c>a/b/c</c> of a container that has <c>x</c> only.
         /// </summary>

@@ -454,7 +454,7 @@ key in an object listing; it is removed again when an object-protocol delete lea
 the filesystem API, or by an S3 `PutObject` of a zero-byte key ending in `/` is explicit: it is listed as `dir/` with
 size 0, as such keys are today, and it stays until it is removed. When a file protocol removes the last entry of an
 implicit directory, the directory becomes explicit instead of vanishing, so a file client never sees its directory
-disappear from under it. **Open for FP0.3 review (OQ10):** the explicit flag, and where implicit directories go away.
+disappear from under it (built in both modes, FP19). **Open for FP0.3 review (OQ10):** the explicit flag, and where implicit directories go away.
 Without something like it, either listings of buckets filled by S3 clients change (every parent directory appears as a key) or empty
 directories created over NFS are invisible over S3.
 

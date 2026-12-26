@@ -30,7 +30,7 @@ namespace Test.Shared.Suites
     /// and a <c>Rename</c> job (a kind of the unified job framework, F27) rewrites the stored keys under it in the background. Every reader is checked at every step of the job,
     /// with names chosen to sort around the folder's own key; concurrent, overlapping, and back-and-forth renames, writes and
     /// deletes under a moving folder, two controllers on one database, and a controller killed in the middle of a job are
-    /// covered. Durable mode only: Memory mode renames key by key and keeps no jobs (its renames are covered by FsNamespace).
+    /// covered. Durable mode only: Memory mode moves the keys in the rename itself and has no rename job (FsNamespaceMemory and FsModeParity cover its renames).
     /// </summary>
     public static class FsRenameJobSuite
     {

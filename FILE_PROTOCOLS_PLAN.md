@@ -91,7 +91,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
 | L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Not started; OpenNFS 0.5.0 |
 | L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done on branch (OpenCIFS release/0.4.0, 2026-12-25); PepperX restarts its listener meanwhile |
-| L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Not started |
+| L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Done in the library (2026-12-25, OpenCIFS branch `feat/l14-previous-versions`, not merged or published) |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Done on branch (2026-12-25) |
@@ -110,7 +110,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
-| FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Not started |
+| FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
 | FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
 | FP21 | DX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP21.3 and FP21.4 open) |
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
@@ -308,6 +308,13 @@ either release to NuGet waits for the maintainer's go-ahead.**
   `OpenCifsFileSystemCreateRequest.SnapshotTimestampUtc`, passed to the lookup of that create too; a
   `SupportsPreviousVersions` capability; an asynchronous enumeration in place of the IOCTL callback; and an answer to the
   alternate name query that does not stop `smbclient allinfo`.
+  2026-12-25: Written on the OpenCIFS branch `feat/l14-previous-versions` (four commits on `release/0.4.0`, which does not have
+  them), behind `OpenCifsFileSystemCapabilities.SupportsPreviousVersions`. The server refuses every change to a version itself and
+  keeps its locks and share modes apart from the live file's. `smbclient` and `mount.cifs -o snapshot=` pass; Windows is untested.
+  Once a package has it, PepperX (node and Warden) must: implement `IOpenCifsFileSystemPreviousVersions`, with the live
+  `Smb.PreviousVersions` setting applied inside it since a capability is fixed at registration; open from the snapshot in
+  `CreateAsync` when `SnapshotTimestampUtc` is set; drop the IOCTL callback, which wins while it answers; and let an open with
+  write access succeed on that path.
 
 ## Unified storage model
 
@@ -1370,19 +1377,35 @@ Log:
 
 ### FP19. Memory mode
 
-Status: Not started · Depends on: FP1 to FP4 (built alongside) · Size: L
+Status: Done on branch (2026-12-25) · Depends on: FP1 to FP4 (built alongside) · Size: L
 
 - [x] FP19.1 [HUMAN] Memory mode supports NFS and SMB from the first release (F6, answered 2026-12-23).
-- [ ] FP19.2 In-memory piece lists, entry tree, attributes, and object IDs under the container gate and key stripes,
+- [x] FP19.2 In-memory piece lists, entry tree, attributes, and object IDs under the container gate and key stripes,
       counted against the memory limit.
-- [ ] FP19.3 NFS and SMB listeners on Memory nodes; locks and opens in memory (one node, no cluster state).
-- [ ] FP19.4 Every file suite runs with the Memory target.
+- [x] FP19.3 NFS and SMB listeners on Memory nodes; locks and opens in memory (one node, no cluster state).
+- [x] FP19.4 Every file suite runs with the Memory target.
+- [x] FP19.5 Under concurrent file operations some bytes stay counted after what they stood for is gone (T-MFILE-08, about one run
+      in fifteen): find the causes, fix them, and pass 200 runs in a row.
 
 Acceptance: the file suites pass on Memory nodes as on Durable ones.
 
 Log:
 
 - 2026-12-23: F6 answered; moved into M1 and M2.
+- 2026-12-25: Merged (fp/fp19), after an audit of what the other items had built. Fixed in Memory mode: `APPEND`, `SETRANGE`, and
+  `SETBIT` on a file written over a file protocol lost data; `RENAME a/b a` lost the key; NFSv3 locks were never released once their
+  server registered again. A name no longer vanishes for a moment while it is overwritten. In both modes `RENAME` keeps the object
+  ID, attributes, and hard links, except in versioned containers.
+- 2026-12-25: Accounting: shared payloads count once, and folders, buffered writes, unlinked files, snapshots, and file state count
+  too. Eviction leaves files that are open, locked, or partly written, and all folders. `docs/MEMORY_MODE.md` states the margin.
+- 2026-12-25: Found while merging: a `RENAME` onto a key that ran out of memory lost the destination's value (hard-linked files);
+  the memory is now taken first (T-MFILE-09). Memory snapshots did not record folders that exist only through the names under them,
+  so such a folder had no `.snapshot`; fixed.
+- 2026-12-25: FP19.5: two causes. A delete that waited for its key while the file got a hard link took the whole object, though
+  another name still stood; it checks again under the lock now (T-MFILE-10). A rename to a path of another length did not change
+  the used bytes (T-MFILE-11). T-MFILE-08 also read two totals at different moments; it reads them together now.
+  `MemoryDeferredDeleteMethods.DeferIfOpenAsync`, which only a test calls, needs the same check before product code uses it.
+- 2026-12-25: `FsRenameJob` and `FsRenameBench` stay Durable only: Memory mode has no rename job.
 
 ### FP20. UX design pass
 
@@ -1486,7 +1509,7 @@ rollback) are built by that plan; this item exposes them to file clients.
 
 - [x] FP25.1 Snapshots capture piece lists like any other content (FP4.5), so nothing file-specific is captured.
 - [x] FP25.2 NFS `.snapshot/{name}/` read-only directory (OpenNFS).
-- [ ] FP25.3 (done in PepperX; opening a version from Windows needs L14) SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens) (OpenCIFS; check library support first).
+- [ ] FP25.3 (done in PepperX; opening a version from Windows needs PepperX to take up L14 from a published package) SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens) (OpenCIFS; check library support first).
 - [ ] FP25.4 (Linux done; Windows `[HUMAN]`, with FP16.4) Tests with Linux and Windows clients.
 
 Acceptance: a Windows user restores a file from Previous Versions; a Linux user copies one out of `.snapshot`.

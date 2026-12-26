@@ -64,7 +64,7 @@ namespace Test.Shared.Suites
                 Case("LinksPartialRestore", "Restoring one name links it to a name that is still there, and never changes a name the snapshot had apart", LinksPartialAsync),
                 Case("LinksRollbackSeparates", "A rollback removes a name added since and separates names linked since", LinksSeparateAsync),
                 Case("DeleteOneName", "DELETE of one name of a hard-linked file leaves the others", DeleteOneNameAsync),
-                Case("CommandsOnOneName", "Data type commands on one name: APPEND and SET change the file under every name, RENAME and DEL touch only that name", CommandsAsync),
+                Case("CommandsOnOneName", "Data type commands on one name: APPEND and SET change the file under every name, RENAME moves only that name, DEL removes only that name", CommandsAsync),
                 Case("DeleteOneNameVersioned", "In a versioned container DELETE of one name leaves a delete marker there and the file under its other names", DeleteVersionedAsync),
                 Case("ListingsNameEveryLink", "Every listing order, with Skip and in pages, and the version listing name a hard-linked file under each name, with its labels and tags", ListingsAsync),
                 Case("BackupKeepsBoth", "A backup restore brings back the metadata object of partly written files and every hard link", BackupAsync)
@@ -240,10 +240,10 @@ namespace Test.Shared.Suites
             await b.CommandAsync(ct, "RENAME", "one", "moved").ConfigureAwait(false);
             Check.Equal("set", (await b.ReadAsync(b.Name, "moved", ct).ConfigureAwait(false))!, "the renamed name reads the content");
             Check.True(await b.ReadAsync(b.Name, "one", ct).ConfigureAwait(false) == null, "the old name is gone");
-            await b.RequireOneObjectAsync(b.Name, new string[] { "two", "three" }, "set", "after RENAME", ct).ConfigureAwait(false);
+            await b.RequireOneObjectAsync(b.Name, new string[] { "moved", "two", "three" }, "set", "after RENAME", ct).ConfigureAwait(false);
             await b.CommandAsync(ct, "DEL", "two").ConfigureAwait(false);
             Check.True(await b.ReadAsync(b.Name, "two", ct).ConfigureAwait(false) == null, "the deleted name is gone");
-            await b.RequireOneObjectAsync(b.Name, new string[] { "three" }, "set", "after DEL", ct).ConfigureAwait(false);
+            await b.RequireOneObjectAsync(b.Name, new string[] { "moved", "three" }, "set", "after DEL", ct).ConfigureAwait(false);
         }
 
         private static async Task DeleteVersionedAsync(Box b, CancellationToken ct)

@@ -42,8 +42,11 @@ returns).
 `PathBase64`, as keys do elsewhere.
 
 **Folders.** A folder exists when something is below it (an implicit folder) or when it was created (an explicit one,
-stored as the zero-byte key `path/`). The API reports both the same way. Giving an implicit folder attributes, or
-addressing it by ID in Memory mode, makes it explicit.
+stored as the zero-byte key `path/`). The API reports both the same way, and both have an object ID that stays when the folder is renamed. Giving an
+implicit folder attributes makes it explicit; reading, listing, or addressing it does not. When a file protocol (this API, NFS, or
+SMB) removes or renames away the last entry of an implicit folder, the folder stays and becomes explicit, so no file client loses the
+folder it is in. When an object protocol (S3, REST objects, RESP, WebSockets, MCP) deletes the last key under an implicit folder, or
+that key expires or is evicted, the folder goes with it. This is the same in Durable and Memory mode.
 
 **Kinds.** `File`, `Directory`, `Symlink`, and `StructuredValue` (a hash, list, set, sorted set, stream, or JSON
 document: listed and stat-able, but not readable or writable as bytes; use the object routes or RESP), and the special

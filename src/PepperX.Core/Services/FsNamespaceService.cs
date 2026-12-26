@@ -21,6 +21,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
+    using SyslogLogging;
 
     /// <summary>
     /// Namespace operations by path (FILE_PROTOCOLS_PLAN.md FP3.5 to FP3.8) in both modes: create a file, folder, or symbolic link,
@@ -32,6 +33,7 @@ namespace PepperX.Core.Services
     {
         #region Private-Members
 
+        private const string _Header = "[FsNamespaceService] ";
         private const int _OctalBase = 8;
         private const int _ModeDigits = 4;
         private const int _DefaultPage = 1000;
@@ -68,6 +70,11 @@ namespace PepperX.Core.Services
         /// the payload, as a delete does. Null leaves them to the janitor.
         /// </summary>
         public ObjectDeleteService? Reclaimer { get; set; } = null;
+
+        /// <summary>
+        /// Where a folder that could not get its key is noted, or null.
+        /// </summary>
+        public LoggingModule? Logging { get; set; } = null;
 
         #endregion
 
@@ -215,11 +222,11 @@ namespace PepperX.Core.Services
                 // FP4.4: one name of an object with others went; the key is gone for every protocol, so it is announced.
                 Extent? row = entry.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false) : null;
                 _Writes.AnnounceName(ObjectEventTypeEnum.Deleted, container, path, row);
-                await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
+                await LeaveFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
                 return;
             }
             if (!await _Deletes.DeleteAsync(containerName, path, token).ConfigureAwait(false)) throw NotFound(path);
-            await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
+            await LeaveFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -240,9 +247,11 @@ namespace PepperX.Core.Services
             if (entry.Kind != FsEntryKindEnum.Directory) throw NotADirectory(path);
             if (await Names.HasChildrenAsync(container.Id, path, token).ConfigureAwait(false))
                 throw NotEmpty(path, (await Names.CountNamesAsync(container.Id, path, null, null, token).ConfigureAwait(false)).Total);
-            // An explicit folder is its zero-byte key; an implicit one with no names left is already gone.
-            await _Deletes.DeleteAsync(containerName, path + "/", token).ConfigureAwait(false);
-            await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
+            // An explicit folder is its zero-byte key. An implicit one emptied a moment ago gets that key here if it has none yet, so there
+            // is one thing to delete.
+            if (!await _Deletes.DeleteAsync(containerName, path + "/", token).ConfigureAwait(false) && await KeepFolderAsync(container, path, token).ConfigureAwait(false))
+                await _Deletes.DeleteAsync(containerName, path + "/", token).ConfigureAwait(false);
+            await LeaveFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -340,7 +349,7 @@ namespace PepperX.Core.Services
         // After a rename commits: wakes this controller's rename workers for a folder's job and publishes Renamed.
         private async Task<FsEntry> RenamedAsync(Container container, FsEntry source, string sourcePath, string targetPath, CancellationToken token)
         {
-            await TouchFolderAsync(container, ParentOf(sourcePath), token).ConfigureAwait(false);
+            await LeaveFolderAsync(container, ParentOf(sourcePath), token).ConfigureAwait(false);
             if (!String.Equals(ParentOf(sourcePath), ParentOf(targetPath), StringComparison.Ordinal))
                 await TouchFolderAsync(container, ParentOf(targetPath), token).ConfigureAwait(false);
             bool folder = source.Kind == FsEntryKindEnum.Directory;
@@ -386,12 +395,8 @@ namespace PepperX.Core.Services
             }
             catch (ObjectNotFoundException)
             {
-                // An implicit folder: its key is written (zero bytes, the default folder mode) and then changed.
-                PepperX.Core.Models.FileAttributes initial = new PepperX.Core.Models.FileAttributes { Mode = Octal(container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode) };
-                using (MemoryStream empty = new MemoryStream(Array.Empty<byte>()))
-                {
-                    await _Writes.WriteAsync(containerName, key, empty, null, null, null, null, false, token, fileAttributes: initial).ConfigureAwait(false);
-                }
+                // An implicit folder: its key is written (zero bytes, the default folder mode) and then changed. It stays the same object.
+                await WriteFolderKeyAsync(container, path, null, token).ConfigureAwait(false);
                 return await _Writes.SetAttributesAsync(containerName, key, update, false, token).ConfigureAwait(false);
             }
         }
@@ -465,6 +470,7 @@ namespace PepperX.Core.Services
                 string moved = targetPath + key.Substring(sourcePath.Length);
                 await engine.KeyRenameAsync(context, new KeyRenameRequest { Source = key, Destination = moved, OnlyIfDestinationMissing = true }, token).ConfigureAwait(false);
             }
+            (Names as MemoryNamespaceMethods)?.MoveFolders(container.Id, sourcePath, targetPath);
         }
 
         // POSIX: creating, linking, removing, or renaming a name changes its folder's mtime and ctime, which NFS and SMB clients
@@ -473,6 +479,42 @@ namespace PepperX.Core.Services
         private async Task TouchFolderAsync(Container container, string folder, CancellationToken token)
         {
             await Names.TouchFoldersAsync(container.Id, new string[] { folder }, false, DateTime.UtcNow, token).ConfigureAwait(false);
+        }
+
+        // A name left a folder: the folder's times move, and an implicit folder with no name left gets its key (OQ10).
+        private async Task LeaveFolderAsync(Container container, string folder, CancellationToken token)
+        {
+            await TouchFolderAsync(container, folder, token).ConfigureAwait(false);
+            await KeepFolderAsync(container, folder, token).ConfigureAwait(false);
+        }
+
+        // Design rule OQ10: when a file protocol removes the last name of an implicit folder, the folder becomes explicit instead of
+        // vanishing, the same object, so no file client sees its folder disappear from under it. The removal that emptied it is done, so
+        // a failure here is not the caller's: the folder stays as it is, with no key, and the next file operation in it tries again.
+        private async Task<bool> KeepFolderAsync(Container container, string folder, CancellationToken token)
+        {
+            if (folder.Length == 0 || !await Names.IsEmptyImplicitFolderAsync(container.Id, folder, token).ConfigureAwait(false)) return false;
+            try
+            {
+                await WriteFolderKeyAsync(container, folder, ObjectWriteCondition.Absent(), token).ConfigureAwait(false);
+                return true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
+            {
+                Logging?.Warn(_Header + "a folder of container " + container.Id + " that lost its last name got no key of its own: " + ex.Message);
+                return false;
+            }
+        }
+
+        // A folder's own key: zero bytes, with the default folder mode.
+        private async Task WriteFolderKeyAsync(Container container, string path, ObjectWriteCondition? condition, CancellationToken token)
+        {
+            PepperX.Core.Models.FileAttributes initial = new PepperX.Core.Models.FileAttributes { Mode = Octal(container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode) };
+            using (ChangeOrigin.Begin(null, true, true))
+            using (MemoryStream empty = new MemoryStream(Array.Empty<byte>()))
+            {
+                await _Writes.WriteAsync(container.Name, path + "/", empty, null, null, null, null, false, token, condition: condition, fileAttributes: initial).ConfigureAwait(false);
+            }
         }
 
         private INamespaceMethods Names

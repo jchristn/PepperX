@@ -125,9 +125,16 @@ namespace PepperX.Core.Events
 
         /// <summary>
         /// Why a key went away when the reason is not the caller's own delete: <c>Evicted</c> for a Memory-mode
-        /// eviction (with <see cref="ObjectEventTypeEnum.Deleted"/>), otherwise null.
+        /// eviction (with <see cref="ObjectEventTypeEnum.Deleted"/>). <c>FolderKept</c> with <see cref="ObjectEventTypeEnum.Written"/>
+        /// for a folder that existed as the parent of its files and got a key of its own (<c>name/</c>), because a file protocol
+        /// removed its last file or changed its attributes. Otherwise null.
         /// </summary>
         public string? Reason { get; set; } = null;
+
+        /// <summary>
+        /// The <see cref="Reason"/> of a folder that got a key of its own.
+        /// </summary>
+        internal const string FolderKept = "FolderKept";
 
         /// <summary>
         /// For a backup event (<see cref="ObjectEventTypeEnum.BackupCreated"/>, <see cref="ObjectEventTypeEnum.BackupDeleted"/>,

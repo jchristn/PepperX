@@ -293,7 +293,7 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryEntry entry = core.Store.PrepareEntry(metadata, value, 0, 0, core.Scope);
                 entry.PendingNew = old == null || old.Removed;
-                if (old != null && !old.Removed) core.Store.SupersedeEntry(container, old);
+                if (old != null && !old.Removed) core.Store.SupersedeEntry(container, old, true);
                 core.Store.CommitEntry(container, entry);
                 core.Touched(entry);
                 foreach (CompactionRule r in meta.Rules)

@@ -30,6 +30,12 @@ namespace PepperX.Core.Smb
         public long ObjectId { get; }
 
         /// <summary>
+        /// Container path the client opened, or renamed the file to: which of a file's several names (hard links) a delete or a rename
+        /// through this handle means.
+        /// </summary>
+        public string Path { get; set; }
+
+        /// <summary>
         /// Whether the file's write session was opened on the data service (files only).
         /// </summary>
         public bool DataOpened { get; set; } = false;
@@ -58,8 +64,10 @@ namespace PepperX.Core.Smb
         /// </summary>
         /// <param name="objectId">Object ID.</param>
         /// <param name="isDirectory">Whether the object is a folder.</param>
-        public SmbFileHandle(long objectId, bool isDirectory)
+        /// <param name="path">Container path the client opened.</param>
+        public SmbFileHandle(long objectId, bool isDirectory, string path)
         {
+            Path = path ?? throw new ArgumentNullException(nameof(path));
             ObjectId = objectId;
             IsDirectory = isDirectory;
         }
