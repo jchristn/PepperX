@@ -16,11 +16,12 @@
 # healthcheck and for every replica to see it healthy again, and undrains it.
 #
 # Warden replicas are drained on the edge Switchboard (POST /_sb/v1.0/origins/warden-rest@<address>/drain on
-# WARDEN_EDGE_MANAGEMENT_PORT; every other edge origin for the replica follows warden-rest). The script waits
+# WARDEN_EDGE_MANAGEMENT_PORT; the replica's other edge origins follow warden-rest, except the NFS and SMB ones, which
+# follow warden-files, so warden-files@<address> is drained as well). The script waits
 # until the edge has no request in flight to it, restarts it (Warden drains itself on SIGTERM), waits for its
 # healthcheck and an edge health check made after the restart, and undrains it.
 #
-# TCP sessions (RESP, MCP over TCP) and WebSockets do not hold a restart back by default: Warden closes them at
+# TCP sessions (RESP, MCP over TCP, NFS, SMB) and WebSockets do not hold a restart back by default: Warden closes them at
 # the drain deadline (Shutdown.DrainTimeoutMs) and the restart cuts the rest; clients reconnect elsewhere. Set
 # WAIT_TCP=1 to wait for them as well (up to MAX_WAIT).
 #
@@ -50,7 +51,7 @@ for arg in "$@"; do
     --nodes-only) DO_WARDENS=0 ;;
     --wardens-only) DO_NODES=0 ;;
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,39p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,40p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 1 ;;
   esac
 done
@@ -272,7 +273,7 @@ warden_back() {
 }
 
 restart_wardens() {
-  local count container address instance since new_address new_instance
+  local count container address instance files since new_address new_instance
   count="$(echo "$WARDENS" | wc -l | tr -d ' ')"
   if [ "$count" -lt 2 ] && [ "$FORCE" -eq 0 ]; then
     die "only one Warden replica is running; draining it stops all traffic (pass --force to do it anyway)"
@@ -282,11 +283,13 @@ restart_wardens() {
     address="$(address_of "$container")"
     [ -n "$address" ] || die "$container has no address"
     instance="warden-rest%40${address}"
+    files="warden-files%40${address}"
     if [ "$FORCE" -eq 0 ]; then
       wait_for "another Warden replica in rotation on the edge before draining $address" other_wardens_in_rotation "$address"
     fi
 
     mutate edge_post "/origins/${instance}/drain"
+    mutate edge_post "/origins/${files}/drain"
     log "warden $address ($container): draining on the edge"
     if [ "$DRY_RUN" -eq 0 ]; then
       wait_for "the edge to finish requests to $address" warden_drained "$instance"
@@ -306,6 +309,7 @@ restart_wardens() {
 
     if [ "$new_address" = "$address" ]; then
       mutate edge_post "/origins/${instance}/undrain"
+      mutate edge_post "/origins/${files}/undrain"
     else
       log "warden $container moved from $address to $new_address; the new instance was never drained"
     fi
