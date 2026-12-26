@@ -7,8 +7,8 @@ setlocal enabledelayedexpansion
 :: Matches run.sh.
 ::
 :: Usage:
-::   run.bat [--url URL] [--smb-host HOST] [--smb-port PORT]
-::           [--parts torture,mount,smbclient,pjdfstest,cross] [--label TEXT]
+::   run.bat [--url URL] [--network NET] [--smb-host HOST] [--smb-port PORT]
+::           [--parts torture,mount,smbclient,python,pjdfstest,cross] [--label TEXT]
 ::           [--suites "smb2.connect smb2.read ..."] [--torture-dialect D]
 ::           [--torture-options TEXT]
 ::           [--mount-versions "2.1 3.0 3.1.1"] [--mount-options TEXT]
@@ -19,10 +19,12 @@ setlocal enabledelayedexpansion
 :: Arguments (all optional):
 ::   --url URL            PepperX REST base URL as the container sees it.
 ::                        Default: http://host.docker.internal:8000
+::   --network NET        Docker network to join (for a node running in a
+::                        container there; --url then names that container).
 ::   --smb-host HOST      SMB server host as the container sees it.
 ::                        Default: the host of --url
 ::   --smb-port PORT      SMB port. Default: 445
-::   --parts LIST         Comma-separated parts, quoted. Default: all five.
+::   --parts LIST         Comma-separated parts, quoted. Default: all six.
 ::   --label TEXT         Run label (Memory or Durable); expected failures
 ::                        marked with a label apply only to that label.
 ::   --suites LIST        smbtorture suites, quoted. Default: as run.sh.
@@ -44,17 +46,18 @@ setlocal enabledelayedexpansion
 ::
 :: The harness container runs privileged (mount.cifs needs it); Docker Desktop
 :: with Linux containers is required. Exit status: 0 when every failure is in
-:: expected-failures.txt, 1 on an unexpected failure, 2 on bad arguments, 3
-:: when docker or the server is unavailable.
+:: expected-failures.txt and every listed test still fails, 1 when either is
+:: not so, 2 on bad arguments, 3 when docker or the server is unavailable.
 ::============================================================================
 set "HERE=%~dp0"
 if "%HERE:~-1%"=="\" set "HERE=%HERE:~0,-1%"
 set "URL=http://host.docker.internal:8000"
+set "NETWORK="
 set "SMBHOST="
 set "SMBPORT=445"
-set "PARTS=torture,mount,smbclient,pjdfstest,cross"
+set "PARTS=torture,mount,smbclient,python,pjdfstest,cross"
 set "LABEL=run"
-set "SUITES=smb2.connect smb2.create smb2.read smb2.rw smb2.getinfo smb2.setinfo smb2.dir smb2.rename smb2.delete-on-close-perms smb2.oplock smb2.lease smb2.lock smb2.sharemode smb2.durable-open smb2.durable-v2-open smb2.compound smb2.compound_find smb2.compound_async smb2.maxfid smb2.session smb2.timestamps smb2.streams smb2.dosmode smb2.notify smb2.ioctl smb2.credits smb2.replay"
+set "SUITES=smb2.connect smb2.create smb2.read smb2.rw smb2.getinfo smb2.setinfo smb2.dir smb2.rename smb2.delete-on-close-perms smb2.oplock smb2.lease smb2.lock smb2.sharemode smb2.durable-open smb2.durable-v2-open smb2.compound smb2.compound_find smb2.compound_async smb2.maxfid smb2.session smb2.timestamps smb2.streams smb2.dosmode smb2.notify smb2.notify-inotify smb2.ioctl smb2.credits smb2.replay"
 set "TORTUREOPTIONS="
 set "TORTUREDIALECT="
 set "MOUNTVERSIONS=2.1 3.0 3.0.2 3.1.1"
@@ -70,6 +73,7 @@ set "KEEP=0"
 :args
 if "%~1"=="" goto run
 if "%~1"=="--url"             ( set "URL=%~2"& shift & shift & goto args )
+if "%~1"=="--network"         ( set "NETWORK=%~2"& shift & shift & goto args )
 if "%~1"=="--smb-host"        ( set "SMBHOST=%~2"& shift & shift & goto args )
 if "%~1"=="--smb-port"        ( set "SMBPORT=%~2"& shift & shift & goto args )
 if "%~1"=="--parts"           ( set "PARTS=%~2"& shift & shift & goto args )
@@ -102,7 +106,7 @@ exit /b 2
 if "%URL:~-1%"=="/" set "URL=%URL:~0,-1%"
 for %%P in (%PARTS:,= %) do (
   set "OKPART=0"
-  for %%K in (torture mount smbclient pjdfstest cross) do if /i "%%P"=="%%K" set "OKPART=1"
+  for %%K in (torture mount smbclient python pjdfstest cross) do if /i "%%P"=="%%K" set "OKPART=1"
   if "!OKPART!"=="0" ( echo unknown part: %%P & exit /b 2 )
 )
 if "%SMBHOST%"=="" (
@@ -118,8 +122,10 @@ set /a TSUB=TTIMEOUT/3
 docker build -q -t "%IMAGE%" "%HERE%" >nul
 if errorlevel 1 ( echo image build failed & exit /b 3 )
 
-docker run --rm --name "%NAME%" --privileged ^
-  --add-host host.docker.internal:host-gateway ^
+set "NET_ARGS=--add-host host.docker.internal:host-gateway"
+if not "%NETWORK%"=="" set "NET_ARGS=--network %NETWORK%"
+docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 --name "%NAME%" --privileged ^
+  %NET_ARGS% ^
   -e PX_URL="%URL%" -e SMB_HOST="%SMBHOST%" -e SMB_PORT="%SMBPORT%" ^
   -e PARTS="%PARTS%" -e LABEL="%LABEL%" -e TORTURE_SUITES="%SUITES%" ^
   -e TORTURE_OPTIONS="%TORTUREOPTIONS%" -e TORTURE_DIALECT="%TORTUREDIALECT%" -e MOUNT_VERSIONS="%MOUNTVERSIONS%" ^

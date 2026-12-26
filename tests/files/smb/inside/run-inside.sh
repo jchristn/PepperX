@@ -17,7 +17,7 @@ RESULTS_FILE="${OUT}/setup-results.tsv"
 export PX_URL="${PX_URL%/}"
 export SMB_HOST="${SMB_HOST:-host.docker.internal}"
 export SMB_PORT="${SMB_PORT:-445}"
-PARTS="${PARTS:-torture,mount,smbclient,pjdfstest,cross}"
+PARTS="${PARTS:-torture,mount,smbclient,python,pjdfstest,cross}"
 LABEL="${LABEL:-run}"
 
 has_part() { case ",${PARTS}," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
@@ -43,6 +43,8 @@ CREATED_CONTAINERS=""
 ACCOUNT_CREATED=0
 
 cleanup() {
+  cd /
+  umount -a -f -t cifs 2>/dev/null; umount -a -l -t cifs 2>/dev/null
   [ "${KEEP:-0}" = "1" ] && { echo "keeping ${CREATED_CONTAINERS} and account ${ACCOUNT} (--keep)"; return; }
   local id c
   for id in ${CREATED_SHARES}; do rest DELETE "/v1.0/admin/smb/shares/${id}" >/dev/null; done
@@ -57,6 +59,7 @@ cleanup() {
   [ -n "${left}" ] && echo "WARNING: not removed, delete by hand:${left}"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM      # docker stop, Ctrl-C: unmount before the node goes
 
 fatal() { echo "setup: $*"; record "setup" failure "$*"; exit 3; }
 
@@ -112,6 +115,10 @@ fi
 if has_part smbclient; then
   echo "== smbclient"
   bash /opt/pxsmb/smbclient.sh
+fi
+if has_part python; then
+  echo "== python"
+  /opt/py/bin/python /opt/pxsmb/pyclient.py "${OUT}/python-results.tsv"
 fi
 if has_part cross; then
   echo "== cross"
