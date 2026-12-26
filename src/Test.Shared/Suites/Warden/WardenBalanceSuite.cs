@@ -2,16 +2,23 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
+    using System.Net;
     using System.Net.Http;
+    using System.Net.Sockets;
     using System.Text;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Models;
+    using PepperX.Core.Responses;
+    using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server.DataPlane;
+    using PepperX.Warden.Server.DataPlane.Nfs;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
     using Switchboard.Core.Settings;
@@ -54,6 +61,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Configuration", "Backend.Nodes builds one origin per node and surface with per-node ports and health; an empty list keeps the DNS hostname; invalid lists are refused", ct => ConfigurationAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Balance", "Requests through Warden are balanced across both nodes, by each node's own request count", ct => BalanceAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "TcpLeastConnections", "RESP and MCP over TCP sessions go to the node with the fewest open ones: after one node's sessions close, the next ones go there", ct => TcpLeastConnectionsAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "FileCalls", "NFS and SMB calls to a node host name with several addresses stay on one of them, so a file's writes and commit meet; they move when it cannot be reached", ct => FileCallsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "AnyNode", "A container written through Warden is readable whichever node serves the read", ct => AnyNodeAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "NodeStops", "A node stopped mid-run: traffic fails over to the other node and readiness reports degraded", ct => NodeStopsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Drain", "Draining a node through the proxy API moves new traffic to the other node; undrain brings it back", ct => DrainAsync(ct))
@@ -271,6 +279,71 @@ namespace Test.Shared.Suites.Warden
         {
             Check.Equal(2, config.TcpEndpoints.Count, "RESP and MCP over TCP");
             foreach (TcpEndpoint endpoint in config.TcpEndpoints) Check.Equal(LoadBalancingMode.LeastConnections, endpoint.LoadBalancing, "TCP endpoint " + endpoint.Identifier + " balances by open connections");
+        }
+
+        private static async Task FileCallsAsync(CancellationToken ct)
+        {
+            // Two nodes behind one name, on one port: DNS answers their addresses in another order each time.
+            if (!Socket.OSSupportsIPv6) return;
+            int port = WardenTestPorts.Free();
+            IPAddress[] both = new[] { IPAddress.Loopback, IPAddress.IPv6Loopback };
+            int lookups = 0;
+            Task<IPAddress[]> Rotating(string host, CancellationToken token)
+            {
+                return Task.FromResult(Interlocked.Increment(ref lookups) % 2 == 1 ? new[] { both[0], both[1] } : new[] { both[1], both[0] });
+            }
+
+            using (FakeFileNode first = new FakeFileNode(both[0], port, "first"))
+            using (FakeFileNode second = new FakeFileNode(both[1], port, "second"))
+            using (NfsNodeClient client = new NfsNodeClient(NodeEndpointList.Single("nodes.test", port), 64, TimeSpan.FromSeconds(10), resolve: Rotating))
+            {
+                List<Task<FileWriteResult>> writes = new List<Task<FileWriteResult>>();
+                for (int i = 0; i < 40; i++) writes.Add(client.WriteAsync("c", 1, i, new byte[] { 1 }, false, ct));
+                HashSet<string?> verifiers = new HashSet<string?>();
+                foreach (FileWriteResult written in await Task.WhenAll(writes).ConfigureAwait(false)) verifiers.Add(written.WriteVerifier);
+                Check.Equal(1, verifiers.Count, "parallel writes reach one node");
+                string? used = (await client.CommitAsync("c", 1, ct).ConfigureAwait(false)).WriteVerifier;
+                Check.True(verifiers.Contains(used), "and the commit reaches the same one");
+                Check.Equal("nodes.test:" + port, used == "first" ? first.LastHost : second.LastHost, "the node sees the configured name");
+
+                (used == "first" ? first : second).Dispose();
+                string? next = null;
+                for (int i = 0; i < 50 && next == null; i++)
+                {
+                    try
+                    {
+                        next = (await client.CommitAsync("c", 1, ct).ConfigureAwait(false)).WriteVerifier;
+                    }
+                    catch (System.IO.IOException)
+                    {
+                        // A connection that was open when the node stopped.
+                    }
+                }
+
+                Check.Equal(used == "first" ? "second" : "first", next, "calls move to the other node when the first is gone");
+            }
+
+            // A node that came back on another address is found by a new lookup, within the call that missed it.
+            IPAddress[] answer = new[] { both[1] };
+            using (FakeFileNode moved = new FakeFileNode(both[0], port, "moved"))
+            using (NfsNodeClient client = new NfsNodeClient(NodeEndpointList.Single("nodes.test", port), 4, TimeSpan.FromSeconds(10), connectTimeoutMs: 500, resolve: (host, token) =>
+            {
+                IPAddress[] now = answer;
+                answer = new[] { both[0] };
+                return Task.FromResult(now);
+            }))
+            {
+                Check.Equal("moved", (await client.CommitAsync("c", 1, ct).ConfigureAwait(false)).WriteVerifier, "a node that moved");
+            }
+
+            // An address nothing answers on (RFC 5737) is passed over after the connect timeout, not after the call's own.
+            using (FakeFileNode live = new FakeFileNode(both[0], port, "live"))
+            using (NfsNodeClient client = new NfsNodeClient(NodeEndpointList.Single("nodes.test", port), 4, TimeSpan.FromSeconds(30), connectTimeoutMs: 500, resolve: (host, token) => Task.FromResult(new[] { IPAddress.Parse("192.0.2.1"), both[0] })))
+            {
+                Stopwatch watch = Stopwatch.StartNew();
+                Check.Equal("live", (await client.CommitAsync("c", 1, ct).ConfigureAwait(false)).WriteVerifier, "the node that answers");
+                Check.True(watch.Elapsed < TimeSpan.FromSeconds(10), "within the connect timeout, not " + watch.Elapsed);
+            }
         }
 
         private static async Task AnyNodeAsync(CancellationToken ct)

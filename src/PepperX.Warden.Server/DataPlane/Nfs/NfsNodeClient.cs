@@ -7,6 +7,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using System.IO;
     using System.Net;
     using System.Net.Http;
+    using System.Net.Sockets;
     using System.Security.Cryptography;
     using System.Text;
     using System.Text.Json;
@@ -24,8 +25,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
 
     /// <summary>
     /// Warden's NFS frontend's client of a node's filesystem API (<c>/v1.0/containers/{container}/fs</c>, FP6; FP9.5). Calls
-    /// go over a pool of kept-alive connections to the node <see cref="NodeEndpointList.Current"/> names, and move to the next
-    /// node only when one cannot be connected to, so a file's unstable writes and its commit reach the same node. Node errors
+    /// go over a pool of kept-alive connections to one node (<see cref="StickyNodeEndpoints"/>), and move to the next
+    /// node only when that one cannot be connected to, so a file's unstable writes and its commit reach the same node. Node errors
     /// become the exceptions OpenNFS maps to NFS status codes: a stale or missing object is <see cref="FileNotFoundException"/>,
     /// a malformed request <see cref="ArgumentException"/>, a name that is too long <see cref="PathTooLongException"/>, a body
     /// that is too large <see cref="OverflowException"/>, a mode the node does not support <see cref="NotSupportedException"/>,
@@ -56,7 +57,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private const int _ServerError = 500;
         private const int _Unavailable = 503;
         private static readonly PepperXSerializer _Json = new PepperXSerializer();
-        private readonly NodeEndpointList _Nodes;
+        private readonly StickyNodeEndpoints _Nodes;
         private readonly HttpClient _Http;
         private readonly string _Surface;
         private readonly ProtocolEnum _Protocol;
@@ -74,23 +75,27 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// <param name="surface">Name of the calls in telemetry: <c>nfs</c> or <c>smb</c>.</param>
         /// <param name="keepErrors">Throw a node's refusal as <see cref="PepperXException"/> with the node's error code instead of
         /// the exceptions OpenNFS maps. No answer is then <c>StorageUnavailable</c>.</param>
+        /// <param name="connectTimeoutMs">Timeout of one connection attempt, in milliseconds. A node that takes longer is passed over.</param>
+        /// <param name="resolve">Resolves a node host name to its addresses. Default DNS.</param>
         /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is null.</exception>
-        /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxConnections"/> is below 1.</exception>
-        public NfsNodeClient(NodeEndpointList nodes, int maxConnections, TimeSpan timeout, string surface = "nfs", bool keepErrors = false)
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxConnections"/> or <paramref name="connectTimeoutMs"/> is below 1.</exception>
+        public NfsNodeClient(NodeEndpointList nodes, int maxConnections, TimeSpan timeout, string surface = "nfs", bool keepErrors = false, int connectTimeoutMs = 2000, Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
         {
             ArgumentException.ThrowIfNullOrEmpty(surface);
             _Surface = surface;
             _Protocol = surface == "smb" ? ProtocolEnum.Smb : ProtocolEnum.Nfs;
             _KeepErrors = keepErrors;
-            _Nodes = nodes ?? throw new ArgumentNullException(nameof(nodes));
+            _Nodes = new StickyNodeEndpoints(nodes, resolve);
             if (maxConnections < 1) throw new ArgumentOutOfRangeException(nameof(maxConnections));
+            if (connectTimeoutMs < 1) throw new ArgumentOutOfRangeException(nameof(connectTimeoutMs));
             SocketsHttpHandler handler = new SocketsHttpHandler
             {
                 MaxConnectionsPerServer = maxConnections,
                 PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
                 PooledConnectionLifetime = TimeSpan.FromMinutes(10),
                 AutomaticDecompression = DecompressionMethods.None,
-                UseCookies = false
+                UseCookies = false,
+                ConnectCallback = (context, token) => ConnectAsync(context.DnsEndPoint, connectTimeoutMs, token)
             };
             _Http = new HttpClient(handler, true);
             _Http.Timeout = timeout;
@@ -419,6 +424,45 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             return status == _Conflict ? "conflict" : "rejected";
         }
 
+        // The nodes to try, or with those already tried the ones a new lookup adds. None when the host name does not resolve.
+        private async Task<List<NodeEndpoint>> NodesAsync(List<NodeEndpoint>? tried, CancellationToken token)
+        {
+            try
+            {
+                return tried == null ? await _Nodes.InOrderAsync(token).ConfigureAwait(false) : await _Nodes.RefreshAsync(tried, token).ConfigureAwait(false);
+            }
+            catch (SocketException)
+            {
+                return new List<NodeEndpoint>();
+            }
+        }
+
+        // An address nothing answers on must fail as a connection that could not be made, so that the call moves to another node.
+        private static async ValueTask<Stream> ConnectAsync(DnsEndPoint node, int timeoutMs, CancellationToken token)
+        {
+            Socket socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                using (CancellationTokenSource limited = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    limited.CancelAfter(timeoutMs);
+                    await socket.ConnectAsync(node, limited.Token).ConfigureAwait(false);
+                }
+
+                return new NetworkStream(socket, true);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                socket.Dispose();
+                throw new SocketException((int)SocketError.TimedOut);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
         private async Task<NodeAnswer> SendAsync(HttpMethod method, string pathAndQuery, ReadOnlyMemory<byte>? body, string? contentType, string operation, CancellationToken token, bool rawBody = false, string? stateToken = null, bool timed = true)
         {
             ObjectDisposedException.ThrowIf(_Disposed, this);
@@ -426,13 +470,16 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             using (Activity? activity = WardenTelemetry.StartBackendCall("pepperx", _Surface + "." + operation))
             {
                 NodeAnswer result = new NodeAnswer { Status = 0, Message = "no node answered" };
-                List<NodeEndpoint> order = _Nodes.InOrder();
+                List<NodeEndpoint> order = await NodesAsync(null, token).ConfigureAwait(false);
+                bool refreshed = false;
                 for (int attempt = 0; attempt < order.Count; attempt++)
                 {
                     NodeEndpoint node = order[attempt];
                     bool next = false;
                     using (HttpRequestMessage request = new HttpRequestMessage(method, node.HttpBaseUrl + pathAndQuery))
                     {
+                        if (_Nodes.HostHeader != null) request.Headers.Host = _Nodes.HostHeader;
+
                         // The NFS server here checks share modes when a client opens a file.
                         request.Headers.TryAddWithoutValidation(Constants.FileClientHeader, Constants.FileClientEnforced);
                         if (stateToken != null) request.Headers.TryAddWithoutValidation(Constants.FileStateTokenHeader, stateToken);
@@ -473,6 +520,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                     }
 
                     if (!next) break;
+                    if (attempt == order.Count - 1 && !refreshed)
+                    {
+                        refreshed = true;
+                        order.AddRange(await NodesAsync(order, token).ConfigureAwait(false));
+                    }
                 }
 
                 activity?.SetTag("http.response.status_code", result.Status);
