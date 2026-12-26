@@ -110,7 +110,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
-| FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | In progress (merged 2026-12-25; one accounting leak open, FP19.5) |
+| FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
 | FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
 | FP21 | DX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP21.3 and FP21.4 open) |
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
@@ -1377,14 +1377,14 @@ Log:
 
 ### FP19. Memory mode
 
-Status: In progress (merged 2026-12-25; FP19.5 open) · Depends on: FP1 to FP4 (built alongside) · Size: L
+Status: Done on branch (2026-12-25) · Depends on: FP1 to FP4 (built alongside) · Size: L
 
 - [x] FP19.1 [HUMAN] Memory mode supports NFS and SMB from the first release (F6, answered 2026-12-23).
 - [x] FP19.2 In-memory piece lists, entry tree, attributes, and object IDs under the container gate and key stripes,
       counted against the memory limit.
 - [x] FP19.3 NFS and SMB listeners on Memory nodes; locks and opens in memory (one node, no cluster state).
 - [x] FP19.4 Every file suite runs with the Memory target.
-- [ ] FP19.5 Under concurrent file operations some bytes stay counted after what they stood for is gone (T-MFILE-08, about one run
+- [x] FP19.5 Under concurrent file operations some bytes stay counted after what they stood for is gone (T-MFILE-08, about one run
       in fifteen): find the causes, fix them, and pass 200 runs in a row.
 
 Acceptance: the file suites pass on Memory nodes as on Durable ones.
@@ -1401,6 +1401,10 @@ Log:
 - 2026-12-25: Found while merging: a `RENAME` onto a key that ran out of memory lost the destination's value (hard-linked files);
   the memory is now taken first (T-MFILE-09). Memory snapshots did not record folders that exist only through the names under them,
   so such a folder had no `.snapshot`; fixed.
+- 2026-12-25: FP19.5: two causes. A delete that waited for its key while the file got a hard link took the whole object, though
+  another name still stood; it checks again under the lock now (T-MFILE-10). A rename to a path of another length did not change
+  the used bytes (T-MFILE-11). T-MFILE-08 also read two totals at different moments; it reads them together now.
+  `MemoryDeferredDeleteMethods.DeferIfOpenAsync`, which only a test calls, needs the same check before product code uses it.
 - 2026-12-25: `FsRenameJob` and `FsRenameBench` stay Durable only: Memory mode has no rename job.
 
 ### FP20. UX design pass
