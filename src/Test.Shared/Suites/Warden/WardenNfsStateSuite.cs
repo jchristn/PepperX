@@ -35,7 +35,15 @@ namespace Test.Shared.Suites.Warden
         private static readonly TimeSpan _Limit = TimeSpan.FromSeconds(40);
 
         /// <summary>
-        /// Build the suite.
+        /// Cases that do not apply to Memory mode, with the reason.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>
+        {
+            { "KilledNode", "A Memory node keeps its file state in its own memory, so no other node can go on with it (F6); NodesDown covers the loss of the node" }
+        };
+
+        /// <summary>
+        /// Build the suite (nodes in Durable mode; retarget for one Memory node with <see cref="MemorySkips"/>).
         /// </summary>
         /// <returns>The suite.</returns>
         public static TestSuiteDescriptor Build()
@@ -117,7 +125,7 @@ namespace Test.Shared.Suites.Warden
         {
             await using (WardenNfsStateSetup s = await WardenNfsStateSetup.StartAsync(2, true, ct).ConfigureAwait(false))
             {
-                RestTestServer server = s.Fixture.Harness.Nodes[1];
+                RestTestServer server = s.Fixture.Harness.Nodes[^1];
                 PepperXServer node = server.Server;
                 await node.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _NodeUser, Uid = 1000, Gid = 1000, Password = _NodePassword }, ct).ConfigureAwait(false);
                 await node.SmbShares!.CreateAsync(new SmbShareRequest { Name = "nodeshare", ContainerName = s.BackendName, ClientNetworks = new List<string> { "0.0.0.0/0" }, Accounts = new List<string> { _NodeUser } }, ct).ConfigureAwait(false);
@@ -233,7 +241,7 @@ namespace Test.Shared.Suites.Warden
 
                 // The janitor of a running cluster does this once a minute.
                 await TestWait.UntilUtcAsync(killed.AddSeconds(_Lease + 1), ct).ConfigureAwait(false);
-                await s.Fixture.Harness.Nodes[1].Server.FileState!.RunMaintenanceAsync(ct).ConfigureAwait(false);
+                await s.Fixture.Harness.Nodes[^1].Server.FileState!.RunMaintenanceAsync(ct).ConfigureAwait(false);
                 Check.True(await b.LockAsync(s.Handle, "host-b", 1, 0, 1, true, false, ct).ConfigureAwait(false) != OpenNfsNlmV4Status.Granted, "its clients may still reclaim at another server");
                 bool freed = await TestWait.UntilAsync(async () => await b.LockAsync(s.Handle, "host-b", 1, 0, 1, true, false, ct).ConfigureAwait(false) == OpenNfsNlmV4Status.Granted, ct, _Limit).ConfigureAwait(false);
                 Check.True(freed, "released after the lease and the grace period");
@@ -456,7 +464,7 @@ namespace Test.Shared.Suites.Warden
                     CheckCount(warden, node, "LOCK", 2, 1);
                     Check.Equal(1.0, node.Sum("pepperx.files.conflicts", "pepperx.protocol", "nfs", "pepperx.kind", "lock"), "one lock conflict");
                     Check.Equal(1.0, node.Sum("pepperx.files.conflicts", "pepperx.protocol", "nfs", "pepperx.kind", "share"), "one share conflict");
-                    await h.Nodes[1].Server.FileState!.PublishStatisticsAsync(ct).ConfigureAwait(false);
+                    await h.Nodes[^1].Server.FileState!.PublishStatisticsAsync(ct).ConfigureAwait(false);
                     Check.Equal(1.0, node.Observe("pepperx.files.opens", "pepperx.protocol", "nfs"), "one open");
                     Check.Equal(2.0, node.Observe("pepperx.files.locks", "pepperx.protocol", "nfs"), "two locks");
 

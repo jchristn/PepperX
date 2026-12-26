@@ -495,6 +495,27 @@ All notable changes to PepperX are documented here. The format follows
   listing always sees it, and a hard link's count survives an overwrite of the file.
 - **Memory mode counts what files really hold** (FP19): a piece that keeps a larger payload alive counts that payload, content shared by
   hard links, snapshots, and pieces counts once, and the content of an unlinked open file counts until it is freed.
+- **Memory mode counts buffered writes, file state, and what snapshots keep** (FP19) against `Storage.Memory.MaxMemoryBytes`. A write over a
+  file protocol that does not fit is refused before the node takes it.
+- **Memory mode never evicts a file in use** (FP19): one a client has open, locked, or partly written, or a folder.
+- **Memory mode: a file deleted while a client has it open over NFS or SMB stays readable through the open handle** (FP19), as in Durable
+  mode; before, only handles of the filesystem API kept it.
+- **Memory mode: `APPEND`, `SETRANGE`, and `SETBIT` on a file written over NFS, SMB, or the filesystem API could lose data** (FP19): readers
+  kept seeing the content from before the command.
+- **Memory mode: `RENAME a/b a` lost the key when `a/` held other names** (FP19): the command was refused after the source had gone. It is
+  refused before anything changes, and always, as in Durable mode.
+- **`RENAME` keeps the object** (FP19): its ID, mode, owner, and symbolic link target. A Durable node wrote the value again as a new
+  object, and could not rename over a symbolic link. A hard-linked name moves and stays linked; before, both modes made it a copy.
+  `RENAME` that changes only the case of a name works in a case-insensitive container on a Memory node.
+- **Memory mode keeps the object ID when a write changes a key's type** (FP19), and when a rename replaces a folder's only file the folder
+  keeps its ID.
+- **SMB: deleting or renaming a file with several names acts on the name that was opened** (FP19), in both modes; before, it could take
+  another one. Renaming one name onto another of the same file leaves the target name.
+- **Durable mode: an expired key is hidden from file clients at once** (FP19), and not only when the sweep removes it.
+- **Durable mode: the object kind follows the key's type after `SET` or a `PUT` over a structured value** (FP19).
+- **Durable mode: removing one hard link can empty its folder** (FP19); the folder now goes as it does with any object delete.
+- **Durable mode: a delete that met a folder time update in the database could answer 500** (FP19, a deadlock); both now try again.
+- **Memory mode: `pepperx.files.reclaims_pending` reports the locks held for reclaim** (FP19).
 - **Memory mode: the SMB gauges for opens, locks, and oplocks read their real values** (FP19), and delete marks an SMB server left behind
   when it stopped in the middle of a delete are removed after a minute, as in Durable mode.
 - **NFS locks after a lapsed lease**: a controller that could not renew its NFS lease in time never registered again. After the

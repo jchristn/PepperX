@@ -1226,7 +1226,7 @@ namespace PepperX.Core.Memory
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (key == null) throw new ArgumentNullException(nameof(key));
-            if (leaving != null && (key.StartsWith(leaving + "/", StringComparison.Ordinal) || leaving.StartsWith(key + "/", StringComparison.Ordinal)))
+            if (leaving != null && key.StartsWith(leaving + "/", StringComparison.Ordinal))
             {
                 KeyRules.Validate(key, hasContent);
                 return;
@@ -1234,7 +1234,7 @@ namespace PepperX.Core.Memory
             PepperXException? refused;
             lock (container.SyncRoot)
             {
-                refused = container.Removed ? null : container.CheckNameLocked(key, hasContent);
+                refused = container.Removed ? null : container.CheckNameLocked(key, hasContent, leaving);
             }
             if (refused != null) throw refused;
         }

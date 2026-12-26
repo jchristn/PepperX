@@ -178,10 +178,20 @@ namespace PepperX.Core.Memory.Engine
                 _Core.Store.CheckName(container, request.Destination, source.ValueType != ValueTypeEnum.String || source.Metadata.SizeBytes > 0, request.Source);
                 // A versioned destination keeps its value as a noncurrent version (V11, D10); nothing marks it deleted.
                 List<string>? names = existing != null ? _Core.Store.LinkedNames(container, request.Destination) : null;
-                if (existing != null) _Core.Store.SupersedeEntry(container, existing);
+                // The destination's name stays in place until the moved entry takes it, so its folder never empties.
+                if (existing != null) _Core.Store.SupersedeEntry(container, existing, true);
                 if (names != null) _Core.Store.RecountLinks(container, names, request.Destination);
 
-                MemoryEntry moved = Rekey(container, source, container, request.Destination);
+                MemoryEntry moved;
+                try
+                {
+                    moved = Rekey(container, source, container, request.Destination);
+                }
+                catch (Exception)
+                {
+                    lock (container.SyncRoot) container.DropSupersededLocked(request.Destination);
+                    throw;
+                }
                 MemoryTimeSeriesValue? series = moved.Value as MemoryTimeSeriesValue;
                 if (series != null) MemoryTimeSeriesOperations.Renamed(_Core, container, request.Source, request.Destination, series);
                 _Core.PublishDeleted(container, source, "rename_from");
@@ -780,9 +790,16 @@ namespace PepperX.Core.Memory.Engine
             MemoryStore store = _Core.Store;
             // F14, F15: the destination is checked while the source is still in place, so a refusal changes nothing.
             store.CheckName(to, newKey, source.ValueType != ValueTypeEnum.String || source.Metadata.SizeBytes > 0, ReferenceEquals(from, to) ? source.Key : null);
-            // One of several names of an object: the new key gets the value as an object of its own, as in Durable mode, and the
-            // object stays under its other names.
-            if (from.IsVersioned() || to.IsVersioned() || store.IsLinkedName(from, source.Key)) return RekeyVersioned(from, source, to, newKey);
+            if (from.IsVersioned() || to.IsVersioned()) return RekeyVersioned(from, source, to, newKey);
+            if (store.IsLinkedName(from, source.Key))
+            {
+                // One of several names of an object (hard links): in its container the name moves, one more and then one less. In another
+                // container the new key gets the value as an object of its own.
+                if (!ReferenceEquals(from, to)) return RekeyVersioned(from, source, to, newKey);
+                MemoryEntry named = store.AddName(from, source, newKey);
+                store.RemoveName(from, source.Key);
+                return named;
+            }
             Extent metadata = MemoryStore.CopyExtent(source.Metadata);
             metadata.Key = newKey;
             metadata.ContainerId = to.Id;

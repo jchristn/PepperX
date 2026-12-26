@@ -259,7 +259,8 @@ so it counts 112 bytes more than the same bytes written with `SET` over RESP (th
 to the plain formula.
 
 Used bytes also include staged bytes: payloads no live entry owns yet, such as a string write in
-progress, multipart parts, and the payload of a deleted key that a reader still holds. Admission
+progress, multipart parts, the payload of a deleted key that a reader still holds, and what file clients
+hold outside the keys ([Files](#files)). Admission
 reserves bytes atomically against the limit, so concurrent writers cannot push used bytes past it
 together.
 
@@ -334,7 +335,8 @@ and evicts the best one. Keys carry Redis's 24-bit LRU clock and its logarithmic
 at more CPU per eviction.
 
 The limit is global: eviction draws from every container. A key whose lock is held by a running
-command or `EXEC` is skipped, so eviction never waits on a client. If a write cannot fit even after
+command or `EXEC` is skipped, so eviction never waits on a client. A file that a client has open, locked, or
+partly written is skipped, and so is every folder ([Files and eviction](#files-and-eviction)). If a write cannot fit even after
 every evictable key is gone (for example, one value larger than the limit), the controller refuses it
 without evicting anything.
 
@@ -366,6 +368,50 @@ Memory mode keeps the storage model Durable mode keeps ([STORAGE.md](STORAGE.md#
 ID and file attributes (the container's defaults for a new object), and content can be one payload, inline, or a piece list. A piece
 list holds references to immutable payloads, so a range write copies only the bytes it changes.
 There are no manifest records, because nothing is rebuilt from storage.
+
+### Files
+
+A file written over NFS, SMB, or the filesystem API counts by the formulas above, with these additions:
+
+```
+piece          = 160 per piece of a piece list, plus the payload it reads
+folder         = 160 + 2 * path length, for a folder that exists only through the names in it
+                 (a folder with a key of its own, "docs/", counts as an entry)
+file state     = 512 per NFS client, open, lock, delegation, SMB open, SMB lock, oplock, and lease
+```
+
+- **Shared content counts once.** Hard links, snapshots, and pieces that read the same payload count it once, for as long as any of
+  them holds it. A `COPY` over RESP counts in full. A piece that reads one byte of a large payload keeps the whole payload, and the whole
+  payload counts. The background compactor rewrites such pieces.
+- **Holes cost nothing.** A write far past the end of a file counts what was written.
+- **Buffered writes count** as staged bytes from the moment the node takes them until they are committed. A write that does not fit is
+  refused before it is taken; what was buffered before stays.
+- **Unlinked files count.** The content of a file deleted while a client has it open counts until the last handle closes.
+- **Snapshots** count the inline content and payloads they keep.
+- **File state is counted when the instance lease is renewed** (every third of `Files.LockLeaseSeconds`), so it can lag by that much.
+  Opens and locks are never refused for lack of memory.
+
+The accounted size of a file is never less than the content held for it, and is at most 1024 bytes per name, 160 bytes per piece, and
+24 bytes per 64 KiB more. For files of 1 MiB and up it is within 10% of what the process uses for them. The suite `MemoryFiles` checks
+both, through create, sparse and random writes, truncate, folder rename, hard links, unlink while open, eviction, expiry, and container
+delete, and that the count returns to where it started.
+
+### Files and eviction
+
+Under an evicting policy, eviction removes files like any other key: the name goes on every protocol, and an NFS client that still has
+its handle gets `NFS3ERR_STALE` or `NFS4ERR_STALE`. It leaves alone:
+
+- a file a client has open (NFSv4, SMB, or a handle of the filesystem API) or has locked;
+- a file with written bytes that are not committed yet;
+- every folder, whose owner and permissions nobody could restore.
+
+NFSv3 has no opens. A file an NFSv3 client only reads can be evicted between two reads.
+
+Evicting one name of a file with several (hard links) removes that name, and the file lives on under the others. It frees the content
+only when the last name goes. An evicted file's folder goes with its last name unless it has a key of its own.
+
+When everything left is in use, a write is refused as under `noeviction`. For a file share that holds the only copy of its files, use
+`noeviction`.
 
 ## Versioned containers
 
@@ -409,6 +455,8 @@ changed:
 | S3 | `503 SlowDown`, naming the memory limit |
 | RESP | `-OOM command not allowed when used memory > 'maxmemory'.` |
 | WebSockets, MCP | `InsufficientStorage` |
+| SMB | `STATUS_DISK_FULL` |
+| NFS | `NFS3ERR_IO`, `NFS4ERR_IO` (OpenNFS 0.3.1 has no way for the host to answer "no space") |
 
 Commands that only read, delete, or shrink a value still run. Inside `MULTI`, PepperX checks the limit
 when `EXEC` runs the queue, so an over-limit write gets its `OOM` error at `EXEC`. Redis refuses it

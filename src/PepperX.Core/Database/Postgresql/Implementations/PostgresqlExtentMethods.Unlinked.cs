@@ -109,13 +109,39 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// <returns>True when the name was removed, false when it is the object's only name, null when it names no live object.</returns>
         internal static async Task<bool?> UnlinkLinkedNameAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string containerId, string key, CancellationToken token)
         {
+            bool? gone;
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
                 "SELECT CASE WHEN nlink > 1 THEN pepperx_fs_unlink_name(@cid, @key) ELSE false END FROM extents WHERE " + NamespaceSql.LiveKey + " AND state = 'Active' AND " + _Live + " LIMIT 1;", connection, tx))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
                 object? removed = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-                return removed is bool b ? b : (bool?)null;
+                gone = removed is bool done ? done : (bool?)null;
+            }
+            if (gone == true) await PruneFolderOfAsync(connection, tx, containerId, key, token).ConfigureAwait(false);
+            return gone;
+        }
+
+        /// <summary>
+        /// Remove the folder of a name that just left it when the folder exists only through its names and has none left (OQ10), and so
+        /// its parents. Does nothing for a change a file protocol makes. An object's last name does this at the commit; the name of an
+        /// object that lives on under another does not.
+        /// </summary>
+        /// <param name="connection">Open connection.</param>
+        /// <param name="tx">Transaction.</param>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="key">Key that left.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal static async Task PruneFolderOfAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string containerId, string key, CancellationToken token)
+        {
+            int slash = key.LastIndexOf('/');
+            if (slash < 1) return;
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pepperx_entry_prune(@cid, pepperx_resolve(@cid, @folder, 0::smallint, false));", connection, tx))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("folder", key.Substring(0, slash + 1)));
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
 

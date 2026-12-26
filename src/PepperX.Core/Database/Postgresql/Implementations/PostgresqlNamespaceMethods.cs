@@ -22,11 +22,21 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private const string _UniqueViolation = "23505";
         private const string _DeadlockDetected = "40P01";
-        // A FIFO, device, or socket is an entry of a file; its object's content type says which (SpecialFiles, FP6.7).
-        private const string _EntryColumns = "e.entry_id, e.object_id, e.name, COALESCE((SELECT CASE split_part(x.content_type, ';', 1) " +
+        // Whether a name is a file or a data type value follows its object's current row: an entry keeps the kind it was made with when a
+        // write changes the type of the value (SET over a hash). A FIFO, device, or socket is an entry of a file; its object's content
+        // type says which (SpecialFiles, FP6.7).
+        private const string _EntryColumns = "e.entry_id, e.object_id, e.name, COALESCE((SELECT CASE WHEN x.value_type <> 0 THEN 4 " +
+            "WHEN x.size_bytes = 0 AND x.content_type LIKE 'inode/%' THEN CASE split_part(x.content_type, ';', 1) " +
             "WHEN '" + SpecialFiles.FifoContentType + "' THEN 5 WHEN '" + SpecialFiles.CharacterDeviceContentType + "' THEN 6 WHEN '" + SpecialFiles.BlockDeviceContentType + "' THEN 7 " +
-            "WHEN '" + SpecialFiles.SocketContentType + "' THEN 8 END FROM extents x WHERE e.kind = 1 AND x.object_id = e.object_id AND x.state = 'Active' " +
-            "AND x.size_bytes = 0 AND x.content_type LIKE 'inode/%' LIMIT 1), e.kind)::smallint, e.symlink_target";
+            "WHEN '" + SpecialFiles.SocketContentType + "' THEN 8 ELSE 1 END ELSE 1 END FROM extents x WHERE e.kind IN (1, 4) AND x.object_id = e.object_id AND x.state = 'Active' " +
+            "LIMIT 1), e.kind)::smallint, e.symlink_target";
+        // A name whose object has expired is gone for file clients at once, as it is for every other reader, and not only when the sweep
+        // removes it. The expired rows are few and read once from the index of expiry times.
+        private const string _NotExpired = " AND e.object_id <> ALL (ARRAY(SELECT z.object_id FROM extents z WHERE z.container_id = @cid AND z.state = 'Active' " +
+            "AND z.expires_utc IS NOT NULL AND z.expires_utc <= now()))";
+        // Before a function that takes only files: the kind of an entry whose value became a string.
+        private const string _FileKind = "UPDATE entries e SET kind = 1 WHERE e.entry_id = pepperx_entry_at(@cid, @src) AND e.kind = 4 " +
+            "AND EXISTS (SELECT 1 FROM extents x WHERE x.object_id = e.object_id AND x.state = 'Active' AND x.value_type = 0); ";
         private const string _FolderId = "(SELECT f.object_id FROM entries f WHERE f.entry_id = pepperx_entry_at(@cid, @key || '\\x2f'::bytea))";
         private const string _RootId = "(SELECT root_object_id FROM containers WHERE id = @cid)";
         private readonly NpgsqlDataSource _DataSource;
@@ -66,7 +76,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
             }
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + _EntryColumns + " FROM entries e WHERE e.entry_id = COALESCE(pepperx_entry_at(@cid, @key), pepperx_entry_at(@cid, @key || '\\x2f'::bytea));"))
+                "SELECT " + _EntryColumns + " FROM entries e WHERE e.entry_id = COALESCE(pepperx_entry_at(@cid, @key), pepperx_entry_at(@cid, @key || '\\x2f'::bytea))" + _NotExpired + ";"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
@@ -85,7 +95,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (path == null) throw new ArgumentNullException(nameof(path));
             string folder = path.Length == 0 ? _RootId : _FolderId;
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT EXISTS (SELECT 1 FROM entries c WHERE c.container_id = @cid AND c.parent_id = " + folder + " AND NOT c.is_marker);"))
+                "SELECT EXISTS (SELECT 1 FROM entries e WHERE e.container_id = @cid AND e.parent_id = " + folder + " AND NOT e.is_marker" + _NotExpired + ");"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
@@ -102,7 +112,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             try
             {
                 // In a job the link is a record's write: the job's progress is saved with it.
-                return Convert.ToInt64(await ScalarAsync("SELECT pepperx_fs_link(@cid, @src, @dst);", cmd =>
+                return Convert.ToInt64(await ScalarAsync(_FileKind + "SELECT pepperx_fs_link(@cid, @src, @dst);", cmd =>
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
@@ -328,7 +338,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             string folder = path.Length == 0 ? _RootId : _FolderId;
             EnumerationResult<FsEntry> result = new EnumerationResult<FsEntry> { MaxResults = maxResults };
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + _EntryColumns + " FROM entries e WHERE e.parent_id = " + folder + " AND NOT e.is_marker AND e.entry_id > @after " +
+                "SELECT " + _EntryColumns + " FROM entries e WHERE e.parent_id = " + folder + " AND NOT e.is_marker AND e.entry_id > @after" + _NotExpired + " " +
                 "ORDER BY e.parent_id, e.entry_id LIMIT @limit;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -481,14 +491,17 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             byte[][] keys = new byte[folders.Count][];
             int index = 0;
             foreach (string folder in folders) keys[index++] = RedisKeyCodec.Encode(folder);
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_touch_folders(@cid, @folders, @chain, @now);"))
+            await PostgresqlDeadlockRetry.RunAsync(async () =>
             {
-                cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.Add(new NpgsqlParameter("folders", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bytea) { Value = keys });
-                cmd.Parameters.AddWithValue("chain", chain);
-                cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            }
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_touch_folders(@cid, @folders, @chain, @now);"))
+                {
+                    cmd.Parameters.AddWithValue("cid", containerId);
+                    cmd.Parameters.Add(new NpgsqlParameter("folders", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bytea) { Value = keys });
+                    cmd.Parameters.AddWithValue("chain", chain);
+                    cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
+                    return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+            }, token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -599,7 +612,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         // The live names of a folder, those with a prefix when one is given; adds the parameters.
         private static string WhereNames(NpgsqlCommand cmd, string containerId, string path, string? prefix)
         {
-            string where = "e.container_id = @cid AND e.parent_id = " + (path.Length == 0 ? _RootId : _FolderId) + " AND NOT e.is_marker";
+            string where = "e.container_id = @cid AND e.parent_id = " + (path.Length == 0 ? _RootId : _FolderId) + " AND NOT e.is_marker" + _NotExpired;
             cmd.Parameters.AddWithValue("cid", containerId);
             if (path.Length > 0) cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
             if (String.IsNullOrEmpty(prefix)) return where;

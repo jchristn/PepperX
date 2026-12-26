@@ -253,6 +253,13 @@ namespace PepperX.Core.FileState
             }
             NfsGracePeriod? grace = await _Inner.GetGracePeriodAsync(token).ConfigureAwait(false);
             stats.GraceActive = grace != null && grace.IsActive(now);
+            if (stats.GraceActive)
+            {
+                lock (_Lock)
+                {
+                    if (_ReclaimGeneration == grace!.Generation) stats.Reclaims = _Reclaimable.Count;
+                }
+            }
             return stats;
         }
 

@@ -1,6 +1,7 @@
 namespace PepperX.Core.Smb
 {
     using System;
+    using System.Collections.Generic;
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
@@ -356,7 +357,7 @@ namespace PepperX.Core.Smb
                     existing = await CreateEntryAsync(context, target, FsEntryKindEnum.Directory, request.FileAttributes, token).ConfigureAwait(false);
                     if (existing == null) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectNameCollision);
                 }
-                SmbFileHandle folderHandle = new SmbFileHandle(existing.ObjectId, true);
+                SmbFileHandle folderHandle = new SmbFileHandle(existing.ObjectId, true, target);
                 return OpenCifsFileSystemCreateResult.Success(folderHandle, action, await InformationOfAsync(existing, token).ConfigureAwait(false));
             }
 
@@ -410,7 +411,7 @@ namespace PepperX.Core.Smb
                 existing = await _Frontend.FileSystem.UpdateAttributesAsync(_ContainerName, existing.ObjectId, attributes, null, token).ConfigureAwait(false);
             }
 
-            SmbFileHandle handle = new SmbFileHandle(existing.ObjectId, false);
+            SmbFileHandle handle = new SmbFileHandle(existing.ObjectId, false, target);
             _Frontend.Data.Open(existing.ObjectId);
             _Frontend.OpenFile(existing.ObjectId);
             handle.DataOpened = true;
@@ -458,7 +459,7 @@ namespace PepperX.Core.Smb
             RequireWritable();
             if (handle.ObjectId == _RootObjectId || handle.ObjectId == _Share.FolderObjectId)
                 throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The share root cannot be renamed.");
-            string source = await Names.PathOfAsync(_ContainerId, handle.ObjectId, token).ConfigureAwait(false)
+            string source = await NameOfAsync(handle, token).ConfigureAwait(false)
                 ?? throw new OpenCifsFileSystemException(NtStatus.ObjectNameNotFound, "The file was removed.");
             string target = await ContainerPathAsync(destinationPath, true, token).ConfigureAwait(false);
             if (target.Length == 0) throw new OpenCifsFileSystemException(NtStatus.ObjectPathNotFound, "The rename destination is the share root.");
@@ -487,6 +488,14 @@ namespace PepperX.Core.Smb
                     replace = false;
                 }
             }
+            else if (sameObject && !String.Equals(source, foldedPath ?? target, StringComparison.OrdinalIgnoreCase))
+            {
+                // The destination is another name (hard link) of the same file: it is replaced like any other file's name.
+                if (!replace) throw new OpenCifsFileSystemException(NtStatus.ObjectNameCollision, "The rename destination exists.");
+                await _Frontend.Namespace.RemoveAsync(_ContainerName, foldedPath ?? target, token).ConfigureAwait(false);
+                sameObject = false;
+                replace = false;
+            }
             FileRenameRequest request = new FileRenameRequest { SourcePath = source, TargetPath = target, Replace = replace && !sameObject };
             try
             {
@@ -500,7 +509,22 @@ namespace PepperX.Core.Smb
                 await _Frontend.FileSystem.RenameAsync(_ContainerName, new FileRenameRequest { SourcePath = source, TargetPath = interim }, token).ConfigureAwait(false);
                 await _Frontend.FileSystem.RenameAsync(_ContainerName, new FileRenameRequest { SourcePath = interim, TargetPath = target }, token).ConfigureAwait(false);
             }
+            handle.Path = target;
             return true;
+        }
+
+        // The name a handle means. An object with one name has it whatever has been renamed since; of several names (hard links) it is the
+        // one the client opened, or, when a folder above it was renamed meanwhile, one with the same last part.
+        private async Task<string?> NameOfAsync(SmbFileHandle handle, CancellationToken token)
+        {
+            string? oldest = await Names.PathOfAsync(_ContainerId, handle.ObjectId, token).ConfigureAwait(false);
+            if (oldest == null || handle.IsDirectory || String.Equals(oldest, handle.Path, StringComparison.Ordinal)) return oldest;
+            List<string> names = await Names.NamesOfAsync(_ContainerId, handle.ObjectId, token).ConfigureAwait(false);
+            if (names.Count < 2) return oldest;
+            StringComparison comparison = _Insensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            foreach (string name in names) if (String.Equals(name, handle.Path, comparison)) return name;
+            foreach (string name in names) if (String.Equals(LeafOf(name), LeafOf(handle.Path), comparison)) return name;
+            return oldest;
         }
 
         private async Task<bool> DeleteCoreAsync(SmbFileHandle handle, CancellationToken token)
@@ -508,7 +532,7 @@ namespace PepperX.Core.Smb
             RequireWritable();
             if (handle.ObjectId == _RootObjectId || handle.ObjectId == _Share.FolderObjectId)
                 throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The share root cannot be deleted.");
-            string? path = await Names.PathOfAsync(_ContainerId, handle.ObjectId, token).ConfigureAwait(false);
+            string? path = await NameOfAsync(handle, token).ConfigureAwait(false);
             if (path == null)
             {
                 handle.Deleted = true;

@@ -1069,12 +1069,13 @@ namespace PepperX.Core.Memory.Engine
                 }
             }
             // A string over a string is a new version of the same object, as in Durable mode: its ID, mode, owner, and links stay. A
-            // value of another type over one of several names is an object of its own.
+            // value of another type keeps the ID, unless the key is one of several names: then it is an object of its own.
             bool replaces = old != null && !old.Removed;
             List<string>? names = replaces ? Store.LinkedNames(container, key) : null;
             bool same = replaces && value.ValueType == ValueTypeEnum.String && old!.ValueType == ValueTypeEnum.String;
             if (same) metadata.InheritFrom(old!.Metadata);
             else if (names != null) metadata.ObjectId = Store.NextObjectId();
+            else if (replaces) metadata.ObjectId = old!.Metadata.ObjectId;
             MemoryEntry entry = Store.PrepareEntry(metadata, value, 0, reservedBytes, Scope);
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
             entry.PendingNew = old == null || old.Removed;
@@ -1150,6 +1151,9 @@ namespace PepperX.Core.Memory.Engine
                 entry.Metadata.Attributes = ObjectAttributes.ForChangedPayload(entry.Metadata.Attributes);
                 entry.Metadata.Etag = null;
             }
+            // A write moves the times a file client set, as a new version does.
+            if (entry.Metadata.Posix != null && (entry.Metadata.Posix.ModifiedUtc.HasValue || entry.Metadata.Posix.ChangedUtc.HasValue || entry.Metadata.Posix.AccessedUtc.HasValue))
+                entry.Metadata.InheritFrom(entry.Metadata);
             // FP3.12: content written to a symbolic link makes it an ordinary file.
             if (value.ValueType == ValueTypeEnum.String && IsSymlink(entry.Metadata)) entry.Metadata.ContentType = Constants.OctetStreamContentType;
             if (oldType != value.ValueType)
@@ -1175,13 +1179,15 @@ namespace PepperX.Core.Memory.Engine
         }
 
         /// <summary>
-        /// Whether a string entry's value can be swapped in place (it owns no payload record written by the
-        /// storage driver).
+        /// Whether a string entry's value can be swapped in place: it owns no payload record written by the storage driver, and its
+        /// row does not describe the content itself, as a file's inline bytes or piece list do (what reads the file by its row would
+        /// see the old bytes).
         /// </summary>
         /// <param name="entry">Entry.</param>
         /// <returns>True when <see cref="SwapValue"/> may be used.</returns>
         internal static bool CanSwap(MemoryEntry entry)
         {
+            if (entry.Metadata.ContentForm == ContentFormEnum.Inline || entry.Metadata.ContentForm == ContentFormEnum.Pieces) return false;
             MemoryStringValue? text = entry.Value as MemoryStringValue;
             return text == null ? !entry.OwnsRecord : text.Record == null && !entry.OwnsRecord;
         }

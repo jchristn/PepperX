@@ -35,7 +35,15 @@ namespace Test.Shared.Suites.Warden
         private const uint _ReadOnly = 0x00120089U;
 
         /// <summary>
-        /// Build the suite.
+        /// Cases that do not apply to Memory mode, with the reason.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>
+        {
+            { "KilledNode", "A Memory node keeps its file state in its own memory, so no other node can go on with it (F6); NodesDown covers the loss of the node" }
+        };
+
+        /// <summary>
+        /// Build the suite (nodes in Durable mode; retarget for one Memory node with <see cref="MemorySkips"/>).
         /// </summary>
         /// <returns>The suite.</returns>
         public static TestSuiteDescriptor Build()
@@ -61,8 +69,10 @@ namespace Test.Shared.Suites.Warden
         {
             WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct, o =>
             {
-                o.NodeCount = nodes;
-                o.Cluster = true;
+                // A Memory node keeps its state itself: both Wardens front the one node.
+                bool durable = TestTarget.Current == TestTargetEnum.Durable;
+                o.NodeCount = durable ? nodes : 1;
+                o.Cluster = durable;
                 o.ConfigureNode = s =>
                 {
                     s.Files.LockLeaseSeconds = _LeaseSeconds;
@@ -145,12 +155,12 @@ namespace Test.Shared.Suites.Warden
         {
             await using (WardenSmbStateSetup s = await SetupAsync(ct).ConfigureAwait(false))
             {
-                PepperXServer node = s.Fixture.Harness.Nodes[1].Server;
+                PepperXServer node = s.Fixture.Harness.Nodes[^1].Server;
                 await node.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _NodeUser, Uid = 1000, Gid = 1000, Password = _NodePassword }, ct).ConfigureAwait(false);
                 await node.SmbShares!.CreateAsync(new SmbShareRequest { Name = "nodeshare", ContainerName = s.BackendName, ClientNetworks = new List<string> { "127.0.0.0/8" }, Accounts = new List<string> { _NodeUser } }, ct).ConfigureAwait(false);
                 await node.Smb!.RefreshAsync(ct).ConfigureAwait(false);
                 await using SmbTestClient w = await s.FirstAsync(s.Editor, ct).ConfigureAwait(false);
-                await using SmbTestClient n = await SmbTestClient.ConnectAsync(s.Fixture.Harness.Nodes[1].Settings!.Smb.Port, "nodeshare", _NodeUser, _NodePassword, ct).ConfigureAwait(false);
+                await using SmbTestClient n = await SmbTestClient.ConnectAsync(s.Fixture.Harness.Nodes[^1].Settings!.Smb.Port, "nodeshare", _NodeUser, _NodePassword, ct).ConfigureAwait(false);
 
                 OpenCifsClientOpenHandle held = await OpenAsync(w, SmbTestClient.ShareNone, ct).ConfigureAwait(false);
                 await RefusedOpenAsync(n, "an exclusive open through Warden refuses the node's SMB client", ct).ConfigureAwait(false);
@@ -205,10 +215,10 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 DateTime killed = DateTime.UtcNow;
-                await h.Nodes[1].Server.FileState!.RunMaintenanceAsync(ct).ConfigureAwait(false);
+                await h.Nodes[^1].Server.FileState!.RunMaintenanceAsync(ct).ConfigureAwait(false);
                 await RefusedOpenAsync(b, "still held before the lease ends", ct).ConfigureAwait(false);
                 await TestWait.UntilUtcAsync(killed.AddSeconds(_LeaseSeconds + 1), ct).ConfigureAwait(false);
-                await h.Nodes[1].Server.FileState!.RunMaintenanceAsync(ct).ConfigureAwait(false);
+                await h.Nodes[^1].Server.FileState!.RunMaintenanceAsync(ct).ConfigureAwait(false);
                 OpenCifsClientOpenHandle open = await OpenAsync(b, SmbTestClient.ShareNone, ct).ConfigureAwait(false);
                 await b.Connection.CloseAsync(open, false, ct).ConfigureAwait(false);
             }
@@ -320,7 +330,7 @@ namespace Test.Shared.Suites.Warden
                 await watcher.ExpectAsync("a rename through it", () => b.Share.Files.RenameAsync("far.txt", "near.txt", false, ct), ct, "RenamedOldName far.txt", "RenamedNewName near.txt").ConfigureAwait(false);
                 await watcher.ExpectAsync("a delete at a node", async () =>
                 {
-                    using HttpResponseMessage gone = await h.Http.DeleteAsync(h.Nodes[1].BaseUrl + "/v1.0/containers/" + s.BackendName + "/object?key=near.txt", ct).ConfigureAwait(false);
+                    using HttpResponseMessage gone = await h.Http.DeleteAsync(h.Nodes[^1].BaseUrl + "/v1.0/containers/" + s.BackendName + "/object?key=near.txt", ct).ConfigureAwait(false);
                     Check.True(gone.IsSuccessStatusCode, "the node deletes: " + (int)gone.StatusCode);
                 }, ct, "Removed near.txt").ConfigureAwait(false);
                 Check.Equal(0, outside.Snapshot().Count, "a client of another tenant, on a share of the same name, hears nothing: " + String.Join(", ", outside.Snapshot()));
@@ -352,7 +362,7 @@ namespace Test.Shared.Suites.Warden
                     await a.Connection.LockAsync(ha, Lock(0, 5), ct).ConfigureAwait(false);
                     await b.Connection.LockAsync(hb, Lock(5, 1), ct).ConfigureAwait(false);
                     CheckLocks(warden, node, 2, "after two locks");
-                    await h.Nodes[1].Server.FileState!.PublishStatisticsAsync(ct).ConfigureAwait(false);
+                    await h.Nodes[^1].Server.FileState!.PublishStatisticsAsync(ct).ConfigureAwait(false);
                     Check.Equal(2.0, node.Observe("pepperx.files.opens", "pepperx.protocol", "smb"), "two opens");
                     Check.Equal(2.0, node.Observe("pepperx.files.locks", "pepperx.protocol", "smb"), "two locks");
 

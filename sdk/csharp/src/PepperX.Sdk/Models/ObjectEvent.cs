@@ -80,7 +80,8 @@ namespace PepperX.Sdk.Models
         public string? Command { get; set; } = null;
 
         /// <summary>Extra detail about the change, or null: <c>Evicted</c> for a Memory-mode eviction
-        /// (<see cref="ObjectEventTypeEnum.Deleted"/>), or the snapshot's name on a snapshot or clone event.</summary>
+        /// (<see cref="ObjectEventTypeEnum.Deleted"/>), <c>FolderKept</c> when a folder that existed only through its files got a key of its
+        /// own (<see cref="ObjectEventTypeEnum.Written"/>), or the snapshot's name on a snapshot or clone event.</summary>
         public string? Reason { get; set; } = null;
 
         /// <summary>The snapshot identifier (<c>snp_</c>...) on a snapshot or clone event

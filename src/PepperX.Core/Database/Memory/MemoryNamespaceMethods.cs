@@ -312,6 +312,15 @@ namespace PepperX.Core.Database.Memory
             {
                 MemoryObjectLocation? place = _Store.LocateObject(objectId);
                 if (place == null || !String.Equals(place.ContainerId, containerId, StringComparison.Ordinal)) return container.FolderPathOf(objectId);
+                if (container.HasLinks)
+                {
+                    // Of several names the oldest, as in Durable mode.
+                    lock (container.SyncRoot)
+                    {
+                        List<string>? linked = container.NamesOfLinkedLocked(objectId);
+                        if (linked != null) return linked[0];
+                    }
+                }
                 MemoryEntry? entry = _Store.GetName(container, place.Key);
                 return entry != null && entry.Metadata.ObjectId == objectId ? Trim(place.Key) : null;
             }, token);

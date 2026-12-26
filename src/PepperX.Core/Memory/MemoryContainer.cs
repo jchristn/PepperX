@@ -618,8 +618,9 @@ namespace PepperX.Core.Memory
         /// </summary>
         /// <param name="key">Key.</param>
         /// <param name="hasContent">Whether the write stores content.</param>
+        /// <param name="leaving">Key that leaves the container in the same step, or null: its spelling is free.</param>
         /// <returns>The refusal, or null.</returns>
-        internal PepperXException? CheckNameLocked(string key, bool hasContent)
+        internal PepperXException? CheckNameLocked(string key, bool hasContent, string? leaving = null)
         {
             InvalidKeyReasonEnum? form = KeyRules.Check(key, out string? part);
             if (form.HasValue) return new InvalidKeyException(key, form.Value, part);
@@ -643,7 +644,8 @@ namespace PepperX.Core.Memory
             {
                 foreach (string name in FoldedNamesOf(path))
                 {
-                    if (_Folded.TryGetValue(KeyRules.Fold(name), out MemoryFoldedName? used) && !String.Equals(used.Actual, name, StringComparison.Ordinal))
+                    if (_Folded.TryGetValue(KeyRules.Fold(name), out MemoryFoldedName? used) && !String.Equals(used.Actual, name, StringComparison.Ordinal)
+                        && !String.Equals(used.Actual, leaving, StringComparison.Ordinal))
                         return new NameCaseConflictException(_Model.Name, key);
                 }
             }

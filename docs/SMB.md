@@ -251,6 +251,9 @@ Set `Smb.AccountKey` the same on every controller.
 SMB works in Memory mode with the same behaviour. Shares, accounts, files, and protocol state are in memory and are lost
 when the controller restarts; share create answers warn about it.
 
+Under an evicting policy a file can disappear like any key, but never while it is open, and a folder never does. A write that does not
+fit under the memory limit answers `STATUS_DISK_FULL`. See [Files and eviction](MEMORY_MODE.md#files-and-eviction).
+
 ## Settings
 
 | Setting | Update field (`PUT /v1.0/admin/settings`) | Environment | Default | Range | Applies |
