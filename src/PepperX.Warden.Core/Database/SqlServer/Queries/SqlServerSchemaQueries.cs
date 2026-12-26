@@ -28,7 +28,17 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
                 new SchemaMigration(3, "Protection policies published to tenants", Version3()),
                 new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
                 new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5()),
-                new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6())
+                new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6()),
+                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7())
+            };
+        }
+
+        private static List<string> Version7()
+        {
+            return new List<string>
+            {
+                "IF OBJECT_ID(N'fileinstances', N'U') IS NULL CREATE TABLE fileinstances (\n    id BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,\n    guid NVARCHAR(64) NOT NULL,\n    hostkey NVARCHAR(320) NULL,\n    secretencrypted NVARCHAR(512) NOT NULL,\n    createdutc DATETIME2(7) NOT NULL,\n    lastupdateutc DATETIME2(7) NOT NULL\n)",
+                "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ux_fileinstances_guid' AND object_id = OBJECT_ID(N'fileinstances')) CREATE UNIQUE INDEX ux_fileinstances_guid ON fileinstances (guid)"
             };
         }
 
