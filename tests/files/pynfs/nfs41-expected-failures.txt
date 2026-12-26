@@ -1,0 +1,41 @@
+# pynfs NFSv4.1 tests that fail against a PepperX node, one per line:  <code>  <both|Durable|Memory>  <reason>
+# The run fails when a test that is not listed fails, and when a listed test passes: remove its line then.
+# A reason names a gap of OpenNFS 0.3.1 with the RFC section, or a deliberate behavior with the document that states it.
+
+# Special files
+RNM1s    both  OpenNFS gap: the request that creates a special file does not say who asks (NfsCreateSpecialFileRequest has no caller), so PepperX cannot check permissions and refuses it; RFC 8881 18.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+RNM1f    both  OpenNFS gap: the request that creates a special file does not say who asks (NfsCreateSpecialFileRequest has no caller), so PepperX cannot check permissions and refuses it; RFC 8881 18.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+RNM1c    both  OpenNFS gap: the request that creates a special file does not say who asks (NfsCreateSpecialFileRequest has no caller), so PepperX cannot check permissions and refuses it; RFC 8881 18.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+RNM1b    both  OpenNFS gap: the request that creates a special file does not say who asks (NfsCreateSpecialFileRequest has no caller), so PepperX cannot check permissions and refuses it; RFC 8881 18.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+PUTFH1s  both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+PUTFH1f  both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+PUTFH1c  both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+PUTFH1b  both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+RNM2s    both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+RNM2f    both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+RNM2c    both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+RNM2b    both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+RNM3s    both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+RNM3f    both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+RNM3c    both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+RNM3b    both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+LKPP1s   both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+LKPP1f   both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+LKPP1c   both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+LKPP1b   both  OpenNFS gap: needs the special file --maketree could not create, see RNM1s
+
+# Delegations
+DELEG1   both  OpenNFS gap L8: PepperX grants no delegations until OpenNFS can recall them for the host; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG2   both  OpenNFS gap L8: PepperX grants no delegations until OpenNFS can recall them for the host; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG3   both  OpenNFS gap L8: PepperX grants no delegations until OpenNFS can recall them for the host; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG5   both  OpenNFS gap L8: PepperX grants no delegations until OpenNFS can recall them for the host; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG6   both  OpenNFS gap L8: PepperX grants no delegations until OpenNFS can recall them for the host; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG7   both  OpenNFS gap L8: PepperX grants no delegations until OpenNFS can recall them for the host; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG8   both  OpenNFS gap L8: PepperX grants no delegations until OpenNFS can recall them for the host; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG23  both  OpenNFS gap L8: PepperX grants no delegations until OpenNFS can recall them for the host; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG26  both  OpenNFS gap L8: PepperX grants no delegations until OpenNFS can recall them for the host; a server need not grant any, RFC 8881 10.4 (docs/NFS.md, Known gaps)
+DELEG24  both  OpenNFS gap: the attribute open_arguments is not supported; it is an optional extension, RFC 9754 section 3
+DELEG25  both  OpenNFS gap: the attribute open_arguments is not supported; it is an optional extension, RFC 9754 section 3
+
+# Sessions
+CSESS29  both  OpenNFS, deliberate: a channel too small for any useful request is refused with NFS4ERR_TOOSMALL, as RFC 8881 18.36.3 says
