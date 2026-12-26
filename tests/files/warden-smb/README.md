@@ -12,6 +12,8 @@ conflict between two connections, and `rm -rf`. Then:
 
 - an access key and an SMB password both sign in; a wrong key, an anonymous session, and SMB 1 do not
 - a viewer reads and cannot create, write, rename, or delete
+- the administrator reads a previous version by a time in the path, restores a file from it, cannot change it, and holds a lock on
+  the live file that does not reach the version; the viewer cannot open one
 - another tenant's share answers the same as one that does not exist
 - a tenant that requires encryption and one that turned it off
 

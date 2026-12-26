@@ -147,8 +147,8 @@ NFSv4 clients have a lease. NFSv3 clients do not, so Warden releases a v3 client
 ## Snapshots
 
 Every folder has a hidden `.snapshot` with the container's snapshots, as on a node ([NFS.md](NFS.md#snapshots)). Warden checks the
-live folder first, as for any call, and then `Snapshot:Read` on the container. A caller without it gets `EACCES`, and the refusal is
-audited. Of the built-in roles, `TenantAdmin` and `ContainerAdmin` have it; give others a custom role.
+live folder first, as for any call, and then `Snapshot:Read` on the container. A caller without it is refused, and the refusal
+is audited: NFSv3 clients see `EACCES`, NFSv4 clients `ENOENT`, because OpenNFS answers a refused lookup as a missing name there. Of the built-in roles, `TenantAdmin` and `ContainerAdmin` have it; give others a custom role.
 
 A deleted snapshot answers `ESTALE` within about two seconds. Locking a file in a snapshot needs `Object:Update`, as on a live file.
 

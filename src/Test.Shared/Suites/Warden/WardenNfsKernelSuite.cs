@@ -98,12 +98,16 @@ namespace Test.Shared.Suites.Warden
                 await RestAsync(h, adminB, HttpMethod.Put, "/v1.0/containers", "{\"Name\":\"vault\"}", 201, ct).ConfigureAwait(false);
                 WardenRestReply put = await h.HttpAsync(HttpMethod.Put, h.RestUrl + "/v1.0/containers/shop/object?key=readme.txt", WardenHarness.Headers(adminA), new StringContent("read me", Encoding.UTF8, "text/plain"), ct).ConfigureAwait(false);
                 Check.True(put.Status == 200 || put.Status == 201, "seed readme.txt: " + put);
+                await NoteAsync(h, adminA, "old note", ct).ConfigureAwait(false);
+                await RestAsync(h, adminA, HttpMethod.Post, "/v1.0/containers/shop/snapshots", "{\"Name\":\"before\"}", 201, ct).ConfigureAwait(false);
+                await NoteAsync(h, adminA, "new note", ct).ConfigureAwait(false);
                 await f.NfsAsync(a.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
                 await f.NfsAsync(b.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
 
                 await WriteIdentityAsync(f, editor.Credential, "editor", directory, ct).ConfigureAwait(false);
                 await WriteIdentityAsync(f, viewer.Credential, "viewer", directory, ct).ConfigureAwait(false);
                 await WriteIdentityAsync(f, adminB.Credential, "other", directory, ct).ConfigureAwait(false);
+                await WriteIdentityAsync(f, adminA.Credential, "keeper", directory, ct).ConfigureAwait(false);
 
                 long viewerFailures = await h.FailuresAsync(viewer.Credential.Id, ct).ConfigureAwait(false);
                 long anonymousFailures = await h.FailuresAsync(null, ct).ConfigureAwait(false);
@@ -116,6 +120,12 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(200, proof.Status, "REST reads the kernel's write: " + proof);
                 Check.Equal("written by the Linux kernel client\n", proof.Body, "the same bytes");
             }
+        }
+
+        private static async Task NoteAsync(WardenHarness h, CredentialSecret who, string text, CancellationToken ct)
+        {
+            WardenRestReply put = await h.HttpAsync(HttpMethod.Put, h.RestUrl + "/v1.0/containers/shop/object?key=old/note.txt", WardenHarness.Headers(who), new StringContent(text, Encoding.UTF8, "text/plain"), ct).ConfigureAwait(false);
+            Check.True(put.Status == 200 || put.Status == 201, "write old/note.txt: " + put);
         }
 
         private static async Task WriteIdentityAsync(WardenNfsFixture f, Credential credential, string name, string directory, CancellationToken ct)

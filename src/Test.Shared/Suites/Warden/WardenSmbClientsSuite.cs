@@ -8,6 +8,7 @@ namespace Test.Shared.Suites.Warden
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Smb;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
@@ -100,6 +101,11 @@ namespace Test.Shared.Suites.Warden
                     await f.ContainerAsync(adminB, "vault", ct).ConfigureAwait(false);
                     await f.ContainerAsync(adminPlain, "open", ct).ConfigureAwait(false);
                     await f.PutAsync(adminA, "shop", "readme.txt", "read me", ct).ConfigureAwait(false);
+                    await f.PutAsync(adminA, "shop", "old/note.txt", "old note", ct).ConfigureAwait(false);
+                    WardenRestReply taken = await h.RestAsync(HttpMethod.Post, "/v1.0/containers/shop/snapshots", WardenHarness.Headers(adminA), "{\"Name\":\"before\"}", ct).ConfigureAwait(false);
+                    Check.Equal(201, taken.Status, "take a snapshot: " + taken);
+                    string version = SmbPreviousVersions.TokenOf(JsonDocument.Parse(taken.Body).RootElement.GetProperty("AsOfUtc").GetDateTime().ToUniversalTime());
+                    await f.PutAsync(adminA, "shop", "old/note.txt", "new note", ct).ConfigureAwait(false);
                     await f.SmbAsync(a.Id, true, true, true, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
                     await f.SmbAsync(b.Id, true, true, false, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
                     await f.SmbAsync(plain.Id, true, true, false, SmbEncryptionEnum.Off, ct).ConfigureAwait(false);
@@ -109,12 +115,13 @@ namespace Test.Shared.Suites.Warden
                     await WriteIdentityAsync(secrets, "editor", editor.Credential.AccessKey, editor.SecretKey, ct).ConfigureAwait(false);
                     await WriteIdentityAsync(secrets, "person", editor.Credential.UserId, password, ct).ConfigureAwait(false);
                     await WriteIdentityAsync(secrets, "viewer", viewer.Credential.AccessKey, viewer.SecretKey, ct).ConfigureAwait(false);
+                    await WriteIdentityAsync(secrets, "keeper", adminA.Credential.AccessKey, adminA.SecretKey, ct).ConfigureAwait(false);
                     await WriteIdentityAsync(secrets, "other", adminB.Credential.AccessKey, adminB.SecretKey, ct).ConfigureAwait(false);
                     await WriteIdentityAsync(secrets, "plain", adminPlain.Credential.AccessKey, adminPlain.SecretKey, ct).ConfigureAwait(false);
                     await WriteIdentityAsync(secrets, "wrong", editor.Credential.AccessKey, "not the secret key", ct).ConfigureAwait(false);
 
                     long viewerFailures = await h.FailuresAsync(viewer.Credential.Id, ct).ConfigureAwait(false);
-                    int exit = await RunScriptAsync(script, directory, secrets, ct).ConfigureAwait(false);
+                    int exit = await RunScriptAsync(script, directory, secrets, version, ct).ConfigureAwait(false);
                     Check.Equal(0, exit, "every client check passed (see " + Path.Combine(directory, "checks.txt") + ")");
 
                     await h.ExpectAuditedAsync(viewer.Credential.Id, viewerFailures, "the viewer's write", ct).ConfigureAwait(false);
@@ -136,12 +143,13 @@ namespace Test.Shared.Suites.Warden
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
 
-        private static async Task<int> RunScriptAsync(string script, string directory, string secrets, CancellationToken ct)
+        private static async Task<int> RunScriptAsync(string script, string directory, string secrets, string version, CancellationToken ct)
         {
             ProcessStartInfo start = new ProcessStartInfo("/bin/sh");
             start.ArgumentList.Add(script);
             start.Environment["PX_DIR"] = directory;
             start.Environment["PX_SECRETS"] = secrets;
+            start.Environment["PX_VERSION"] = version;
             start.Environment["PX_SMB_PORT"] = _SmbPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
             start.UseShellExecute = false;
             using (Process process = Process.Start(start) ?? throw new InvalidOperationException("cannot start " + script))

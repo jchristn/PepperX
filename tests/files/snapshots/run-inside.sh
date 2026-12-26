@@ -57,6 +57,19 @@ SHARE_ID="$(field Id)"
 
 nfs() { mkdir -p "$2"; if [ "$1" = 3 ]; then mount -t nfs -o "vers=3,proto=tcp,port=${PX_NFS_PORT},mountport=${PX_MOUNT_PORT},mountproto=tcp,nolock,hard,timeo=600,actimeo=1" "${PX_HOST}:/${NAME}" "$2"; else mount -t nfs -o "vers=$1,proto=tcp,port=${PX_NFS_PORT},hard,timeo=600,actimeo=1" "${PX_HOST}:/${NAME}" "$2"; fi; }
 
+# A write lock on all of $1, then a read lock on $2 from another process: another owner to the server.
+locks() {
+  python3 - "$1" "$2" <<'PY'
+import fcntl, subprocess, sys
+other = "import fcntl,sys; f=open(sys.argv[1],'rb'); fcntl.lockf(f, fcntl.LOCK_SH | fcntl.LOCK_NB); print('granted')"
+with open(sys.argv[1], "r+b") as held:
+    fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    for path in (sys.argv[1], sys.argv[2]):
+        run = subprocess.run([sys.executable, "-c", other, path], capture_output=True, text=True)
+        print(run.stdout.strip() or "refused")
+PY
+}
+
 head -c 3000000 /dev/urandom > "${WORK}/big.bin"
 nfs 4.2 /mnt/setup || { echo "cannot mount the export"; exit 3; }
 mkdir -p /mnt/setup/docs/sub && echo first > /mnt/setup/docs/a.txt && echo gone > /mnt/setup/docs/removed.txt && echo deep > /mnt/setup/docs/sub/deep.txt \
@@ -99,6 +112,7 @@ for v in ${NFS_VERSIONS}; do
   refused "nfs ${v}: hard link from a snapshot" ln "${s}/a.txt" "${m}/docs/linked.txt"
   refused "nfs ${v}: chmod in a snapshot" chmod 0777 "${s}/a.txt"
   refused "nfs ${v}: remove a snapshot folder" rmdir "${s}/sub"
+  [ "${v}" = 3 ] || check "nfs ${v}: a lock on the live file refuses another there and not in the snapshot" is "$(locks "${m}/docs/a.txt" "${s}/a.txt" 2>&1 | tr '\n' ' ')" "refused granted "
   check "nfs ${v}: cp restores a file" is "$(cp "${s}/removed.txt" "${m}/docs/restored-${v}.txt" && cat "${m}/docs/restored-${v}.txt")" "gone"
   check "nfs ${v}: find . does not enter .snapshot" is "$(find "${m}" -name removed.txt | wc -l | tr -d ' ')" "0"
   check "nfs ${v}: cp -r of a snapshot folder" sh -c "rm -rf '${WORK}/copy' && cp -r '${s}' '${WORK}/copy' && cmp '${WORK}/copy/big.bin' '${WORK}/big.bin'"
@@ -122,6 +136,7 @@ for v in ${SMB_VERSIONS}; do
   refused "cifs ${v}: remove from a snapshot" rm "${s}/a.txt"
   refused "cifs ${v}: a time without a snapshot" ls "${m}/@GMT-2001.01.01-00.00.00"
   check "cifs ${v}: the list of versions (FSCTL_SRV_ENUMERATE_SNAPSHOTS)" is "$(/opt/pxsnap/versions.py "${m}/docs/a.txt" 2>&1 | tr '\n' ' ')" "${SECOND} ${TOKEN} "
+  check "cifs ${v}: a lock on the live file refuses another there and not in the snapshot" is "$(locks "${m}/docs/a.txt" "${s}/a.txt" 2>&1 | tr '\n' ' ')" "refused granted "
   check "cifs ${v}: cp restores a file" is "$(cp "${s}/removed.txt" "${m}/docs/smb-${v}.txt" && cat "${m}/docs/smb-${v}.txt")" "gone"
   umount "${m}" || fail "cifs ${v}: umount"
 done

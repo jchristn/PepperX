@@ -4,15 +4,16 @@
 #   editor.pem/.key  an Editor of tenant A (containers shop and plans)
 #   viewer.pem/.key  a Viewer of tenant A
 #   other.pem/.key   the administrator of tenant B (container vault)
+#   keeper.pem/.key  the administrator of tenant A, who may read snapshots (shop has one, named before)
 #
 # The kernel cannot do RPC-with-TLS here (no CONFIG_TLS in Docker Desktop's kernel, no tlshd), so a network namespace
-# holds one tls_relay.py per identity, each on its own address (10.99.0.2 editor, 10.99.0.3 viewer, 10.99.0.4 other),
+# holds one tls_relay.py per identity, each on its own address (10.99.0.2 editor, 10.99.0.3 viewer, 10.99.0.4 other, 10.99.0.5 keeper),
 # relaying to Warden at 10.99.0.1 over RPC-with-TLS with that identity's certificate and answering rpcbind for NLM. The
 # kernel mounts the relay's address in cleartext; everything from the relay to Warden is TLS 1.3.
 #
 # Checks: NFSv3 (MOUNT, NLM), v4.0, v4.1, v4.2 file operations and a lock conflict as the editor; the pseudo root lists
 # exactly tenant A's containers; the viewer reads and cannot write; tenant B cannot mount A's container and sees only its
-# own; AUTH_SYS in cleartext straight to Warden mounts nothing. Leaves shop/proof/kernel.txt for the suite to read over
+# own; AUTH_SYS in cleartext straight to Warden mounts nothing; .snapshot for the keeper and not for the viewer. Leaves shop/proof/kernel.txt for the suite to read over
 # REST. Results: PX_DIR/checks.txt. Exit 0 when every check passed.
 set -u
 PX_DIR="${PX_DIR:-/work/kernel}"
@@ -25,6 +26,7 @@ WARDEN=10.99.0.1
 EDITOR=10.99.0.2
 VIEWER=10.99.0.3
 OTHER=10.99.0.4
+KEEPER=10.99.0.5
 NS=pxwnfs
 RESULTS="${PX_DIR}/checks.txt"
 fails=0
@@ -50,7 +52,7 @@ ip link set pxw-relay netns "${NS}"
 ip addr add "${WARDEN}/24" dev pxw-host
 ip link set pxw-host up
 ip netns exec "${NS}" ip link set lo up
-for a in "${EDITOR}" "${VIEWER}" "${OTHER}"; do ip netns exec "${NS}" ip addr add "${a}/24" dev pxw-relay; done
+for a in "${EDITOR}" "${VIEWER}" "${OTHER}" "${KEEPER}"; do ip netns exec "${NS}" ip addr add "${a}/24" dev pxw-relay; done
 ip netns exec "${NS}" ip link set pxw-relay up
 
 start_relay() {
@@ -63,9 +65,10 @@ start_relay() {
 start_relay "${EDITOR}" editor
 start_relay "${VIEWER}" viewer
 start_relay "${OTHER}" other
+start_relay "${KEEPER}" keeper
 i=0
 while [ $i -lt 50 ]; do
-  if grep -q listening "${PX_DIR}/relay-editor.log" && grep -q listening "${PX_DIR}/relay-viewer.log" && grep -q listening "${PX_DIR}/relay-other.log"; then break; fi
+  if grep -q listening "${PX_DIR}/relay-editor.log" && grep -q listening "${PX_DIR}/relay-viewer.log" && grep -q listening "${PX_DIR}/relay-other.log" && grep -q listening "${PX_DIR}/relay-keeper.log"; then break; fi
   sleep 0.2; i=$((i + 1))
 done
 
@@ -141,12 +144,39 @@ if mount -t nfs -o "$(options 4.2)" "${VIEWER}:/shop" /mnt/viewer 2>"${PX_DIR}/m
   if touch /mnt/viewer/planted 2>"${PX_DIR}/viewer-write.err"; then fail "the viewer created a file"; else pass "the viewer's create is refused ($(head -c 80 "${PX_DIR}/viewer-write.err" | sed 's/.*: //'))"; fi
   # The kernel writes back later, so only fsync (or a checked close) reports a refused WRITE; then read what the server holds.
   if dd if=/dev/zero of=/mnt/viewer/readme.txt bs=1 count=8 oflag=append conv=notrunc,fsync 2>"${PX_DIR}/viewer-append.err"; then fail "the viewer appended"; else pass "the viewer's write is refused ($(head -1 "${PX_DIR}/viewer-append.err" | sed 's/.*: //'))"; fi
+  if ls /mnt/viewer/.snapshot >/dev/null 2>"${PX_DIR}/viewer-snapshot.err"; then fail "the viewer listed the snapshots"; else pass "the viewer cannot open .snapshot ($(head -1 "${PX_DIR}/viewer-snapshot.err" | sed 's/.*: //'))"; fi
   umount /mnt/viewer
   if mount -t nfs -o "$(options 4.2)" "${VIEWER}:/shop" /mnt/viewer && [ "$(cat /mnt/viewer/readme.txt)" = "read me" ] && [ "$(stat -c %s /mnt/viewer/readme.txt)" = "7" ]; then pass "the file is unchanged on the server"; else fail "the file changed on the server"; fi
   umount /mnt/viewer
 else
   fail "the viewer's mount"; cat "${PX_DIR}/mount-viewer.err"
 fi
+
+# A write lock on all of $1, then a read lock on $1 and on $2 from other processes: other owners to the server.
+locks() {
+  timeout -s KILL 60 python3 - "$1" "$2" <<'PY'
+import fcntl, subprocess, sys
+other = "import fcntl,sys; f=open(sys.argv[1],'rb'); fcntl.lockf(f, fcntl.LOCK_SH | fcntl.LOCK_NB); print('granted')"
+with open(sys.argv[1], "r+b") as held:
+    fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    for path in (sys.argv[1], sys.argv[2]):
+        run = subprocess.run([sys.executable, "-c", other, path], capture_output=True, text=True)
+        print(run.stdout.strip() or "refused", end=" ")
+PY
+}
+
+# Snapshots (FP25): the administrator reads them, and nobody changes them. A mount of each version, one after the other.
+mkdir -p /mnt/keeper
+for v in ${NFS_VERSIONS}; do
+  if ! mount -t nfs -o "$(options "${v}")" "${KEEPER}:/shop" /mnt/keeper 2>"${PX_DIR}/mount-keeper.err"; then cat "${PX_DIR}/mount-keeper.err"; fail "${v} the administrator's mount"; continue; fi
+  s=/mnt/keeper/.snapshot/before/old
+  if [ "$(ls /mnt/keeper/.snapshot)" = "before" ] && ! ls -A /mnt/keeper | grep -q snapshot; then pass "${v} .snapshot by name, and not listed"; else fail "${v} .snapshot by name, and not listed"; fi
+  if [ "$(cat "${s}/note.txt") $(cat /mnt/keeper/old/note.txt)" = "old note new note" ]; then pass "${v} old and live content"; else fail "${v} old and live content"; fi
+  if cp "${s}/note.txt" "/mnt/keeper/restored-${v}.txt" && [ "$(cat "/mnt/keeper/restored-${v}.txt")" = "old note" ]; then pass "${v} cp restores a file"; else fail "${v} cp restores a file"; fi
+  if dd if=/dev/zero of="${s}/note.txt" bs=1 count=4 conv=notrunc,fsync 2>/dev/null || touch "${s}/planted" 2>/dev/null || rm -f "${s}/note.txt" 2>/dev/null; then fail "${v} a snapshot was changed"; else pass "${v} a snapshot is read-only"; fi
+  if [ "$(locks /mnt/keeper/old/note.txt "${s}/note.txt" 2>"${PX_DIR}/snapshot-lock-${v}.err")" = "refused granted " ]; then pass "${v} a lock on the live file does not reach the snapshot"; else fail "${v} a lock on the live file does not reach the snapshot ($(head -c 200 "${PX_DIR}/snapshot-lock-${v}.err"))"; fi
+  umount /mnt/keeper || umount -f -l /mnt/keeper
+done
 
 # Tenant B cannot reach tenant A's container, and sees only its own.
 if try_mount "${OTHER}:/shop" /mnt/other-shop "$(options 4.2)"; then fail "tenant B mounted tenant A's shop"; umount -f -l /mnt/other-shop; else pass "tenant B cannot mount tenant A's container (v4.2)"; fi
