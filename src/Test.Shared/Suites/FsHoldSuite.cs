@@ -67,7 +67,7 @@ namespace Test.Shared.Suites
             return new TestSuiteDescriptor(SuiteId, "File protocols: open files and locks, and their release by an administrator", new List<TestCaseDescriptor>
             {
                 Case("NfsV3Lock", "The NFSv3 lock of a client that vanished is listed and released; another client gets it, and the late unlock succeeds", NfsV3LockAsync),
-                Case("NfsV40", "A released NFSv4.0 lock and open leave the server's memory; the client gets BADSTATEID", NfsV40Async),
+                Case("NfsV40", "A released NFSv4.0 lock and open leave the server's memory; the client gets ADMIN_REVOKED", NfsV40Async),
                 Case("NfsV41", "A released NFSv4.1 lock and open are revoked in the server's memory; the client gets ADMIN_REVOKED", NfsV41Async),
                 Case("NfsOpenWithLock", "Releasing an NFSv4 open releases the locks taken through it, and those of no other open", NfsOpenWithLockAsync),
                 Case("SmbOpen", "A released SMB open is closed on the server with its writes committed; the client gets FILE_CLOSED and its session goes on", SmbOpenAsync),
@@ -241,7 +241,7 @@ namespace Test.Shared.Suites
             Check.Equal("four-a", Text(held, "ClientName"), "client name");
             Check.True(Text(held, "LastSeenUtc").Length > 0, "last seen: " + held.GetRawText());
             await ReleaseAsync(http, new { Id = Text(held, "Id") }, 1, "release the lock", ct).ConfigureAwait(false);
-            Check.Equal(OpenNfsV40Status.BadStateId, (await a.UnlockAsync(file, la.StateId!, 0, 10, ct).ConfigureAwait(false)).Status, "the server's memory has no such lock");
+            Check.Equal(NfsV40TestClient.AdminRevoked, (await a.UnlockAsync(file, la.StateId!, 0, 10, ct).ConfigureAwait(false)).Status, "the server's memory has no such lock");
             OpenNfsV40LockResult lb = await b.LockAsync(file, ob!, 0, 10, ct).ConfigureAwait(false);
             Check.Equal(OpenNfsV40Status.Ok, lb.Status, "b gets the lock");
 
@@ -249,7 +249,7 @@ namespace Test.Shared.Suites
             Check.Equal(2, opens.Count, "both opens are still there");
             JsonElement open = opens.Single(o => Text(o, "ClientName") == "four-a");
             await ReleaseAsync(http, new { Id = Text(open, "Id") }, 1, "release the open", ct).ConfigureAwait(false);
-            Check.Equal(OpenNfsV40Status.BadStateId, await a.CloseAsync(file, oa!, ct).ConfigureAwait(false), "a's open is gone from the server's memory");
+            Check.Equal(NfsV40TestClient.AdminRevoked, await a.CloseAsync(file, oa!, ct).ConfigureAwait(false), "a's open is gone from the server's memory");
             Check.Equal(OpenNfsV40Status.Ok, (await b.UnlockAsync(file, lb.StateId!, 0, 10, ct).ConfigureAwait(false)).Status, "b unlocks");
             Check.Equal(OpenNfsV40Status.Ok, await b.CloseAsync(file, ob!, ct).ConfigureAwait(false), "b's is not");
             NfsV40TestClient c = await NfsV40TestClient.StartAsync(m.Client, "four-c", n.ExportName + "/docs", ct).ConfigureAwait(false);

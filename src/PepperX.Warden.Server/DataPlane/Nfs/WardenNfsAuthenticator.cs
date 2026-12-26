@@ -253,9 +253,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// <returns>The address, or null.</returns>
         public IPAddress? ClientOf(NfsCallerContext? caller)
         {
-            if (caller == null) return null;
-            Func<IPEndPoint?, IPAddress?>? resolver = ClientAddressResolver;
-            IPAddress? address = resolver != null ? resolver(caller.RemoteEndPoint) : caller.RemoteEndPoint?.Address;
+            IPAddress? address = caller?.RemoteEndPoint?.Address;
             if (address != null && address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
             return address;
         }

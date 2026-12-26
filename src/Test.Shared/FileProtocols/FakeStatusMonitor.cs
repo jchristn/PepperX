@@ -77,33 +77,32 @@ namespace Test.Shared.FileProtocols
         /// <returns>True when the server confirmed it.</returns>
         public static async Task<bool> NotifyAsync(int port, string client, int state, CancellationToken token)
         {
-            using (MemoryStream call = new MemoryStream())
-            using (UdpClient socket = new UdpClient())
-            using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(token))
+            byte[] name = Encoding.ASCII.GetBytes(client);
+            using (MemoryStream arguments = new MemoryStream())
             {
-                foreach (uint word in new uint[] { 77, 0, 2, _Program, 1, _Notify, 0, 0, 0, 0 }) Write(call, word);
-                byte[] name = Encoding.ASCII.GetBytes(client);
-                Write(call, (uint)name.Length);
-                call.Write(name);
-                while (call.Length % 4 != 0) call.WriteByte(0);
-                Write(call, (uint)state);
-                limit.CancelAfter(TimeSpan.FromSeconds(3));
-                try
-                {
-                    socket.Connect(IPAddress.Loopback, port);
-                    await socket.SendAsync(call.ToArray(), limit.Token).ConfigureAwait(false);
-                    byte[] reply = (await socket.ReceiveAsync(limit.Token).ConfigureAwait(false)).Buffer;
-                    // xid, REPLY, MSG_ACCEPTED, empty verifier (two words), SUCCESS.
-                    return reply.Length >= 24 && Word(reply, 4) == 1 && Word(reply, 8) == 0 && Word(reply, 20) == 0;
-                }
-                catch (SocketException)
-                {
-                    return false;
-                }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested)
-                {
-                    return false;
-                }
+                Write(arguments, (uint)name.Length);
+                arguments.Write(name);
+                while (arguments.Length % 4 != 0) arguments.WriteByte(0);
+                Write(arguments, (uint)state);
+                return await CallAsync(port, _Program, 1, _Notify, arguments.ToArray(), token).ConfigureAwait(false) != null;
+            }
+        }
+
+        /// <summary>
+        /// Ask an rpcbind over UDP for the TCP port of a program (PMAPPROC_GETPORT).
+        /// </summary>
+        /// <param name="port">The rpcbind port.</param>
+        /// <param name="program">RPC program.</param>
+        /// <param name="version">Its version.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The port; 0 when the program is not registered, -1 without an answer.</returns>
+        public static async Task<int> LookupAsync(int port, uint program, uint version, CancellationToken token)
+        {
+            using (MemoryStream arguments = new MemoryStream())
+            {
+                foreach (uint word in new uint[] { program, version, 6, 0 }) Write(arguments, word);
+                byte[]? answer = await CallAsync(port, 100000, 2, 3, arguments.ToArray(), token).ConfigureAwait(false);
+                return answer == null ? -1 : (int)Word(answer, 0);
             }
         }
 
@@ -122,6 +121,35 @@ namespace Test.Shared.FileProtocols
         #endregion
 
         #region Private-Methods
+
+        // The results of a call, or null when it is not answered with success.
+        private static async Task<byte[]?> CallAsync(int port, uint program, uint version, uint procedure, byte[] arguments, CancellationToken token)
+        {
+            using (MemoryStream call = new MemoryStream())
+            using (UdpClient socket = new UdpClient())
+            using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                foreach (uint word in new uint[] { 77, 0, 2, program, version, procedure, 0, 0, 0, 0 }) Write(call, word);
+                call.Write(arguments);
+                limit.CancelAfter(TimeSpan.FromSeconds(3));
+                try
+                {
+                    socket.Connect(IPAddress.Loopback, port);
+                    await socket.SendAsync(call.ToArray(), limit.Token).ConfigureAwait(false);
+                    byte[] reply = (await socket.ReceiveAsync(limit.Token).ConfigureAwait(false)).Buffer;
+                    // xid, REPLY, MSG_ACCEPTED, empty verifier (two words), SUCCESS.
+                    return reply.Length >= 24 && Word(reply, 4) == 1 && Word(reply, 8) == 0 && Word(reply, 20) == 0 ? reply.AsSpan(24).ToArray() : null;
+                }
+                catch (SocketException)
+                {
+                    return null;
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    return null;
+                }
+            }
+        }
 
         private async Task RunAsync()
         {

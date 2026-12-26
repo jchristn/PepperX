@@ -29,7 +29,7 @@ namespace PepperX.Core.Nfs
     /// coherent with the REST API and across controllers. Mode bits are checked against the AUTH_SYS identity after the
     /// export's squash (F10, <c>Files.EnforceModeBits</c>).
     /// </summary>
-    public sealed partial class PepperXNfsFileSystem : INfsFileSystem, INfsObjectIdentity, INfsDirectoryPaging, INfsAttributeMutation, INfsIdMapper
+    public sealed partial class PepperXNfsFileSystem : INfsFileSystem, INfsObjectIdentity, INfsDirectoryPaging, INfsAttributeMutation, INfsIdMapper, INfsAccessControl, INfsSpaceInformation
     {
         #region Public-Members
 
@@ -42,12 +42,6 @@ namespace PepperX.Core.Nfs
         /// Records each request for analytics, or null.
         /// </summary>
         public NfsRequestRecorder? Recorder { get; set; } = null;
-
-        /// <summary>
-        /// Maps the address OpenNFS sees to the client's address when connections arrive through the PROXY protocol relay,
-        /// or null.
-        /// </summary>
-        public Func<IPEndPoint?, IPAddress?>? ClientAddressResolver { get; set; } = null;
 
         #endregion
 
@@ -204,11 +198,9 @@ namespace PepperX.Core.Nfs
             }
         }
 
-        private IPAddress? ClientOf(NfsCallerContext? caller)
+        private static IPAddress? ClientOf(NfsCallerContext? caller)
         {
-            if (caller == null) return null;
-            Func<IPEndPoint?, IPAddress?>? resolver = ClientAddressResolver;
-            IPAddress? address = resolver != null ? resolver(caller.RemoteEndPoint) : caller.RemoteEndPoint?.Address;
+            IPAddress? address = caller?.RemoteEndPoint?.Address;
             if (address != null && address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
             return address;
         }
@@ -380,7 +372,9 @@ namespace PepperX.Core.Nfs
                 IdentityOf(served.Container.Id, objectId))
             {
                 LinkCount = links,
-                FileId = (ulong)objectId
+                FileId = (ulong)objectId,
+                Uid = (uint)posix.Uid,
+                Gid = (uint)posix.Gid
             };
         }
 

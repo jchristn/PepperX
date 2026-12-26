@@ -34,7 +34,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     /// reports a change (<see cref="NodeEventFeed"/>). New files are owned by the
     /// caller's POSIX ids (FP9.3); mode bits are enforced only when <c>Files.EnforceModeBits</c> is on (F10). Thread-safe.
     /// </summary>
-    public sealed partial class WardenNfsFileSystem : INfsFileSystem, INfsObjectIdentity, INfsDirectoryPaging, INfsAttributeMutation, INfsIdMapper, IDisposable
+    public sealed partial class WardenNfsFileSystem : INfsFileSystem, INfsObjectIdentity, INfsDirectoryPaging, INfsAttributeMutation, INfsIdMapper, INfsAccessControl, INfsSpaceInformation, IDisposable
     {
         /// <summary>
         /// Scheme of the stable identities of objects, which key NFS state (opens, locks) to an object across renames.
@@ -209,12 +209,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             WardenNfsPrincipal? principal = await PrincipalAsync(caller, token).ConfigureAwait(false);
             if (principal == null || !String.Equals(principal.TenantId, tenantId, StringComparison.Ordinal)) return false;
             FrontendContainer? container = await ContainerAsync(principal, containerId, token).ConfigureAwait(false);
-            OperationScope scope = OperationScopeMap.ClassifyNfs("LOCK");
-            if (container == null || container.FileAccess.Refusal(ProtocolEnum.Nfs, scope.OperationType) != null) return false;
-            RequestContext context = _Auth.ContextFor(principal, caller, "LOCK", null);
-            if (context.IsAdmin || context.IsTenantAdmin) return true;
-            AuthorizationDecision decision = await _Authorization.EvaluateAsync(principal.TenantId, principal.Authentication.PrincipalType ?? PrincipalTypeEnum.Credential, principal.Authentication.PrincipalId ?? String.Empty, scope.ResourceType, scope.OperationType, containerId, scope.IsAdminClass, token).ConfigureAwait(false);
-            return decision.IsPermitted;
+            return container != null && await IsAllowedAsync(principal, caller, container, "LOCK", token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -464,7 +459,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 IdentityOf(container.Id, objectId))
             {
                 LinkCount = (uint)Math.Max(kind == NfsPathKind.Directory ? _DirectoryLinks : 1, links),
-                FileId = obj.ObjectId > 0 ? (ulong)obj.ObjectId : _PseudoFileId | 1UL
+                FileId = obj.ObjectId > 0 ? (ulong)obj.ObjectId : _PseudoFileId | 1UL,
+                Uid = (uint)uid,
+                Gid = (uint)gid
             };
         }
 
@@ -514,7 +511,12 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         // Mode bits for the caller, when Files.EnforceModeBits is on: owner, then group, then others. No caller is root.
         private void Require(WardenNfsTarget target, int want)
         {
-            if (!EnforceModeBits) return;
+            if (!Permits(target, want)) throw new UnauthorizedAccessException("Permission denied by the mode bits (Files.EnforceModeBits).");
+        }
+
+        private bool Permits(WardenNfsTarget target, int want)
+        {
+            if (!EnforceModeBits) return true;
             PepperX.Core.Models.FileAttributes? attributes = target.Object.FileAttributes;
             int mode = ModeOf(attributes, target.IsDirectory ? _DefaultDirectoryMode : _DefaultFileMode);
             long uid = attributes?.Uid ?? 0;
@@ -523,7 +525,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             if (target.Principal.Uid == uid) bits = (mode >> 6) & 7;
             else if (target.Principal.Gid == gid) bits = (mode >> 3) & 7;
             else bits = mode & 7;
-            if ((bits & want) != want) throw new UnauthorizedAccessException("Permission denied by the mode bits (Files.EnforceModeBits).");
+            return (bits & want) == want;
         }
 
         private static string Join(string folder, string name)

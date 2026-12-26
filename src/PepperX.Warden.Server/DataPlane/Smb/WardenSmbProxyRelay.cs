@@ -1,4 +1,4 @@
-namespace PepperX.Core.Nfs
+namespace PepperX.Warden.Server.DataPlane.Smb
 {
     using System;
     using System.Buffers.Binary;
@@ -14,18 +14,16 @@ namespace PepperX.Core.Nfs
     using SyslogLogging;
 
     /// <summary>
-    /// PROXY protocol for NFS (FP7.5). OpenNFS does not read PROXY headers, so with <c>Nfs.ProxyProtocol.Enabled</c> each
-    /// NFS, MOUNT, and NLM port is this relay: it accepts the client's connection, reads a PROXY v1 or v2 header when the
-    /// peer is a trusted proxy, and forwards the bytes both ways to OpenNFS listening on loopback. It remembers which client
-    /// address each loopback connection stands for, so export client networks, logs, and analytics see the client, not
-    /// the load balancer. Bytes are relayed unchanged, so RPC-with-TLS passes through to OpenNFS. Nothing in it is about NFS:
-    /// Warden's SMB listener uses it too (<c>DataPlane.Smb.ProxyProtocol</c>, FP10.6).
+    /// PROXY protocol for Warden's SMB listener (<c>DataPlane.Smb.ProxyProtocol</c>, FP10.6). OpenCIFS 0.4.0 does not read PROXY headers,
+    /// so the SMB port is this relay: it accepts the client's connection, reads a PROXY v1 or v2 header when the peer is a trusted
+    /// proxy, and forwards the bytes both ways to OpenCIFS listening on loopback. It remembers which client address each loopback
+    /// connection stands for, so audit, limits, and logs see the client, not the load balancer.
     /// </summary>
-    public sealed class NfsProxyRelay : IAsyncDisposable
+    public sealed class WardenSmbProxyRelay : IAsyncDisposable
     {
         #region Private-Members
 
-        private const string _Header = "[NfsProxyRelay] ";
+        private const string _Header = "[WardenSmbProxyRelay] ";
         private const int _BufferBytes = 65536;
         private const int _V2SignatureBytes = 12;
         private const int _V2FixedBytes = 16;
@@ -58,7 +56,7 @@ namespace PepperX.Core.Nfs
         /// </summary>
         /// <param name="settings">PROXY protocol settings.</param>
         /// <param name="logging">Logging, or null.</param>
-        public NfsProxyRelay(ProxyProtocolSettings settings, LoggingModule? logging)
+        public WardenSmbProxyRelay(ProxyProtocolSettings settings, LoggingModule? logging)
         {
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging;
@@ -77,7 +75,7 @@ namespace PepperX.Core.Nfs
         /// </summary>
         /// <param name="address">Address to listen on.</param>
         /// <param name="publicPort">The port clients connect to.</param>
-        /// <param name="loopbackPort">The port OpenNFS listens on at 127.0.0.1.</param>
+        /// <param name="loopbackPort">The port OpenCIFS listens on at 127.0.0.1.</param>
         public void Relay(IPAddress address, int publicPort, int loopbackPort)
         {
             TcpListener listener = new TcpListener(address, publicPort);
@@ -87,10 +85,10 @@ namespace PepperX.Core.Nfs
         }
 
         /// <summary>
-        /// The client a connection OpenNFS sees stands for: the address from the PROXY header, or the peer's own address.
+        /// The client a connection OpenCIFS sees stands for: the address from the PROXY header, or the peer's own address.
         /// Null when the endpoint is not one of this relay's loopback connections.
         /// </summary>
-        /// <param name="remote">The remote endpoint OpenNFS sees.</param>
+        /// <param name="remote">The remote endpoint OpenCIFS sees.</param>
         /// <returns>Client address, or null.</returns>
         public IPAddress? ClientOf(IPEndPoint? remote)
         {

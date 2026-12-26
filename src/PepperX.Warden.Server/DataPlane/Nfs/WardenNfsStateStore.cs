@@ -159,41 +159,28 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// Take an open or the locks of an owner away from its client, as an administrator ordered.
         /// </summary>
         /// <param name="order">Order.</param>
-        /// <param name="revoker">Removes them from the server's memory; null when the library has no way to.</param>
+        /// <param name="server">The NFS server, which has them in its memory too; null while it starts.</param>
         /// <returns>Null when nothing is held any more; else why not.</returns>
-        public async Task<string?> ReleaseAsync(FileHoldOrder order, NfsStateRevoker? revoker)
+        public async Task<string?> ReleaseAsync(FileHoldOrder order, OpenNfsServer? server)
         {
             ArgumentNullException.ThrowIfNull(order);
-            const string noWay = "This Warden cannot release what an NFSv4 client holds: its NFS server is starting, or its OpenNFS version has no way to.";
+            const string noWay = "This Warden cannot release what an NFSv4 client holds now: its NFS server is starting.";
             if (order.Kind == FileHoldKindEnum.Open)
             {
                 string? openKey = null;
-                // Read before the open is revoked: the library removes it from this store while that runs.
-                string? client = null;
                 lock (_Lock)
                 {
                     foreach (KeyValuePair<string, NfsStateOpenEntry> open in _Opens)
                     {
                         if (!String.Equals(OpenIdOf(open.Key), order.OpenId, StringComparison.Ordinal)) continue;
                         openKey = open.Key;
-                        client = open.Value.ClientKey;
                     }
                 }
 
                 if (openKey == null) return _Unknown;
-                if (revoker == null) return noWay;
-                List<KeyValuePair<string, string>> locksGone = await revoker.RevokeOpenAsync(openKey, CancellationToken.None).ConfigureAwait(false);
-                List<NfsStateLockEntry> owners = new List<NfsStateLockEntry>();
-                lock (_Lock)
-                {
-                    foreach (NfsStateLockEntry entry in _Locks.Values)
-                    {
-                        if (!String.Equals(entry.ClientKey, client, StringComparison.Ordinal) || entry.Ranges.Count == 0) continue;
-                        if (NfsStateRevoker.WentWith(locksGone, entry.Owner.OwnerHandle, entry.Ranges[0].FileKey)) owners.Add(entry);
-                    }
-                }
-
-                foreach (NfsStateLockEntry entry in owners) await ReleaseAsync(entry).ConfigureAwait(false);
+                if (server == null) return noWay;
+                // The locks taken through it go with it.
+                await server.RevokeOpenAsync(openKey, CancellationToken.None).ConfigureAwait(false);
                 await ChangeOpenAsync(openKey, open => open.Held = false).ConfigureAwait(false);
                 return null;
             }
@@ -217,8 +204,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             if (held == null) return _Unknown;
             if (held.PrincipalKey == null && fileKey != null)
             {
-                if (revoker == null) return noWay;
-                await revoker.RevokeLocksAsync(held.ClientKey, held.Owner.OwnerHandle, fileKey, CancellationToken.None).ConfigureAwait(false);
+                if (server == null) return noWay;
+                // The server has let go of them here too. Their owner may hold a new lock by now.
+                if ((await server.RevokeLocksAsync(held.ClientKey, held.Owner, fileKey, CancellationToken.None).ConfigureAwait(false)).Any) return null;
             }
 
             await ReleaseAsync(held).ConfigureAwait(false);
@@ -630,7 +618,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public async Task<int> CompleteReclaimAsync(string identity, CancellationToken cancellationToken)
         {
             // Another number than 0 only keeps the grace period running.
-            NfsCallerContext? caller = WardenNfsCallerAccess.Current;
+            NfsCallerContext? caller = NfsCallerContext.Current;
             WardenNfsPrincipal? principal = caller == null ? null : await _Principals(caller, cancellationToken).ConfigureAwait(false);
             if (principal == null) return 1;
             FileNfsStateResult? result = await SendAsync(new FileNfsStateRequest { Operation = FileNfsStateOperationEnum.CompleteReclaim, Identity = IdentityOf(principal.TenantId, identity) }, false, cancellationToken).ConfigureAwait(false);
@@ -927,7 +915,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             string? reclaimKey = null;
             string? principalKey = null;
             // An NLM caller can also name itself like the key of an NFSv4 client. Only the call says which of the two it is.
-            NfsCallerContext? caller = WardenNfsCallerAccess.Current;
+            NfsCallerContext? caller = NfsCallerContext.Current;
             string identity;
             if (caller == null || caller.ProtocolVersion == _NfsV4)
             {
@@ -967,7 +955,12 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private static NfsCallerContext Detached(NfsCallerContext caller)
         {
             X509Certificate2? certificate = caller.ClientCertificate == null ? null : X509CertificateLoader.LoadCertificate(caller.ClientCertificate.RawData);
-            return new NfsCallerContext(caller.Transport, caller.RemoteEndPoint, caller.LocalEndPoint, caller.AuthFlavor, caller.ProtocolVersion, caller.MinorVersion, caller.AuthSys, caller.GssPrincipal, caller.GssService, certificate);
+            return new NfsCallerContext(caller.Transport, caller.RemoteEndPoint, caller.LocalEndPoint, caller.AuthFlavor, caller.ProtocolVersion, caller.MinorVersion, caller.AuthSys, caller.GssPrincipal, caller.GssService, certificate)
+            {
+                GssRealm = caller.GssRealm,
+                GssPrincipalName = caller.GssPrincipalName,
+                GssServicePrincipal = caller.GssServicePrincipal
+            };
         }
 
         private void Return(NfsStateLockEntry entry)

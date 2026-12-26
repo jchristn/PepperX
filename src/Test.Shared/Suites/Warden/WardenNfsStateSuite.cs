@@ -102,7 +102,7 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("0123456789", Encoding.UTF8.GetString((await m.ReadAllAsync("k", ct).ConfigureAwait(false)).Data!), "but reads");
                 }
 
-                Check.True((await four.OpenAsync("made4.txt", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct, true).ConfigureAwait(false)).Status != OpenNfsV40Status.Ok, "nor creates over NFSv4");
+                Check.Equal(OpenNfsV40Status.AccessDenied, (await four.OpenAsync("made4.txt", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct, true).ConfigureAwait(false)).Status, "nor creates over NFSv4");
                 await s.Warden(1).Nfs!.Locks.CheckAsync(ct).ConfigureAwait(false);
                 await ChangeAsync("{\"readOnly\":false}").ConfigureAwait(false);
                 foreach (NfsTestMount m in mounts)
@@ -112,17 +112,7 @@ namespace Test.Shared.Suites.Warden
                 await ChangeAsync("{\"nfs\":false}").ConfigureAwait(false);
                 foreach (NfsTestMount m in mounts)
                     await WardenNfsFixture.EventuallyAsync(async () => (await m.ReadAllAsync("k", ct).ConfigureAwait(false)).Status == OpenNfsV3Status.AccessDenied, "a withdrawn container is not read", ct).ConfigureAwait(false);
-                bool opened = false;
-                try
-                {
-                    opened = (await four.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false)).Status == OpenNfsV40Status.Ok;
-                }
-                catch (OpenNfsClientProtocolException ex) when (ex.InnerException?.Message.Contains("SYSTEM_ERR", StringComparison.Ordinal) == true)
-                {
-                    // OpenNFS 0.4.0 answers an NFSv4.0 OPEN whose look at the folder is refused with an RPC error, not NFS4ERR_ACCESS.
-                }
-
-                Check.False(opened, "nor opened over NFSv4");
+                Check.Equal(OpenNfsV40Status.AccessDenied, (await four.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false)).Status, "nor opened over NFSv4");
                 for (int i = 0; i < 2; i++)
                 {
                     int port = s.Warden(i).Nfs!.Port;
@@ -244,8 +234,8 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(1, holds.Count, "one NFSv4 lock");
                 Check.Equal("four-b", WardenHoldApi.Text(holds[0], "clientName"), "client name: " + holds[0].GetRawText());
                 await api.ReleaseAsync(admin, new { ClientId = WardenHoldApi.Text(holds[0], "clientId") }, 2, "the open and the lock of the client", ct).ConfigureAwait(false);
-                Check.Equal(OpenNfsV40Status.BadStateId, (await cb.UnlockAsync(s.Handle, lb.StateId!, 0, 5, ct).ConfigureAwait(false)).Status, "Warden B's memory let the lock go");
-                Check.Equal(OpenNfsV40Status.BadStateId, await cb.CloseAsync(s.Handle, ob, ct).ConfigureAwait(false), "and the open");
+                Check.Equal(NfsV40TestClient.AdminRevoked, (await cb.UnlockAsync(s.Handle, lb.StateId!, 0, 5, ct).ConfigureAwait(false)).Status, "Warden B's memory let the lock go");
+                Check.Equal(NfsV40TestClient.AdminRevoked, await cb.CloseAsync(s.Handle, ob, ct).ConfigureAwait(false), "and the open");
                 OpenNfsV40LockResult la = await ca.LockAsync(s.Handle, oa, 0, 5, ct).ConfigureAwait(false);
                 Check.Equal(OpenNfsV40Status.Ok, la.Status, "Warden A's client gets the lock");
                 holds = await api.ListAsync(admin, String.Empty, ct).ConfigureAwait(false);

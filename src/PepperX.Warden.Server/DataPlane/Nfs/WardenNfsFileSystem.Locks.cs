@@ -32,6 +32,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public async Task<NfsLockResponse> ProcessLockAsync(NfsLockRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            // The library lets go of the locks of a client whose lease ended, or that an administrator took away. No client calls.
+            if (request.Caller == null && request.Operation == NfsLockOperation.Unlock) return new NfsLockResponse(NfsLockDisposition.Granted);
             string operation = LockOperation(request.Operation);
             try
             {

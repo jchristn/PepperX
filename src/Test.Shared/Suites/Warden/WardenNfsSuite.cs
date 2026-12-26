@@ -504,22 +504,10 @@ namespace Test.Shared.Suites.Warden
             }
         }
 
-        // OpenNFS 0.3.1 reads the file's attributes before it asks the lock handler, and answers the RPC with SYSTEM_ERR when the
-        // file system refuses the caller there; either answer is a refusal (FILE_PROTOCOLS_PLAN.md L12).
+        // Refused by the lock host (NLM4_FAILED) or already where the library reads the file's attributes; never granted.
         private static async Task RefusedAsync(Func<Task<OpenNfsNlmV4Status>> call, string what)
         {
-            OpenNfsNlmV4Status status;
-            try
-            {
-                status = await call().ConfigureAwait(false);
-            }
-            catch (OpenNfsClientException ex)
-            {
-                Check.True(ex.GetBaseException().Message.Contains("SYSTEM_ERR", StringComparison.Ordinal), what + ": " + ex.GetBaseException().Message);
-                return;
-            }
-
-            Check.Equal(OpenNfsNlmV4Status.Failed, status, what);
+            Check.Equal(OpenNfsNlmV4Status.Failed, await call().ConfigureAwait(false), what);
         }
 
         private static async Task RolesAsync(CancellationToken ct)
@@ -549,6 +537,25 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal(OpenNfsV3Status.AccessDenied, (await m.WriteAsync("readme.txt", 0, Encoding.UTF8.GetBytes("X"), OpenNfsWriteStability.FileSync, ct).ConfigureAwait(false)).Status, "nor write");
                     await h.ExpectAuditedAsync(viewer.Credential.Id, before, "a viewer's write", ct).ConfigureAwait(false);
                     Check.Equal(OpenNfsV3Status.AccessDenied, (await m.RemoveAsync("readme.txt", ct).ConfigureAwait(false)).Status, "nor remove");
+
+                    // ACCESS says so beforehand, and asking is not an attempt.
+                    const OpenNfsV3AccessMask change = OpenNfsV3AccessMask.Modify | OpenNfsV3AccessMask.Extend | OpenNfsV3AccessMask.Delete;
+                    byte[] file = (await m.HandleAsync("readme.txt", ct).ConfigureAwait(false)).Handle!;
+                    before = await h.FailuresAsync(viewer.Credential.Id, ct).ConfigureAwait(false);
+                    Check.Equal(OpenNfsV3AccessMask.Read, (await m.Client.Files.AccessV3Async(file, OpenNfsV3AccessMask.Read | change, ct).ConfigureAwait(false)).AccessMask, "ACCESS of a file");
+                    Check.Equal(OpenNfsV3AccessMask.Read | OpenNfsV3AccessMask.Lookup, (await m.Client.Files.AccessV3Async(m.RootHandle, OpenNfsV3AccessMask.Read | OpenNfsV3AccessMask.Lookup | change, ct).ConfigureAwait(false)).AccessMask, "ACCESS of a folder");
+                    await Task.Delay(500, ct).ConfigureAwait(false);
+                    Check.Equal(before, await h.FailuresAsync(viewer.Credential.Id, ct).ConfigureAwait(false), "ACCESS is not audited as a refusal");
+
+                    NfsV40TestClient four = await NfsV40TestClient.StartAsync(m.Client, "viewer-four", "open", ct).ConfigureAwait(false);
+                    Check.Equal(OpenNfsV40Status.Ok, (await four.OpenAsync("readme.txt", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false)).Status, "an NFSv4 open to read");
+                    before = await h.FailuresAsync(viewer.Credential.Id, ct).ConfigureAwait(false);
+                    Check.Equal(OpenNfsV40Status.AccessDenied, (await four.OpenAsync("readme.txt", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false)).Status, "an NFSv4 open to write is refused at once");
+                    await h.ExpectAuditedAsync(viewer.Credential.Id, before, "a viewer's open to write", ct).ConfigureAwait(false);
+
+                    // How full the cluster is is not a tenant's to see.
+                    OpenNfsV3FileSystemStatusResult space = await m.Client.Files.GetFileSystemStatusV3Async(m.RootHandle, ct).ConfigureAwait(false);
+                    Check.True(space.TotalBytes == PepperX.Core.Smb.SmbFrontend.UnknownCapacityBytes && space.FreeBytes == space.TotalBytes, "FSSTAT is a constant: " + space.FreeBytes + " of " + space.TotalBytes);
                 }
 
                 CredentialSecret scoped = await h.CredentialAsync(a.Id, "scoped@nfs-a.example", BuiltInRoles.Editor, openId, ct).ConfigureAwait(false);

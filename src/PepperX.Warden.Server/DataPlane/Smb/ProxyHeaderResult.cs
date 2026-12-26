@@ -1,4 +1,4 @@
-namespace PepperX.Core.Nfs
+namespace PepperX.Warden.Server.DataPlane.Smb
 {
     using System;
     using System.Net;

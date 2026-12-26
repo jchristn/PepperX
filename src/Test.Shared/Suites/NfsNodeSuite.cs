@@ -92,7 +92,7 @@ namespace Test.Shared.Suites
                 Case("T-NFS-12", "NLM locks conflict across two nodes on one database", LocksTwoNodesAsync),
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
                 Case("T-NFS-24", "A node whose instance lease lapsed while it ran registers again: its clients reclaim, and its later locks hold on the other node", LapsedInstanceAsync),
-                new TestCaseDescriptor(SuiteId, "T-NFS-25", "T-NFS-25 A WRITE that finds the write-back buffer full waits for it to drain and is then taken", FullBufferAsync),
+                new TestCaseDescriptor(SuiteId, "T-NFS-25", "T-NFS-25 A WRITE that finds the write-back buffer full is answered try again later (JUKEBOX, DELAY), and is taken once it drained", FullBufferAsync),
                 Case("T-NFS-30", "The only node, held up past its lease, registers again: its clients reclaim their locks in the grace period, and nobody else gets them", LapsedAloneAsync),
                 Case("T-NFS-27", "A file removed, or replaced by a rename, while an NFSv4 client holds it open works until the last close", UnlinkWhileOpenAsync),
                 Case("T-NFS-28", "Creating a folder or a symbolic link whose name is taken says so, over NFSv3 and NFSv4.0", NameTakenAsync),
@@ -101,6 +101,9 @@ namespace Test.Shared.Suites
                 Case("T-NFS-32", "A node dies: the other tells the NFSv3 clients that held locks through it, once, until each answers", NotifyClientsAsync),
                 Case("T-NFS-33", "An NFSv3 client says over UDP that it restarted: its locks go when Nfs.EnableNsmUdp is on, and stay when it is off", NsmUdpAsync),
                 Case("T-NFS-34", "The settings of NFSv3 status monitoring: defaults and checks", NsmSettingsAsync),
+                Case("T-NFS-35", "ACCESS and the NFSv4 OPEN go by the mode bits, NFSv3 attributes name the owner, and FSSTAT reports the storage", AccessAsync),
+                Case("T-NFS-36", "Behind a load balancer that sends PROXY v1 or v2 headers the client's own address counts, and only a trusted one may name it", ProxyAsync),
+                Case("T-NFS-37", "rpcbind names the ports of NFS, MOUNT, NLM, and NSM; when its port is taken NFS is served without", RpcBindAsync),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
                 Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
                 Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),
@@ -235,13 +238,12 @@ namespace Test.Shared.Suites
                 settings.Files.WriteBackMaxBytes = FilesSettings.MinWriteBackBytes;
                 settings.Storage.Memory.MaxMemoryBytes = 16L * mib;
                 n.Server.Server.MemoryStore!.ApplySettings(settings.Storage.Memory);
-                Task<NfsTestResult> held = m.WriteAsync("held.bin", (long)accepted * chunk, piece, OpenNfsWriteStability.Unstable, ct);
-                Check.True(await Task.WhenAny(held, Task.Delay(TimeSpan.FromSeconds(2), ct)) != held, "the write is held");
+                Check.Equal(OpenNfsV3Status.Jukebox, (await m.WriteAsync("held.bin", (long)accepted * chunk, piece, OpenNfsWriteStability.Unstable, ct)).Status, "NFSv3: try again later");
                 Check.True(n.Server.Server.FileData!.GetStatistics().BufferedBytes > FilesSettings.MinWriteBackBytes, "because the buffer is full");
 
                 settings.Storage.Memory.MaxMemoryBytes = 64L * mib;
                 n.Server.Server.MemoryStore!.ApplySettings(settings.Storage.Memory);
-                Ok(await held, "the held write is taken, with no error to the client");
+                Ok(await m.WriteAsync("held.bin", (long)accepted * chunk, piece, OpenNfsWriteStability.Unstable, ct), "sent again it is taken");
                 Ok(await m.CommitAsync("held.bin", ct), "commit");
                 Check.Equal((ulong)(accepted + 1) * chunk, (await m.GetAttributesAsync("held.bin", ct)).Attributes!.SizeBytes, "every write is there");
             }
@@ -354,16 +356,16 @@ namespace Test.Shared.Suites
                 Ok(await user.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(mode: 384), ct), "owner chmods 0600");
                 Check.Equal(OpenNfsV3Status.AccessDenied, (await other.ReadAllAsync("shared/mine.txt", ct)).Status, "others cannot read 0600");
                 Check.Equal(OpenNfsV3Status.AccessDenied, (await other.WriteAsync("shared/mine.txt", 0, Encoding.ASCII.GetBytes("x"), OpenNfsWriteStability.FileSync, ct)).Status, "others cannot write 0600");
-                Check.Equal(OpenNfsV3Status.AccessDenied, (await other.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(mode: 511), ct)).Status, "only the owner chmods");
-                Check.Equal(OpenNfsV3Status.AccessDenied, (await user.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(userId: _Other), ct)).Status, "only root gives a file away");
+                Check.Equal(OpenNfsV3Status.PermissionDenied, (await other.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(mode: 511), ct)).Status, "only the owner chmods");
+                Check.Equal(OpenNfsV3Status.PermissionDenied, (await user.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(userId: _Other), ct)).Status, "only root gives a file away");
                 Ok(await root.SetAttributesAsync("shared/mine.txt", new OpenNfsV3SetAttributes(userId: _Other), ct), "root chowns");
                 Check.Equal(_Other, await n.UidAsync("shared/mine.txt", ct), "new owner");
                 Check.Equal("private", Encoding.ASCII.GetString((await root.ReadAllAsync("shared/mine.txt", ct)).Data!), "root reads anything");
 
                 Ok(await root.SetAttributesAsync("shared", new OpenNfsV3SetAttributes(mode: 1023), ct), "chmod 1777 (sticky)");
                 Ok(await user.CreateFileAsync("shared/user2.txt", ct), "user file in a sticky folder");
-                Check.Equal(OpenNfsV3Status.AccessDenied, (await other.RemoveAsync("shared/user2.txt", ct)).Status, "a sticky folder keeps others from removing");
-                Check.Equal(OpenNfsV3Status.AccessDenied, (await other.RenameAsync("shared/user2.txt", "shared/stolen.txt", ct)).Status, "or renaming");
+                Check.Equal(OpenNfsV3Status.PermissionDenied, (await other.RemoveAsync("shared/user2.txt", ct)).Status, "a sticky folder keeps others from removing");
+                Check.Equal(OpenNfsV3Status.PermissionDenied, (await other.RenameAsync("shared/user2.txt", "shared/stolen.txt", ct)).Status, "or renaming");
                 Ok(await user.RemoveAsync("shared/user2.txt", ct), "the owner removes");
 
                 n.Server.Settings!.Files.EnforceModeBits = false;
@@ -941,9 +943,9 @@ namespace Test.Shared.Suites
                 }
             }
 
-            // "nfs4:" makes OpenNFS send the client ID apart from the owner.
-            await HeldAsync("v41", new NfsLockOwner("nfs41:b8deb85000000002", id.Concat(linux).ToArray(), 0), "nfs4:b8deb85000000002", id.Concat(linux).ToArray());
-            await HeldAsync("v41-long", new NfsLockOwner("nfs41:b8deb85000000002", id.Concat(nlm).ToArray(), 0), "nfs4:b8deb85000000002", id.Concat(nlm.Take(20)).ToArray());
+            // OpenNFS sends the client ID that an NFSv4 owner begins with apart from it.
+            await HeldAsync("v41", new NfsLockOwner("nfs41:b8deb85000000002", id.Concat(linux).ToArray(), 0), "nfs41:b8deb85000000002", id.Concat(linux).ToArray());
+            await HeldAsync("v41-long", new NfsLockOwner("nfs41:b8deb85000000002", id.Concat(nlm).ToArray(), 0), "nfs41:b8deb85000000002", id.Concat(nlm.Take(20)).ToArray());
             await HeldAsync("v40", new NfsLockOwner("nfs4:7", id.Concat(linux).ToArray(), 0), "nfs4:7", id.Concat(linux).ToArray());
             await HeldAsync("nlm", new NfsLockOwner("host", nlm, 4), "host", nlm.Take(20).ToArray());
             await HeldAsync("nlm-short", new NfsLockOwner("host", new byte[] { 1, 2, 3 }, 4), "host", new byte[] { 1, 2, 3 });

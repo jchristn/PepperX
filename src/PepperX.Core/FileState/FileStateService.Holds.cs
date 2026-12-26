@@ -142,24 +142,8 @@ namespace PepperX.Core.FileState
             NfsStateLock held = hold.Lock!;
             await Nfs.ReleaseLockAsync(held.WithSpan(0UL, UInt64.MaxValue), token).ConfigureAwait(false);
             // An NFSv4 owner is recorded apart from its locks, and could reclaim them after a restart of its server.
-            if (NfsStateRevoker.IsInMemory(hold)) await Nfs.RemoveLockOwnerAsync(new NfsStateLockOwner(held.ClientKey, NfsStateRevoker.OwnerOf(held.Owner.OwnerHandle), held.FileKey, held.InstanceId), token).ConfigureAwait(false);
+            if (NfsV4Holds.IsInMemory(hold)) await Nfs.RemoveLockOwnerAsync(new NfsStateLockOwner(held.ClientKey, NfsV4Holds.OwnerOf(held.Owner.OwnerHandle), held.FileKey, held.InstanceId), token).ConfigureAwait(false);
             return null;
-        }
-
-        /// <summary>
-        /// Release in the state store the locks a client took through an NFSv4 open that is taken away.
-        /// </summary>
-        /// <param name="open">The open.</param>
-        /// <param name="locksGone">The locks (<see cref="NfsStateRevoker.RevokeOpenAsync"/>).</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>Task.</returns>
-        internal async Task ReleaseLocksOfOpenAsync(FileHoldRecord open, List<KeyValuePair<string, string>> locksGone, CancellationToken token)
-        {
-            foreach (FileHoldRecord hold in await ListHoldsAsync(new FileHoldFilter { ClientKey = open.ClientKey }, token).ConfigureAwait(false))
-            {
-                if (hold.Lock == null || !NfsStateRevoker.WentWith(locksGone, hold.Lock.Owner.OwnerHandle, hold.Lock.FileKey)) continue;
-                await ReleaseInStoreAsync(hold, token).ConfigureAwait(false);
-            }
         }
 
         /// <summary>
@@ -219,7 +203,7 @@ namespace PepperX.Core.FileState
         {
             if (hold.Protocol == FileStateProtocolEnum.Smb) return hold.Kind == FileHoldKindEnum.Open;
             // The state routes keep nothing in memory.
-            return !hold.InstanceId.EndsWith(Services.FileSystemApiService.ApiInstanceSuffix, StringComparison.Ordinal) && NfsStateRevoker.IsInMemory(hold);
+            return !hold.InstanceId.EndsWith(Services.FileSystemApiService.ApiInstanceSuffix, StringComparison.Ordinal) && NfsV4Holds.IsInMemory(hold);
         }
 
         private static KeyValuePair<FileHoldReleaseOutcomeEnum, string?> Outcome(string? failure)

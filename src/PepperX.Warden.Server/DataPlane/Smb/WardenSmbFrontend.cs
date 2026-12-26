@@ -99,7 +99,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         internal IPAddress? AddressOf(OpenCifsServerHost? host)
         {
             IPEndPoint? remote = WardenSmbHostAccess.ClientOf(host);
-            NfsProxyRelay? relay = _Relay;
+            WardenSmbProxyRelay? relay = _Relay;
             IPAddress? address = relay == null ? remote?.Address : relay.ClientOf(remote);
             return address != null && address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
         }
@@ -156,7 +156,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private WardenSmbNotifier? _Notifier = null;
         private int _Epoch = 0;
         private const int _LoopbackAttempts = 5;
-        private NfsProxyRelay? _Relay = null;
+        private WardenSmbProxyRelay? _Relay = null;
 
         /// <summary>
         /// Instantiate. Call <see cref="Start"/> to listen.
@@ -407,7 +407,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                     continue;
                 }
 
-                NfsProxyRelay relay = new NfsProxyRelay(_Settings.ProxyProtocol, _Logging);
+                WardenSmbProxyRelay relay = new WardenSmbProxyRelay(_Settings.ProxyProtocol, _Logging);
                 try
                 {
                     relay.Relay(_Settings.Hostname == "*" ? IPAddress.Any : IPAddress.Parse(_Settings.Hostname), _Settings.Port, port);
@@ -457,7 +457,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             CancellationTokenSource? stop = Interlocked.Exchange(ref _StopServer, null);
             if (stop == null) return;
-            NfsProxyRelay? relay = Interlocked.Exchange(ref _Relay, null);
+            WardenSmbProxyRelay? relay = Interlocked.Exchange(ref _Relay, null);
             if (relay != null) await relay.DisposeAsync().ConfigureAwait(false);
             stop.Cancel();
             await EndAsync(_Run).ConfigureAwait(false);
