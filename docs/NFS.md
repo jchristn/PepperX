@@ -176,6 +176,8 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   any other node, and with a lock taken over the filesystem API.
 - **With SMB:** NFS and SMB locks on the same bytes conflict, and so do opens: an SMB open that shares nothing refuses an NFSv4
   open, and an NFSv4 open that denies writes refuses an SMB writer. NFSv3 has no opens, so share modes do not stop it.
+- **With objects:** S3, RESP, and the object routes are refused what an open does not share
+  ([Share modes](FILESYSTEM_API.md#reading-and-writing-bytes)).
   During a grace period SMB clients cannot lock bytes that an NFS client may still reclaim.
 - **With Warden:** the NFS and SMB servers of [Warden](WARDEN_NFS.md) keep their locks and opens in the same place.
 - **Leases:** each node holds a lease on its NFS state, `Files.LockLeaseSeconds`. The v4 lease clients see is the same
@@ -317,8 +319,10 @@ These come from OpenNFS 0.3.1 or are not built yet.
 
 - **Special files.** FIFOs, device nodes, and sockets cannot be created (`NFS3ERR_NOTSUPP`, `NFS4ERR_NOTSUPP`).
   Those made through the [filesystem API](FILESYSTEM_API.md) show as empty files.
-- **A full write-back buffer.** A WRITE the node refuses because storage does not take its buffered writes
-  (`Files.WriteBackMaxBytes`) is `NFS3ERR_IO` or `NFS4ERR_IO`; OpenNFS offers the host no "try again later".
+- **A full write-back buffer.** A WRITE that finds the buffer full because storage does not take its writes
+  (`Files.WriteBackMaxBytes`) is held by the server until the buffer drains, for up to 30 seconds, so the client waits and sees no
+  error. If the buffer is still full then, the answer is `NFS3ERR_IO` or `NFS4ERR_IO`: OpenNFS 0.3.1 offers the host no way to
+  answer `NFS3ERR_JUKEBOX` or `NFS4ERR_DELAY`. Other requests on the same connection may wait behind the held one.
 - **NFSv3 owners.** v3 attributes always report owner and group 0. OpenNFS 0.3.1 does not pass the host's uid and gid
   into `fattr3`. The node stores and enforces the real owner, and v4 reports it.
 - **ACCESS.** OpenNFS answers ACCESS by itself and grants every right. The client may then allow an open that the node

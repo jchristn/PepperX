@@ -45,7 +45,8 @@ namespace PepperX.Core.Nfs
                 RequireData(target, NfsPermissions.Write);
                 if (request.Offset > long.MaxValue) throw new OverflowException("The offset is past the largest file.");
                 FileWriteStabilityEnum stability = request.Stability == NfsWriteStability.Unstable ? FileWriteStabilityEnum.Unstable : FileWriteStabilityEnum.FileSync;
-                FileWriteResult written = await _Data.WriteAsync(target.ObjectId, (long)request.Offset, request.Data, stability, request.CancellationToken).ConfigureAwait(false);
+                FileWriteResult written = await NfsWriteWait.RunAsync(
+                    () => _Data.WriteAsync(target.ObjectId, (long)request.Offset, request.Data, stability, request.CancellationToken), request.CancellationToken).ConfigureAwait(false);
                 scope.BytesIn = written.BytesWritten;
                 NoteWrite(target.ObjectId);
                 NfsWriteStability committed = written.Committed ? NfsWriteStability.FileSync : NfsWriteStability.Unstable;

@@ -395,6 +395,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             }
 
             if (answer.Status == 0) throw new NodeRefusedException(0, message);
+            if (String.Equals(answer.Error, ApiErrorEnum.WriteBufferFull.ToString(), StringComparison.Ordinal)) throw new PepperXException(ApiErrorEnum.WriteBufferFull, answer.Status, message);
             if (answer.Status == _NotFound) throw new FileNotFoundException(message);
             if (answer.Status == _TooLarge) throw new OverflowException(message);
             string error = answer.Error ?? String.Empty;

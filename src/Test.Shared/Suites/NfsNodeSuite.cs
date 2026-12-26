@@ -17,6 +17,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
+    using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using Test.Shared.FileProtocols;
     using Test.Shared.Suites.Warden;
@@ -86,6 +87,7 @@ namespace Test.Shared.Suites
                 Case("T-NFS-12", "NLM locks conflict across two nodes on one database", LocksTwoNodesAsync),
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
                 Case("T-NFS-24", "A node whose instance lease lapsed while it ran registers again: its clients reclaim, and its later locks hold on the other node", LapsedInstanceAsync),
+                new TestCaseDescriptor(SuiteId, "T-NFS-25", "T-NFS-25 A WRITE that finds the write-back buffer full waits for it to drain and is then taken", FullBufferAsync),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
                 Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
                 Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),
@@ -187,6 +189,47 @@ namespace Test.Shared.Suites
                 Ok(await m.RemoveAsync("work/a.bin", ct), "remove last");
                 Ok(await m.RemoveDirectoryAsync("work", ct), "rmdir");
                 Check.Equal(OpenNfsV3Status.NoEntry, (await m.HandleAsync("work", ct)).Status, "gone");
+            }
+        }
+
+        // Storage refuses the flush by its memory limit, which only Memory mode has; making room drains the buffer.
+        private static async Task FullBufferAsync(CancellationToken ct)
+        {
+            const int mib = 1024 * 1024;
+            const int chunk = 512 * 1024;
+            await using (NfsNode n = await NfsNode.StartAsync(TestTargetEnum.Memory, settings =>
+            {
+                EnableNfs(settings);
+                settings.Storage.Memory.MaxMemoryBytes = 64L * mib;
+                settings.Files.WriteBackMaxBytes = FilesSettings.MinWriteBackBytes;
+                settings.Files.WriteBackMaxAgeMs = FilesSettings.MaxWriteBackAgeMs;
+            }, ct))
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                string filler = new string('f', 4 * mib);
+                for (int i = 0; i < 14; i++) await PutObjectAsync(n, "filler" + i, filler, ct);
+                Ok(await m.CreateFileAsync("held.bin", ct), "create");
+                FileDataService data = n.Server.Server.FileData!;
+                byte[] piece = new byte[chunk];
+                Array.Fill(piece, (byte)'w');
+                Task<NfsTestResult>? held = null;
+                int written = 0;
+                for (int i = 0; i < 96 && held == null; i++)
+                {
+                    Task<NfsTestResult> write = m.WriteAsync("held.bin", (long)written * chunk, piece, OpenNfsWriteStability.Unstable, ct);
+                    if (await Task.WhenAny(write, Task.Delay(TimeSpan.FromSeconds(2), ct)) == write) Ok(await write, "write " + i);
+                    else held = write;
+                    written++;
+                }
+                Check.True(held != null, "a write is held (" + written + " taken)");
+                Check.True(data.GetStatistics().BufferedBytes > FilesSettings.MinWriteBackBytes, "because the buffer is full");
+                for (int i = 0; i < 14; i++)
+                {
+                    using (HttpResponseMessage gone = await n.Server.Client.DeleteAsync("/v1.0/containers/" + n.Container + "/object?key=filler" + i, ct)) Check.True(gone.IsSuccessStatusCode, "make room " + i);
+                }
+                Ok(await held!, "the held write is taken, with no error to the client");
+                Ok(await m.CommitAsync("held.bin", ct), "commit");
+                Check.Equal((ulong)written * chunk, (await m.GetAttributesAsync("held.bin", ct)).Attributes!.SizeBytes, "every write is there");
             }
         }
 

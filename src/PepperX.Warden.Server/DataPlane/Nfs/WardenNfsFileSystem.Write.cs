@@ -9,7 +9,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
+    using PepperX.Core.Nfs;
     using PepperX.Warden.Core.Security;
 
     /// <summary>
@@ -34,7 +36,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 if (request.Offset > long.MaxValue) throw new OverflowException("The offset is past the largest file.");
                 bool stable = request.Stability != NfsWriteStability.Unstable;
                 long started = _Objects.Begin(target.Container.Id, target.Container.BackendName);
-                FileWriteResult written = await _Node.WriteAsync(target.Container.BackendName, target.Object.ObjectId, (long)request.Offset, request.Data, stable, request.CancellationToken).ConfigureAwait(false);
+                FileWriteResult written = await WriteToNodeAsync(target, request, stable).ConfigureAwait(false);
                 if (!written.Committed) _Unstable[target.SourceId] = target.Container.BackendName;
                 FileObject after = Written(target, written.SizeBytes, started);
                 NfsWriteStability committed = written.Committed ? NfsWriteStability.FileSync : NfsWriteStability.Unstable;
@@ -261,6 +263,21 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 SymlinkTarget = symlinkTarget,
                 Exclusive = exclusive
             };
+        }
+
+        // A write the node's full write-back buffer refuses is held here, as the node's own NFS server holds one.
+        private async Task<FileWriteResult> WriteToNodeAsync(WardenNfsTarget target, NfsWriteFileRequest request, bool stable)
+        {
+            try
+            {
+                return await NfsWriteWait.RunAsync(
+                    () => _Node.WriteAsync(target.Container.BackendName, target.Object.ObjectId, (long)request.Offset, request.Data, stable, request.CancellationToken),
+                    request.CancellationToken).ConfigureAwait(false);
+            }
+            catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.WriteBufferFull)
+            {
+                throw new NodeRefusedException(ex.StatusCode, ex.Message);
+            }
         }
 
         private async Task<FileObject> CreatedObjectAsync(WardenNfsTarget directory, NfsNodeCreated created, long started, CancellationToken token)

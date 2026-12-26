@@ -107,9 +107,21 @@ namespace Test.Shared.Suites
         /// <param name="configure">Sets the node's settings; it must turn NFS on.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The node.</returns>
-        public static async Task<NfsNode> StartAsync(Action<PepperXSettings> configure, CancellationToken token)
+        public static Task<NfsNode> StartAsync(Action<PepperXSettings> configure, CancellationToken token)
         {
-            RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, false, false, false, configure, token).ConfigureAwait(false);
+            return StartAsync(TestTarget.Current, configure, token);
+        }
+
+        /// <summary>
+        /// Start a node with its own settings.
+        /// </summary>
+        /// <param name="target">Durable or Memory mode.</param>
+        /// <param name="configure">Sets the node's settings; it must turn NFS on.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The node.</returns>
+        public static async Task<NfsNode> StartAsync(TestTargetEnum target, Action<PepperXSettings> configure, CancellationToken token)
+        {
+            RestTestServer server = await RestTestServer.StartAsync(target, false, false, false, false, configure, token).ConfigureAwait(false);
             try
             {
                 string container = "nfs" + Guid.NewGuid().ToString("N").Substring(0, 12);
