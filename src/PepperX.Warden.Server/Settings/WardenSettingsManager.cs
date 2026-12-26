@@ -144,6 +144,8 @@ namespace PepperX.Warden.Server.Settings
             Apply(settings, read, "PEPPERX_WARDEN_SMB_PORT", "DataPlane.Smb.Port", v => settings.DataPlane.Smb.Port = ParseInt(v));
             Apply(settings, read, "PEPPERX_WARDEN_SMB_MIN_DIALECT", "DataPlane.Smb.MinDialect", v => settings.DataPlane.Smb.MinDialect = v);
             Apply(settings, read, "PEPPERX_WARDEN_SMB_MAX_DIALECT", "DataPlane.Smb.MaxDialect", v => settings.DataPlane.Smb.MaxDialect = v);
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_PROXY_PROTOCOL", "DataPlane.Smb.ProxyProtocol.Enabled", v => settings.DataPlane.Smb.ProxyProtocol.Enabled = ParseBool(v));
+            Apply(settings, read, "PEPPERX_WARDEN_SMB_TRUSTED_PROXIES", "DataPlane.Smb.ProxyProtocol.TrustedProxies", v => settings.DataPlane.Smb.ProxyProtocol.TrustedProxies = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
             Apply(settings, read, "PEPPERX_WARDEN_SMB_SERVER_HOSTNAMES", "DataPlane.Smb.ServerHostnames", v => settings.DataPlane.Smb.ServerHostnames = new List<string>(v.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
             Apply(settings, read, "PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS", "Files.AllowedSmbMethods", v => settings.Files.AllowedSmbMethods = ParseSmbMethods(v));
             Apply(settings, read, "PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS", "Files.AllowedNfsMethods", v => settings.Files.AllowedNfsMethods = ParseNfsMethods(v));

@@ -1012,6 +1012,7 @@ namespace PepperX.Warden.Server
             byte[]? secretKey;
             if (!KeyMaterial.TryDecode(_Settings.Auth.SecretEncryptionKey, out secretKey) || secretKey == null) throw new WardenConfigurationException("Auth.SecretEncryptionKey is not a valid key.");
             SmbListenerSettings smb = _Settings.DataPlane.Smb;
+            if (!smb.ProxyProtocol.Validate("DataPlane.Smb.ProxyProtocol", out string? invalid)) throw new WardenConfigurationException(invalid!);
             _SmbNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), smb.NodeConnections, TimeSpan.FromMilliseconds(smb.NodeTimeoutMs), "smb", true, _Settings.Backend.ConnectTimeoutMs);
             _SmbState = NewStateClient(smb.NodeTimeoutMs, "smb");
             WardenSmbFrontend frontend = new WardenSmbFrontend(smb, Database, Authentication, Authorization, FileProtocols, new KerberosRealmService(Database, new SecretProtector(secretKey)), PosixIds, _SmbNode, _SmbState, _NodeEvents, Audit, _AuthzMonitor, () => RequestHistory, _Logging);

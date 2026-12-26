@@ -246,6 +246,8 @@ Settings are under `dataPlane.smb` in `warden.json` and take effect at the next 
 | `nodeTimeoutMs` | | 1000 to 300000, 30000 |
 | `nodeConnections` | | 1 to 1024, 64 |
 | `previousVersions` | | true: offer snapshots as previous versions |
+| `proxyProtocol.enabled`, `trustedProxies` | `PEPPERX_WARDEN_SMB_PROXY_PROTOCOL`, `PEPPERX_WARDEN_SMB_TRUSTED_PROXIES` | false, none: take the client's address from a PROXY v1 or v2 header, from these load balancers (addresses or CIDR) only |
+| `proxyProtocol.headerTimeoutMs` | | 100 to 60000, 5000: how long a header may take to arrive |
 
 `files.allowedSmbMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS`, Live) caps the methods tenants may turn on:
 `accessKey`, `password`, and `kerberos` by default. Removing one refuses it for every tenant.
@@ -254,12 +256,14 @@ Warden sends its SMB calls to one node until that one cannot be reached, because
 the same node. `backend.nodeHostname` therefore has to resolve to the nodes' own addresses. Where it names a load balancer in
 front of several nodes, list the nodes in `backend.nodes` instead.
 
+Behind a TCP load balancer turn `proxyProtocol` on, there and here. Without it every client has the balancer's address, in the audit log
+and for the limit on failed sign-ins, so one client with a wrong password can lock out all of them. The Docker stack has it on.
+
 ## Known gaps
 
 - **No durable handles.** A client that loses its connection opens its files again.
 - **Kerberos sessions do not end with their ticket.** OpenCIFS has no session expiry.
 - **Kerberos has not been tried with Windows, macOS, or Active Directory,** only with an MIT KDC and `smbclient`.
-- **No PROXY protocol.** Behind a TCP load balancer the audit shows the balancer's address.
 - **Volume size** is a constant, not the space left.
 
 ## Testing

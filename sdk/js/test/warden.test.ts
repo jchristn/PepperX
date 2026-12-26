@@ -462,10 +462,11 @@ describe('Warden file protocols (FP9)', () => {
     expect((await client.getFilesSettings()).allowedSmbMethods).toEqual(['password']);
     expect(await client.getSmbSettings()).toEqual({
       enabled: true, hostname: '*', serverHostnames: [], port: 1445, minDialect: '3.0', maxDialect: '3.1.1', maxConnections: 1024, nodeTimeoutMs: 30000, nodeConnections: 64, previousVersions: true,
+      proxyProtocol: { enabled: false, trustedProxies: [], headerTimeoutMs: 5000 },
     });
-    const result = await client.updateSmbSettings({ minDialect: '3.1.1', port: undefined });
+    const result = await client.updateSmbSettings({ minDialect: '3.1.1', port: undefined, proxyProtocol: { enabled: true, headerTimeoutMs: undefined } });
     expect(result.restartRequired).toEqual(['DataPlane.Smb.MinDialect']);
-    expect(f.requests[2].body).toEqual({ dataPlane: { smb: { minDialect: '3.1.1' } } });
+    expect(f.requests[2].body).toEqual({ dataPlane: { smb: { minDialect: '3.1.1', proxyProtocol: { enabled: true } } } });
   });
 
   it('manages the client certificates of a credential', async () => {

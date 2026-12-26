@@ -109,7 +109,7 @@ server images of version 0.7.0 or later, or [a local build](../docker/README.md#
 **Client addresses.** Which addresses `ClientNetworks` has to name depends on what a controller sees:
 
 - **NFS** through Switchboard shows each client's own address, because Switchboard passes it on in a PROXY protocol header.
-- **SMB** has no PROXY protocol in this version. Behind Switchboard every SMB client has Switchboard's address, so a share must
+- **SMB** on a controller has no PROXY protocol in this version (Warden's SMB has, see [WARDEN_SMB.md](WARDEN_SMB.md#settings)). Behind Switchboard every SMB client has Switchboard's address, so a share must
   admit the compose network, and cannot tell clients apart. Restrict who reaches port 445 with a firewall.
 - **Docker Desktop** (macOS, Windows) hides the addresses of clients that come in through a published port. In a test on macOS they all
   appeared as `192.168.65.1`, so an export has to admit that address.

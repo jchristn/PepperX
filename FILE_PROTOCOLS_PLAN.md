@@ -1239,7 +1239,7 @@ Status: Done on branch (merged 2026-12-25; FP10.6 open) · Depends on: FP8 · Si
 - [ ] FP10.6 FP10 gaps (shared state and notifications done 2026-12-25; the rest open): share modes, locks, and pending deletes live in each Warden's memory (F11), as in FP9.8; change
       notifications reach only the connection that made the change (with FP12); no durable handles; Windows 11 (the acceptance)
       and macOS clients not run yet (FP16.4). From OpenCIFS: events for failed sign-in and reauthentication (read from
-      diagnostic text today, so recheck on every upgrade), an asynchronous share resolver, share listing, PROXY protocol, and a
+      diagnostic text today, so recheck on every upgrade), an asynchronous share resolver, share listing, ~~PROXY protocol,~~ (done 2026-12-26) and a
       status for refused locks.
 
 Acceptance: Windows 11 with default policies connects with an access key and secret; operations follow RBAC.
@@ -1259,6 +1259,13 @@ Log:
   Each Warden remembers replayed sign-ins for itself. `tests/files/warden-smb` starts an MIT KDC with a realm for each of two tenants:
   92 of 92 checks. The kernel client was not tried with a ticket, because `cifs.upcall` runs outside the container. Open in OpenCIFS: a
   session does not end with its ticket.
+- 2026-12-26: FP10.6: PROXY protocol v1 and v2 (`DataPlane.Smb.ProxyProtocol`) through the relay NFS uses, with OpenCIFS behind it on loopback; on in
+  the Docker stack. Without it, one client behind a load balancer with a wrong secret used up the limit on failed sign-ins for all of
+  them. SMB on a node does not have it. Checked against the source of OpenCIFS 0.4.0, so still open: no events for a failed sign-in or
+  reauthentication (the diagnostic text is unchanged, and the Kerberos lines are read the same way), no asynchronous share resolver, share
+  listing (the built-in `srvsvc` endpoint names every share on the host, also containers the user has no role for, and cannot be filtered),
+  and no status for a refused lock. Durable handles wait for FP13. Windows 11 and macOS
+  are FP16.4.
 
 ### FP11. Object-mode exports of ordinary containers
 

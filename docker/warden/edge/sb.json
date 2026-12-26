@@ -783,7 +783,7 @@
       "ConnectTimeoutMs": 5000,
       "IdleTimeoutMs": 0,
       "DrainTimeoutMs": 300000,
-      "ProxyProtocol": "None"
+      "ProxyProtocol": "V2"
     }
   ],
   "RequestHistory": {

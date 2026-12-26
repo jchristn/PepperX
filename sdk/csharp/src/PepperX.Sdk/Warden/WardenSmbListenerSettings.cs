@@ -63,6 +63,11 @@ namespace PepperX.Sdk.Warden
         /// </summary>
         public bool? PreviousVersions { get; set; } = null;
 
+        /// <summary>
+        /// PROXY protocol settings, or null.
+        /// </summary>
+        public WardenProxyProtocolSettings? ProxyProtocol { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

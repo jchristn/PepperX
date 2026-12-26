@@ -251,7 +251,7 @@ services:
 
   # The edge: the vanilla Switchboard image and the only service that publishes ports. HTTP endpoints
   # pass through to "warden" (health-checked at /v1.0/api/ready); RESP and MCP over TCP are TCP
-  # endpoints that send PROXY v2 to Warden, and so are NFS, MOUNT, and NLM. rpcbind and SMB are TCP endpoints
+  # endpoints that send PROXY v2 to Warden, and so are NFS, MOUNT, NLM, and SMB. rpcbind is a TCP endpoint
   # without it. Configuration in warden/edge/sb.json.
   edge:
     image: ${SWITCHBOARD_IMAGE:-jchristn77/switchboard}:${SWITCHBOARD_VERSION:-v7.6.1}

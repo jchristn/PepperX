@@ -220,6 +220,8 @@ namespace Test.Shared.Suites.Warden
                             { "PEPPERX_WARDEN_SMB_MIN_DIALECT", "3.0" },
                             { "PEPPERX_WARDEN_SMB_MAX_DIALECT", "3.0.2" },
                             { "PEPPERX_WARDEN_SMB_SERVER_HOSTNAMES", "files.example.com, files2.example.com" },
+                            { "PEPPERX_WARDEN_SMB_PROXY_PROTOCOL", "true" },
+                            { "PEPPERX_WARDEN_SMB_TRUSTED_PROXIES", "10.0.0.0/8, 192.0.2.7" },
                             { "PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS", "password" }
                         };
                         WardenSettingsManager.ApplyEnvironmentOverrides(settings, name => environment.TryGetValue(name, out string? value) ? value : null);
@@ -228,6 +230,8 @@ namespace Test.Shared.Suites.Warden
                         Check.Equal("3.0", settings.DataPlane.Smb.MinDialect, "lowest dialect");
                         Check.Equal("3.0.2", settings.DataPlane.Smb.MaxDialect, "highest dialect");
                         Check.Equal(2, settings.DataPlane.Smb.ServerHostnames.Count, "names");
+                        Check.True(settings.DataPlane.Smb.ProxyProtocol.Enabled, "PROXY protocol");
+                        Check.Equal("10.0.0.0/8,192.0.2.7", String.Join(",", settings.DataPlane.Smb.ProxyProtocol.TrustedProxies), "load balancers");
                         Check.Equal("Password", String.Join(",", settings.Files.AllowedSmbMethods), "methods");
                         Check.Throws<ArgumentException>(() => settings.DataPlane.Smb.MinDialect = "1.0", "SMB 1");
                         Check.Throws<WardenConfigurationException>(() => WardenSettingsManager.ApplyEnvironmentOverrides(new WardenSettings(), name => name == "PEPPERX_WARDEN_SMB_MIN_DIALECT" ? "1.0" : null), "SMB 1 through the environment");

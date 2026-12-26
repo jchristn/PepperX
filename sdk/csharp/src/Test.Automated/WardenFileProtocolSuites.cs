@@ -450,7 +450,7 @@ namespace PepperX.Sdk.Test.Automated
 
         private static async Task SmbListenerAsync()
         {
-            string settingsJson = "{\"files\":{\"allowedSmbMethods\":[\"password\"]},\"dataPlane\":{\"smb\":{\"enabled\":true,\"hostname\":\"*\",\"serverHostnames\":[\"files.example.com\"],\"port\":445,\"minDialect\":\"3.0\",\"maxDialect\":\"3.1.1\",\"maxConnections\":1024,\"nodeTimeoutMs\":30000,\"nodeConnections\":64}}}";
+            string settingsJson = "{\"files\":{\"allowedSmbMethods\":[\"password\"]},\"dataPlane\":{\"smb\":{\"enabled\":true,\"hostname\":\"*\",\"serverHostnames\":[\"files.example.com\"],\"port\":445,\"minDialect\":\"3.0\",\"maxDialect\":\"3.1.1\",\"maxConnections\":1024,\"nodeTimeoutMs\":30000,\"nodeConnections\":64,\"proxyProtocol\":{\"enabled\":true,\"trustedProxies\":[\"10.0.0.0/8\"]}}}}";
             string[] bodies = new string[] { settingsJson, settingsJson, "{\"success\":true}", "{}" };
             RecordingHandler handler = new RecordingHandler(_ => Ok, i => bodies[i]);
             using (WardenManagementClient client = Client(handler))
@@ -461,6 +461,7 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.AssertEqual("3.0", smb.MinDialect, "lowest dialect");
                 SdkSuites.AssertEqual("3.1.1", smb.MaxDialect, "highest dialect");
                 SdkSuites.AssertEqual("files.example.com", String.Join(",", smb.ServerHostnames!), "names");
+                SdkSuites.AssertEqual("10.0.0.0/8", String.Join(",", smb.ProxyProtocol!.TrustedProxies!), "trusted load balancers");
                 await client.UpdateSmbListenerSettingsAsync(new WardenSmbListenerSettings { MinDialect = "3.1.1" }).ConfigureAwait(false);
                 SdkSuites.AssertEqual("PUT /v1.0/settings", handler.Lines[2], "update line");
                 CheckBody("{\"dataPlane\":{\"smb\":{\"minDialect\":\"3.1.1\"}}}", handler.Bodies[2], "update body");

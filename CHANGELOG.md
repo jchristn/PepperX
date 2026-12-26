@@ -200,6 +200,9 @@ All notable changes to PepperX are documented here. The format follows
   tenant's realm is refused. Keytabs take `cifs/` keys as well as `nfs/`. `smb.kerberos` turns it on for a tenant, and
   `Files.AllowedSmbMethods` now allows `Kerberos` by default. In the SDKs, Postman, and the dashboard (File protocols, Connect). Tested
   with an MIT KDC and `smbclient`, not with Windows, macOS, or Active Directory.
+- **PROXY protocol for SMB through Warden** (FP10.6): `DataPlane.Smb.ProxyProtocol` with `PEPPERX_WARDEN_SMB_PROXY_PROTOCOL` and
+  `PEPPERX_WARDEN_SMB_TRUSTED_PROXIES`, in the SDKs, and on in the Docker stack. The audit log and the limit on failed sign-ins then use each
+  client's address.
 - **`WardenSmb`, `WardenSmbKerberos`, and `WardenSmbClients` suites**; the last runs `smbclient`, an MIT KDC, and `mount.cifs` in a container with
   `tests/files/warden-smb`.
 - **SMB change notification for every protocol** (FP12.1). An SMB client that watches a folder hears of changes made over NFS, S3,

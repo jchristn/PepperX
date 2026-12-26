@@ -98,9 +98,9 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             get
             {
-                IPAddress? address = WardenSmbHostAccess.ClientOf(_Host)?.Address;
-                if (address != null && address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-                return address?.ToString();
+                // Kept, because the relay for the PROXY protocol forgets a connection as it ends.
+                _Address ??= _Frontend.AddressOf(_Host);
+                return _Address?.ToString();
             }
         }
 
@@ -134,6 +134,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         // By the containers' names on the nodes.
         private readonly ConcurrentDictionary<string, WardenSmbFileSystem> _ByBackend = new ConcurrentDictionary<string, WardenSmbFileSystem>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, WardenSmbVerdict> _MayWatch = new ConcurrentDictionary<string, WardenSmbVerdict>(StringComparer.Ordinal);
+        private volatile IPAddress? _Address = null;
         private OpenCifsServerHost? _Host = null;
         private long _Requests = 0;
         private long _Denials = 0;
@@ -638,7 +639,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             _Current.Value = new WardenSmbOperation(session, context.Request);
             // The nodes may refuse the open for one of another protocol; the store then tells it to this request alone.
             CifsStateFlow.Begin();
-            CifsStateFlow.NameClient(session.Display, WardenSmbHostAccess.ClientOf(_Host)?.Address);
+            CifsStateFlow.NameClient(session.Display, _Address ??= _Frontend.AddressOf(_Host));
             return null;
         }
 

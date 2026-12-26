@@ -310,6 +310,7 @@ export function toNfsSettings(data: Record<string, any>): WardenNfsSettings {
 
 /** Map `dataPlane.smb` from Warden's settings, with Warden's defaults for missing fields. */
 export function toWardenSmbSettings(data: Record<string, any>): WardenSmbSettings {
+  const proxy = (data.proxyProtocol ?? {}) as Record<string, any>;
   const number = (value: unknown, fallback: number): number => (typeof value === 'number' ? value : fallback);
   const text = (value: unknown, fallback: string): string => (typeof value === 'string' ? value : fallback);
   return {
@@ -323,6 +324,11 @@ export function toWardenSmbSettings(data: Record<string, any>): WardenSmbSetting
     nodeTimeoutMs: number(data.nodeTimeoutMs, 30000),
     nodeConnections: number(data.nodeConnections, 64),
     previousVersions: data.previousVersions !== false,
+    proxyProtocol: {
+      enabled: proxy.enabled === true,
+      trustedProxies: Array.isArray(proxy.trustedProxies) ? proxy.trustedProxies.map(String) : [],
+      headerTimeoutMs: number(proxy.headerTimeoutMs, 5000),
+    },
   };
 }
 
@@ -1101,7 +1107,9 @@ export class WardenManagementClient {
    * @throws {WardenError} `InvalidSettings` (400) for a refused value; {@link WardenError.fieldErrors} names the field.
    */
   updateSmbSettings(update: WardenSmbSettingsUpdate): Promise<WardenSettingsUpdateResult> {
-    return this.updateSettings({ dataPlane: { smb: wardenRequestBody(update) } });
+    const smb = wardenRequestBody(update);
+    if (update.proxyProtocol) smb.proxyProtocol = wardenRequestBody(update.proxyProtocol);
+    return this.updateSettings({ dataPlane: { smb } });
   }
 
   /** Ask Warden to drain and exit (`POST /v1.0/restart`); a supervisor is expected to start it again. */
