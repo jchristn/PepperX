@@ -472,6 +472,12 @@ namespace PepperX.Core.Memory
                     return false;
                 }
                 if (IsVolatile(policy) && victim.ExpiresAtMs == 0) return false;
+                if (_Store.IsKeptFromEviction(victim))
+                {
+                    // Not busy for a moment but in use: no candidate for this pass, and nothing to wait for.
+                    gone = true;
+                    return false;
+                }
                 return _Store.RemoveEntry(container, victim, MemoryRemovalReasonEnum.Evicted, true, true);
             }
         }

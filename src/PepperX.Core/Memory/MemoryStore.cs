@@ -193,6 +193,11 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Which objects file clients use now, and what the state of those clients counts.
+        /// </summary>
+        internal MemoryFileUses FileUses { get; }
+
+        /// <summary>
         /// Eviction passes a write that does not fit may run before it is refused with OOM, while each pass still
         /// evicts something (other writers can take the room a pass made). Clamped to 1 to 64. Default 8.
         /// </summary>
@@ -394,7 +399,9 @@ namespace PepperX.Core.Memory
         /// <param name="clock">Clock, or null for the system clock.</param>
         public MemoryStore(MemoryStorageSettings? settings = null, IMemoryClock? clock = null)
         {
+            FileUses = new MemoryFileUses(_Accountant);
             Unlinked.Freed = FreePinned;
+            Unlinked.OpenElsewhere = FileUses.IsOpen;
             MemoryStorageSettings resolved = settings ?? new MemoryStorageSettings();
             _Clock = clock ?? SystemMemoryClock.Instance;
             _Locks = new MemoryLockTable(resolved.LockStripes);
@@ -510,6 +517,34 @@ namespace PepperX.Core.Memory
             _Statistics.RecordOomRejection();
             MemoryTelemetry.RecordOomRejection();
             throw new InsufficientStorageException(_OutOfMemoryMessage);
+        }
+
+        /// <summary>
+        /// Whether eviction leaves an entry alone (FP19.2): a folder, whose owner and permissions nobody could restore, and an object a
+        /// file client has open, locked, or partly written.
+        /// </summary>
+        /// <param name="entry">Entry.</param>
+        /// <returns>True when it does.</returns>
+        internal bool IsKeptFromEviction(MemoryEntry entry)
+        {
+            ArgumentNullException.ThrowIfNull(entry);
+            if (KeyRules.IsFolderKey(entry.Key)) return true;
+            if (entry.Metadata.ObjectId <= 0) return false;
+            return FileUses.IsUsed(entry.ContainerId, entry.Metadata.ObjectId) || Unlinked.HasHandles(entry.ContainerId, entry.Metadata.ObjectId);
+        }
+
+        /// <summary>
+        /// Make room for bytes a file client wrote that are not committed yet, evicting as a write does. They count as staged bytes until
+        /// <see cref="MemoryFileUses.Charge"/> releases them.
+        /// </summary>
+        /// <param name="bytes">Bytes.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="InsufficientStorageException">They do not fit under the limit.</exception>
+        internal async Task ReserveBufferAsync(long bytes, CancellationToken token)
+        {
+            long reserved = await ReserveBytesUnlockedAsync(bytes, token).ConfigureAwait(false);
+            _Accountant.AddStagedBytes(reserved);
         }
 
         /// <summary>

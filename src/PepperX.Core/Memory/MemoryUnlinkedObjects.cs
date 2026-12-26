@@ -17,6 +17,7 @@ namespace PepperX.Core.Memory
 
         private readonly object _Lock = new object();
         private readonly Dictionary<string, FsOpenHandle> _Handles = new Dictionary<string, FsOpenHandle>(StringComparer.Ordinal);
+        private readonly Dictionary<long, HashSet<string>> _HandlesOf = new Dictionary<long, HashSet<string>>();
         private readonly Dictionary<string, DateTimeOffset> _Leases = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         private readonly Dictionary<long, MemoryUnlinkedObject> _Objects = new Dictionary<long, MemoryUnlinkedObject>();
         private readonly Dictionary<string, long> _ByRowId = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -39,6 +40,25 @@ namespace PepperX.Core.Memory
         /// Called with the entry of an object that was freed, or whose content was replaced; it releases what the entry was charged.
         /// </summary>
         internal Action<MemoryEntry>? Freed { get; set; } = null;
+
+        /// <summary>
+        /// Whether a client has an object open over NFS or SMB, which holds it as a handle does; null when nothing serves them.
+        /// </summary>
+        internal Func<string, long, bool>? OpenElsewhere { get; set; } = null;
+
+        /// <summary>
+        /// Handles recorded.
+        /// </summary>
+        internal int HandleCount
+        {
+            get
+            {
+                lock (_Lock)
+                {
+                    return _Handles.Count;
+                }
+            }
+        }
 
         #endregion
 
@@ -69,6 +89,9 @@ namespace PepperX.Core.Memory
             {
                 if (_Handles.ContainsKey(handle.HandleKey)) throw new ArgumentException("Handle " + handle.HandleKey + " is already recorded.", nameof(handle));
                 _Handles[handle.HandleKey] = handle;
+                HashSet<string>? keys;
+                if (!_HandlesOf.TryGetValue(handle.ObjectId, out keys)) _HandlesOf[handle.ObjectId] = keys = new HashSet<string>(StringComparer.Ordinal);
+                keys.Add(handle.HandleKey);
                 _Leases[handle.NodeId] = now + lease;
             }
         }
@@ -82,7 +105,7 @@ namespace PepperX.Core.Memory
         {
             lock (_Lock)
             {
-                return _Handles.Remove(handleKey);
+                return RemoveHandleLocked(handleKey);
             }
         }
 
@@ -240,7 +263,7 @@ namespace PepperX.Core.Memory
                     DateTimeOffset expires;
                     if (!_Leases.TryGetValue(pair.Value.NodeId, out expires) || expires <= now) lapsed.Add(pair.Key);
                 }
-                foreach (string key in lapsed) _Handles.Remove(key);
+                foreach (string key in lapsed) RemoveHandleLocked(key);
                 return lapsed.Count;
             }
         }
@@ -271,7 +294,7 @@ namespace PepperX.Core.Memory
                         if (!_Leases.TryGetValue(pair.Value.NodeId, out expires) || expires <= now) lapsed.Add(pair.Key);
                     }
                 }
-                foreach (string key in lapsed) _Handles.Remove(key);
+                foreach (string key in lapsed) RemoveHandleLocked(key);
                 handlesExpired = lapsed.Count;
 
                 List<MemoryUnlinkedObject> candidates = new List<MemoryUnlinkedObject>();
@@ -343,11 +366,23 @@ namespace PepperX.Core.Memory
 
         #region Private-Methods
 
+        private bool RemoveHandleLocked(string handleKey)
+        {
+            if (!_Handles.Remove(handleKey, out FsOpenHandle? handle)) return false;
+            HashSet<string>? keys;
+            if (_HandlesOf.TryGetValue(handle.ObjectId, out keys) && keys.Remove(handleKey) && keys.Count == 0) _HandlesOf.Remove(handle.ObjectId);
+            return true;
+        }
+
         private bool HasHandlesLocked(string containerId, long objectId, DateTimeOffset? now)
         {
-            foreach (FsOpenHandle handle in _Handles.Values)
+            if (OpenElsewhere != null && OpenElsewhere(containerId, objectId)) return true;
+            HashSet<string>? keys;
+            if (!_HandlesOf.TryGetValue(objectId, out keys)) return false;
+            foreach (string key in keys)
             {
-                if (handle.ObjectId != objectId || !String.Equals(handle.ContainerId, containerId, StringComparison.Ordinal)) continue;
+                FsOpenHandle handle = _Handles[key];
+                if (!String.Equals(handle.ContainerId, containerId, StringComparison.Ordinal)) continue;
                 if (!now.HasValue) return true;
                 DateTimeOffset expires;
                 if (_Leases.TryGetValue(handle.NodeId, out expires) && expires > now.Value) return true;

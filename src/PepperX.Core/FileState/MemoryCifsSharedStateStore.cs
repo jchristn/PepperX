@@ -40,6 +40,8 @@ namespace PepperX.Core.FileState
         private readonly Dictionary<string, string> _DeleteBy = new Dictionary<string, string>(StringComparer.Ordinal);
         // The files with SMB state and when it last changed; the library's store does not list them.
         private readonly Dictionary<OpenCifsSharedFileKey, DateTimeOffset> _Files = new Dictionary<OpenCifsSharedFileKey, DateTimeOffset>();
+        // The files with opens or locks.
+        private readonly HashSet<string> _Used = new HashSet<string>(StringComparer.Ordinal);
         private MemoryNfsStateStore? _Nfs = null;
         private MemoryFileStateOwnerStore? _Owners = null;
         private readonly Dictionary<string, FileStateInstanceLease> _Instances = new Dictionary<string, FileStateInstanceLease>(StringComparer.Ordinal);
@@ -113,6 +115,7 @@ namespace PepperX.Core.FileState
             {
                 _Instances.Remove(instanceId);
             }
+            await ReviewUsesAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -123,6 +126,7 @@ namespace PepperX.Core.FileState
             {
                 foreach (string id in expired) _Instances.Remove(id);
             }
+            await ReviewUsesAsync(cancellationToken).ConfigureAwait(false);
             await RemoveAbandonedMarksAsync(cancellationToken).ConfigureAwait(false);
             return expired;
         }
@@ -180,9 +184,10 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
-        public Task ReleaseAsync(string instanceId, CancellationToken token)
+        public async Task ReleaseAsync(string instanceId, CancellationToken token)
         {
-            return _Inner.UnregisterInstanceAsync(instanceId, token);
+            await _Inner.UnregisterInstanceAsync(instanceId, token).ConfigureAwait(false);
+            await ReviewUsesAsync(token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -274,6 +279,20 @@ namespace PepperX.Core.FileState
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Whether an SMB client has an object open.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>True when one has.</returns>
+        internal bool IsOpen(string containerId, long objectId)
+        {
+            lock (_Lock)
+            {
+                return _Used.Count > 0 && _Used.Contains(FileStateSql.SmbMatch(new FileStateObjectReference(containerId, objectId)));
+            }
+        }
 
         /// <summary>
         /// Name the NFS state of the same files and the instances of servers outside the cluster.
@@ -403,8 +422,40 @@ namespace PepperX.Core.FileState
             lock (_Lock)
             {
                 _Files[expected.Key] = _Clock.GetUtcNow();
+                if (next.Opens.Count > 0 || next.Locks.Count > 0) _Used.Add(expected.Key.ToString());
             }
-            return await _Inner.TryReplaceFileStateAsync(expected, next, token).ConfigureAwait(false);
+            bool replaced = await _Inner.TryReplaceFileStateAsync(expected, next, token).ConfigureAwait(false);
+            if (!replaced || (next.Opens.Count == 0 && next.Locks.Count == 0)) await ReviewUseAsync(expected.Key, token).ConfigureAwait(false);
+            return replaced;
+        }
+
+        // Note whether a file still has opens or locks, from the library's store.
+        private async Task ReviewUseAsync(OpenCifsSharedFileKey file, CancellationToken token)
+        {
+            OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false);
+            lock (_Lock)
+            {
+                if (state.Opens.Count > 0 || state.Locks.Count > 0) _Used.Add(file.ToString());
+                else _Used.Remove(file.ToString());
+            }
+        }
+
+        private async Task ReviewUsesAsync(CancellationToken token)
+        {
+            if (_Nfs != null) await _Nfs.Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                foreach (OpenCifsSharedFileKey file in ListFiles())
+                {
+                    bool used;
+                    lock (_Lock) used = _Used.Contains(file.ToString());
+                    if (used) await ReviewUseAsync(file, token).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                if (_Nfs != null) _Nfs.Gate.Release();
+            }
         }
 
         private List<OpenCifsSharedFileKey> ListFiles()

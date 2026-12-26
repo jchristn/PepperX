@@ -33,7 +33,7 @@ namespace PepperX.Core.Services
             if (size < 0) throw new ArgumentOutOfRangeException(nameof(size));
             return CommitWithBufferAsync(objectId, (dirty, change, committedSize) =>
             {
-                Interlocked.Add(ref _BufferedBytes, dirty.Ranges.TruncateTo(size));
+                AddBuffered(dirty.Ranges.TruncateTo(size));
                 change.NewSize = size;
                 dirty.ModifiedUtc = modifiedUtc;
                 return true;
@@ -57,7 +57,7 @@ namespace PepperX.Core.Services
             long end = offset > Int64.MaxValue - length ? Int64.MaxValue : offset + length;
             return CommitWithBufferAsync(objectId, (dirty, change, committedSize) =>
             {
-                Interlocked.Add(ref _BufferedBytes, dirty.Ranges.Clear(offset, end));
+                AddBuffered(dirty.Ranges.Clear(offset, end));
                 long size = Math.Max(committedSize, dirty.Ranges.End);
                 if (offset >= size) return dirty.Ranges.Count > 0;
                 change.Holes.Add(new long[] { offset, Math.Min(end, size) });
@@ -183,7 +183,7 @@ namespace PepperX.Core.Services
                     }
                     long bytes = dirty.Ranges.Bytes;
                     change.Spans.AddRange(dirty.Ranges.ToSpans());
-                    ContentCommitResult committed = await _Writes.CommitObjectAsync(objectId, change, CommitOptions(dirty), token).ConfigureAwait(false);
+                    ContentCommitResult committed = await CommitBufferedAsync(dirty, change, bytes, token).ConfigureAwait(false);
                     Interlocked.Add(ref _BufferedBytes, -bytes);
                     if (bytes > 0)
                     {

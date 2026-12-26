@@ -174,6 +174,8 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryEntry? existing = _Core.Lookup(container, request.Destination);
                 if (existing != null && request.OnlyIfDestinationMissing) return result;
+                // A destination the namespace refuses is refused before its value goes.
+                _Core.Store.CheckName(container, request.Destination, source.ValueType != ValueTypeEnum.String || source.Metadata.SizeBytes > 0, request.Source);
                 // A versioned destination keeps its value as a noncurrent version (V11, D10); nothing marks it deleted.
                 List<string>? names = existing != null ? _Core.Store.LinkedNames(container, request.Destination) : null;
                 if (existing != null) _Core.Store.SupersedeEntry(container, existing);
@@ -793,9 +795,14 @@ namespace PepperX.Core.Memory.Engine
             object? metadataObject = source.MetadataObject;
             MemoryValue value = source.Value;
 
+            // The payloads the value shares stay charged while it changes hands.
+            IReadOnlyList<MemoryPayload>? shared = (value as MemoryStringValue)?.SharedPayloads;
+            MemoryPayloadHolder between = new MemoryPayloadHolder();
+            store.Share(between, shared);
             store.RemoveEntry(from, source, MemoryRemovalReasonEnum.Deleted, false, true);
             store.Accountant.Charge(released);
             MemoryEntry entry = store.PrepareEntry(metadata, value, objectBytes, released + reserved, _Core.Scope);
+            store.Unshare(between, shared);
             entry.MetadataObject = metadataObject;
             store.CommitEntry(to, entry);
             return entry;

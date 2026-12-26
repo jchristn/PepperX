@@ -45,6 +45,9 @@ namespace PepperX.Core.FileState
         private readonly InMemoryNfsStateStore _Inner;
         private readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, List<NfsStateLock>> _Held = new Dictionary<string, List<NfsStateLock>>(StringComparer.Ordinal);
+        // Every open by its key, and how many each object has; the library's store does not list them.
+        private readonly Dictionary<string, MemoryNfsOpen> _Opens = new Dictionary<string, MemoryNfsOpen>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _OpenCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly Dictionary<string, DateTimeOffset?> _Clients = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
         private MemoryCifsSharedStateStore? _Smb = null;
         private MemoryFileStateOwnerStore? _Owners = null;
@@ -355,13 +358,13 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken)
         {
-            return _Inner.RemoveOpenAsync(openKey, cancellationToken);
+            return CloseAsync(openKey, cancellationToken);
         }
 
         /// <inheritdoc />
         public async Task RemoveOpenAsync(string openKey, FileStateGuard guard, CancellationToken token)
         {
-            await GuardedAsync(guard, () => _Inner.RemoveOpenAsync(openKey, token), token).ConfigureAwait(false);
+            await GuardedAsync(guard, () => CloseAsync(openKey, token), token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -583,6 +586,34 @@ namespace PepperX.Core.FileState
         #region Internal-Methods
 
         /// <summary>
+        /// Whether a client has an object open.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>True when one has.</returns>
+        internal bool IsOpen(string containerId, long objectId)
+        {
+            lock (_Lock)
+            {
+                return _OpenCounts.Count > 0 && _OpenCounts.ContainsKey(FileStateSql.SmbMatch(new FileStateObjectReference(containerId, objectId)));
+            }
+        }
+
+        /// <summary>
+        /// Whether a client holds a lock on an object, NFSv3 clients included, which open nothing.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>True when one does.</returns>
+        internal bool IsLocked(string containerId, long objectId)
+        {
+            lock (_Lock)
+            {
+                return _Held.Count > 0 && _Held.ContainsKey(FileStateSql.SmbMatch(new FileStateObjectReference(containerId, objectId)));
+            }
+        }
+
+        /// <summary>
         /// The gate state of both protocols changes under, so a check across them and the change after it are one step.
         /// </summary>
         internal SemaphoreSlim Gate
@@ -718,7 +749,42 @@ namespace PepperX.Core.FileState
         {
             ArgumentNullException.ThrowIfNull(open);
             NfsStateOpenResult shared = await CheckSmbShareAsync(open, token).ConfigureAwait(false);
-            return shared.Succeeded ? await _Inner.TryAddOpenAsync(open, scope, now, token).ConfigureAwait(false) : shared;
+            if (!shared.Succeeded) return shared;
+            // Noted first, so an object is never open and unnoted.
+            bool noted = NoteOpen(open);
+            NfsStateOpenResult result = await _Inner.TryAddOpenAsync(open, scope, now, token).ConfigureAwait(false);
+            if (noted && !result.Succeeded) ForgetOpen(open.OpenKey);
+            return result;
+        }
+
+        private async Task CloseAsync(string openKey, CancellationToken token)
+        {
+            await _Inner.RemoveOpenAsync(openKey, token).ConfigureAwait(false);
+            ForgetOpen(openKey);
+        }
+
+        private bool NoteOpen(NfsStateOpen open)
+        {
+            FileStateObjectReference? target = FileKeyResolver?.Invoke(open.FileKey);
+            if (target == null) return false;
+            string match = FileStateSql.SmbMatch(target);
+            lock (_Lock)
+            {
+                if (!_Opens.TryAdd(open.OpenKey, new MemoryNfsOpen(match, open.ClientKey, open.InstanceId))) return false;
+                _OpenCounts[match] = _OpenCounts.GetValueOrDefault(match) + 1;
+                return true;
+            }
+        }
+
+        private void ForgetOpen(string openKey)
+        {
+            lock (_Lock)
+            {
+                if (!_Opens.Remove(openKey, out MemoryNfsOpen? open)) return;
+                int left = _OpenCounts.GetValueOrDefault(open.Match) - 1;
+                if (left > 0) _OpenCounts[open.Match] = left;
+                else _OpenCounts.Remove(open.Match);
+            }
         }
 
         private async Task<NfsStateOpenResult> CheckSmbShareAsync(NfsStateOpen open, CancellationToken token)
@@ -770,8 +836,16 @@ namespace PepperX.Core.FileState
             }
         }
 
+        // The caller holds the lock.
         private void PruneLocks(string? clientKey, string? instanceId)
         {
+            List<string> closed = new List<string>();
+            foreach (KeyValuePair<string, MemoryNfsOpen> entry in _Opens)
+            {
+                if ((clientKey != null && String.Equals(entry.Value.ClientKey, clientKey, StringComparison.Ordinal))
+                    || (instanceId != null && String.Equals(entry.Value.InstanceId, instanceId, StringComparison.Ordinal))) closed.Add(entry.Key);
+            }
+            foreach (string key in closed) ForgetOpen(key);
             List<string> empty = new List<string>();
             foreach (KeyValuePair<string, List<NfsStateLock>> entry in _Held)
             {

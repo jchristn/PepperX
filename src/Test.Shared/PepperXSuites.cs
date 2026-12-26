@@ -336,6 +336,7 @@ namespace Test.Shared
                     TestTarget.Retarget(RespBlockingSuite.Build(), TestTargetEnum.Memory, RespBlockingSuite.MemorySkips),
                     ProtocolParitySuite.Build(),
                     TestTarget.Retarget(ProtocolParitySuite.Build(), TestTargetEnum.Memory),
+                    MemoryFileSuite.Build(),
                     FsObjectViewSuite.Build(),
                     TestTarget.Retarget(FsObjectViewSuite.Build(), TestTargetEnum.Memory, FsObjectViewSuite.MemorySkips),
                     FsRoundTripSuite.Build(),
