@@ -34,6 +34,8 @@ namespace Test.Shared
                     TestTarget.Retarget(FsHoldSuite.Build(), TestTargetEnum.Memory, FsHoldSuite.MemorySkips),
                     FsStateInstanceSuite.Build(),
                     TestTarget.Retarget(FsStateInstanceSuite.Build(), TestTargetEnum.Memory),
+                    NfsMonitorSuite.Build(),
+                    TestTarget.Retarget(NfsMonitorSuite.Build(), TestTargetEnum.Memory),
                     SmbNodeSuite.Build(),
                     TestTarget.Retarget(SmbNodeSuite.Build(), TestTargetEnum.Memory, SmbNodeSuite.MemorySkips),
                     ModelValidationSuite.Build(),

@@ -29,7 +29,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     /// to the nodes as soon as they answer. Client IDs, identities, and files name the tenant, so state of two tenants never meets.
     /// Thread-safe.
     /// </summary>
-    internal sealed class WardenNfsStateStore : INfsStateStore
+    internal sealed partial class WardenNfsStateStore : INfsStateStore
     {
         /// <summary>
         /// The instance ID OpenNFS puts before its keys. The nodes get the registered one instead.

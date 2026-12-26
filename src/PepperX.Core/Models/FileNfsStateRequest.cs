@@ -108,6 +108,27 @@ namespace PepperX.Core.Models
         /// </summary>
         public long? GraceGeneration { get; set; } = null;
 
+        /// <summary>
+        /// The client of a <see cref="FileNfsStateOperationEnum.SetMonitoredClient"/> or <see cref="FileNfsStateOperationEnum.RemoveMonitoredClient"/>.
+        /// </summary>
+        public FileNfsMonitoredClient? MonitoredClient { get; set; } = null;
+
+        /// <summary>
+        /// The notification of a <see cref="FileNfsStateOperationEnum.CompleteNotification"/>.
+        /// </summary>
+        public FileNfsClientNotification? Notification { get; set; } = null;
+
+        /// <summary>
+        /// For <see cref="FileNfsStateOperationEnum.ClaimNotifications"/>: whether the instance still sends what it claimed, which is then
+        /// not given again.
+        /// </summary>
+        public bool Sending { get; set; } = false;
+
+        /// <summary>
+        /// The name to look for in a <see cref="FileNfsStateOperationEnum.ListMonitoredClients"/>, or null for every client.
+        /// </summary>
+        public string? MonitoredName { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

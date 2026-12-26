@@ -211,5 +211,19 @@ namespace PepperX.Core.FileState
         /// <param name="token">Cancellation token.</param>
         /// <returns>Records, in no order.</returns>
         Task<List<FileHoldRecord>> ListHoldsAsync(FileHoldFilter filter, DateTimeOffset now, CancellationToken token);
+
+        /// <summary>
+        /// Take pending notifications to send, so that no other server sends them. Those whose clients locked through a server
+        /// outside the cluster are for such servers to send: they are what those clients can reach, and know.
+        /// </summary>
+        /// <param name="claimant">Who sends: a node ID or an instance ID.</param>
+        /// <param name="sending">Whether the claimant still sends what it claimed: those stay its own and are not returned.
+        /// Otherwise it stopped before it was done, and they are returned again.</param>
+        /// <param name="remote">Whether the claimant is a server outside the cluster.</param>
+        /// <param name="duration">How long the claim lasts without another call.</param>
+        /// <param name="now">Current time.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>What to send now.</returns>
+        Task<IReadOnlyList<NfsStateClientNotification>> ClaimClientNotificationsAsync(string claimant, bool sending, bool remote, TimeSpan duration, DateTimeOffset now, CancellationToken token);
     }
 }

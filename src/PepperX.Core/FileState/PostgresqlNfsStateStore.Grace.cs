@@ -58,6 +58,8 @@ namespace PepperX.Core.FileState
                 }
 
                 HashSet<string> captured = new HashSet<string>(request.InstanceIds, StringComparer.Ordinal);
+                // Here and not after it, so that a node that fails in between leaves no client uninformed.
+                await CaptureMonitoredAsync(connection, tx, request.InstanceIds, request.StartsUtc, cancellationToken).ConfigureAwait(false);
                 await CaptureAsync(connection, tx, captured, request.StartsUtc, cancellationToken).ConfigureAwait(false);
                 foreach (string id in captured)
                 {
