@@ -47,6 +47,7 @@ namespace Test.Shared.Suites
             { "OplockBreakAcrossNodes", "Two controllers on one database exist only in Durable mode" },
             { "NotifyAcrossNodes", "Two controllers on one database exist only in Durable mode" },
             { "KilledNodeReleases", "Two controllers on one database exist only in Durable mode" },
+            { "LapsedInstanceServesAgain", "A controller's instance leases can lapse only in Durable mode" },
             { "SharesSurviveRestart", "Memory mode keeps shares in memory; they are lost on restart by design (F6)" }
         };
 
@@ -112,7 +113,8 @@ namespace Test.Shared.Suites
                     Case("ShareModeAcrossNodes", "A share mode on one controller refuses an open on another", ShareModeAcrossNodesAsync),
                     Case("OplockBreakAcrossNodes", "An open on one controller breaks a batch oplock held through another", OplockBreakAcrossNodesAsync),
                     Case("NotifyAcrossNodes", "A client that watches a folder hears of changes made through another controller", NotifyAcrossNodesAsync),
-                    Case("KilledNodeReleases", "A killed controller's opens are released after its instance lease", KilledNodeReleasesAsync)
+                    Case("KilledNodeReleases", "A killed controller's opens are released after its instance lease", KilledNodeReleasesAsync),
+                    Case("LapsedInstanceServesAgain", "A controller whose instance lease lapsed while it ran closes its connections and serves new ones", LapsedInstanceServesAgainAsync)
                 });
         }
 
@@ -1314,6 +1316,50 @@ namespace Test.Shared.Suites
             await watcher.ExpectAsync("a REST delete on node A", () => DeleteObjectAsync(http, container, "renamed/a.txt", ct), ct, "Removed renamed\\a.txt").ConfigureAwait(false);
             await watcher.ExpectAsync("a write on node A", () => PutObjectAsync(http, container, "brief/b.txt", Bytes("1"), ct), ct, "Added brief", "Added brief\\b.txt").ConfigureAwait(false);
             await watcher.ExpectAsync("a delete on node A that takes the folder", () => DeleteObjectAsync(http, container, "brief/b.txt", ct), ct, "Removed brief\\b.txt", "Removed brief").ConfigureAwait(false);
+        }
+
+        private static async Task LapsedInstanceServesAgainAsync(CancellationToken ct)
+        {
+            await using TwoNodeCluster cluster = await TwoNodesAsync(ct).ConfigureAwait(false);
+            string container = await TwoNodeShareAsync(cluster, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            for (int round = 1; round <= 2; round++)
+            {
+                SmbTestClient a = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+                await a.Share.Files.WriteAllBytesAsync("lapsed.txt", Bytes("round " + round), ct).ConfigureAwait(false);
+                await a.OpenAsync("lapsed.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                string instance = cluster.NodeA.Smb!.InstanceId;
+
+                // The controller was too slow to renew; its next renewal finds the lease gone.
+                await NfsCluster.ExecAsync(cluster, "UPDATE fs_state_instances SET expires_utc = now() - interval '1 second' WHERE instance_id = '" + instance + "';", ct).ConfigureAwait(false);
+                int expected = round;
+                bool again = await TestWait.UntilAsync(() => Task.FromResult(cluster.NodeA.Smb!.LapsedRestarts == expected && cluster.NodeA.Smb!.IsRunning), ct, TimeSpan.FromSeconds(_MinimumLeaseSeconds * 3)).ConfigureAwait(false);
+                Check.True(again, "the listener started again after lapse " + round);
+                Check.False(String.Equals(instance, cluster.NodeA.Smb!.InstanceId, StringComparison.Ordinal), "as a new instance");
+                bool closed = false;
+                try
+                {
+                    await a.Share.Files.ReadAllBytesAsync("lapsed.txt", ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    closed = true;
+                }
+                Check.True(closed, "the old connection, whose opens are no longer protected, was closed");
+                try
+                {
+                    await a.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                }
+
+                await using SmbTestClient fresh = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+                Check.Equal("round " + round, Text(await fresh.Share.Files.ReadAllBytesAsync("lapsed.txt", ct).ConfigureAwait(false)), "a new connection reads what was written");
+                OpenCifsClientOpenHandle held = await fresh.OpenAsync("lapsed.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                await ExpectStatusAsync(() => b.OpenAsync("lapsed.txt", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "its opens are held against the other controller").ConfigureAwait(false);
+                await fresh.Connection.CloseAsync(held, false, ct).ConfigureAwait(false);
+            }
         }
 
         private static async Task KilledNodeReleasesAsync(CancellationToken ct)

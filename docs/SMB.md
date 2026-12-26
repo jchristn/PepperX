@@ -238,6 +238,10 @@ Every controller with `Smb.Enabled` serves every share. Put them behind DNS or a
 one controller (SMB is one long TCP connection). Each listener registers an instance in the shared state store and renews
 it every third of `Files.LockLeaseSeconds`. When a controller dies its opens, locks, oplocks, and leases stay until that
 lease lapses, then the `cluster-cleanup` schedule releases them, and clients reconnecting elsewhere can open the files.
+
+A controller that runs but cannot reach the database for as long as the lease loses it the same way. When it notices, it logs
+a warning, closes its SMB connections (their opens and locks are no longer protected), and starts its listener again within
+seconds. Clients reconnect and open their files again.
 Set `Smb.AccountKey` the same on every controller.
 
 ## Memory mode

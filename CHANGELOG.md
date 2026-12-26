@@ -465,6 +465,8 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **SMB stayed down after a lapsed lease**: a controller that could not renew its SMB lease in time, for example under heavy load,
+  accepted connections and closed them at once until it was restarted. It now starts its listener again by itself.
 - **Accented names over SMB from Linux**: the mount commands of both dashboards now have `iocharset=utf8`. Without it, a kernel whose
   default character set is Latin-1 stored `é` as `Ã©`. Rename files that were written that way.
 - **Warden refused browsers that change a file's attributes**: its CORS preflight did not list `PATCH`.
