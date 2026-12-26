@@ -825,8 +825,14 @@ namespace Test.Shared.Suites
 
         private static async Task ExpectListedAsync(RestTestServer server, string list, string field, string[] both, string[] durable, CancellationToken ct)
         {
+            // The server answers while its last loops start and the scheduler records the schedules one by one.
             HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
-            foreach (JsonElement item in (await ListAsync(server, list, ct).ConfigureAwait(false)).EnumerateArray()) found.Add(item.GetProperty(field).GetString()!);
+            for (DateTime deadline = DateTime.UtcNow + _Wait; ;)
+            {
+                foreach (JsonElement item in (await ListAsync(server, list, ct).ConfigureAwait(false)).EnumerateArray()) found.Add(item.GetProperty(field).GetString()!);
+                if ((found.IsSupersetOf(both) && found.IsSupersetOf(durable)) || DateTime.UtcNow >= deadline) break;
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
             foreach (string name in both) Check.True(found.Contains(name), list + " has " + name + ": " + String.Join(", ", found));
             foreach (string name in durable) Check.True(found.Contains(name), list + " has " + name + ": " + String.Join(", ", found));
         }

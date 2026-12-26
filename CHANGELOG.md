@@ -63,7 +63,8 @@ All notable changes to PepperX are documented here. The format follows
   NFS works as before and cached attributes last their full age.
 - **Work in progress during the upgrade.** A backup that the old version was taking has no job; it is marked `Failed` after
   `Backups.StaleCreatingSeconds`, and a clone after `Snapshots.StaleJobSeconds`. A container that the old version was deleting is
-  still there with the objects it had left: delete it again.
+  still there with the objects it had left: delete it again. A restore that it was running left what it had restored until then,
+  and no record: restore again.
 - **A client that disconnects no longer stops a backup, a restore, or a container delete.** They are jobs: cancel the job instead.
 - **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and

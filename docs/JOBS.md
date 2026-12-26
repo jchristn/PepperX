@@ -285,3 +285,5 @@ A kind with 0 workers on a controller runs elsewhere. The other kinds have one w
 - A backup that an older version was taking when it stopped has no job. It is marked `Failed` after
   `Backups.StaleCreatingSeconds`; a clone or a capture after `Snapshots.StaleJobSeconds`. Start it again.
 - A container that an older version was deleting is still there with the objects it had left. Delete it again.
+- A restore that an older version was running left what it had restored until then, and no record of it. Restore again: into the
+  same container, it replaces the objects that the backup names, and the others stay unless `ClearTarget` is set.
