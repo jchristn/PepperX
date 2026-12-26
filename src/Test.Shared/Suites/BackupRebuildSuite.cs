@@ -126,6 +126,8 @@ namespace Test.Shared.Suites
             foreach (string command in new string[] { "RENAME renamed new", "COPY copied copy", "EXPIRE expiring 1000", "PERSIST persisted", "SET overwritten other" })
             {
                 await EngineScript.ExecuteAsync(engine, context, command.Split(' '), ct).ConfigureAwait(false);
+                // RENAME moves the object and leaves its extent header as it is (FP19): a rebuild knows the new key from the manifest record.
+                await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
                 await CompareAsync(stack, command[0] == 'R' ? 5 : 6, command, ct).ConfigureAwait(false);
             }
         }
