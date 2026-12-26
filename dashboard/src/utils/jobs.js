@@ -28,6 +28,7 @@ export const ALL_JOB_KINDS = [
   'BackupRetention',
   'SnapshotSchedule',
   'SnapshotMaintenance',
+  'SnapshotManifests',
   'VersionRetention',
   'ManifestPass',
   'StructuredSnapshotPickup',

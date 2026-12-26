@@ -7,7 +7,7 @@ namespace PepperX.Core.Storage.Manifest
     using PepperX.Core.Models;
 
     /// <summary>
-    /// One manifest record (FILE_PROTOCOLS_PLAN.md FP1.5, design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md 8.5): what a rebuild
+    /// One manifest record (FILE_PROTOCOLS_PLAN.md FP1.5, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 8.5): what a rebuild
     /// needs about an object that its extent headers cannot say. Records are queued in the transaction that commits the
     /// change and written to segments on the storage nodes afterwards. The highest <see cref="ChangeCounter"/> for a version
     /// row wins; between a record and an extent header of the same object, the higher change counter wins. Not thread safe.
@@ -154,13 +154,41 @@ namespace PepperX.Core.Storage.Manifest
         /// <summary>
         /// When the version was created.
         /// </summary>
-        public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+        public DateTime CreatedUtc
+        {
+            get
+            {
+                return _CreatedUtc;
+            }
+            set
+            {
+                _CreatedUtc = ObjectExpiry.ToUtc(value);
+            }
+        }
 
         /// <summary>
         /// Expiry, or null.
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public DateTime? ExpiresUtc { get; set; } = null;
+        public DateTime? ExpiresUtc
+        {
+            get
+            {
+                return _ExpiresUtc;
+            }
+            set
+            {
+                _ExpiresUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        // JSON is read with local times. They are kept as UTC, or writing them again would move them by the offset of the zone.
+        private DateTime _CreatedUtc = DateTime.UtcNow;
+        private DateTime? _ExpiresUtc = null;
 
         #endregion
 

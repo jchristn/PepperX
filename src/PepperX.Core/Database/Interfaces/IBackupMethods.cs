@@ -79,6 +79,17 @@ namespace PepperX.Core.Database.Interfaces
         Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> markFile, CancellationToken token = default);
 
         /// <summary>
+        /// End the waits of a container's replaced extents whose replacement has its manifest records in storage now.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The extents that waited and are still kept.</returns>
+        Task<List<string>> EndManifestWaitsAsync(string containerId, CancellationToken token = default)
+        {
+            return Task.FromResult(new List<string>());
+        }
+
+        /// <summary>
         /// Whether an object that is restored may share the file of an extent, so that a rebuild from storage alone finds the object in
         /// that file: at the same key, with no row of another key on the file, and in a versioned container with no version that was
         /// written later or is that extent itself.
@@ -107,6 +118,17 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Released rows.</returns>
         Task<IReadOnlyList<Extent>> ReleaseUnreferencedRetainedAsync(int limit, CancellationToken token = default);
+
+        /// <summary>
+        /// Move those of the given retained extents that nothing references to Deleting, and return them for reclaiming.
+        /// </summary>
+        /// <param name="extentIds">Extent identifiers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Released rows.</returns>
+        Task<IReadOnlyList<Extent>> ReleaseRetainedAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<Extent>>(Array.Empty<Extent>());
+        }
 
         /// <summary>
         /// Counts of retained extents, intents, snapshots, and backups.

@@ -2067,6 +2067,7 @@ namespace PepperX.Core.Database.Postgresql
             }
             extent.VersionId = PostgresqlVersioning.NewVersionId(info.VersioningState);
             extent.EncodingHint = encodingHint;
+            extent.CommitReplaced = prior2.ConvertAll(p => p.Id);
             await PostgresqlExtentMethods.InsertExtentAsync(Connection, Transaction, extent, token).ConfigureAwait(false);
             // TombstoneKeyAsync already took the prior rows off the counters.
             AdjustCounters(container.Id, 1, extent.SizeBytes);
@@ -2377,8 +2378,10 @@ namespace PepperX.Core.Database.Postgresql
         {
             string sourceKey = source.Key;
             long version = source.Version + 1;
+            List<string> replaced = new List<string>();
             if (destination != null)
             {
+                replaced.Add(destination.Id);
                 version = Math.Max(version, destination.Version + 1);
                 await DeleteAsync(container, destination, false, token).ConfigureAwait(false);
                 await ReleaseLinkNameAsync(container, destination, token).ConfigureAwait(false);
@@ -2386,7 +2389,11 @@ namespace PepperX.Core.Database.Postgresql
             else
             {
                 // A value that has expired but was not swept yet still holds the key.
-                foreach (Extent p in await SupersedeKeyAsync(container, destinationKey, token).ConfigureAwait(false)) version = Math.Max(version, p.Version + 1);
+                foreach (Extent p in await SupersedeKeyAsync(container, destinationKey, token).ConfigureAwait(false))
+                {
+                    version = Math.Max(version, p.Version + 1);
+                    replaced.Add(p.Id);
+                }
             }
             QueueEvent(ObjectEventTypeEnum.Deleted, container, source, fromCommand);
             if (source.Posix != null && source.Posix.LinkCount > 1 && source.ObjectId > 0)
@@ -2410,6 +2417,15 @@ namespace PepperX.Core.Database.Postgresql
                 cmd.Parameters.Add(PostgresqlKeys.Param("dkey", destinationKey));
                 cmd.Parameters.AddWithValue("ver", version);
                 if (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is long moved) source.Version = moved;
+            }
+            if (replaced.Count > 0)
+            {
+                await using (NpgsqlCommand cmd = Command("SELECT pepperx_manifest_wait(@ids::varchar[], (SELECT object_id FROM extents WHERE id = @id), false);"))
+                {
+                    cmd.Parameters.AddWithValue("ids", replaced.ToArray());
+                    cmd.Parameters.AddWithValue("id", source.Id);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
             }
             source.Key = destinationKey;
             if (String.Equals(source.ContentType, PostgresqlSymlinkSchema.SymlinkContentType, StringComparison.Ordinal))

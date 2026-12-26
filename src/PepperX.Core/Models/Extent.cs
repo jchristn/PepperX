@@ -442,6 +442,11 @@ namespace PepperX.Core.Models
         internal System.Collections.Generic.List<Extent>? CommitDataExtents { get; set; } = null;
 
         /// <summary>
+        /// The version rows that the commit of this row replaces. They are kept until the manifest record of this row is in storage.
+        /// </summary>
+        internal System.Collections.Generic.List<string>? CommitReplaced { get; set; } = null;
+
+        /// <summary>
         /// A data extent being committed: the CRC32C of its bytes.
         /// </summary>
         internal uint? CommitCrc32c { get; set; } = null;

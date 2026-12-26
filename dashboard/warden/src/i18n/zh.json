@@ -2487,6 +2487,7 @@
       "BackupRetention": "备份保留",
       "SnapshotSchedule": "计划快照",
       "SnapshotMaintenance": "快照维护",
+      "SnapshotManifests": "快照清单",
       "VersionRetention": "版本保留",
       "ManifestPass": "写入清单",
       "StructuredSnapshotPickup": "结构化值副本",

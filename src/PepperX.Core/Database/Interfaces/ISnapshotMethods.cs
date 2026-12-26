@@ -216,6 +216,69 @@ namespace PepperX.Core.Database.Interfaces
         Task<int> RegisterAsync(Snapshot snapshot, IReadOnlyList<Extent> extents, IReadOnlyList<BackupObjectRecord> entries, CancellationToken token = default);
 
         /// <summary>
+        /// Add entries to a snapshot that an earlier rebuild registered without them, and the extent rows they need. Entries the
+        /// snapshot has are kept as they are. The default does nothing (Memory mode registers no snapshots).
+        /// </summary>
+        /// <param name="snapshot">The registered snapshot.</param>
+        /// <param name="extents">Extent rows to insert when missing.</param>
+        /// <param name="entries">Entries.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True, or false when the snapshot is gone.</returns>
+        Task<bool> AddEntriesAsync(Snapshot snapshot, IReadOnlyList<Extent> extents, IReadOnlyList<BackupObjectRecord> entries, CancellationToken token = default)
+        {
+            return Task.FromResult(false);
+        }
+
+        /// <summary>
+        /// Put the pieces and the inline content of versions in their records, read from the version rows the records name. A record
+        /// whose content is one extent, or whose row is gone, stays as it is. The default does nothing.
+        /// </summary>
+        /// <param name="records">Records.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task AddContentAsync(IReadOnlyList<BackupObjectRecord> records, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Ready snapshots whose manifest in storage is missing or does not have the pieces of piece-list objects, in the order of
+        /// their identifiers. The default finds none.
+        /// </summary>
+        /// <param name="after">Only identifiers after this one, or null.</param>
+        /// <param name="limit">Most to return.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Identifiers.</returns>
+        Task<IReadOnlyList<string>> ListOldManifestsAsync(string? after, int limit, CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<string>>(new List<string>());
+        }
+
+        /// <summary>
+        /// Whether a manifest of the first format already says everything about a snapshot: it was written, and no entry is a piece
+        /// list or inline content. The default says yes.
+        /// </summary>
+        /// <param name="id">Snapshot.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the manifest needs no rewrite.</returns>
+        Task<bool> IsOldManifestCompleteAsync(string id, CancellationToken token = default)
+        {
+            return Task.FromResult(true);
+        }
+
+        /// <summary>
+        /// Record that a snapshot's manifest in storage has the current format. The default does nothing.
+        /// </summary>
+        /// <param name="id">Snapshot.</param>
+        /// <param name="location">Where the manifest is, or null to keep what is recorded.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task MarkManifestAsync(string id, string? location, CancellationToken token = default)
+        {
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
         /// Ready snapshots past their expiry.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

@@ -689,15 +689,17 @@ The target for the slowest 1% of small writes is still missed on Linux: the old 
 An object's content takes one of three forms. Every object written by a whole-object write (REST, S3, RESP) is one extent, exactly as
 in 0.6.0. A range write or a resize (the file protocols' writes) makes a **piece list**: the object's bytes are ranges of immutable data
 extents (state `Piece`), and ranges no piece covers read as zeros. Content up to `Files.InlineMaxBytes`, where the writer allows it, is
-**inline** in the object's row. Reads through every protocol return the same bytes whatever the form. A data extent is held by every
+**inline** in the object's row; no protocol asks for that in this version, so new content is in extents. Reads through every protocol return the same bytes whatever the form. A data extent is held by every
 version whose piece list names it (and by snapshots of them); the database refuses to remove an extent something references, and the
-`extent-cleanup` schedule reclaims a data extent once nothing does.
+`extent-cleanup` schedule reclaims a data extent once nothing does. Content that a write replaced also stays while the manifest record
+of the new content is queued (see below), so a rebuild finds one of the two. This includes a file that was replaced by
+renaming another file over it ([how it works](MULTIPROTOCOL_STORAGE_LAYOUT.md#85-manifest-records-and-a-rebuild)).
 
 A database row is not enough to rebuild a piece list or inline content from the storage nodes, so every change to either, and every
 attribute change, queues a **manifest record** in the same transaction. Each controller writes queued records to the storage nodes in
 segments (system extents of kind `ObjectManifest`, kept under the container's protection policy), at most
-`Storage.StructuredSnapshotDelaySeconds` after the change; inline content waits for its record before the write is acknowledged. That
-record is written after the database commit, which is safe: it is queued in the commit's own transaction, so it is already as durable
+`Storage.StructuredSnapshotDelaySeconds` after the change. A write is answered before that, unless its writer asks to wait for the
+record, as every write of inline content would. That record is written after the database commit, which is safe: it is queued in the commit's own transaction, so it is already as durable
 as the row, and a record written before the commit could describe a version whose commit then failed. The wait covers a record another
 controller is writing, up to `Storage.Distributed.WriteTimeoutMs`. If the record cannot be written in that time the write is still
 committed and readable, and the answer is `503 StorageUnavailable` with `"Committed": true`, the object ID, and the change counter in
@@ -705,7 +707,8 @@ the error's `Context`: the record is written in the background, and a client mus
 `Files.ManifestCheckpointEvery` segments a container gets a checkpoint segment with its whole state, and earlier segments are deleted. A
 rebuild (`POST /v1.0/admin/rehydrate`) reads the segments after the extent headers and restores piece lists, inline content, attribute
 changes, and object IDs; for each object the newer of the record and the header (by change counter) wins. The report counts
-`ManifestSegmentsRead`, `ManifestVersionsRestored`, `ManifestRenamesApplied`, `HardLinksRestored`, and `ObjectIdsRepaired`. A `Repair` over a live database also reads the records
+`ManifestSegmentsRead`, `ManifestVersionsRestored`, `ManifestRenamesApplied`, `HardLinksRestored`, and `ObjectIdsRepaired`, and for
+[container snapshots](SNAPSHOTS.md#rebuilding-from-storage) `SnapshotsRestored`, `SnapshotObjectsMissing`, and `SnapshotObjectsAdded`. A `Repair` over a live database also reads the records
 still waiting in the queue, which are newer than every segment, so a delete that is committed but not yet in a segment is not undone.
 
 Renames are recorded too. Whenever a current file row takes another key in its container (a namespace rename or move, a RESP
@@ -754,14 +757,14 @@ controller that holds buffered writes sees them; every other controller and ever
 **What a crash can lose.** Committed data is in the database and on the storage nodes before `COMMIT`, `FLUSH`, or close answers. A
 controller crash loses its buffered writes: an NFS client sees a new write verifier and resends them, as NFS is designed to do; an SMB
 client does not resend, so up to `Files.WriteBackMaxAgeMs` of acknowledged SMB writes without write-through can be lost, as with Windows
-Server's cache (F22). The file data service can commit every write before answering (`WriteThroughAlways`); the per-share setting
-arrives with the SMB server.
+Server's cache (F22). The file data service can commit every write before answering (`WriteThroughAlways`); SMB has a
+[setting for it on each share](SMB.md#durability).
 
 **Size and holes.** Setting a smaller size drops the pieces past it and trims the last one (buffered writes past it are dropped
-too); a larger size adds a hole that reads as zeros, never old bytes. NFSv4.2 `DEALLOCATE` (SMB `FSCTL_SET_ZERO_DATA`) punches a hole
-without changing the size. `ALLOCATE` grows the size to the end of the range with a hole; PepperX does not reserve storage ahead of
-writes, so a later write can still fail for lack of space. `SEEK` finds data and holes in the piece list and the controller's buffered
-writes; an object stored as one extent or inline is all data, and the end of an object is a hole.
+too); a larger size adds a hole that reads as zeros, never old bytes. PepperX does not reserve storage ahead of
+writes, so a later write can still fail for lack of space. Clients cannot punch a hole into existing data or ask where the holes are:
+NFSv4.2 `DEALLOCATE`, `ALLOCATE`, and `SEEK` are answered `NFS4ERR_NOTSUPP`, and SMB `FSCTL_SET_ZERO_DATA` is refused. The file data
+service has these operations, but no protocol calls them yet.
 
 **Compaction.** Small range writes leave an object with many small pieces. Each controller's compactor queues an object when a
 range commit leaves it as a piece list, waits until nothing has written it for `Files.WriteBackMaxAgeMs`, then rewrites each window of
@@ -783,10 +786,10 @@ full-object checksum over its bytes (the node's default checksum, or a `FULL_OBJ
 compute it. A part copied with `UploadPartCopy`, a part uploaded before 0.7.0, and every part in Memory mode is a staged blob, and an
 upload with any such part is assembled by copying, as before.
 
-**Server-side copy and clone.** NFS `COPY` and `CLONE` and SMB copychunk within a container commit pieces that name the source
+**Server-side copy.** SMB copychunk within a container commits pieces that name the source
 range's data extents (an object stored as one extent is referenced as one piece); holes in the source range stay holes, and nothing is
-copied except an inline source's few bytes. Both objects' buffered writes are committed first. Across containers `COPY` moves the
-bytes and `CLONE` is refused (NFS `NFS4ERR_XDEV`). S3 `CopyObject` within a bucket does the same when no checksum has to be computed
+copied except an inline source's few bytes. Both objects' buffered writes are committed first. NFSv4.2 `COPY` and `CLONE` are answered
+`NFS4ERR_NOTSUPP`, and the Linux client then copies by reading and writing. S3 `CopyObject` within a bucket does the same when no checksum has to be computed
 over the copied bytes and the source has an MD5: the copy keeps the source's MD5 and SHA-256, so its ETag is what a byte copy would
 report. A referenced extent stays until no version of any object names it. Container clones (F23) remain full copies.
 
@@ -1005,6 +1008,7 @@ stopped, and the old files stay until you delete them. [OPERATIONS.md](OPERATION
 ## See also
 
 - [REST_API.md](REST_API.md#storage): every storage route of a controller
+- [MULTIPROTOCOL_STORAGE_LAYOUT.md](MULTIPROTOCOL_STORAGE_LAYOUT.md): what each protocol's writes and reads do to rows and files, step by step
 - [STORAGE_NODE_API.md](STORAGE_NODE_API.md): the internal API of a storage node
 - [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md): controllers behind a load balancer
 - [TELEMETRY.md](TELEMETRY.md): metrics, dashboards, and alerts

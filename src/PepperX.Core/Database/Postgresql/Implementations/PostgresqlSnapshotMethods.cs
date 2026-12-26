@@ -562,30 +562,101 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
                 }
 
-                foreach (Extent extent in extents)
-                {
-                    bool exists;
-                    await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.ExtentExists, connection, tx))
-                    {
-                        cmd.Parameters.AddWithValue("eid", extent.Id);
-                        object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
-                        exists = value != null && value != DBNull.Value;
-                    }
-                    if (exists) continue;
-                    await PostgresqlExtentMethods.InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
-                    inserted++;
-                }
-
-                for (int i = 0; i < entries.Count; i += 500)
-                {
-                    List<BackupObjectRecord> batch = new List<BackupObjectRecord>();
-                    for (int j = i; j < Math.Min(entries.Count, i + 500); j++) batch.Add(entries[j]);
-                    await InsertEntriesAsync(connection, tx, snapshot.Id, batch, token).ConfigureAwait(false);
-                }
-                await RegisterFoldersAsync(connection, tx, snapshot, entries, token).ConfigureAwait(false);
+                inserted = await InsertRegisteredAsync(connection, tx, snapshot, extents, entries, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
             }
             return inserted;
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> AddEntriesAsync(Snapshot snapshot, IReadOnlyList<Extent> extents, IReadOnlyList<BackupObjectRecord> entries, CancellationToken token = default)
+        {
+            if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+            if (extents == null) throw new ArgumentNullException(nameof(extents));
+            if (entries == null) throw new ArgumentNullException(nameof(entries));
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.LockRegistered, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("id", snapshot.Id);
+                    if (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) == null) return false;
+                }
+                await InsertRegisteredAsync(connection, tx, snapshot, extents, entries, token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+            return true;
+        }
+
+        /// <inheritdoc />
+        public async Task AddContentAsync(IReadOnlyList<BackupObjectRecord> records, CancellationToken token = default)
+        {
+            if (records == null) throw new ArgumentNullException(nameof(records));
+            // The names of a hard-linked file have a record each and one version row.
+            Dictionary<string, List<BackupObjectRecord>> wanted = new Dictionary<string, List<BackupObjectRecord>>(StringComparer.Ordinal);
+            foreach (BackupObjectRecord record in records)
+            {
+                if (record.IsDeleteMarker || String.IsNullOrEmpty(record.ExtentId)) continue;
+                if (record.ContentForm != ContentFormEnum.Inline && record.ContentForm != ContentFormEnum.Pieces) continue;
+                if (!wanted.TryGetValue(record.ExtentId, out List<BackupObjectRecord>? same)) wanted[record.ExtentId] = same = new List<BackupObjectRecord>();
+                same.Add(record);
+            }
+            if (wanted.Count == 0) return;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.ContentOfVersions))
+            {
+                cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = new List<string>(wanted.Keys).ToArray() });
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        bool isInline = (ContentFormEnum)reader.GetInt16(1) == ContentFormEnum.Inline;
+                        byte[] content = isInline && !reader.IsDBNull(2) ? (byte[])reader.GetValue(2) : Array.Empty<byte>();
+                        // A list without pieces is a file that is one hole.
+                        List<BackupPieceRecord> pieces = new List<BackupPieceRecord>();
+                        foreach (BackupObjectRecord record in wanted[reader.GetString(0)])
+                        {
+                            if (isInline) record.InlineContent = content;
+                            else record.Pieces = pieces;
+                        }
+                    }
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                        wanted[reader.GetString(7)][0].Pieces?.Add(BackupPieceRecord.From(ContentPieceQueries.Read(reader)));
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public Task<IReadOnlyList<string>> ListOldManifestsAsync(string? after, int limit, CancellationToken token = default)
+        {
+            return ListIdsAsync(SnapshotQueries.OldManifests, cmd =>
+            {
+                cmd.Parameters.Add(Varchar("after", after));
+                cmd.Parameters.AddWithValue("limit", Math.Max(1, limit));
+            }, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> IsOldManifestCompleteAsync(string id, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.OldManifestComplete))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                return await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is true;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task MarkManifestAsync(string id, string? location, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(id)) throw new ArgumentNullException(nameof(id));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(SnapshotQueries.MarkManifest))
+            {
+                cmd.Parameters.AddWithValue("id", id);
+                cmd.Parameters.Add(Text("loc", location));
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
         }
 
         /// <inheritdoc />
@@ -1291,6 +1362,43 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
             foreach (long id in single) names.Remove(id);
             return names;
+        }
+
+        private static async Task<int> InsertRegisteredAsync(NpgsqlConnection connection, NpgsqlTransaction tx, Snapshot snapshot, IReadOnlyList<Extent> extents, IReadOnlyList<BackupObjectRecord> entries, CancellationToken token)
+        {
+            int inserted = 0;
+            foreach (Extent extent in extents)
+            {
+                bool exists;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(BackupQueries.ExtentExists, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("eid", extent.Id);
+                    object? value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    exists = value != null && value != DBNull.Value;
+                }
+                if (exists) continue;
+                await PostgresqlExtentMethods.InsertExtentAsync(connection, tx, extent, token).ConfigureAwait(false);
+                inserted++;
+            }
+
+            for (int i = 0; i < entries.Count; i += 500)
+            {
+                List<BackupObjectRecord> batch = new List<BackupObjectRecord>();
+                for (int j = i; j < Math.Min(entries.Count, i + 500); j++) batch.Add(entries[j]);
+                await InsertEntriesAsync(connection, tx, snapshot.Id, batch, token).ConfigureAwait(false);
+            }
+            await RegisterFoldersAsync(connection, tx, snapshot, entries, token).ConfigureAwait(false);
+            long highest = 0;
+            foreach (BackupObjectRecord entry in entries) highest = Math.Max(highest, entry.ObjectId);
+            if (highest > 0)
+            {
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.AdvanceObjectIds, connection, tx))
+                {
+                    cmd.Parameters.AddWithValue("n", highest);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+            }
+            return inserted;
         }
 
         internal static async Task InsertEntriesAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string snapshotId, List<BackupObjectRecord> records, CancellationToken token)

@@ -129,6 +129,11 @@ namespace PepperX.Core.Jobs
         public const string SnapshotMaintenance = "SnapshotMaintenance";
 
         /// <summary>
+        /// Writes the manifests of snapshots that have none in the current format, once each.
+        /// </summary>
+        public const string SnapshotManifests = "SnapshotManifests";
+
+        /// <summary>
         /// Deletes the object versions and delete markers that containers' retention settings no longer keep.
         /// </summary>
         public const string VersionRetention = "VersionRetention";

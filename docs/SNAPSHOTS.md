@@ -643,8 +643,9 @@ maintenance marks it `Failed`.
 
 When a Durable snapshot becomes `Ready`, its entries are written to a **manifest**: a JSON file stored through the storage
 driver as a system extent in the `_system` namespace, under the default protection policy, beside the container and
-function manifests. Deleting the snapshot deletes its manifest. A manifest that cannot be written is logged as a warning;
-the snapshot is usable without it, but a rebuild would not bring it back.
+function manifests. It has everything the entries need: keys, attributes, the pieces of files that were written in place, and inline
+content. Deleting the snapshot deletes its manifest. A manifest that cannot be written is logged as a warning; the snapshot is usable
+without it, but a rebuild would not bring it back. The `SnapshotManifests` [job](JOBS.md) tries again every 300 seconds.
 
 A rebuild of the database from the storage nodes (`rehydrate --mode Rebuild`, [STORAGE.md](STORAGE.md)) restores the live
 objects first and then registers every snapshot whose manifest it finds and the database does not know:
@@ -652,15 +653,29 @@ objects first and then registers every snapshot whose manifest it finds and the 
 - an entry whose file a restored live object already has shares that object's file;
 - an entry whose file only snapshots needed gets a `Retained` row again, and the file leaves the report's unreferenced
   count;
-- an entry whose file is missing from storage is left out, with a warning in the log;
+- an entry that was a file written in place gets its version row and its pieces again, so it has the same content, holes, size,
+  attributes, names, and entity tag. Data extents that only the snapshot needs get a row too, so no cleanup removes them while the
+  snapshot is there, and they are freed after it is deleted;
+- an entry whose data is missing from storage is left out, counted, and named in the report;
 - the snapshot comes back `Ready`, with its name, kind, instant, counts, and expiry.
 
-The report counts them in `SnapshotsRestored`, and a manifest that cannot be registered adds a line to `Drift`. A second
-rebuild registers nothing twice. A file only a snapshot holds is never brought back as a live object, because the
+The report counts the snapshots in `SnapshotsRestored`, and a manifest that cannot be registered adds a line to `Drift`. What a
+snapshot did not get back is counted in `SnapshotObjectsMissing`, and `Drift` has a line for each, up to 1000, with the snapshot, the
+key, and the reason. When the data returns to storage, for example with a storage node that was away, run `Repair`: it adds the
+objects to the snapshot and counts them in `SnapshotObjectsAdded`. A second rebuild registers nothing twice. A file only a snapshot holds is never brought back as a live object, because the
 reclaimer marked it as no longer live when it stopped being one.
 
 What a rebuild does **not** restore: schedules and clone records (lineage) live only in PostgreSQL; `ExclusiveBytes` is
 recomputed later. A clone needs nothing: it is an ordinary container with its own files, rebuilt like any other.
+
+**Manifests of earlier builds.** Manifests of 0.6.0 and of earlier builds of 0.7.0 do not have the pieces of files, so a rebuild left those files
+out. Such manifests can still be read. For a file they name without its pieces, a rebuild looks in the object manifests, which have the
+pieces until a checkpoint written after the file changed retires them. What it does not find there is counted and named as above. The
+`SnapshotManifests` job writes old manifests again from the database, once each, and then nothing is missing. While it writes one, a
+request to delete that snapshot answers `409 SnapshotInUse`; repeat it a moment later.
+
+An earlier build that rebuilds from a new manifest registers the snapshot, leaves out the files that were written in place, and logs a
+warning for each. It does not stop, and it does not give them wrong content. Rebuild with this version instead.
 
 Memory-mode snapshots have no manifest and are lost when the process stops.
 
@@ -760,6 +775,14 @@ Schema migrations 20 (the snapshot tables) and 21 (their search catalogs) are ad
 
 Migration 44 records which folders each snapshot holds, for NFS and SMB. For snapshots taken before it, that is the root folder and
 folders that were made explicitly.
+
+Migration 46 records which snapshots have a complete manifest. After the upgrade the `SnapshotManifests` job goes through all
+snapshots once: it writes the manifests that lack pieces, and only marks the others, among them all string and structured-value
+snapshots of 0.6.0 that have a manifest. Nothing has to be done for it. The job first runs within
+five minutes of the start, and `GET /v1.0/admin/jobs?kind=SnapshotManifests` shows it; a run that found nothing to do is removed after
+an hour. Until it has gone through all snapshots, a rebuild can miss files of old ones. A manifest that cannot be written is tried again
+every 300 seconds, with the warning `could not bring the manifest of snapshot ... up to date` in the log each time.
+The manifests of snapshots that a controller of an earlier version takes during a rolling upgrade are written again too.
 
 ---
 

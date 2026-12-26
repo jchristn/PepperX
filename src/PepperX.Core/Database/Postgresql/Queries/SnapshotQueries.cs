@@ -204,7 +204,47 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// </summary>
         internal const string Complete =
             "UPDATE snapshots SET state = 'Ready', as_of_utc = @asof, completed_utc = now(), object_count = @oc, version_count = @vc, total_bytes = @tb, capture_stall_ms = @stall, " +
-            "manifest_location = @loc, last_update_utc = now() WHERE id = @id AND state = 'Capturing' RETURNING " + Columns + ";";
+            "manifest_location = @loc, manifest_format = CASE WHEN @loc::text IS NULL THEN 0 ELSE 2 END, last_update_utc = now() WHERE id = @id AND state = 'Capturing' RETURNING " + Columns + ";";
+
+        /// <summary>
+        /// Ready snapshots whose manifest is missing or of the first format (migration 46). Parameters <c>@after</c> (nullable),
+        /// <c>@limit</c>.
+        /// </summary>
+        internal const string OldManifests =
+            "SELECT id FROM snapshots WHERE state = 'Ready' AND manifest_format < 2 AND (@after::varchar IS NULL OR id > @after) ORDER BY id LIMIT @limit;";
+
+        /// <summary>
+        /// Whether a manifest of the first format says all there is to say about a snapshot. Parameter <c>@id</c>.
+        /// </summary>
+        internal const string OldManifestComplete =
+            "SELECT EXISTS (SELECT 1 FROM snapshots WHERE id = @id AND manifest_location IS NOT NULL) " +
+            "AND NOT EXISTS (SELECT 1 FROM snapshot_entries WHERE snapshot_id = @id AND record->>'ContentForm' IN ('Pieces', 'Inline'));";
+
+        /// <summary>
+        /// Record a manifest of the current format. Parameters <c>@id</c>, <c>@loc</c> (nullable: keep).
+        /// </summary>
+        internal const string MarkManifest =
+            "UPDATE snapshots SET manifest_format = 2, manifest_location = COALESCE(@loc, manifest_location) WHERE id = @id;";
+
+        /// <summary>
+        /// Keep a snapshot's row until the transaction ends; no row when the snapshot is gone. Parameter <c>@id</c>.
+        /// </summary>
+        internal const string LockRegistered = "SELECT 1 FROM snapshots WHERE id = @id AND state = 'Ready' FOR KEY SHARE;";
+
+        /// <summary>
+        /// Keep new objects from taking an object ID that a registered entry has. Parameter <c>@n</c>.
+        /// </summary>
+        internal const string AdvanceObjectIds = "SELECT setval('object_id_seq', @n) FROM object_id_seq s WHERE s.last_value < @n;";
+
+        /// <summary>
+        /// The content of versions that is not a file of their own: inline bytes, and piece by piece the lists. Parameter
+        /// <c>@ids</c>.
+        /// </summary>
+        internal const string ContentOfVersions =
+            "SELECT id, content_form, inline_content FROM extents WHERE id = ANY(@ids) AND content_form IN (1, 2); " +
+            "SELECT p.object_offset, p.length, p.extent_id, p.extent_offset, p.crc32c, x.storage_driver, COALESCE(f.storage_location, x.storage_location), p.version_row_id " +
+            "FROM content_pieces p JOIN extents x ON x.id = p.extent_id LEFT JOIN extents f ON f.id = x.file_extent_id " +
+            "WHERE p.version_row_id = ANY(@ids) ORDER BY p.version_row_id, p.piece_index;";
 
         /// <summary>
         /// Mark failed, unless the capture has completed.

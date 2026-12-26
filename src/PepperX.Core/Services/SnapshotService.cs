@@ -93,9 +93,13 @@ namespace PepperX.Core.Services
         private readonly ServiceJobHandler _RestoreJobs;
         private readonly ServiceJobHandler _ScheduleJobs;
         private readonly ServiceJobHandler _DeleteJobs;
+        private readonly PassJobHandler _ManifestJobs;
         private readonly bool _IsMemory;
         private readonly ConcurrentDictionary<string, string> _CopyingFrom = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         private const int _MaxRollbackChanges = 1000;
+        private const int _ManifestBatch = 100;
+        private const int _ManifestContentBatch = 100;
+        private const int _ManifestPassSeconds = 300;
         private readonly ConcurrentDictionary<SnapshotUse, string> _InUse = new ConcurrentDictionary<SnapshotUse, string>();
 
         private SnapshotSettings _Settings => _AllSettings.Snapshots;
@@ -142,6 +146,16 @@ namespace PepperX.Core.Services
             _DeleteJobs = new ServiceJobHandler(
                 new JobKindInfo { Kind = JobKinds.SnapshotDelete, Description = "Frees the manifest and extents of a deleted snapshot.", Unit = "extents" },
                 _ => _WorkersPerKind, (context, ct) => RunDeleteStepAsync(context, null, ct));
+            _ManifestJobs = new PassJobHandler(JobKinds.SnapshotManifests, "snapshot-manifests", "Writes the manifests of snapshots that have none in the current format, once each.", "snapshots",
+                _ => _ManifestPassSeconds, _ => true, async (context, ct) =>
+                {
+                    await WriteOldManifestsAsync(async count =>
+                    {
+                        await context.ReportAsync(count, null, 0, ct).ConfigureAwait(false);
+                        await context.CheckpointAsync("snapshot-manifest").ConfigureAwait(false);
+                    }, ct).ConfigureAwait(false);
+                    return JobStepResult.Done(0);
+                });
             _RollbackJobs = new ServiceJobHandler(
                 new JobKindInfo { Kind = JobKinds.SnapshotRollback, Description = "Makes a container match one of its snapshots.", Unit = "keys", Retryable = false },
                 _ => _WorkersPerKind, RunRollbackStepAsync);
@@ -157,7 +171,11 @@ namespace PepperX.Core.Services
                 _Jobs.RegisterOnce(_CloneJobs);
                 _Jobs.RegisterOnce(_RollbackJobs);
                 _Jobs.RegisterOnce(_RestoreJobs);
-                if (!_IsMemory) _Jobs.RegisterOnce(_DeleteJobs);
+                if (!_IsMemory)
+                {
+                    _Jobs.RegisterOnce(_DeleteJobs);
+                    _Jobs.RegisterOnce(_ManifestJobs);
+                }
             }
         }
 
@@ -356,11 +374,13 @@ namespace PepperX.Core.Services
             snapshot.CaptureStallMs = Math.Round(captured.StallMs, 3);
 
             // A Memory-mode snapshot does not outlive the process, so it has no manifest to rebuild from.
-            string? manifest = _IsMemory ? null : await WriteManifestAsync(snapshot, catalogJson, token).ConfigureAwait(false);
+            string? manifest = _IsMemory ? null : await WriteManifestAsync(snapshot, catalogJson, null, token).ConfigureAwait(false);
             Snapshot? ready = await methods.CompleteAsync(snapshot, manifest, token).ConfigureAwait(false);
             if (captured.Released.Count > 0) await _Deletes.Reclaimer.ReclaimManyAsync(captured.Released, token).ConfigureAwait(false);
             if (ready == null)
             {
+                // A rebuild would bring the snapshot back from it.
+                if (manifest != null) await _Storage.DeleteSnapshotManifestAsync(snapshot.Id, CancellationToken.None).ConfigureAwait(false);
                 Snapshot? now = await methods.ReadAsync(snapshot.Id, token).ConfigureAwait(false);
                 if (now != null)
                 {
@@ -1104,6 +1124,8 @@ namespace PepperX.Core.Services
             {
                 IReadOnlyList<Extent> released = await methods.FailAsync(id, "The node taking it stopped; delete it and take another.", token).ConfigureAwait(false);
                 await _Deletes.Reclaimer.ReclaimManyAsync(released, token).ConfigureAwait(false);
+                // Its node may have stopped between the manifest and the end of the capture; a rebuild would bring the snapshot back from it.
+                await _Storage.DeleteSnapshotManifestAsync(id, token).ConfigureAwait(false);
                 _Logging?.Warn(_Header + "failed stale capture " + id);
             }
 
@@ -1210,80 +1232,44 @@ namespace PepperX.Core.Services
         {
             if (db == null) throw new ArgumentNullException(nameof(db));
             if (storage == null) throw new ArgumentNullException(nameof(storage));
-            SnapshotRegistration result = new SnapshotRegistration();
-            ISnapshotMethods? methods = db.Snapshots;
-            if (methods == null) return result;
-            PepperXSerializer serializer = new PepperXSerializer();
-            IReadOnlyList<string> ids = await storage.ListSnapshotManifestsAsync(token).ConfigureAwait(false);
-            foreach (string id in ids)
+            return db.Snapshots == null ? new SnapshotRegistration() : await new SnapshotRegistrar(db, db.Snapshots, storage, logging).RunAsync(token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Write the manifests of snapshots that have none in the current format: those taken before manifests had the pieces of files,
+        /// those an older controller took, and those whose manifest could not be written. Each is written once; a snapshot whose
+        /// manifest needs nothing more is only marked. What fails stays for the next pass.
+        /// </summary>
+        /// <param name="report">Called with the number of snapshots handled since the last call, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Snapshots handled.</returns>
+        public async Task<int> WriteOldManifestsAsync(Func<int, Task>? report, CancellationToken token = default)
+        {
+            ISnapshotMethods? methods = _Methods;
+            if (methods == null || _IsMemory) return 0;
+            int handled = 0;
+            string? after = null;
+            while (true)
             {
-                token.ThrowIfCancellationRequested();
-                if (await methods.ReadAsync(id, token).ConfigureAwait(false) != null) continue;
-                try
+                IReadOnlyList<string> ids = await methods.ListOldManifestsAsync(after, _ManifestBatch, token).ConfigureAwait(false);
+                if (ids.Count == 0) return handled;
+                foreach (string id in ids)
                 {
-                    SnapshotManifest? manifest = await ReadManifestAsync(storage, serializer, id, token).ConfigureAwait(false);
-                    if (manifest == null || manifest.Snapshot == null) continue;
-                    Dictionary<string, Extent> extents = new Dictionary<string, Extent>(StringComparer.Ordinal);
-                    List<BackupObjectRecord> entries = new List<BackupObjectRecord>();
-                    foreach (BackupObjectRecord obj in manifest.Objects)
+                    token.ThrowIfCancellationRequested();
+                    after = id;
+                    try
                     {
-                        if (obj.IsDeleteMarker)
-                        {
-                            entries.Add(obj);
-                            continue;
-                        }
-                        string fileId = String.IsNullOrEmpty(obj.FileExtentId) ? obj.ExtentId : obj.FileExtentId;
-                        if (String.IsNullOrEmpty(fileId)) continue;
-                        IExtentStorageDriver driver = obj.StorageDriver.HasValue ? storage.For(obj.StorageDriver.Value) : storage;
-                        if (!extents.ContainsKey(fileId))
-                        {
-                            if (!await driver.ExistsAsync(obj.StorageLocation, token).ConfigureAwait(false))
-                            {
-                                logging?.Warn(_Header + "snapshot " + id + ": the file of key '" + RedisKeyCodec.Display(obj.Key) + "' is missing from storage; it is left out");
-                                continue;
-                            }
-                            extents[fileId] = new Extent
-                            {
-                                Id = fileId,
-                                ContainerId = obj.ContainerId,
-                                Key = obj.Key,
-                                State = ExtentStateEnum.Retained,
-                                SizeBytes = obj.FileBytes,
-                                Sha256 = obj.Sha256,
-                                Md5 = obj.ValueType == ValueTypeEnum.String ? obj.Md5 : null,
-                                Etag = obj.Etag,
-                                ContentType = obj.ContentType,
-                                StorageDriver = driver.Type,
-                                StorageLocation = obj.StorageLocation,
-                                HasMetadataObject = obj.HasMetadataObject,
-                                CreatedUtc = obj.CreatedUtc,
-                                ValueType = obj.ValueType,
-                                Version = obj.Version,
-                                SourceExtentId = obj.LiveExtentId,
-                                Attributes = obj.ValueType == ValueTypeEnum.String ? ObjectAttributes.CloneOrNull(obj.Attributes) : null
-                            };
-                        }
-                        // The entry references the row that owns the file, the only one a rebuild is sure to have.
-                        obj.ExtentId = fileId;
-                        obj.FileExtentId = fileId;
-                        entries.Add(obj);
+                        if (!await WriteOldManifestAsync(methods, id, token).ConfigureAwait(false)) continue;
                     }
-                    Snapshot snapshot = manifest.Snapshot;
-                    snapshot.State = SnapshotStateEnum.Ready;
-                    await methods.RegisterAsync(snapshot, new List<Extent>(extents.Values), entries, token).ConfigureAwait(false);
-                    if (manifest.SearchCatalog != null && !manifest.SearchCatalog.IsEmpty)
-                        await methods.WriteSearchCatalogAsync(snapshot.Id, serializer.SerializeJson(manifest.SearchCatalog), token).ConfigureAwait(false);
-                    result.Snapshots++;
-                    foreach (Extent extent in extents.Values) result.Extents[extent.Id] = extent.SizeBytes;
-                    logging?.Info(_Header + "registered snapshot " + id + " (" + snapshot.Name + ") of container '" + snapshot.ContainerName + "' from its manifest");
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    result.Failed++;
-                    logging?.Warn(_Header + "could not register snapshot " + id + " from its manifest: " + ex.Message);
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _Logging?.Warn(_Header + "could not bring the manifest of snapshot " + id + " up to date; it is tried again: " + ex.Message);
+                        continue;
+                    }
+                    handled++;
+                    if (report != null) await report(1).ConfigureAwait(false);
                 }
             }
-            return result;
         }
 
         #endregion
@@ -2158,7 +2144,44 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task<string?> WriteManifestAsync(Snapshot snapshot, string? catalogJson, CancellationToken token)
+        // True when the snapshot was handled; false when it is gone or its manifest could not be written.
+        private async Task<bool> WriteOldManifestAsync(ISnapshotMethods methods, string id, CancellationToken token)
+        {
+            // Held, so that a delete cannot remove the manifest just before it is written again: a rebuild would bring the snapshot back.
+            if (_HoldSlots != null) await _HoldSlots.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                await using (IAsyncDisposable hold = await methods.HoldAsync(id, token).ConfigureAwait(false))
+                {
+                    Snapshot? snapshot = await methods.ReadAsync(id, token).ConfigureAwait(false);
+                    if (snapshot == null || snapshot.State != SnapshotStateEnum.Ready) return false;
+                    if (await methods.IsOldManifestCompleteAsync(id, token).ConfigureAwait(false))
+                    {
+                        await methods.MarkManifestAsync(id, null, token).ConfigureAwait(false);
+                        return true;
+                    }
+
+                    // An earlier rebuild may have left objects out; the manifest in storage is all that still names them.
+                    List<BackupObjectRecord>? absent = null;
+                    if (await SnapshotRegistrar.IsShortAsync(methods, snapshot, token).ConfigureAwait(false))
+                    {
+                        SnapshotManifest? earlier = await SnapshotRegistrar.ReadManifestAsync(_Storage, _Serializer, id, token).ConfigureAwait(false);
+                        if (earlier != null) absent = await SnapshotRegistrar.AbsentAsync(methods, id, earlier.Objects, token).ConfigureAwait(false);
+                    }
+                    string? catalog = await methods.ReadSearchCatalogAsync(id, token).ConfigureAwait(false);
+                    string? location = await WriteManifestAsync(snapshot, catalog, absent, token).ConfigureAwait(false);
+                    if (location == null) return false;
+                    await methods.MarkManifestAsync(id, location, token).ConfigureAwait(false);
+                    return true;
+                }
+            }
+            finally
+            {
+                _HoldSlots?.Release();
+            }
+        }
+
+        private async Task<string?> WriteManifestAsync(Snapshot snapshot, string? catalogJson, IReadOnlyList<BackupObjectRecord>? also, CancellationToken token)
         {
             ISnapshotMethods methods = RequireMethods();
             string temp = Path.Combine(Path.GetTempPath(), "pepperx-" + snapshot.Id + "-" + Guid.NewGuid().ToString("N") + ".manifest");
@@ -2169,7 +2192,7 @@ namespace PepperX.Core.Services
                     await using (StreamWriter writer = new StreamWriter(file, new UTF8Encoding(false), 81920, true))
                     {
                         Snapshot copy = CloneForManifest(snapshot);
-                        await writer.WriteAsync("{\"FormatVersion\":1,\"Snapshot\":").ConfigureAwait(false);
+                        await writer.WriteAsync("{\"FormatVersion\":" + SnapshotManifest.CurrentFormat + ",\"Snapshot\":").ConfigureAwait(false);
                         await writer.WriteAsync(_Serializer.SerializeJson(copy) ?? "{}").ConfigureAwait(false);
                         if (catalogJson != null)
                         {
@@ -2184,16 +2207,29 @@ namespace PepperX.Core.Services
                         {
                             List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, null, afterKey, afterSeq, 1000, token).ConfigureAwait(false);
                             if (batch.Count == 0) break;
-                            foreach (BackupObjectRecord record in batch)
+                            // A file can have many pieces, so the content of a few objects at a time is in memory.
+                            for (int at = 0; at < batch.Count; at += _ManifestContentBatch)
                             {
-                                if (!first) await writer.WriteAsync(",").ConfigureAwait(false);
-                                first = false;
-                                await writer.WriteAsync(_Serializer.SerializeJson(record) ?? "{}").ConfigureAwait(false);
+                                List<BackupObjectRecord> some = batch.GetRange(at, Math.Min(_ManifestContentBatch, batch.Count - at));
+                                await methods.AddContentAsync(some, token).ConfigureAwait(false);
+                                foreach (BackupObjectRecord record in some)
+                                {
+                                    if (!first) await writer.WriteAsync(",").ConfigureAwait(false);
+                                    first = false;
+                                    await writer.WriteAsync(_Serializer.SerializeJson(record) ?? "{}").ConfigureAwait(false);
+                                    record.Pieces = null;
+                                }
                             }
                             BackupObjectRecord last = batch[batch.Count - 1];
                             afterKey = last.Key;
                             afterSeq = last.VersionSequence;
                             if (batch.Count < 1000) break;
+                        }
+                        foreach (BackupObjectRecord record in also ?? Array.Empty<BackupObjectRecord>())
+                        {
+                            if (!first) await writer.WriteAsync(",").ConfigureAwait(false);
+                            first = false;
+                            await writer.WriteAsync(_Serializer.SerializeJson(record) ?? "{}").ConfigureAwait(false);
                         }
                         await writer.WriteAsync("]}").ConfigureAwait(false);
                         await writer.FlushAsync(token).ConfigureAwait(false);
@@ -2223,7 +2259,7 @@ namespace PepperX.Core.Services
                 Kind = s.Kind,
                 NodeId = s.NodeId,
                 AsOfUtc = s.AsOfUtc,
-                CompletedUtc = DateTime.UtcNow,
+                CompletedUtc = s.CompletedUtc ?? DateTime.UtcNow,
                 ExpiresUtc = s.ExpiresUtc,
                 ObjectCount = s.ObjectCount,
                 VersionCount = s.VersionCount,
@@ -2233,18 +2269,6 @@ namespace PepperX.Core.Services
                 CreatedUtc = s.CreatedUtc,
                 LastUpdateUtc = DateTime.UtcNow
             };
-        }
-
-        private static async Task<SnapshotManifest?> ReadManifestAsync(IExtentStorageDriver storage, PepperXSerializer serializer, string id, CancellationToken token)
-        {
-            Stream? stream = await storage.OpenSnapshotManifestAsync(id, token).ConfigureAwait(false);
-            if (stream == null) return null;
-            await using (stream.ConfigureAwait(false))
-            using (MemoryStream ms = new MemoryStream())
-            {
-                await stream.CopyToAsync(ms, token).ConfigureAwait(false);
-                return serializer.DeserializeJson<SnapshotManifest>(ms.ToArray());
-            }
         }
 
         private void Publish(ObjectEventTypeEnum type, string containerId, string containerName, string snapshotId, string? name, long? bytes)
@@ -2500,6 +2524,13 @@ namespace PepperX.Core.Services
     /// </summary>
     public sealed class SnapshotManifest
     {
+        /// <summary>
+        /// The format that is written: 2 has <see cref="BackupObjectRecord.Pieces"/> of piece-list objects and
+        /// <see cref="BackupObjectRecord.InlineContent"/>, which 1 did not. A build that knows only 1 reads the rest and leaves those
+        /// objects out.
+        /// </summary>
+        public const int CurrentFormat = 2;
+
         /// <summary>
         /// Format version.
         /// </summary>

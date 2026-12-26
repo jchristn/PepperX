@@ -159,12 +159,32 @@ namespace PepperX.Core.Models
         /// <summary>
         /// UTC creation time of the object.
         /// </summary>
-        public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+        public DateTime CreatedUtc
+        {
+            get
+            {
+                return _CreatedUtc;
+            }
+            set
+            {
+                _CreatedUtc = ObjectExpiry.ToUtc(value);
+            }
+        }
 
         /// <summary>
         /// Absolute UTC expiry, or null.
         /// </summary>
-        public DateTime? ExpiresUtc { get; set; } = null;
+        public DateTime? ExpiresUtc
+        {
+            get
+            {
+                return _ExpiresUtc;
+            }
+            set
+            {
+                _ExpiresUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
 
         /// <summary>
         /// The key's change counter when the backup was taken.
@@ -211,7 +231,17 @@ namespace PepperX.Core.Models
         /// <summary>
         /// Object versioning (V5): UTC time a noncurrent version became noncurrent, or null.
         /// </summary>
-        public DateTime? NoncurrentSinceUtc { get; set; } = null;
+        public DateTime? NoncurrentSinceUtc
+        {
+            get
+            {
+                return _NoncurrentSinceUtc;
+            }
+            set
+            {
+                _NoncurrentSinceUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
 
         /// <summary>
         /// The object's user metadata, content headers, checksum, and part layout (S06) when the backup was taken, or
@@ -301,6 +331,11 @@ namespace PepperX.Core.Models
 
         private string _Key = String.Empty;
         private string? _KeyBase64 = null;
+
+        // JSON is read with local times. They are kept as UTC, or writing them again would move them by the offset of the zone.
+        private DateTime _CreatedUtc = DateTime.UtcNow;
+        private DateTime? _ExpiresUtc = null;
+        private DateTime? _NoncurrentSinceUtc = null;
         private List<string> _Labels = new List<string>();
         private Dictionary<string, string> _Tags = new Dictionary<string, string>();
 

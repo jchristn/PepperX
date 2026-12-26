@@ -264,6 +264,22 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<List<string>> EndManifestWaitsAsync(string containerId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            List<string> ids = new List<string>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(ExtentReferenceQueries.EndWaits))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false)) ids.Add(reader.GetString(0));
+                }
+            }
+            return ids;
+        }
+
+        /// <inheritdoc />
         public async Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> markFile, CancellationToken token = default)
         {
             if (extentIds == null) throw new ArgumentNullException(nameof(extentIds));
@@ -291,10 +307,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         while (await reader.ReadAsync(token).ConfigureAwait(false)) shared.Add(reader.GetString(0));
                     }
                 }
-                foreach (Extent row in rows)
-                {
-                    if (!shared.Contains(row.Id)) await markFile(row, token).ConfigureAwait(false);
-                }
+                rows.RemoveAll(row => shared.Contains(row.Id));
+                ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FileParallelism, CancellationToken = token };
+                await Parallel.ForEachAsync(rows, options, async (row, ct) => await markFile(row, ct).ConfigureAwait(false)).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
             }
         }
@@ -388,14 +403,21 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
             }
 
+            return await ReleaseRetainedAsync(ids, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<Extent>> ReleaseRetainedAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default)
+        {
+            if (extentIds == null) throw new ArgumentNullException(nameof(extentIds));
             List<Extent> released = new List<Extent>();
-            if (ids.Count == 0) return released;
+            if (extentIds.Count == 0) return released;
 
             // The release re-checks the references in the same statement, so a reference added since the scan
             // keeps the extent retained.
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(BackupQueries.ReleaseRetainedManyReturning + PostgresqlExtentMethods.Columns + ";"))
             {
-                cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = ids.ToArray() });
+                cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = new List<string>(extentIds).ToArray() });
                 await ReadExtentsAsync(cmd, released, token).ConfigureAwait(false);
             }
             return released;

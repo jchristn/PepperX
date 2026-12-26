@@ -2487,6 +2487,7 @@
       "BackupRetention": "Backup retention",
       "SnapshotSchedule": "Scheduled snapshot",
       "SnapshotMaintenance": "Snapshot maintenance",
+      "SnapshotManifests": "Snapshot manifests",
       "VersionRetention": "Version retention",
       "ManifestPass": "Manifest writing",
       "StructuredSnapshotPickup": "Structured value copies",

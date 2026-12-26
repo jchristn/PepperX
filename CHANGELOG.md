@@ -23,6 +23,11 @@ All notable changes to PepperX are documented here. The format follows
 - **Migration 45 (release of open files and locks) adds a table and a column and moves no data**: `fs_hold_releases`, and `client_name` on
   `fs_opens`. During a rolling upgrade a node or Warden that still runs the older version does not carry out releases for its clients:
   they stay `Pending`.
+- **Migration 46 (snapshot manifests with the pieces of files) adds a column, an index, a table (`manifest_waits`), and two triggers, and
+  moves no data.** The new
+  `SnapshotManifests` job then writes the manifests of existing snapshots that lack the pieces of files, once each and without anything
+  to do for an operator. It also queues a manifest record for each deleted version that only snapshots or backups keep. An earlier build
+  that rebuilds from a new manifest leaves those files out of the snapshot, as it did before.
 - **`.snapshot` is a special name over NFS** (`Nfs.SnapshotDirectory`, on by default): NFS clients cannot create it. An existing file or
   folder of that name stays as it is.
 - **Upgrade every controller before relying on locks between NFS and SMB.** A controller of an earlier version does not check the
@@ -95,6 +100,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **How every protocol's data is stored, read back, and protected** (FP26): `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` follows each kind of
+  write to its rows, pieces, manifest records, and shard files, with a worked example and what happens in each failure. The walkthroughs
+  can be repeated against a running node with `tests/files/storage-layout/run.sh`, which checks every fact.
 - **NFS and SMB in the Docker stacks** (FP18.1): `compose.yaml` and `compose.warden.yaml` have the ports, commented out, and variables that turn
   the protocols on (`PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED`, `WARDEN_NFS_ENABLED`, `WARDEN_SMB_ENABLED`, and others in `docker/.env`).
   Switchboard balances NFS by the client's address and SMB by the fewest connections, and passes the client's address on for NFS. The file
@@ -116,7 +124,7 @@ All notable changes to PepperX are documented here. The format follows
 - **All background work runs as jobs** (FP27, decision F27; [JOBS.md](docs/JOBS.md)). New kinds: `Backup`, `Restore`, `BackupDelete`,
   `Clone`, `SnapshotRollback`, `SnapshotRestore`, `SnapshotDelete`, `ContainerDelete`, `TombstoneSweep`, `ShardDelete`, `Compaction`, `StorageHealth`, `ClusterCleanup`,
   `HistoryPrune`, `MultipartExpiry`, `ExtentCleanup`, `UnreferencedFiles`, `BackupRetention`, `SnapshotSchedule`,
-  `SnapshotMaintenance`, `VersionRetention`, `ManifestPass`, `StructuredSnapshotPickup`, and `AnalyticsRetention`. When a controller
+  `SnapshotMaintenance`, `SnapshotManifests`, `VersionRetention`, `ManifestPass`, `StructuredSnapshotPickup`, and `AnalyticsRetention`. When a controller
   dies, another one finishes its work: a backup, a restore, a clone, a snapshot rollback, or a container delete goes on from where it was.
   Asking for a rollback again while its job is open waits for that job and takes no second safety snapshot (FP27.8). The routes, SDK
   methods, and dashboard pages of these features are unchanged and read their progress from the job.
@@ -533,6 +541,25 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **A rebuild from storage left files out of snapshots** (FP26). Every file that was a piece list when the snapshot was taken (written in
+  place over NFS, SMB, or the filesystem API, or completed from S3 parts), and every folder and symbolic link of that kind, was missing
+  from the restored snapshot, with only a line in the log. Manifests of snapshots now have the pieces, and the files come back with
+  content, holes, attributes, names, and entity tag. The report counts and names what a snapshot could not get back
+  (`SnapshotObjectsMissing`, also in the dashboard), and a later `Repair` adds it (`SnapshotObjectsAdded`).
+- **A rebuild from storage could make a deleted version live again when a snapshot still held it** (FP26).
+- **A rebuild could lose a file whose whole content had just been replaced** (FP26), by a write in place or a server-side copy: the old
+  content was destroyed before the manifest record of the new one was in storage. It stays until then now.
+- **A rebuild could lose a file that was replaced by renaming another one over it** (FP26), as many editors and `rsync` save, over every
+  protocol. The old content was destroyed while the manifest record of the new file was still queued (about 5 seconds), so a database
+  lost in that time took both. The old content now stays until the record is in storage. The same holds for content that a copy shares with a
+  file deleted since.
+- **The manifest of a capture that was given up stayed in storage** (FP26), and a rebuild brought the snapshot back.
+- **A database rebuild kept too little of a file changed in the last seconds before the loss** (FP26). Three faults:
+  a file whose first partial write was committed but whose manifest record was still queued came back missing instead of with its
+  content before that write, because the file under the new piece list was marked as replaced at once (it is marked now when the
+  record is in storage); the `extent-cleanup` schedule could destroy extents that the newest record in storage still named (it now
+  waits for the queued records of a piece list); and on a controller whose time zone is not UTC, the times in a manifest record moved
+  by the offset of the zone each time the record was read and written.
 - **The size of a file counts writes that are not committed yet, wherever it is asked for** (FP16.5). The filesystem API answered the
   committed size until the commit, though the write had answered the new one, so NFS clients of Warden, and SMB clients of a second
   Warden, could see a file they had just written as empty. During a commit, SMB clients of the same Warden could see the old size as
@@ -767,7 +794,7 @@ All notable changes to PepperX are documented here. The format follows
   and caching-grant state across controllers in PostgreSQL with a recall, and the Warden NFS and SMB path (identity, authorization,
   tenant mapping) with one write end to end.
 - **Folder renames** (FP3.10): `docs/STORAGE.md` (rename jobs, settings, metrics, catch-up and its cost, manifest rename records),
-  `docs/ARCHITECTURE.md` (the rename job design and its sequence), `design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md` (stored keys under a
+  `docs/ARCHITECTURE.md` (the rename job design and its sequence), `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` (stored keys under a
   moved folder), `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`, `docs/RESP_API.md`, and `docs/TELEMETRY.md`.
 - **Background jobs** (F27): a new `docs/JOBS.md` (the job model, how jobs run, recover, retry, and are fenced, the kinds, schedules and
   cron expressions, liveness loops, settings, metrics, and the work not yet moved onto the framework), and the job framework in

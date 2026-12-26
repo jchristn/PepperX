@@ -319,7 +319,7 @@ describe('Jobs page', () => {
 describe('job catalogs', () => {
   it('names every kind and unit of the API in every locale', () => {
     const units = ['keys', 'objects', 'extents', 'backups', 'files', 'reads', 'records', 'shards', 'snapshots', 'uploads', 'values', 'versions'];
-    expect(ALL_JOB_KINDS).toHaveLength(32);
+    expect(ALL_JOB_KINDS).toHaveLength(33);
     for (const [locale, { translation }] of Object.entries(resources)) {
       for (const kind of ALL_JOB_KINDS) expect(translation.jobs.kind[kind], `${locale} jobs.kind.${kind}`).toBeTruthy();
       for (const unit of units) expect(translation.jobs.unit[unit], `${locale} jobs.unit.${unit}`).toBeTruthy();

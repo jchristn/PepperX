@@ -44,7 +44,7 @@ namespace Test.Shared.Suites
         private static readonly string[] _Passes = new string[]
         {
             JobKinds.ClusterCleanup, JobKinds.HistoryPrune, JobKinds.MultipartExpiry, JobKinds.ExtentCleanup, JobKinds.UnreferencedFiles,
-            JobKinds.BackupRetention, JobKinds.SnapshotMaintenance, JobKinds.StructuredSnapshotPickup, JobKinds.AnalyticsRetention, JobKinds.ManifestPass
+            JobKinds.BackupRetention, JobKinds.SnapshotMaintenance, JobKinds.StructuredSnapshotPickup, JobKinds.AnalyticsRetention, JobKinds.ManifestPass, JobKinds.SnapshotManifests
         };
         private static readonly TimeSpan _Wait = TimeSpan.FromSeconds(60);
 
@@ -771,6 +771,15 @@ namespace Test.Shared.Suites
                         Check.Equal(0, await b.Stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false), "nothing queued any more");
                         await ContentAsync().ConfigureAwait(false);
                     };
+                case JobKinds.SnapshotManifests:
+                    foreach (string name in new string[] { "one", "two" }) await a.Snapshots.CreateAsync(c, new SnapshotCreateRequest { Name = name }, ct).ConfigureAwait(false);
+                    await DurableTestHelper.ExecAsync(a.Stack.Db, "UPDATE snapshots SET manifest_format = 0, manifest_location = NULL;", ct).ConfigureAwait(false);
+                    foreach (string left in await a.Stack.Storage.ListSnapshotManifestsAsync(ct).ConfigureAwait(false)) await a.Stack.Storage.DeleteSnapshotManifestAsync(left, ct).ConfigureAwait(false);
+                    return async () =>
+                    {
+                        Check.Equal(0L, await CountAsync(b, "SELECT count(*) FROM snapshots WHERE manifest_format < 2 OR manifest_location IS NULL;", ct).ConfigureAwait(false), "every snapshot has a manifest of the current format");
+                        Check.Equal(2, (await b.Stack.Storage.ListSnapshotManifestsAsync(ct).ConfigureAwait(false)).Count, "one manifest for each snapshot");
+                    };
                 default:
                     throw new ArgumentException("No arrangement for " + kind);
             }
@@ -785,7 +794,7 @@ namespace Test.Shared.Suites
                 a.Writer?.RegisterJobs(a.Host);
                 await a.Host.EnsureSchedulesAsync(ct).ConfigureAwait(false);
                 List<string> names = new List<string> { "cluster-cleanup", "history-prune", "multipart-expiry", "snapshot-maintenance", "version-retention" };
-                if (durable) names.AddRange(new string[] { "tombstone-sweep", "shard-delete", "extent-cleanup", "unreferenced-files", "manifest-pass", "structured-snapshot-pickup", "compaction-scan" });
+                if (durable) names.AddRange(new string[] { "tombstone-sweep", "shard-delete", "extent-cleanup", "unreferenced-files", "manifest-pass", "structured-snapshot-pickup", "compaction-scan", "snapshot-manifests" });
                 foreach (string name in names)
                 {
                     JobSchedule before = await a.Admin.ReadScheduleAsync(name, ct).ConfigureAwait(false);
@@ -807,9 +816,9 @@ namespace Test.Shared.Suites
         {
             bool durable = stack.Target == TestTargetEnum.Durable;
             string[] kinds = new string[] { "Clone", "SnapshotRollback", "SnapshotRestore", "ContainerDelete", "SnapshotSchedule", "SnapshotMaintenance", "ClusterCleanup", "HistoryPrune", "MultipartExpiry", "VersionRetention" };
-            string[] durableKinds = new string[] { "Backup", "Restore", "BackupDelete", "SnapshotDelete", "TombstoneSweep", "ShardDelete", "Compaction", "StorageHealth", "ExtentCleanup", "UnreferencedFiles", "BackupRetention", "ManifestPass", "StructuredSnapshotPickup", "Rename", "DeferredDelete", "ExpirySweep" };
+            string[] durableKinds = new string[] { "Backup", "Restore", "BackupDelete", "SnapshotDelete", "TombstoneSweep", "ShardDelete", "Compaction", "StorageHealth", "ExtentCleanup", "UnreferencedFiles", "BackupRetention", "ManifestPass", "SnapshotManifests", "StructuredSnapshotPickup", "Rename", "DeferredDelete", "ExpirySweep" };
             string[] schedules = new string[] { "cluster-cleanup", "history-prune", "multipart-expiry", "snapshot-maintenance", "version-retention" };
-            string[] durableSchedules = new string[] { "tombstone-sweep", "shard-delete", "extent-cleanup", "unreferenced-files", "backup-retention", "manifest-pass", "structured-snapshot-pickup", "compaction-scan", "storage-health", "expiry-sweep" };
+            string[] durableSchedules = new string[] { "tombstone-sweep", "shard-delete", "extent-cleanup", "unreferenced-files", "backup-retention", "manifest-pass", "snapshot-manifests", "structured-snapshot-pickup", "compaction-scan", "storage-health", "expiry-sweep" };
             string[] loops = new string[] { "jobs.dispatcher", "jobs.scheduler", "jobs.monitor", "janitor.node", "rest.request-history" };
             string[] durableLoops = new string[] { "node.heartbeat", "settings.watch", "settings.listener", "snapshot.writer", "compaction.queue", "storage.probe", "storage.listener", "storage.plan", "storage.work", "storage.renew", "storage.shard-delete", "events.sender", "events.listener", "files.folder-times" };
             await using (RestTestServer server = await RestTestServer.StartAsync(stack.Target, false, false, false, false, null, ct).ConfigureAwait(false))

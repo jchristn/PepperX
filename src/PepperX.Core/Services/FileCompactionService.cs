@@ -20,7 +20,7 @@ namespace PepperX.Core.Services
     using SyslogLogging;
 
     /// <summary>
-    /// The background compactor (FILE_PROTOCOLS_PLAN.md FP2.5, design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.13). Small range
+    /// The background compactor (FILE_PROTOCOLS_PLAN.md FP2.5, docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.12). Small range
     /// writes leave an object with many small pieces; once nothing has written the object for <c>Files.WriteBackMaxAgeMs</c>,
     /// the compactor reads each window of the piece size whose pieces are small, writes the window's bytes as new pieces of one
     /// new data extent, and commits the new piece list. The commit keeps everything a client sees (version, entity tag,

@@ -14,7 +14,7 @@ namespace PepperX.Core.Database.Interfaces
     public interface IManifestMethods
     {
         /// <summary>
-        /// Containers that have records waiting, up to a limit.
+        /// Containers that have records queued, or replaced extents that waited for one, up to a limit.
         /// </summary>
         /// <param name="limit">Most containers to return.</param>
         /// <param name="token">Cancellation token.</param>

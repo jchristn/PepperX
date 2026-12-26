@@ -133,6 +133,8 @@ cannot describe (piece lists, inline content, attribute changes, object IDs), so
 The reverse does not work: what is on no storage node any more is lost. How many may fail before that, and what PepperX repairs, is in
 [STORAGE.md](STORAGE.md).
 
+[MULTIPROTOCOL_STORAGE_LAYOUT.md](MULTIPROTOCOL_STORAGE_LAYOUT.md) follows single writes and reads of every protocol down to their rows and files.
+
 ## Deployment modes
 
 Four compose files are deployments, and a fifth (`compose.test.yaml`) only runs databases for the test suites. In the
@@ -620,8 +622,8 @@ not changed since it was read.
 
 A write that queues a manifest record (inline content, a piece list, or an attribute change) adds it to
 `manifest_queue` in the same transaction. The manifest writer puts queued records into segments on the storage nodes
-within `Storage.StructuredSnapshotDelaySeconds`; inline content is acknowledged only once its record is there (decision
-F21 of the file protocols plan). Inline and multi-piece content is written only once every live controller and storage
+within `Storage.StructuredSnapshotDelaySeconds`. The content that the write replaced stays in storage until then. A writer can ask to
+wait for its record, as inline content does (decision F21 of the file protocols plan). Inline and multi-piece content is written only once every live controller and storage
 node supports it; until then such a write is `409 ClusterUpgradeRequired`.
 
 Multipart parts are staged on the storage nodes, where any controller can read them. Completing the upload concatenates them
@@ -902,14 +904,14 @@ flowchart TB
         r1["1. Containers and function libraries from their manifests"]
         r2["2. Live objects and versions from extent headers"]
         r2b["3. Piece lists, inline content, attributes, object IDs,<br/>and last renames from object manifest segments"]
-        r3["4. SnapshotService.RegisterFromManifestsAsync:<br/>each manifest whose snapshot the database does not know"]
+        r3["4. SnapshotRegistrar: each manifest whose snapshot<br/>the database does not know, or knows without all its objects"]
         r4["5. Report files that no row names"]
     end
     subgraph pg["PostgreSQL"]
         live["containers, extents: Active and Noncurrent"]
         pieces["content_pieces, extents: Piece"]
         snaps["snapshots, Ready, and snapshot_entries"]
-        ret["extents: Retained, for files only snapshots hold"]
+        ret["extents: Retained and Piece, and content_pieces,<br/>for files only snapshots hold"]
         gone["Not rebuilt: snapshot_schedules, clones"]
     end
     cm --> r1 --> live
@@ -924,8 +926,8 @@ flowchart TB
 ```
 
 A clone needs no step of its own: its files name it in their headers, so step 2 rebuilds it as an ordinary container.
-An entry whose file is missing from storage is left out with a warning, and the report counts registered snapshots in
-`SnapshotsRestored`; manifest segments are counted in `ManifestSegmentsRead`, `ManifestVersionsRestored`,
+An entry whose data is missing from storage is left out; the report counts these in `SnapshotObjectsMissing` and names them under `Drift`.
+It counts registered snapshots in `SnapshotsRestored`, and objects that a later run adds to them in `SnapshotObjectsAdded`; manifest segments are counted in `ManifestSegmentsRead`, `ManifestVersionsRestored`,
 `ManifestRenamesApplied`, `HardLinksRestored` (the names of hard-linked files), and `ObjectIdsRepaired`.
 
 ## Telemetry

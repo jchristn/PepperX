@@ -676,6 +676,10 @@ With an empty database, run `rehydrate --mode Rebuild` before the controllers st
 containers, function libraries, and structured values as of their last snapshot, and the protection policies that containers had of their own. The default
 policy is made anew, with three copies for separate storage nodes.
 
+Read the report. `SnapshotObjectsMissing` above 0 means that container snapshots came back without some of their objects, and `Drift` names
+them with the reason. If a storage node was away, bring it back and run `Repair`, which adds them. After an upgrade, manifests of old
+snapshots can lack files until the `SnapshotManifests` job has written them again ([SNAPSHOTS.md](SNAPSHOTS.md#upgrading)).
+
 A single controller holds its volume locked while it runs. The command then answers `PepperX cannot rehydrate: Volume '...' is in use by another process`, so use the
 route, or stop the controller first.
 

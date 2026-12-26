@@ -416,6 +416,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         newExtent.InheritFrom(outcome.PriorCurrent);
                         PostgresqlVersioning.AssignVersionId(newExtent, versioning);
                         newExtent.Version = NextVersion(newExtent.Version, PostgresqlVersioning.PriorVersionAfter(outcome));
+                        newExtent.CommitReplaced = outcome.Replaced();
                         await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
                         await AdjustCountersAsync(connection, tx, newExtent.ContainerId, 1 - outcome.ActiveCount, newExtent.SizeBytes - outcome.ActiveBytes, token).ConfigureAwait(false);
                         await Jobs.JobFence.CommitAsync(connection, tx, token).ConfigureAwait(false);
@@ -454,6 +455,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     }
 
                     newExtent.Version = NextVersion(newExtent.Version, oldVersion);
+                    newExtent.CommitReplaced = oldId == null ? null : new List<string> { oldId };
                     await InsertExtentAsync(connection, tx, newExtent, token).ConfigureAwait(false);
 
                     long countDelta = oldId == null ? 1 : 0;
@@ -2021,6 +2023,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     queue.Parameters.AddWithValue("oid", extent.ObjectId);
                     queue.Parameters.AddWithValue("rec", _Json.SerializeJson(Storage.Manifest.ManifestRecord.ForVersion(extent, extent.CommitPieces), false) ?? "{}");
                     batch.BatchCommands.Add(queue);
+                    if (extent.CommitReplaced != null && extent.CommitReplaced.Count > 0)
+                    {
+                        NpgsqlBatchCommand wait = new NpgsqlBatchCommand(Queries.ExtentReferenceQueries.WaitForContent);
+                        wait.Parameters.AddWithValue("ids", extent.CommitReplaced.ToArray());
+                        wait.Parameters.AddWithValue("oid", extent.ObjectId);
+                        batch.BatchCommands.Add(wait);
+                    }
                 }
                 await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
 

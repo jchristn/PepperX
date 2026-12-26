@@ -117,7 +117,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
 | FP24 | Architecture document and block diagrams | FP0 | M | Done on branch (2026-12-25; FP24.4 and FP24.6 repeat when FP13 or Kerberos ships) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-25; Windows restore needs L14) |
-| FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (draft merged 2026-12-23) |
+| FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Done on branch (2026-12-26), except the FP23 check |
 | FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25) |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
@@ -1612,32 +1612,31 @@ Log:
 
 ### FP26. Multiprotocol storage layout document
 
-Status: Not started · Depends on: FP0 · Size: L
+Status: Done on branch (2026-12-26), except the FP23 reviewer's check (FP26.6) · Depends on: FP0 · Size: L
 
 `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` documents fully how PepperX stores data, for operators, developers, and
 reviewers. It is drafted before FP1 starts, as the design FP0.3 reviews, and kept true to the code at every milestone,
-like `docs/ARCHITECTURE.md` (FP24): target text lives in `design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md` until the code
-it describes ships.
+like `docs/ARCHITECTURE.md` (FP24). The design draft was replaced by the document on 2026-12-25.
 
-- [ ] FP26.1 The model: object rows, object IDs, attributes, inline content, piece lists, extents and their headers,
+- [x] FP26.1 The model: object rows, object IDs, attributes, inline content, piece lists, extents and their headers,
       manifest records and checkpoints, the entry tree and path resolution, reference accounting, and compaction, with a Mermaid
       diagram of where each lives (PostgreSQL, controller memory, storage nodes).
-- [ ] FP26.2 Write walkthroughs, one per protocol and operation, each showing the bytes and rows produced step by step
+- [x] FP26.2 Write walkthroughs, one per protocol and operation, each showing the bytes and rows produced step by step
       with a sequence diagram: S3 `PutObject`; S3 multipart upload and completion; REST and WebSocket writes; MCP
       writes; RESP `SET`, `SETRANGE`, `APPEND`, and a structured value (hash); NFS `WRITE` (UNSTABLE), `COMMIT`, and
       FILE_SYNC; SMB `WRITE`, `FLUSH`, and close; a small file stored inline and then grown; truncate and a hole;
       rename of a file and of a directory; hard link; `CopyObject` and server-side copy.
-- [ ] FP26.3 Read walkthroughs: whole-object and ranged reads over S3 and REST; RESP `GET` and `GETRANGE`; NFS `READ`
+- [x] FP26.3 Read walkthroughs: whole-object and ranged reads over S3 and REST; RESP `GET` and `GETRANGE`; NFS `READ`
       and `READDIR`; SMB `READ` and `QUERY_DIRECTORY`; a read of a fragmented file before and after compaction; reads
       during a concurrent write; reads of a snapshot and of an old version.
-- [ ] FP26.4 Data protection: checksums (per extent and per piece) and where they are verified; protection policies
+- [x] FP26.4 Data protection: checksums (per extent and per piece) and where they are verified; protection policies
       (replication and erasure coding) applied to every extent a piece points at; scrubbing and repair; what is durable
       when each protocol acknowledges a write (S3 and REST at response, NFS at `COMMIT` or FILE_SYNC, SMB at `FLUSH`,
       write-through, or close) and what a node crash can lose before that; manifest records and rehydration after
       database loss, with the documented bound; snapshots, clones, versions, and backups as shared references;
       reclaim and why a shared extent is never freed early; failure scenarios (controller crash, storage node loss,
       database loss, torn write) with what happens in each.
-- [ ] FP26.5 Worked example end to end: one file written over NFS, edited over SMB, read over S3, snapshotted,
+- [x] FP26.5 Worked example end to end: one file written over NFS, edited over SMB, read over S3, snapshotted,
       partially overwritten, compacted, and restored, with every row and extent shown at each step.
 - [ ] FP26.6 Linked from `README.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/STORAGE.md`, and `docs/FILES.md`;
       the DX validation reviewer (FP23) checks every walkthrough against the running product by inspecting rows and
@@ -1649,6 +1648,28 @@ what protects it at each step; every walkthrough matches the built product.
 Log:
 
 - 2026-12-23: first draft in design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md
+- 2026-12-25: rewritten as `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` from observations on a running node, Durable and Memory. The
+  script is `tests/files/storage-layout` (142 facts in Durable mode, 35 in Memory mode, all hold). Failures of nodes, shards, and the
+  database were made by hand and are linked to the suites that cover them. The appendix answers OQ1 to OQ29 (F24).
+  - FP26.6: linked from `README.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, and `docs/STORAGE.md`. Open: the link from
+    `docs/FILES.md`, which FP18 writes, and the FP23 reviewer's check.
+  - Differs from the plan: no protocol stores inline content (F17, F21), so FP26.2's "small file stored inline and then grown" shows a
+    piece list; NFSv4.2 `COPY`, `CLONE`, `ALLOCATE`, `DEALLOCATE`, and `SEEK` are not supported and SMB `FSCTL_SET_ZERO_DATA` is
+    refused, so the server-side copies shown are S3 `CopyObject` and SMB copychunk; a restore in place of a piece-list file copies its bytes.
+  - Fixed: a rebuild lost a file whose first partial write was not in a segment yet; `extent-cleanup` could remove extents the newest
+    record in storage named; times in records moved by the time zone of the controller (suite `ManifestRehydration`, three cases).
+  - Open bug: a snapshot restored by a rebuild lacks files that were piece lists. `T-SNP-14-Pieces` (suite `Snapshot`) fails until the
+    snapshot manifest has the pieces, as backup exports do.
+- 2026-12-26: Linked from `docs/FILES.md`, so only the FP23 check of FP26.6 is open. `T-SNP-14-Pieces` is fixed: manifests of snapshots
+  have the pieces of files (format 2), a rebuild gives them back, the `SnapshotManifests` job writes old manifests again (migration 46), and the
+  report counts and names what is lost. New suite `SnapshotManifests` (11 cases). Also fixed: a file whose whole content was replaced
+  was lost when the database went before its record was in storage; a deleted version that a snapshot held came back as live.
+- 2026-12-26: Open, with a failing test (`RebuildBeforeReplaceRecord` in the suite `ManifestRehydration`): a file replaced by renaming another
+  one over it is lost, old and new content, when the database is lost before the manifest records are written (about 5 seconds). What the
+  old object needs has to stay until the record of the new one is in storage, also data extents written under another name.
+- 2026-12-26: Fixed. `manifest_waits` (migration 46) says which extent waits for which object's record, by the transaction that queued it. It
+  replaces the rule that inferred the wait from the object ID. Also fixed by it: content that a copy took from a file deleted since. Cases
+  `Replace*` in `ManifestRehydration` and `ReplacedByRename` in `SnapshotManifests`. A structured value replaced by a renamed string still goes at once.
 
 ### FP27. All background work on the unified job architecture
 
