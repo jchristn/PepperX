@@ -163,8 +163,8 @@ macOS and Windows.
   versioning ([STORAGE.md](STORAGE.md#unlink-while-open), [NFS.md](NFS.md#filehandles)).
 - **Locks and share modes** hold across controllers and between NFS and SMB. S3, RESP, and the object routes also respect share modes: they are
   refused while a client has the file open without sharing it.
-- **Snapshots** appear as a hidden `.snapshot` folder over NFS, and as previous versions over SMB. Opening one from the Previous Versions tab of
-  Windows does not work yet ([SMB.md](SMB.md#previous-versions)).
+- **Snapshots** appear as a hidden `.snapshot` folder over NFS, and as previous versions over SMB. The Previous Versions tab of
+  Windows has not been tried yet ([SMB.md](SMB.md#previous-versions)).
 
 ## Limits
 

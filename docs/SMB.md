@@ -240,19 +240,21 @@ cp "/mnt/shop/reports/@GMT-2026.12.23-01.00.00/q1.csv" /mnt/shop/reports/
 | Client | Works |
 |---|---|
 | Linux `mount.cifs`, with the time in the path | Listing, reading, copying back |
-| A client that asks for the versions of an open file or folder (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`), as Windows does | The list of times |
-| Opening a version from the Previous Versions tab of Windows, `mount.cifs -o snapshot=`, `smbclient` with an `@GMT-` path | No. These send the time beside the path, in a create context that OpenCIFS 0.3.1 refuses (`STATUS_OBJECT_NAME_NOT_FOUND`) |
+| Linux `mount.cifs -o snapshot=@GMT-...` | The whole share as it was, read-only |
+| `smbclient` | `allinfo` lists the times; `get` with the time in the path |
+| Windows, Previous Versions tab | Lists and opens versions the same way as `smbclient`, but has not been tried yet ([checklist](../tests/files/MANUAL.md)) |
 
 - **Which snapshots.** The versions of a file or folder are the snapshots that hold its folder, found by the folder's object ID, so
-  a renamed folder keeps its versions. A share of a folder shows only that folder. The newest 1000 times are listed. Times
+  a renamed folder keeps its versions. A share of a folder shows only that folder. The newest 1310 times are listed. Times
   have whole seconds: of several snapshots taken in one second, the newest counts.
-- **Changes are refused** with `STATUS_ACCESS_DENIED`: opening to write or delete, creating, overwriting, and delete on close. Copy
-  the version back over the live file to restore it; a server-side copy works.
+- **Changes are refused.** With the time in the path, opening to write or delete, creating, overwriting, and delete on close are
+  `STATUS_ACCESS_DENIED`. A client that sends the time beside the path (the last three in the table) may open to write, as on Windows, and gets
+  `STATUS_MEDIA_WRITE_PROTECTED` when it writes. Copy the version back over the live file to restore it; a server-side copy works.
 - **A real file or folder** with such a name is served instead.
 - **Permission** is the share's: accounts, networks, guest access, and encryption.
 - **A snapshot that goes.** A file open in a snapshot that is deleted answers `STATUS_FILE_CLOSED`.
 - **Opens and locks.** A version has its own share modes and locks. They hold between its readers, on every controller and through
-  Warden, and never meet those of the live file or of another version.
+  Warden, whichever way the time was sent, and never meet those of the live file or of another version.
 
 `Smb.PreviousVersions` turns this off, live. A folder that no snapshot holds by ID (see [NFS.md](NFS.md#snapshots)) has no versions;
 use the time on a folder above it.
@@ -289,7 +291,7 @@ without closing its connection stay until the proxy closes it.
 ### A client that vanished
 
 SMB has no lease. When a client disappears without closing its connection (power, network), its opens and locks stay as long as the
-connection does. OpenCIFS 0.3.1 has no setting for TCP keepalive on its connections, and behind a proxy that ends the client's
+connection does. OpenCIFS 0.4.0 has no setting for TCP keepalive on its connections, and behind a proxy that ends the client's
 connection it would not help: the proxy answers for the client. So the proxy has to notice, as above.
 
 For what stays, open **Open files and locks** in the dashboard, or `GET /v1.0/admin/files/holds?protocol=Smb`, make sure that the
@@ -381,8 +383,7 @@ source (connections, sessions, commands, storage calls) are exported with the co
   drop it.
 - Setting creation and change times; security descriptors beyond the defaults; hard links and symbolic links over SMB;
   extended attributes.
-- Directory leases and Kerberos sign-in (a later release, with OpenCIFS 0.4).
-- Opening a previous version from Windows Explorer ([above](#previous-versions)).
+- Directory leases (a later release). Kerberos sign-in on a node; [Warden](WARDEN_SMB.md#kerberos) has it.
 - SMB 1.
 - The PROXY protocol in front of SMB (so `Smb.ProxyProtocol` is not offered); put SMB behind a TCP load balancer that
   keeps the client address, or allow the balancer's network in `ClientNetworks`, as the Docker stack needs ([FILES.md](FILES.md#turn-it-on)).
@@ -399,4 +400,4 @@ source (connections, sessions, commands, storage calls) are exported with the co
   `tests/files/MANUAL.md` lists the checks for Windows and macOS.
 - `tests/files/smb/` runs smbtorture, `mount.cifs` with pjdfstest, `smbclient`, Python `smbprotocol`, and cross-protocol checks in Docker
   against a controller, with the expected failures and their reasons. Its README lists the latest results and the known
-  gaps (no SMB2 replay flag in OpenCIFS 0.3.1, no security descriptors, no named streams).
+  gaps (no SMB2 replay flag in OpenCIFS 0.4.0, no security descriptors, no named streams).

@@ -169,7 +169,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 AuthenticatedSessionCallback = OnAuthenticated,
                 CreateCallback = OnCreate,
                 SetInfoCallback = OnSetInfo,
-                IoctlCallback = OnIoctl
             };
             OpenCifsServerHost host = new OpenCifsServerHost(options, new OpenCifsServerSharedState(options));
             // A host without shares would serve a local folder under Options.ShareName. This one is never reachable.
@@ -655,33 +654,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             await CheckAsync(session, CancellationToken.None).ConfigureAwait(false);
             if (session.Ended != null) throw Denied("The session may not act any more.");
             await AuthorizeAsync(session, "SET_INFO:Delete", container, CancellationToken.None).ConfigureAwait(false);
-        }
-
-        // FP25: OpenCIFS answers FSCTL_SRV_ENUMERATE_SNAPSHOTS with none, but asks here first. It has checked that the session has
-        // the file open. The callback is not async; the answer is one node call at most, and is kept for a second.
-        private OpenCifsServerIoctlCallbackResult? OnIoctl(OpenCifsServerIoctlContext context)
-        {
-            if (!SmbPreviousVersions.IsEnumeration(context) || !_Frontend.Settings.PreviousVersions) return null;
-            if (!_BySession.TryGetValue(context.SessionId, out WardenSmbSession? session)) return new OpenCifsServerIoctlCallbackResult { Status = NtStatus.AccessDenied };
-            FrontendContainer? container;
-            lock (_SignInLock) _Shares.TryGetValue(context.ShareName ?? String.Empty, out container);
-            if (container == null) return new OpenCifsServerIoctlCallbackResult { Status = NtStatus.AccessDenied };
-            uint room = context.Request.MaxOutputResponse;
-            try
-            {
-                return Task.Run(() => EnumerateVersionsAsync(session, container, room)).GetAwaiter().GetResult();
-            }
-            catch (OpenCifsFileSystemException ex)
-            {
-                return new OpenCifsServerIoctlCallbackResult { Status = ex.Status };
-            }
-        }
-
-        private async Task<OpenCifsServerIoctlCallbackResult> EnumerateVersionsAsync(WardenSmbSession session, FrontendContainer container, uint room)
-        {
-            await CheckAsync(session, CancellationToken.None).ConfigureAwait(false);
-            if (session.Ended != null) throw Denied("The session may not act any more.");
-            return await new WardenSmbFileSystem(_Frontend, this, container).EnumerateVersionsAsync(session, room, CancellationToken.None).ConfigureAwait(false);
         }
 
         // A session that signs in again keeps the identity it has, whoever signed in; OpenCIFS calls no callback for it.

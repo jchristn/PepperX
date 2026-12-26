@@ -98,7 +98,7 @@ namespace PepperX.Core.Smb
         public Task<OpenCifsSharedFileState> GetFileStateAsync(OpenCifsSharedFileKey file, CancellationToken cancellationToken)
         {
             ThrowIfSevered();
-            return _Inner.GetFileStateAsync(file, cancellationToken);
+            return _Inner.GetFileStateAsync(SmbPreviousVersions.StateKeyOf(file), cancellationToken);
         }
 
         /// <inheritdoc />
@@ -114,7 +114,7 @@ namespace PepperX.Core.Smb
         public Task WaitForFileStateChangeAsync(OpenCifsSharedFileKey file, long version, TimeSpan maximumWait, CancellationToken cancellationToken)
         {
             ThrowIfSevered();
-            return _Inner.WaitForFileStateChangeAsync(file, version, maximumWait, cancellationToken);
+            return _Inner.WaitForFileStateChangeAsync(SmbPreviousVersions.StateKeyOf(file), version, maximumWait, cancellationToken);
         }
 
         /// <inheritdoc />

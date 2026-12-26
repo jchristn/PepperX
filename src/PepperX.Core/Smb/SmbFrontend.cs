@@ -525,30 +525,9 @@ namespace PepperX.Core.Smb
                 // listing. They come with FP13.
                 EnableDirectoryLeasing = false,
                 // The store refuses opens that conflict with NFS opens in the flow of the CREATE.
-                RequestCallbacks = new OpenCifsServerRequestCallbacks { CreateCallback = BeginCreate, IoctlCallback = OnIoctl },
+                RequestCallbacks = new OpenCifsServerRequestCallbacks { CreateCallback = BeginCreate },
                 DiagnosticLogger = message => _Logging?.Debug(_Header + message)
             };
-        }
-
-        // FP25: OpenCIFS answers FSCTL_SRV_ENUMERATE_SNAPSHOTS with none, but asks here first. It has checked that the session has
-        // the file open. The callback is not async; the answer is one indexed query, and is kept for a second.
-        private OpenCifsServerIoctlCallbackResult? OnIoctl(OpenCifsServerIoctlContext context)
-        {
-            if (!SmbPreviousVersions.IsEnumeration(context) || !Settings.Smb.PreviousVersions) return null;
-            foreach (SmbFileSystem fileSystem in _FileSystems.Values)
-            {
-                if (!String.Equals(fileSystem.Share.Name, context.ShareName, StringComparison.OrdinalIgnoreCase)) continue;
-                try
-                {
-                    uint room = context.Request.MaxOutputResponse;
-                    return Task.Run(() => fileSystem.EnumerateVersionsAsync(room, CancellationToken.None)).GetAwaiter().GetResult();
-                }
-                catch (OpenCifsFileSystemException ex)
-                {
-                    return new OpenCifsServerIoctlCallbackResult { Status = ex.Status };
-                }
-            }
-            return null;
         }
 
         // One host per connection, with the shares and live settings of now.

@@ -115,8 +115,8 @@ All notable changes to PepperX are documented here. The format follows
   the ports are uncommented. [docs/FILES.md](docs/FILES.md#turn-it-on) has the steps.
 - **Snapshots over NFS and SMB** (FP25), on a node and through Warden, in Durable and Memory mode:
   - NFS: every folder has a hidden, read-only `.snapshot/{name}/` ([docs/NFS.md](docs/NFS.md#snapshots)).
-  - SMB: snapshots are previous versions, listed on request and opened with `@GMT-YYYY.MM.DD-HH.MM.SS` in the path. Opening one from
-    Windows Explorer needs a later OpenCIFS ([docs/SMB.md](docs/SMB.md#previous-versions)).
+  - SMB: snapshots are previous versions, listed on request and opened with `@GMT-YYYY.MM.DD-HH.MM.SS` in the path, with
+    `mount.cifs -o snapshot=`, or with `smbclient`. Windows Explorer uses the same request but has not been tried ([docs/SMB.md](docs/SMB.md#previous-versions)).
   - Renamed folders keep their snapshots. Opens and locks in a snapshot never meet those of the live file.
   - Through Warden both need `SnapshotContent:Read` beside the permission on the live path.
   - Settings `Nfs.SnapshotDirectory` and `Smb.PreviousVersions` (live; in the API, SDKs, and dashboard), and

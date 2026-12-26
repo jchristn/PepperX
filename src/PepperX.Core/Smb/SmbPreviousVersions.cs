@@ -1,17 +1,14 @@
 namespace PepperX.Core.Smb
 {
     using System;
-    using System.Buffers.Binary;
     using System.Collections.Generic;
     using System.Globalization;
-    using System.Text;
-    using OpenCIFS.Protocol;
     using OpenCIFS.Server;
     using PepperX.Core.Models;
 
     /// <summary>
     /// Previous versions as SMB names them (FILE_PROTOCOLS_PLAN.md FP25): the <c>@GMT-</c> token of a snapshot's time, a path that
-    /// holds one, and the answer to <c>FSCTL_SRV_ENUMERATE_SNAPSHOTS</c> ([MS-SMB2] 2.2.32.2). A node and Warden share it.
+    /// holds one, and the state key of a version. A node and Warden share it.
     /// </summary>
     public static class SmbPreviousVersions
     {
@@ -23,19 +20,13 @@ namespace PepperX.Core.Smb
         /// </summary>
         public const uint ChangeAccess = 0x00000002 | 0x00000004 | 0x00000010 | 0x00000040 | 0x00000100 | 0x00010000 | 0x00040000 | 0x00080000 | 0x10000000 | 0x40000000;
 
-        /// <summary>
-        /// Most versions one answer lists, newest first: their tokens fit the largest response there is.
-        /// </summary>
-        public const int MaxListed = 1000;
-
         #endregion
 
         #region Private-Members
 
         private const string _Format = "'@GMT-'yyyy'.'MM'.'dd'-'HH'.'mm'.'ss";
         private const int _TokenLength = 24;
-        private const int _HeaderBytes = 12;
-        private const int _EmptyBytes = 16;
+        private const string _SnapshotVolume = "@snapshot-";
 
         #endregion
 
@@ -97,48 +88,17 @@ namespace PepperX.Core.Smb
         }
 
         /// <summary>
-        /// Whether a request asks for the previous versions of the file or folder it is made on.
+        /// The key under which the state store keeps a file. OpenCIFS adds the time of a previous version opened through a create context
+        /// to the volume. The file ID of a version is already its own, so the container's ID is enough, and an open by path meets the
+        /// same share modes and locks.
         /// </summary>
-        /// <param name="context">Request.</param>
-        /// <returns>True when it does.</returns>
-        public static bool IsEnumeration(OpenCifsServerIoctlContext context)
+        /// <param name="file">Key as OpenCIFS makes it.</param>
+        /// <returns>Key with the container's ID as the volume.</returns>
+        public static OpenCifsSharedFileKey StateKeyOf(OpenCifsSharedFileKey file)
         {
-            ArgumentNullException.ThrowIfNull(context);
-            return context.Request.CtlCode == (uint)FsctlCode.SrvEnumerateSnapshots;
-        }
-
-        /// <summary>
-        /// Answer <c>FSCTL_SRV_ENUMERATE_SNAPSHOTS</c>. When the versions do not fit in what the client has room for, the answer
-        /// says how many there are and how much room they need, and the client asks again.
-        /// </summary>
-        /// <param name="folders">Snapshots, newest first.</param>
-        /// <param name="maxOutput">Bytes the client has room for.</param>
-        /// <returns>Answer.</returns>
-        public static OpenCifsServerIoctlCallbackResult Answer(IReadOnlyList<SnapshotFolder> folders, uint maxOutput)
-        {
-            ArgumentNullException.ThrowIfNull(folders);
-            List<string> tokens = new List<string>();
-            foreach (SnapshotFolder folder in folders)
-            {
-                if (tokens.Count == MaxListed) break;
-                if (!folder.Snapshot.AsOfUtc.HasValue) continue;
-                string token = TokenOf(folder.Snapshot.AsOfUtc.Value);
-                if (tokens.Count == 0 || !String.Equals(tokens[tokens.Count - 1], token, StringComparison.Ordinal)) tokens.Add(token);
-            }
-            if (maxOutput < _EmptyBytes) return new OpenCifsServerIoctlCallbackResult { Status = NtStatus.InvalidParameter };
-            // Each token ends with a null, and the list with one more; an empty list is two nulls.
-            int size = tokens.Count == 0 ? _EmptyBytes - _HeaderBytes : ((_TokenLength + 1) * tokens.Count + 1) * sizeof(char);
-            bool fits = _HeaderBytes + size <= maxOutput;
-            byte[] output = new byte[fits ? _HeaderBytes + size : _EmptyBytes];
-            BinaryPrimitives.WriteUInt32LittleEndian(output, (uint)tokens.Count);
-            BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(4), fits ? (uint)tokens.Count : 0U);
-            BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(8), (uint)size);
-            if (fits)
-            {
-                int at = _HeaderBytes;
-                foreach (string token in tokens) at += Encoding.Unicode.GetBytes(token, output.AsSpan(at)) + sizeof(char);
-            }
-            return new OpenCifsServerIoctlCallbackResult { Status = NtStatus.Success, Response = new Smb2IoctlResponse { OutputBuffer = output } };
+            ArgumentNullException.ThrowIfNull(file);
+            int at = file.VolumeId.IndexOf(_SnapshotVolume, StringComparison.Ordinal);
+            return at <= 0 ? file : new OpenCifsSharedFileKey(file.VolumeId.Substring(0, at), file.FileId);
         }
 
         #endregion

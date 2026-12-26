@@ -22,7 +22,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     /// way. Writes are buffered on the node and committed by a write-through write, FLUSH, and CLOSE before the reply (F22).
     /// Thread-safe.
     /// </summary>
-    internal sealed partial class WardenSmbFileSystem : IOpenCifsFileSystem, IOpenCifsSharedStateVolume, IOpenCifsShareAuthorizer
+    internal sealed partial class WardenSmbFileSystem : IOpenCifsFileSystem, IOpenCifsFileSystemPreviousVersions, IOpenCifsSharedStateVolume, IOpenCifsShareAuthorizer
     {
         /// <inheritdoc />
         public OpenCifsFileSystemCapabilities Capabilities

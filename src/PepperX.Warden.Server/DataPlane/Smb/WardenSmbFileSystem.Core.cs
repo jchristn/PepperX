@@ -32,6 +32,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 SupportsOpenByFileId = false,
                 SupportsLocking = true,
                 SupportsNotifications = true,
+                // Whether any are offered is a live setting, asked on each request.
+                SupportsPreviousVersions = true,
                 FileSystemName = _FileSystemName,
                 MaximumComponentNameLength = _MaxComponentLength
             };
@@ -212,7 +214,9 @@ namespace PepperX.Warden.Server.DataPlane.Smb
 
         private async Task<OpenCifsFileSystemCreateResult> CreateCoreAsync(WardenSmbSession session, OpenCifsFileSystemCreateRequest request, CancellationToken token)
         {
-            VersionLookup? version = await VersionOfAsync(session, request.Path, token).ConfigureAwait(false);
+            VersionLookup? version = request.SnapshotTimestampUtc.HasValue
+                ? await VersionAtAsync(session, request.Path, request.SnapshotTimestampUtc.Value, token).ConfigureAwait(false)
+                : await VersionOfAsync(session, request.Path, token).ConfigureAwait(false);
             if (version != null) return OpenVersion(version, request);
             string target = await ContainerPathAsync(request.Path, false, token).ConfigureAwait(false);
             FileObject? existing = await TryResolveAsync(target, token).ConfigureAwait(false);

@@ -1,6 +1,6 @@
 # PepperX File Protocols Plan: NFS and SMB
 
-Status: **In progress** on `feature/v0.7.0` (OpenNFS 0.3.1 and OpenCIFS 0.3.1 released 2026-12-23) (drafted 2026-12-18; storage model rewritten 2026-12-23). The library gates
+Status: **In progress** on `feature/v0.7.0` (OpenNFS 0.3.1 released 2026-12-23, OpenCIFS 0.4.0 released 2026-12-26) (drafted 2026-12-18; storage model rewritten 2026-12-23). The library gates
 L1 to L7 shipped in OpenNFS 0.3.0 and OpenCIFS 0.3.0 on 2026-12-23. [Decisions](#decisions) F1 to F20 are answered; library gates L8 to L11 (OpenNFS and OpenCIFS 0.4.0) were added.
 
 This plan adds NFS and SMB (CIFS) as frontends to PepperX, on a node (the unauthenticated part of the system, where
@@ -86,12 +86,12 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L6 | OpenCIFS: pluggable credential resolver and session identity | FP0, FP21 | M | Done (0.3.0) |
 | L7 | OpenCIFS: externalized share modes, byte-range locks, and lease breaks | L4 | L | Done (0.3.0) |
 | L8 | OpenNFS: delegations with external grant checks and recall | L3 | L | Done on branch `feat/l8-delegations` (2026-12-23); ships in OpenNFS 0.4.0 |
-| L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
-| L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
+| L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done (0.4.0); off in PepperX until FP13 |
+| L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done (0.4.0) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
 | L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Mostly done in the library (2026-12-26); ships in OpenNFS 0.4.0, not published; PepperX has not adopted it |
-| L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done on branch (OpenCIFS release/0.4.0, 2026-12-25); PepperX restarts its listener meanwhile |
-| L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Done in the library (2026-12-25); ships in OpenCIFS 0.4.0 (merged into its branch `release/0.4.0` 2026-12-26), not published |
+| L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done (0.4.0); PepperX still starts a new listener, on purpose |
+| L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Done (0.4.0); adopted by FP25.3 |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Done on branch (2026-12-25) |
@@ -116,7 +116,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
 | FP24 | Architecture document and block diagrams | FP0 | M | Done on branch (2026-12-25; FP24.4 and FP24.6 repeat when FP13 or Kerberos ships) |
-| FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-25; Windows restore needs L14) |
+| FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-26; FP25.4 needs a Windows check) |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Done on branch (2026-12-26), except the FP23 check |
 | FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25) |
 
@@ -321,6 +321,8 @@ either release to NuGet waits for the maintainer's go-ahead.**
 - **L13, OpenCIFS serves again after a lapsed lease.** `FencedToken` stayed canceled after the instance registered again, so
   every later connection was closed at once. Fixed in 0.4.0. With 0.3.1 PepperX starts a new listener when the token is
   canceled (`SmbFrontend.RestartLapsedAsync`), which it may keep: it is harmless with the fix.
+  2026-12-26: PepperX uses 0.4.0 and keeps its restart. The new listener has a new instance name, so it cannot meet the release of
+  what the lapsed one held.
 - **L14, OpenCIFS previous versions, found by FP25.** `OpenCifsServerHost` refuses every CREATE with a TWrp context before the
   host sees it (also in the unpublished 0.4.0), so Windows Explorer probably lists previous versions but cannot open them. Needed:
   `OpenCifsFileSystemCreateRequest.SnapshotTimestampUtc`, passed to the lookup of that create too; a
@@ -333,6 +335,7 @@ either release to NuGet waits for the maintainer's go-ahead.**
   `Smb.PreviousVersions` setting applied inside it since a capability is fixed at registration; open from the snapshot in
   `CreateAsync` when `SnapshotTimestampUtc` is set; drop the IOCTL callback, which wins while it answers; and let an open with
   write access succeed on that path.
+  2026-12-26: Released in 0.4.0, and all of it done in PepperX (FP25.3).
 
 ## Unified storage model
 
@@ -1162,6 +1165,10 @@ Log:
   unlink takes 85 to 100 ms in Durable mode (143 ms before), nearly all of it database round trips. Open, in OpenCIFS: replayed
   requests drop the connection; transactions over 64 KiB; an all-zero `FileBasicInformation`; CLOSE attributes read before the
   close. Also open: smbtorture `smb2.notify-inotify` fails in Memory mode with a sharing violation on a rename, cause not known.
+- 2026-12-26: Checked against the source of OpenCIFS 0.4.0: none of the four open parts is in it. The header check still drops the
+  connection of a client that sets the replay flag, `MaxTransactSize` is fixed at 64 KiB, an all-zero `FileBasicInformation` does not
+  reach the file system, and CLOSE reads its attributes before the close commits. PepperX cannot work around them, so FP8.6 stays open
+  for a later OpenCIFS.
 
 ### FP9. NFS through Warden
 
@@ -1586,14 +1593,15 @@ Log:
 
 ### FP25. Snapshots over NFS and SMB
 
-Status: Done on branch (merged 2026-12-25; FP25.3 and FP25.4 open for Windows) · Depends on: FP7, FP8, `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN4 · Size: M
+Status: Done on branch (merged 2026-12-25; FP25.4 open for Windows) · Depends on: FP7, FP8, `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN4 · Size: M
 
 Moved from `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN15 on 2026-12-20. Snapshots themselves (capture, reading in place, clones,
 rollback) are built by that plan; this item exposes them to file clients.
 
 - [x] FP25.1 Snapshots capture piece lists like any other content (FP4.5), so nothing file-specific is captured.
 - [x] FP25.2 NFS `.snapshot/{name}/` read-only directory (OpenNFS).
-- [ ] FP25.3 (done in PepperX; opening a version from Windows needs PepperX to take up L14 from a published package) SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens) (OpenCIFS; check library support first).
+- [x] FP25.3 (Claude, 2026-12-26) SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens, and the time in a create context, which Windows
+      sends) through `IOpenCifsFileSystemPreviousVersions` (L14).
 - [ ] FP25.4 (Linux done; Windows `[HUMAN]`, with FP16.4) Tests with Linux and Windows clients.
 
 Acceptance: a Windows user restores a file from Previous Versions; a Linux user copies one out of `.snapshot`.
@@ -1610,6 +1618,11 @@ Log:
   maintainer: both roles see snapshots and clones, `Snapshot:Read`, and can do nothing with them.)
 - 2026-12-25: Real clients (`tests/files/snapshots`): 132 passed and 3 known library gaps on each of a Memory and a Durable node;
   through Warden NFS 73 and SMB 81. The new SDK methods have not run against a live node (FP23).
+- 2026-12-26: FP25.3 on OpenCIFS 0.4.0. A client may name a version by a time in the path or in a create context; both open the same
+  file and share its opens and locks. Through Warden, listing or opening one needs `SnapshotContent:Read`: Editor and Viewer are
+  refused each way, with an audit record. The three library gaps are closed and are checks now: `mount.cifs -o snapshot=`, and
+  `allinfo` and `get` of a version with `smbclient`. `tests/files/run.sh snapshots` runs them: 140 of 140 on a Durable and on a Memory
+  node. No Windows client was used (FP25.4).
 
 ### FP26. Multiprotocol storage layout document
 

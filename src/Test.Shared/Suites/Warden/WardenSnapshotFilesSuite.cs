@@ -51,7 +51,7 @@ namespace Test.Shared.Suites.Warden
                     Case("Handles", "A snapshot handle keeps its container, folder, snapshot, and node, fits 64 bytes, and refuses changes", _ => HandlesAsync()),
                     Case("Rest", "REST: folders, entries, and bytes of a snapshot; refused without SnapshotContent:Read, and not found for another tenant", RestAsync),
                     Case("Smb", "SMB: a path with a time lists and reads the snapshot, restores a file, and refuses changes", SmbAsync),
-                    Case("SmbRoles", "SMB: a role that reads objects but not snapshots is refused, audited, and one with both reads", SmbRolesAsync),
+                    Case("SmbRoles", "SMB: a role without SnapshotContent:Read is refused a previous version by path, by time (TWrp), and in the list, audited, and one with it reads", SmbRolesAsync),
                     Case("SmbState", "SMB: opens, share modes, and locks on a previous version hold between clients of Warden and of a node, never against the live file, and leave nothing", SmbStateAsync),
                     Case("NfsState", "NFS: opens, share reservations, and locks in a snapshot hold between its clients, never against the live file, and leave nothing", NfsStateAsync, WardenNfsFixture.TlsSkip),
                     Case("Nfs", "NFS: .snapshot lists and reads the snapshots, refuses changes, and is stale once its snapshot is deleted", NfsAsync, WardenNfsFixture.TlsSkip),
@@ -185,6 +185,14 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("a.txt,big.bin", await NamesAsync(c, at + "\\docs", ct).ConfigureAwait(false), "the folder as it was");
                     byte[] back = await c.Share.Files.ReadAllBytesAsync(at + "\\docs\\big.bin", ct).ConfigureAwait(false);
                     Check.True(back.AsSpan().SequenceEqual(big), "a deleted file reads whole");
+                    DateTime[] times = await c.Share.PreviousVersions.ListAsync("docs", ct).ConfigureAwait(false);
+                    Check.Equal(at, String.Join(",", Array.ConvertAll(times, SmbPreviousVersions.TokenOf)), "the list of versions");
+                    Check.Equal("first", Encoding.UTF8.GetString(await c.Share.PreviousVersions.ReadAllBytesAsync("docs\\a.txt", times[0], ct).ConfigureAwait(false)), "the old content by its time");
+                    Check.True((await c.Share.PreviousVersions.ReadAllBytesAsync("docs\\big.bin", times[0], ct).ConfigureAwait(false)).AsSpan().SequenceEqual(big), "a deleted file by its time");
+                    await WardenSmbFixture.RefusedAsync(() => c.Share.PreviousVersions.ReadAllBytesAsync("docs\\a.txt", times[0].AddYears(-20), ct), NtStatus.ObjectNameNotFound, "a time without a snapshot").ConfigureAwait(false);
+                    OpenCifsClientOpenHandle version = await c.Connection.OpenPreviousVersionAsync(c.Tree, "docs\\a.txt", times[0], SmbTestClient.ReadWrite, cancellationToken: ct).ConfigureAwait(false);
+                    await WardenSmbFixture.RefusedAsync(() => c.Connection.WriteAsync(version, new byte[1], 0, ct), NtStatus.MediaWriteProtected, "a write to a version").ConfigureAwait(false);
+                    await c.Connection.CloseAsync(version, false, ct).ConfigureAwait(false);
                     await c.Share.Files.WriteAllBytesAsync("docs\\big.bin", back, ct).ConfigureAwait(false);
                     Check.Equal((ulong)big.Length, (await c.Share.Metadata.GetAttributesAsync("docs\\big.bin", ct).ConfigureAwait(false)).EndOfFile, "and is restored");
 
@@ -212,12 +220,14 @@ namespace Test.Shared.Suites.Warden
                 Tenant a = await h.TenantAsync("snap-a", ct).ConfigureAwait(false);
                 CredentialSecret admin = await h.CredentialAsync(a.Id, "admin@snap-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
                 CredentialSecret viewer = await h.CredentialAsync(a.Id, "viewer@snap-a.example", BuiltInRoles.Viewer, null, ct).ConfigureAwait(false);
+                CredentialSecret editor = await h.CredentialAsync(a.Id, "editor@snap-a.example", BuiltInRoles.Editor, null, ct).ConfigureAwait(false);
                 CredentialSecret reader = await ReaderAsync(h, a, ct).ConfigureAwait(false);
                 await f.ContainerAsync(admin, "open", ct).ConfigureAwait(false);
                 await f.PutAsync(admin, "open", "a.txt", "first", ct).ConfigureAwait(false);
                 await f.SmbAsync(a.Id, true, true, false, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
                 await SnapshotAsync(f, admin, "one", ct).ConfigureAwait(false);
                 string at = await TokenAsync(f, admin, "one", ct).ConfigureAwait(false);
+                Check.True(SmbPreviousVersions.TryFind(at, out _, out _, out DateTime time), "the snapshot's time");
                 await f.PutAsync(admin, "open", "a.txt", "second", ct).ConfigureAwait(false);
                 await using (SmbTestClient c = await f.ConnectAsync(viewer, "open", ct).ConfigureAwait(false))
                 {
@@ -225,10 +235,21 @@ namespace Test.Shared.Suites.Warden
                     long before = await h.FailuresAsync(viewer.Credential.Id, ct).ConfigureAwait(false);
                     await WardenSmbFixture.RefusedAsync(() => c.Share.Files.ReadAllBytesAsync(at + "\\a.txt", ct), NtStatus.AccessDenied, "a viewer reads a previous version").ConfigureAwait(false);
                     await h.ExpectAuditedAsync(viewer.Credential.Id, before, "a viewer's previous version", ct).ConfigureAwait(false);
+                    before = await h.FailuresAsync(viewer.Credential.Id, ct).ConfigureAwait(false);
+                    await WardenSmbFixture.RefusedAsync(() => c.Share.PreviousVersions.ReadAllBytesAsync("a.txt", time, ct), NtStatus.AccessDenied, "a viewer reads it by its time").ConfigureAwait(false);
+                    await h.ExpectAuditedAsync(viewer.Credential.Id, before, "a viewer's previous version by its time", ct).ConfigureAwait(false);
+                    await WardenSmbFixture.RefusedAsync(() => c.Share.PreviousVersions.ListAsync("a.txt", ct), NtStatus.AccessDenied, "a viewer lists the versions").ConfigureAwait(false);
+                }
+                await using (SmbTestClient c = await f.ConnectAsync(editor, "open", ct).ConfigureAwait(false))
+                {
+                    await WardenSmbFixture.RefusedAsync(() => c.Share.PreviousVersions.ReadAllBytesAsync("a.txt", time, ct), NtStatus.AccessDenied, "an editor reads it by its time").ConfigureAwait(false);
+                    await WardenSmbFixture.RefusedAsync(() => c.Share.PreviousVersions.ListAsync("a.txt", ct), NtStatus.AccessDenied, "an editor lists the versions").ConfigureAwait(false);
                 }
                 await using (SmbTestClient c = await f.ConnectAsync(reader, "open", ct).ConfigureAwait(false))
                 {
                     Check.Equal("first", Encoding.UTF8.GetString(await c.Share.Files.ReadAllBytesAsync(at + "\\a.txt", ct).ConfigureAwait(false)), "a role with SnapshotContent:Read reads it");
+                    Check.Equal(1, (await c.Share.PreviousVersions.ListAsync("a.txt", ct).ConfigureAwait(false)).Length, "lists it");
+                    Check.Equal("first", Encoding.UTF8.GetString(await c.Share.PreviousVersions.ReadAllBytesAsync("a.txt", time, ct).ConfigureAwait(false)), "and reads it by its time");
                 }
             }
         }
@@ -276,6 +297,10 @@ namespace Test.Shared.Suites.Warden
                 await w.Connection.WriteAsync(live, new byte[] { 65 }, 0, ct).ConfigureAwait(false);
                 await WardenSmbFixture.RefusedAsync(() => w.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "the same version, open without sharing").ConfigureAwait(false);
                 await WardenSmbFixture.RefusedAsync(() => n.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "and for the node's client").ConfigureAwait(false);
+                await w2.Connection.CloseAsync(version, false, ct).ConfigureAwait(false);
+                Check.True(SmbPreviousVersions.TryFind(old, out _, out _, out DateTime time), "the snapshot's time");
+                version = await w2.Connection.OpenPreviousVersionAsync(w2.Tree, "k", time, SmbTestClient.ReadOnly, SmbTestClient.ShareNone, cancellationToken: ct).ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => n.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "opened by its time, for the node's client by its path").ConfigureAwait(false);
                 await w2.Connection.CloseAsync(version, false, ct).ConfigureAwait(false);
 
                 version = await w.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
