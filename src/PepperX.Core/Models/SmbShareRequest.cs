@@ -43,9 +43,9 @@ namespace PepperX.Core.Models
         public List<string>? Accounts { get; set; } = null;
 
         /// <summary>
-        /// What guests may do. Default <see cref="SmbGuestAccessEnum.None"/>.
+        /// What guests may do. Default <see cref="SmbGuestAccessEnum.ReadWrite"/>.
         /// </summary>
-        public SmbGuestAccessEnum GuestAccess { get; set; } = SmbGuestAccessEnum.None;
+        public SmbGuestAccessEnum GuestAccess { get; set; } = SmbGuestAccessEnum.ReadWrite;
 
         /// <summary>
         /// Encryption the share asks for. Default <see cref="SmbEncryptionEnum.Preferred"/>.

@@ -267,7 +267,7 @@ namespace PepperX.Sdk.Test.Automated
             using (PepperXRestClient client = FakeRest(handler))
             {
                 await client.CreateSmbShareAsync(new SmbShareRequest { ContainerName = "shop", ClientNetworks = new List<string> { "10.0.4.0/24" } }).ConfigureAwait(false);
-                JsonNode expected = JsonNode.Parse("{\"ContainerName\":\"shop\",\"ClientNetworks\":[\"10.0.4.0/24\"],\"ReadOnly\":false,\"GuestAccess\":\"None\",\"Encryption\":\"Preferred\",\"WriteThroughAlways\":false}")!;
+                JsonNode expected = JsonNode.Parse("{\"ContainerName\":\"shop\",\"ClientNetworks\":[\"10.0.4.0/24\"],\"ReadOnly\":false,\"GuestAccess\":\"ReadWrite\",\"Encryption\":\"Preferred\",\"WriteThroughAlways\":false}")!;
                 SdkSuites.Assert(JsonNode.DeepEquals(expected, handler.Bodies[0]), "share body: " + handler.Bodies[0]);
 
                 await client.CreateSmbAccountAsync(new SmbAccountRequest { Name = "bob" }).ConfigureAwait(false);

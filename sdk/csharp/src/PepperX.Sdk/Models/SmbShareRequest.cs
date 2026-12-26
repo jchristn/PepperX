@@ -47,7 +47,7 @@ namespace PepperX.Sdk.Models
         /// <summary>
         /// What guest sessions may do. Saved even when <c>Smb.AllowGuest</c> is false, with a warning.
         /// </summary>
-        public SmbGuestAccessEnum GuestAccess { get; set; } = SmbGuestAccessEnum.None;
+        public SmbGuestAccessEnum GuestAccess { get; set; } = SmbGuestAccessEnum.ReadWrite;
 
         /// <summary>
         /// Encryption the share asks for.

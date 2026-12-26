@@ -241,7 +241,7 @@ def test_requests_send_defaults_and_leave_out_what_is_not_set() -> None:
         "ContainerName": "shop",
         "ClientNetworks": ["10.0.4.0/24"],
         "ReadOnly": False,
-        "GuestAccess": "None",
+        "GuestAccess": "ReadWrite",
         "Encryption": "Preferred",
         "WriteThroughAlways": False,
     }

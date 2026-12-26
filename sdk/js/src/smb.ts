@@ -109,7 +109,7 @@ export interface SmbShareRequest {
   readOnly?: boolean;
   /** Accounts that may connect, each of which must exist; left out or null for every account. An empty list is refused. */
   accounts?: string[] | null;
-  /** What guest sessions may do. Default `None`; saved even when `Smb.AllowGuest` is false, with a warning. */
+  /** What guest sessions may do. Default `ReadWrite`; saved even when `Smb.AllowGuest` is false, with a warning. */
   guestAccess?: SmbGuestAccess;
   /** Encryption the share asks for. Default `Preferred`. */
   encryption?: SmbEncryption;
@@ -239,7 +239,7 @@ export function smbShareRequestToWire(request: SmbShareRequest): Record<string, 
     ContainerName: request.containerName,
     ClientNetworks: request.clientNetworks,
     ReadOnly: request.readOnly ?? false,
-    GuestAccess: request.guestAccess ?? 'None',
+    GuestAccess: request.guestAccess ?? 'ReadWrite',
     Encryption: request.encryption ?? 'Preferred',
     WriteThroughAlways: request.writeThroughAlways ?? false,
   };

@@ -159,7 +159,7 @@ namespace PepperX.Core.Smb
         private const string _InstancePrefix = "smb-";
 
         /// <summary>
-        /// The user name a client signs in with as the guest (any password), when <c>Smb.AllowGuest</c> is true.
+        /// The name of the guest account. With <c>Smb.AllowGuest</c> every name without an account signs in as a guest, whatever the password.
         /// </summary>
         internal const string GuestUserName = "guest";
         private const int _InstanceSuffixLength = 8;
@@ -513,7 +513,7 @@ namespace PepperX.Core.Smb
                 RequireEncryptionForSmb3 = !smb.AllowGuest,
                 AllowGuest = smb.AllowGuest,
                 AllowAnonymous = false,
-                MapUnknownUsersToGuest = false,
+                MapUnknownUsersToGuest = smb.AllowGuest,
                 GuestUserName = GuestUserName,
                 CredentialResolver = _Resolver,
                 MaximumConnections = smb.MaxConnections,

@@ -112,11 +112,12 @@ namespace PepperX.Core.Settings
         public bool PreviousVersions { get; set; } = true;
 
         /// <summary>
-        /// Whether guest sessions are accepted at all (F9). A share also needs <c>GuestAccess</c> other than <c>None</c>.
+        /// Whether anyone may sign in: a user name without an account gets a guest session, whatever the password. A share also
+        /// needs <c>GuestAccess</c> other than <c>None</c>. A name that has an account still needs that account's password.
         /// Guest sessions cannot sign or encrypt, so while this is true the controller does not require signing and does not
-        /// require encryption of SMB 3 sessions; Windows 11 refuses guest access by default. Default false. Live (new connections).
+        /// require encryption of SMB 3 sessions; Windows 11 refuses guest access by default. Default true, like the node's other protocols, which have no sign-in. Live (new connections).
         /// </summary>
-        public bool AllowGuest { get; set; } = false;
+        public bool AllowGuest { get; set; } = true;
 
         /// <summary>
         /// POSIX user ID of guest sessions. 0 to 4294967294, default 65534. Live.

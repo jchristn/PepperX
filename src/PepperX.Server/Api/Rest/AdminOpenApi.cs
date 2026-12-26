@@ -208,7 +208,7 @@ namespace PepperX.Server.Api.Rest
                 ClientNetworks = new string[] { "10.0.4.0/24" },
                 ReadOnly = false,
                 Accounts = new string[] { "alice", "bob" },
-                GuestAccess = "None",
+                GuestAccess = "ReadWrite",
                 Encryption = "Preferred",
                 WriteThroughAlways = false,
                 LastClientAddress = "10.0.4.17",

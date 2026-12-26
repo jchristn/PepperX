@@ -242,7 +242,7 @@ describe('validation and request bodies', () => {
       ClientNetworks: ['10.0.4.0/24', '10.0.5.0/24'],
       ReadOnly: false,
       Accounts: null,
-      GuestAccess: 'None',
+      GuestAccess: 'ReadWrite',
       Encryption: 'Preferred',
       WriteThroughAlways: false,
     });
@@ -436,7 +436,7 @@ describe('File sharing > SMB shares', () => {
       ClientNetworks: ['0.0.0.0/0'],
       ReadOnly: false,
       Accounts: null,
-      GuestAccess: 'None',
+      GuestAccess: 'ReadWrite',
       Encryption: 'Off',
       WriteThroughAlways: true,
     });

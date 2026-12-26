@@ -188,7 +188,7 @@ export function shareDraft(share = null, { container = '', duplicate = false } =
       ReadOnly: false,
       AccountsMode: 'all',
       Accounts: [],
-      GuestAccess: 'None',
+      GuestAccess: 'ReadWrite',
       Encryption: 'Preferred',
       WriteThroughAlways: false,
       nameTouched: false,

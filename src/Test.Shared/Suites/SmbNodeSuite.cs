@@ -106,7 +106,7 @@ namespace Test.Shared.Suites
                     Case("NotifyOtherProtocols", "A client that watches a folder hears of changes over REST, S3, RESP, NFS, and another share", NotifyOtherProtocolsAsync),
                     Case("NotifySharedFolder", "A share of a folder reports paths from that folder, and what enters and leaves it", NotifySharedFolderAsync),
                     Case("NotifyOnce", "A change through a share is reported to its watchers once", NotifyOnceAsync),
-                    Case("GuestAccess", "Guests: refused by default, read-only or read-write per share", GuestAccessAsync),
+                    Case("GuestAccess", "Any user name and password sign in as a guest unless Smb.AllowGuest is off; an account needs its password; read-only or read-write per share", GuestAccessAsync),
                     Case("NfsState", "Locks and share modes of NFS clients hold against SMB clients, and the other way round", NfsStateAsync),
                     Case("AccessRefusals", "Wrong password, unlisted account, outside ClientNetworks, and read-only shares are refused", AccessRefusalsAsync),
                     Case("ShareRevoked", "A deleted share answers STATUS_NETWORK_NAME_DELETED to connected clients", ShareRevokedAsync),
@@ -309,7 +309,7 @@ namespace Test.Shared.Suites
             Check.True(id.StartsWith("shr_", StringComparison.Ordinal), "share IDs start with shr_");
             Check.Equal("projects", created.Str("Path"), "the share path");
             Check.Equal("Preferred", created.Str("Encryption"), "encryption defaults to Preferred");
-            Check.Equal("None", created.Str("GuestAccess"), "guest access defaults to None");
+            Check.Equal("ReadWrite", created.Str("GuestAccess"), "guest access defaults to ReadWrite");
 
             (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/shares/" + id, null, ct).ConfigureAwait(false)).Expect(200, "read share");
             FsApiReply list = (await SendAsync(http, HttpMethod.Get, "/v1.0/admin/smb/shares?container=" + container, null, ct).ConfigureAwait(false)).Expect(200, "list shares");
@@ -1054,7 +1054,8 @@ namespace Test.Shared.Suites
             string none = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
             await NewShareAsync(server.Server, readOnly, ct, r => { r.GuestAccess = SmbGuestAccessEnum.ReadOnly; r.Accounts = null; }).ConfigureAwait(false);
             await NewShareAsync(server.Server, readWrite, ct, r => { r.GuestAccess = SmbGuestAccessEnum.ReadWrite; r.Accounts = null; r.Encryption = SmbEncryptionEnum.Off; }).ConfigureAwait(false);
-            await NewShareAsync(server.Server, none, ct, r => r.Accounts = null).ConfigureAwait(false);
+            Check.True(new SmbSettings().AllowGuest, "guests are allowed by default");
+            await NewShareAsync(server.Server, none, ct, r => { r.Accounts = null; r.GuestAccess = SmbGuestAccessEnum.None; }).ConfigureAwait(false);
             await PutObjectAsync(server.Client, readOnly, "public.txt", Bytes("open"), ct).ConfigureAwait(false);
 
             await using (SmbTestClient guest = await SmbTestClient.ConnectAsync(Port(server), readOnly, null, null, ct).ConfigureAwait(false))
@@ -1066,6 +1067,11 @@ namespace Test.Shared.Suites
             {
                 await guest.Share.Files.WriteAllBytesAsync("drop.txt", Bytes("dropped"), ct).ConfigureAwait(false);
             }
+            await using (SmbTestClient anyone = await SmbTestClient.ConnectAsync(Port(server), readWrite, "nobody-made-this", "any password", ct, encryption: false, signing: false).ConfigureAwait(false))
+            {
+                Check.Equal("dropped", Text(await anyone.Share.Files.ReadAllBytesAsync("drop.txt", ct).ConfigureAwait(false)), "any user name and password sign in");
+            }
+            await ExpectFailureAsync(async () => { await using SmbTestClient c = await SmbTestClient.ConnectAsync(Port(server), readWrite, _User, "wrong-password-here", ct).ConfigureAwait(false); }, "an account with a wrong password").ConfigureAwait(false);
             FileResolution dropped = await server.Server.FileSystem!.ResolveAsync(readWrite, "drop.txt", false, ct).ConfigureAwait(false);
             Check.Equal(server.Settings!.Smb.GuestUid, dropped.Object.FileAttributes?.Uid ?? -1, "a guest's file is owned by Smb.GuestUid");
             await ExpectFailureAsync(async () => { await using SmbTestClient g = await SmbTestClient.ConnectAsync(Port(server), none, null, null, ct).ConfigureAwait(false); }, "a guest on a share without guest access").ConfigureAwait(false);
