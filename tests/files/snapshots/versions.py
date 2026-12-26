@@ -14,10 +14,10 @@ import sys
 CIFS_ENUMERATE_SNAPSHOTS = 0x800CCF06  # _IOR(0xCF, 6, struct smb_snapshot_array)
 
 
-def ask(handle, size):
-    """One request with room for size bytes of names: (snapshots, returned, bytes needed, names)."""
+def ask(handle, count, size):
+    """One request (count 0 asks for the size alone) with room for size bytes of names: (snapshots, returned, bytes needed, names)."""
     buffer = bytearray(12 + size)
-    struct.pack_into("<III", buffer, 0, 0, 0, size)
+    struct.pack_into("<III", buffer, 0, count, 0, size)
     fcntl.ioctl(handle, CIFS_ENUMERATE_SNAPSHOTS, buffer, True)
     total, returned, needed = struct.unpack_from("<III", buffer, 0)
     return total, returned, needed, bytes(buffer[12:])
@@ -28,12 +28,12 @@ def main():
         sys.exit("usage: versions.py FILE")
     handle = os.open(sys.argv[1], os.O_RDONLY)
     try:
-        total, returned, needed, _ = ask(handle, 0)
+        total, returned, needed, _ = ask(handle, 0, 0)
         if total == 0:
             return
         if returned != 0:
             sys.exit(f"the size request returned {returned} names")
-        total, returned, needed, names = ask(handle, needed + 16)
+        total, returned, needed, names = ask(handle, total, needed + 16)
         found = [n for n in names[:needed].decode("utf-16-le").split("\0") if n]
         if len(found) != returned or returned != total:
             sys.exit(f"{total} snapshots, {returned} returned, {len(found)} names")

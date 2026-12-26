@@ -45,7 +45,8 @@ namespace Test.Shared.Suites
             { "T-NFS-10", "Two nodes on one database exist only in Durable mode" },
             { "T-NFS-12", "Two nodes on one database exist only in Durable mode" },
             { "T-NFS-13", "Grace after a node dies needs two nodes on one database (Durable mode)" },
-            { "T-NFS-16", "Two nodes on one database exist only in Durable mode" }
+            { "T-NFS-16", "Two nodes on one database exist only in Durable mode" },
+            { "T-NFS-24", "Another node can take a lapsed lease only in Durable mode" }
         };
 
         #endregion
@@ -84,6 +85,7 @@ namespace Test.Shared.Suites
                 Case("T-NFS-11", "NLM locks on one node: a conflicting owner is denied, released locks are granted", LocksOneNodeAsync),
                 Case("T-NFS-12", "NLM locks conflict across two nodes on one database", LocksTwoNodesAsync),
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
+                Case("T-NFS-24", "A node whose instance lease lapsed while it ran registers again: its clients reclaim, and its later locks hold on the other node", LapsedInstanceAsync),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
                 Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
                 Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),
@@ -572,6 +574,52 @@ namespace Test.Shared.Suites
                 {
                     Check.Equal(OpenNfsNlmV4Status.DeniedGracePeriod, await lockB.LockAsync(handle, "newcomer", 9, 20, 10, true, false, ct), "a new lock waits out the grace period");
                     Check.Equal(OpenNfsNlmV4Status.Granted, await lockB.LockAsync(handle, "survivor", 7, 0, 10, true, true, ct), "the holder reclaims its lock through B");
+                }
+            }
+        }
+
+        private static async Task LapsedInstanceAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(settings =>
+            {
+                EnableNfs(settings);
+                settings.Files.LockLeaseSeconds = FilesSettings.MinLockLeaseSeconds;
+                settings.Nfs.GracePeriodSeconds = NfsSettings.MinGracePeriodSeconds;
+            }, ct))
+            {
+                NfsCluster c = await NfsCluster.CreateAsync(cluster, ct);
+                byte[] handle;
+                await using (NfsTestMount a = await NfsTestMount.MountAsync(_Loopback, cluster.SettingsA.Nfs.Port, cluster.SettingsA.Nfs.MountPort, "/" + c.ExportName, 0, 0, ct))
+                {
+                    NfsTestResult made = await a.CreateFileAsync("lapse.bin", ct);
+                    Ok(made, "create");
+                    handle = made.Handle!;
+                }
+                await using (NfsLockClient lockA = await NfsLockClient.ConnectAsync(_Loopback, cluster.SettingsA.Nfs.LockManagerPort, ct))
+                {
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await lockA.LockAsync(handle, "survivor", 7, 0, 10, true, false, ct), "lock through A");
+                }
+
+                // Node A runs but was too slow to renew, and node B's janitor found its lease lapsed.
+                await NfsCluster.ExecAsync(cluster, "UPDATE fs_state_instances SET expires_utc = now() - interval '1 second' WHERE protocol = 'Nfs' AND instance_id = 'node-a';", ct);
+                await cluster.NodeB.FileState!.RunMaintenanceAsync(ct);
+                bool again = await TestWait.UntilAsync(() => Task.FromResult(cluster.NodeA.Nfs!.LapsedRestarts == 1), ct, TimeSpan.FromSeconds(FilesSettings.MinLockLeaseSeconds * 2));
+                Check.True(again, "node A's listeners started again");
+                Check.True(await cluster.NodeA.FileState!.Nfs.RenewNodeAsync(ct) == 1, "node A holds a live instance lease again");
+
+                await using (NfsLockClient lockA = await NfsLockClient.ConnectAsync(_Loopback, cluster.SettingsA.Nfs.LockManagerPort, ct))
+                await using (NfsLockClient lockB = await NfsLockClient.ConnectAsync(_Loopback, cluster.SettingsB.Nfs.LockManagerPort, ct))
+                {
+                    Check.Equal(OpenNfsNlmV4Status.DeniedGracePeriod, await lockB.LockAsync(handle, "newcomer", 9, 0, 10, true, false, ct), "a new lock waits out the grace period");
+                    Check.Equal(OpenNfsNlmV4Status.Granted, await lockA.LockAsync(handle, "survivor", 7, 0, 10, true, true, ct), "the holder reclaims its lock through A");
+                    bool over = await TestWait.UntilAsync(async () =>
+                    {
+                        await cluster.NodeB.FileState!.RunMaintenanceAsync(ct);
+                        return await lockA.LockAsync(handle, "later", 8, 20, 10, true, false, ct) == OpenNfsNlmV4Status.Granted;
+                    }, ct, TimeSpan.FromSeconds(NfsSettings.MinGracePeriodSeconds * 3));
+                    Check.True(over, "after the grace period node A grants a new lock");
+                    Check.Equal(OpenNfsNlmV4Status.Denied, await lockB.LockAsync(handle, "newcomer", 9, 20, 10, true, false, ct), "which holds on node B");
+                    Check.Equal(OpenNfsNlmV4Status.Denied, await lockB.LockAsync(handle, "newcomer", 9, 0, 10, true, false, ct), "as does the reclaimed one");
                 }
             }
         }

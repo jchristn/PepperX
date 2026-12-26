@@ -79,15 +79,14 @@ namespace Test.Shared.Suites.Warden
         /// </summary>
         /// <param name="configure">Further settings, or null.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <param name="nodeTarget">Mode of the node.</param>
+        /// <param name="harnessOptions">Last change to the harness, such as its nodes, or null.</param>
         /// <returns>The fixture.</returns>
-        public static async Task<WardenNfsFixture> StartAsync(Action<NfsListenerSettings>? configure, CancellationToken token, TestTargetEnum nodeTarget = TestTargetEnum.Memory)
+        public static async Task<WardenNfsFixture> StartAsync(Action<NfsListenerSettings>? configure, CancellationToken token, Action<WardenHarnessOptions>? harnessOptions = null)
         {
             string directory = Path.Combine(Path.GetTempPath(), "px-warden-nfs-" + Guid.NewGuid().ToString("N"));
             WardenNfsCertificates.WriteServer(directory, out string certificate, out string key);
             WardenHarnessOptions options = new WardenHarnessOptions();
             options.NodeCount = 1;
-            options.NodeTarget = nodeTarget;
             options.S3 = false;
             options.McpHttp = false;
             options.McpTcp = false;
@@ -104,6 +103,7 @@ namespace Test.Shared.Suites.Warden
                 s.DataPlane.Nfs.PemPrivateKeyFile = key;
                 configure?.Invoke(s.DataPlane.Nfs);
             };
+            harnessOptions?.Invoke(options);
             WardenHarness harness = await WardenHarness.StartAsync(options, token).ConfigureAwait(false);
             try
             {

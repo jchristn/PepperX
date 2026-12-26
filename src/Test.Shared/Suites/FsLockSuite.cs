@@ -699,6 +699,19 @@ namespace Test.Shared.Suites
             OpenCifsSharedFileState noB = await nodes.A.Smb.GetFileStateAsync(key, ct);
             Check.Equal(1, noB.Opens.Count, "unregistering B releases B's open");
             Check.True(noB.Version > lastOnly.Version, "with a new version");
+
+            if (nodes.Durable)
+            {
+                // The last close leaves the mark for the deletion that follows it, and a controller that died in between leaves it for ever.
+                OpenCifsSharedFileKey left = NewSmbFile();
+                OpenCifsSharedFileState none = await nodes.B.Smb.GetFileStateAsync(left, ct);
+                Check.True(await nodes.B.Smb.TryReplaceFileStateAsync(none, none.WithDeletePending(true), ct), "marked, with no open");
+                await nodes.B.RunMaintenanceAsync(ct);
+                Check.True((await nodes.B.Smb.GetFileStateAsync(left, ct)).IsDeletePending, "the mark stays while the deletion may be on its way");
+                await nodes.AdvanceAsync(TimeSpan.FromSeconds(61), _None, _OnlyB, ct);
+                await nodes.B.RunMaintenanceAsync(ct);
+                Check.False((await nodes.B.Smb.GetFileStateAsync(left, ct)).IsDeletePending, "an abandoned mark is removed");
+            }
         }
 
         private static async Task SmbBreakAcrossNodesAsync(FsStateNodes nodes, CancellationToken ct)

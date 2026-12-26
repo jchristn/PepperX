@@ -122,7 +122,7 @@ describe('file protocol rules', () => {
 
   it('builds mount commands for each method, port, version, and host', () => {
     expect(mountCommand({ method: 'tls', host: 'nfs.example.com', container: 'media' })).toBe(
-      'sudo mkdir -p /mnt/media\nsudo mount -t nfs -o vers=4.2,xprtsec=mtls nfs.example.com:/media /mnt/media',
+      'sudo mkdir -p /mnt/media && sudo mount -t nfs -o vers=4.2,xprtsec=mtls nfs.example.com:/media /mnt/media',
     );
     expect(mountCommand({ method: 'kerberos', host: 'nfs.example.com', container: 'media', version: '3', flavor: 'krb5i', port: 12049 })).toContain(
       '-o vers=3,sec=krb5i,port=12049 nfs.example.com:/media',

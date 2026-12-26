@@ -48,13 +48,12 @@ namespace Test.Shared.Suites.Warden
         /// </summary>
         /// <param name="configure">Further settings, or null.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <param name="nodeTarget">Mode of the node.</param>
+        /// <param name="harnessOptions">Last change to the harness, such as its nodes, or null.</param>
         /// <returns>The fixture.</returns>
-        public static async Task<WardenSmbFixture> StartAsync(Action<WardenSettings>? configure, CancellationToken token, TestTargetEnum nodeTarget = TestTargetEnum.Memory)
+        public static async Task<WardenSmbFixture> StartAsync(Action<WardenSettings>? configure, CancellationToken token, Action<WardenHarnessOptions>? harnessOptions = null)
         {
             WardenHarnessOptions options = new WardenHarnessOptions();
             options.NodeCount = 1;
-            options.NodeTarget = nodeTarget;
             options.S3 = false;
             options.Websockets = false;
             options.McpHttp = false;
@@ -67,6 +66,7 @@ namespace Test.Shared.Suites.Warden
                 s.DataPlane.Smb.Port = WardenTestPorts.Free();
                 configure?.Invoke(s);
             };
+            harnessOptions?.Invoke(options);
             WardenHarness harness = await WardenHarness.StartAsync(options, token).ConfigureAwait(false);
             try
             {

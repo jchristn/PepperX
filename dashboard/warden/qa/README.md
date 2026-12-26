@@ -8,6 +8,20 @@ publishing as a system administrator, then the choice of a policy as a tenant ad
 Warden with separate storage nodes behind it, at least three, or four with `WARDEN_QA_DRAIN=1`; it makes and removes its own tenants and policies); their instructions and variables are at the
 top of each file.
 
+`mount.mjs` goes from nothing to a mounted share with the dashboard alone: setup wizard, File protocols, credential,
+certificate, SMB password, then the Linux commands of Connect pasted into a client container, over SMB and NFS, and last a viewer
+who may not write. The head of the script says what it needs. `../../qa/files.mjs` checks the Files tab, signed in as a tenant
+administrator:
+
+```bash
+export WARDEN_APP=http://127.0.0.1:3010 WARDEN_MANAGEMENT=http://127.0.0.1:9000 WARDEN_DATA=http://127.0.0.1:8000
+export WARDEN_EMAIL=admin@pepperx WARDEN_PASSWORD=...
+node qa/tenant.mjs /tmp/session.json
+PEPPERX_QA_SESSION=/tmp/session.json PEPPERX_DASHBOARD=$WARDEN_APP PEPPERX_ENDPOINT=$WARDEN_DATA node ../qa/files.mjs /tmp/files
+```
+
+The session file holds a token: delete it afterwards.
+
 Five Playwright sweeps that catch regressions unit tests cannot: layout that breaks at a particular
 width, a theme that renders unreadable text, a locale whose longer strings overflow their container,
 and console errors that only appear against a live server.

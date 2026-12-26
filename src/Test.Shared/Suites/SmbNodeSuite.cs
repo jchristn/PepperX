@@ -19,6 +19,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
+    using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Smb;
     using PepperX.Server;
@@ -47,6 +48,7 @@ namespace Test.Shared.Suites
             { "OplockBreakAcrossNodes", "Two controllers on one database exist only in Durable mode" },
             { "NotifyAcrossNodes", "Two controllers on one database exist only in Durable mode" },
             { "KilledNodeReleases", "Two controllers on one database exist only in Durable mode" },
+            { "LapsedInstanceServesAgain", "A controller's instance leases can lapse only in Durable mode" },
             { "SharesSurviveRestart", "Memory mode keeps shares in memory; they are lost on restart by design (F6)" }
         };
 
@@ -102,6 +104,7 @@ namespace Test.Shared.Suites
                     Case("NotifySharedFolder", "A share of a folder reports paths from that folder, and what enters and leaves it", NotifySharedFolderAsync),
                     Case("NotifyOnce", "A change through a share is reported to its watchers once", NotifyOnceAsync),
                     Case("GuestAccess", "Guests: refused by default, read-only or read-write per share", GuestAccessAsync),
+                    Case("NfsState", "Locks and share modes of NFS clients hold against SMB clients, and the other way round", NfsStateAsync),
                     Case("AccessRefusals", "Wrong password, unlisted account, outside ClientNetworks, and read-only shares are refused", AccessRefusalsAsync),
                     Case("ShareRevoked", "A deleted share answers STATUS_NETWORK_NAME_DELETED to connected clients", ShareRevokedAsync),
                     Case("NamedStreamsRefused", "Alternate data streams are refused (no named streams)", NamedStreamsRefusedAsync),
@@ -112,7 +115,8 @@ namespace Test.Shared.Suites
                     Case("ShareModeAcrossNodes", "A share mode on one controller refuses an open on another", ShareModeAcrossNodesAsync),
                     Case("OplockBreakAcrossNodes", "An open on one controller breaks a batch oplock held through another", OplockBreakAcrossNodesAsync),
                     Case("NotifyAcrossNodes", "A client that watches a folder hears of changes made through another controller", NotifyAcrossNodesAsync),
-                    Case("KilledNodeReleases", "A killed controller's opens are released after its instance lease", KilledNodeReleasesAsync)
+                    Case("KilledNodeReleases", "A killed controller's opens are released after its instance lease", KilledNodeReleasesAsync),
+                    Case("LapsedInstanceServesAgain", "A controller whose instance lease lapsed while it ran closes its connections and serves new ones", LapsedInstanceServesAgainAsync)
                 });
         }
 
@@ -692,6 +696,64 @@ namespace Test.Shared.Suites
             await ExpectStatusAsync(() => b.OpenAsync("locked.docx", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "a writer while readers deny write").ConfigureAwait(false);
             await a.Connection.CloseAsync(reader, false, ct).ConfigureAwait(false);
             await b.Connection.CloseAsync(reader2, false, ct).ConfigureAwait(false);
+        }
+
+        private static async Task NfsStateAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient smb = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await smb.Share.Files.WriteAllBytesAsync("shared.dat", new byte[4096], ct).ConfigureAwait(false);
+            FileSystemApiService files = server.Server.FileSystem!;
+            long id = (await files.ResolveAsync(container, "shared.dat", false, ct).ConfigureAwait(false)).Object!.ObjectId;
+            string instance = "warden-" + Guid.NewGuid().ToString("N");
+            string token = (await files.RegisterInstanceAsync(instance, new FileStateInstanceRequest { Protocol = FileStateProtocolEnum.Nfs, Secret = new string('s', 32) }, ct).ConfigureAwait(false)).Token!;
+            long sequence = 0;
+            Task<FileNfsStateResult> Nfs(FileNfsStateOperationEnum operation, int access, int deny, ulong offset, ulong length)
+            {
+                return files.NfsStateAsync(instance, new FileNfsStateRequest
+                {
+                    Operation = operation,
+                    Container = container,
+                    ObjectId = id,
+                    ClientId = instance + "|c",
+                    Identity = "warden:t:c",
+                    OpenId = instance + "|o",
+                    OpenOwner = "c",
+                    Access = access,
+                    Deny = deny,
+                    LockOwner = new FileNfsLockOwner { Caller = "c", Handle = "01" },
+                    Ranges = length == 0 ? new List<FileStateRange>() : new List<FileStateRange> { new FileStateRange { Offset = offset, Length = length, Exclusive = true } },
+                    Sequence = Interlocked.Increment(ref sequence)
+                }, token, ct);
+            }
+
+            await Nfs(FileNfsStateOperationEnum.SetClient, 0, 0, 0, 0).ConfigureAwait(false);
+            Check.Equal(FileNfsStateOutcomeEnum.Done, (await Nfs(FileNfsStateOperationEnum.AddOpen, 1, 2, 0, 0).ConfigureAwait(false)).Outcome, "an NFS open that denies writes");
+            await ExpectStatusAsync(() => smb.OpenAsync("shared.dat", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "an SMB writer").ConfigureAwait(false);
+            await ExpectStatusAsync(() => smb.OpenAsync("shared.dat", SmbTestClient.ReadOnly, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "an SMB reader that shares nothing").ConfigureAwait(false);
+            OpenCifsClientOpenHandle reader = await smb.OpenAsync("shared.dat", SmbTestClient.ReadOnly, 0x1U, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            await Nfs(FileNfsStateOperationEnum.RemoveOpen, 0, 0, 0, 0).ConfigureAwait(false);
+            Check.Equal(FileNfsStateOutcomeEnum.Conflict, (await Nfs(FileNfsStateOperationEnum.AddOpen, 2, 0, 0, 0).ConfigureAwait(false)).Outcome, "an NFS writer against the SMB reader that shares reads");
+            await smb.Connection.CloseAsync(reader, false, ct).ConfigureAwait(false);
+            Check.Equal(FileNfsStateOutcomeEnum.Done, (await Nfs(FileNfsStateOperationEnum.AddOpen, 2, 0, 0, 0).ConfigureAwait(false)).Outcome, "an NFS writer after the close");
+
+            OpenCifsClientOpenHandle writer = await smb.OpenAsync("shared.dat", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+            Check.Equal(FileNfsStateOutcomeEnum.Done, (await Nfs(FileNfsStateOperationEnum.AcquireLock, 0, 0, 0, 100).ConfigureAwait(false)).Outcome, "an NFS lock");
+            await ExpectStatusAsync(() => smb.Connection.LockAsync(writer, new Smb2LockElement[] { ExclusiveNow(50, 1) }, ct), NtStatus.LockNotGranted, "an SMB lock over it").ConfigureAwait(false);
+            await ExpectStatusAsync(() => smb.Connection.WriteAsync(writer, new byte[] { 1 }, 10, ct), NtStatus.FileLockConflict, "an SMB write into it").ConfigureAwait(false);
+            await smb.Connection.LockAsync(writer, new Smb2LockElement[] { ExclusiveNow(200, 10) }, ct).ConfigureAwait(false);
+            Check.Equal(FileNfsStateOutcomeEnum.Conflict, (await Nfs(FileNfsStateOperationEnum.AcquireLock, 0, 0, 205, 1).ConfigureAwait(false)).Outcome, "an NFS lock over the SMB one");
+
+            // An SMB lock that waits gets the bytes when the NFS client lets go.
+            Task waiting = smb.Connection.LockAsync(writer, new Smb2LockElement[] { new Smb2LockElement { Offset = 50, Length = 1, Flags = Smb2LockFlags.ExclusiveLock } }, ct);
+            await Task.Delay(300, ct).ConfigureAwait(false);
+            Check.False(waiting.IsCompleted, "the SMB lock waits");
+            await Nfs(FileNfsStateOperationEnum.SetLocks, 0, 0, 0, 0).ConfigureAwait(false);
+            await waiting.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            await smb.Connection.CloseAsync(writer, false, ct).ConfigureAwait(false);
+            await files.RemoveInstanceAsync(instance, FileStateProtocolEnum.Nfs, token, ct).ConfigureAwait(false);
         }
 
         private static async Task ByteRangeLocksAsync(CancellationToken ct)
@@ -1314,6 +1376,50 @@ namespace Test.Shared.Suites
             await watcher.ExpectAsync("a REST delete on node A", () => DeleteObjectAsync(http, container, "renamed/a.txt", ct), ct, "Removed renamed\\a.txt").ConfigureAwait(false);
             await watcher.ExpectAsync("a write on node A", () => PutObjectAsync(http, container, "brief/b.txt", Bytes("1"), ct), ct, "Added brief", "Added brief\\b.txt").ConfigureAwait(false);
             await watcher.ExpectAsync("a delete on node A that takes the folder", () => DeleteObjectAsync(http, container, "brief/b.txt", ct), ct, "Removed brief\\b.txt", "Removed brief").ConfigureAwait(false);
+        }
+
+        private static async Task LapsedInstanceServesAgainAsync(CancellationToken ct)
+        {
+            await using TwoNodeCluster cluster = await TwoNodesAsync(ct).ConfigureAwait(false);
+            string container = await TwoNodeShareAsync(cluster, ct).ConfigureAwait(false);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+            for (int round = 1; round <= 2; round++)
+            {
+                SmbTestClient a = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+                await a.Share.Files.WriteAllBytesAsync("lapsed.txt", Bytes("round " + round), ct).ConfigureAwait(false);
+                await a.OpenAsync("lapsed.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                string instance = cluster.NodeA.Smb!.InstanceId;
+
+                // The controller was too slow to renew; its next renewal finds the lease gone.
+                await NfsCluster.ExecAsync(cluster, "UPDATE fs_state_instances SET expires_utc = now() - interval '1 second' WHERE instance_id = '" + instance + "';", ct).ConfigureAwait(false);
+                int expected = round;
+                bool again = await TestWait.UntilAsync(() => Task.FromResult(cluster.NodeA.Smb!.LapsedRestarts == expected && cluster.NodeA.Smb!.IsRunning), ct, TimeSpan.FromSeconds(_MinimumLeaseSeconds * 3)).ConfigureAwait(false);
+                Check.True(again, "the listener started again after lapse " + round);
+                Check.False(String.Equals(instance, cluster.NodeA.Smb!.InstanceId, StringComparison.Ordinal), "as a new instance");
+                bool closed = false;
+                try
+                {
+                    await a.Share.Files.ReadAllBytesAsync("lapsed.txt", ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    closed = true;
+                }
+                Check.True(closed, "the old connection, whose opens are no longer protected, was closed");
+                try
+                {
+                    await a.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                }
+
+                await using SmbTestClient fresh = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
+                Check.Equal("round " + round, Text(await fresh.Share.Files.ReadAllBytesAsync("lapsed.txt", ct).ConfigureAwait(false)), "a new connection reads what was written");
+                OpenCifsClientOpenHandle held = await fresh.OpenAsync("lapsed.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                await ExpectStatusAsync(() => b.OpenAsync("lapsed.txt", SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "its opens are held against the other controller").ConfigureAwait(false);
+                await fresh.Connection.CloseAsync(held, false, ct).ConfigureAwait(false);
+            }
         }
 
         private static async Task KilledNodeReleasesAsync(CancellationToken ct)

@@ -305,6 +305,25 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         }
 
         /// <summary>
+        /// A call to the nodes' file state routes (<c>/v1.0/fs/state/instances</c>). The answer is returned as it is: status 0 when
+        /// no node answered, in which case a change may or may not have been made.
+        /// </summary>
+        /// <param name="method">Method.</param>
+        /// <param name="pathAndQuery">Path and query.</param>
+        /// <param name="body">Body, or null.</param>
+        /// <param name="stateToken">The instance's token, or null.</param>
+        /// <param name="operation">Name of the call in telemetry.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <param name="timed">Whether a client may be waiting for it, so that its time counts as time spent at the nodes.</param>
+        /// <returns>The answer. Never null.</returns>
+        public Task<NodeAnswer> StateAsync(HttpMethod method, string pathAndQuery, object? body, string? stateToken, string operation, CancellationToken token, bool timed = true)
+        {
+            ArgumentNullException.ThrowIfNull(method);
+            ArgumentException.ThrowIfNullOrEmpty(pathAndQuery);
+            return SendAsync(method, pathAndQuery, body == null ? null : Json(body), body == null ? null : _JsonType, operation, token, false, stateToken, timed);
+        }
+
+        /// <summary>
         /// Release the connections.
         /// </summary>
         public void Dispose()
@@ -399,7 +418,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             return status == _Conflict ? "conflict" : "rejected";
         }
 
-        private async Task<NodeAnswer> SendAsync(HttpMethod method, string pathAndQuery, ReadOnlyMemory<byte>? body, string? contentType, string operation, CancellationToken token, bool rawBody = false)
+        private async Task<NodeAnswer> SendAsync(HttpMethod method, string pathAndQuery, ReadOnlyMemory<byte>? body, string? contentType, string operation, CancellationToken token, bool rawBody = false, string? stateToken = null, bool timed = true)
         {
             ObjectDisposedException.ThrowIf(_Disposed, this);
             long started = Stopwatch.GetTimestamp();
@@ -415,6 +434,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                     {
                         // The NFS server here checks share modes when a client opens a file.
                         request.Headers.TryAddWithoutValidation(Constants.FileClientHeader, Constants.FileClientEnforced);
+                        if (stateToken != null) request.Headers.TryAddWithoutValidation(Constants.FileStateTokenHeader, stateToken);
                         if (body.HasValue)
                         {
                             request.Content = new ReadOnlyMemoryContent(body.Value);
@@ -455,7 +475,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 }
 
                 activity?.SetTag("http.response.status_code", result.Status);
-                WardenFileCall.Stage(_Protocol, RequestStageEnum.Backend, started);
+                if (timed) WardenFileCall.Stage(_Protocol, RequestStageEnum.Backend, started);
                 WardenTelemetry.RecordBackendCall(_Surface, operation + "_" + OutcomeOf(result.Status));
                 return result;
             }

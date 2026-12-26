@@ -1,35 +1,65 @@
 namespace PepperX.Warden.Server.DataPlane.Smb
 {
-    using System.Threading.Tasks;
+    using System;
+    using System.Collections.Generic;
+    using System.Threading;
     using OpenCIFS.Server;
 
     /// <summary>
-    /// The shared state of one file in <see cref="WardenSmbStateStore"/>. Guarded by the store's lock.
+    /// What the connections of this Warden hold on one file, as the nodes last confirmed it, less what was let go since. Its
+    /// members are changed with <see cref="Gate"/> held.
     /// </summary>
     internal sealed class WardenSmbStateEntry
     {
         /// <summary>
-        /// Opens, locks, and the delete mark.
+        /// File.
         /// </summary>
-        public OpenCifsSharedFileState State { get; set; }
+        public OpenCifsSharedFileKey File { get; }
 
         /// <summary>
-        /// The session that marked the file for deletion, or null. The delete runs when the last open closes, as this session.
+        /// One change of the file at a time, so they reach the nodes in order.
         /// </summary>
-        public WardenSmbSession? DeleteBy { get; set; } = null;
+        public SemaphoreSlim Gate { get; } = new SemaphoreSlim(1, 1);
 
         /// <summary>
-        /// Completed at the next change. Lock requests that wait listen on it.
+        /// Opens of this Warden's connections.
         /// </summary>
-        public TaskCompletionSource<bool> Changed { get; set; } = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IReadOnlyList<OpenCifsSharedOpen> Opens { get; set; } = Array.Empty<OpenCifsSharedOpen>();
+
+        /// <summary>
+        /// Their byte-range locks.
+        /// </summary>
+        public IReadOnlyList<OpenCifsSharedByteRangeLock> Locks { get; set; } = Array.Empty<OpenCifsSharedByteRangeLock>();
+
+        /// <summary>
+        /// Whether the nodes may hold something else than this: a change got no answer, or something was let go while no node
+        /// answered. Nothing new is taken on the file until the two agree.
+        /// </summary>
+        public bool Unsettled { get; set; } = false;
+
+        /// <summary>
+        /// Calls using the entry. Guarded by the store's lock.
+        /// </summary>
+        public int Users { get; set; } = 0;
+
+        /// <summary>
+        /// Whether there is anything to remember.
+        /// </summary>
+        public bool IsIdle
+        {
+            get
+            {
+                return Opens.Count == 0 && Locks.Count == 0 && !Unsettled;
+            }
+        }
 
         /// <summary>
         /// Instantiate.
         /// </summary>
-        /// <param name="state">State.</param>
-        public WardenSmbStateEntry(OpenCifsSharedFileState state)
+        /// <param name="file">File.</param>
+        public WardenSmbStateEntry(OpenCifsSharedFileKey file)
         {
-            State = state;
+            File = file ?? throw new ArgumentNullException(nameof(file));
         }
     }
 }

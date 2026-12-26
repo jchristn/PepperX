@@ -80,6 +80,7 @@ namespace PepperX.Warden.Core.Database.Mysql
             AuthzVersions = new MysqlAuthzVersionMethods(this);
             RequestNonces = new MysqlRequestNonceMethods(this);
             Leases = new MysqlLeaseMethods(this);
+            FileInstances = new MysqlFileInstanceMethods(this);
             McpSessions = new MysqlMcpSessionMethods(this);
             AuditRecords = new MysqlAuditRecordMethods(this);
             RequestHistory = new MysqlRequestHistoryMethods(this);

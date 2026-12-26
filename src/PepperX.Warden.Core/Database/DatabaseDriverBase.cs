@@ -107,6 +107,11 @@ namespace PepperX.Warden.Core.Database
         public ILeaseMethods Leases { get; protected set; } = null!;
 
         /// <summary>
+        /// Names of Warden's NFS servers on the nodes.
+        /// </summary>
+        public IFileInstanceMethods FileInstances { get; protected set; } = null!;
+
+        /// <summary>
         /// MCP over HTTP session bindings (W10.1).
         /// </summary>
         public IMcpSessionMethods McpSessions { get; protected set; } = null!;

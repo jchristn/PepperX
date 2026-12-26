@@ -487,6 +487,8 @@ describe('the folder picker', () => {
       if (!parsed.pathname.startsWith(prefix)) return base(url, init);
       const query = Object.fromEntries(parsed.searchParams);
       const path = parsed.pathname.slice(prefix.length);
+      // The picker asks for the ID of the root first.
+      if (path === 'resolve' && !query.path) return response({ json: { Path: '', Object: { ObjectId: 'root' } } });
       asked.push({ path, query });
       return response(await fs(path, query));
     });

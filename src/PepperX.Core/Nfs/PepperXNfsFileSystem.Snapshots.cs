@@ -129,6 +129,18 @@ namespace PepperX.Core.Nfs
             throw new UnauthorizedAccessException("Permission denied.");
         }
 
+        /// <summary>
+        /// Identity of a file of a snapshot, under which its opens and locks are kept: apart from those of the live file, and the same
+        /// on every node and for the file servers outside the cluster.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <param name="stateName">Name of the file (<see cref="SnapshotTreeNode.StateNameOf(ulong, string)"/>).</param>
+        /// <returns>The identity.</returns>
+        internal static NfsFileHandleIdentity SnapshotIdentityOf(string containerId, string stateName)
+        {
+            return new NfsFileHandleIdentity(SnapshotIdentityScheme, containerId + "/" + stateName);
+        }
+
         private NfsPathInfo SnapshotInfo(NfsSnapshotTarget target)
         {
             SnapshotTreeNode node = target.Node;
@@ -144,7 +156,7 @@ namespace PepperX.Core.Nfs
                 new DateTimeOffset(DateTime.SpecifyKind(posix.ModifiedUtc!.Value, DateTimeKind.Utc)),
                 new DateTimeOffset(DateTime.SpecifyKind(posix.ChangedUtc!.Value, DateTimeKind.Utc)),
                 (uint)(posix.Mode & NfsPermissions.ModeMask),
-                new NfsFileHandleIdentity(SnapshotIdentityScheme, snapshot.Id + "/" + fileId.ToString("x16", CultureInfo.InvariantCulture)))
+                SnapshotIdentityOf(target.Live.Served.Container.Id, SnapshotTreeNode.StateNameOf(NfsFileHandleCodec.KeyOf(snapshot.Id), node.NodeId)))
             {
                 LinkCount = (uint)posix.LinkCount,
                 FileId = fileId
@@ -338,8 +350,8 @@ namespace PepperX.Core.Nfs
                 string source = new NfsSnapshotSourceId(served.Export.Id, handle.FolderId, folder.Snapshot.Id, handle.NodeId).ToString();
                 SnapshotTreeNode? node = await tree.ReadAsync(folder.Snapshot, handle.NodeId, token).ConfigureAwait(false);
                 if (node == null) return stale;
-                string identity = folder.Snapshot.Id + "/" + SnapshotTreeNode.FileIdOf(folder.Snapshot.Id, node.ObjectId, node.Path).ToString("x16", CultureInfo.InvariantCulture);
-                return new NfsResolveFileHandleResponse(new NfsFileHandleResolution(true, new NfsFileHandleTarget(served.ExportPath, source, new NfsFileHandleIdentity(SnapshotIdentityScheme, identity))));
+                NfsFileHandleIdentity identity = SnapshotIdentityOf(served.Container.Id, SnapshotTreeNode.StateNameOf(handle.SnapshotKey, node.NodeId));
+                return new NfsResolveFileHandleResponse(new NfsFileHandleResolution(true, new NfsFileHandleTarget(served.ExportPath, source, identity)));
             }
             return stale;
         }

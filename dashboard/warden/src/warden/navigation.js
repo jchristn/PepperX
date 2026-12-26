@@ -50,6 +50,8 @@ export const NAV_GROUPS = [
           tab('backups', 'backups', TENANT_ADMIN),
           // SN13: the tenant's snapshots, clones, and snapshot schedules. A new page, so no old URL.
           tab('snapshots', 'snapshots', { resource: 'Snapshot', operation: 'Read' }, { legacy: null }),
+          // FP15.3: the tenant's containers as NFS exports and SMB shares. A new page, so no old URL.
+          tab('shares', 'shares', { resource: 'Container', operation: 'Read' }, { legacy: null }),
           // S22.4: S3 endpoints and client snippets for the active tenant. A new page, so no old URL.
           tab('connect', 'connect', 'any', { legacy: null }),
         ],

@@ -145,13 +145,17 @@ allowed the listener cannot require either globally (a guest has no session key)
 The dashboard's Controller > Connect page builds these commands from the listener's own settings. None of them holds a
 password.
 
-Linux:
+Linux. The second command asks for the password and saves it in a file that only root can read:
 
 ```bash
 sudo mkdir -p /mnt/shop
-printf 'username=alice\npassword=...\n' | sudo tee /root/.smb-shop >/dev/null && sudo chmod 600 /root/.smb-shop
-sudo mount -t cifs //pepperx.example.com/shop /mnt/shop -o credentials=/root/.smb-shop,vers=3.1.1,uid=$(id -u),gid=$(id -g)
+sudo sh -c 'umask 077; printf "Password for alice: "; stty -echo; IFS= read -r p; stty echo; echo; printf "username=alice\npassword=%s\n" "$p" > /etc/pepperx-shop.cred'
+sudo mount -t cifs //pepperx.example.com/shop /mnt/shop -o credentials=/etc/pepperx-shop.cred,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8
 ```
+
+`iocharset=utf8` keeps names with accents or other scripts intact. Without it, a Linux kernel whose default character set is
+Latin-1 stores such names wrongly. If the mount answers `mount error(79)`, the kernel lacks the `nls_utf8` module: install
+the package that holds it (`linux-modules-extra-$(uname -r)` on Ubuntu).
 
 macOS:
 
@@ -210,7 +214,8 @@ background by the controller's write-back (`Files.WriteBackMaxAgeMs`, `Files.Wri
 Share modes, byte-range locks, delete-on-close and delete-pending, oplocks (Level II, exclusive, batch), and file leases
 work as on a Windows server. Their state lives in the file protocol state store every controller shares (PostgreSQL in
 Durable mode), so they hold across controllers: an open that denies writes on controller A refuses a writer on
-controller B, and a batch oplock held through A is broken when B opens the file.
+controller B, and a batch oplock held through A is broken when B opens the file. Share modes and byte-range locks also hold
+against NFS clients, and against clients of [Warden's](WARDEN_SMB.md) SMB and NFS servers.
 
 A write over S3, REST, or the filesystem API does not yet break an SMB client's read or write cache; it is seen at the
 client's next uncached read.
@@ -234,6 +239,10 @@ Every controller with `Smb.Enabled` serves every share. Put them behind DNS or a
 one controller (SMB is one long TCP connection). Each listener registers an instance in the shared state store and renews
 it every third of `Files.LockLeaseSeconds`. When a controller dies its opens, locks, oplocks, and leases stay until that
 lease lapses, then the `cluster-cleanup` schedule releases them, and clients reconnecting elsewhere can open the files.
+
+A controller that runs but cannot reach the database for as long as the lease loses it the same way. When it notices, it logs
+a warning, closes its SMB connections (their opens and locks are no longer protected), and starts its listener again within
+seconds. Clients reconnect and open their files again.
 Set `Smb.AccountKey` the same on every controller.
 
 ## Memory mode

@@ -257,6 +257,11 @@ namespace PepperX.Core
         public const string FileClientHeader = "x-pepperx-fs-client";
 
         /// <summary>
+        /// Request header with the token of an instance of a server outside the cluster (<c>/v1.0/fs/state/instances</c>, FP9.8).
+        /// </summary>
+        public const string FileStateTokenHeader = "x-pepperx-state-token";
+
+        /// <summary>
         /// Value of <see cref="FileClientHeader"/> from a caller that checks share modes itself when it opens files, as Warden's
         /// file protocol servers do.
         /// </summary>

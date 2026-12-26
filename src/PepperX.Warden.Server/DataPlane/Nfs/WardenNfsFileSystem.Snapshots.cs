@@ -40,6 +40,19 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private readonly ConcurrentDictionary<string, WardenNfsOwner> _SnapshotOwners = new ConcurrentDictionary<string, WardenNfsOwner>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, WardenNfsCachedKey> _ContainerKeys = new ConcurrentDictionary<string, WardenNfsCachedKey>(StringComparer.Ordinal);
 
+        private readonly ConcurrentDictionary<ulong, string> _IdsByKey = new ConcurrentDictionary<ulong, string>();
+
+        /// <summary>
+        /// A container a client has used, by the key snapshot handles hold.
+        /// </summary>
+        /// <param name="containerKey">Key.</param>
+        /// <returns>Its ID and names, or null.</returns>
+        internal KeyValuePair<string, FrontendContainerName>? NameOfKey(ulong containerKey)
+        {
+            FrontendContainerName? name = _IdsByKey.TryGetValue(containerKey, out string? id) ? NameOf(id) : null;
+            return name == null ? null : new KeyValuePair<string, FrontendContainerName>(id!, name);
+        }
+
         // While folders have a .snapshot, no client may make a real one that would hide it. One made by another protocol does.
         private void RequireNameAllowed(string name)
         {

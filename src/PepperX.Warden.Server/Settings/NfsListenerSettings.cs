@@ -303,6 +303,26 @@ namespace PepperX.Warden.Server.Settings
             }
         }
 
+        /// <summary>
+        /// How long an NFSv3 client that holds locks may be silent before Warden checks whether its host still answers, in
+        /// seconds; when it does not, its locks are released. NFSv4 clients have a lease instead. 0 (never) or 30 to 86400, default
+        /// 600.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is neither 0 nor 30 to 86400.</exception>
+        public int LockClientTimeoutSeconds
+        {
+            get
+            {
+                return _LockClientTimeoutSeconds;
+            }
+            set
+            {
+                if (value != 0 && (value < 30 || value > 86400)) throw new ArgumentOutOfRangeException(nameof(LockClientTimeoutSeconds), "LockClientTimeoutSeconds must be 0, or between 30 and 86400.");
+                _LockClientTimeoutSeconds = value;
+            }
+        }
+
+        private int _LockClientTimeoutSeconds = 600;
         private string _Hostname = "*";
         private List<string> _ServerHostnames = new List<string>();
         private int _Port = 2049;

@@ -68,12 +68,12 @@ describe('SMB rules', () => {
     const commands = smbCommands({ host: 'files.example.com', container: 'media', user: 'AK1' });
     expect(commands.windows).toBe('net use Z: \\\\files.example.com\\media /user:AK1 *');
     expect(commands.macos).toBe("open 'smb://AK1@files.example.com/media'");
-    expect(commands.linux).toContain('mount -t cifs -o username=AK1,vers=3.1.1,seal,nosharesock //files.example.com/media /mnt/media');
+    expect(commands.linux).toContain('mount -t cifs -o username=AK1,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //files.example.com/media /mnt/media');
     expect(commands.smbclient).toBe("smbclient //files.example.com/media -U 'AK1' --client-protection=encrypt");
     const other = smbCommands({ host: 'h', port: 1445, container: '', user: 'usr_1', encryption: 'off' });
-    expect(other.linux).toContain('nosharesock,port=1445 //h/<container> /mnt/pepperx');
+    expect(other.linux).toContain('nosharesock,port=1445 //h/CONTAINER /mnt/pepperx');
     expect(other.linux).not.toContain('seal');
-    expect(other.smbclient).toBe("smbclient //h/<container> -U 'usr_1' -p 1445");
+    expect(other.smbclient).toBe("smbclient //h/CONTAINER -U 'usr_1' -p 1445");
     expect(smbHosts({ smbHostnames: [] }, BASE)).toEqual(['127.0.0.1']);
     expect(smbHosts({ smbHostnames: ['files.example.com'] }, BASE)).toEqual(['files.example.com']);
   });

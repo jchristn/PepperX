@@ -29,7 +29,11 @@ locks.
 
 1. Set `Nfs.Enabled` to `true` (or `PEPPERX_NFS_ENABLED=true`) and restart the node.
 2. Create an export: `POST /v1.0/admin/nfs/exports` (below), or use the dashboard's **NFS exports** page.
-3. Mount it from a client: `mount -t nfs -o vers=4.2 node:/name /mnt/name`.
+3. Mount it from a client: `mount -t nfs -o vers=4.2 node:/name /mnt/name`. The dashboard's **Connect** page shows the command for
+   Linux, macOS, and Windows with this node's ports and versions, and the line for `/etc/fstab`.
+
+A new container's top folder belongs to user 0 unless the container was created with another default owner, so other users can read but
+not write. Set the owner under Files when you create the container, or in the folder's details in the container's Files tab.
 
 When it starts, the node logs every port and version it serves, for example:
 `NFS listening on *:2049 (versions 3, 4.0, 4.1, 4.2, TLS off); MOUNT on 20048, NLM on 32803, rpcbind on 111`.
@@ -169,6 +173,10 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
 - **One lock table:** v3 locks (NLM) and v4 opens, share reservations, and byte-range locks are kept in the file state
   service. In Durable mode that is PostgreSQL, so a lock taken through one node conflicts with a lock taken through
   any other node, and with a lock taken over the filesystem API.
+- **With SMB:** NFS and SMB locks on the same bytes conflict, and so do opens: an SMB open that shares nothing refuses an NFSv4
+  open, and an NFSv4 open that denies writes refuses an SMB writer. NFSv3 has no opens, so share modes do not stop it.
+  During a grace period SMB clients cannot lock bytes that an NFS client may still reclaim.
+- **With Warden:** the NFS and SMB servers of [Warden](WARDEN_NFS.md) keep their locks and opens in the same place.
 - **Leases:** each node holds a lease on its NFS state, `Files.LockLeaseSeconds`. The v4 lease clients see is the same
   value, clamped to 10 to 3600 seconds.
 - **Grace:** when a node stops renewing its lease, the others notice within one lease. The cluster then stays in a
@@ -176,6 +184,9 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   `NFS4ERR_GRACE`). The failed node's clients may reclaim exactly the locks they held, through any node. When it ends,
   whatever was not reclaimed is released.
 - **Restarts:** a node that restarts while it still has state begins a grace period for its own clients.
+- **A lapsed lease:** a node that runs but cannot reach the database for as long as its lease loses it too. When it notices, at
+  its next renewal, it logs a warning, closes its NFS connections, and starts its listeners again, so its clients reclaim their
+  locks as after a restart.
 
 ## Filehandles
 

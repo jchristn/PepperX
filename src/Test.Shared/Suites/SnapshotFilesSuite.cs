@@ -13,6 +13,7 @@ namespace Test.Shared.Suites
     using OpenCIFS.Server;
     using OpenNFS.Client;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Services;
@@ -60,6 +61,8 @@ namespace Test.Shared.Suites
                 Case("Versions", "SMB: a path with a time lists and reads the snapshot, and restores a file", VersionsAsync),
                 Case("VersionsReadOnly", "SMB: every change to a previous version is refused", VersionsReadOnlyAsync),
                 Case("FolderShare", "SMB: a share of a folder shows that folder's versions through a rename, never another folder's", FolderShareAsync),
+                Case("SmbState", "SMB: opens, share modes, and locks on a previous version are between its own clients, never with the live file, and leave nothing", SmbStateAsync),
+                Case("NfsState", "NFS: opens, share reservations, and locks in a snapshot are between its own clients, never with the live file, and leave nothing", NfsStateAsync),
                 Case("AnyCase", "Both: names in any case in a case-insensitive container", AnyCaseAsync)
             });
         }
@@ -375,6 +378,79 @@ namespace Test.Shared.Suites
             await FailsAsync(() => smb.Share.Files.RenameAsync("docs\\readme.txt", at + "\\docs\\y.txt", false, ct), "rename in");
             Check.Equal("readme", Text(await smb.Share.Files.ReadAllBytesAsync(at + "\\docs\\readme.txt", ct)), "the version is as it was");
             Check.Equal("readme", Text(await smb.Share.Files.ReadAllBytesAsync("docs\\readme.txt", ct)), "and the live file");
+        }
+
+        private static async Task SmbStateAsync(NfsNode n, CancellationToken ct)
+        {
+            await using SmbTestClient a = await ShareAsync(n, n.Container, String.Empty, ct);
+            await using SmbTestClient b = await SmbTestClient.ConnectAsync(n.Server.Settings!.Smb.Port, n.Container, _User, _Password, ct);
+            Snapshot one = await SnapshotAsync(n, "one", ct);
+            Snapshot two = await SnapshotAsync(n, "two", ct);
+            string old = SmbPreviousVersions.TokenOf(one.AsOfUtc!.Value) + "/docs/readme.txt";
+            string later = SmbPreviousVersions.TokenOf(two.AsOfUtc!.Value) + "/docs/readme.txt";
+
+            // The live file is taken whole: the versions open, and the other way.
+            OpenCifsClientOpenHandle live = await a.OpenAsync("docs/readme.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct);
+            OpenCifsClientOpenHandle version = await b.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct);
+            Check.Equal("readme", Text(await b.Connection.ReadAsync(version, 6, 0, 0, ct)), "a version of a file open without sharing reads");
+            await a.Connection.WriteAsync(live, Encoding.UTF8.GetBytes("live"), 0, ct);
+            await a.Connection.CloseAsync(live, false, ct);
+            await a.Share.Files.WriteAllBytesAsync("docs\\readme.txt", Encoding.UTF8.GetBytes("again"), ct);
+            await FailsAsync(() => a.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), "the same version, open without sharing");
+            OpenCifsClientOpenHandle other = await a.OpenAsync(later, SmbTestClient.ReadOnly, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct);
+            await a.Connection.CloseAsync(other, false, ct);
+            await b.Connection.CloseAsync(version, false, ct);
+
+            live = await a.OpenAsync("docs/readme.txt", SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct);
+            version = await a.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct);
+            other = await b.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct);
+            await a.Connection.LockAsync(live, Exclusive(0, 5), ct);
+            await b.Connection.LockAsync(other, Exclusive(0, 5), ct);
+            await FailsAsync(() => a.Connection.LockAsync(version, Exclusive(4, 1), ct), "a lock on the version against another client's");
+            await a.Connection.LockAsync(version, Exclusive(5, 1), ct);
+
+            // Its snapshot goes while they hold it.
+            await n.Server.Server.ContainerSnapshots!.DeleteByIdAsync(one.Id, ct);
+            await Task.Delay(SnapshotTreeService.FolderCacheMs + 200, ct);
+            await b.Connection.CloseAsync(other, false, ct);
+            await a.Connection.CloseAsync(version, false, ct);
+            await a.Connection.CloseAsync(live, false, ct);
+            FileStateStatistics left = await n.Server.Server.FileState!.Smb.ReadStatisticsAsync(ct);
+            Check.Equal("0 opens, 0 locks", left.Opens + " opens, " + left.Locks + " locks", "nothing is left");
+        }
+
+        private static async Task NfsStateAsync(NfsNode n, CancellationToken ct)
+        {
+            await using NfsTestMount m = await n.MountAsync(0, 0, ct);
+            Snapshot one = await SnapshotAsync(n, "one", ct);
+            byte[] live = (await m.HandleAsync("docs/readme.txt", ct)).Handle!;
+            byte[] old = (await m.HandleAsync(".snapshot/one/docs/readme.txt", ct)).Handle!;
+            await using NfsLockClient a = await NfsLockClient.ConnectAsync(_Loopback, n.Server.Settings!.Nfs.LockManagerPort, ct);
+            await using NfsLockClient b = await NfsLockClient.ConnectAsync(_Loopback, n.Server.Settings!.Nfs.LockManagerPort, ct);
+            Check.Equal(OpenNfsNlmV4Status.Granted, await a.LockAsync(live, "host-a", 1, 0, 0, true, false, ct), "NLM on the live file");
+            Check.Equal(OpenNfsNlmV4Status.Granted, await b.LockAsync(old, "host-b", 1, 0, 5, true, false, ct), "the same bytes of its version");
+            Check.Equal(OpenNfsNlmV4Status.Denied, await a.LockAsync(old, "host-a", 1, 4, 1, true, false, ct), "the version against another client");
+            Check.Equal(OpenNfsNlmV4Status.Granted, await a.UnlockAsync(live, "host-a", 1, 0, 0, ct), "unlock");
+            Check.Equal(OpenNfsNlmV4Status.Granted, await b.UnlockAsync(old, "host-b", 1, 0, 5, ct), "unlock of the version");
+
+            await using NfsTestMount second = await n.MountAsync(0, 0, ct);
+            NfsV40TestClient writer = await NfsV40TestClient.StartAsync(m.Client, "four-a", n.ExportName + "/docs", ct);
+            NfsV40TestClient reader = await NfsV40TestClient.StartAsync(second.Client, "four-b", n.ExportName + "/.snapshot/one/docs", ct);
+            NfsV40TestClient third = await NfsV40TestClient.StartAsync(m.Client, "four-c", n.ExportName + "/.snapshot/one/docs", ct);
+            (OpenNfsV40Status Status, OpenNfsV40StateId? State) held = await writer.OpenAsync("readme.txt", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.Both, ct);
+            Check.Equal(OpenNfsV40Status.Ok, held.Status, "NFSv4 on the live file, denying all");
+            (OpenNfsV40Status Status, OpenNfsV40StateId? State) read = await reader.OpenAsync("readme.txt", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.Both, ct);
+            Check.Equal(OpenNfsV40Status.Ok, read.Status, "its version, denying all");
+            Check.Equal(OpenNfsV40Status.ShareDenied, (await third.OpenAsync("readme.txt", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct)).Status, "the version against another client");
+            Check.Equal(OpenNfsV40Status.Ok, await writer.CloseAsync(live, held.State!, ct), "CLOSE");
+            Check.Equal(OpenNfsV40Status.Ok, await reader.CloseAsync(old, read.State!, ct), "CLOSE of the version");
+            FileStateStatistics left = await n.Server.Server.FileState!.Nfs.ReadStatisticsAsync(DateTimeOffset.UtcNow, ct);
+            Check.Equal("0 opens, 0 locks", left.Opens + " opens, " + left.Locks + " locks", "nothing is left");
+        }
+
+        private static Smb2LockElement[] Exclusive(ulong offset, ulong length)
+        {
+            return new Smb2LockElement[] { new Smb2LockElement { Offset = offset, Length = length, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } };
         }
 
         private static async Task FolderShareAsync(NfsNode n, CancellationToken ct)

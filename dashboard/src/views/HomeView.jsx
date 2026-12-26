@@ -37,6 +37,7 @@ export default function HomeView() {
   const [glance, setGlance] = useState(null);
   // Keys the 0.7.0 upgrade renamed (F20): a line here until dismissed, remembered per controller.
   const [renames, setRenames] = useState(null);
+  const [unshared, setUnshared] = useState([]);
   const [renamesDismissedAt, setRenamesDismissedAt] = useState(() => dismissedCount(endpoint));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -90,6 +91,26 @@ export default function HomeView() {
     };
   }, [client, modeKnown, mode]);
 
+  // A file protocol that is on with nothing to mount. Two small reads; a failure leaves the lines out.
+  useEffect(() => {
+    let isCurrent = true;
+    setUnshared([]);
+    if (!client) return undefined;
+    const check = async () => {
+      const settings = await client.serverSettings();
+      const none = async (isOn, list) => Boolean(isOn) && (await list()).totalCount === 0;
+      const [nfs, smb] = await Promise.all([
+        none(settings?.Nfs?.Enabled, () => client.listNfsExports({ maxResults: 1 })),
+        none(settings?.Smb?.Enabled, () => client.listSmbShares({ pageSize: 1 })),
+      ]);
+      if (isCurrent) setUnshared([...(nfs ? ['nfs'] : []), ...(smb ? ['smb'] : [])]);
+    };
+    check().catch(() => {});
+    return () => {
+      isCurrent = false;
+    };
+  }, [client]);
+
   const nodes = stats?.Nodes ?? [];
   const successRate = summary?.TotalCount > 0 ? summary.TotalSuccess / summary.TotalCount : null;
 
@@ -108,6 +129,8 @@ export default function HomeView() {
     }
   }
   attention.push(...storageLines);
+  if (unshared.includes('nfs')) attention.push({ key: 'nfs-unshared', message: t('home.attentionNfsUnshared'), to: '/files/exports?add=', linkLabel: t('exports.add') });
+  if (unshared.includes('smb')) attention.push({ key: 'smb-unshared', message: t('home.attentionSmbUnshared'), to: '/files/shares?add=', linkLabel: t('shares.add') });
   if (renames && (renamesDismissedAt === null || renames.count > renamesDismissedAt)) {
     attention.push({
       key: 'key-renames',

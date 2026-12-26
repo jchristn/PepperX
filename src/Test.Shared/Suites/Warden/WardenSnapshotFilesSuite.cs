@@ -12,6 +12,9 @@ namespace Test.Shared.Suites.Warden
     using OpenCIFS.Client;
     using OpenCIFS.Protocol;
     using OpenNFS.Client;
+    using PepperX.Core.FileState;
+    using PepperX.Core.Models;
+    using PepperX.Core.Requests;
     using PepperX.Core.Services;
     using PepperX.Core.Smb;
     using PepperX.Warden.Core.Database;
@@ -31,6 +34,8 @@ namespace Test.Shared.Suites.Warden
     public static class WardenSnapshotFilesSuite
     {
         private const string _SuiteId = "WardenSnapshotFiles";
+        private const string _NodeUser = "nodeuser";
+        private const string _NodePassword = "a long password of a node";
 
         /// <summary>
         /// Build the suite (Durable target; retarget for Memory).
@@ -47,6 +52,8 @@ namespace Test.Shared.Suites.Warden
                     Case("Rest", "REST: folders, entries, and bytes of a snapshot; refused without Snapshot:Read, and not found for another tenant", RestAsync),
                     Case("Smb", "SMB: a path with a time lists and reads the snapshot, restores a file, and refuses changes", SmbAsync),
                     Case("SmbRoles", "SMB: a role that reads objects but not snapshots is refused, audited, and one with both reads", SmbRolesAsync),
+                    Case("SmbState", "SMB: opens, share modes, and locks on a previous version hold between clients of Warden and of a node, never against the live file, and leave nothing", SmbStateAsync),
+                    Case("NfsState", "NFS: opens, share reservations, and locks in a snapshot hold between its clients, never against the live file, and leave nothing", NfsStateAsync, WardenNfsFixture.TlsSkip),
                     Case("Nfs", "NFS: .snapshot lists and reads the snapshots, refuses changes, and is stale once its snapshot is deleted", NfsAsync, WardenNfsFixture.TlsSkip),
                     Case("NfsRoles", "NFS: a role without Snapshot:Read, a credential of another container, and another tenant are refused, also with a handle that works for others", NfsRolesAsync, WardenNfsFixture.TlsSkip)
                 });
@@ -84,7 +91,7 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task RestAsync(CancellationToken ct)
         {
-            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct, TestTarget.Current).ConfigureAwait(false))
+            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct, NodeMode()).ConfigureAwait(false))
             {
                 WardenHarness h = f.Harness;
                 Tenant a = await h.TenantAsync("snap-a", ct).ConfigureAwait(false);
@@ -150,7 +157,7 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task SmbAsync(CancellationToken ct)
         {
-            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct, TestTarget.Current).ConfigureAwait(false))
+            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct, NodeMode()).ConfigureAwait(false))
             {
                 WardenHarness h = f.Harness;
                 Tenant a = await h.TenantAsync("snap-a", ct).ConfigureAwait(false);
@@ -196,7 +203,7 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task SmbRolesAsync(CancellationToken ct)
         {
-            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct, TestTarget.Current).ConfigureAwait(false))
+            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct, NodeMode()).ConfigureAwait(false))
             {
                 WardenHarness h = f.Harness;
                 Tenant a = await h.TenantAsync("snap-a", ct).ConfigureAwait(false);
@@ -223,9 +230,127 @@ namespace Test.Shared.Suites.Warden
             }
         }
 
+        private static Action<WardenHarnessOptions> NodeMode()
+        {
+            TestTargetEnum target = TestTarget.Current;
+            return o =>
+            {
+                o.NodeTarget = target;
+                o.ConfigureNode = s =>
+                {
+                    s.Smb.Enabled = true;
+                    s.Smb.Hostname = "127.0.0.1";
+                    s.Smb.Port = WardenTestPorts.Free();
+                };
+            };
+        }
+
+        private static async Task SmbStateAsync(CancellationToken ct)
+        {
+            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct, NodeMode()).ConfigureAwait(false))
+            {
+                WardenHarness h = f.Harness;
+                Tenant a = await h.TenantAsync("snap-a", ct).ConfigureAwait(false);
+                CredentialSecret admin = await h.CredentialAsync(a.Id, "admin@snap-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                await f.ContainerAsync(admin, "open", ct).ConfigureAwait(false);
+                await f.PutAsync(admin, "open", "k", "0123456789", ct).ConfigureAwait(false);
+                await f.SmbAsync(a.Id, true, true, false, SmbEncryptionEnum.Off, ct).ConfigureAwait(false);
+                string snapshot = await SnapshotAsync(f, admin, "one", ct).ConfigureAwait(false);
+                string old = await TokenAsync(f, admin, "one", ct).ConfigureAwait(false) + "/k";
+                PepperX.Server.PepperXServer node = h.Nodes[0].Server;
+                string backend = (await h.Server.Database!.Containers.ReadByNameAsync(a.Id, "open", ct).ConfigureAwait(false))!.BackendName;
+                await node.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _NodeUser, Uid = 1000, Gid = 1000, Password = _NodePassword }, ct).ConfigureAwait(false);
+                await node.SmbShares!.CreateAsync(new SmbShareRequest { Name = "nodeshare", ContainerName = backend, ClientNetworks = new List<string> { "127.0.0.0/8" }, Accounts = new List<string> { _NodeUser } }, ct).ConfigureAwait(false);
+                await node.Smb!.RefreshAsync(ct).ConfigureAwait(false);
+                await Task.Delay(2 * SnapshotTreeService.FolderCacheMs, ct).ConfigureAwait(false);
+
+                await using SmbTestClient w = await f.ConnectAsync(admin, "open", ct).ConfigureAwait(false);
+                await using SmbTestClient w2 = await f.ConnectAsync(admin, "open", ct).ConfigureAwait(false);
+                await using SmbTestClient n = await SmbTestClient.ConnectAsync(h.Nodes[0].Settings!.Smb.Port, "nodeshare", _NodeUser, _NodePassword, ct).ConfigureAwait(false);
+                OpenCifsClientOpenHandle live = await w.OpenAsync("k", SmbTestClient.ReadWrite, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                OpenCifsClientOpenHandle version = await w2.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareNone, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                Check.Equal("0123", Encoding.UTF8.GetString(await w2.Connection.ReadAsync(version, 4, 0, 0, ct).ConfigureAwait(false)), "a version of a file open without sharing reads");
+                await w.Connection.WriteAsync(live, new byte[] { 65 }, 0, ct).ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => w.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "the same version, open without sharing").ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => n.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct), NtStatus.SharingViolation, "and for the node's client").ConfigureAwait(false);
+                await w2.Connection.CloseAsync(version, false, ct).ConfigureAwait(false);
+
+                version = await w.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                OpenCifsClientOpenHandle theirs = await n.OpenAsync(old, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                await w.Connection.LockAsync(live, Exclusive(0, 5), ct).ConfigureAwait(false);
+                await n.Connection.LockAsync(theirs, Exclusive(0, 5), ct).ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => w.Connection.LockAsync(version, Exclusive(4, 1), ct), NtStatus.LockNotGranted, "a lock on the version against the node's client").ConfigureAwait(false);
+                await w.Connection.LockAsync(version, Exclusive(5, 1), ct).ConfigureAwait(false);
+
+                await DeleteSnapshotAsync(f, admin, snapshot, ct).ConfigureAwait(false);
+                await Task.Delay((2 * SnapshotTreeService.FolderCacheMs) + 200, ct).ConfigureAwait(false);
+                await w.Connection.CloseAsync(version, false, ct).ConfigureAwait(false);
+                await n.Connection.CloseAsync(theirs, false, ct).ConfigureAwait(false);
+                await w.Connection.CloseAsync(live, false, ct).ConfigureAwait(false);
+                Check.Equal(0, h.Server.Smb!.State.Count, "Warden holds nothing");
+                FileStateStatistics left = await node.FileState!.Smb.ReadStatisticsAsync(ct).ConfigureAwait(false);
+                Check.Equal("0 opens, 0 locks", left.Opens + " opens, " + left.Locks + " locks", "nor do the nodes");
+            }
+        }
+
+        private static async Task NfsStateAsync(CancellationToken ct)
+        {
+            await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(null, ct, NodeMode()).ConfigureAwait(false))
+            {
+                WardenHarness h = f.Harness;
+                Tenant a = await h.TenantAsync("snap-a", ct).ConfigureAwait(false);
+                CredentialSecret admin = await h.CredentialAsync(a.Id, "admin@snap-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                await SendAsync(h, admin, HttpMethod.Put, "", "{\"Name\":\"open\"}", 201, ct).ConfigureAwait(false);
+                await f.NfsAsync(a.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                X509Certificate2 certificate = (await f.RegisterAsync(admin.Credential, "admin", ct).ConfigureAwait(false)).Key;
+                await using NfsTestMount m = await f.MountAsync("/open", certificate, ct).ConfigureAwait(false);
+                await using NfsTestMount second = await f.MountAsync("/open", certificate, ct).ConfigureAwait(false);
+                Ok(await m.MakeDirectoryAsync("docs", ct).ConfigureAwait(false), "mkdir");
+                Ok(await m.CreateFileAsync("docs/k", ct).ConfigureAwait(false), "create");
+                string snapshot = await SnapshotAsync(h, admin, "one", ct).ConfigureAwait(false);
+                await Task.Delay(2 * SnapshotTreeService.FolderCacheMs, ct).ConfigureAwait(false);
+                byte[] live = (await m.HandleAsync("docs/k", ct).ConfigureAwait(false)).Handle!;
+                byte[] old = (await m.HandleAsync(".snapshot/one/docs/k", ct).ConfigureAwait(false)).Handle!;
+                byte[] same = (await m.HandleAsync("docs/.snapshot/one/k", ct).ConfigureAwait(false)).Handle!;
+                int port = h.Server.Nfs!.LockManagerPort;
+                await using NfsLockClient la = await NfsLockClient.ConnectAsync(WardenNfsFixture.Host, port, WardenNfsFixture.Tls(certificate), ct).ConfigureAwait(false);
+                await using NfsLockClient lb = await NfsLockClient.ConnectAsync(WardenNfsFixture.Host, port, WardenNfsFixture.Tls(certificate), ct).ConfigureAwait(false);
+                Check.Equal(OpenNfsNlmV4Status.Granted, await la.LockAsync(live, "host-a", 1, 0, 0, true, false, ct).ConfigureAwait(false), "NLM on the live file");
+                Check.Equal(OpenNfsNlmV4Status.Granted, await lb.LockAsync(old, "host-b", 1, 0, 5, true, false, ct).ConfigureAwait(false), "the same bytes of its version");
+                Check.Equal(OpenNfsNlmV4Status.Denied, await la.LockAsync(same, "host-a", 1, 4, 1, true, false, ct).ConfigureAwait(false), "the version against another client, by another way to it");
+                Check.Equal(OpenNfsNlmV4Status.Granted, await la.UnlockAsync(live, "host-a", 1, 0, 0, ct).ConfigureAwait(false), "unlock");
+                Check.Equal(OpenNfsNlmV4Status.Granted, await lb.UnlockAsync(old, "host-b", 1, 0, 5, ct).ConfigureAwait(false), "unlock of the version");
+
+                NfsV40TestClient writer = await NfsV40TestClient.StartAsync(m.Client, "four-a", "open/docs", ct).ConfigureAwait(false);
+                NfsV40TestClient reader = await NfsV40TestClient.StartAsync(second.Client, "four-b", "open/.snapshot/one/docs", ct).ConfigureAwait(false);
+                NfsV40TestClient third = await NfsV40TestClient.StartAsync(m.Client, "four-c", "open/docs/.snapshot/one", ct).ConfigureAwait(false);
+                (OpenNfsV40Status Status, OpenNfsV40StateId? State) held = await writer.OpenAsync("k", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.Both, ct).ConfigureAwait(false);
+                Check.Equal(OpenNfsV40Status.Ok, held.Status, "NFSv4 on the live file, denying all");
+                (OpenNfsV40Status Status, OpenNfsV40StateId? State) read = await reader.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.Both, ct).ConfigureAwait(false);
+                Check.Equal(OpenNfsV40Status.Ok, read.Status, "its version, denying all");
+                Check.Equal(OpenNfsV40Status.ShareDenied, (await third.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false)).Status, "the version against another client");
+                Check.Equal(OpenNfsV40Status.Ok, await writer.CloseAsync(live, held.State!, ct).ConfigureAwait(false), "CLOSE");
+                Check.Equal(OpenNfsV40Status.Ok, await reader.CloseAsync(old, read.State!, ct).ConfigureAwait(false), "CLOSE of the version");
+
+                // A snapshot that goes under a lock takes nothing with it: the unlock still works.
+                Check.Equal(OpenNfsNlmV4Status.Granted, await lb.LockAsync(old, "host-b", 1, 0, 5, true, false, ct).ConfigureAwait(false), "a lock before the snapshot goes");
+                await SendAsync(h, admin, HttpMethod.Delete, "/open/snapshots/" + snapshot, null, 204, ct).ConfigureAwait(false);
+                await Task.Delay((2 * SnapshotTreeService.FolderCacheMs) + 200, ct).ConfigureAwait(false);
+                Check.Equal(OpenNfsNlmV4Status.Granted, await lb.UnlockAsync(old, "host-b", 1, 0, 5, ct).ConfigureAwait(false), "unlock after it went");
+                Check.Equal(0, h.Server.Nfs!.StateCount, "Warden holds nothing");
+                FileStateStatistics left = await h.Nodes[0].Server.FileState!.Nfs.ReadStatisticsAsync(DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+                Check.Equal("0 opens, 0 locks", left.Opens + " opens, " + left.Locks + " locks", "nor do the nodes");
+            }
+        }
+
+        private static Smb2LockElement[] Exclusive(ulong offset, ulong length)
+        {
+            return new Smb2LockElement[] { new Smb2LockElement { Offset = offset, Length = length, Flags = Smb2LockFlags.ExclusiveLock | Smb2LockFlags.FailImmediately } };
+        }
+
         private static async Task NfsAsync(CancellationToken ct)
         {
-            await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(null, ct, TestTarget.Current).ConfigureAwait(false))
+            await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(null, ct, NodeMode()).ConfigureAwait(false))
             {
                 WardenHarness h = f.Harness;
                 Tenant a = await h.TenantAsync("snap-a", ct).ConfigureAwait(false);
@@ -276,7 +401,7 @@ namespace Test.Shared.Suites.Warden
 
         private static async Task NfsRolesAsync(CancellationToken ct)
         {
-            await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(null, ct, TestTarget.Current).ConfigureAwait(false))
+            await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(null, ct, NodeMode()).ConfigureAwait(false))
             {
                 WardenHarness h = f.Harness;
                 Tenant a = await h.TenantAsync("snap-a", ct).ConfigureAwait(false);

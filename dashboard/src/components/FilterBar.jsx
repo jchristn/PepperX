@@ -25,7 +25,7 @@ export function Field({ id, label, hint = null, error = null, children, span = 1
       </label>
       {React.Children.map(children, (child) =>
         error && React.isValidElement(child) && child.props.id === id
-          ? React.cloneElement(child, { 'aria-invalid': true, 'aria-describedby': [child.props['aria-describedby'], errorId].filter(Boolean).join(' ') })
+          ? React.cloneElement(child, { 'aria-invalid': true, 'aria-describedby': [...new Set([child.props['aria-describedby'], errorId].filter(Boolean))].join(' ') })
           : child,
       )}
       {error ? <p className="field-error" role="alert" id={errorId}>{error}</p> : null}

@@ -12,6 +12,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server;
     using OpenNFS.Server.State;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Models;
     using PepperX.Core.Nfs;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
@@ -22,10 +24,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     /// listener when a certificate is configured and required with <c>DataPlane.Nfs.RequireTls</c>; whether a tenant's
     /// clients must use it is the tenant's setting (F7). Client certificates are accepted at the handshake (chained to
     /// <c>DataPlane.Nfs.ClientCaPemFile</c> when it is set) and identify the caller only when registered on a credential.
-    /// With <c>DataPlane.Nfs.ProxyProtocol</c> on, the listeners take PROXY protocol headers from trusted balancers. NFS state
-    /// (opens, locks, sessions) is kept in this replica.
+    /// With <c>DataPlane.Nfs.ProxyProtocol</c> on, the listeners take PROXY protocol headers from trusted balancers. The nodes
+    /// hold opens and locks (<see cref="WardenNfsStateStore"/>) under a name this server keeps across restarts, so its clients can
+    /// reclaim them; the listeners start when the nodes know it. Sessions are kept in this replica.
     /// </summary>
-    public sealed class WardenNfsFrontend : IAsyncDisposable
+    public sealed class WardenNfsFrontend : IAsyncDisposable, IFileStateHost
     {
         /// <summary>
         /// The file system served.
@@ -52,6 +55,38 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// </summary>
         public int RpcBindPort { get; private set; }
 
+        /// <summary>
+        /// Opens and lock owners with something held.
+        /// </summary>
+        public int StateCount
+        {
+            get
+            {
+                return State.Count;
+            }
+        }
+
+        /// <summary>
+        /// Opens and locks.
+        /// </summary>
+        internal WardenNfsStateStore State { get; }
+
+        /// <summary>
+        /// Clients that hold NLM locks.
+        /// </summary>
+        internal WardenNfsLockWatch Locks { get; }
+
+        /// <summary>
+        /// The name on the nodes, or null while not registered.
+        /// </summary>
+        internal string? InstanceId
+        {
+            get
+            {
+                return _Instance.InstanceId;
+            }
+        }
+
         private const string _Header = "[WardenNfs] ";
         private const string _AnyAddress = "0.0.0.0";
         private const string _LoopbackAddress = "127.0.0.1";
@@ -71,41 +106,64 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private const uint _NlmV4 = 4;
         private const uint _NsmV1 = 1;
         private const int _LeaseSeconds = 90;
+        private static readonly TimeSpan _StartWait = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan _RestartRetry = TimeSpan.FromSeconds(1);
         private readonly NfsListenerSettings _Settings;
         private readonly WardenNfsAuthenticator _Auth;
         private readonly LoggingModule? _Logging;
+        private readonly FileStateInstanceClient _Instance;
+        private readonly WardenNfsIdentity _Identity;
+        private readonly CancellationTokenSource _Stop = new CancellationTokenSource();
+        private readonly List<Task> _Tasks = new List<Task>();
+        private int _Stopped = 0;
         private OpenNfsServerApplication? _App;
         private NfsProxyRelay? _Relay;
         private NfsRpcBindListener? _RpcBind;
         private X509Certificate2Collection? _ClientCas;
 
-        private WardenNfsFrontend(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, NfsListenerSettings settings, LoggingModule? logging)
+        private WardenNfsFrontend(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging)
         {
             FileSystem = fileSystem;
             _Auth = auth;
             _Settings = settings;
+            _Identity = identity;
             _Logging = logging;
+            _Instance = new FileStateInstanceClient(state, FileStateProtocolEnum.Nfs, this, logging);
+            State = new WardenNfsStateStore(_Instance, fileSystem.NameOf, fileSystem.NameOfKey, fileSystem.PrincipalAsync, logging);
+            Locks = new WardenNfsLockWatch(State, fileSystem, auth.ClientOf, () => _Settings.LockClientTimeoutSeconds, logging);
+            fileSystem.Locks = Locks;
         }
 
         /// <summary>
-        /// Start the listeners.
+        /// Start. When no node answers yet, the listeners start as soon as one does.
         /// </summary>
         /// <param name="fileSystem">File system.</param>
         /// <param name="auth">Authenticator; told how to find clients behind a PROXY-protocol relay.</param>
         /// <param name="settings">Listener settings, read once.</param>
+        /// <param name="state">Node client for the calls about opens and locks.</param>
+        /// <param name="identity">The server's name on the nodes.</param>
         /// <param name="logging">Logging, or null.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>The running frontend.</returns>
+        /// <returns>The frontend.</returns>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public static async Task<WardenNfsFrontend> StartAsync(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, NfsListenerSettings settings, LoggingModule? logging, CancellationToken token = default)
+        internal static async Task<WardenNfsFrontend> StartAsync(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(fileSystem);
             ArgumentNullException.ThrowIfNull(auth);
             ArgumentNullException.ThrowIfNull(settings);
-            WardenNfsFrontend frontend = new WardenNfsFrontend(fileSystem, auth, settings, logging);
+            ArgumentNullException.ThrowIfNull(identity);
+            WardenNfsFrontend frontend = new WardenNfsFrontend(fileSystem, auth, settings, state, identity, logging);
             try
             {
-                await frontend.StartListenersAsync(token).ConfigureAwait(false);
+                frontend.Port = settings.Port;
+                frontend.MountPort = settings.EnableV3 ? settings.MountPort : 0;
+                frontend.LockManagerPort = settings.EnableV3 ? settings.LockManagerPort : 0;
+                frontend._Instance.Start();
+                frontend._Tasks.Add(frontend.State.RunAsync(frontend._Stop.Token));
+                frontend._Tasks.Add(frontend.Locks.RunAsync(frontend._Stop.Token));
+                frontend._Tasks.Add(identity.RunAsync(frontend._Stop.Token));
+                if (!await frontend._Instance.WaitAsync(_StartWait, token).ConfigureAwait(false))
+                    logging?.Warn(_Header + "no node answers; NFS starts listening when one does");
             }
             catch
             {
@@ -117,10 +175,85 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         }
 
         /// <summary>
-        /// Stop the listeners.
+        /// Stop the listeners. What clients hold stays on the nodes for the length of the lease, so that they can reclaim it when
+        /// this server starts again.
         /// </summary>
         /// <returns>Task.</returns>
-        public async ValueTask DisposeAsync()
+        public ValueTask DisposeAsync()
+        {
+            return new ValueTask(StopAsync(true));
+        }
+
+        /// <summary>
+        /// Stop as if the process had died: the server's name is not given back either.
+        /// </summary>
+        /// <returns>Task.</returns>
+        public Task AbortAsync()
+        {
+            return StopAsync(false);
+        }
+
+        /// <inheritdoc />
+        Task<FileStateIdentity> IFileStateHost.IdentifyAsync(string? refused, CancellationToken token)
+        {
+            return _Identity.IdentifyAsync(refused, token);
+        }
+
+        /// <inheritdoc />
+        async Task IFileStateHost.RegisteredAsync(FileStateInstance instance, bool again, CancellationToken token)
+        {
+            if (!again) return;
+            // OpenNFS believes its clients still hold what the nodes let go. A new server makes them recover and reclaim.
+            _Logging?.Info(_Header + "restarting the NFS listeners, so that clients reclaim their opens and locks");
+            await StopListenersAsync().ConfigureAwait(false);
+            State.Reset();
+        }
+
+        /// <inheritdoc />
+        async Task IFileStateHost.ReadyAsync(bool again, CancellationToken token)
+        {
+            while (true)
+            {
+                try
+                {
+                    await StartListenersAsync(token).ConfigureAwait(false);
+                    return;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
+                {
+                    await StopListenersAsync().ConfigureAwait(false);
+                    if (!again) throw;
+                    _Logging?.Warn(_Header + "NFS could not listen again: " + ex.Message);
+                    await Task.Delay(_RestartRetry, token).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private async Task StopAsync(bool clean)
+        {
+            if (Interlocked.Exchange(ref _Stopped, 1) != 0) return;
+            // First the registration, so that nothing the listeners let go of as they stop reaches the nodes.
+            bool empty = State.Count == 0;
+            await _Instance.StopAsync(clean && empty).ConfigureAwait(false);
+            await _Stop.CancelAsync().ConfigureAwait(false);
+            foreach (Task task in _Tasks)
+            {
+                try
+                {
+                    await task.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
+            await StopListenersAsync().ConfigureAwait(false);
+            FileSystem.Locks = null;
+            if (clean) await _Identity.ReleaseAsync().ConfigureAwait(false);
+            _Stop.Dispose();
+        }
+
+        private async Task StopListenersAsync()
         {
             if (_Relay != null)
             {
@@ -169,7 +302,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 .UseIdMapper(FileSystem)
                 .UseWriteVerifierProvider(FileSystem)
                 .UseLocking(FileSystem)
-                .UseStateSettings(new NfsStateSettings { LockConflictScope = NfsStateConflictScope.AllInstances })
+                .UseStateSettings(new NfsStateSettings { Store = State, InstanceId = WardenNfsStateStore.LibraryInstanceId, LockConflictScope = NfsStateConflictScope.AllInstances })
                 .WithServerIdentity(new OpenNfsServerIdentity(_ServerName + "-" + Environment.MachineName, _ServerMinorId, _ServerScope));
             string tls = "off";
             if (nfs.TlsConfigured)

@@ -63,6 +63,17 @@ namespace PepperX.Server.Api.Rest
             AdminOpenApi.Add(s, typeof(FileOpen), "A recorded open (internal).", null);
             AdminOpenApi.Add(s, typeof(FileGrantRequest), "A delegation request (internal).", null);
             AdminOpenApi.Add(s, typeof(FileGrant), "A granted delegation (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileStateInstanceRequest), "Registration of a server outside the cluster (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileStateGrace), "The NFS grace period (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileStateInstance), "A registered server outside the cluster (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileStateRange), "A byte range of a lock (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileNfsLockOwner), "The owner of an NFS or NLM lock (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileNfsStateRequest), "An operation on the NFS state (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileNfsStateResult), "Answer to an operation on the NFS state (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileSmbOpen), "An SMB open (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileSmbLock), "An SMB lock (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileSmbStateRequest), "An operation on the SMB state of a file (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileSmbStateResult), "Answer to an operation on the SMB state of a file (internal).", null);
         }
 
         /// <summary>

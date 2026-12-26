@@ -75,9 +75,27 @@ namespace Test.Shared.FileProtocols
         /// <param name="reclaim">A reclaim in a grace period.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>NLM status.</returns>
-        public async Task<OpenNfsNlmV4Status> LockAsync(byte[] handle, string caller, int pid, ulong offset, ulong length, bool exclusive, bool reclaim, CancellationToken token)
+        public Task<OpenNfsNlmV4Status> LockAsync(byte[] handle, string caller, int pid, ulong offset, ulong length, bool exclusive, bool reclaim, CancellationToken token)
         {
-            OpenNfsNlmV4Result result = await _Client.Locks.LockV4Async(Cookie(), handle, Owner(caller, pid), caller, pid, offset, length, false, exclusive, reclaim, 1, token).ConfigureAwait(false);
+            return LockAsync(handle, caller, pid, offset, length, exclusive, reclaim, 1, token);
+        }
+
+        /// <summary>
+        /// Take a lock without blocking, with a status monitor state: the number a client host changes when it restarts.
+        /// </summary>
+        /// <param name="handle">File handle.</param>
+        /// <param name="caller">Caller (client host) name.</param>
+        /// <param name="pid">Owner process ID.</param>
+        /// <param name="offset">Range start.</param>
+        /// <param name="length">Range length.</param>
+        /// <param name="exclusive">Exclusive (write) lock.</param>
+        /// <param name="reclaim">A reclaim in a grace period.</param>
+        /// <param name="state">Status monitor state.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>NLM status.</returns>
+        public async Task<OpenNfsNlmV4Status> LockAsync(byte[] handle, string caller, int pid, ulong offset, ulong length, bool exclusive, bool reclaim, int state, CancellationToken token)
+        {
+            OpenNfsNlmV4Result result = await _Client.Locks.LockV4Async(Cookie(), handle, Owner(caller, pid), caller, pid, offset, length, false, exclusive, reclaim, state, token).ConfigureAwait(false);
             return result.Status;
         }
 

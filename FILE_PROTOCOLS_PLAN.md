@@ -90,6 +90,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
 | L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Not started; OpenNFS 0.5.0 |
+| L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done on branch (OpenCIFS release/0.4.0, 2026-12-25); PepperX restarts its listener meanwhile |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Done on branch (2026-12-25) |
@@ -98,13 +99,13 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.8 gaps open) |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25) |
 | FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 library parts open) |
-| FP9 | NFS through Warden | FP7 | L | Done on branch (2026-12-25; FP9.8 gaps open) |
+| FP9 | NFS through Warden | FP7 | L | Done on branch (2026-12-25) |
 | FP10 | SMB through Warden | FP8 | L | Done on branch (2026-12-25; FP10.2b and FP10.6 open) |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Done on branch (2026-12-25; Windows check with FP16.4) |
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Done on branch (2026-12-25; FP14.4 durable overhead open) |
-| FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Not started |
+| FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Done on branch (2026-12-25; FP15.5 open) |
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
@@ -293,8 +294,14 @@ either release to NuGet waits for the maintainer's go-ahead.**
   RFC 8881 7); space attributes and FSSTAT from the host; NLM through the state store without a host lock handler, and
   a host refusal during an NLM call answered with an NLM status instead of RPC `SYSTEM_ERR`, which makes a kernel client retry
   UNLOCK forever; MOUNT
-  checking an export's root under host policy. Acceptance: PepperX drops its rpcbind listener, PROXY relay, and
+  checking an export's root under host policy. Found by FP9.8: NFSv4 clients identified by owner string and uid without their TLS
+  certificate; state store calls that do not name the caller; NLM SHARE in memory only; FREE_ALL without a tenant check; granted
+  callbacks for blocked locks that do nothing; NSM not served; NLM reclaims accepted without asking the store; a 4.1
+  RECLAIM_COMPLETE that can end the grace period before NLM clients reclaim; a race in 4.0 open upgrades. Acceptance: PepperX drops its rpcbind listener, PROXY relay, and
   synthetic root, and pjdfstest over the kernel mount gains the ACCESS and EPERM groups.
+- **L13, OpenCIFS serves again after a lapsed lease.** `FencedToken` stayed canceled after the instance registered again, so
+  every later connection was closed at once. Fixed in 0.4.0. With 0.3.1 PepperX starts a new listener when the token is
+  canceled (`SmbFrontend.RestartLapsedAsync`), which it may keep: it is harmless with the fix.
 
 ## Unified storage model
 
@@ -1115,7 +1122,7 @@ Log:
 
 ### FP9. NFS through Warden
 
-Status: Done on branch (merged 2026-12-25; FP9.8 open) · Depends on: FP7 · Size: L
+Status: Done on branch (merged 2026-12-25) · Depends on: FP7 · Size: L
 
 - [x] FP9.1 `DataPlane/Nfs` in Warden hosting OpenNFS with RPC-with-TLS required, for every NFS version (F4); NFSv3
       also needs MOUNT and NLM through Warden, identified by the same TLS client certificate.
@@ -1130,7 +1137,7 @@ Status: Done on branch (merged 2026-12-25; FP9.8 open) · Depends on: FP7 · Siz
       attribute cache invalidated by events.
 - [x] FP9.6 `WardenNfsSuite`; breach-suite rows.
 - [x] FP9.7 Warden Postman folders for certificate registration and tenant export settings; `ROUTES.md` rows.
-- [ ] FP9.8 FP9 gaps: locks and opens live in each Warden's memory, so they do not hold between Wardens or against clients
+- [x] FP9.8 FP9 gaps: locks and opens live in each Warden's memory, so they do not hold between Wardens or against clients
       on a node, and are lost on a restart (F11): an `INfsStateStore` and lock handler over the nodes' `/state` routes; NLM
       locks of a client that died or lost its access are released.
 
@@ -1139,6 +1146,23 @@ operation its role does not allow.
 
 Log:
 
+- 2026-12-25: Found and fixed in FP7: a node whose NFS instance lease lapsed while it ran never registered again, so after the
+  grace period another node granted a lock its client still held (shown by T-NFS-24 without the fix). The node now starts its
+  NFS listeners again (`NfsFrontend.RestartLapsedAsync`), like SMB (L13).
+- 2026-12-25: FP9.8 and the shared state of FP10.6 merged (fp/fpstate). Each Warden file server registers with the nodes as an
+  instance with its own secret, a rotating token, and a lease, and can change only what it holds. The nodes decide every NFSv4
+  open and lock, NLM lock, and SMB open, share mode, lock, and delete mark, checked in the change's own transaction; these now
+  also hold between NFS and SMB. When no node answers, new opens and locks are delayed or refused; close and unlock succeed and
+  are settled later. A restarted Warden's NFS clients reclaim in the grace period; a dead one's state goes with its lease. Node
+  migration 40, Warden migration 7 (checked on all four providers). The `/v1.0/fs/state/instances` routes are for Warden only:
+  not in the SDKs or on WebSockets, like the other state routes. Harnesses: `warden-nfs` 52 of 52, `warden-smb` 64 of 64.
+- 2026-12-25: What it costs, Linux, p50 at a load of about 35, before and after: SMB open 19.0 and 30.4 ms, SMB lock 0.65 and
+  18.1, NLM lock 0.28 and 7.7, NFSv4.0 open 10.4 and 24.2, NFSv4.0 lock 0.31 and 7.1. Each SMB read and write also makes one state
+  round trip, not measured. FP17 measures all of it on a quiet machine.
+- 2026-12-25: Known limits: a dead Warden's NFS locks go after lease, janitor interval, and grace period; NFSv4 locks of a client
+  that lost access stay until it unlocks or its lease ends; delete-on-close waits while no node answers; an SMB client may
+  hear of its own change twice; in Memory mode the SMB opens and locks gauges read 0. One smbclient transfer timed out once under
+  load and did not come back in three harness runs and 60 loops. New OpenNFS gaps are in L12.
 - 2026-12-25: FP9.1 to FP9.7 merged (fp/fp9), except accepting Kerberos tickets. Warden schema migration 5, checked on SQLite,
   PostgreSQL, MySQL, and SQL Server. `docs/WARDEN_NFS.md`. Linux kernel client through Warden (`tests/files/warden-nfs`):
   52 of 52 checks over v3, v4.0, v4.1, and v4.2 with client certificates, covering files, locks, roles, tenant isolation, and
@@ -1162,7 +1186,7 @@ Status: Done on branch (merged 2026-12-25; FP10.2b and FP10.6 open) · Depends o
 - [x] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
 - [x] FP10.4 Share names as tenant container names; node API client as in FP9.5.
 - [x] FP10.5 `WardenSmbSuite`; breach-suite rows.
-- [ ] FP10.6 FP10 gaps: share modes, locks, and pending deletes live in each Warden's memory (F11), as in FP9.8; change
+- [ ] FP10.6 FP10 gaps (shared state and notifications done 2026-12-25; the rest open): share modes, locks, and pending deletes live in each Warden's memory (F11), as in FP9.8; change
       notifications reach only the connection that made the change (with FP12); no durable handles; Windows 11 (the acceptance)
       and macOS clients not run yet (FP16.4). From OpenCIFS: events for failed sign-in and reauthentication (read from
       diagnostic text today, so recheck on every upgrade), an asynchronous share resolver, share listing, PROXY protocol, and a
@@ -1264,20 +1288,31 @@ Log:
 
 ### FP15. Dashboards
 
-Status: Not started · Depends on: FP6, FP9, FP10, FP20 · Size: L
+Status: Done on branch (merged 2026-12-25; FP15.5 open) · Depends on: FP6, FP9, FP10, FP20 · Size: L
 
-- [ ] FP15.1 Route inventory before building.
-- [ ] FP15.2 Node dashboard: container creation options (chunk size, name case), file browser (tree, upload, download, rename, delete),
+- [x] FP15.1 Route inventory before building.
+- [x] FP15.2 Node dashboard: container creation options (chunk size, name case), file browser (tree, upload, download, rename, delete),
       exports and shares pages, Connect page with mount commands for each client.
-- [ ] FP15.3 Warden dashboard: certificate registration for NFS, SMB connection instructions per credential, tenant
+- [x] FP15.3 Warden dashboard: certificate registration for NFS, SMB connection instructions per credential, tenant
       export and share views.
-- [ ] FP15.4 Six languages; responsive, accessibility, empty, loading, and error states; Playwright coverage.
+- [x] FP15.4 Six languages; responsive, accessibility, empty, loading, and error states; Playwright coverage.
+- [ ] FP15.5 `[HUMAN]` in part: the macOS and Windows mount commands, Kerberos mounts, Warden's NFSv3 command, and
+      `xprtsec=mtls` on a kernel with TLS for NFS (with FP16.4); translations read by native speakers.
 
 Acceptance: a user can go from nothing to a mounted share using only the dashboard.
 
 Log:
 
-- (none yet)
+- 2026-12-25: Done. Both dashboards have a Files tab per container, creation options, and mount commands; Warden has
+  Data > Shares. Pasted into a Linux container, the node's commands (NFS 4.2, 4.1, 4.0, 3, `fstab`, SMB) and Warden's SMB and
+  certificate commands work. Warden's NFS mount with `xprtsec=mtls` could not run: the test kernel has no TLS for NFS.
+- 2026-12-25: Fixed on the way: Warden's CORS preflight did not allow `PATCH`; the SMB mount commands lacked `iocharset=utf8`; a
+  credential made in Warden's setup wizard had no role; Warden's refusals now name the missing permission.
+- 2026-12-25: Differs from UX.md: Move picks a folder level by level, upload progress counts files, Connect is one page. Not
+  built, Proposed in UX.md: audit grouping, zip download, test principal.
+- 2026-12-25: The SMB share folder picker of FP6.8 is done here.
+- 2026-12-25: Found: an SMB listener whose instance lease lapsed accepted connections and closed them until a restart (L13).
+  Found: after a folder's last file is deleted, a Durable node drops the folder and a Memory node keeps it (FP19).
 
 ### FP16. Conformance and interoperability testing
 

@@ -100,6 +100,7 @@ namespace PepperX.Core.Models
         #region Private-Members
 
         private const ulong _SnapshotBit = 1UL << 63;
+        private const int _KeyLength = 16;
 
         #endregion
 
@@ -152,6 +153,50 @@ namespace PepperX.Core.Models
         }
 
         /// <summary>
+        /// What NFS servers call a file of a snapshot in the file protocol state (<see cref="FileNfsStateRequest.SnapshotFile"/>). It
+        /// follows from a file handle alone, so two names of a hard-linked file have separate state.
+        /// </summary>
+        /// <param name="snapshotKey">First 64 bits of the SHA-256 hash of the snapshot's ID.</param>
+        /// <param name="nodeId">Node ID of the file.</param>
+        /// <returns>The name.</returns>
+        public static string StateNameOf(ulong snapshotKey, string nodeId)
+        {
+            if (!IsNodeId(nodeId)) throw new ArgumentException("Not a node ID.", nameof(nodeId));
+            return snapshotKey.ToString("x16", CultureInfo.InvariantCulture) + ":" + nodeId;
+        }
+
+        /// <summary>
+        /// What SMB servers call a file of a snapshot in the file protocol state (<see cref="FileSmbStateRequest.SnapshotFile"/>).
+        /// </summary>
+        /// <param name="fileId">File ID (<see cref="FileIdOf"/>).</param>
+        /// <returns>The name.</returns>
+        public static string StateNameOf(ulong fileId)
+        {
+            return fileId.ToString("x16", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Whether a text is a name from <see cref="StateNameOf(ulong, string)"/>.
+        /// </summary>
+        /// <param name="name">Text.</param>
+        /// <returns>True when it is.</returns>
+        public static bool IsNfsStateName(string? name)
+        {
+            return name != null && name.Length == _KeyLength + 1 + NodeIdLength && name[_KeyLength] == ':' && TryParseKey(name.Substring(0, _KeyLength), out _) && IsNodeId(name.Substring(_KeyLength + 1));
+        }
+
+        /// <summary>
+        /// The file ID of a name from <see cref="StateNameOf(ulong)"/>.
+        /// </summary>
+        /// <param name="name">Text.</param>
+        /// <param name="fileId">File ID.</param>
+        /// <returns>False when it is no such name.</returns>
+        public static bool TryParseSmbStateName(string? name, out ulong fileId)
+        {
+            return TryParseKey(name, out fileId) && (fileId & _SnapshotBit) != 0;
+        }
+
+        /// <summary>
         /// Whether a text has the form of a node ID.
         /// </summary>
         /// <param name="nodeId">Text.</param>
@@ -169,6 +214,13 @@ namespace PepperX.Core.Models
         #endregion
 
         #region Private-Methods
+
+        private static bool TryParseKey(string? text, out ulong key)
+        {
+            key = 0;
+            return text != null && text.Length == _KeyLength && UInt64.TryParse(text, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out key)
+                && String.Equals(text, key.ToString("x16", CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
 
         private static ulong HashOf(string text)
         {

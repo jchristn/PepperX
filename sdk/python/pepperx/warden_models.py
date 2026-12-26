@@ -627,6 +627,7 @@ class WardenNfsListenerSettings(_WireRecord, _WireRequest):
     attribute_cache_ms: int | None = None
     node_timeout_ms: int | None = None
     node_connections: int | None = None
+    lock_client_timeout_seconds: int | None = None
     proxy_protocol: WardenProxyProtocolSettings | None = field(
         default=None, metadata=_parse_with(WardenProxyProtocolSettings.from_wire)
     )

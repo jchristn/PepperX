@@ -101,8 +101,11 @@ namespace Test.Shared
             {
                 MemoryNfsStateStore nfs = new MemoryNfsStateStore("node-a", clock);
                 MemoryCifsSharedStateStore smb = new MemoryCifsSharedStateStore("node-a", clock);
-                FileStateService memA = new FileStateService(nfs, smb, settings, false, clock, null);
-                FileStateService memB = new FileStateService(nfs, smb, settings, false, clock, null);
+                MemoryFileStateOwnerStore owners = new MemoryFileStateOwnerStore(nfs, smb, clock);
+                nfs.Join(smb, owners);
+                smb.Join(nfs, owners);
+                FileStateService memA = new FileStateService(nfs, smb, settings, false, clock, null, owners);
+                FileStateService memB = new FileStateService(nfs, smb, settings, false, clock, null, owners);
                 return new FsStateNodes(clock, settings, memA, memB, null, null, null);
             }
 

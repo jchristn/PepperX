@@ -28,7 +28,17 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
                 new SchemaMigration(3, "Protection policies published to tenants", Version3()),
                 new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
                 new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5()),
-                new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6())
+                new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6()),
+                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7())
+            };
+        }
+
+        private static List<string> Version7()
+        {
+            return new List<string>
+            {
+                "CREATE TABLE IF NOT EXISTS fileinstances (\n    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,\n    guid VARCHAR(64) NOT NULL,\n    hostkey VARCHAR(320) NULL,\n    secretencrypted VARCHAR(512) NOT NULL,\n    createdutc DATETIME(6) NOT NULL,\n    lastupdateutc DATETIME(6) NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+                "CREATE UNIQUE INDEX ux_fileinstances_guid ON fileinstances (guid)"
             };
         }
 

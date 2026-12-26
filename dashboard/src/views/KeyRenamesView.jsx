@@ -28,6 +28,7 @@ import ContainerTabs from '@components/snapshots/ContainerTabs.jsx';
 import { KEY_RENAME_RULES } from '@utils/api.js';
 import { downloadBlob } from '@utils/chartExport.js';
 import { containerTabPath } from '@utils/snapshots.js';
+import { filesPath } from '@utils/files.js';
 import { containerKeyRenamesPath, csvFileName, oldKeyOf, ruleLabel } from '@utils/keyRenames.js';
 
 const LIST_HEADING = 'key-renames-list';
@@ -189,6 +190,13 @@ export default function KeyRenamesView() {
               key: 'open',
               label: t('keyRenames.openObject'),
               onClick: () => openObject(item),
+              disabled: !item.ContainerName,
+              reason: item.ContainerName ? undefined : t('keyRenames.containerGone'),
+            },
+            {
+              key: 'files',
+              label: t('files.openInFiles'),
+              onClick: () => navigate(filesPath(containerOf(item), item.NewKey)),
               disabled: !item.ContainerName,
               reason: item.ContainerName ? undefined : t('keyRenames.containerGone'),
             },

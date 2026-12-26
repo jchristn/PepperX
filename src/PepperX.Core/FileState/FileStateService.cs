@@ -9,6 +9,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
     using PepperX.Core.Jobs;
+    using PepperX.Core.Nfs;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
@@ -40,6 +41,12 @@ namespace PepperX.Core.FileState
         public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
+        /// Called when a renewal finds that the lease of this controller's NFS instance lapsed while the controller ran, at every
+        /// renewal until the instance is registered again. Null when no NFS server runs here.
+        /// </summary>
+        public Action? NfsInstanceLapsed { get; set; } = null;
+
+        /// <summary>
         /// The NFS state store.
         /// </summary>
         public IClusterNfsStateStore Nfs { get; }
@@ -48,6 +55,11 @@ namespace PepperX.Core.FileState
         /// The SMB shared state store.
         /// </summary>
         public IClusterCifsStateStore Smb { get; }
+
+        /// <summary>
+        /// Instances of servers outside the cluster, such as Warden's NFS and SMB servers; null when this controller takes none.
+        /// </summary>
+        public IFileStateOwnerStore? Owners { get; }
 
         /// <summary>
         /// This controller's node ID.
@@ -90,10 +102,13 @@ namespace PepperX.Core.FileState
         private readonly PepperXSettings _Settings;
         private readonly TimeProvider _Clock;
         private readonly LoggingModule? _Logging;
+        private static readonly TimeSpan _ItemRetention = TimeSpan.FromHours(1);
+        private static readonly TimeSpan _InstanceRetention = TimeSpan.FromDays(30);
         private const int _RenewalsPerLease = 3;
         private const int _BreakRequestRetentionLeases = 2;
         private Timer? _RenewalTimer;
         private int _Renewing;
+        private volatile bool _NfsRegistered = false;
         private int _Disposed;
 
         #endregion
@@ -109,14 +124,17 @@ namespace PepperX.Core.FileState
         /// <param name="isClusterWide">True when the stores are shared by every controller.</param>
         /// <param name="clock">Clock; null for the system clock.</param>
         /// <param name="logging">Logging module, or null.</param>
+        /// <param name="owners">Instances of servers outside the cluster, or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public FileStateService(IClusterNfsStateStore nfs, IClusterCifsStateStore smb, PepperXSettings settings, bool isClusterWide, TimeProvider? clock = null, LoggingModule? logging = null)
+        public FileStateService(IClusterNfsStateStore nfs, IClusterCifsStateStore smb, PepperXSettings settings, bool isClusterWide, TimeProvider? clock = null, LoggingModule? logging = null, IFileStateOwnerStore? owners = null)
         {
             Nfs = nfs ?? throw new ArgumentNullException(nameof(nfs));
             Smb = smb ?? throw new ArgumentNullException(nameof(smb));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             NodeId = nfs.NodeId;
             IsClusterWide = isClusterWide;
+            Owners = owners;
+            Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
             _Clock = clock ?? TimeProvider.System;
             _Logging = logging;
         }
@@ -141,9 +159,14 @@ namespace PepperX.Core.FileState
             {
                 PostgresqlNfsStateStore nfs = new PostgresqlNfsStateStore(postgres.DataSource, nodeId, clock);
                 PostgresqlCifsSharedStateStore smb = new PostgresqlCifsSharedStateStore(postgres.DataSource, postgres.Events, nodeId, clock, logging);
-                return new FileStateService(nfs, smb, settings, true, clock, logging);
+                return new FileStateService(nfs, smb, settings, true, clock, logging, new PostgresqlFileStateOwnerStore(postgres.DataSource, clock));
             }
-            return new FileStateService(new MemoryNfsStateStore(nodeId, clock), new MemoryCifsSharedStateStore(nodeId, clock), settings, false, clock, logging);
+            MemoryNfsStateStore memoryNfs = new MemoryNfsStateStore(nodeId, clock);
+            MemoryCifsSharedStateStore memorySmb = new MemoryCifsSharedStateStore(nodeId, clock);
+            MemoryFileStateOwnerStore owners = new MemoryFileStateOwnerStore(memoryNfs, memorySmb, clock);
+            memoryNfs.Join(memorySmb, owners);
+            memorySmb.Join(memoryNfs, owners);
+            return new FileStateService(memoryNfs, memorySmb, settings, false, clock, logging, owners);
         }
 
         #endregion
@@ -167,9 +190,10 @@ namespace PepperX.Core.FileState
         /// <param name="instanceId">Instance ID, normally the node ID.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        public Task RegisterNfsInstanceAsync(string instanceId, CancellationToken token = default)
+        public async Task RegisterNfsInstanceAsync(string instanceId, CancellationToken token = default)
         {
-            return Nfs.RegisterInstanceAsync(instanceId, InstanceLease, token);
+            await Nfs.RegisterInstanceAsync(instanceId, InstanceLease, token).ConfigureAwait(false);
+            _NfsRegistered = true;
         }
 
         /// <summary>
@@ -196,6 +220,7 @@ namespace PepperX.Core.FileState
         public async Task<int> RenewAsync(CancellationToken token = default)
         {
             int nfs = await Nfs.RenewNodeAsync(token).ConfigureAwait(false);
+            if (nfs == 0 && _NfsRegistered) NfsInstanceLapsed?.Invoke();
             int smb = await Smb.RenewNodeAsync(token).ConfigureAwait(false);
             return nfs + smb;
         }
@@ -237,6 +262,7 @@ namespace PepperX.Core.FileState
             result.SmbInstancesExpired = smbExpired.Count;
             if (smbExpired.Count > 0) _Logging?.Warn(_Header + "SMB instance lease lapsed for " + String.Join(", ", smbExpired) + "; its opens, locks, oplocks, and leases were released");
 
+            if (Owners != null) await Owners.PurgeAsync(now.Subtract(_ItemRetention), now.Subtract(_InstanceRetention), token).ConfigureAwait(false);
             result.BreakRequestsPurged = await Smb.PurgeBreakRequestsAsync(TimeSpan.FromSeconds(_Settings.Files.LockLeaseSeconds * _BreakRequestRetentionLeases), token).ConfigureAwait(false);
             return result;
         }

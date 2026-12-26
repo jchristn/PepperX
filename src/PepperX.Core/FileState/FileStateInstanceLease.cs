@@ -18,6 +18,11 @@ namespace PepperX.Core.FileState
         public DateTimeOffset ExpiresUtc { get; set; }
 
         /// <summary>
+        /// The instance belongs to a server outside the cluster, which renews it itself.
+        /// </summary>
+        public bool IsRemote { get; set; } = false;
+
+        /// <summary>
         /// Instantiate.
         /// </summary>
         /// <param name="duration">Lease duration.</param>

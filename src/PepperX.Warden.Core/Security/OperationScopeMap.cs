@@ -758,6 +758,12 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", fs + "/state/grants", SystemOnly("FileStateGrant", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
             r.Add(new RouteTemplate("GET", fs + "/state/grants", SystemOnly("FileStateGrantList", ResourceTypeEnum.Object, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("DELETE", fs + "/state/grants/{grantId}", SystemOnly("FileStateGrantReturn", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            string instances = "/v1.0/fs/state/instances/{instanceId}";
+            r.Add(new RouteTemplate("PUT", instances, SystemOnly("FileStateInstanceRegister", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", instances + "/renew", SystemOnly("FileStateInstanceRenew", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("DELETE", instances, SystemOnly("FileStateInstanceRemove", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", instances + "/nfs", SystemOnly("FileStateNfs", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", instances + "/smb", SystemOnly("FileStateSmb", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
 
             // Payload-classified commands and transactions.
             r.Add(new RouteTemplate("POST", c + "/command", Payload("Command", "container")));

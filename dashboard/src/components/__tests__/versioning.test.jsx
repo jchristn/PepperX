@@ -188,6 +188,9 @@ function containersClient(record) {
   return {
     enumerateContainers: vi.fn(async () => ({ items: [record], totalCount: 1 })),
     statistics: vi.fn(async () => ({ ContainerCount: 1, ObjectCount: 2, TotalBytes: 10, Containers: [] })),
+    serverSettings: vi.fn(async () => ({})),
+    listNfsExports: vi.fn(async () => ({ items: [], totalCount: 0 })),
+    listSmbShares: vi.fn(async () => ({ items: [], totalCount: 0 })),
     containerCache: vi.fn(async () => ({ Applicable: false })),
     containerMultipartUploads: vi.fn(async () => ({ Uploads: [] })),
     setVersioning: vi.fn(async (name, state) => ({ State: state })),
