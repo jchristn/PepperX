@@ -2680,6 +2680,7 @@ _SETTINGS_UPDATE_FIELDS = {
     "smb_min_account_password_length": "SmbMinAccountPasswordLength",
     "smb_max_connections": "SmbMaxConnections",
     "smb_max_credits": "SmbMaxCredits",
+    "files_enforce_mode_bits": "FilesEnforceModeBits",
     "files_max_link_count": "FilesMaxLinkCount",
     "files_max_symlink_depth": "FilesMaxSymlinkDepth",
     "nfs_enabled": "NfsEnabled",
@@ -2805,6 +2806,7 @@ class SettingsUpdateRequest:
     smb_max_connections: int | None = None
     smb_max_credits: int | None = None
     # Files (FP6.7): most names a file can have, and links one path may pass through. Both apply at once.
+    files_enforce_mode_bits: bool | None = None
     files_max_link_count: int | None = None
     files_max_symlink_depth: int | None = None
     # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds and nfs_snapshot_directory apply at once, the rest at the

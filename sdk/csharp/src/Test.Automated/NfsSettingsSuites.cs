@@ -92,6 +92,8 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.Assert(JsonNode.DeepEquals(update, handler.Bodies[0]), "update body: " + handler.Bodies[0]);
                 await client.UpdateSettingsAsync(new SettingsUpdateRequest { NfsRpcBindPort = 0 }).ConfigureAwait(false);
                 SdkSuites.Assert(JsonNode.DeepEquals(new JsonObject { ["NfsRpcBindPort"] = 0 }, handler.Bodies[1]), "one field: " + handler.Bodies[1]);
+                await client.UpdateSettingsAsync(new SettingsUpdateRequest { FilesEnforceModeBits = false }).ConfigureAwait(false);
+                SdkSuites.Assert(JsonNode.DeepEquals(new JsonObject { ["FilesEnforceModeBits"] = false }, handler.Bodies[2]), "mode bits: " + handler.Bodies[2]);
             }
         }
 

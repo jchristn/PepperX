@@ -852,6 +852,7 @@ const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
   distributedScrubBytesPerSecond: 'DistributedScrubBytesPerSecond',
   ...analyticsSettingsUpdateNames,
   ...smbSettingsUpdateNames,
+  filesEnforceModeBits: 'FilesEnforceModeBits',
   filesMaxLinkCount: 'FilesMaxLinkCount',
   filesMaxSymlinkDepth: 'FilesMaxSymlinkDepth',
   ...nfsSettingsUpdateNames,
