@@ -90,6 +90,16 @@ All notable changes to PepperX are documented here. The format follows
 - **Every hosted loop reports its health** (FP27.5): heartbeat, leases, event and message delivery, write-back, analytics, storage
   node probes, and the others are in `GET /v1.0/admin/jobs/liveness`. A loop that waits for events has `ExpectedIntervalMs` 0.
 - **One query looks for due jobs** of every kind on each controller every `Jobs.PollMs`, instead of one per kind.
+- **Files in the dashboard** (FP15). Each container has a **Files** tab: browse folders, upload files and folders, download, create,
+  rename, move, and delete, and change owner and permissions. Names are shown and used exactly as stored, and deleting a folder says
+  what is in it first. A new container can choose its chunk size, whether names differ by case, and the owner and permissions of new
+  files. The Connect page has an NFS card for Linux, macOS, and Windows, the SMB share dialog has a folder picker, Settings has a Files
+  card, and Home says when NFS or SMB is on and nothing is shared. In six languages.
+- **Files and shares in the Warden dashboard** (FP15). The same **Files** tab, with each control following the caller's permissions, and
+  the same choices for a new container. **Data > Shares** lists every container as an NFS export and an SMB share. Connect takes the
+  container from a list, has the command that makes a client certificate, and explains the errors a client prints; a credential's row
+  opens it with the access key filled in. The setup wizard can give the new credential a role. Controller settings warn when
+  the node behind Warden serves NFS or SMB itself.
 - **NFS over TLS tested with a real certificate** (FP7.7): NFSv3, MOUNT, and NLM in the `NfsNode` suite, and v4.0, v4.1, and v4.2
   with the Linux kernel client (`tests/files/linux-nfs/run.sh --tls-ca`).
 - **Filesystem API rules** (FP6.7, [docs/FILESYSTEM_API.md](docs/FILESYSTEM_API.md)):
@@ -455,6 +465,15 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **Accented names over SMB from Linux**: the mount commands of both dashboards now have `iocharset=utf8`. Without it, a kernel whose
+  default character set is Latin-1 stored `é` as `Ã©`. Rename files that were written that way.
+- **Warden refused browsers that change a file's attributes**: its CORS preflight did not list `PATCH`.
+- **Dashboards at tablet width**: at 768 px a page's buttons, Upload among them, and the Refresh button of a table ran past the edge
+  and could not be reached. They wrap now. In the dark theme muted text and red buttons have enough contrast, and links inside text
+  are underlined.
+- **Warden dashboard: a refused request names the missing permission** instead of "The request is not permitted."
+- **The Linux commands for SMB on the Connect page failed when pasted from top to bottom**: they mounted before the password file
+  existed. A first command now asks for the password and saves it for root only, then the mount follows.
 - **Filesystem API and file clients** (FP6.7):
   - A folder lists in the byte order of its names in both modes, `TotalRecords` and `RecordsRemaining` are real, and any `Ordering` but
     `KeyAscending` is refused. In Memory mode a folder (`docs`) beside a file whose name continues it (`docs.txt`) could be missing from a

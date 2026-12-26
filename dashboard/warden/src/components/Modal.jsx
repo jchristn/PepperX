@@ -8,7 +8,7 @@
  * closes it, and focus goes back to the control that opened it. When a dialog opens over another (a
  * delete confirmation over the value viewer), only the topmost one handles keys.
  *
- * `closable={false}` holds the dialog open while an operation runs: Escape, the backdrop, and the close button do
+ * `closable={false}`, or `isBusy` as the node's copy calls it, holds the dialog open while an operation runs: Escape, the backdrop, and the close button do
  * nothing, so the operation's result is not lost.
  */
 
@@ -49,9 +49,11 @@ export default function Modal({
   children,
   footer = null,
   size = 'medium',
-  closable = true,
+  closable: isClosable = true,
+  isBusy = false,
 }) {
   const { t } = useTranslation();
+  const closable = isClosable && !isBusy;
   const panelRef = useRef(null);
   // Held in a ref so a parent passing a new onClose on every render does not re-run the open effect,
   // which would pull focus back to the first field while the operator is typing.

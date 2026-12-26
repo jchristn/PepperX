@@ -121,7 +121,8 @@
     "storageJobs": "Trabajos",
     "storageRebalance": "Reequilibrio",
     "fileProtocols": "Protocolos de archivos",
-    "jobs": "Trabajos"
+    "jobs": "Trabajos",
+    "shares": "Recursos compartidos"
   },
   "auth": {
     "restoring": "Restaurando tu sesión",
@@ -225,7 +226,8 @@
     "reconcile": "Conciliar ahora",
     "s3Connect": "Conexión S3",
     "clientCertificates": "Certificados de cliente",
-    "smbPassword": "Contraseña SMB"
+    "smbPassword": "Contraseña SMB",
+    "connectSmb": "Instrucciones de SMB"
   },
   "confirm": {
     "deleteTitle": "¿Eliminar {{noun}}?",
@@ -785,7 +787,7 @@
       "summary": "Crea un inquilino, su primer usuario, una credencial para las aplicaciones y un primer contenedor, paso a paso. Puedes volver a ejecutarlo cuando lo necesites."
     },
     "connect": {
-      "summary": "Acceda a los buckets del inquilino por S3 a través de Warden: endpoints y fragmentos para AWS CLI, boto3, JavaScript v3 y AWSSDK.S3.",
+      "summary": "Accede a los contenedores del inquilino a través de Warden: móntalos por NFS o SMB, o usa S3 con AWS CLI, boto3, JavaScript v3 o AWSSDK.S3.",
       "noTenant": "No hay inquilino elegido, así que no se muestra el dominio base S3 propio del inquilino. Elija un inquilino en la barra superior.",
       "sharedDomainsHidden": "Los dominios base S3 compartidos los define un administrador del sistema en Configuración y no se muestran aquí. El estilo de ruta siempre funciona; pida al administrador un dominio de host virtual.",
       "postUploadsOff": "Las cargas POST desde el navegador están desactivadas (dataPlane.s3Protocol.postObjectEnabled), así que un POST prefirmado se rechaza con 403 AccessDenied.",
@@ -990,7 +992,8 @@
   "dataPlane": {
     "unavailableTitle": "Plano de datos no disponible",
     "unreachable": "El plano de datos REST de Warden en {{url}} no respondió. Comprueba la URL del plano de datos en la página de inicio de sesión y que Warden llegue a un controlador PepperX.",
-    "failed": "El plano de datos REST de Warden en {{url}} respondió {{status}}: {{message}}"
+    "failed": "El plano de datos REST de Warden en {{url}} respondió {{status}}: {{message}}",
+    "denied": "No tienes permiso para hacer esto. Hace falta el permiso {{permission}}; un administrador del inquilino puede darlo."
   },
   "scripts": {
     "notAllowed": "Warden o el controlador rechazó el script. Los scripts necesitan el permiso Script, el ajuste scripting.enabled de Warden y el ajuste Resp.Scripting.AllowOnCommandInterface del controlador."
@@ -1027,7 +1030,11 @@
     "openContainer": "Abrir el contenedor",
     "goHome": "Ir a Inicio",
     "failed": "El paso falló.",
-    "noDataPlane": "Los contenedores se crean a través del plano de datos de Warden y no hay ninguna URL de plano de datos configurada. Configúrala en la página de inicio de sesión u omite este paso."
+    "noDataPlane": "Los contenedores se crean a través del plano de datos de Warden y no hay ninguna URL de plano de datos configurada. Configúrala en la página de inicio de sesión u omite este paso.",
+    "role": "Rol de la credencial",
+    "roleNone": "Sin rol todavía",
+    "roleHelp": "Sin rol, la clave de acceso inicia sesión pero no puede hacer nada. Viewer lee; Editor también escribe y elimina. Ninguno puede hacer más que el propietario.",
+    "roleFailed": "La credencial se creó, pero no se asignó su rol: {{message}} Asígnalo en Acceso > Asignaciones."
   },
   "tour": {
     "take": "Hacer el recorrido",
@@ -1358,7 +1365,8 @@
     "clusterNote": "Los controladores y nodos de almacenamiento detrás de Warden, de todos los inquilinos. Para detener el tráfico de clientes hacia un controlador, use la página Proxy:",
     "storageNote": "Todos los inquilinos comparten el almacenamiento. Los cambios que haga aquí afectan a todos.",
     "proxyLink": "Proxy",
-    "jobsNote": "Los trabajos, las programaciones y los bucles pertenecen a los controladores y sirven a todos los inquilinos. Los cambios aquí afectan a todos."
+    "jobsNote": "Los trabajos, las programaciones y los bucles pertenecen a los controladores y sirven a todos los inquilinos. Los cambios aquí afectan a todos.",
+    "filesBypassWarden": "NFS o SMB está activado en este controlador, que está detrás de Warden. Los clientes podrían llegar a sus datos sin Warden. Desactiva Nfs.Enabled y Smb.Enabled."
   },
   "capacity": {
     "nodeNote": "Estas cifras son de todo PepperX, de todos los inquilinos, y nombran los contenedores por su nombre de backend (wx-). La vista Inquilino muestra lo que Warden cuenta para el inquilino elegido en la barra superior.",
@@ -1596,7 +1604,7 @@
     "authSys": "AUTH_SYS por sí solo siempre se rechaza.",
     "tlsTitle": "TLS mutuo",
     "tlsStep1": "Registra el certificado del cliente en una credencial: Acceso > Credenciales y luego Certificados de cliente en su fila. El cliente actúa como esa credencial.",
-    "tlsStep2": "Instala ktls-utils y configura tlshd con el certificado y su clave, que se queda en el cliente; luego reinicia tlshd.",
+    "tlsStep2": "Instala ktls-utils. Pide a un administrador del sistema la autoridad del certificado NFS de Warden y guárdala como /etc/pki/nfs/warden-ca.pem. Después configura tlshd con el segundo comando.",
     "tlsStep3": "Monta con xprtsec=mtls.",
     "tlshd": "Configuración de tlshd",
     "tlsOff": "TLS mutuo está desactivado para este inquilino.",
@@ -1607,7 +1615,26 @@
     "kerberosClient": "Ticket y rpc.gssd",
     "kerberosOff": "Kerberos está desactivado para este inquilino.",
     "mount": "Montar",
-    "bothRequired": "El inquilino exige ambos métodos, así que un montaje Kerberos también va dentro de TLS mutuo."
+    "bothRequired": "El inquilino exige ambos métodos, así que un montaje Kerberos también va dentro de TLS mutuo.",
+    "openCredentials": "Abrir Credenciales",
+    "makeCertificate": "Crear un certificado en el cliente",
+    "tlsStepMake": "En el cliente, crea una clave y un certificado con el primer comando de abajo. Muestra el certificado; la clave se queda en el cliente.",
+    "v3Help": "NFSv3 pregunta al puerto 111 de Warden dónde están sus servicios, y en el cliente debe ejecutarse rpcbind. Es preferible NFSv4.2.",
+    "trouble": {
+      "refused": {
+        "means": "El certificado o el tique fue rechazado, el contenedor no existe o no puedes leerlo.",
+        "action": "Comprueba que el certificado esté registrado, activado y no haya caducado. La denegación está en Actividad > Auditoría."
+      },
+      "tls": {
+        "means": "El kernel del cliente es anterior a 6.5 o tlshd no se está ejecutando.",
+        "action": "Compruébalo con uname -r y systemctl status tlshd."
+      },
+      "denied": {
+        "means": "Tu rol no lo permite.",
+        "action": "Pide el permiso a un administrador del inquilino."
+      }
+    },
+    "roleNote": "La credencial necesita un rol que lea el contenedor: Acceso > Asignaciones."
   },
   "smb": {
     "title": "SMB",
@@ -1660,6 +1687,44 @@
     "passwordSaved": "Contraseña SMB establecida.",
     "passwordRemoved": "Contraseña SMB quitada.",
     "passwordHelp": "El ID de usuario es el nombre de usuario y la contraseña SMB del usuario es la contraseña. Un administrador la establece en Acceso > Usuarios.",
-    "passwordDialogHelp": "Los clientes SMB inician sesión con el ID de usuario y esta contraseña. Es distinta de la contraseña de acceso y no se vuelve a mostrar."
+    "passwordDialogHelp": "Los clientes SMB inician sesión con el ID de usuario y esta contraseña. Es distinta de la contraseña de acceso y no se vuelve a mostrar.",
+    "accessKey": "Nombre de usuario de SMB (clave de acceso)",
+    "userId": "Nombre de usuario de SMB (ID de usuario)",
+    "userMissing": "Rellénalo antes de copiar un comando. Un administrador lo encuentra en Acceso.",
+    "trouble": {
+      "signIn": {
+        "means": "El nombre de usuario o la contraseña no son correctos, este método está desactivado, o la clave de acceso o el usuario no tiene un rol que lea este contenedor.",
+        "action": "Usa la clave de acceso y su clave secreta, o el ID de usuario y la contraseña de SMB, no la contraseña de inicio de sesión."
+      },
+      "dialect": {
+        "means": "El cliente pidió una versión de SMB que Warden no ofrece, o no cifró.",
+        "action": "Usa vers=3.1.1 y seal, como en el comando de arriba."
+      },
+      "share": {
+        "means": "El contenedor no existe o no puedes leerlo.",
+        "action": "Comprueba el nombre en Datos > Recursos compartidos."
+      },
+      "denied": {
+        "means": "Tu rol no lo permite.",
+        "action": "Pide el permiso a un administrador del inquilino."
+      }
+    },
+    "roleNote": "Una clave de acceso nueva no puede hacer nada hasta que tenga un rol: Acceso > Asignaciones."
+  },
+  "shares": {
+    "summary": "Cada contenedor del inquilino es una exportación NFS y un recurso compartido SMB mientras el inquilino tenga activado el protocolo. Ves los contenedores que puedes leer.",
+    "changeSettings": "Ajustes de protocolos de archivos",
+    "container": "Contenedor",
+    "nfsExport": "Exportación NFS",
+    "smbShare": "Recurso compartido SMB",
+    "notOffered": "Desactivado",
+    "howToConnect": "Cómo conectarse",
+    "empty": "Todavía no hay contenedores. Crea uno en Contenedores.",
+    "state": {
+      "on": "{{protocol}} está activado.",
+      "off": "{{protocol}} está desactivado para este inquilino. Un administrador del inquilino lo activa en Acceso > Protocolos de archivos.",
+      "listenerOff": "El inquilino tiene {{protocol}} activado, pero el servicio de {{protocol}} de Warden está desactivado: nadie puede conectarse hasta que un administrador del sistema lo active.",
+      "unknown": "Solo los administradores del inquilino pueden ver si {{protocol}} está activado. Pregunta a uno antes de conectarte."
+    }
   }
 }

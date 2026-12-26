@@ -10,48 +10,47 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
-import CopyButton from '@components/CopyButton.jsx';
+import { Command, Troubleshooting } from '@components/ConnectParts.jsx';
+import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { Card } from '@components/PageHeader.jsx';
 import { enumLabel } from '../format.js';
 import { DEFAULT_NFS_PORT, KERBEROS_FLAVORS, mountCommand, mountHosts, normalizeMode } from '../fileProtocols.js';
 import { pathFor } from '../navigation.js';
 
-/** The `tlshd` (ktls-utils) client section that presents the registered certificate. */
-export const TLSHD_CONFIG = `# /etc/tlshd.conf (ktls-utils)
+/** Makes the client's key and certificate, and prints the certificate to register. The key never leaves the client. */
+export const CERTIFICATE_COMMAND =
+  'sudo mkdir -p /etc/pki/nfs && ' +
+  'sudo openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj "/CN=$(hostname)" -addext "extendedKeyUsage=clientAuth" ' +
+  '-keyout /etc/pki/nfs/client.key -out /etc/pki/nfs/client.pem && ' +
+  'sudo chmod 600 /etc/pki/nfs/client.key && sudo cat /etc/pki/nfs/client.pem';
+
+/** Points `tlshd` (ktls-utils) at the registered certificate and starts it. */
+export const TLSHD_COMMAND = `sudo tee /etc/tlshd.conf > /dev/null <<'EOF' && sudo systemctl enable tlshd && sudo systemctl restart tlshd
 [authenticate.client]
 x509.certificate= /etc/pki/nfs/client.pem
 x509.private_key= /etc/pki/nfs/client.key
-x509.truststore= /etc/pki/nfs/warden-ca.pem`;
+x509.truststore= /etc/pki/nfs/warden-ca.pem
+EOF`;
 
 /** Starting the Kerberos client side: a ticket and `rpc.gssd`. */
 export const KERBEROS_CLIENT = `kinit <user>@<REALM>
 sudo systemctl enable --now rpc-gssd`;
 
-function Snippet({ heading, text }) {
-  return (
-    <section className="snippet">
-      <div className="snippet-head">
-        <h3 className="detail-heading">{heading}</h3>
-        <CopyButton value={text} />
-      </div>
-      <pre className="value-pre">
-        <code>{text}</code>
-      </pre>
-    </section>
-  );
-}
+/** What the client prints, by row of the troubleshooting table. */
+const NFS_ERRORS = { refused: 'access denied by server while mounting', tls: 'mount.nfs: Protocol not supported', denied: 'Permission denied' };
 
 /**
  * @param {object} props
  * @param {object} props.api
  * @param {string|null} props.tenantId
  * @param {Function} props.allows
+ * @param {string} [props.initialContainer]
  */
-export default function NfsConnect({ api, tenantId, allows }) {
+export default function NfsConnect({ api, tenantId, allows, initialContainer = '' }) {
   const { t } = useTranslation();
   const [state, setState] = useState({ loaded: false, answer: null, error: null });
-  const [container, setContainer] = useState('');
+  const [container, setContainer] = useState(initialContainer);
   const [version, setVersion] = useState('4.2');
   const [host, setHost] = useState('');
   const [flavor, setFlavor] = useState('krb5p');
@@ -115,7 +114,7 @@ export default function NfsConnect({ api, tenantId, allows }) {
             <div className="form-grid">
               <div className="form-field">
                 <label htmlFor="nfs-container">{t('warden.nfsConnect.container')}</label>
-                <input id="nfs-container" className="mono" value={container} autoComplete="off" spellCheck={false} placeholder={t('warden.nfsConnect.containerPlaceholder')} onChange={(event) => setContainer(event.target.value)} />
+                <ContainerNameInput id="nfs-container" className="mono" value={container} onChange={setContainer} />
                 <p className="field-hint">{t('warden.nfsConnect.containerHelp')}</p>
               </div>
               <div className="form-field">
@@ -141,17 +140,22 @@ export default function NfsConnect({ api, tenantId, allows }) {
             <p className="field-hint">
               {t('warden.nfsConnect.server', { host: chosenHost, port })} {t('warden.nfsConnect.authSys')}
             </p>
+            {version === '3' ? <p className="field-hint">{t('warden.nfsConnect.v3Help')}</p> : null}
 
             {tls !== 'off' ? (
               <div className="stack">
                 <h3 className="card-title">{t('warden.nfsConnect.tlsTitle')}</h3>
                 <ol className="stack">
-                  <li>{t('warden.nfsConnect.tlsStep1')}</li>
+                  <li>{t('warden.nfsConnect.tlsStepMake')}</li>
+                  <li>
+                    {t('warden.nfsConnect.tlsStep1')} {t('warden.nfsConnect.roleNote')} {allows('tenantAdmin') ? <Link to={pathFor('credentials')}>{t('warden.nfsConnect.openCredentials')}</Link> : null}
+                  </li>
                   <li>{t('warden.nfsConnect.tlsStep2')}</li>
                   <li>{t('warden.nfsConnect.tlsStep3')}</li>
                 </ol>
-                <Snippet heading={t('warden.nfsConnect.tlshd')} text={TLSHD_CONFIG} />
-                <Snippet heading={t('warden.nfsConnect.mount')} text={mountCommand({ method: 'tls', host: chosenHost, port, container, version, flavor: chosenFlavor, alsoKerberos: kerberos === 'required' })} />
+                <Command label={t('warden.nfsConnect.makeCertificate')} value={CERTIFICATE_COMMAND} />
+                <Command label={t('warden.nfsConnect.tlshd')} value={TLSHD_COMMAND} />
+                <Command label={t('warden.nfsConnect.mount')} value={mountCommand({ method: 'tls', host: chosenHost, port, container, version, flavor: chosenFlavor, alsoKerberos: kerberos === 'required' })} />
               </div>
             ) : (
               <p className="muted">{t('warden.nfsConnect.tlsOff')}</p>
@@ -175,14 +179,15 @@ export default function NfsConnect({ api, tenantId, allows }) {
                     ))}
                   </select>
                 </div>
-                <Snippet heading={t('warden.nfsConnect.kerberosClient')} text={KERBEROS_CLIENT} />
-                <Snippet heading={t('warden.nfsConnect.mount')} text={mountCommand({ method: 'kerberos', host: chosenHost, port, container, version, flavor: chosenFlavor, alsoTls: tls === 'required' })} />
+                <Command label={t('warden.nfsConnect.kerberosClient')} value={KERBEROS_CLIENT} />
+                <Command label={t('warden.nfsConnect.mount')} value={mountCommand({ method: 'kerberos', host: chosenHost, port, container, version, flavor: chosenFlavor, alsoTls: tls === 'required' })} />
               </div>
             ) : (
               <p className="muted">{t('warden.nfsConnect.kerberosOff')}</p>
             )}
 
             {tls === 'required' && kerberos === 'required' ? <p className="field-hint">{t('warden.nfsConnect.bothRequired')}</p> : null}
+            <Troubleshooting rows={Object.entries(NFS_ERRORS).map(([id, says]) => ({ id, says, means: t(`warden.nfsConnect.trouble.${id}.means`), action: t(`warden.nfsConnect.trouble.${id}.action`) }))} />
             {settingsLink ? <p className="field-hint">{settingsLink}</p> : null}
           </>
         ) : null}

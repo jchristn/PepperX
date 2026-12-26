@@ -1,5 +1,5 @@
 /**
- * The tabs of one container's pages: Objects (`/data/containers/:c`), Snapshots (`.../snapshots`, and every snapshot
+ * The tabs of one container's pages: Objects (`/data/containers/:c`), Files (`.../files`, the same data as folders), Snapshots (`.../snapshots`, and every snapshot
  * page under it), Lineage (`.../lineage`), and Renamed keys (`.../key-renames`, design/files/UX.md U13), which is shown
  * only when the 0.7.0 upgrade renamed keys in this container. Links, one URL each, like the section tabs above them.
  */
@@ -35,6 +35,7 @@ export default function ContainerTabs({ container, showKeyRenames = false }) {
   if (!container) return null;
   const tabs = [
     { key: 'objects', to: containerTabPath(container), label: t('nav.objects'), end: true },
+    { key: 'files', to: containerTabPath(container, 'files'), label: t('files.tab') },
     { key: 'snapshots', to: containerTabPath(container, 'snapshots'), label: t('snapshots.tab') },
     { key: 'lineage', to: containerTabPath(container, 'lineage'), label: t('snapshots.lineageTab') },
   ];

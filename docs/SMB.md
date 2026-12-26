@@ -145,13 +145,17 @@ allowed the listener cannot require either globally (a guest has no session key)
 The dashboard's Controller > Connect page builds these commands from the listener's own settings. None of them holds a
 password.
 
-Linux:
+Linux. The second command asks for the password and saves it in a file that only root can read:
 
 ```bash
 sudo mkdir -p /mnt/shop
-printf 'username=alice\npassword=...\n' | sudo tee /root/.smb-shop >/dev/null && sudo chmod 600 /root/.smb-shop
-sudo mount -t cifs //pepperx.example.com/shop /mnt/shop -o credentials=/root/.smb-shop,vers=3.1.1,uid=$(id -u),gid=$(id -g)
+sudo sh -c 'umask 077; printf "Password for alice: "; stty -echo; IFS= read -r p; stty echo; echo; printf "username=alice\npassword=%s\n" "$p" > /etc/pepperx-shop.cred'
+sudo mount -t cifs //pepperx.example.com/shop /mnt/shop -o credentials=/etc/pepperx-shop.cred,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8
 ```
+
+`iocharset=utf8` keeps names with accents or other scripts intact. Without it, a Linux kernel whose default character set is
+Latin-1 stores such names wrongly. If the mount answers `mount error(79)`, the kernel lacks the `nls_utf8` module: install
+the package that holds it (`linux-modules-extra-$(uname -r)` on Ubuntu).
 
 macOS:
 

@@ -213,6 +213,7 @@ export default function NfsExportsView() {
   const [deleting, setDeleting] = useState(null);
   const [refusal, setRefusal] = useState(null);
   const [jsonTarget, setJsonTarget] = useState(null);
+  const [lastSaved, setLastSaved] = useState(null);
 
   const currentToken = tokens[tokens.length - 1];
   // Only the newest request may fill the table: a filter change can overtake a page still on its way.
@@ -264,6 +265,21 @@ export default function NfsExportsView() {
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  // `?add=<container>` (from a container's menu, the Connect page, or a new container) opens the add dialog once.
+  const addFor = searchParams.get('add');
+  useEffect(() => {
+    if (addFor === null) return;
+    setDialog({ mode: 'add', record: null, container: addFor });
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete('add');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [addFor, setSearchParams]);
 
   const refresh = () => {
     void load();
@@ -405,6 +421,18 @@ export default function NfsExportsView() {
 
       <StateBanners settings={settings} settingsFailed={settingsFailed} mode={mode} />
 
+      {/* The toast says that it was saved; this stays, with the next step. */}
+      {lastSaved ? (
+        <div className="banner banner-success" role="status">
+          <span>
+            <span className="mono" dir="ltr">{`/${lastSaved}`}</span> <Link to={nfsConnectPath(lastSaved)}>{t('shares.howToConnect')}</Link>
+          </span>
+          <button type="button" className="button-secondary" onClick={() => setLastSaved(null)}>
+            {t('shares.dismiss')}
+          </button>
+        </div>
+      ) : null}
+
       <ErrorBanner error={error} onRetry={() => void load()} />
 
       {isEmpty ? (
@@ -512,10 +540,13 @@ export default function NfsExportsView() {
         open={Boolean(dialog)}
         mode={dialog?.mode ?? 'add'}
         record={dialog?.record ?? null}
-        container={container}
+        container={dialog?.container || container}
         settings={settings}
         onClose={() => setDialog(null)}
-        onSaved={() => load()}
+        onSaved={(saved) => {
+          setLastSaved(saved?.Name ?? null);
+          return load();
+        }}
       />
 
       <ExportDetail

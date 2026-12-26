@@ -6,7 +6,7 @@
  * are no credentials to attach.
  */
 
-import { keyBody, keyQuery, resolveKey } from './keys.js';
+import { encodeBase64, keyBody, keyQuery, resolveKey } from './keys.js';
 import { REST_USER_METADATA_PREFIX } from './objectAttributes.js';
 
 export { keyQuery };
@@ -559,8 +559,12 @@ export default class ApiClient {
 
   // ------------------------------------------------------------ containers
 
-  createContainer(name, tags, cache, respIndex, multipartExpiryDays, defaultTtlSeconds, protection) {
-    const body = { Name: name };
+  /**
+   * `files` holds the file settings, fixed at creation: `PieceBytes`, `NameCase`, `DefaultUid`, `DefaultGid`,
+   * `DefaultFileMode`, `DefaultDirectoryMode`. One left out follows the controller's `Files` settings.
+   */
+  createContainer(name, tags, cache, respIndex, multipartExpiryDays, defaultTtlSeconds, protection, files) {
+    const body = { Name: name, ...files };
     if (tags && Object.keys(tags).length > 0) body.Tags = tags;
     // Omitting Cache lets the server apply its own defaults; the create modal sends one explicitly so
     // the operator sees and controls what those defaults are.
@@ -810,6 +814,7 @@ export default class ApiClient {
       contentEncoding,
       contentLanguage,
       expiresHeader,
+      signal,
     } = {},
   ) {
     const headers = {
@@ -838,7 +843,7 @@ export default class ApiClient {
       `/v1.0/containers/${encodeURIComponent(container)}/object?${keyQuery(key)}` +
       (noOverwrite ? '&nooverwrite=true' : '');
 
-    return this._request('PUT', path, { body: data, headers });
+    return this._request('PUT', path, { body: data, headers, signal });
   }
 
   /** An object's metadata, or one version's when `versionId` is given (with `VersionId`, `IsLatest`, `IsDeleteMarker`). */
@@ -1326,19 +1331,67 @@ export default class ApiClient {
 
   // ------------------------------------------------------ Folders of a container
 
-  /** What a path of a container names (docs/FILESYSTEM_API.md): `{ Path, ParentId, Name, Object }`. */
-  resolveFilePath(container, path) {
-    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/fs/resolve${buildQuery({ path })}`);
+  /**
+   * What a path of a container names (docs/FILESYSTEM_API.md): `{ Path, ParentId, Name, Object }`. `path` is text or bytes;
+   * the empty path is the root.
+   */
+  resolveFilePath(container, path, { followSymlinks } = {}) {
+    const named = path && typeof path !== 'string' ? { pathBase64: encodeBase64(path) } : { path };
+    return this._request('GET', `${this._fs(container)}/resolve${buildQuery({ ...named, followSymlinks }) || '?path='}`);
   }
 
-  /** One page of what is in a folder, by object ID or `root`: files, folders, and links, each with its `Kind`. */
-  async listFolderEntries(container, folderId = 'root', { maxResults = 1000, continuationToken } = {}) {
+  /**
+   * One page of what is in a folder, by object ID or `root`: files, folders, and links, each with its `Kind`. `prefix`
+   * keeps the names that start with it. `includeAttributes: false` leaves out sizes, times, and permissions.
+   */
+  async listFolderEntries(container, folderId = 'root', { maxResults = 1000, continuationToken, prefix, includeAttributes = true } = {}) {
     return toPage(
       await this._request(
         'GET',
-        `/v1.0/containers/${encodeURIComponent(container)}/fs/objects/${encodeURIComponent(folderId)}/entries${buildQuery({ maxResults, continuationToken, includeAttributes: true })}`,
+        `${this._fs(container)}/objects/${encodeURIComponent(folderId)}/entries${buildQuery({ maxResults, continuationToken, prefix, includeAttributes: includeAttributes || undefined })}`,
       ),
     );
+  }
+
+  /** An object's `FileObject` by its ID or `root`: kind, size, ETag, link target, and `FileAttributes`. */
+  readFileObject(container, objectId) {
+    return this._request('GET', `${this._fs(container)}/objects/${encodeURIComponent(objectId)}`);
+  }
+
+  /** Change `Mode` (octal text), `Uid`, `Gid`, or `DosAttributes` of an object; what is left out stays. */
+  updateFileAttributes(container, objectId, changes) {
+    return this._request('PATCH', `${this._fs(container)}/objects/${encodeURIComponent(objectId)}`, { body: changes });
+  }
+
+  /** Make a folder in the folder `parentId`. A name that exists is `409 AlreadyExists` or `NameCaseConflict`. */
+  createFolder(container, parentId, name) {
+    return this._request('POST', `${this._fs(container)}/objects/${encodeURIComponent(parentId)}/entries`, { body: { Name: name, Kind: 'Directory' } });
+  }
+
+  /** Remove one name, as it was listed, from the folder `parentId`. A folder must be empty (`409 NotEmpty`). */
+  deleteFolderEntry(container, parentId, entry) {
+    const named = entry.NameBase64 ? { nameBase64: entry.NameBase64 } : { name: entry.Name };
+    // Without `Directory` or `File` the server would remove whatever has the name now.
+    const expectKind = entry.Kind === 'Directory' ? 'Directory' : 'File';
+    return this._request('DELETE', `${this._fs(container)}/objects/${encodeURIComponent(parentId)}/entries${buildQuery({ ...named, expectKind })}`);
+  }
+
+  /**
+   * Rename or move the name `entry` of the folder `sourceId` to `name` in the folder `targetId`. The folder IDs are
+   * numbers. `name` is text; without it the entry keeps its own, whatever its bytes.
+   */
+  renameFolderEntry(container, { sourceId, entry, targetId = sourceId, name, replace = false }) {
+    const body = { SourceParentId: sourceId, TargetParentId: targetId, Replace: replace };
+    if (entry.NameBase64) body.SourceNameBase64 = entry.NameBase64;
+    else body.SourceName = entry.Name;
+    if (name !== undefined) body.TargetName = name;
+    else if (entry.NameBase64) body.TargetNameBase64 = entry.NameBase64;
+    else body.TargetName = entry.Name;
+    return this._request('POST', `${this._fs(container)}/rename`, { body });
+  }
+
+  _fs(container) {
+    return `/v1.0/containers/${encodeURIComponent(container)}/fs`;
   }
 
   // ------------------------------------------------------ SMB shares and accounts

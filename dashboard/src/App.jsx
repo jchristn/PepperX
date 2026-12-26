@@ -24,6 +24,7 @@ import ConnectView from '@views/ConnectView.jsx';
 import ContainerLineageView from '@views/ContainerLineageView.jsx';
 import ContainerSnapshotsView from '@views/ContainerSnapshotsView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
+import FilesView from '@views/FilesView.jsx';
 import HomeView from '@views/HomeView.jsx';
 import JobsView from '@views/JobsView.jsx';
 import KeyRenamesView from '@views/KeyRenamesView.jsx';
@@ -84,6 +85,7 @@ export default function App() {
             <Route index element={<Navigate to={tabPath('data', 'containers')} replace />} />
             <Route path="containers" element={<ContainersView />} />
             <Route path="containers/:container" element={<ObjectsView />} />
+            <Route path="containers/:container/files" element={<FilesView />} />
             <Route path="containers/:container/snapshots" element={<ContainerSnapshotsView />} />
             <Route path="containers/:container/snapshots/:snapshot" element={<SnapshotDetailView />} />
             <Route path="containers/:container/lineage" element={<ContainerLineageView />} />

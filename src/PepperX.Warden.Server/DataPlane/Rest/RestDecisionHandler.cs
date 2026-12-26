@@ -42,7 +42,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             "ObjectList", "ObjectEnumerate", "ObjectVersionList", "ObjectVersionEnumerate", "MultipartList", "MultipartListParts", "SearchIndexList"
         };
 
-        private const string _PreflightMethods = "GET, HEAD, PUT, POST, DELETE, OPTIONS";
+        private const string _PreflightMethods = "GET, HEAD, PUT, POST, PATCH, DELETE, OPTIONS";
 
         // The node's version headers stay readable from a browser even when a node does not expose them itself.
         private const string _ExposedHeaders = CorsPolicy.ExposedHeaders + ", x-pepperx-version-id, x-pepperx-delete-marker";

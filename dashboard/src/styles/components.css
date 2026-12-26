@@ -243,9 +243,16 @@
 
 .page-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--spacing-md);
+}
+
+/* The buttons go under the text when they do not fit beside it. */
+.page-header-text {
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 .page-breadcrumb {
@@ -268,7 +275,8 @@
 
 .page-header-actions {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: var(--spacing-sm);
 }
 
@@ -516,6 +524,7 @@
 
 .table-pagination-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-xs);
 }
@@ -2097,8 +2106,8 @@ a.observability-open {
     flex-direction: column;
   }
 
-  .page-header-actions {
-    flex-wrap: wrap;
+  .page-header-text {
+    flex: none;
     max-width: 100%;
   }
 
@@ -4105,4 +4114,205 @@ mark {
 .smb-command {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* A container's folders and files. */
+
+.files-page {
+  position: relative;
+}
+
+.skip-link {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  z-index: 60;
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--color-surface);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+/* A name shows every space it has, and a long one breaks rather than widening the page. */
+.file-name {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A space at either end of a name. */
+.edge-space {
+  border-radius: 2px;
+  background: var(--color-warning-soft);
+  box-shadow: inset 0 0 0 1px var(--color-warning);
+}
+
+.files-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm) var(--spacing-md);
+  padding: var(--spacing-md);
+}
+
+.files-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.files-path ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.files-path li {
+  display: flex;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+.files-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.files-filter input {
+  width: 220px;
+  max-width: 100%;
+}
+
+.file-row-name {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+}
+
+.file-row-name > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.file-row-name .link-button {
+  text-align: start;
+}
+
+.data-table .file-name-cell {
+  min-width: 180px;
+  white-space: normal;
+}
+
+.rename-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.permission-bits {
+  white-space: nowrap;
+}
+
+.permission-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-md);
+}
+
+.permission-class {
+  min-width: 90px;
+}
+
+.permission-octal input {
+  width: 90px;
+}
+
+.permission-editor details {
+  margin: var(--spacing-sm) 0;
+}
+
+.delete-names,
+.upload-failures {
+  margin: 0 0 var(--spacing-md);
+  padding: 0;
+  list-style: none;
+}
+
+.delete-names li,
+.upload-failures li {
+  overflow-wrap: anywhere;
+}
+
+.upload-failures li {
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-xs) 0;
+}
+
+.file-progress {
+  width: 100%;
+}
+
+/* Docked, so browsing goes on while files are sent. */
+.upload-panel {
+  position: sticky;
+  bottom: var(--spacing-md);
+  z-index: 50;
+  max-height: 50vh;
+  margin-top: var(--spacing-md);
+  padding: var(--spacing-md);
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.upload-panel header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+}
+
+.upload-panel p {
+  margin: var(--spacing-xs) 0;
+}
+
+.file-detail-actions {
+  flex-wrap: wrap;
+  margin-bottom: var(--spacing-md);
+}
+
+.file-attributes-form {
+  margin-bottom: var(--spacing-md);
+}
+
+.folder-list button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.container-files {
+  padding: var(--spacing-md);
+}
+
+.form-field + .collapsible {
+  margin-top: var(--spacing-md);
+}
+
+.permission-class,
+.permission-editor summary {
+  font-size: var(--font-size-sm);
 }

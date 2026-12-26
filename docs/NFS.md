@@ -29,7 +29,11 @@ locks.
 
 1. Set `Nfs.Enabled` to `true` (or `PEPPERX_NFS_ENABLED=true`) and restart the node.
 2. Create an export: `POST /v1.0/admin/nfs/exports` (below), or use the dashboard's **NFS exports** page.
-3. Mount it from a client: `mount -t nfs -o vers=4.2 node:/name /mnt/name`.
+3. Mount it from a client: `mount -t nfs -o vers=4.2 node:/name /mnt/name`. The dashboard's **Connect** page shows the command for
+   Linux, macOS, and Windows with this node's ports and versions, and the line for `/etc/fstab`.
+
+A new container's top folder belongs to user 0 unless the container was created with another default owner, so other users can read but
+not write. Set the owner under Files when you create the container, or in the folder's details in the container's Files tab.
 
 When it starts, the node logs every port and version it serves, for example:
 `NFS listening on *:2049 (versions 3, 4.0, 4.1, 4.2, TLS off); MOUNT on 20048, NLM on 32803, rpcbind on 111`.

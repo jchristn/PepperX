@@ -104,7 +104,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Done on branch (2026-12-25; Windows check with FP16.4) |
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Done on branch (2026-12-25; FP14.4 durable overhead open) |
-| FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Not started |
+| FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Done on branch (2026-12-25; FP15.5 open) |
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
@@ -1264,20 +1264,31 @@ Log:
 
 ### FP15. Dashboards
 
-Status: Not started · Depends on: FP6, FP9, FP10, FP20 · Size: L
+Status: Done on branch (merged 2026-12-25; FP15.5 open) · Depends on: FP6, FP9, FP10, FP20 · Size: L
 
-- [ ] FP15.1 Route inventory before building.
-- [ ] FP15.2 Node dashboard: container creation options (chunk size, name case), file browser (tree, upload, download, rename, delete),
+- [x] FP15.1 Route inventory before building.
+- [x] FP15.2 Node dashboard: container creation options (chunk size, name case), file browser (tree, upload, download, rename, delete),
       exports and shares pages, Connect page with mount commands for each client.
-- [ ] FP15.3 Warden dashboard: certificate registration for NFS, SMB connection instructions per credential, tenant
+- [x] FP15.3 Warden dashboard: certificate registration for NFS, SMB connection instructions per credential, tenant
       export and share views.
-- [ ] FP15.4 Six languages; responsive, accessibility, empty, loading, and error states; Playwright coverage.
+- [x] FP15.4 Six languages; responsive, accessibility, empty, loading, and error states; Playwright coverage.
+- [ ] FP15.5 `[HUMAN]` in part: the macOS and Windows mount commands, Kerberos mounts, Warden's NFSv3 command, and
+      `xprtsec=mtls` on a kernel with TLS for NFS (with FP16.4); translations read by native speakers.
 
 Acceptance: a user can go from nothing to a mounted share using only the dashboard.
 
 Log:
 
-- (none yet)
+- 2026-12-25: Done. Both dashboards have a Files tab per container, creation options, and mount commands; Warden has
+  Data > Shares. Pasted into a Linux container, the node's commands (NFS 4.2, 4.1, 4.0, 3, `fstab`, SMB) and Warden's SMB and
+  certificate commands work. Warden's NFS mount with `xprtsec=mtls` could not run: the test kernel has no TLS for NFS.
+- 2026-12-25: Fixed on the way: Warden's CORS preflight did not allow `PATCH`; the SMB mount commands lacked `iocharset=utf8`; a
+  credential made in Warden's setup wizard had no role; Warden's refusals now name the missing permission.
+- 2026-12-25: Differs from UX.md: Move picks a folder level by level, upload progress counts files, Connect is one page. Not
+  built, Proposed in UX.md: audit grouping, zip download, test principal.
+- 2026-12-25: The SMB share folder picker of FP6.8 is done here.
+- 2026-12-25: Found: an SMB listener whose instance lease lapsed accepted connections and closed them until a restart (L13).
+  Found: after a folder's last file is deleted, a Durable node drops the folder and a Memory node keeps it (FP19).
 
 ### FP16. Conformance and interoperability testing
 

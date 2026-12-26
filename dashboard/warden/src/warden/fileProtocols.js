@@ -214,7 +214,7 @@ export function mountCommand({ method, host, port = DEFAULT_NFS_PORT, container 
   if (port && Number(port) !== DEFAULT_NFS_PORT) parts.push(`port=${Number(port)}`);
   const name = String(container || '').trim().replace(/^\/+/, '');
   const target = `/mnt/${name || 'pepperx'}`;
-  return `sudo mkdir -p ${target}\nsudo mount -t nfs -o ${parts.join(',')} ${hostForMount(host)}:/${name} ${target}`;
+  return `sudo mkdir -p ${target} && sudo mount -t nfs -o ${parts.join(',')} ${hostForMount(host)}:/${name} ${target}`;
 }
 
 // ------------------------------------------------------------------------------------------- SMB (FP10)
@@ -289,8 +289,18 @@ export function smbHosts(system, fallbackUrl) {
   return mountHosts({ nfsHostnames: system?.smbHostnames }, fallbackUrl);
 }
 
+/** The address of a container over NFS and over SMB, as people read and copy it. */
+export function nfsAddress(host, container) {
+  return `${hostForMount(host)}:/${container}`;
+}
+
+export function smbAddress(host, container) {
+  return `\\\\${host}\\${container}`;
+}
+
 /**
- * The commands that connect one share. Each asks for the password, so none is ever shown or kept in a shell history.
+ * The commands that connect one share. The Linux one is a single line, because sudo's own prompt would take a line pasted
+ * after it. Each asks for the password, so none is ever shown or kept in a shell history.
  *
  * @param {object} options
  * @param {string} options.host
@@ -301,16 +311,18 @@ export function smbHosts(system, fallbackUrl) {
  * @returns {{windows: string, macos: string, linux: string, smbclient: string}}
  */
 export function smbCommands({ host, port = DEFAULT_SMB_PORT, container, user, encryption = 'required' }) {
-  const share = String(container || '').trim().replace(/^[\\/]+/, '') || '<container>';
+  const share = String(container || '').trim().replace(/^[\\/]+/, '') || 'CONTAINER';
   const number = Number(port) || DEFAULT_SMB_PORT;
   const other = number !== DEFAULT_SMB_PORT;
   const encrypt = normalizeEncryption(encryption) !== 'off';
-  const target = `/mnt/${share === '<container>' ? 'pepperx' : share}`;
-  const mount = [`username=${user}`, 'vers=3.1.1', ...(encrypt ? ['seal'] : []), 'nosharesock', ...(other ? [`port=${number}`] : [])];
+  const target = `/mnt/${share === 'CONTAINER' ? 'pepperx' : share}`;
+  // `uid` and `gid` make the person who mounts it the owner on this client; without them only root could write.
+  // iocharset: without it, a kernel whose default is Latin-1 stores the bytes of an accented name as other characters.
+  const mount = [`username=${user}`, 'uid=$(id -u)', 'gid=$(id -g)', 'vers=3.1.1', 'iocharset=utf8', ...(encrypt ? ['seal'] : []), 'nosharesock', ...(other ? [`port=${number}`] : [])];
   return {
     windows: `net use Z: \\\\${host}\\${share} /user:${user} *${other ? ` /TCPPORT:${number}` : ''}`,
     macos: `open 'smb://${user}@${hostForMount(host)}${other ? `:${number}` : ''}/${share}'`,
-    linux: `sudo mkdir -p ${target}\nsudo mount -t cifs -o ${mount.join(',')} //${host}/${share} ${target}`,
+    linux: `sudo mkdir -p ${target} && sudo mount -t cifs -o ${mount.join(',')} //${host}/${share} ${target}`,
     smbclient: `smbclient //${host}/${share} -U '${user}'${other ? ` -p ${number}` : ''}${encrypt ? ' --client-protection=encrypt' : ''}`,
   };
 }

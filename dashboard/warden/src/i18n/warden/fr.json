@@ -121,7 +121,8 @@
     "storageJobs": "Tâches",
     "storageRebalance": "Rééquilibrage",
     "fileProtocols": "Protocoles de fichiers",
-    "jobs": "Tâches"
+    "jobs": "Tâches",
+    "shares": "Partages"
   },
   "auth": {
     "restoring": "Restauration de votre session",
@@ -225,7 +226,8 @@
     "reconcile": "Réconcilier maintenant",
     "s3Connect": "Connexion S3",
     "clientCertificates": "Certificats client",
-    "smbPassword": "Mot de passe SMB"
+    "smbPassword": "Mot de passe SMB",
+    "connectSmb": "Instructions SMB"
   },
   "confirm": {
     "deleteTitle": "Supprimer : {{noun}} ?",
@@ -785,7 +787,7 @@
       "summary": "Créez un locataire, son premier utilisateur, un identifiant pour les applications et un premier conteneur, étape par étape. Relancez-le quand vous le souhaitez."
     },
     "connect": {
-      "summary": "Accédez aux buckets du locataire en S3 via Warden : points de terminaison et extraits pour AWS CLI, boto3, JavaScript v3 et AWSSDK.S3.",
+      "summary": "Accédez aux conteneurs du locataire via Warden : montez-les en NFS ou SMB, ou utilisez S3 avec AWS CLI, boto3, JavaScript v3 ou AWSSDK.S3.",
       "noTenant": "Aucun locataire n'est choisi : le domaine de base S3 propre au locataire n'est pas affiché. Choisissez un locataire dans la barre du haut.",
       "sharedDomainsHidden": "Les domaines de base S3 partagés sont définis par un administrateur système dans Paramètres et ne sont pas affichés ici. Le style chemin fonctionne toujours ; demandez un domaine d'hôte virtuel à l'administrateur.",
       "postUploadsOff": "Les envois POST depuis le navigateur sont désactivés (dataPlane.s3Protocol.postObjectEnabled) : un POST présigné est refusé avec 403 AccessDenied.",
@@ -990,7 +992,8 @@
   "dataPlane": {
     "unavailableTitle": "Plan de données indisponible",
     "unreachable": "Le plan de données REST de Warden à {{url}} n'a pas répondu. Vérifiez l'URL du plan de données sur la page de connexion et que Warden atteint un contrôleur PepperX.",
-    "failed": "Le plan de données REST de Warden à {{url}} a répondu {{status}} : {{message}}"
+    "failed": "Le plan de données REST de Warden à {{url}} a répondu {{status}} : {{message}}",
+    "denied": "Vous n'êtes pas autorisé à faire cela. Il faut l'autorisation {{permission}}, qu'un administrateur du locataire peut accorder."
   },
   "scripts": {
     "notAllowed": "Warden ou le contrôleur a refusé le script. Les scripts nécessitent la permission Script, le paramètre scripting.enabled de Warden et le paramètre Resp.Scripting.AllowOnCommandInterface du contrôleur."
@@ -1027,7 +1030,11 @@
     "openContainer": "Ouvrir le conteneur",
     "goHome": "Aller à l'accueil",
     "failed": "L'étape a échoué.",
-    "noDataPlane": "Les conteneurs sont créés via le plan de données de Warden, et aucune URL de plan de données n'est configurée. Définissez-la sur la page de connexion, ou ignorez cette étape."
+    "noDataPlane": "Les conteneurs sont créés via le plan de données de Warden, et aucune URL de plan de données n'est configurée. Définissez-la sur la page de connexion, ou ignorez cette étape.",
+    "role": "Rôle de l'identifiant",
+    "roleNone": "Aucun rôle pour le moment",
+    "roleHelp": "Sans rôle, la clé d'accès se connecte mais ne peut rien faire. Viewer lit, Editor écrit et supprime aussi. Aucun ne peut faire plus que le propriétaire.",
+    "roleFailed": "L'identifiant a été créé, mais son rôle n'a pas été attribué : {{message}} Attribuez-le dans Accès > Attributions."
   },
   "tour": {
     "take": "Faire la visite",
@@ -1358,7 +1365,8 @@
     "clusterNote": "Les contrôleurs et les nœuds de stockage derrière Warden, tous locataires confondus. Pour arrêter le trafic des clients vers un contrôleur, utilisez la page Proxy :",
     "storageNote": "Le stockage est partagé par tous les locataires. Toute modification faite ici les concerne tous.",
     "proxyLink": "Proxy",
-    "jobsNote": "Les tâches, planifications et boucles appartiennent aux contrôleurs et servent tous les locataires. Les modifications ici les concernent tous."
+    "jobsNote": "Les tâches, planifications et boucles appartiennent aux contrôleurs et servent tous les locataires. Les modifications ici les concernent tous.",
+    "filesBypassWarden": "NFS ou SMB est activé sur ce contrôleur, placé derrière Warden. Des clients pourraient atteindre ses données sans Warden. Désactivez Nfs.Enabled et Smb.Enabled."
   },
   "capacity": {
     "nodeNote": "Ces chiffres couvrent tout PepperX, tous locataires confondus, et désignent les conteneurs par leur nom de backend (wx-). La vue Locataire montre ce que Warden compte pour le locataire choisi dans la barre supérieure.",
@@ -1596,7 +1604,7 @@
     "authSys": "AUTH_SYS seul est toujours refusé.",
     "tlsTitle": "TLS mutuel",
     "tlsStep1": "Enregistrez le certificat du client sur un identifiant : Accès > Identifiants, puis Certificats client sur sa ligne. Le client agit en tant que cet identifiant.",
-    "tlsStep2": "Installez ktls-utils et indiquez à tlshd le certificat et sa clé, qui reste sur le client, puis redémarrez tlshd.",
+    "tlsStep2": "Installez ktls-utils. Demandez à un administrateur système l'autorité du certificat NFS de Warden et enregistrez-la sous /etc/pki/nfs/warden-ca.pem. Configurez ensuite tlshd avec la deuxième commande.",
     "tlsStep3": "Montez avec xprtsec=mtls.",
     "tlshd": "Configuration de tlshd",
     "tlsOff": "TLS mutuel est désactivé pour ce locataire.",
@@ -1607,7 +1615,26 @@
     "kerberosClient": "Ticket et rpc.gssd",
     "kerberosOff": "Kerberos est désactivé pour ce locataire.",
     "mount": "Monter",
-    "bothRequired": "Le locataire exige les deux méthodes : un montage Kerberos passe donc aussi par TLS mutuel."
+    "bothRequired": "Le locataire exige les deux méthodes : un montage Kerberos passe donc aussi par TLS mutuel.",
+    "openCredentials": "Ouvrir Identifiants",
+    "makeCertificate": "Créer un certificat sur le client",
+    "tlsStepMake": "Sur le client, créez une clé et un certificat avec la première commande ci-dessous. Elle affiche le certificat ; la clé reste sur le client.",
+    "v3Help": "NFSv3 demande au port 111 de Warden où se trouvent ses services, et rpcbind doit s'exécuter sur le client. Préférez NFSv4.2.",
+    "trouble": {
+      "refused": {
+        "means": "Le certificat ou le ticket a été refusé, le conteneur n'existe pas ou vous ne pouvez pas le lire.",
+        "action": "Vérifiez que le certificat est enregistré, activé et non expiré. Le refus figure dans Activité > Audit."
+      },
+      "tls": {
+        "means": "Le noyau du client est antérieur à 6.5, ou tlshd ne s'exécute pas.",
+        "action": "Vérifiez avec uname -r et systemctl status tlshd."
+      },
+      "denied": {
+        "means": "Votre rôle ne le permet pas.",
+        "action": "Demandez l'autorisation à un administrateur du locataire."
+      }
+    },
+    "roleNote": "L'identifiant a besoin d'un rôle qui lise le conteneur : Accès > Attributions."
   },
   "smb": {
     "title": "SMB",
@@ -1660,6 +1687,44 @@
     "passwordSaved": "Mot de passe SMB défini.",
     "passwordRemoved": "Mot de passe SMB supprimé.",
     "passwordHelp": "L'ID utilisateur est le nom d'utilisateur et le mot de passe SMB de l'utilisateur le mot de passe. Un administrateur le définit dans Accès > Utilisateurs.",
-    "passwordDialogHelp": "Les clients SMB se connectent avec l'ID utilisateur et ce mot de passe. Il est distinct du mot de passe de connexion et n'est plus jamais affiché."
+    "passwordDialogHelp": "Les clients SMB se connectent avec l'ID utilisateur et ce mot de passe. Il est distinct du mot de passe de connexion et n'est plus jamais affiché.",
+    "accessKey": "Nom d'utilisateur SMB (clé d'accès)",
+    "userId": "Nom d'utilisateur SMB (ID d'utilisateur)",
+    "userMissing": "Remplissez ce champ avant de copier une commande. Un administrateur le trouve dans Accès.",
+    "trouble": {
+      "signIn": {
+        "means": "Le nom d'utilisateur ou le mot de passe est incorrect, cette méthode est désactivée, ou la clé d'accès ou l'utilisateur n'a aucun rôle qui lise ce conteneur.",
+        "action": "Utilisez la clé d'accès et sa clé secrète, ou l'ID d'utilisateur et le mot de passe SMB, pas le mot de passe de connexion."
+      },
+      "dialect": {
+        "means": "Le client a demandé une version de SMB que Warden ne propose pas, ou n'a pas chiffré.",
+        "action": "Utilisez vers=3.1.1 et seal, comme dans la commande ci-dessus."
+      },
+      "share": {
+        "means": "Le conteneur n'existe pas ou vous ne pouvez pas le lire.",
+        "action": "Vérifiez le nom dans Données > Partages."
+      },
+      "denied": {
+        "means": "Votre rôle ne le permet pas.",
+        "action": "Demandez l'autorisation à un administrateur du locataire."
+      }
+    },
+    "roleNote": "Une nouvelle clé d'accès ne peut rien faire tant qu'elle n'a pas de rôle : Accès > Attributions."
+  },
+  "shares": {
+    "summary": "Chaque conteneur du locataire est un export NFS et un partage SMB tant que le protocole est activé pour le locataire. Vous voyez les conteneurs que vous pouvez lire.",
+    "changeSettings": "Paramètres des protocoles de fichiers",
+    "container": "Conteneur",
+    "nfsExport": "Export NFS",
+    "smbShare": "Partage SMB",
+    "notOffered": "Désactivé",
+    "howToConnect": "Comment se connecter",
+    "empty": "Aucun conteneur pour le moment. Créez-en un sous Conteneurs.",
+    "state": {
+      "on": "{{protocol}} est activé.",
+      "off": "{{protocol}} est désactivé pour ce locataire. Un administrateur du locataire l'active dans Accès > Protocoles de fichiers.",
+      "listenerOff": "Le locataire a activé {{protocol}}, mais l'écouteur {{protocol}} de Warden est désactivé : personne ne peut se connecter tant qu'un administrateur système ne l'a pas activé.",
+      "unknown": "Seuls les administrateurs du locataire voient si {{protocol}} est activé. Demandez-leur avant de vous connecter."
+    }
   }
 }

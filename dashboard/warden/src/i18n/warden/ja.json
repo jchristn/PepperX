@@ -121,7 +121,8 @@
     "storageJobs": "ジョブ",
     "storageRebalance": "リバランス",
     "fileProtocols": "ファイルプロトコル",
-    "jobs": "ジョブ"
+    "jobs": "ジョブ",
+    "shares": "共有"
   },
   "auth": {
     "restoring": "セッションを復元しています",
@@ -225,7 +226,8 @@
     "reconcile": "今すぐ照合",
     "s3Connect": "S3 接続",
     "clientCertificates": "クライアント証明書",
-    "smbPassword": "SMB パスワード"
+    "smbPassword": "SMB パスワード",
+    "connectSmb": "SMB の接続手順"
   },
   "confirm": {
     "deleteTitle": "{{noun}}を削除しますか?",
@@ -785,7 +787,7 @@
       "summary": "テナント、最初のユーザー、アプリケーション用の資格情報、最初のコンテナーを順番に作成します。必要なときにいつでも再実行できます。"
     },
     "connect": {
-      "summary": "Warden 経由で S3 からテナントのバケットにアクセスします。AWS CLI、boto3、JavaScript v3、AWSSDK.S3 のエンドポイントとスニペット。",
+      "summary": "Warden 経由でテナントのコンテナーにアクセスします。NFS または SMB でマウントするか、AWS CLI、boto3、JavaScript v3、AWSSDK.S3 から S3 を使います。",
       "noTenant": "テナントが選択されていないため、テナント固有の S3 ベースドメインは表示されません。上部バーでテナントを選択してください。",
       "sharedDomainsHidden": "共有の S3 ベースドメインはシステム管理者が設定で指定するため、ここには表示されません。パス形式は常に使えます。仮想ホスト形式のドメインは管理者に確認してください。",
       "postUploadsOff": "ブラウザーからの POST アップロードは無効です (dataPlane.s3Protocol.postObjectEnabled)。署名付き POST は 403 AccessDenied で拒否されます。",
@@ -990,7 +992,8 @@
   "dataPlane": {
     "unavailableTitle": "データプレーンを利用できません",
     "unreachable": "{{url}} の Warden REST データプレーンから応答がありません。ログインページのデータプレーン URL と、Warden が PepperX コントローラーに到達できることを確認してください。",
-    "failed": "{{url}} の Warden REST データプレーンが {{status}} を返しました: {{message}}"
+    "failed": "{{url}} の Warden REST データプレーンが {{status}} を返しました: {{message}}",
+    "denied": "この操作は許可されていません。権限 {{permission}} が必要です。テナント管理者が付与できます。"
   },
   "scripts": {
     "notAllowed": "Warden またはコントローラーがスクリプトを拒否しました。スクリプトには Script 権限、Warden の設定 scripting.enabled、コントローラーの設定 Resp.Scripting.AllowOnCommandInterface が必要です。"
@@ -1027,7 +1030,11 @@
     "openContainer": "コンテナーを開く",
     "goHome": "ホームへ",
     "failed": "この手順は失敗しました。",
-    "noDataPlane": "コンテナーは Warden のデータプレーンを通じて作成されますが、データプレーンの URL が設定されていません。ログインページで設定するか、この手順をスキップしてください。"
+    "noDataPlane": "コンテナーは Warden のデータプレーンを通じて作成されますが、データプレーンの URL が設定されていません。ログインページで設定するか、この手順をスキップしてください。",
+    "role": "認証情報のロール",
+    "roleNone": "まだロールなし",
+    "roleHelp": "ロールがないと、アクセスキーでサインインできても何もできません。Viewer は読み取り、Editor は書き込みと削除もできます。どちらも所有者の権限を超えません。",
+    "roleFailed": "認証情報は作成されましたが、ロールは割り当てられませんでした: {{message}} 「アクセス」>「割り当て」で割り当ててください。"
   },
   "tour": {
     "take": "ツアーを開始",
@@ -1358,7 +1365,8 @@
     "clusterNote": "Warden の背後にあるコントローラーとストレージノードで、すべてのテナントに共通です。コントローラーへのクライアント通信を止めるには、プロキシのページを使用してください:",
     "storageNote": "ストレージはすべてのテナントで共有されています。ここでの変更は全テナントに影響します。",
     "proxyLink": "プロキシ",
-    "jobsNote": "ジョブ、スケジュール、ループはコントローラーのものであり、すべてのテナントに共通です。ここでの変更は全テナントに影響します。"
+    "jobsNote": "ジョブ、スケジュール、ループはコントローラーのものであり、すべてのテナントに共通です。ここでの変更は全テナントに影響します。",
+    "filesBypassWarden": "Warden の背後にあるこのコントローラーで NFS または SMB がオンです。クライアントが Warden を通らずにデータに届くおそれがあります。Nfs.Enabled と Smb.Enabled をオフにしてください。"
   },
   "capacity": {
     "nodeNote": "これらの値はすべてのテナントを含む PepperX 全体のもので、コンテナーはバックエンド名（wx-）で表示されます。テナントのビューには、上部バーで選んだテナントについて Warden が数えた値が表示されます。",
@@ -1596,7 +1604,7 @@
     "authSys": "AUTH_SYS のみは常に拒否されます。",
     "tlsTitle": "相互 TLS",
     "tlsStep1": "クライアントの証明書を認証情報に登録します: アクセス > 認証情報 で、その行の クライアント証明書 を開きます。クライアントはその認証情報として動作します。",
-    "tlsStep2": "ktls-utils をインストールし、tlshd に証明書と秘密鍵 (クライアントに残します) を設定して、tlshd を再起動します。",
+    "tlsStep2": "ktls-utils をインストールします。Warden の NFS 証明書の認証局をシステム管理者から受け取り、/etc/pki/nfs/warden-ca.pem として保存します。次に 2 番目のコマンドで tlshd を設定します。",
     "tlsStep3": "xprtsec=mtls を指定してマウントします。",
     "tlshd": "tlshd の設定",
     "tlsOff": "このテナントの相互 TLS はオフです。",
@@ -1607,7 +1615,26 @@
     "kerberosClient": "チケットと rpc.gssd",
     "kerberosOff": "このテナントの Kerberos はオフです。",
     "mount": "マウント",
-    "bothRequired": "テナントは両方の方式を必須にしているため、Kerberos のマウントも相互 TLS の中で行われます。"
+    "bothRequired": "テナントは両方の方式を必須にしているため、Kerberos のマウントも相互 TLS の中で行われます。",
+    "openCredentials": "資格情報を開く",
+    "makeCertificate": "クライアントで証明書を作成",
+    "tlsStepMake": "クライアントで下の最初のコマンドを実行し、鍵と証明書を作成します。証明書が表示されます。鍵はクライアントに残ります。",
+    "v3Help": "NFSv3 は Warden のポート 111 にサービスの場所を問い合わせます。クライアントでは rpcbind の実行が必要です。NFSv4.2 を推奨します。",
+    "trouble": {
+      "refused": {
+        "means": "証明書またはチケットが拒否されたか、コンテナーが存在しないか、読み取り権限がありません。",
+        "action": "証明書が登録済みで、有効で、期限切れでないことを確認してください。拒否の記録は「アクティビティ」>「監査」にあります。"
+      },
+      "tls": {
+        "means": "クライアントのカーネルが 6.5 より古いか、tlshd が動作していません。",
+        "action": "uname -r と systemctl status tlshd で確認してください。"
+      },
+      "denied": {
+        "means": "お使いのロールでは許可されていません。",
+        "action": "テナント管理者に権限を依頼してください。"
+      }
+    },
+    "roleNote": "認証情報には、コンテナーを読み取れるロールが必要です: アクセス > 割り当て。"
   },
   "smb": {
     "title": "SMB",
@@ -1660,6 +1687,44 @@
     "passwordSaved": "SMB パスワードを設定しました。",
     "passwordRemoved": "SMB パスワードを削除しました。",
     "passwordHelp": "ユーザー ID がユーザー名、ユーザーの SMB パスワードがパスワードです。管理者が アクセス > ユーザー で設定します。",
-    "passwordDialogHelp": "SMB クライアントは、ユーザー ID とこのパスワードでサインインします。ログインパスワードとは別のもので、再び表示されることはありません。"
+    "passwordDialogHelp": "SMB クライアントは、ユーザー ID とこのパスワードでサインインします。ログインパスワードとは別のもので、再び表示されることはありません。",
+    "accessKey": "SMB ユーザー名（アクセスキー）",
+    "userId": "SMB ユーザー名（ユーザー ID）",
+    "userMissing": "コマンドをコピーする前に入力してください。管理者は「アクセス」で確認できます。",
+    "trouble": {
+      "signIn": {
+        "means": "ユーザー名またはパスワードが正しくないか、このサインイン方法がオフか、アクセスキーまたはユーザーにこのコンテナーを読み取れるロールがありません。",
+        "action": "アクセスキーとそのシークレットキー、またはユーザー ID と SMB パスワードを使ってください。ログインパスワードは使えません。"
+      },
+      "dialect": {
+        "means": "クライアントが Warden の提供しない SMB バージョンを要求したか、暗号化しませんでした。",
+        "action": "上のコマンドのとおり vers=3.1.1 と seal を使ってください。"
+      },
+      "share": {
+        "means": "コンテナーが存在しないか、読み取り権限がありません。",
+        "action": "「データ」>「共有」で名前を確認してください。"
+      },
+      "denied": {
+        "means": "お使いのロールでは許可されていません。",
+        "action": "テナント管理者に権限を依頼してください。"
+      }
+    },
+    "roleNote": "新しいアクセスキーは、ロールが割り当てられるまで何もできません: アクセス > 割り当て。"
+  },
+  "shares": {
+    "summary": "テナントでプロトコルがオンの間、テナントのすべてのコンテナーが NFS エクスポートと SMB 共有になります。表示されるのは、読み取れるコンテナーです。",
+    "changeSettings": "ファイルプロトコルの設定",
+    "container": "コンテナー",
+    "nfsExport": "NFS エクスポート",
+    "smbShare": "SMB 共有",
+    "notOffered": "オフ",
+    "howToConnect": "接続方法",
+    "empty": "コンテナーはまだありません。「コンテナー」で作成してください。",
+    "state": {
+      "on": "{{protocol}} はオンです。",
+      "off": "このテナントでは {{protocol}} がオフです。テナント管理者が「アクセス」>「ファイルプロトコル」でオンにします。",
+      "listenerOff": "テナントでは {{protocol}} がオンですが、Warden の {{protocol}} リスナーがオフです。システム管理者がオンにするまで接続できません。",
+      "unknown": "{{protocol}} がオンかどうかを確認できるのはテナント管理者だけです。接続する前に問い合わせてください。"
+    }
   }
 }
