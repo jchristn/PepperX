@@ -22,6 +22,7 @@ namespace PepperX.Warden.Server
     using PepperX.Warden.Server.DataPlane.Mcp;
     using PepperX.Warden.Server.DataPlane.McpTcp;
     using PepperX.Warden.Server.DataPlane.Nfs;
+    using PepperX.Warden.Server.DataPlane.Smb;
     using PepperX.Warden.Server.DataPlane.Rest;
     using PepperX.Warden.Server.DataPlane.Websockets;
     using PepperX.Warden.Server.DataPlane.S3;
@@ -168,6 +169,11 @@ namespace PepperX.Warden.Server
         public WardenNfsFrontend? Nfs { get; private set; } = null;
 
         /// <summary>
+        /// The SMB listener (FP10.1), or null when <c>DataPlane.Smb.Enabled</c> is false.
+        /// </summary>
+        public WardenSmbFrontend? Smb { get; private set; } = null;
+
+        /// <summary>
         /// The MCP over TCP data plane's session handler factory (W13), created by <see cref="RunAsync"/> when the MCP
         /// over TCP listener is enabled. Null before then.
         /// </summary>
@@ -303,6 +309,9 @@ namespace PepperX.Warden.Server
         private SharedStoreAuthzChannel? _AuthzChannel = null;
         private RestNodeClient? _RestNode = null;
         private NfsNodeClient? _NfsNode = null;
+        private NfsNodeClient? _SmbNode = null;
+        private WardenNfsFileSystem? _NfsFileSystem = null;
+        private NodeEventFeed? _NodeEvents = null;
         private RestScripts? _RestScripts = null;
         private SharedStoreContainerChannel? _ContainerChannel = null;
         private EffectivePermissionResolver? _Resolver = null;
@@ -487,6 +496,7 @@ namespace PepperX.Warden.Server
             }
 
             if (_Settings.DataPlane.Nfs.Enabled) await StartNfsAsync(token).ConfigureAwait(false);
+            if (_Settings.DataPlane.Smb.Enabled) StartSmb();
             _Maintenance = Task.Run(() => MaintainAsync(token), CancellationToken.None);
             if (_Settings.Bootstrap.Enabled && _Settings.Bootstrap.ExampleData) StartExampleData(token);
             _Logging.Info(_Header + "management API listening on " + Scheme(_Settings.Management.Ssl) + _Settings.Management.Hostname + ":" + _Settings.Management.Port);
@@ -511,6 +521,7 @@ namespace PepperX.Warden.Server
             if (_Disposed) return;
             _Disposed = true;
             DataPlane?.Dispose();
+            StopSmbAsync().AsTask().GetAwaiter().GetResult();
             StopNfsAsync().AsTask().GetAwaiter().GetResult();
             RespSessions?.Dispose();
             Websockets?.Dispose();
@@ -594,7 +605,7 @@ namespace PepperX.Warden.Server
             new string[] { "Audit", "Audit records" },
             new string[] { "Containers", "The container registry, RESP indexes, findings, adopt, and release" },
             new string[] { "Protection Policies", "Which tenants may choose which protection policy" },
-            new string[] { "File Protocols", "Whether a tenant offers NFS, how its clients authenticate, and its Kerberos realms" },
+            new string[] { "File Protocols", "Whether a tenant offers NFS and SMB, how its clients authenticate, and its Kerberos realms" },
             new string[] { "Settings", "Settings and restart" },
             new string[] { "Proxy", "PepperX nodes, node drain, and Warden replicas" },
             new string[] { "Request History", "Captured requests and summaries" }
@@ -625,6 +636,7 @@ namespace PepperX.Warden.Server
                 typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface),
                 typeof(ProtectionPolicyPublicationRequest), typeof(ProtectionPolicyPublicationResponse),
                 typeof(TenantFileProtocols), typeof(NfsTenantSettings), typeof(FileProtocolLimits), typeof(TenantFileProtocolsRequest), typeof(NfsTenantSettingsRequest),
+                typeof(SmbTenantSettings), typeof(SmbTenantSettingsRequest), typeof(SmbPasswordRequest),
                 typeof(ClientCertificateRequest), typeof(KerberosRealmRequest), typeof(KerberosKeytabRequest), typeof(KerberosPrincipalMapRequest), typeof(KerberosKeytabEntry)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
@@ -664,6 +676,11 @@ namespace PepperX.Warden.Server
             limits.AllowedNfsMethods = new List<NfsAuthMethodEnum>(_Settings.Files.AllowedNfsMethods);
             limits.NfsHostnames = _Settings.DataPlane.Nfs.ServerHostnames.Count > 0 ? new List<string>(_Settings.DataPlane.Nfs.ServerHostnames) : new List<string> { System.Net.Dns.GetHostName() };
             limits.NfsPort = _Settings.DataPlane.Nfs.Port;
+            limits.SmbListening = _Settings.DataPlane.Smb.Enabled;
+            limits.AllowedSmbMethods = new List<SmbAuthMethodEnum>(_Settings.Files.AllowedSmbMethods);
+            limits.SmbHostnames = _Settings.DataPlane.Smb.ServerHostnames.Count > 0 ? new List<string>(_Settings.DataPlane.Smb.ServerHostnames) : new List<string> { System.Net.Dns.GetHostName() };
+            limits.SmbPort = _Settings.DataPlane.Smb.Port;
+            limits.SmbMinDialect = _Settings.DataPlane.Smb.MinDialect;
             return limits;
         }
 
@@ -813,6 +830,7 @@ namespace PepperX.Warden.Server
             }
 
             if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
+            await StopSmbAsync().ConfigureAwait(false);
             await StopNfsAsync().ConfigureAwait(false);
             RespSessions?.Dispose();
             Websockets?.Dispose();
@@ -942,7 +960,10 @@ namespace PepperX.Warden.Server
             KerberosRealmService kerberos = new KerberosRealmService(Database, new SecretProtector(secretKey));
             WardenNfsAuthenticator auth = new WardenNfsAuthenticator(Database, Authentication, FileProtocols, PosixIds, kerberos, Audit, _AuthzMonitor, () => _Settings.DataPlane.Nfs.RequireTls, _Logging);
             _NfsNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), nfs.NodeConnections, TimeSpan.FromMilliseconds(nfs.NodeTimeoutMs));
-            WardenNfsFileSystem fileSystem = new WardenNfsFileSystem(auth, Authorization, Database, _NfsNode, new WardenNfsHandleCodec(secretKey), () => _Settings.DataPlane.Nfs, () => _Settings.Files, _AuthzMonitor, _Logging);
+            _NodeEvents = new NodeEventFeed(_Settings.Backend.WebsocketEndpoints(), _Logging);
+            WardenNfsFileSystem fileSystem = new WardenNfsFileSystem(auth, Authorization, Database, _NfsNode, new WardenNfsHandleCodec(secretKey), () => _Settings.DataPlane.Nfs, () => _Settings.Files, _AuthzMonitor, _Logging, _NodeEvents);
+            _NfsFileSystem = fileSystem;
+            _NodeEvents.Start();
             Nfs = await WardenNfsFrontend.StartAsync(fileSystem, auth, nfs, _Logging, token).ConfigureAwait(false);
         }
 
@@ -951,8 +972,32 @@ namespace PepperX.Warden.Server
             WardenNfsFrontend? nfs = Nfs;
             Nfs = null;
             if (nfs != null) await nfs.DisposeAsync().ConfigureAwait(false);
+            if (_NodeEvents != null) await _NodeEvents.DisposeAsync().ConfigureAwait(false);
+            _NodeEvents = null;
+            _NfsFileSystem?.Dispose();
+            _NfsFileSystem = null;
             _NfsNode?.Dispose();
             _NfsNode = null;
+        }
+
+        private void StartSmb()
+        {
+            if (Database == null || Authentication == null || Authorization == null || FileProtocols == null || PosixIds == null)
+                throw new WardenConfigurationException("DataPlane.Smb.Enabled needs the database, authentication, and authorization to be running.");
+            SmbListenerSettings smb = _Settings.DataPlane.Smb;
+            _SmbNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), smb.NodeConnections, TimeSpan.FromMilliseconds(smb.NodeTimeoutMs), "smb", true);
+            WardenSmbFrontend frontend = new WardenSmbFrontend(smb, Database, Authentication, Authorization, FileProtocols, PosixIds, _SmbNode, Audit, _AuthzMonitor, () => RequestHistory, _Logging);
+            frontend.Start();
+            Smb = frontend;
+        }
+
+        private async ValueTask StopSmbAsync()
+        {
+            WardenSmbFrontend? smb = Smb;
+            Smb = null;
+            if (smb != null) await smb.DisposeAsync().ConfigureAwait(false);
+            _SmbNode?.Dispose();
+            _SmbNode = null;
         }
 
         private void StopNamespace()

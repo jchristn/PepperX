@@ -187,12 +187,20 @@ namespace PepperX.Core.Services
         /// <param name="data">The bytes, at most <see cref="FilesSettings.MaxRangeIoBytes"/>. Copied before the call returns.</param>
         /// <param name="stability">How durable the write must be before it is answered.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="modifiedUtc">Modification time the commit gives the object, or null for the time of the commit.</param>
         /// <returns>The write's result.</returns>
         /// <exception cref="ObjectNotFoundException">No current string has the object ID.</exception>
-        public async Task<FileWriteResult> WriteAsync(long objectId, long offset, ReadOnlyMemory<byte> data, FileWriteStabilityEnum stability = FileWriteStabilityEnum.FileSync, CancellationToken token = default)
+        /// <exception cref="PepperXException">WriteBufferFull: the buffer is over <c>Files.WriteBackMaxBytes</c> and cannot be flushed now.</exception>
+        public async Task<FileWriteResult> WriteAsync(long objectId, long offset, ReadOnlyMemory<byte> data, FileWriteStabilityEnum stability = FileWriteStabilityEnum.FileSync, CancellationToken token = default, DateTime? modifiedUtc = null)
         {
             ThrowIfDisposed();
             ValidateWrite(offset, data);
+            // Over the limit here means earlier writes could not be flushed: without this the buffer would grow while storage is away.
+            if (data.Length > 0 && Interlocked.Read(ref _BufferedBytes) > _Settings.Files.WriteBackMaxBytes && !await RelievePressureAsync(token).ConfigureAwait(false))
+            {
+                FileDataTelemetry.RecordWriteRefused();
+                throw new PepperXException(ApiErrorEnum.WriteBufferFull, 503, "The write-back buffer of this controller is full (Files.WriteBackMaxBytes). Retry; writes are draining to storage.");
+            }
             FileDataTelemetry.RecordClientWrite(data.Length);
             Interlocked.Add(ref _ClientBytes, data.Length);
             bool commitNow = stability != FileWriteStabilityEnum.Unstable || WriteThroughAlways;
@@ -214,6 +222,7 @@ namespace PepperX.Core.Services
                     }
                     if (copy.Length > 0)
                     {
+                        dirty.ModifiedUtc = modifiedUtc;
                         Interlocked.Add(ref _BufferedBytes, dirty.Ranges.Put(offset, copy));
                         if (dirty.OldestDirtyTimestamp == 0) dirty.OldestDirtyTimestamp = Stopwatch.GetTimestamp();
                     }
@@ -250,11 +259,12 @@ namespace PepperX.Core.Services
         /// </summary>
         /// <param name="objectId">Object ID.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="modifiedUtc">Modification time the commit gives the object, or null for the time of the commit.</param>
         /// <returns>The committed state.</returns>
         /// <exception cref="ObjectNotFoundException">No current string has the object ID.</exception>
-        public Task<FileCommitResult> CommitAsync(long objectId, CancellationToken token = default)
+        public Task<FileCommitResult> CommitAsync(long objectId, CancellationToken token = default, DateTime? modifiedUtc = null)
         {
-            return FlushAsync(objectId, "commit", token);
+            return FlushAsync(objectId, "commit", token, modifiedUtc);
         }
 
         /// <summary>
@@ -288,6 +298,16 @@ namespace PepperX.Core.Services
             FileDirtyObject? dirty;
             if (_Dirty.TryGetValue(objectId, out dirty)) return Math.Max(current.SizeBytes, dirty.Ranges.End);
             return current.SizeBytes;
+        }
+
+        /// <summary>
+        /// Whether this controller holds writes to an object that are not committed yet.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>True when it does.</returns>
+        public bool HasBufferedWrites(long objectId)
+        {
+            return _Dirty.TryGetValue(objectId, out FileDirtyObject? dirty) && dirty.Ranges.Count > 0;
         }
 
         /// <summary>
@@ -360,7 +380,7 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
-        private async Task<FileCommitResult> FlushAsync(long objectId, string trigger, CancellationToken token)
+        private async Task<FileCommitResult> FlushAsync(long objectId, string trigger, CancellationToken token, DateTime? modifiedUtc = null)
         {
             ThrowIfDisposed();
             FileDirtyObject? dirty;
@@ -371,6 +391,7 @@ namespace PepperX.Core.Services
                 {
                     if (!dirty.Removed && dirty.Ranges.Count > 0)
                     {
+                        if (modifiedUtc.HasValue) dirty.ModifiedUtc = modifiedUtc;
                         FileCommitResult? flushed = await FlushLockedAsync(dirty, trigger, token).ConfigureAwait(false);
                         Forget(dirty);
                         if (flushed != null) return flushed;
@@ -433,6 +454,7 @@ namespace PepperX.Core.Services
             FileDataTelemetry.RecordFlush(trigger);
             dirty.Ranges.Reset();
             dirty.OldestDirtyTimestamp = 0;
+            dirty.ModifiedUtc = null;
             Remember(dirty, committed.SizeBytes, committed.ChangeCounter, committed.VersionId);
             OnCommitted(dirty, committed);
             return new FileCommitResult
@@ -451,10 +473,13 @@ namespace PepperX.Core.Services
         // that version instead of adding one (FP2.8). A container without versions has nothing to replace.
         private ContentCommitOptions? CommitOptions(FileDirtyObject dirty)
         {
+            ContentCommitOptions? options = dirty.ModifiedUtc.HasValue ? new ContentCommitOptions { ModifiedUtc = dirty.ModifiedUtc } : null;
             FileWriteSession? session;
-            if (!_Sessions.TryGetValue(dirty.ObjectId, out session) || session.VersionId == null) return null;
-            if (String.Equals(session.VersionId, Constants.NullVersionId, StringComparison.Ordinal)) return null;
-            return new ContentCommitOptions { RewriteVersionId = session.VersionId };
+            if (!_Sessions.TryGetValue(dirty.ObjectId, out session) || session.VersionId == null) return options;
+            if (String.Equals(session.VersionId, Constants.NullVersionId, StringComparison.Ordinal)) return options;
+            options ??= new ContentCommitOptions();
+            options.RewriteVersionId = session.VersionId;
+            return options;
         }
 
         // After a commit of this object: the write session records the version its first commit made (FP2.8).
@@ -483,8 +508,9 @@ namespace PepperX.Core.Services
             _Dirty.TryRemove(new KeyValuePair<long, FileDirtyObject>(dirty.ObjectId, dirty));
         }
 
-        // Over Files.WriteBackMaxBytes: flush the objects with the oldest dirty bytes until the buffer is under it.
-        private async Task RelievePressureAsync(CancellationToken token)
+        // Over Files.WriteBackMaxBytes: flush the objects with the oldest dirty bytes until the buffer is under it. False when a
+        // flush failed first.
+        private async Task<bool> RelievePressureAsync(CancellationToken token)
         {
             await _Pressure.WaitAsync(token).ConfigureAwait(false);
             try
@@ -498,8 +524,9 @@ namespace PepperX.Core.Services
                         if (oldest == null || (candidate.OldestDirtyTimestamp != 0 && candidate.OldestDirtyTimestamp < oldest.OldestDirtyTimestamp)) oldest = candidate;
                     }
                     if (oldest == null) break;
-                    if (!await TryFlushAsync(oldest, "pressure", token).ConfigureAwait(false) && oldest.Ranges.Count > 0) break;
+                    if (!await TryFlushAsync(oldest, "pressure", token).ConfigureAwait(false) && oldest.Ranges.Count > 0) return false;
                 }
+                return true;
             }
             finally
             {

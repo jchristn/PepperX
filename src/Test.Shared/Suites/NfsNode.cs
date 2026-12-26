@@ -9,6 +9,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
+    using PepperX.Core.Settings;
     using Test.Shared.FileProtocols;
 
     /// <summary>
@@ -95,9 +96,20 @@ namespace Test.Shared.Suites
         /// </summary>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The node.</returns>
-        public static async Task<NfsNode> StartAsync(CancellationToken token)
+        public static Task<NfsNode> StartAsync(CancellationToken token)
         {
-            RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, false, false, false, NfsNodeSuite.EnableNfs, token).ConfigureAwait(false);
+            return StartAsync(NfsNodeSuite.EnableNfs, token);
+        }
+
+        /// <summary>
+        /// Start a node for the current target with its own settings.
+        /// </summary>
+        /// <param name="configure">Sets the node's settings; it must turn NFS on.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The node.</returns>
+        public static async Task<NfsNode> StartAsync(Action<PepperXSettings> configure, CancellationToken token)
+        {
+            RestTestServer server = await RestTestServer.StartAsync(TestTarget.Current, false, false, false, false, configure, token).ConfigureAwait(false);
             try
             {
                 string container = "nfs" + Guid.NewGuid().ToString("N").Substring(0, 12);

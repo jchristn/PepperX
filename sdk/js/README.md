@@ -925,6 +925,18 @@ mounted. Errors: an empty or invalid field is a `PepperXError` with `errorType` 
 names it), a missing container or folder `NotFound` (404), a taken name or `requireTls` without an `Nfs.Tls` certificate
 `Conflict` (409), and a `path` that names a file `NotADirectoryError` (409).
 
+### NFS settings
+
+`ServerSettings.nfs` is the `Nfs` block of the settings: hostname, ports, versions, `tls`, grace period, limits, and
+`proxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
+(`PEPPERX_NFS_FILE_HANDLE_SECRET`). `protocols` lists `NFS` with scheme `nfs`. `updateSettings` takes the fields below.
+`nfsGracePeriodSeconds` applies at once, the others at the next start; an empty string clears a TLS file.
+
+`nfsEnabled`, `nfsHostname`, `nfsPort`, `nfsMountPort`, `nfsLockManagerPort`, `nfsRpcBindPort`, `nfsEnableV3`,
+`nfsEnableV40`, `nfsEnableV41`, `nfsEnableV42`, `nfsTlsPemCertificateFile`, `nfsTlsPemPrivateKeyFile`,
+`nfsTlsRequired`, `nfsGracePeriodSeconds`, `nfsProxyProtocolEnabled`, `nfsTrustedProxies`,
+`nfsProxyProtocolHeaderTimeoutMs`, `nfsMaxConnections`, `nfsMaxIoBytes`.
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
@@ -970,7 +982,8 @@ with 409 `Conflict`. A `path` that names a file throws `NotADirectoryError`. Ove
 
 `ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme `smb`.
 `updateSettings` takes `smbEnabled`, `smbPort`, `smbMinDialect`, `smbMaxDialect`, `smbServerName`, and `smbMaxConnections` (at
-the next start) and `smbAllowGuest`, `smbGuestUid`, `smbGuestGid`, and `smbMinAccountPasswordLength` (live).
+the next start) and `smbAllowGuest`, `smbGuestUid`, `smbGuestGid`, `smbMaxCredits`, and
+`smbMinAccountPasswordLength` (live).
 
 ## WebSockets
 
@@ -1022,7 +1035,8 @@ changed a structured value in place; `event.command` names it, for example `hset
 `SnapshotCreated`, `SnapshotDeleted`, `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed`, and
 `Renamed`: one event per rename, also for a folder with everything under it, with `key` the new key and `previousKey`
 the old one (a folder's keys end in `/`; `previousKeyBytes` holds the bytes, also when the old key is not valid UTF-8).
-A rename that replaced a target also sends `Deleted` for the target. Every filter field is optional, including
+A rename that replaced a target also sends `Deleted` for the target. `objectId` is the object's ID, which a rename does not
+change (null when it is not known). Every filter field is optional, including
 `valueTypes`, which limits events to keys of the listed value types.
 
 ```ts
@@ -1289,6 +1303,22 @@ settings with `getFilesSettings()`, `updateFilesSettings()`, `getNfsSettings()`,
 `files` section applies live, and `dataPlane.nfs` needs a restart except for `serverHostnames`. Audit records use the
 `nfs` protocol and the `clientCertificate` and `kerberos` auth schemes for NFS, and the file-protocol event types
 (`fileProtocolsUpdated`, `clientCertificateRegistered`, `kerberosRealmCreated`, `posixIdsChanged`, and so on).
+
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, or both. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. Kerberos over SMB is not available yet.
+
+```ts
+await admin.updateSmbSettings({ enabled: true, serverHostnames: ['files.example.com'] });   // needs a restart
+await acme.fileProtocols.update({ smb: { enabled: true, accessKey: true, password: true, encryption: 'required' } });
+const updated = await acme.users.setSmbPassword(user.id, smbPassword);   // 12 to 256 characters, not the login password
+await acme.users.removeSmbPassword(user.id);
+```
+
+The SMB password is never returned; `smbPasswordSetUtc` on the user says when it was set. Changing or removing it ends the
+SMB sessions made with it. `updateFilesSettings({ allowedSmbMethods })` limits what tenants may turn on. Audit records use
+the `smb` protocol and the `ntlmAccessKey` and `ntlmSmbPassword` auth schemes.
 
 ### Errors
 

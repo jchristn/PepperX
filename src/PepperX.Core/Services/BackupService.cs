@@ -95,6 +95,7 @@ namespace PepperX.Core.Services
         private const int _RestoreBatchSize = 200;
         // Requests run their own jobs; a worker only takes over what a stopped controller left, and retries.
         private const int _WorkersPerKind = 1;
+        private const string _NotRestoredField = "NotRestored";
         private readonly JobHostService _Jobs;
         private readonly ServiceJobHandler _BackupJobs;
         private readonly ServiceJobHandler _DeleteJobs;
@@ -763,16 +764,18 @@ namespace PepperX.Core.Services
             if (index < plan.Records.Count) return await RestoreBatchAsync(context, backups, plan, result, index, token).ConfigureAwait(false);
 
             List<KeyValuePair<Container, BackupObjectRecord>> linked = new List<KeyValuePair<Container, BackupObjectRecord>>();
-            foreach (BackupObjectRecord obj in plan.Records)
+            HashSet<long> failed = NotRestored(payload);
+            for (int i = 0; i < plan.Records.Count; i++)
             {
-                if (obj.Links != null && obj.Links.Count > 0 && obj.State == ExtentStateEnum.Active && !obj.IsDeleteMarker && obj.ValueType == ValueTypeEnum.String && !Expired(context.Job, obj))
+                BackupObjectRecord obj = plan.Records[i];
+                if (!failed.Contains(i) && obj.Links != null && obj.Links.Count > 0 && obj.State == ExtentStateEnum.Active && !obj.IsDeleteMarker && obj.ValueType == ValueTypeEnum.String && !Expired(context.Job, obj))
                     linked.Add(new KeyValuePair<Container, BackupObjectRecord>(plan.Targets[obj.ContainerId], obj));
             }
-            await RestoreLinksAsync(linked, result, token).ConfigureAwait(false);
+            await RestoreLinksAsync(context, linked, result, token).ConfigureAwait(false);
             await context.CheckpointAsync("restore-linked").ConfigureAwait(false);
 
             JobStepResult done = JobStepResult.Done(0);
-            done.Payload = WithResult(payload, result);
+            done.Payload = WithResult(payload, result, null);
             string scope = result.Containers.Count == 1 ? result.Containers[0] : String.Empty;
             PublishBackupEvent(ObjectEventTypeEnum.BackupRestored, id, plan.Export.Backup.Name, null, scope, result.BytesRestored);
             _Logging?.Info(_Header + "restored backup " + id + ": " + result.ObjectsRestored + " object(s), " + result.ExpiredSkipped + " expired, " + result.Failed + " failed");
@@ -781,6 +784,7 @@ namespace PepperX.Core.Services
 
         private async Task<JobStepResult> RestoreBatchAsync(JobStepContext context, IBackupMethods backups, RestorePlan plan, BackupRestoreResult result, int index, CancellationToken token)
         {
+            HashSet<long> failed = NotRestored(context.Job.Payload!);
             int end = Math.Min(plan.Records.Count, index + (context.BatchSize > 0 ? context.BatchSize : _RestoreBatchSize));
             bool changed = false;
             for (int i = index; i < end; i++)
@@ -802,12 +806,19 @@ namespace PepperX.Core.Services
                 }
                 try
                 {
-                    await context.WriteAsync(CursorOf(i + 1), 1, obj.IsDeleteMarker ? 0 : obj.SizeBytes, changed ? WithResult(context.Job.Payload!, result) : null, () => RestoreRecordAsync(obj, target, token), token).ConfigureAwait(false);
+                    await context.WriteAsync(CursorOf(i + 1), 1, obj.IsDeleteMarker ? 0 : obj.SizeBytes, changed ? WithResult(context.Job.Payload!, result, failed) : null, async () =>
+                    {
+                        // FP4.9: a live file that also has a name the backup does not know keeps it, with what it holds.
+                        if (obj.ValueType == ValueTypeEnum.String) await new HardLinkRestorer(_Db, _Deletes, target).SeparateAsync(obj, token).ConfigureAwait(false);
+                        await RestoreRecordAsync(obj, target, token).ConfigureAwait(false);
+                    }, token).ConfigureAwait(false);
                     changed = false;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     if (structured) result.StructuredRestored--;
+                    // Its other names must not be linked to whatever the key holds.
+                    if (obj.Links != null) failed.Add(i);
                     result.Failed++;
                     changed = true;
                     Warn(result.Warnings, obj.IsDeleteMarker
@@ -817,7 +828,7 @@ namespace PepperX.Core.Services
                 await context.CheckpointAsync("restore-object").ConfigureAwait(false);
             }
             JobStepResult more = JobStepResult.More(CursorOf(end), 0);
-            if (changed) more.Payload = WithResult(context.Job.Payload!, result);
+            if (changed) more.Payload = WithResult(context.Job.Payload!, result, failed);
             return more;
         }
 
@@ -867,11 +878,18 @@ namespace PepperX.Core.Services
             return new JsonObject { ["BackupId"] = id, ["Request"] = JsonSerializer.SerializeToNode(request), ["Targets"] = map, ["Result"] = JsonSerializer.SerializeToNode(result) };
         }
 
-        private static JsonObject WithResult(JsonObject payload, BackupRestoreResult result)
+        private static JsonObject WithResult(JsonObject payload, BackupRestoreResult result, HashSet<long>? notRestored)
         {
             JsonObject next = (JsonObject)payload.DeepClone();
             next["Result"] = JsonSerializer.SerializeToNode(result);
+            if (notRestored != null && notRestored.Count > 0) next[_NotRestoredField] = JsonSerializer.SerializeToNode(notRestored);
             return next;
+        }
+
+        // The places of the records with hard links that could not be restored.
+        private static HashSet<long> NotRestored(JsonObject payload)
+        {
+            return payload[_NotRestoredField] is JsonArray places ? JsonSerializer.Deserialize<HashSet<long>>(places.ToJsonString())! : new HashSet<long>();
         }
 
         // The counts of objects and bytes are the job's own, which are saved with each object.
@@ -1007,6 +1025,16 @@ namespace PepperX.Core.Services
             return obj.StorageDriver.HasValue ? _Storage.For(obj.StorageDriver.Value) : _Storage;
         }
 
+        // FP4.9: the metadata object of an inline or piece-list version is in its record; a record made before it was carried there
+        // is asked for through its row, which the backup holds. (A backup taken before 0.7.0 has no such version.)
+        private async Task<object?> MetadataObjectOfAsync(BackupObjectRecord obj, CancellationToken token)
+        {
+            if (!obj.HasMetadataObject) return null;
+            if (obj.MetadataObjectJson != null) return MetadataObjectCodec.Decode(obj.MetadataObjectJson);
+            Extent? row = await _Db.Extents.ReadByIdAsync(obj.ExtentId, token).ConfigureAwait(false);
+            return row != null ? MetadataObjectCodec.Decode(row.MetadataObjectJson) : null;
+        }
+
         private async Task RestoreStringAsync(IBackupMethods backups, BackupObjectRecord obj, Container target, CancellationToken token)
         {
             Extent restored = new Extent
@@ -1040,6 +1068,9 @@ namespace PepperX.Core.Services
                 ObjectId = obj.ObjectId
             };
 
+            // The link count is the number of names the object has here, not the number it had: a link that is restored after it counts itself.
+            if (restored.Posix.LinkCount != 1) restored.Posix.LinkCount = (await _Db.Extents.ReadActiveAsync(target.Id, obj.Key, token).ConfigureAwait(false))?.Posix?.LinkCount ?? 1;
+
             // V5.2: in an enabled target a restored version keeps its version ID unless the key already has it.
             if (target.VersioningState == ContainerVersioningStateEnum.Enabled && VersionIdGenerator.IsValid(obj.VersionId)
                 && await _Db.Extents.ReadVersionAsync(target.Id, obj.Key, obj.VersionId, token).ConfigureAwait(false) == null)
@@ -1053,7 +1084,7 @@ namespace PepperX.Core.Services
             bool hasFile = !obj.ContentForm.HasValue || obj.ContentForm.Value == ContentFormEnum.Extent;
             ExtentHeader source = hasFile
                 ? await DriverOf(obj).ReadHeaderAsync(obj.StorageLocation, token).ConfigureAwait(false)
-                : new ExtentHeader { ExtentId = obj.ExtentId, ContainerId = obj.ContainerId, Key = obj.Key };
+                : new ExtentHeader { ExtentId = obj.ExtentId, ContainerId = obj.ContainerId, Key = obj.Key, Object = await MetadataObjectOfAsync(obj, token).ConfigureAwait(false) };
             bool shares = hasFile && String.Equals(source.ContainerId, target.Id, StringComparison.Ordinal) && String.Equals(source.Key, obj.Key, StringComparison.Ordinal)
                 && await backups.CanShareFileAsync(restored.FileExtentId, target.Id, obj.Key, target.IsVersioned, token).ConfigureAwait(false);
 
@@ -1094,29 +1125,22 @@ namespace PepperX.Core.Services
         /// Give restored objects the other names their records hold (hard links, export format 3), once every record is restored,
         /// so each name's folder exists. A name that is taken by another object is left alone, with a warning.
         /// </summary>
-        private async Task RestoreLinksAsync(List<KeyValuePair<Container, BackupObjectRecord>> linked, BackupRestoreResult result, CancellationToken token)
+        private async Task RestoreLinksAsync(JobStepContext context, List<KeyValuePair<Container, BackupObjectRecord>> linked, BackupRestoreResult result, CancellationToken token)
         {
             if (_Db.Namespace == null) return;
             foreach (KeyValuePair<Container, BackupObjectRecord> pair in linked)
             {
+                HardLinkRestorer links = new HardLinkRestorer(_Db, _Deletes, pair.Key);
                 foreach (string name in pair.Value.Links ?? new List<string>())
                 {
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        FsEntry? existing = await _Db.Namespace.LookupAsync(pair.Key.Id, name, token).ConfigureAwait(false);
-                        FsEntry? source = await _Db.Namespace.LookupAsync(pair.Key.Id, pair.Value.Key, token).ConfigureAwait(false);
-                        if (source == null) continue;
-                        if (existing != null)
-                        {
-                            if (existing.ObjectId == source.ObjectId) continue;
-                            // A restore without ClearTarget replaces what the backup names: the name goes back to the restored object.
-                            if (existing.Kind != FsEntryKindEnum.File) throw new InvalidOperationException("the name is a " + existing.Kind + ".");
-                            await _Deletes.DeleteAsync(pair.Key.Name, name, token).ConfigureAwait(false);
-                        }
-                        await _Db.Namespace.LinkAsync(pair.Key.Id, pair.Value.Key, name, token).ConfigureAwait(false);
+                        // A restore without ClearTarget replaces what the backup names: the name goes back to the restored object.
+                        await links.LinkNameAsync(pair.Value.Key, name, token, () => context.CheckpointAsync("restore-unlinked")).ConfigureAwait(false);
+                        await context.CheckpointAsync("restore-link").ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception ex) when (ex is not OperationCanceledException && ex is not JobLeaseLostException)
                     {
                         result.Failed++;
                         Warn(result.Warnings, "The hard link '" + RedisKeyCodec.Display(name) + "' of key '" + RedisKeyCodec.Display(pair.Value.Key) + "' in container '" + pair.Key.Name + "' could not be restored: " + ex.Message);

@@ -39,6 +39,10 @@ Users and credentials show and take POSIX user and group IDs. Data > Connect has
 both methods, and System > Settings explains the `files` and `dataPlane.nfs` sections. `src/warden/fileProtocols.js`
 holds the rules, the keytab reading, and the mount commands.
 
+SMB through Warden (FP10): the same page turns SMB on, with access keys, SMB passwords, or both, and an encryption policy
+for SMB 3. "SMB password" on a user sets or removes the password SMB clients use with the user's ID; it is never shown.
+Data > Connect has an SMB card with commands for Windows, macOS, Linux, and smbclient, for the methods the tenant allows.
+
 Storage (ST18, ST24): system administrators get Cluster (controllers and storage nodes) and Storage (overview, volumes,
 policies, jobs, rebalance), the PepperX pages through Warden's data plane. Storage > Policies also publishes a protection
 policy to no tenant, to all, or to chosen ones. Whoever may update a container chooses its protection on Data > Containers,

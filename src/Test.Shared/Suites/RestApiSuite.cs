@@ -716,7 +716,8 @@ namespace Test.Shared.Suites
                         // The whole point of a separate response type rather than serializing settings
                         // directly: the database password and S3 static keys must not travel to an
                         // unauthenticated dashboard.
-                        Check.False(body.Contains("Password", StringComparison.OrdinalIgnoreCase), "no password field");
+                        // Smb.MinAccountPasswordLength is a number: the one name with the word that may appear.
+                        Check.False(body.Replace("\"MinAccountPasswordLength\"", String.Empty, StringComparison.Ordinal).Contains("Password", StringComparison.OrdinalIgnoreCase), "no password field");
                         Check.False(body.Contains("SecretKey", StringComparison.OrdinalIgnoreCase), "no S3 secret");
                         Check.False(body.Contains("AccessKey", StringComparison.OrdinalIgnoreCase), "no S3 access key");
                     })

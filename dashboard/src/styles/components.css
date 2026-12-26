@@ -4008,6 +4008,39 @@ mark {
   min-width: 0;
 }
 
+.folder-trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.folder-list {
+  max-height: 40vh;
+  margin: var(--spacing-md) 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.folder-list button {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  padding: var(--spacing-sm);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.folder-list button:hover {
+  background: var(--color-surface-hover);
+}
+
 .network-list {
   display: flex;
   flex-wrap: wrap;

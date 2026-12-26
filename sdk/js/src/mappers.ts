@@ -3,6 +3,7 @@
  */
 
 import { analyticsSettingsUpdateNames, toAnalyticsSettings } from './analytics.js';
+import { nfsSettingsUpdateNames, toNfsSettings } from './nfs-settings.js';
 import { smbSettingsUpdateNames, toSmbSettings } from './smb-settings.js';
 import { readKey } from './keys.js';
 import type {
@@ -494,6 +495,7 @@ export function toWriteResult(data: Record<string, any>): ObjectWriteResult {
     deleted: data.Deleted ?? false,
     md5: data.Md5 ?? null,
     versionId: data.VersionId ?? NULL_VERSION_ID,
+    fileAttributes: toFileAttributes(data.FileAttributes),
   };
 }
 
@@ -518,6 +520,7 @@ export function toObjectEvent(data: Record<string, any>): ObjectEvent {
     containerName: data.ContainerName ?? '',
     ...readKey(data),
     extentId: data.ExtentId ?? null,
+    objectId: data.ObjectId ?? null,
     sizeBytes: data.SizeBytes ?? null,
     expiresUtc: toOptionalDate(data.ExpiresUtc),
     nodeId: data.NodeId ?? '',
@@ -758,6 +761,7 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
     },
     analytics: toAnalyticsSettings(d.Analytics),
     smb: toSmbSettings(d.Smb),
+    nfs: toNfsSettings(d.Nfs),
     appliedLive: d.AppliedLive ?? [],
     restartRequired: d.RestartRequired ?? [],
     warnings: d.Warnings ?? [],
@@ -848,6 +852,9 @@ const settingsUpdateNames: Record<keyof SettingsUpdateRequest, string> = {
   distributedScrubBytesPerSecond: 'DistributedScrubBytesPerSecond',
   ...analyticsSettingsUpdateNames,
   ...smbSettingsUpdateNames,
+  filesMaxLinkCount: 'FilesMaxLinkCount',
+  filesMaxSymlinkDepth: 'FilesMaxSymlinkDepth',
+  ...nfsSettingsUpdateNames,
 };
 
 /** The server's name of a setting, from that name or from the field of a {@link SettingsUpdateRequest}. */

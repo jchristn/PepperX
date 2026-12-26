@@ -1721,6 +1721,7 @@ gets the status without a body, as every `HEAD` error does. Warden adds a few of
 | `x-amz-content-sha256` names a `STREAMING-` mode Amazon S3 does not define | `InvalidArgument` | 400 |
 | Signature Version 4A streaming (`STREAMING-AWS4-ECDSA-P256-SHA256-PAYLOAD`, `-TRAILER`) | `NotImplemented` | 501 |
 | Memory mode: the write needs more memory than `Storage.Memory.MaxMemoryBytes` allows and nothing can be evicted | `SlowDown` | 503 |
+| The controller's write-back buffer is full and cannot be flushed (`Files.WriteBackMaxBytes`) | `SlowDown` | 503 |
 | Range outside the object or envelope | `InvalidRange` | 416 |
 | `GetObject` or `HeadObject` with a `partNumber` past the object's last part ([reading by part](#reading-by-part)) | `InvalidPartNumber` | 416 |
 | `GetObject` or `HeadObject` with both `partNumber` and a `Range` header | `InvalidRequest` | 400 |

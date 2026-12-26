@@ -375,6 +375,16 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// The POSIX uid or gid of a user or credential was set. The record's resource is the user or credential.
         /// </summary>
-        PosixIdsChanged
+        PosixIdsChanged,
+
+        /// <summary>
+        /// A user's SMB password was set or replaced. The record's resource is the user.
+        /// </summary>
+        SmbPasswordSet,
+
+        /// <summary>
+        /// A user's SMB password was removed. The record's resource is the user.
+        /// </summary>
+        SmbPasswordRemoved
     }
 }

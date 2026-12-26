@@ -132,6 +132,7 @@ namespace PepperX.Core.Services
                     ContainerName = container.Name,
                     Key = EventKey(key, updated.Key),
                     ExtentId = updated.Id,
+                    ObjectId = updated.ObjectId > 0 ? updated.ObjectId : null,
                     SizeBytes = updated.SizeBytes,
                     ExpiresUtc = updated.ExpiresUtc,
                     ValueType = ValueTypeEnum.String,
@@ -191,6 +192,7 @@ namespace PepperX.Core.Services
                 ContainerName = container.Name,
                 Key = key,
                 ExtentId = row?.Id,
+                ObjectId = row != null && row.ObjectId > 0 ? row.ObjectId : null,
                 SizeBytes = row?.SizeBytes,
                 ExpiresUtc = row?.ExpiresUtc,
                 ValueType = row?.ValueType ?? ValueTypeEnum.String,
@@ -331,6 +333,14 @@ namespace PepperX.Core.Services
                         throw new ObjectTooLargeException("The object would exceed the maximum object size of " + _StorageSettings.MaxObjectBytes + " bytes.");
 
                     Extent row = NewContentRow(container, key, current, options, newSize);
+                    if (current != null && current.HasMetadataObject)
+                    {
+                        // FP4.9: the new version has no file whose header could hold the metadata object, so its row does. When it
+                        // cannot be read the write fails: it is never dropped silently.
+                        row.MetadataObjectJson = current.MetadataObjectJson
+                            ?? MetadataObjectCodec.Encode(await MetadataObjectCodec.ReadAsync(_Storage.For(current), current, token).ConfigureAwait(false));
+                        row.HasMetadataObject = row.MetadataObjectJson != null;
+                    }
                     // FP1.7: an older node cannot read inline or multi-piece content, so neither is written until every node can.
                     if (MultiPieceGate != null) await MultiPieceGate.Invoke(token).ConfigureAwait(false);
                     if (options.AllowInline && newSize <= inlineMax)
@@ -397,10 +407,12 @@ namespace PepperX.Core.Services
                             ContainerName = container.Name,
                             Key = eventKey,
                             ExtentId = row.Id,
+                            ObjectId = row.ObjectId > 0 ? row.ObjectId : null,
                             SizeBytes = row.SizeBytes,
                             ExpiresUtc = row.ExpiresUtc,
                             ValueType = ValueTypeEnum.String,
                             Command = options.EventCommand,
+                            Created = current == null,
                             Version = row.Version,
                             TimestampUtc = DateTime.UtcNow
                         });
@@ -408,7 +420,7 @@ namespace PepperX.Core.Services
                     else if (_Events != null && _Events.Active)
                     {
                         string eventKey = await CurrentKeyAsync(container, objectId, key, token).ConfigureAwait(false);
-                        _Events.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, eventKey, row.Id, row.SizeBytes, row.ExpiresUtc);
+                        _Events.Publish(ObjectEventTypeEnum.Written, container.Id, container.Name, eventKey, row.Id, row.SizeBytes, row.ExpiresUtc, row.ObjectId, current == null);
                     }
                     if (row.ContentForm == ContentFormEnum.Pieces && !options.KeepIdentity) PieceListCommitted?.Invoke(row.ObjectId);
                     // F21: inline content lives only in the row and its manifest record, so the record is on the storage nodes
@@ -512,6 +524,7 @@ namespace PepperX.Core.Services
                 row.VersionId = options.RewriteVersionId;
                 row.RewritesCurrentVersion = true;
             }
+            if (options.ModifiedUtc.HasValue) row.PosixUpdate = new PepperX.Core.Models.FileAttributes { ModifiedUtc = options.ModifiedUtc };
             if (options.KeepIdentity)
             {
                 // FP2.5: a compaction changes how the bytes are stored, nothing else a client sees: the same version, entity

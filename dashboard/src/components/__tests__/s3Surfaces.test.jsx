@@ -273,6 +273,21 @@ describe('object detail file attributes (FP1.6)', () => {
     expect(screen.getByText('ETag')).toBeInTheDocument();
   });
 
+  it('shows the times and the Windows attributes by name, and one it does not know as the server wrote it (FP4.9)', () => {
+    const at = '2026-12-23T10:14:02Z';
+    renderWith(
+      client,
+      <ObjectDetailBody
+        container="logs"
+        detail={{ ...base, FileAttributes: { ObjectId: 78, Kind: 'File', Mode: '0644', Uid: 0, Gid: 0, AccessedUtc: at, ModifiedUtc: at, ChangedUtc: at, BirthUtc: at, DosAttributes: ['ReadOnly', 'SomethingNew'] } }}
+      />,
+    );
+    for (const label of ['Accessed', 'Last content or attribute change', 'First created']) {
+      expect(screen.getByText(label).nextElementSibling, label).toHaveTextContent('2026');
+    }
+    expect(screen.getByText('Windows attributes').nextElementSibling).toHaveTextContent('Read-only, SomethingNew');
+  });
+
   it('shows nothing when the metadata has no FileAttributes block', () => {
     renderWith(client, <ObjectDetailBody container="logs" detail={base} />);
     expect(screen.queryByRole('heading', { name: 'File attributes' })).toBeNull();

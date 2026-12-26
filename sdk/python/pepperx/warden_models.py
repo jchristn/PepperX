@@ -36,6 +36,8 @@ from .warden_enums import (
     WardenReconcileFindingKind,
     WardenResourceScope,
     WardenResourceType,
+    WardenSmbAuthMethod,
+    WardenSmbEncryption,
     _enum_list,
     _enum_or_raw,
 )
@@ -155,7 +157,7 @@ class WardenEnumerationQuery(_WireRequest):
 
 def _protocol_filter(value: WardenProtocol | str) -> str:
     """A protocol as the audit filter takes it: ``Management``, ``Rest``, ``S3``, ``WebSocket``, ``McpHttp``,
-    ``McpTcp``, ``Resp``, or ``Nfs`` (records answer them camelCase, which is how :class:`WardenProtocol` spells
+    ``McpTcp``, ``Resp``, ``Nfs``, or ``Smb`` (records answer them camelCase, as :class:`WardenProtocol` spells
     them)."""
     text = value.value if isinstance(value, WardenProtocol) else str(value)
     return text[:1].upper() + text[1:]
@@ -557,7 +559,8 @@ class WardenFilesSettings(_WireRecord, _WireRequest):
     """File-protocol settings (``files``), read and updated with ``get_files_settings`` and
     ``update_files_settings``. The section applies live.
 
-    ``allowed_nfs_methods`` lists the NFS methods tenants may turn on (``tls``, ``kerberos``; default both).
+    ``allowed_nfs_methods`` lists the NFS methods tenants may turn on (``tls``, ``kerberos``; default both), and
+    ``allowed_smb_methods`` the SMB sign-in methods (``accessKey``, ``password``; default both).
     ``enforce_mode_bits`` makes NFS honor POSIX mode bits as well as Warden permissions. ``posix_id_first`` and
     ``posix_id_last`` bound the uids and gids allocated to users and credentials (1000 to 2147483646). To update, set
     only the fields to change.
@@ -565,6 +568,9 @@ class WardenFilesSettings(_WireRecord, _WireRequest):
 
     allowed_nfs_methods: list[WardenNfsAuthMethod | str] | None = field(
         default=None, metadata=_parse_with(_enum_list(WardenNfsAuthMethod))
+    )
+    allowed_smb_methods: list[WardenSmbAuthMethod | str] | None = field(
+        default=None, metadata=_parse_with(_enum_list(WardenSmbAuthMethod))
     )
     enforce_mode_bits: bool | None = None
     posix_id_first: int | None = None
@@ -632,6 +638,32 @@ class WardenNfsListenerSettings(_WireRecord, _WireRequest):
         body.pop("raw", None)
         if self.proxy_protocol is not None:
             body["proxyProtocol"] = self.proxy_protocol.to_wire()
+        return body
+
+
+@dataclass
+class WardenSmbListenerSettings(_WireRecord, _WireRequest):
+    """The SMB data plane's settings (``dataPlane.smb``), read and updated with ``get_smb_settings`` and
+    ``update_smb_settings``. Changes need a restart, except ``server_hostnames`` (the host names clients connect to),
+    which applies live. ``min_dialect`` and ``max_dialect`` are ``2.0.2``, ``2.1``, ``3.0``, ``3.0.2``, or ``3.1.1``. To
+    update, set only the fields to change.
+    """
+
+    enabled: bool | None = None
+    hostname: str | None = None
+    server_hostnames: list[str] | None = None
+    port: int | None = None
+    min_dialect: str | None = None
+    max_dialect: str | None = None
+    max_connections: int | None = None
+    node_timeout_ms: int | None = None
+    node_connections: int | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def to_wire(self) -> dict[str, Any]:
+        """The fields that are set, in Warden's camelCase JSON (``raw`` is never sent)."""
+        body = super().to_wire()
+        body.pop("raw", None)
         return body
 
 
@@ -710,6 +742,7 @@ class WardenUser(_WireRecord):
     is_tenant_admin: bool = False
     posix_uid: int | None = None
     posix_gid: int | None = None
+    smb_password_set_utc: datetime | None = None
     is_protected: bool = False
     active: bool = True
     created_utc: datetime | None = None
@@ -968,9 +1001,24 @@ class WardenNfsTenantSettings(_WireRecord):
 
 
 @dataclass
+class WardenSmbTenantSettings(_WireRecord):
+    """A tenant's SMB settings. ``access_key`` accepts a credential's access key and secret key, ``password`` a user's
+    ID and SMB password. Guest and anonymous sessions are never accepted. ``encryption`` applies to SMB 3."""
+
+    enabled: bool = False
+    access_key: bool = False
+    password: bool = False
+    kerberos: bool = False
+    encryption: WardenSmbEncryption | str = field(
+        default=WardenSmbEncryption.REQUIRED, metadata=_parse_with(_enum_or_raw(WardenSmbEncryption))
+    )
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
 class WardenFileProtocolLimits(_WireRecord):
-    """What the system allows a tenant (read-only): whether Warden's NFS listener is on, the methods tenants may turn
-    on, and the host names and port clients mount."""
+    """What the system allows a tenant (read-only): whether Warden's NFS and SMB listeners are on, the methods tenants
+    may turn on, and the host names and ports clients use."""
 
     nfs_listening: bool = False
     allowed_nfs_methods: list[WardenNfsAuthMethod | str] = field(
@@ -978,6 +1026,14 @@ class WardenFileProtocolLimits(_WireRecord):
     )
     nfs_hostnames: list[str] = field(default_factory=list)
     nfs_port: int = 0
+    smb_listening: bool = False
+    allowed_smb_methods: list[WardenSmbAuthMethod | str] = field(
+        default_factory=list, metadata=_parse_with(_enum_list(WardenSmbAuthMethod))
+    )
+    smb_kerberos_available: bool = False
+    smb_hostnames: list[str] = field(default_factory=list)
+    smb_port: int = 0
+    smb_min_dialect: str = ""
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
@@ -989,6 +1045,9 @@ class WardenTenantFileProtocols(_WireRecord):
     tenant_id: str = ""
     nfs: WardenNfsTenantSettings = field(
         default_factory=WardenNfsTenantSettings, metadata=_parse_with(WardenNfsTenantSettings.from_wire)
+    )
+    smb: WardenSmbTenantSettings = field(
+        default_factory=WardenSmbTenantSettings, metadata=_parse_with(WardenSmbTenantSettings.from_wire)
     )
     system: WardenFileProtocolLimits | None = field(
         default=None, metadata=_parse_with(WardenFileProtocolLimits.from_wire)
@@ -1262,16 +1321,31 @@ class WardenNfsTenantSettingsRequest(_WireRequest):
 
 
 @dataclass
+class WardenSmbTenantSettingsRequest(_WireRequest):
+    """Change a tenant's SMB settings; fields left None keep their values. Turning SMB on needs ``access_key`` or
+    ``password``, and a method the system does not allow cannot be turned on."""
+
+    enabled: bool | None = None
+    access_key: bool | None = None
+    password: bool | None = None
+    kerberos: bool | None = None
+    encryption: WardenSmbEncryption | str | None = None
+
+
+@dataclass
 class WardenTenantFileProtocolsRequest(_WireRequest):
     """Change a tenant's file-protocol settings; sections left None keep their values."""
 
     nfs: WardenNfsTenantSettingsRequest | None = None
+    smb: WardenSmbTenantSettingsRequest | None = None
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize to the JSON body the server expects; unset (None) fields are left out."""
         body: dict[str, Any] = {}
         if self.nfs is not None:
             body["nfs"] = self.nfs.to_wire()
+        if self.smb is not None:
+            body["smb"] = self.smb.to_wire()
         return body
 
 

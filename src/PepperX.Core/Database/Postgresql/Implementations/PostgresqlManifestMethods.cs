@@ -250,6 +250,33 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<IReadOnlyList<Extent>> FindMissingLinksAsync(bool mutate, CancellationToken token = default)
+        {
+            const string names = "(SELECT count(*) FROM entries n WHERE n.object_id = x.object_id AND NOT n.is_marker)";
+            List<Extent> found = new List<Extent>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "WITH short AS (SELECT x.id, x.nlink AS had, " + names + " AS has FROM extents x WHERE x.nlink > 1 AND x.state = 'Active' AND x.nlink > " + names + ") " +
+                (mutate
+                    ? "UPDATE extents x SET nlink = GREATEST(s.has, 1) FROM short s WHERE x.id = s.id RETURNING x.id, x.container_id, x.object_id, x.object_key, s.had;"
+                    : "SELECT x.id, x.container_id, x.object_id, x.object_key, s.had FROM extents x JOIN short s ON x.id = s.id;")))
+            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+            {
+                while (await reader.ReadAsync(token).ConfigureAwait(false))
+                {
+                    found.Add(new Extent
+                    {
+                        Id = reader.GetString(0),
+                        ContainerId = reader.GetString(1),
+                        ObjectId = reader.GetInt64(2),
+                        Key = PostgresqlKeys.Read(reader, 3),
+                        Posix = new PosixAttributes { LinkCount = reader.GetInt32(4) }
+                    });
+                }
+            }
+            return found;
+        }
+
+        /// <inheritdoc />
         public async Task<bool> ApplyAttributesAsync(string versionRowId, PosixAttributes? posix, long changeCounter, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(versionRowId)) throw new ArgumentNullException(nameof(versionRowId));

@@ -9,7 +9,7 @@
 #          [--mode Durable|Memory] [--versions "3 4.0 4.1 4.2"]
 #          [--pjd-version V|none] [--dirs "chmod chown ..."] [--jobs N]
 #          [--timeout S] [--skip-build] [--results DIR] [--label TEXT]
-#          [--image TAG] [--name NAME]
+#          [--image TAG] [--name NAME] [--tls-ca FILE]
 #
 # Arguments (all optional):
 #   --host HOST     The PepperX node as the harness container sees it.
@@ -18,7 +18,7 @@
 #                   on that network; --host is then its container name).
 #   --rest-port N   REST port. Default: 8000
 #   --s3-port N     S3 port (anonymous access on). Default: 8001
-#   --mode MODE     Durable or Memory (Memory expects hard links refused).
+#   --mode MODE     Durable or Memory. Default: Durable
 #                   Default: Durable
 #   --versions LIST NFS versions to mount. Default: "3 4.0 4.1 4.2"
 #   --pjd-version V The mount pjdfstest runs over, or none. Default: 4.2
@@ -31,6 +31,9 @@
 #   --label TEXT    Label for the pjdfstest summary. Default: nfs
 #   --image TAG     Image tag to build and run. Default: px-linux-nfs:local
 #   --name NAME     Container name. Default: px-linux-nfs-<pid>
+#   --tls-ca FILE   Mount over RPC-with-TLS (TLS 1.3) through a relay that
+#                   verifies the node's certificate with this CA; its name
+#                   must be HOST. NFSv4 only: --versions "4.0 4.1 4.2".
 #
 # The node needs Nfs.Enabled with the standard ports (NFS 2049, MOUNT 20048,
 # NLM 32803, rpcbind 111), REST without credentials, and S3 with
@@ -53,12 +56,13 @@ DIRS=""
 JOBS=4
 TIMEOUT=900
 SKIP_BUILD=0
+TLS_CA=""
 RESULTS="$(pwd)/linux-nfs-results"
 LABEL="nfs"
 IMAGE="px-linux-nfs:local"
 NAME="px-linux-nfs-$$"
 
-usage() { sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --host)        HOST="$2"; shift 2 ;;
@@ -76,6 +80,7 @@ while [ $# -gt 0 ]; do
     --label)       LABEL="$2"; shift 2 ;;
     --image)       IMAGE="$2"; shift 2 ;;
     --name)        NAME="$2"; shift 2 ;;
+    --tls-ca)      TLS_CA="$2"; shift 2 ;;
     -h|--help)     usage ;;
     *) echo "unknown argument: $1"; usage ;;
   esac
@@ -92,6 +97,12 @@ NET_ARGS="--add-host host.docker.internal:host-gateway"
 [ -n "${NETWORK}" ] && NET_ARGS="--network ${NETWORK}"
 DIR_ARGS=()
 [ -n "${DIRS}" ] && DIR_ARGS=(-e "PJD_DIRS=${DIRS}")
+if [ -n "${TLS_CA}" ]; then
+  [ -f "${TLS_CA}" ] || { echo "no such file: ${TLS_CA}"; exit 2; }
+  case " ${VERSIONS} " in *" 3 "*) echo "--tls-ca needs --versions without 3"; exit 2 ;; esac
+  TLS_CA="$(cd "$(dirname "${TLS_CA}")" && pwd)/$(basename "${TLS_CA}")"
+  DIR_ARGS+=(-e "PX_TLS_CA=/tls/ca.pem" -v "${TLS_CA}:/tls/ca.pem:ro")
+fi
 
 # --privileged lets the container mount NFS; the container is removed when it exits.
 # shellcheck disable=SC2086

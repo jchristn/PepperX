@@ -471,6 +471,16 @@ namespace PepperX.Core.Requests
         public int? FilesDeferredDeleteBatchSize { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.MaxSymlinkDepth</c>: 1 to 255. Live.
+        /// </summary>
+        public int? FilesMaxSymlinkDepth { get; set; } = null;
+
+        /// <summary>
+        /// <c>Files.MaxLinkCount</c>: 2 to 4294967294. Live.
+        /// </summary>
+        public long? FilesMaxLinkCount { get; set; } = null;
+
+        /// <summary>
         /// <c>Files.DeferredDeleteWorkers</c>: 0 to 16. Restart.
         /// </summary>
         public int? FilesDeferredDeleteWorkers { get; set; } = null;
@@ -529,6 +539,12 @@ namespace PepperX.Core.Requests
         /// <c>Nfs.Enabled</c>: start the NFS listeners. Restart.
         /// </summary>
         public bool? NfsEnabled { get; set; } = null;
+
+        /// <summary>
+        /// <c>Nfs.Hostname</c>: the address the NFS listeners bind. <c>*</c> (or an empty string) for every IPv4 address, an IP
+        /// address, or a host name. Restart.
+        /// </summary>
+        public string? NfsHostname { get; set; } = null;
 
         /// <summary>
         /// <c>Nfs.Port</c>: 1 to 65535. Restart.
@@ -596,6 +612,11 @@ namespace PepperX.Core.Requests
         public List<string>? NfsTrustedProxies { get; set; } = null;
 
         /// <summary>
+        /// <c>Nfs.ProxyProtocol.HeaderTimeoutMs</c>: time a PROXY header may take to arrive, 100 to 60000 ms. Restart.
+        /// </summary>
+        public int? NfsProxyProtocolHeaderTimeoutMs { get; set; } = null;
+
+        /// <summary>
         /// <c>Nfs.MaxConnections</c>: 1 to 65536. Restart.
         /// </summary>
         public int? NfsMaxConnections { get; set; } = null;
@@ -654,6 +675,11 @@ namespace PepperX.Core.Requests
         /// <c>Smb.MaxConnections</c>: 1 to 1000000. Restart.
         /// </summary>
         public int? SmbMaxConnections { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.MaxCredits</c>: 1 to 65535. Live, for new connections.
+        /// </summary>
+        public int? SmbMaxCredits { get; set; } = null;
 
         /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
@@ -875,6 +901,8 @@ namespace PepperX.Core.Requests
             if (FilesRenameWorkers.HasValue) settings.Files.RenameWorkers = FilesRenameWorkers.Value;
             if (FilesDeferredDeleteIntervalSeconds.HasValue) settings.Files.DeferredDeleteIntervalSeconds = FilesDeferredDeleteIntervalSeconds.Value;
             if (FilesDeferredDeleteBatchSize.HasValue) settings.Files.DeferredDeleteBatchSize = FilesDeferredDeleteBatchSize.Value;
+            if (FilesMaxSymlinkDepth.HasValue) settings.Files.MaxSymlinkDepth = FilesMaxSymlinkDepth.Value;
+            if (FilesMaxLinkCount.HasValue) settings.Files.MaxLinkCount = FilesMaxLinkCount.Value;
             if (FilesDeferredDeleteWorkers.HasValue) settings.Files.DeferredDeleteWorkers = FilesDeferredDeleteWorkers.Value;
             if (JobsLeaseSeconds.HasValue) settings.Jobs.LeaseSeconds = JobsLeaseSeconds.Value;
             if (JobsPollMs.HasValue) settings.Jobs.PollMs = JobsPollMs.Value;
@@ -887,6 +915,7 @@ namespace PepperX.Core.Requests
             if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
             if (FilesEnforceModeBits.HasValue) settings.Files.EnforceModeBits = FilesEnforceModeBits.Value;
             if (NfsEnabled.HasValue) settings.Nfs.Enabled = NfsEnabled.Value;
+            if (NfsHostname != null) settings.Nfs.Hostname = NfsHostname;
             if (NfsPort.HasValue) settings.Nfs.Port = NfsPort.Value;
             if (NfsMountPort.HasValue) settings.Nfs.MountPort = NfsMountPort.Value;
             if (NfsLockManagerPort.HasValue) settings.Nfs.LockManagerPort = NfsLockManagerPort.Value;
@@ -900,6 +929,7 @@ namespace PepperX.Core.Requests
             if (NfsTlsRequired.HasValue) settings.Nfs.Tls.Required = NfsTlsRequired.Value;
             if (NfsProxyProtocolEnabled.HasValue) settings.Nfs.ProxyProtocol.Enabled = NfsProxyProtocolEnabled.Value;
             if (NfsTrustedProxies != null) settings.Nfs.ProxyProtocol.TrustedProxies = new List<string>(NfsTrustedProxies);
+            if (NfsProxyProtocolHeaderTimeoutMs.HasValue) settings.Nfs.ProxyProtocol.HeaderTimeoutMs = NfsProxyProtocolHeaderTimeoutMs.Value;
             if (NfsMaxConnections.HasValue) settings.Nfs.MaxConnections = NfsMaxConnections.Value;
             if (NfsMaxIoBytes.HasValue) settings.Nfs.MaxIoBytes = NfsMaxIoBytes.Value;
             if (SmbEnabled.HasValue) settings.Smb.Enabled = SmbEnabled.Value;
@@ -912,6 +942,7 @@ namespace PepperX.Core.Requests
             if (SmbGuestGid.HasValue) settings.Smb.GuestGid = SmbGuestGid.Value;
             if (SmbMinAccountPasswordLength.HasValue) settings.Smb.MinAccountPasswordLength = SmbMinAccountPasswordLength.Value;
             if (SmbMaxConnections.HasValue) settings.Smb.MaxConnections = SmbMaxConnections.Value;
+            if (SmbMaxCredits.HasValue) settings.Smb.MaxCredits = SmbMaxCredits.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());

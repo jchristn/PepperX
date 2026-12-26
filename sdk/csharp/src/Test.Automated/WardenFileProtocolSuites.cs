@@ -11,7 +11,7 @@ namespace PepperX.Sdk.Test.Automated
     using Touchstone.Core;
 
     /// <summary>
-    /// Unit tests for the NFS-through-Warden management calls of <see cref="WardenManagementClient"/>: tenant file-protocol
+    /// Unit tests for the NFS-through-Warden and SMB-through-Warden management calls of <see cref="WardenManagementClient"/>: tenant file-protocol
     /// settings, client certificates on credentials, Kerberos realms with keytabs and principal mappings, POSIX ids on
     /// users and credentials, the new enum members, and the files and NFS listener settings. A recording HTTP handler
     /// checks each request line and body and answers with canned JSON.
@@ -36,7 +36,7 @@ namespace PepperX.Sdk.Test.Automated
         private const int KeyVersion = 3;
         private const int Aes256 = 18;
 
-        private const string FileProtocolsJson = "{\"tenantId\":\"ten_1\",\"nfs\":{\"enabled\":true,\"tls\":\"allowed\",\"kerberos\":\"required\",\"kerberosMinimumFlavor\":\"krb5i\",\"kerberosFlavors\":[\"krb5i\",\"krb5p\"]},\"system\":{\"nfsListening\":true,\"allowedNfsMethods\":[\"tls\",\"kerberos\"],\"nfsHostnames\":[\"nfs.example.com\"],\"nfsPort\":2049},\"createdUtc\":\"2026-01-02T03:04:05Z\",\"lastUpdateUtc\":\"2026-01-03T03:04:05Z\"}";
+        private const string FileProtocolsJson = "{\"tenantId\":\"ten_1\",\"nfs\":{\"enabled\":true,\"tls\":\"allowed\",\"kerberos\":\"required\",\"kerberosMinimumFlavor\":\"krb5i\",\"kerberosFlavors\":[\"krb5i\",\"krb5p\"]},\"smb\":{\"enabled\":true,\"accessKey\":true,\"password\":false,\"kerberos\":false,\"encryption\":\"preferred\"},\"system\":{\"smbListening\":true,\"allowedSmbMethods\":[\"accessKey\",\"password\"],\"smbKerberosAvailable\":false,\"smbHostnames\":[\"files.example.com\"],\"smbPort\":445,\"smbMinDialect\":\"2.0.2\",\"nfsListening\":true,\"allowedNfsMethods\":[\"tls\",\"kerberos\"],\"nfsHostnames\":[\"nfs.example.com\"],\"nfsPort\":2049},\"createdUtc\":\"2026-01-02T03:04:05Z\",\"lastUpdateUtc\":\"2026-01-03T03:04:05Z\"}";
 
         private const string CertificateJson = "{\"id\":\"ccr_1\",\"tenantId\":\"ten_1\",\"credentialId\":\"cred 1\",\"userId\":\"usr_1\",\"name\":\"laptop\",\"thumbprint\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"subject\":\"CN=laptop\",\"issuer\":\"CN=ca\",\"serialNumber\":\"01AF\",\"notBeforeUtc\":\"2026-01-01T00:00:00Z\",\"notAfterUtc\":\"2027-01-01T00:00:00Z\",\"certificatePem\":\"-----BEGIN CERTIFICATE-----\\nMIIB\\n-----END CERTIFICATE-----\\n\",\"active\":true,\"lastUsedUtc\":null,\"createdUtc\":\"2026-01-02T00:00:00Z\",\"lastUpdateUtc\":\"2026-01-02T00:00:00Z\"}";
 
@@ -68,6 +68,8 @@ namespace PepperX.Sdk.Test.Automated
                 Unit("Keytab", "UploadKeytabAsync sends bytes as keytabBase64; the base64 overload sends text as is; RemoveKeytabAsync DELETEs", KeytabAsync),
                 Unit("Principals", "Principal mappings: list, enumerate, create, read, delete under the realm", PrincipalsAsync),
                 Unit("PosixIds", "posixUid and posixGid round trip on users and credentials and travel on their requests", PosixIdsAsync),
+                Unit("SmbPassword", "SetSmbPasswordAsync PUTs the password under the escaped user; RemoveSmbPasswordAsync DELETEs; the answer says when it was set", SmbPasswordAsync),
+                Unit("SmbListener", "SMB listener settings: typed read, and an update sends only the fields set under dataPlane.smb", SmbListenerAsync),
                 Unit("Enums", "New audit event types, protocol nfs, and auth schemes clientCertificate and kerberos read and write camelCase", EnumsAsync),
                 Unit("Settings", "Files and NFS listener settings: typed reads, and updates send only the fields set under files and dataPlane.nfs", SettingsAsync)
             });
@@ -142,6 +144,13 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.AssertEqual("Tls,Kerberos", String.Join(",", settings.System.AllowedNfsMethods), "allowed methods");
                 SdkSuites.AssertEqual("nfs.example.com", String.Join(",", settings.System.NfsHostnames), "host names");
                 SdkSuites.AssertEqual(NfsPort, settings.System.NfsPort, "port");
+                SdkSuites.Assert(settings.Smb.Enabled && settings.Smb.AccessKey && !settings.Smb.Password && !settings.Smb.Kerberos, "smb methods");
+                SdkSuites.AssertEqual(WardenSmbEncryptionEnum.Preferred, settings.Smb.Encryption, "smb encryption");
+                SdkSuites.Assert(settings.System.SmbListening && !settings.System.SmbKerberosAvailable, "smb listening");
+                SdkSuites.AssertEqual("AccessKey,Password", String.Join(",", settings.System.AllowedSmbMethods), "allowed smb methods");
+                SdkSuites.AssertEqual("files.example.com", String.Join(",", settings.System.SmbHostnames), "smb host names");
+                SdkSuites.AssertEqual(445, settings.System.SmbPort, "smb port");
+                SdkSuites.AssertEqual("2.0.2", settings.System.SmbMinDialect, "smb lowest dialect");
                 SdkSuites.AssertEqual(Utc("2026-01-02T03:04:05Z"), settings.CreatedUtc?.ToUniversalTime(), "created");
                 SdkSuites.AssertEqual(Utc("2026-01-03T03:04:05Z"), settings.LastUpdateUtc?.ToUniversalTime(), "updated");
             }
@@ -163,6 +172,8 @@ namespace PepperX.Sdk.Test.Automated
 
                 await client.Tenant(TenantId).FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest()).ConfigureAwait(false);
                 CheckBody("{}", handler.Bodies[1], "an empty request sends an empty object");
+                await client.Tenant(TenantId).FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest { Smb = new WardenSmbTenantSettingsRequest { Enabled = true, AccessKey = true, Encryption = WardenSmbEncryptionEnum.Required } }).ConfigureAwait(false);
+                CheckBody("{\"smb\":{\"enabled\":true,\"accessKey\":true,\"encryption\":\"required\"}}", handler.Bodies[2], "smb body");
                 await ExpectAsync<ArgumentNullException>(() => client.Tenant(TenantId).FileProtocols.UpdateAsync(null!), "null request").ConfigureAwait(false);
             }
         }
@@ -421,13 +432,51 @@ namespace PepperX.Sdk.Test.Automated
             }
         }
 
+        private static async Task SmbPasswordAsync()
+        {
+            string userJson = "{\"id\":\"usr 1\",\"tenantId\":\"ten_1\",\"smbPasswordSetUtc\":\"2026-01-02T03:04:05Z\"}";
+            RecordingHandler handler = new RecordingHandler(i => i == 0 ? Ok : NoContent, _ => userJson);
+            using (WardenManagementClient client = Client(handler))
+            {
+                WardenUser user = await client.Tenant(TenantId).Users.SetSmbPasswordAsync("usr 1", "an smb password").ConfigureAwait(false);
+                SdkSuites.AssertEqual("PUT " + TenantPath + "/users/usr%201/smb-password", handler.Lines[0], "set line");
+                CheckBody("{\"password\":\"an smb password\"}", handler.Bodies[0], "set body");
+                SdkSuites.AssertEqual(Utc("2026-01-02T03:04:05Z"), user.SmbPasswordSetUtc?.ToUniversalTime(), "set time");
+                await client.Tenant(TenantId).Users.RemoveSmbPasswordAsync("usr 1").ConfigureAwait(false);
+                SdkSuites.AssertEqual("DELETE " + TenantPath + "/users/usr%201/smb-password", handler.Lines[1], "remove line");
+                await ExpectAsync<ArgumentNullException>(() => client.Tenant(TenantId).Users.SetSmbPasswordAsync("usr 1", String.Empty), "empty password").ConfigureAwait(false);
+            }
+        }
+
+        private static async Task SmbListenerAsync()
+        {
+            string settingsJson = "{\"files\":{\"allowedSmbMethods\":[\"password\"]},\"dataPlane\":{\"smb\":{\"enabled\":true,\"hostname\":\"*\",\"serverHostnames\":[\"files.example.com\"],\"port\":445,\"minDialect\":\"3.0\",\"maxDialect\":\"3.1.1\",\"maxConnections\":1024,\"nodeTimeoutMs\":30000,\"nodeConnections\":64}}}";
+            string[] bodies = new string[] { settingsJson, settingsJson, "{\"success\":true}", "{}" };
+            RecordingHandler handler = new RecordingHandler(_ => Ok, i => bodies[i]);
+            using (WardenManagementClient client = Client(handler))
+            {
+                SdkSuites.AssertEqual("Password", String.Join(",", (await client.GetFilesSettingsAsync().ConfigureAwait(false)).AllowedSmbMethods!), "allowed methods");
+                WardenSmbListenerSettings smb = await client.GetSmbListenerSettingsAsync().ConfigureAwait(false);
+                SdkSuites.Assert(smb.Enabled == true && smb.Port == 445 && smb.MaxConnections == 1024 && smb.NodeTimeoutMs == 30000 && smb.NodeConnections == 64, "numbers");
+                SdkSuites.AssertEqual("3.0", smb.MinDialect, "lowest dialect");
+                SdkSuites.AssertEqual("3.1.1", smb.MaxDialect, "highest dialect");
+                SdkSuites.AssertEqual("files.example.com", String.Join(",", smb.ServerHostnames!), "names");
+                await client.UpdateSmbListenerSettingsAsync(new WardenSmbListenerSettings { MinDialect = "3.1.1" }).ConfigureAwait(false);
+                SdkSuites.AssertEqual("PUT /v1.0/settings", handler.Lines[2], "update line");
+                CheckBody("{\"dataPlane\":{\"smb\":{\"minDialect\":\"3.1.1\"}}}", handler.Bodies[2], "update body");
+                SdkSuites.Assert((await client.GetSmbListenerSettingsAsync().ConfigureAwait(false)).Enabled == null, "no smb section reads as all null");
+                await ExpectAsync<ArgumentNullException>(() => client.UpdateSmbListenerSettingsAsync(null!), "null settings").ConfigureAwait(false);
+            }
+        }
+
         private static async Task EnumsAsync()
         {
             string[] auditTypes = new string[]
             {
                 "fileProtocolsUpdated", "clientCertificateRegistered", "clientCertificateUpdated", "clientCertificateRemoved",
                 "kerberosRealmCreated", "kerberosRealmUpdated", "kerberosRealmDeleted", "kerberosKeytabUploaded",
-                "kerberosKeytabRemoved", "kerberosPrincipalMapped", "kerberosPrincipalUnmapped", "posixIdsChanged"
+                "kerberosKeytabRemoved", "kerberosPrincipalMapped", "kerberosPrincipalUnmapped", "posixIdsChanged",
+                "smbPasswordSet", "smbPasswordRemoved"
             };
             foreach (string text in auditTypes)
             {
@@ -437,6 +486,9 @@ namespace PepperX.Sdk.Test.Automated
 
             SdkSuites.AssertEqual("nfs", JsonNamingPolicy.CamelCase.ConvertName(WardenProtocolEnum.Nfs.ToString()), "protocol nfs");
             SdkSuites.AssertEqual("clientCertificate", JsonNamingPolicy.CamelCase.ConvertName(WardenAuthSchemeEnum.ClientCertificate.ToString()), "scheme clientCertificate");
+            SdkSuites.AssertEqual("smb", JsonNamingPolicy.CamelCase.ConvertName(WardenProtocolEnum.Smb.ToString()), "protocol smb");
+            SdkSuites.AssertEqual("ntlmAccessKey", JsonNamingPolicy.CamelCase.ConvertName(WardenAuthSchemeEnum.NtlmAccessKey.ToString()), "scheme ntlmAccessKey");
+            SdkSuites.AssertEqual("ntlmSmbPassword", JsonNamingPolicy.CamelCase.ConvertName(WardenAuthSchemeEnum.NtlmSmbPassword.ToString()), "scheme ntlmSmbPassword");
             SdkSuites.AssertEqual("kerberos", JsonNamingPolicy.CamelCase.ConvertName(WardenAuthSchemeEnum.Kerberos.ToString()), "scheme kerberos");
 
             string auditJson = "{\"objects\":[{\"id\":\"aud_1\",\"eventType\":\"kerberosKeytabUploaded\",\"protocol\":\"nfs\",\"authScheme\":\"kerberos\"}],\"endOfResults\":true}";

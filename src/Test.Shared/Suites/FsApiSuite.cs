@@ -28,10 +28,7 @@ namespace Test.Shared.Suites
         /// <summary>
         /// Cases skipped in Memory mode, with the reason.
         /// </summary>
-        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            { "T-FSAPI-11", "Memory mode keeps one name per object, so it refuses hard links (409 is checked by T-FSAPI-12)" }
-        };
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal);
 
         #endregion
 
@@ -295,7 +292,7 @@ namespace Test.Shared.Suites
                     (await fs.CreateAsync("root", "{\"Name\":\"a\",\"Kind\":\"File\",\"Bogus\":1}", ct)).Expect(400, "unknown field");
                     (await fs.CreateAsync("root", "{\"Name\":", ct)).Expect(400, "bad JSON");
                     (await fs.CreateAsync("root", "{\"Name\":\"a\",\"Path\":\"b\",\"Kind\":\"File\"}", ct)).Expect(400, "name and path");
-                    (await fs.CreateAsync("root", "{\"Name\":\"a\",\"Kind\":\"Socket\"}", ct)).Expect(400, "unknown kind");
+                    (await fs.CreateAsync("root", "{\"Name\":\"a\",\"Kind\":\"Door\"}", ct)).Expect(400, "unknown kind");
                     long id = await fs.NewFileAsync("w.bin", ct);
                     using (HttpRequestMessage put = new HttpRequestMessage(HttpMethod.Put, fs.Base() + "/objects/" + id + "/data"))
                     {
@@ -405,7 +402,7 @@ namespace Test.Shared.Suites
                     }
                 }),
 
-                Case("T-FSAPI-24", "A case-insensitive container refuses a name that differs only in case (F14); lookups are exact", async (fs, ct) =>
+                Case("T-FSAPI-24", "A case-insensitive container refuses a name that differs only in case (F14)", async (fs, ct) =>
                 {
                     FsApiClient ci = await FsApiClient.CreateAsync(fs.Http, "\"NameCase\":\"Insensitive\"", ct);
                     await ci.NewFileAsync("Report.txt", ct);

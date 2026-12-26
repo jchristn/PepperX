@@ -1,5 +1,5 @@
 /**
- * NFS through Warden (FP9): the choices a tenant administrator makes, what the system allows, the checks the server
+ * NFS (FP9) and SMB (FP10) through Warden: the choices a tenant administrator makes, what the system allows, the checks the server
  * makes before saving (so the form explains them first), POSIX IDs, client certificate text, keytab files, and the
  * mount commands the Connect page shows. Pure functions; no React.
  */
@@ -215,4 +215,102 @@ export function mountCommand({ method, host, port = DEFAULT_NFS_PORT, container 
   const name = String(container || '').trim().replace(/^\/+/, '');
   const target = `/mnt/${name || 'pepperx'}`;
   return `sudo mkdir -p ${target}\nsudo mount -t nfs -o ${parts.join(',')} ${hostForMount(host)}:/${name} ${target}`;
+}
+
+// ------------------------------------------------------------------------------------------- SMB (FP10)
+
+/** `SmbAuthMethodEnum`: how an SMB client signs in. Guest and anonymous sessions are never accepted. */
+export const SMB_METHODS = ['accessKey', 'password', 'kerberos'];
+
+/** `SmbEncryptionEnum`, for SMB 3. SMB 2 sessions are signed and never encrypted. */
+export const SMB_ENCRYPTION = ['required', 'preferred', 'off'];
+
+/** The SMB port, the only one most Windows versions connect to. */
+export const DEFAULT_SMB_PORT = 445;
+
+/** SMB password length (`UserService.MinimumSmbPasswordLength`, `MaximumSmbPasswordLength`). */
+export const SMB_PASSWORD_MIN = 12;
+export const SMB_PASSWORD_MAX = 256;
+
+/** A wire policy as the form's value; anything unknown reads as the strictest. */
+export function normalizeEncryption(value) {
+  const policy = lower(value);
+  return SMB_ENCRYPTION.includes(policy) ? policy : 'required';
+}
+
+/** Whether a tenant may turn an SMB method on. Kerberos also needs a Warden that can accept it. */
+export function smbMethodAllowed(system, method) {
+  if (method === 'kerberos' && !system?.smbKerberosAvailable) return false;
+  return (system?.allowedSmbMethods || []).some((entry) => lower(entry) === lower(method));
+}
+
+/** The SMB form's starting values from a `TenantFileProtocols` answer. */
+export function smbDraft(answer) {
+  const smb = answer?.smb || {};
+  return {
+    enabled: Boolean(smb.enabled),
+    accessKey: Boolean(smb.accessKey),
+    password: Boolean(smb.password),
+    kerberos: Boolean(smb.kerberos),
+    encryption: normalizeEncryption(smb.encryption),
+  };
+}
+
+/**
+ * Why the server would refuse these SMB settings, as an i18n key under `warden.smb.`, or null: enabling needs a sign-in
+ * method, and a method the system does not allow cannot be turned on. One the system withdrew later may stay on.
+ */
+export function smbProblem(original, draft, system) {
+  if (draft.enabled && !SMB_METHODS.some((method) => draft[method])) return 'needsMethod';
+  for (const method of SMB_METHODS) {
+    if (draft[method] && !original[method] && !smbMethodAllowed(system, method)) return `${method}NotAllowed`;
+  }
+  return null;
+}
+
+/** The `smb` body to send: only what changed. */
+export function smbChanges(original, draft) {
+  const changes = {};
+  for (const key of ['enabled', ...SMB_METHODS, 'encryption']) {
+    if (draft[key] !== original[key]) changes[key] = draft[key];
+  }
+  return changes;
+}
+
+/** Why a new SMB password is refused, as an i18n key under `warden.smb.`, or null. The server also refuses the login password. */
+export function smbPasswordProblem(password, again) {
+  const text = String(password ?? '');
+  if (text.length < SMB_PASSWORD_MIN || text.length > SMB_PASSWORD_MAX) return 'passwordLength';
+  return text === String(again ?? '') ? null : 'passwordMismatch';
+}
+
+/** The host names SMB clients connect to: the system's, else the host of the management URL. */
+export function smbHosts(system, fallbackUrl) {
+  return mountHosts({ nfsHostnames: system?.smbHostnames }, fallbackUrl);
+}
+
+/**
+ * The commands that connect one share. Each asks for the password, so none is ever shown or kept in a shell history.
+ *
+ * @param {object} options
+ * @param {string} options.host
+ * @param {number} [options.port]
+ * @param {string} options.container The share is the tenant's container name.
+ * @param {string} options.user The access key, or the user ID.
+ * @param {'off'|'preferred'|'required'} [options.encryption]
+ * @returns {{windows: string, macos: string, linux: string, smbclient: string}}
+ */
+export function smbCommands({ host, port = DEFAULT_SMB_PORT, container, user, encryption = 'required' }) {
+  const share = String(container || '').trim().replace(/^[\\/]+/, '') || '<container>';
+  const number = Number(port) || DEFAULT_SMB_PORT;
+  const other = number !== DEFAULT_SMB_PORT;
+  const encrypt = normalizeEncryption(encryption) !== 'off';
+  const target = `/mnt/${share === '<container>' ? 'pepperx' : share}`;
+  const mount = [`username=${user}`, 'vers=3.1.1', ...(encrypt ? ['seal'] : []), 'nosharesock', ...(other ? [`port=${number}`] : [])];
+  return {
+    windows: `net use Z: \\\\${host}\\${share} /user:${user} *${other ? ` /TCPPORT:${number}` : ''}`,
+    macos: `open 'smb://${user}@${hostForMount(host)}${other ? `:${number}` : ''}/${share}'`,
+    linux: `sudo mkdir -p ${target}\nsudo mount -t cifs -o ${mount.join(',')} //${host}/${share} ${target}`,
+    smbclient: `smbclient //${host}/${share} -U '${user}'${other ? ` -p ${number}` : ''}${encrypt ? ' --client-protection=encrypt' : ''}`,
+  };
 }

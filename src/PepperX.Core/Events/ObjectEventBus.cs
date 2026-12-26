@@ -227,7 +227,9 @@ namespace PepperX.Core.Events
         /// <param name="extentId">Extent identifier, or null.</param>
         /// <param name="sizeBytes">Payload size, or null.</param>
         /// <param name="expiresUtc">Expiry after the change, or null.</param>
-        public void Publish(ObjectEventTypeEnum eventType, string containerId, string containerName, string key, string? extentId, long? sizeBytes, DateTime? expiresUtc)
+        /// <param name="objectId">Object ID; 0 when unknown.</param>
+        /// <param name="created">Whether the change created the key.</param>
+        public void Publish(ObjectEventTypeEnum eventType, string containerId, string containerName, string key, string? extentId, long? sizeBytes, DateTime? expiresUtc, long objectId = 0, bool created = false)
         {
             if (!Active) return;
             Publish(new ObjectEvent
@@ -239,6 +241,8 @@ namespace PepperX.Core.Events
                 ExtentId = extentId,
                 SizeBytes = sizeBytes,
                 ExpiresUtc = expiresUtc,
+                ObjectId = objectId > 0 ? objectId : null,
+                Created = created,
                 TimestampUtc = DateTime.UtcNow
             });
         }

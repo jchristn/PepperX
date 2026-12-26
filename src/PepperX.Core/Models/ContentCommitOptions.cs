@@ -59,6 +59,12 @@ namespace PepperX.Core.Models
         internal string? EventCommand { get; set; } = null;
 
         /// <summary>
+        /// Modification time of the new version, or null for the time of the commit: buffered writes keep the time they were
+        /// made at.
+        /// </summary>
+        internal DateTime? ModifiedUtc { get; set; } = null;
+
+        /// <summary>
         /// Give up on the first conflict instead of placing the change again over the newer version (a compaction, whose
         /// change only holds for the version it read).
         /// </summary>

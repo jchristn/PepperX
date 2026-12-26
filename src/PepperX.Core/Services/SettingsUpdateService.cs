@@ -402,6 +402,8 @@ namespace PepperX.Core.Services
             if (u.FilesRenameWorkers.HasValue) Range("FilesRenameWorkers", u.FilesRenameWorkers.Value, 0, Settings.FilesSettings.MaxRenameWorkers);
             if (u.FilesDeferredDeleteIntervalSeconds.HasValue) Range("FilesDeferredDeleteIntervalSeconds", u.FilesDeferredDeleteIntervalSeconds.Value, Settings.FilesSettings.MinDeferredDeleteIntervalSeconds, Settings.FilesSettings.MaxDeferredDeleteIntervalSeconds);
             if (u.FilesDeferredDeleteBatchSize.HasValue) Range("FilesDeferredDeleteBatchSize", u.FilesDeferredDeleteBatchSize.Value, Settings.FilesSettings.MinDeferredDeleteBatchSize, Settings.FilesSettings.MaxDeferredDeleteBatchSize);
+            if (u.FilesMaxSymlinkDepth.HasValue) Range("FilesMaxSymlinkDepth", u.FilesMaxSymlinkDepth.Value, 1, Settings.FilesSettings.LargestMaxSymlinkDepth);
+            if (u.FilesMaxLinkCount.HasValue) Range("FilesMaxLinkCount", u.FilesMaxLinkCount.Value, Settings.FilesSettings.SmallestMaxLinkCount, Settings.FilesSettings.LargestMaxLinkCount);
             if (u.FilesDeferredDeleteWorkers.HasValue) Range("FilesDeferredDeleteWorkers", u.FilesDeferredDeleteWorkers.Value, 0, Settings.FilesSettings.MaxDeferredDeleteWorkers);
             if (u.JobsLeaseSeconds.HasValue) Range("JobsLeaseSeconds", u.JobsLeaseSeconds.Value, Settings.JobsSettings.MinLeaseSeconds, Settings.JobsSettings.MaxLeaseSeconds);
             if (u.JobsPollMs.HasValue) Range("JobsPollMs", u.JobsPollMs.Value, Settings.JobsSettings.MinPollMs, Settings.JobsSettings.MaxPollMs);
@@ -412,10 +414,13 @@ namespace PepperX.Core.Services
             if (u.JobsSchedulerIntervalMs.HasValue) Range("JobsSchedulerIntervalMs", u.JobsSchedulerIntervalMs.Value, Settings.JobsSettings.MinSchedulerIntervalMs, Settings.JobsSettings.MaxSchedulerIntervalMs);
             if (u.JobsSummaryIntervalSeconds.HasValue) Range("JobsSummaryIntervalSeconds", u.JobsSummaryIntervalSeconds.Value, Settings.JobsSettings.MinSummaryIntervalSeconds, Settings.JobsSettings.MaxSummaryIntervalSeconds);
             if (u.NfsGracePeriodSeconds.HasValue) Range("NfsGracePeriodSeconds", u.NfsGracePeriodSeconds.Value, Settings.NfsSettings.MinGracePeriodSeconds, Settings.NfsSettings.MaxGracePeriodSeconds);
+            if (u.NfsHostname != null && !Settings.NfsSettings.IsListenHostname(u.NfsHostname)) Fail("NfsHostname", "use *, an IP address, or a host name");
             if (u.NfsPort.HasValue) Range("NfsPort", u.NfsPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
             if (u.NfsMountPort.HasValue) Range("NfsMountPort", u.NfsMountPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
             if (u.NfsLockManagerPort.HasValue) Range("NfsLockManagerPort", u.NfsLockManagerPort.Value, Settings.NfsSettings.MinPort, Settings.NfsSettings.MaxPort);
             if (u.NfsRpcBindPort.HasValue) Range("NfsRpcBindPort", u.NfsRpcBindPort.Value, 0, Settings.NfsSettings.MaxPort);
+            if (u.NfsProxyProtocolHeaderTimeoutMs.HasValue)
+                Range("NfsProxyProtocolHeaderTimeoutMs", u.NfsProxyProtocolHeaderTimeoutMs.Value, Settings.ProxyProtocolSettings.MinHeaderTimeoutMs, Settings.ProxyProtocolSettings.MaxHeaderTimeoutMs);
             if (u.NfsMaxConnections.HasValue) Range("NfsMaxConnections", u.NfsMaxConnections.Value, Settings.NfsSettings.MinConnections, Settings.NfsSettings.MaxConnectionsLimit);
             if (u.NfsMaxIoBytes.HasValue) Range("NfsMaxIoBytes", u.NfsMaxIoBytes.Value, Settings.NfsSettings.MinIoBytes, Settings.NfsSettings.MaxIoBytesLimit);
             if (NfsChanged(u))
@@ -430,6 +435,7 @@ namespace PepperX.Core.Services
             if (u.SmbGuestGid.HasValue) Range("SmbGuestGid", u.SmbGuestGid.Value, 0, Settings.FilesSettings.MaxPosixId);
             if (u.SmbMinAccountPasswordLength.HasValue) Range("SmbMinAccountPasswordLength", u.SmbMinAccountPasswordLength.Value, Settings.SmbSettings.MinPasswordLengthFloor, Settings.SmbSettings.MaxPasswordLength);
             if (u.SmbMaxConnections.HasValue) Range("SmbMaxConnections", u.SmbMaxConnections.Value, 1, Settings.SmbSettings.MaxConnectionsCeiling);
+            if (u.SmbMaxCredits.HasValue) Range("SmbMaxCredits", u.SmbMaxCredits.Value, 1, Settings.SmbSettings.MaxCreditsCeiling);
             if (u.SmbMinDialect != null || u.SmbMaxDialect != null || u.SmbServerName != null)
             {
                 Settings.SmbSettings smb = _Settings.Smb.Clone();
@@ -662,6 +668,7 @@ namespace PepperX.Core.Services
             Add(u.NfsGracePeriodSeconds.HasValue, "Nfs.GracePeriodSeconds", true, live, restart);
             Add(u.FilesEnforceModeBits.HasValue, "Files.EnforceModeBits", true, live, restart);
             Add(u.NfsEnabled.HasValue, "Nfs.Enabled", false, live, restart);
+            Add(u.NfsHostname != null, "Nfs.Hostname", false, live, restart);
             Add(u.NfsPort.HasValue, "Nfs.Port", false, live, restart);
             Add(u.NfsMountPort.HasValue, "Nfs.MountPort", false, live, restart);
             Add(u.NfsLockManagerPort.HasValue, "Nfs.LockManagerPort", false, live, restart);
@@ -675,6 +682,7 @@ namespace PepperX.Core.Services
             Add(u.NfsTlsRequired.HasValue, "Nfs.Tls.Required", false, live, restart);
             Add(u.NfsProxyProtocolEnabled.HasValue, "Nfs.ProxyProtocol.Enabled", false, live, restart);
             Add(u.NfsTrustedProxies != null, "Nfs.ProxyProtocol.TrustedProxies", false, live, restart);
+            Add(u.NfsProxyProtocolHeaderTimeoutMs.HasValue, "Nfs.ProxyProtocol.HeaderTimeoutMs", false, live, restart);
             Add(u.NfsMaxConnections.HasValue, "Nfs.MaxConnections", false, live, restart);
             Add(u.NfsMaxIoBytes.HasValue, "Nfs.MaxIoBytes", false, live, restart);
 
@@ -685,6 +693,8 @@ namespace PepperX.Core.Services
             // Deferred-delete jobs (F26) read the interval on every look; their number of workers is fixed when the controller starts.
             Add(u.FilesDeferredDeleteIntervalSeconds.HasValue, "Files.DeferredDeleteIntervalSeconds", true, live, restart);
             Add(u.FilesDeferredDeleteBatchSize.HasValue, "Files.DeferredDeleteBatchSize", true, live, restart);
+            Add(u.FilesMaxSymlinkDepth.HasValue, "Files.MaxSymlinkDepth", true, live, restart);
+            Add(u.FilesMaxLinkCount.HasValue, "Files.MaxLinkCount", true, live, restart);
             Add(u.FilesDeferredDeleteWorkers.HasValue, "Files.DeferredDeleteWorkers", false, live, restart);
 
             // The job framework (F27) reads its settings on every claim, wait, and pass.
@@ -697,13 +707,14 @@ namespace PepperX.Core.Services
             Add(u.JobsSchedulerIntervalMs.HasValue, "Jobs.SchedulerIntervalMs", true, live, restart);
             Add(u.JobsSummaryIntervalSeconds.HasValue, "Jobs.SummaryIntervalSeconds", true, live, restart);
 
-            // The SMB listener reads these when it starts; guest access and password length apply to the next connection or change.
+            // The SMB listener reads these when it starts; guest access, credits, and password length apply to the next connection or change.
             Add(u.SmbEnabled.HasValue, "Smb.Enabled", false, live, restart);
             Add(u.SmbPort.HasValue, "Smb.Port", false, live, restart);
             Add(u.SmbMinDialect != null, "Smb.MinDialect", false, live, restart);
             Add(u.SmbMaxDialect != null, "Smb.MaxDialect", false, live, restart);
             Add(u.SmbServerName != null, "Smb.ServerName", false, live, restart);
             Add(u.SmbMaxConnections.HasValue, "Smb.MaxConnections", false, live, restart);
+            Add(u.SmbMaxCredits.HasValue, "Smb.MaxCredits", true, live, restart);
             Add(u.SmbAllowGuest.HasValue, "Smb.AllowGuest", true, live, restart);
             Add(u.SmbGuestUid.HasValue, "Smb.GuestUid", true, live, restart);
             Add(u.SmbGuestGid.HasValue, "Smb.GuestGid", true, live, restart);

@@ -29,11 +29,6 @@ namespace PepperX.Core.Services
         #region Public-Members
 
         /// <summary>
-        /// Most links followed while resolving one path before the resolve is refused (a loop).
-        /// </summary>
-        public const int MaxSymlinkDepth = 40;
-
-        /// <summary>
         /// The word that names a container's root folder in place of its object ID (<c>/fs/objects/root</c>).
         /// </summary>
         public const string RootAlias = "root";
@@ -97,7 +92,7 @@ namespace PepperX.Core.Services
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="path">Path without a leading '/'; empty for the root.</param>
-        /// <param name="followSymlinks">Follow links in every part, the last included (up to <see cref="MaxSymlinkDepth"/>).</param>
+        /// <param name="followSymlinks">Follow links in every part, the last included (up to <c>Files.MaxSymlinkDepth</c>).</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The resolution.</returns>
         /// <exception cref="FileSystemException">NotFound or NotADirectory, with the resolved part and the missing name.</exception>
@@ -106,6 +101,7 @@ namespace PepperX.Core.Services
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = TrimSlashes(path ?? throw new ArgumentNullException(nameof(path)));
             if (path.Length > 0) ValidateKey(path, false);
+            path = await SpellAsync(container, path, token).ConfigureAwait(false);
             FsEntry entry = followSymlinks
                 ? await WalkAsync(container, path, true, token).ConfigureAwait(false)
                 : await LookupAsync(container, path, token).ConfigureAwait(false) ?? await WalkAsync(container, path, false, token).ConfigureAwait(false);
@@ -143,8 +139,9 @@ namespace PepperX.Core.Services
         /// <param name="update">What to change.</param>
         /// <param name="ifMatch">ETag the object must have, <c>*</c>, or null.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="shareClient">Who asks, for the share modes a size change must respect: see <see cref="RequireShareAsync"/>.</param>
         /// <returns>The object after the change.</returns>
-        public async Task<FileObject> UpdateAttributesAsync(string containerName, long objectId, FileAttributesUpdate update, string? ifMatch, CancellationToken token = default)
+        public async Task<FileObject> UpdateAttributesAsync(string containerName, long objectId, FileAttributesUpdate update, string? ifMatch, CancellationToken token = default, string? shareClient = null)
         {
             if (update == null) throw new ArgumentNullException(nameof(update));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
@@ -159,6 +156,7 @@ namespace PepperX.Core.Services
             {
                 if (update.SizeBytes.Value < 0) throw new ArgumentException("SizeBytes must be zero or greater.");
                 RequireFile(entry, container);
+                await RequireShareAsync(container, entry, FileShareAccessEnum.Write, shareClient, token).ConfigureAwait(false);
                 await _Data.SetSizeAsync(entry.ObjectId, update.SizeBytes.Value, token).ConfigureAwait(false);
             }
 
@@ -183,8 +181,8 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// One page of a folder's names (<c>GET .../entries</c>, <c>POST .../entries/enumerate</c>). The order is stable while
-        /// the folder changes: creation order in Durable mode and name byte order in Memory mode.
+        /// One page of a folder's names (<c>GET .../entries</c>, <c>POST .../entries/enumerate</c>), in byte order of the names in
+        /// both modes. The continuation token is the last name of the page, so names created or removed meanwhile move nothing.
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="folderId">Folder object ID, or 0 for the root.</param>
@@ -195,61 +193,36 @@ namespace PepperX.Core.Services
         {
             query ??= new FileEntryQuery();
             if (!query.Validate(out string? invalid)) throw new ArgumentException(invalid);
-            if (query.Ordering == EnumerationOrderEnum.KeyDescending)
-                throw new ArgumentException("A folder lists in one stable order; Ordering KeyDescending is not offered.");
+            if (query.Ordering != EnumerationOrderEnum.KeyAscending)
+                throw new ArgumentException("A folder lists its names in byte order: Ordering must be KeyAscending; got " + query.Ordering + ".");
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             FsEntry folder = await LocateAsync(container, folderId, token).ConfigureAwait(false);
             if (folder.Kind != FsEntryKindEnum.Directory) throw NotADirectory(container, folder.Path, null);
 
-            string? cursor = DecodeCursor(query.ContinuationToken);
-            int skip = query.Skip;
             EnumerationResult<FileEntry> result = new EnumerationResult<FileEntry> { MaxResults = query.MaxResults };
-            List<FsEntry> taken = new List<FsEntry>();
-            bool more = false;
-            while (true)
-            {
-                EnumerationResult<FsEntry> page = await _Namespace.ReadDirectoryAsync(container.Name, folder.Path, cursor, _DirectoryPage, token).ConfigureAwait(false);
-                foreach (FsEntry entry in page.Objects)
-                {
-                    if (taken.Count == query.MaxResults)
-                    {
-                        more = true;
-                        break;
-                    }
-                    cursor = CursorOf(entry);
-                    if (query.Prefix != null && !RedisKeyCodec.StartsWith(entry.Name, query.Prefix)) continue;
-                    if (skip > 0)
-                    {
-                        skip--;
-                        continue;
-                    }
-                    taken.Add(entry);
-                }
-                if (more) break;
-                if (page.EndOfResults || String.IsNullOrEmpty(page.ContinuationToken)) break;
-                if (taken.Count == query.MaxResults)
-                {
-                    // The page filled exactly at the end of a batch: whether more follow is known only from the next batch.
-                    more = await HasMoreAsync(container, folder.Path, cursor, query.Prefix, token).ConfigureAwait(false);
-                    break;
-                }
-            }
-
-            foreach (FsEntry entry in taken)
+            string? after = DecodeCursor(query.ContinuationToken);
+            List<FsEntry> names = await Names.ReadNamesAsync(container.Id, folder.Path, after, query.Prefix, query.Skip, query.MaxResults + 1, token).ConfigureAwait(false);
+            bool more = names.Count > query.MaxResults;
+            if (more) names.RemoveAt(names.Count - 1);
+            foreach (FsEntry entry in names)
             {
                 FsEntry identified = await IdentifyAsync(container, entry, token).ConfigureAwait(false);
                 result.Objects.Add(await EntryOfAsync(container, identified, query.IncludeAttributes, token).ConfigureAwait(false));
             }
+
+            // Counted from the last name of the page, so the numbers fit it while the folder changes.
+            string? last = names.Count > 0 ? names[names.Count - 1].Name : after;
+            FsEntryCount count = await Names.CountNamesAsync(container.Id, folder.Path, query.Prefix, last, token).ConfigureAwait(false);
             result.EndOfResults = !more;
-            result.ContinuationToken = more && taken.Count > 0 ? EncodeCursor(CursorOf(taken[taken.Count - 1])) : null;
-            result.TotalRecords = result.Objects.Count;
-            result.RecordsRemaining = more ? 1 : 0;
+            result.ContinuationToken = more ? EncodeCursor(names[names.Count - 1].Name) : null;
+            result.TotalRecords = count.Total;
+            result.RecordsRemaining = more ? Math.Max(1, count.After) : 0;
             result.EndUtc = DateTime.UtcNow;
             return result;
         }
 
         /// <summary>
-        /// Create a file, folder, or link in a folder (<c>POST .../fs/objects/{id}/entries</c>).
+        /// Create a file, folder, link, or special file in a folder (<c>POST .../fs/objects/{id}/entries</c>).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="parentId">Folder object ID, or 0 for the root.</param>
@@ -264,13 +237,12 @@ namespace PepperX.Core.Services
             if (parent.Kind != FsEntryKindEnum.Directory) throw NotADirectory(container, parent.Path, null);
 
             string relative = RelativeOf(request);
-            string path = Join(parent.Path, relative);
+            string path = await SpellParentAsync(container, Join(parent.Path, relative), token).ConfigureAwait(false);
             FsEntryKindEnum kind = KindOf(request.Kind);
             ValidateMode(request.Mode);
             ValidateId(request.Uid, nameof(request.Uid));
             ValidateId(request.Gid, nameof(request.Gid));
-            if (kind == FsEntryKindEnum.Symlink && String.IsNullOrEmpty(request.SymlinkTarget)) throw new ArgumentException("A Symlink needs SymlinkTarget.");
-            if (kind != FsEntryKindEnum.Symlink && request.SymlinkTarget != null) throw new ArgumentException("SymlinkTarget is only for Kind Symlink.");
+            FsNamespaceService.ValidateRequest(kind, request.SymlinkTarget, request.DeviceMajor, request.DeviceMinor);
             KeyRules.Validate(path, kind != FsEntryKindEnum.Directory);
 
             string folder = ParentOf(path);
@@ -292,6 +264,8 @@ namespace PepperX.Core.Services
                 Uid = request.Uid,
                 Gid = request.Gid,
                 SymlinkTarget = request.SymlinkTarget,
+                DeviceMajor = request.DeviceMajor,
+                DeviceMinor = request.DeviceMinor,
                 Exclusive = true
             };
             FsEntry created = await _Namespace.CreateAsync(container.Name, path, create, token).ConfigureAwait(false);
@@ -307,14 +281,16 @@ namespace PepperX.Core.Services
         /// <param name="name">Name in the folder.</param>
         /// <param name="expectKind">Refuse the name unless it is a file (anything but a folder) or a folder; null for either.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="shareClient">Who asks, for the share modes a removal must respect: see <see cref="RequireShareAsync"/>.</param>
         /// <returns>Task.</returns>
-        public async Task RemoveEntryAsync(string containerName, long parentId, string name, FileKindEnum? expectKind, CancellationToken token = default)
+        public async Task RemoveEntryAsync(string containerName, long parentId, string name, FileKindEnum? expectKind, CancellationToken token = default, string? shareClient = null)
         {
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             FsEntry parent = await LocateAsync(container, parentId, token).ConfigureAwait(false);
             if (parent.Kind != FsEntryKindEnum.Directory) throw NotADirectory(container, parent.Path, null);
             string path = Join(parent.Path, RequireName(name, "name"));
             ValidateKey(path, false);
+            path = await SpellAsync(container, path, token).ConfigureAwait(false);
             FsEntry entry = await LookupAsync(container, path, token).ConfigureAwait(false) ?? throw MissingName(container, parent.Path, name);
             if (entry.Kind == FsEntryKindEnum.Directory)
             {
@@ -323,6 +299,7 @@ namespace PepperX.Core.Services
                 return;
             }
             if (expectKind == FileKindEnum.Directory) throw NotADirectory(container, path, null);
+            await RequireShareAsync(container, entry, FileShareAccessEnum.Delete, shareClient, token).ConfigureAwait(false);
             await _Namespace.RemoveAsync(container.Name, path, token).ConfigureAwait(false);
         }
 
@@ -332,8 +309,9 @@ namespace PepperX.Core.Services
         /// <param name="containerName">Container name.</param>
         /// <param name="request">Source, target, and whether to replace.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="shareClient">Who asks, for the share modes a rename must respect: see <see cref="RequireShareAsync"/>.</param>
         /// <returns>Where the object is now.</returns>
-        public async Task<FileRenameResult> RenameAsync(string containerName, FileRenameRequest request, CancellationToken token = default)
+        public async Task<FileRenameResult> RenameAsync(string containerName, FileRenameRequest request, CancellationToken token = default, string? shareClient = null)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
@@ -343,12 +321,17 @@ namespace PepperX.Core.Services
             if (target.Length == 0) throw new ArgumentException("Nothing can be renamed to the root folder.");
 
             ValidateKey(source, false);
+            source = await SpellAsync(container, source, token).ConfigureAwait(false);
+            target = await SpellParentAsync(container, target, token).ConfigureAwait(false);
             FsEntry moving = await LookupAsync(container, source, token).ConfigureAwait(false) ?? await WalkAsync(container, source, false, token).ConfigureAwait(false);
             if (moving.Kind == FsEntryKindEnum.Directory) ValidateKey(target + "/", false);
             else ValidateKey(target, true);
             await RequireFolderAsync(container, ParentOf(target), token).ConfigureAwait(false);
             FsEntry? replaced = await LookupAsync(container, target, token).ConfigureAwait(false);
             if (replaced != null && !request.Replace && !String.Equals(source, target, StringComparison.Ordinal)) throw AlreadyExists(container, replaced);
+
+            await RequireShareAsync(container, moving, FileShareAccessEnum.Delete, shareClient, token).ConfigureAwait(false);
+            if (replaced != null && replaced.ObjectId != moving.ObjectId) await RequireShareAsync(container, replaced, FileShareAccessEnum.Delete, shareClient, token).ConfigureAwait(false);
 
             FsEntry moved = await _Namespace.RenameAsync(container.Name, source, target, request.Replace, token).ConfigureAwait(false);
             moved = await IdentifyAsync(container, moved, token).ConfigureAwait(false);
@@ -364,7 +347,7 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Give a file another name (<c>POST .../fs/link</c>). Durable mode only.
+        /// Give a file another name (<c>POST .../fs/link</c>).
         /// </summary>
         /// <param name="containerName">Container name.</param>
         /// <param name="request">The file and the new name.</param>
@@ -376,10 +359,11 @@ namespace PepperX.Core.Services
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             FsEntry source = await LocateAsync(container, request.ObjectId, token).ConfigureAwait(false);
             if (source.Kind == FsEntryKindEnum.Directory) throw new FileSystemException(ApiErrorEnum.IsADirectory, 409, "'" + Display(source.Path) + "' is a folder, and folders cannot have a second name.");
-            if (source.Kind != FsEntryKindEnum.File) throw NotAFile(container, source);
+            if (source.Kind != FsEntryKindEnum.File && !SpecialFiles.IsSpecial(source.Kind)) throw NotAFile(container, source);
             string target = await PathOfRequestAsync(container, request.TargetPath, request.TargetParentId, request.TargetName, request.TargetNameBase64, "Target", token).ConfigureAwait(false);
             if (target.Length == 0) throw new ArgumentException("The new name cannot be the root folder.");
             ValidateKey(target, true);
+            target = await SpellParentAsync(container, target, token).ConfigureAwait(false);
             await RequireFolderAsync(container, ParentOf(target), token).ConfigureAwait(false);
             FsEntry? existing = await LookupAsync(container, target, token).ConfigureAwait(false);
             if (existing != null) throw AlreadyExists(container, existing);
@@ -408,6 +392,22 @@ namespace PepperX.Core.Services
         {
             if (String.IsNullOrEmpty(containerName)) throw new ArgumentNullException(nameof(containerName));
             return await _Db.Containers.ReadByNameAsync(containerName, token).ConfigureAwait(false) ?? throw new ContainerNotFoundException(containerName);
+        }
+
+        // A case-insensitive container finds a name in any case (F14): the path with every part that exists spelled as it is stored.
+        private async Task<string> SpellAsync(Container container, string path, CancellationToken token)
+        {
+            if (container.NameCase != NameCaseEnum.Insensitive || path.Length == 0) return path;
+            return await Names.SpellingOfAsync(container.Id, path, token).ConfigureAwait(false);
+        }
+
+        // The path of a name to be made: its folder as stored and the name as given, so a name that differs from another only in
+        // case is refused with NameCaseConflict and never replaces it.
+        private async Task<string> SpellParentAsync(Container container, string path, CancellationToken token)
+        {
+            string folder = ParentOf(path);
+            if (folder.Length == 0) return path;
+            return Join(await SpellAsync(container, folder, token).ConfigureAwait(false), NameOf(path));
         }
 
         // The live entry at a path, with the root's object ID filled in.
@@ -455,6 +455,7 @@ namespace PepperX.Core.Services
             List<string> remaining = new List<string>(Split(path));
             string current = String.Empty;
             int links = 0;
+            int limit = _Settings.Files.MaxSymlinkDepth;
             while (remaining.Count > 0)
             {
                 string part = remaining[0];
@@ -465,13 +466,13 @@ namespace PepperX.Core.Services
                     current = ParentOf(current);
                     continue;
                 }
-                string candidate = Join(current, part);
+                string candidate = await SpellAsync(container, Join(current, part), token).ConfigureAwait(false);
                 FsEntry entry = await LookupAsync(container, candidate, token).ConfigureAwait(false) ?? throw MissingName(container, current, part);
                 if (entry.Kind == FsEntryKindEnum.Symlink && follow)
                 {
                     links++;
-                    if (links > MaxSymlinkDepth)
-                        throw new FileSystemException(ApiErrorEnum.BadRequest, 400, "'" + Display(path) + "' passes through more than " + MaxSymlinkDepth + " links; a link may point at itself.", Context("ResolvedPath", current));
+                    if (links > limit)
+                        throw new FileSystemException(ApiErrorEnum.BadRequest, 400, "'" + Display(path) + "' passes through more than " + limit.ToString(CultureInfo.InvariantCulture) + " links (Files.MaxSymlinkDepth); a link may point at itself.", Context("ResolvedPath", current));
                     string target = await SymlinkTargetAsync(entry, token).ConfigureAwait(false);
                     if (target.StartsWith('/')) current = String.Empty;
                     remaining.InsertRange(0, Split(TrimSlashes(target)));
@@ -523,20 +524,6 @@ namespace PepperX.Core.Services
             return Join(parent.Path, RequireName(decoded, side + "Name"));
         }
 
-        private async Task<bool> HasMoreAsync(Container container, string folder, string? cursor, string? prefix, CancellationToken token)
-        {
-            while (true)
-            {
-                EnumerationResult<FsEntry> page = await _Namespace.ReadDirectoryAsync(container.Name, folder, cursor, _DirectoryPage, token).ConfigureAwait(false);
-                foreach (FsEntry entry in page.Objects)
-                {
-                    if (prefix == null || RedisKeyCodec.StartsWith(entry.Name, prefix)) return true;
-                    cursor = CursorOf(entry);
-                }
-                if (page.EndOfResults || String.IsNullOrEmpty(page.ContinuationToken)) return false;
-            }
-        }
-
         private static string RelativeOf(FileEntryCreateRequest request)
         {
             string? name = RequestKeys.Resolve(request.Name, request.NameBase64, "Name");
@@ -562,7 +549,11 @@ namespace PepperX.Core.Services
                 case FileKindEnum.File: return FsEntryKindEnum.File;
                 case FileKindEnum.Directory: return FsEntryKindEnum.Directory;
                 case FileKindEnum.Symlink: return FsEntryKindEnum.Symlink;
-                default: throw new ArgumentException("Kind must be File, Directory, or Symlink; a structured value is created over RESP or the value routes.");
+                case FileKindEnum.Fifo: return FsEntryKindEnum.Fifo;
+                case FileKindEnum.CharacterDevice: return FsEntryKindEnum.CharacterDevice;
+                case FileKindEnum.BlockDevice: return FsEntryKindEnum.BlockDevice;
+                case FileKindEnum.Socket: return FsEntryKindEnum.Socket;
+                default: throw new ArgumentException("Kind must be File, Directory, Symlink, Fifo, CharacterDevice, BlockDevice, or Socket; a structured value is created over RESP or the value routes.");
             }
         }
 
@@ -573,6 +564,10 @@ namespace PepperX.Core.Services
                 case FsEntryKindEnum.Directory: return FileKindEnum.Directory;
                 case FsEntryKindEnum.Symlink: return FileKindEnum.Symlink;
                 case FsEntryKindEnum.Structured: return FileKindEnum.StructuredValue;
+                case FsEntryKindEnum.Fifo: return FileKindEnum.Fifo;
+                case FsEntryKindEnum.CharacterDevice: return FileKindEnum.CharacterDevice;
+                case FsEntryKindEnum.BlockDevice: return FileKindEnum.BlockDevice;
+                case FsEntryKindEnum.Socket: return FileKindEnum.Socket;
                 default: return FileKindEnum.File;
             }
         }
@@ -712,8 +707,8 @@ namespace PepperX.Core.Services
 
         private static FileSystemException NotAFile(Container container, FsEntry entry)
         {
-            string what = entry.Kind == FsEntryKindEnum.Symlink
-                ? "is a link; resolve it with followSymlinks=true first"
+            string what = entry.Kind == FsEntryKindEnum.Symlink ? "is a link; resolve it with followSymlinks=true first"
+                : SpecialFiles.IsSpecial(entry.Kind) ? "is a FIFO, device, or socket, which holds no data"
                 : "is a structured value, read-only as a file. Change it over RESP or the value routes";
             return new FileSystemException(ApiErrorEnum.NotAFile, 409, "'" + Display(entry.Path) + "' " + what + ".", Context("Path", entry.Path));
         }

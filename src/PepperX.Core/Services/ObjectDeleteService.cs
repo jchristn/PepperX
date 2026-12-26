@@ -627,9 +627,16 @@ namespace PepperX.Core.Services
             if ((result.Found || result.Marker != null) && _Events != null && _Events.Active)
             {
                 string name = containerName ?? (await _Db.Containers.ReadByIdAsync(containerId, token).ConfigureAwait(false))?.Name ?? String.Empty;
-                _Events.Publish(ObjectEventTypeEnum.Deleted, containerId, name, key, null, null, null);
+                _Events.Publish(ObjectEventTypeEnum.Deleted, containerId, name, key, null, null, null, ObjectIdOf(result));
             }
             return result;
+        }
+
+        private static long ObjectIdOf(ExtentCurrentDeleteResult result)
+        {
+            if (result.Noncurrent != null) return result.Noncurrent.ObjectId;
+            if (result.Reclaimed.Count > 0) return result.Reclaimed[0].ObjectId;
+            return result.Marker?.ObjectId ?? 0;
         }
 
         private async Task<ExtentCurrentDeleteResult> DeleteTombstoneAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, CancellationToken token, ObjectWriteCondition? condition)
@@ -705,7 +712,7 @@ namespace PepperX.Core.Services
                 // Keyspace notifications (V3): removing the current version publishes del; promoting an older version
                 // publishes set; removing a noncurrent version or a marker that was not latest publishes nothing.
                 if (removed.WasLatest && !row.IsDeleteMarker && removed.Promoted == null)
-                    _Events.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, key, row.Id, row.SizeBytes, null);
+                    _Events.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, key, row.Id, row.SizeBytes, null, row.ObjectId);
                 if (removed.Promoted != null)
                 {
                     _Events.Publish(new ObjectEvent
@@ -715,6 +722,7 @@ namespace PepperX.Core.Services
                         ContainerName = container.Name,
                         Key = key,
                         ExtentId = removed.Promoted.Id,
+                        ObjectId = removed.Promoted.ObjectId > 0 ? removed.Promoted.ObjectId : null,
                         SizeBytes = removed.Promoted.SizeBytes,
                         // The promoted version's type, so a structured value wakes blocked readers (BLPOP, XREAD).
                         ValueType = removed.Promoted.ValueType,

@@ -471,6 +471,104 @@ describe('the add dialog', () => {
   });
 });
 
+describe('the folder picker', () => {
+  const folder = (Name, ObjectId) => ({ Name, Path: Name, ObjectId, Kind: 'Directory' });
+  const file = (Name, ObjectId) => ({ Name, Path: Name, ObjectId, Kind: 'File' });
+  const entries = (items, token = null) => ({ json: { Objects: items, ContinuationToken: token, EndOfResults: !token } });
+  const notFound = { status: 404, json: { Error: 'NotFound', Message: 'No such path.' } };
+
+  /** The add dialog for `shop`, with the filesystem routes answered by `fs(path, query)`. */
+  async function openPicker(fs, typed = null) {
+    const base = routedFetch();
+    const asked = [];
+    const fetchMock = vi.fn(async (url, init) => {
+      const parsed = new URL(String(url));
+      const prefix = '/v1.0/containers/shop/fs/';
+      if (!parsed.pathname.startsWith(prefix)) return base(url, init);
+      const query = Object.fromEntries(parsed.searchParams);
+      const path = parsed.pathname.slice(prefix.length);
+      asked.push({ path, query });
+      return response(await fs(path, query));
+    });
+    renderView('/files/exports?container=shop', fetchMock);
+    await screen.findByText('/shop');
+    fireEvent.click(screen.getByRole('button', { name: 'Add export' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add NFS export' });
+    if (typed !== null) fireEvent.change(within(dialog).getByLabelText('Folder'), { target: { value: typed } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Choose...' }));
+    return { dialog, asked, picker: await screen.findByRole('dialog', { name: 'Choose a folder in shop' }) };
+  }
+
+  it('walks down the folders, leaves files out, and puts the chosen path in the field', async () => {
+    const tree = { root: [folder('films', 7), file('readme.txt', 8)], 7: [folder('2026', 9)], 9: [] };
+    const { dialog, picker, asked } = await openPicker((path) => entries(tree[path.split('/')[1]]));
+    fireEvent.click(await within(picker).findByRole('button', { name: 'Open folder films' }));
+    expect(within(picker).queryByText('readme.txt')).toBeNull();
+    fireEvent.click(await within(picker).findByRole('button', { name: 'Open folder 2026' }));
+    expect(await within(picker).findByText('There are no folders in here.')).toBeInTheDocument();
+    expect(asked.map(({ path }) => path)).toEqual(['objects/root/entries', 'objects/7/entries', 'objects/9/entries']);
+    expect(asked[0].query).toEqual({ maxResults: '1000', includeAttributes: 'true' });
+
+    fireEvent.click(within(picker).getByRole('button', { name: 'films' }));
+    expect(await within(picker).findByRole('button', { name: 'Open folder 2026' })).toBeInTheDocument();
+    fireEvent.click(within(picker).getByRole('button', { name: 'Choose this folder' }));
+    expect(within(dialog).getByLabelText('Folder')).toHaveValue('/films');
+    expect(screen.queryByRole('dialog', { name: 'Choose a folder in shop' })).toBeNull();
+  });
+
+  it('reads past pages without folders, and offers the next page once it has some', async () => {
+    const pages = { first: entries([file('a', 1)], 't1'), t1: entries([folder('b', 2)], 't2'), t2: entries([folder('c', 3)]) };
+    const { picker, asked } = await openPicker((path, query) => pages[query.continuationToken ?? 'first']);
+    expect(await within(picker).findByRole('button', { name: 'Open folder b' })).toBeInTheDocument();
+    expect(asked).toHaveLength(2);
+    fireEvent.click(within(picker).getByRole('button', { name: 'More folders' }));
+    expect(await within(picker).findByRole('button', { name: 'Open folder c' })).toBeInTheDocument();
+    expect(within(picker).getByRole('button', { name: 'Open folder b' })).toBeInTheDocument();
+    expect(within(picker).queryByRole('button', { name: 'More folders' })).toBeNull();
+  });
+
+  it('stops after a few pages without folders and does not claim that there are none', async () => {
+    let page = 0;
+    const { picker, asked } = await openPicker(() => entries([file(`f${page}`, 100 + page)], `t${(page += 1)}`));
+    expect(await within(picker).findByRole('button', { name: 'More folders' })).toBeInTheDocument();
+    expect(asked).toHaveLength(5);
+    expect(within(picker).queryByText('There are no folders in here.')).toBeNull();
+  });
+
+  it('opens at the typed path, or at the root when that is not a folder', async () => {
+    const known = await openPicker((path) => (path === 'resolve' ? { json: { Path: 'films/2026', Object: { ObjectId: 9 } } } : entries([folder('raw', 11)])), '/films/2026');
+    expect(await within(known.picker).findByRole('button', { name: 'Open folder raw' })).toBeInTheDocument();
+    expect(known.asked).toEqual([
+      { path: 'resolve', query: { path: 'films/2026' } },
+      { path: 'objects/9/entries', query: { maxResults: '1000', includeAttributes: 'true' } },
+    ]);
+    cleanup();
+
+    const unknown = await openPicker((path) => (path === 'resolve' ? notFound : entries([folder('films', 7)])), '/nowhere');
+    expect(await within(unknown.picker).findByRole('button', { name: 'Open folder films' })).toBeInTheDocument();
+    fireEvent.click(within(unknown.picker).getByRole('button', { name: 'Cancel' }));
+    expect(within(unknown.dialog).getByLabelText('Folder')).toHaveValue('/nowhere');
+  });
+
+  it('says why the folders cannot be read, and tries again', async () => {
+    let fails = true;
+    const { picker } = await openPicker(() => (fails ? { status: 500, json: { Error: 'InternalError', Message: 'The database is away.' } } : entries([folder('films', 7)])));
+    expect(await within(picker).findByText(/The database is away\./)).toBeInTheDocument();
+    expect(within(picker).getByRole('button', { name: 'Choose this folder' })).toBeDisabled();
+    fails = false;
+    fireEvent.click(within(picker).getByRole('button', { name: 'Retry' }));
+    expect(await within(picker).findByRole('button', { name: 'Open folder films' })).toBeInTheDocument();
+  });
+
+  it('needs a container first', async () => {
+    renderView();
+    await screen.findByText('/shop');
+    fireEvent.click(screen.getByRole('button', { name: 'Add export' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add NFS export' });
+    expect(within(dialog).getByRole('button', { name: 'Choose...' })).toBeDisabled();
+  });
+});
+
 describe('deleting an export', () => {
   it('asks with the exact copy, then deletes it and says so', async () => {
     const seen = [];
@@ -521,7 +619,7 @@ const SETTINGS = {
     MaxConnections: 1024,
     MaxIoBytes: 1048576,
   },
-  Files: { EnforceModeBits: true },
+  Files: { EnforceModeBits: true, MaxLinkCount: 65000, MaxSymlinkDepth: 40 },
 };
 
 describe('NFS settings', () => {
@@ -533,6 +631,51 @@ describe('NFS settings', () => {
       MaxIoBytes: { code: 'settings.storageErrors.min', params: { min: 65536 } },
       TrustedProxies: { code: 'exports.clientNetworkInvalid', params: { value: 'proxy' } },
     });
+  });
+
+  it('sends the link limits, checks their bounds, and leaves them out for an older node', () => {
+    const draft = toNfsDraft(SETTINGS);
+    expect(nfsUpdate(SETTINGS, { ...draft, MaxLinkCount: '1000', MaxSymlinkDepth: '8' })).toEqual({ FilesMaxLinkCount: 1000, FilesMaxSymlinkDepth: 8 });
+    expect(validateNfsDraft({ ...draft, MaxLinkCount: '1', MaxSymlinkDepth: '256' }, SETTINGS)).toEqual({
+      MaxLinkCount: { code: 'settings.storageErrors.min', params: { min: 2 } },
+      MaxSymlinkDepth: { code: 'settings.storageErrors.max', params: { max: 255 } },
+    });
+    const older = { ...SETTINGS, Files: { EnforceModeBits: true } };
+    expect(validateNfsDraft(toNfsDraft(older), older)).toEqual({});
+    expect(nfsUpdate(older, toNfsDraft(older))).toEqual({});
+  });
+
+  it('sends the hostname and the PROXY header timeout, and takes an empty hostname as every address', () => {
+    const draft = toNfsDraft(SETTINGS);
+    expect(draft).toMatchObject({ Hostname: '*', ProxyHeaderTimeoutMs: '5000' });
+    expect(nfsUpdate(SETTINGS, { ...draft, Hostname: ' ' })).toEqual({});
+    expect(nfsUpdate(SETTINGS, { ...draft, Hostname: ' 10.0.4.2 ', ProxyHeaderTimeoutMs: '2500' })).toEqual({ NfsHostname: '10.0.4.2', NfsProxyProtocolHeaderTimeoutMs: 2500 });
+    const bound = { ...SETTINGS, Nfs: { ...SETTINGS.Nfs, Hostname: '10.0.4.2' } };
+    expect(nfsUpdate(bound, { ...toNfsDraft(bound), Hostname: '' })).toEqual({ NfsHostname: '*' });
+    expect(validateNfsDraft({ ...draft, ProxyHeaderTimeoutMs: '99' }, SETTINGS)).toEqual({ ProxyHeaderTimeoutMs: { code: 'settings.storageErrors.min', params: { min: 100 } } });
+    expect(validateNfsDraft({ ...draft, ProxyHeaderTimeoutMs: '60001' }, SETTINGS)).toEqual({ ProxyHeaderTimeoutMs: { code: 'settings.storageErrors.max', params: { max: 60000 } } });
+  });
+
+  it('edits the hostname and the PROXY header timeout, and only says how the file handle secret is set', async () => {
+    const updateServerSettings = vi.fn(async () => ({ ...SETTINGS, AppliedLive: [], RestartRequired: ['Nfs.Hostname', 'Nfs.ProxyProtocol.HeaderTimeoutMs'] }));
+    render(
+      <AppContext.Provider value={{ client: { updateServerSettings }, notify: vi.fn(), mode: 'Durable' }}>
+        <MemoryRouter>
+          <NfsSettings settings={SETTINGS} />
+        </MemoryRouter>
+      </AppContext.Provider>,
+    );
+    const hostname = screen.getByLabelText(/^Listens on/);
+    const timeout = screen.getByLabelText(/^PROXY header timeout/);
+    expect(hostname.closest('.form-field')).toHaveTextContent('Needs restart');
+    expect(timeout.closest('.form-field')).toHaveTextContent('Needs restart');
+    fireEvent.change(hostname, { target: { value: 'files.example' } });
+    fireEvent.change(timeout, { target: { value: '750' } });
+    expect(screen.getByText(/It can be set only with PEPPERX_NFS_FILE_HANDLE_SECRET/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/secret/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateServerSettings).toHaveBeenCalledWith({ NfsHostname: 'files.example', NfsProxyProtocolHeaderTimeoutMs: 750 }));
+    expect(await screen.findByText(/Nfs.Hostname, Nfs.ProxyProtocol.HeaderTimeoutMs/)).toBeInTheDocument();
   });
 
   it('shows each field with its Live or Restart badge and saves through the settings PUT', async () => {

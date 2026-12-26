@@ -10,6 +10,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -21,7 +22,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
         private const string _UniqueViolation = "23505";
         private const string _DeadlockDetected = "40P01";
-        private const string _EntryColumns = "e.entry_id, e.object_id, e.name, e.kind, e.symlink_target";
+        // A FIFO, device, or socket is an entry of a file; its object's content type says which (SpecialFiles, FP6.7).
+        private const string _EntryColumns = "e.entry_id, e.object_id, e.name, COALESCE((SELECT CASE split_part(x.content_type, ';', 1) " +
+            "WHEN '" + SpecialFiles.FifoContentType + "' THEN 5 WHEN '" + SpecialFiles.CharacterDeviceContentType + "' THEN 6 WHEN '" + SpecialFiles.BlockDeviceContentType + "' THEN 7 " +
+            "WHEN '" + SpecialFiles.SocketContentType + "' THEN 8 END FROM extents x WHERE e.kind = 1 AND x.object_id = e.object_id AND x.state = 'Active' " +
+            "AND x.size_bytes = 0 AND x.content_type LIKE 'inode/%' LIMIT 1), e.kind)::smallint, e.symlink_target";
+        private const string _FolderId = "(SELECT f.object_id FROM entries f WHERE f.entry_id = pepperx_entry_at(@cid, @key || '\\x2f'::bytea))";
+        private const string _RootId = "(SELECT root_object_id FROM containers WHERE id = @cid)";
         private readonly NpgsqlDataSource _DataSource;
 
         private const string _RootColumns = "mode, uid, gid, dos_attributes, accessed_utc, modified_utc, changed_utc, change_counter";
@@ -76,9 +83,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (path == null) throw new ArgumentNullException(nameof(path));
-            string folder = path.Length == 0
-                ? "(SELECT root_object_id FROM containers WHERE id = @cid)"
-                : "(SELECT f.object_id FROM entries f WHERE f.entry_id = pepperx_entry_at(@cid, @key || '\\x2f'::bytea))";
+            string folder = path.Length == 0 ? _RootId : _FolderId;
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "SELECT EXISTS (SELECT 1 FROM entries c WHERE c.container_id = @cid AND c.parent_id = " + folder + " AND NOT c.is_marker);"))
             {
@@ -96,13 +101,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
             try
             {
-                await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_link(@cid, @src, @dst);"))
+                // In a job the link is a record's write: the job's progress is saved with it.
+                return Convert.ToInt64(await ScalarAsync("SELECT pepperx_fs_link(@cid, @src, @dst);", cmd =>
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
                     cmd.Parameters.Add(PostgresqlKeys.Param("dst", targetPath));
-                    return Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false));
-                }
+                }, Jobs.JobFence.CommitAsync, token).ConfigureAwait(false), CultureInfo.InvariantCulture);
             }
             catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
             {
@@ -115,12 +120,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (path == null) throw new ArgumentNullException(nameof(path));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_unlink_name(@cid, @key);"))
+            return (bool)(await ScalarAsync("SELECT pepperx_fs_unlink_name(@cid, @key);", cmd =>
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
-                return (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
-            }
+            }, (connection, tx, ct) => Jobs.JobFence.CheckAsync(connection, tx, ct), token).ConfigureAwait(false))!;
         }
 
         /// <inheritdoc />
@@ -250,6 +254,69 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<List<FsEntry>> ReadNamesAsync(string containerId, string path, string? afterName, string? prefix, long skip, int maxResults, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            if (skip < 0) throw new ArgumentOutOfRangeException(nameof(skip));
+            if (maxResults < 1) throw new ArgumentOutOfRangeException(nameof(maxResults));
+            List<FsEntry> names = new List<FsEntry>();
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand())
+            {
+                string where = WhereNames(cmd, containerId, path, prefix);
+                if (afterName != null)
+                {
+                    where += " AND e.name > @after";
+                    cmd.Parameters.Add(PostgresqlKeys.Param("after", afterName));
+                }
+                cmd.CommandText = "SELECT " + _EntryColumns + " FROM entries e WHERE " + where + " ORDER BY e.name OFFSET @skip LIMIT @limit;";
+                cmd.Parameters.AddWithValue("skip", skip);
+                cmd.Parameters.AddWithValue("limit", maxResults);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        string name = RedisKeyCodec.Decode(reader.GetFieldValue<byte[]>(2));
+                        names.Add(ReadEntry(reader, path.Length == 0 ? name : path + "/" + name));
+                    }
+                }
+            }
+            return names;
+        }
+
+        /// <inheritdoc />
+        public async Task<FsEntryCount> CountNamesAsync(string containerId, string path, string? prefix, string? afterName, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand())
+            {
+                string where = WhereNames(cmd, containerId, path, prefix);
+                cmd.CommandText = "SELECT count(*), " + (afterName != null ? "count(*) FILTER (WHERE e.name > @after)" : "count(*)") + " FROM entries e WHERE " + where + ";";
+                if (afterName != null) cmd.Parameters.Add(PostgresqlKeys.Param("after", afterName));
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    await reader.ReadAsync(token).ConfigureAwait(false);
+                    return new FsEntryCount { Total = reader.GetInt64(0), After = reader.GetInt64(1) };
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<string> SpellingOfAsync(string containerId, string path, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            if (path.Length == 0) return path;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_spelling(@cid, @key);"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
+                return RedisKeyCodec.Decode((byte[])(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!);
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<EnumerationResult<FsEntry>> ReadDirectoryAsync(string containerId, string path, string? continuationToken, int maxResults, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
@@ -258,9 +325,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             long after = 0;
             if (!String.IsNullOrEmpty(continuationToken) && !Int64.TryParse(continuationToken, NumberStyles.None, CultureInfo.InvariantCulture, out after))
                 throw new ArgumentException("The continuation token is not one this listing returned.");
-            string folder = path.Length == 0
-                ? "(SELECT root_object_id FROM containers WHERE id = @cid)"
-                : "(SELECT f.object_id FROM entries f WHERE f.entry_id = pepperx_entry_at(@cid, @key || '\\x2f'::bytea))";
+            string folder = path.Length == 0 ? _RootId : _FolderId;
             EnumerationResult<FsEntry> result = new EnumerationResult<FsEntry> { MaxResults = maxResults };
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "SELECT " + _EntryColumns + " FROM entries e WHERE e.parent_id = " + folder + " AND NOT e.is_marker AND e.entry_id > @after " +
@@ -399,11 +464,65 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
                 "INSERT INTO fs_root_attributes AS r (container_id, modified_utc, changed_utc, change_counter) SELECT c.id, @now, @now, 1 FROM containers c WHERE c.id = @cid " +
-                "ON CONFLICT (container_id) DO UPDATE SET modified_utc = GREATEST(r.modified_utc, @now), changed_utc = GREATEST(r.changed_utc, @now), change_counter = r.change_counter + 1;"))
+                "ON CONFLICT (container_id) DO UPDATE SET modified_utc = @now, changed_utc = GREATEST(r.changed_utc + interval '1 microsecond', @now), change_counter = r.change_counter + 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task TouchFoldersAsync(string containerId, IReadOnlyCollection<string> folders, bool chain, DateTime nowUtc, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (folders == null) throw new ArgumentNullException(nameof(folders));
+            if (folders.Count == 0) return;
+            byte[][] keys = new byte[folders.Count][];
+            int index = 0;
+            foreach (string folder in folders) keys[index++] = RedisKeyCodec.Encode(folder);
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_touch_folders(@cid, @folders, @chain, @now);"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(new NpgsqlParameter("folders", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bytea) { Value = keys });
+                cmd.Parameters.AddWithValue("chain", chain);
+                cmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = Utc(nowUtc) });
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<DateTime?> ReadFolderTimeAsync(string containerId, long objectId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (objectId <= 0) return null;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT GREATEST(f.changed_utc, e.created_utc) FROM entries e LEFT JOIN fs_folder_changes f ON f.entry_id = e.entry_id " +
+                "WHERE e.object_id = @oid AND e.container_id = @cid AND e.kind = 2 AND NOT e.is_marker LIMIT 1;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.AddWithValue("oid", objectId);
+                object? found = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                return found is DateTime time ? DateTime.SpecifyKind(time, DateTimeKind.Utc) : null;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<int> CountNewFoldersAsync(string containerId, string path, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            if (path.IndexOf('/') < 0) return 0;
+            // Entries made in one transaction have the same time, so a folder with the name's time was made for it.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "WITH RECURSIVE up(parent_id, created_utc, depth) AS (" +
+                "SELECT e.parent_id, e.created_utc, 0 FROM entries e WHERE e.entry_id = COALESCE(pepperx_entry_at(@cid, @key), pepperx_entry_at(@cid, @key || '\\x2f'::bytea)) " +
+                "UNION ALL SELECT p.parent_id, p.created_utc, up.depth + 1 FROM up JOIN entries p ON p.object_id = up.parent_id AND p.container_id = @cid " +
+                "AND p.kind = 2 AND NOT p.is_marker WHERE p.created_utc = up.created_utc) SELECT COALESCE(max(depth), 0) FROM up;"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
+                return Convert.ToInt32(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false), CultureInfo.InvariantCulture);
             }
         }
 
@@ -434,6 +553,52 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 
 
         #region Private-Methods
+
+        // One function call. In a job's step it runs in a transaction that checks the job's lease (or saves its progress) before the commit.
+        private async Task<object?> ScalarAsync(string sql, Action<NpgsqlCommand> bind, Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task> fence, CancellationToken token)
+        {
+            if (Jobs.JobFence.Current == null)
+            {
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
+                {
+                    bind(cmd);
+                    return await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                }
+            }
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                object? value;
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(sql, connection, tx))
+                {
+                    bind(cmd);
+                    value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
+                }
+                await fence(connection, tx, token).ConfigureAwait(false);
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                return value;
+            }
+        }
+
+        // The live names of a folder, those with a prefix when one is given; adds the parameters.
+        private static string WhereNames(NpgsqlCommand cmd, string containerId, string path, string? prefix)
+        {
+            string where = "e.container_id = @cid AND e.parent_id = " + (path.Length == 0 ? _RootId : _FolderId) + " AND NOT e.is_marker";
+            cmd.Parameters.AddWithValue("cid", containerId);
+            if (path.Length > 0) cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
+            if (String.IsNullOrEmpty(prefix)) return where;
+            where += " AND e.name >= @from";
+            cmd.Parameters.Add(PostgresqlKeys.Param("from", prefix));
+            // The first name after every name with the prefix: its last byte that can grow, one larger.
+            byte[] end = RedisKeyCodec.Encode(prefix);
+            int last = end.Length - 1;
+            while (last >= 0 && end[last] == Byte.MaxValue) last--;
+            if (last < 0) return where;
+            end = end.AsSpan(0, last + 1).ToArray();
+            end[last]++;
+            cmd.Parameters.Add(new NpgsqlParameter("until", NpgsqlTypes.NpgsqlDbType.Bytea) { Value = end });
+            return where + " AND e.name < @until";
+        }
 
         private static FsRootAttributes ReadRoot(NpgsqlDataReader reader)
         {

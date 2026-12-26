@@ -84,6 +84,18 @@ namespace PepperX.Warden.Core.Models
         public long? PosixGid { get; set; } = null;
 
         /// <summary>
+        /// The NT hash of the user's SMB password, encrypted with <c>Auth.SecretEncryptionKey</c> (FILE_PROTOCOLS_PLAN.md
+        /// FP10.2a), or null when none is set. The hash is as good as the password over SMB. Never serialized.
+        /// </summary>
+        [JsonIgnore]
+        public string? SmbPasswordEncrypted { get; set; } = null;
+
+        /// <summary>
+        /// When the user's SMB password was set, UTC. Null when the user has none and cannot sign in over SMB with one.
+        /// </summary>
+        public DateTime? SmbPasswordSetUtc { get; set; } = null;
+
+        /// <summary>
         /// Creation time (UTC).
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;

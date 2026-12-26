@@ -9,5 +9,10 @@ namespace PepperX.Warden.Core.Requests
         /// NFS settings, or null to keep them.
         /// </summary>
         public NfsTenantSettingsRequest? Nfs { get; set; } = null;
+
+        /// <summary>
+        /// SMB settings, or null to keep them.
+        /// </summary>
+        public SmbTenantSettingsRequest? Smb { get; set; } = null;
     }
 }

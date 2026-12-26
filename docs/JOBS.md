@@ -221,6 +221,8 @@ however long nothing comes, and `Degraded` from a failure until it works again.
 | `storage.plan`, `storage.work`, `storage.renew` | fixed; events; fixed | Plan and carry out data protection jobs, and renew their leases |
 | `storage.shard-delete`, `storage.health` | events; 30 seconds | Start shard deletes; refresh the storage health metrics |
 | `events.sender`, `events.listener` | events | Object events between controllers |
+| `files.folder-times` | events | Moves the times of folders whose names the object protocols change |
+| `smb.change-feed` | events | Tells SMB clients that watch folders of changes made elsewhere. Only while SMB is used |
 | `pubsub.sender`, `pubsub.listener`, `blocking.sender`, `blocking.listener`, `scripts.listener`, `resp.keyspace-notifier` | events | RESP messages, wake-ups, scripts, and notifications between controllers |
 | `blocking.poll` | fixed | Looks again for waiting commands whose wake-up was lost |
 | `memory.active-expiry`, `memory.evictor` | `Storage.Memory.ActiveExpiryIntervalMs`; events | Memory mode: remove expired keys, and make room |

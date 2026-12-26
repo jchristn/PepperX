@@ -387,8 +387,15 @@ configuration) on the containers that grow.
 |---|---|---|
 | `pepperx_events_published` | counter | `pepperx_operation` (event type: `Written`, `Modified`, `MetadataUpdated`, `Deleted`, `ExpiryChanged`, `Expired`, `BackupCreated`, `BackupDeleted`, `BackupRestored`, `Renamed`, and the snapshot and clone events) |
 | `pepperx_events_delivered` | counter | none; events handed to a subscriber on this controller |
-| `pepperx_events_dropped` | counter | `pepperx_reason` (`publish_queue_full`, `publish_failed`, `subscriber_overflow`) |
+| `pepperx_events_dropped` | counter | `pepperx_reason` (`publish_queue_full`, `publish_failed`, `subscriber_overflow`; `change_feed_full`, `folder_times_full`, `folder_times_failed` for the file protocols' use of events) |
 | `pepperx_events_subscriptions` | up-down counter | none; active subscriptions on this controller |
+
+File protocols (NFS and SMB clients that hold a listing):
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_files_folder_times` | counter | none; folders whose times moved because S3, REST, RESP, WebSockets, or MCP added or removed a name in them |
+| `pepperx_files_smb_notifications` | counter | none; changes made outside SMB, through another share, or on another controller that were reported to SMB clients |
 
 #### RESP pub/sub and blocking commands
 | Metric | Type | Labels |

@@ -70,6 +70,24 @@ namespace PepperX.Core.Models
         /// </summary>
         public ValueTypeEnum? ValueType { get; set; } = null;
 
+        /// <summary>
+        /// Major number of a character or block device; null for every other kind.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? DeviceMajor { get; set; } = null;
+
+        /// <summary>
+        /// Minor number of a character or block device; null for every other kind.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? DeviceMinor { get; set; } = null;
+
+        /// <summary>
+        /// Number of names in a folder; null for every other kind.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public long? EntryCount { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

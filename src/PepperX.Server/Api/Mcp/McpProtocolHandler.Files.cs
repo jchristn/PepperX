@@ -61,7 +61,7 @@ namespace PepperX.Server.Api.Mcp
                 if (count < 0) return Err("count must be zero or greater.");
                 count = Math.Min(count, _Settings.MaxInlineBytes);
                 FileResolution file = await files.ResolveAsync(container, TrimPath(RequireArg(a.Path, "path")), true, ct).ConfigureAwait(false);
-                FileDataRead read = await files.ReadDataAsync(container, file.Object.ObjectId, offset, (int)count, ct).ConfigureAwait(false);
+                FileDataRead read = await files.ReadDataAsync(container, file.Object.ObjectId, offset, (int)count, ct, String.Empty).ConfigureAwait(false);
                 string? text = encoding == _EncodingBase64 ? null : Utf8OrNull(read.Data);
                 if (encoding == _EncodingText && text == null) return Err("The bytes are not valid UTF-8; read them with encoding base64.");
                 Dictionary<string, object?> result = new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -99,11 +99,11 @@ namespace PepperX.Server.Api.Mcp
 
                 long objectId = await FileIdForWriteAsync(files, container, path, a.CreateParents, a.Mode, ct).ConfigureAwait(false);
                 long at = a.Offset ?? 0;
-                FileWriteResult written = await files.WriteDataAsync(container, objectId, at, data, true, null, ct).ConfigureAwait(false);
+                FileWriteResult written = await files.WriteDataAsync(container, objectId, at, data, true, null, ct, String.Empty).ConfigureAwait(false);
                 if (!a.Offset.HasValue && written.SizeBytes > data.LongLength)
                 {
                     // Replacing the whole file: what lay past the new content goes.
-                    await files.UpdateAttributesAsync(container, objectId, new FileAttributesUpdate { SizeBytes = data.LongLength }, null, ct).ConfigureAwait(false);
+                    await files.UpdateAttributesAsync(container, objectId, new FileAttributesUpdate { SizeBytes = data.LongLength }, null, ct, String.Empty).ConfigureAwait(false);
                 }
                 return Ok(await files.ReadObjectAsync(container, objectId, ct).ConfigureAwait(false));
             });

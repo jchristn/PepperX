@@ -267,8 +267,17 @@ namespace PepperX.Core.Database.Postgresql
                 // FILE_PROTOCOLS_PLAN.md FP3.12. New table only: the container root folder's attributes, so its times move like any folder's.
                 new SchemaMigration(PostgresqlRootAttributesSchema.MigrationVersion, "Container root folder attributes", PostgresqlRootAttributesSchema.Migration()),
 
+                // FILE_PROTOCOLS_PLAN.md FP12.2. A new table and a function: the times of folders when any protocol changes the names in them.
+                new SchemaMigration(PostgresqlFolderTimesSchema.MigrationVersion, "Folder times for changes made by every protocol", PostgresqlFolderTimesSchema.Migration()),
+
                 // FILE_PROTOCOLS_PLAN.md FP27. Additive: a rerun flag on jobs, and an index for the clones that still read a snapshot.
-                new SchemaMigration(PostgresqlFeatureJobSchema.MigrationVersion, "Background work as jobs: reruns, and snapshots kept by open clones", PostgresqlFeatureJobSchema.Migration())
+                new SchemaMigration(PostgresqlFeatureJobSchema.MigrationVersion, "Background work as jobs: reruns, and snapshots kept by open clones", PostgresqlFeatureJobSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP4.9. A nullable column: the metadata object of a version without a file of its own. Moves no data.
+                new SchemaMigration(PostgresqlMetadataObjectSchema.MigrationVersion, "Metadata object of inline and multi-piece versions", PostgresqlMetadataObjectSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP6.7. A function: names in any case. Moves no data.
+                new SchemaMigration(PostgresqlDirectorySchema.MigrationVersion, "Case-insensitive names in the filesystem API", PostgresqlDirectorySchema.Migration())
             };
         }
 

@@ -242,6 +242,8 @@ namespace PepperX.Core.Settings
             settings.Files.RenameWorkers = OverrideInt("PEPPERX_FILES_RENAME_WORKERS", settings.Files.RenameWorkers);
             settings.Files.DeferredDeleteIntervalSeconds = OverrideInt("PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS", settings.Files.DeferredDeleteIntervalSeconds);
             settings.Files.DeferredDeleteBatchSize = OverrideInt("PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE", settings.Files.DeferredDeleteBatchSize);
+            settings.Files.MaxSymlinkDepth = OverrideInt("PEPPERX_FILES_MAX_SYMLINK_DEPTH", settings.Files.MaxSymlinkDepth);
+            settings.Files.MaxLinkCount = OverrideLong("PEPPERX_FILES_MAX_LINK_COUNT", settings.Files.MaxLinkCount);
             settings.Files.DeferredDeleteWorkers = OverrideInt("PEPPERX_FILES_DEFERRED_DELETE_WORKERS", settings.Files.DeferredDeleteWorkers);
             settings.Jobs.LeaseSeconds = OverrideInt("PEPPERX_JOBS_LEASE_SECONDS", settings.Jobs.LeaseSeconds);
             settings.Jobs.PollMs = OverrideInt("PEPPERX_JOBS_POLL_MS", settings.Jobs.PollMs);
@@ -411,6 +413,7 @@ namespace PepperX.Core.Settings
             smb.GuestUid = OverrideStrict("PEPPERX_SMB_GUEST_UID", smb.GuestUid, 0, FilesSettings.MaxPosixId);
             smb.GuestGid = OverrideStrict("PEPPERX_SMB_GUEST_GID", smb.GuestGid, 0, FilesSettings.MaxPosixId);
             smb.MaxConnections = (int)OverrideStrict("PEPPERX_SMB_MAX_CONNECTIONS", smb.MaxConnections, 1, SmbSettings.MaxConnectionsCeiling);
+            smb.MaxCredits = (int)OverrideStrict("PEPPERX_SMB_MAX_CREDITS", smb.MaxCredits, 1, SmbSettings.MaxCreditsCeiling);
             string? accountKey = Environment.GetEnvironmentVariable("PEPPERX_SMB_ACCOUNT_KEY");
             if (!String.IsNullOrWhiteSpace(accountKey)) smb.AccountKey = accountKey.Trim();
 

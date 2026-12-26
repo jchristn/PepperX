@@ -2407,7 +2407,22 @@
     "mode": "Modo",
     "owner": "Propietario (uid)",
     "group": "Grupo (gid)",
-    "modified": "Modificado"
+    "modified": "Modificado",
+    "linkCount": "Enlaces",
+    "changeCounter": "Contador de cambios",
+    "accessed": "Último acceso",
+    "changed": "Último cambio de contenido o atributos",
+    "created": "Creado por primera vez",
+    "windowsAttributes": "Atributos de Windows",
+    "windows": {
+      "ReadOnly": "Solo lectura",
+      "Hidden": "Oculto",
+      "System": "Sistema",
+      "Archive": "Archivo",
+      "Temporary": "Temporal",
+      "Offline": "Sin conexión",
+      "NotContentIndexed": "Sin indexar"
+    }
   },
   "jobs": {
     "title": "Trabajos",

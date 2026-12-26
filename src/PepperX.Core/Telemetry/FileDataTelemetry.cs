@@ -15,10 +15,13 @@ namespace PepperX.Core.Telemetry
     /// <item><c>pepperx.files.compactions</c> (counter; <c>pepperx.status</c> ok, conflict, error): compaction attempts</item>
     /// <item><c>pepperx.files.writeback_bytes</c> (By, gauge): dirty bytes in this controller's write-back buffer</item>
     /// <item><c>pepperx.files.writeback_age</c> (ms, gauge): age of the oldest dirty byte in the buffer</item>
+    /// <item><c>pepperx.files.writes_refused</c> (counter): writes refused because the write-back buffer was full and could not be flushed</item>
     /// <item><c>pepperx.files.deferred_deletes</c> (counter): objects whose last name went while a file client held them open (F26)</item>
     /// <item><c>pepperx.files.deferred_freed</c> (counter; <c>pepperx.reason</c> close, reaper, container): unlinked objects freed</item>
     /// <item><c>pepperx.files.deferred_freed_bytes</c> (By, counter): bytes those objects held</item>
     /// <item><c>pepperx.files.deferred_pending</c> (gauge): unlinked objects waiting for their last close, cluster-wide, as this controller's reaper last counted them</item>
+    /// <item><c>pepperx.files.folder_times</c> (counter): folders whose times moved because an object protocol added or removed a name in them (FP12.2)</item>
+    /// <item><c>pepperx.files.smb_notifications</c> (counter): changes made outside SMB, or through another share or controller, reported to SMB clients that watch folders (FP12.1)</item>
     /// </list>
     /// Write amplification is <c>extent_bytes</c> over <c>client_bytes</c>. Labels carry no paths or object IDs. Safe from any
     /// thread.
@@ -42,12 +45,19 @@ namespace PepperX.Core.Telemetry
         private static readonly Counter<long> _Compactions = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.files.compactions", null, "Compaction attempts by outcome.");
 
+        private static readonly Counter<long> _WritesRefused = PepperXTelemetry.Meter.CreateCounter<long>(
+            "pepperx.files.writes_refused", null, "Writes refused because the write-back buffer was full.");
         private static readonly Counter<long> _Deferred = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.files.deferred_deletes", null, "Objects whose last name went while a file client held them open.");
         private static readonly Counter<long> _DeferredFreed = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.files.deferred_freed", null, "Unlinked objects freed, by reason.");
         private static readonly Counter<long> _DeferredFreedBytes = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.files.deferred_freed_bytes", "By", "Bytes held by unlinked objects when they were freed.");
+
+        private static readonly Counter<long> _FolderTimes = PepperXTelemetry.Meter.CreateCounter<long>(
+            "pepperx.files.folder_times", null, "Folders whose times moved because an object protocol changed the names in them.");
+        private static readonly Counter<long> _SmbNotifications = PepperXTelemetry.Meter.CreateCounter<long>(
+            "pepperx.files.smb_notifications", null, "Changes made elsewhere that were reported to SMB clients that watch folders.");
 
         private static long _DeferredPending = 0;
         private static long _WriteBackBytes = 0;
@@ -67,6 +77,23 @@ namespace PepperX.Core.Telemetry
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// Record folders whose times moved after a change by an object protocol.
+        /// </summary>
+        /// <param name="folders">Folders.</param>
+        public static void RecordFolderTimes(int folders)
+        {
+            if (folders > 0) _FolderTimes.Add(folders);
+        }
+
+        /// <summary>
+        /// Record a change reported to SMB clients that watch folders.
+        /// </summary>
+        public static void RecordSmbNotification()
+        {
+            _SmbNotifications.Add(1);
+        }
 
         /// <summary>
         /// Record bytes a file client wrote.
@@ -93,6 +120,14 @@ namespace PepperX.Core.Telemetry
         public static void RecordFlush(string trigger)
         {
             _Flushes.Add(1, new TagList { { TagTrigger, trigger } });
+        }
+
+        /// <summary>
+        /// Record a write refused because the write-back buffer was full and could not be flushed.
+        /// </summary>
+        public static void RecordWriteRefused()
+        {
+            _WritesRefused.Add(1);
         }
 
         /// <summary>

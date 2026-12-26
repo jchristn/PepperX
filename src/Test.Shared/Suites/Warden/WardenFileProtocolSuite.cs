@@ -35,7 +35,9 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "PosixIds", p + ": users and credentials get per-tenant POSIX ids on create (a user its own group, a credential its owner's), administrators set them within range and without clashes, older records get them on first use, and concurrent allocation keeps one", _ => PosixIdsAsync()),
                     new TestCaseDescriptor(_SuiteId, "ClientCertificates", p + ": a tenant administrator registers client certificates on credentials (certificate only, pinned by thumbprint, unique in the system, not expired), renames, disables, and removes them, each audited; a system administrator's credential is out of reach; a credential's delete takes its certificates", _ => ClientCertificatesAsync()),
                     new TestCaseDescriptor(_SuiteId, "KerberosRealms", p + ": a tenant registers a realm no other tenant has, stores a keytab with an AES nfs/ key (encrypted, never returned), maps principals explicitly or by rule, and resolution refuses unknown, disabled, and unmapped principals; each change is audited", _ => KerberosRealmsAsync()),
-                    new TestCaseDescriptor(_SuiteId, "SystemLimits", p + ": a method the system does not allow cannot be turned on, and one it stops allowing stops being in force without losing the tenant's choice", _ => SystemLimitsAsync())
+                    new TestCaseDescriptor(_SuiteId, "SystemLimits", p + ": a method the system does not allow cannot be turned on, and one it stops allowing stops being in force without losing the tenant's choice", _ => SystemLimitsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "SmbSettings", p + ": SMB starts off with encryption required; it needs a method the system allows, Kerberos is refused while Warden cannot accept it, NFS settings are untouched, and a method the system stops allowing stops being in force", _ => SmbSettingsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "SmbPasswords", p + ": administrators set, replace, and remove a user's SMB password (12 to 256 characters, not the login password); it is never returned, is stored encrypted, each change is audited, and other tenants' users are out of reach", _ => SmbPasswordsAsync())
                 });
         }
 
@@ -301,6 +303,88 @@ namespace Test.Shared.Suites.Warden
         private static string Json(object value)
         {
             return System.Text.Json.JsonSerializer.Serialize(value);
+        }
+
+        private static async Task SmbSettingsAsync()
+        {
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+            {
+                string a = await f.CreateTenantAsync("smb-settings").ConfigureAwait(false);
+                await f.CreateUserAsync(a, "admin@smb.test", false, true).ConfigureAwait(false);
+                Dictionary<string, string> admin = await f.LoginAsync(a, "admin@smb.test").ConfigureAwait(false);
+                string path = "/v1.0/tenants/" + a + "/file-protocols";
+                ManagementAnswer initial = await f.ExpectAsync(HttpMethod.Get, path, admin, null, 200, "read").ConfigureAwait(false);
+                Check.False(initial.Json.GetProperty("smb").GetProperty("enabled").GetBoolean(), "SMB starts off");
+                Check.Equal("required", initial.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption starts required");
+                Check.Equal(2, initial.Json.GetProperty("system").GetProperty("allowedSmbMethods").GetArrayLength(), "access keys and SMB passwords are allowed");
+                Check.False(initial.Json.GetProperty("system").GetProperty("smbKerberosAvailable").GetBoolean(), "Kerberos is not available");
+
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true}}", 400, "SMB cannot be enabled without a method").ConfigureAwait(false);
+                ManagementAnswer kerberos = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"kerberos\":true}}", 400, "Kerberos cannot be turned on").ConfigureAwait(false);
+                Check.True(kerberos.Text.Contains("Kerberos over SMB", StringComparison.Ordinal), "the refusal says why: " + kerberos.Text);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"encryption\":\"maybe\"}}", 400, "an unknown encryption policy").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"nfs\":{\"enabled\":true,\"tls\":\"allowed\"}}", 200, "NFS").ConfigureAwait(false);
+                ManagementAnswer on = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"accessKey\":true,\"encryption\":\"preferred\"}}", 200, "SMB with access keys").ConfigureAwait(false);
+                Check.True(on.Json.GetProperty("nfs").GetProperty("enabled").GetBoolean(), "NFS stays as it was");
+                Check.True(on.Json.GetProperty("smb").GetProperty("accessKey").GetBoolean(), "access keys");
+                Check.Equal("preferred", on.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption");
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"accessKey\":false}}", 400, "the last method cannot be turned off alone").ConfigureAwait(false);
+                Check.True((await f.Server.FileProtocols!.SmbInForceAsync(a).ConfigureAwait(false)).Enabled, "in force");
+
+                f.Settings.Files.AllowedSmbMethods = new List<SmbAuthMethodEnum> { SmbAuthMethodEnum.Password };
+                Check.False((await f.Server.FileProtocols.SmbInForceAsync(a).ConfigureAwait(false)).Enabled, "off when the system stops allowing its only method");
+                ManagementAnswer kept = await f.ExpectAsync(HttpMethod.Get, path, admin, null, 200, "read").ConfigureAwait(false);
+                Check.True(kept.Json.GetProperty("smb").GetProperty("accessKey").GetBoolean(), "the tenant's choice is kept");
+                Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.FileProtocolsUpdated, 2).ConfigureAwait(false), "both changes are audited");
+            }
+        }
+
+        private static async Task SmbPasswordsAsync()
+        {
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+            {
+                string a = await f.CreateTenantAsync("smb-pw-a").ConfigureAwait(false);
+                string b = await f.CreateTenantAsync("smb-pw-b").ConfigureAwait(false);
+                await f.CreateUserAsync(a, "admin@smb.test", false, true).ConfigureAwait(false);
+                string member = await f.CreateUserAsync(a, "member@smb.test").ConfigureAwait(false);
+                string foreign = await f.CreateUserAsync(b, "bob@smb.test").ConfigureAwait(false);
+                await f.AssignAsync(a, member, "TenantMember").ConfigureAwait(false);
+                Dictionary<string, string> admin = await f.LoginAsync(a, "admin@smb.test").ConfigureAwait(false);
+                Dictionary<string, string> memberHeaders = await f.LoginAsync(a, "member@smb.test").ConfigureAwait(false);
+                string path = "/v1.0/tenants/" + a + "/users/" + member + "/smb-password";
+                const string secret = "Sm8-Password-Of-Its-Own";
+
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"password\":\"short\"}", 400, "too short").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{}", 400, "none").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"password\":\"" + new string('x', 257) + "\"}", 400, "too long").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"password\":\"" + WardenManagementFixture.Password + "\"}", 400, "the login password").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, memberHeaders, "{\"password\":\"" + secret + "\"}", 403, "a member").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + a + "/users/" + foreign + "/smb-password", admin, "{\"password\":\"" + secret + "\"}", 404, "a user of another tenant").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + b + "/users/" + foreign + "/smb-password", admin, "{\"password\":\"" + secret + "\"}", 404, "through its own tenant").ConfigureAwait(false);
+
+                ManagementAnswer set = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"password\":\"" + secret + "\"}", 200, "set").ConfigureAwait(false);
+                Check.False(String.IsNullOrEmpty(set.Get("smbPasswordSetUtc")), "the answer says when it was set");
+                ManagementAnswer read = await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/" + a + "/users/" + member, admin, null, 200, "read").ConfigureAwait(false);
+                User stored = (await f.Server.Database!.Users.ReadAsync(a, member).ConfigureAwait(false))!;
+                foreach (string text in new[] { set.Text, read.Text })
+                {
+                    Check.False(text.Contains(secret, StringComparison.Ordinal) || text.Contains(stored.SmbPasswordEncrypted!, StringComparison.Ordinal) || text.Contains("smbPasswordEncrypted", StringComparison.OrdinalIgnoreCase), "neither the password nor its stored form is returned");
+                }
+
+                string hash = Convert.ToHexString(OpenCIFS.Server.OpenCifsServerCredential.ComputeNtHash(secret));
+                Check.False(stored.SmbPasswordEncrypted!.Contains(hash, StringComparison.OrdinalIgnoreCase), "the hash is encrypted at rest");
+                await f.LoginAsync(a, "member@smb.test").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"password\":\"" + secret + "-2\"}", 200, "replaced").ConfigureAwait(false);
+                Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.SmbPasswordSet, 2).ConfigureAwait(false), "each set is audited");
+                await f.ExpectAsync(HttpMethod.Delete, path, admin, null, 204, "removed").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Delete, path, admin, null, 204, "removing again changes nothing").ConfigureAwait(false);
+                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.SmbPasswordRemoved, 1).ConfigureAwait(false), "one removal is audited");
+                Check.True((await f.Server.Database!.Users.ReadAsync(a, member).ConfigureAwait(false))!.SmbPasswordEncrypted == null, "gone");
+                foreach (AuditRecord record in (await f.Server.Database!.AuditRecords.EnumerateAsync(new AuditFilter { TenantId = a }, new EnumerationQuery { MaxResults = 1000 }).ConfigureAwait(false)).Objects)
+                {
+                    Check.False((record.StatusDescription + record.Details + record.DenialReason).Contains(secret, StringComparison.Ordinal), "the audit log never holds the password");
+                }
+            }
         }
 
         private static async Task SystemLimitsAsync()

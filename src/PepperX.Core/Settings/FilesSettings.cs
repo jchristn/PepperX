@@ -157,6 +157,26 @@ namespace PepperX.Core.Settings
         public const int MaxRenameWorkers = 16;
 
         /// <summary>
+        /// Default <see cref="MaxSymlinkDepth"/>, as Linux.
+        /// </summary>
+        public const int DefaultMaxSymlinkDepth = 40;
+
+        /// <summary>
+        /// Largest value <see cref="MaxSymlinkDepth"/> accepts.
+        /// </summary>
+        public const int LargestMaxSymlinkDepth = 255;
+
+        /// <summary>
+        /// Smallest value <see cref="MaxLinkCount"/> accepts.
+        /// </summary>
+        public const long SmallestMaxLinkCount = 2;
+
+        /// <summary>
+        /// Largest value <see cref="MaxLinkCount"/> accepts.
+        /// </summary>
+        public const long LargestMaxLinkCount = 4294967294L;
+
+        /// <summary>
         /// Largest value <see cref="DeferredDeleteWorkers"/> accepts.
         /// </summary>
         public const int MaxDeferredDeleteWorkers = 16;
@@ -475,6 +495,38 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Symbolic links one path may pass through (FILE_PROTOCOLS_PLAN.md FP6.7) before a resolve that follows links gives up,
+        /// so a link that points at itself ends. 1 to 255, default 40. Live.
+        /// </summary>
+        public int MaxSymlinkDepth
+        {
+            get
+            {
+                return _MaxSymlinkDepth;
+            }
+            set
+            {
+                _MaxSymlinkDepth = Math.Clamp(value, 1, LargestMaxSymlinkDepth);
+            }
+        }
+
+        /// <summary>
+        /// Most names (hard links) a file can have (FILE_PROTOCOLS_PLAN.md FP6.7); one more is refused with <c>TooManyLinks</c>.
+        /// 2 to 4294967294, default 65000. Live. Lowering it leaves the names files already have.
+        /// </summary>
+        public long MaxLinkCount
+        {
+            get
+            {
+                return _MaxLinkCount;
+            }
+            set
+            {
+                _MaxLinkCount = Math.Clamp(value, SmallestMaxLinkCount, LargestMaxLinkCount);
+            }
+        }
+
+        /// <summary>
         /// Whether controllers check POSIX mode bits for file protocol requests (F10): NFS clients with AUTH_SYS are checked
         /// against each object's owner, group, and mode, after the export's squash; root (uid 0 after squash) passes every
         /// check. Off, every request that reaches the namespace is allowed, as on a server exported with <c>no_acl</c> and
@@ -504,6 +556,8 @@ namespace PepperX.Core.Settings
         private int _DeferredDeleteBatchSize = 100;
         private int _RenameWorkers = 2;
         private int _DeferredDeleteWorkers = 1;
+        private int _MaxSymlinkDepth = DefaultMaxSymlinkDepth;
+        private long _MaxLinkCount = 65000;
 
         #endregion
 
@@ -556,6 +610,9 @@ namespace PepperX.Core.Settings
                 DeferredDeleteIntervalSeconds = _DeferredDeleteIntervalSeconds,
                 DeferredDeleteBatchSize = _DeferredDeleteBatchSize,
                 DeferredDeleteWorkers = _DeferredDeleteWorkers,
+                EntryCacheEntries = _EntryCacheEntries,
+                MaxSymlinkDepth = _MaxSymlinkDepth,
+                MaxLinkCount = _MaxLinkCount,
                 EnforceModeBits = EnforceModeBits
             };
         }

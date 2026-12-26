@@ -46,6 +46,11 @@ namespace PepperX.Core.Storage.Distributed
             }
         }
 
+        /// <summary>
+        /// Time between two passes of the planner.
+        /// </summary>
+        internal static readonly TimeSpan PassInterval = TimeSpan.FromSeconds(5);
+
         #endregion
 
         #region Private-Members
@@ -56,7 +61,6 @@ namespace PepperX.Core.Storage.Distributed
         private const int _PurgeParallelism = 16;
         private static readonly TimeSpan _Lease = TimeSpan.FromMinutes(5);
         private static readonly TimeSpan _RenewInterval = TimeSpan.FromMinutes(1);
-        private static readonly TimeSpan _PassInterval = TimeSpan.FromSeconds(5);
         private static readonly TimeSpan _IdleInterval = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan _CompareInterval = TimeSpan.FromHours(1);
         private static readonly TimeSpan _PruneInterval = TimeSpan.FromHours(1);
@@ -206,7 +210,7 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task PlanLoopAsync(CancellationToken token)
         {
-            using LivenessHandle? live = _Cluster.Liveness?.Register("storage.plan", "Plans repairs, drains, and rebalancing on the one controller that leads.", _PassInterval);
+            using LivenessHandle? live = _Cluster.Liveness?.Register("storage.plan", "Plans repairs, drains, and rebalancing on the one controller that leads.", PassInterval);
             IStorageLeadership? leadership = null;
             while (!token.IsCancellationRequested)
             {
@@ -231,7 +235,7 @@ namespace PepperX.Core.Storage.Distributed
                     live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "could not plan the storage work, trying again: " + ex.Message);
                 }
-                await PauseAsync(_PassInterval, token).ConfigureAwait(false);
+                await PauseAsync(PassInterval, token).ConfigureAwait(false);
             }
             if (leadership != null) await leadership.DisposeAsync().ConfigureAwait(false);
         }

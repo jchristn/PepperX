@@ -5,6 +5,7 @@ namespace PepperX.Core.FileState
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Server;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// <see cref="IClusterCifsStateStore"/> for Memory mode (FILE_PROTOCOLS_PLAN.md F6): the OpenCIFS
@@ -144,6 +145,21 @@ namespace PepperX.Core.FileState
         {
             // Breaks are delivered in process; nothing is queued.
             return Task.FromResult(0);
+        }
+
+        /// <inheritdoc />
+        public async Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, FileShareAccessEnum access, string clientId, CancellationToken token)
+        {
+            OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(new OpenCifsSharedFileKey(containerId, unchecked((ulong)objectId)), token).ConfigureAwait(false);
+            foreach (OpenCifsSharedOpen open in state.Opens)
+            {
+                // An open for attributes only takes no part in share modes (MS-FSA 2.1.5.1.2.2).
+                if (!open.HasReadAccess && !open.HasWriteAccess && !open.HasDeleteAccess) continue;
+                if ((open.ShareAccess & (uint)access) != 0U) continue;
+                string holder = open.ClientGuid.ToString("N");
+                if (!String.Equals(holder, clientId, StringComparison.Ordinal)) return new FileShareHolder(FileStateSql.Smb, holder);
+            }
+            return null;
         }
 
         /// <inheritdoc />

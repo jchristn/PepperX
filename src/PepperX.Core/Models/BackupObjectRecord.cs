@@ -257,6 +257,13 @@ namespace PepperX.Core.Models
         public List<BackupPieceRecord>? Pieces { get; set; } = null;
 
         /// <summary>
+        /// The freeform metadata object as UTF-8 JSON of an inline or piece-list version, which has no file whose header could
+        /// hold it (FILE_PROTOCOLS_PLAN.md FP4.9), or null (not written) otherwise.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public byte[]? MetadataObjectJson { get; set; } = null;
+
+        /// <summary>
         /// The object's other names in its container (hard links, FILE_PROTOCOLS_PLAN.md FP4.6), as full keys, in an export of
         /// format version 3 or later, or null (not written) for an object with one name. A restore of the record gives the
         /// restored object these names too, so a hard-linked file comes back as one object with every name.
@@ -351,13 +358,35 @@ namespace PepperX.Core.Models
                 Attributes = ObjectAttributes.CloneOrNull(extent.Attributes),
                 ObjectId = extent.ObjectId,
                 ContentForm = extent.ContentForm == ContentFormEnum.Extent ? null : extent.ContentForm,
-                Posix = extent.Posix?.Clone()
+                Posix = extent.Posix?.Clone(),
+                MetadataObjectJson = extent.MetadataObjectJson
             };
         }
 
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// The records of an object with several names (hard links), one for each name, each knowing the others.
+        /// </summary>
+        /// <param name="record">The object's record.</param>
+        /// <param name="names">Every name of the object.</param>
+        /// <returns>One record per name; the record itself, unchanged, when there are fewer than two names.</returns>
+        internal static List<BackupObjectRecord> ForNames(BackupObjectRecord record, IReadOnlyCollection<string> names)
+        {
+            if (names.Count < 2) return new List<BackupObjectRecord> { record };
+            List<BackupObjectRecord> records = new List<BackupObjectRecord>(names.Count);
+            foreach (string name in names)
+            {
+                BackupObjectRecord one = (BackupObjectRecord)record.MemberwiseClone();
+                one.Key = name;
+                one.Links = new List<string>(names);
+                one.Links.Remove(name);
+                records.Add(one);
+            }
+            return records;
+        }
 
         /// <summary>
         /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once a record is read.

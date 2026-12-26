@@ -148,6 +148,7 @@ namespace PepperX.Sdk.Test.Automated
                         SdkSuites.AssertEqual(expected["ExpectedKeyHex"]!.GetValue<string>(), Convert.ToHexString(actual.KeyBytes!).ToLowerInvariant(), what + "KeyBytes");
                         SdkSuites.AssertEqual(expected["ExpectedPreviousKey"]?.GetValue<string>(), actual.PreviousKey, what + "PreviousKey");
                         SdkSuites.AssertEqual(expected["Event"]!["PreviousKeyBase64"]?.GetValue<string>(), actual.PreviousKeyBase64, what + "PreviousKeyBase64");
+                        SdkSuites.AssertEqual(expected["Event"]!["ObjectId"]?.GetValue<long>(), actual.ObjectId, what + "ObjectId");
                         string? hex = actual.PreviousKeyBytes == null ? null : Convert.ToHexString(actual.PreviousKeyBytes).ToLowerInvariant();
                         SdkSuites.AssertEqual(expected["ExpectedPreviousKeyHex"]?.GetValue<string>(), hex, what + "PreviousKeyBytes");
                     }

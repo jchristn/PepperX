@@ -305,6 +305,7 @@ namespace PepperX.Core.Services
                         ContainerName = container.Name,
                         Key = key,
                         ExtentId = extent.Id,
+                        ObjectId = extent.ObjectId > 0 ? extent.ObjectId : null,
                         SizeBytes = extent.SizeBytes,
                         ExpiresUtc = extent.ExpiresUtc,
                         Version = extent.Version,
@@ -790,7 +791,7 @@ namespace PepperX.Core.Services
             }
             if (staged.Command == null)
             {
-                _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc);
+                _Events?.Publish(ObjectEventTypeEnum.Written, staged.Container.Id, staged.Container.Name, staged.Extent.Key, staged.Extent.Id, staged.Extent.SizeBytes, staged.Extent.ExpiresUtc, staged.Extent.ObjectId, staged.Created);
                 return;
             }
             if (_Events == null || !_Events.Active) return;
@@ -935,12 +936,7 @@ namespace PepperX.Core.Services
                 // object it read: without this, an INCR, a MULTI, or a script that committed meanwhile would be undone.
                 ObjectWriteCondition unchanged = ObjectWriteCondition.Current(existing.Id, existing.Version);
 
-                object? existingObject = null;
-                if (existing.HasMetadataObject)
-                {
-                    ExtentHeader oldHeader = await _Storage.For(existing).ReadHeaderAsync(existing.StorageLocation, token).ConfigureAwait(false);
-                    existingObject = oldHeader.Object;
-                }
+                object? existingObject = await MetadataObjectCodec.ReadAsync(_Storage.For(existing), existing, token).ConfigureAwait(false);
 
                 List<string> labels = NormalizeLabels(request.Labels ?? existing.Labels);
                 Dictionary<string, string> tags = request.Tags ?? existing.Tags;
@@ -1008,7 +1004,7 @@ namespace PepperX.Core.Services
                     }
 
                     PopulateCacheOnWrite(container, key, newExtent, capturedPayload, metadataObject);
-                    _Events?.Publish(ObjectEventTypeEnum.MetadataUpdated, container.Id, container.Name, key, newExtent.Id, newExtent.SizeBytes, newExtent.ExpiresUtc);
+                    _Events?.Publish(ObjectEventTypeEnum.MetadataUpdated, container.Id, container.Name, key, newExtent.Id, newExtent.SizeBytes, newExtent.ExpiresUtc, newExtent.ObjectId);
                     return BuildResponse(newExtent, true);
                 }
             }
@@ -1050,6 +1046,7 @@ namespace PepperX.Core.Services
                 ContainerName = staged.Container.Name,
                 Key = staged.Extent.Key,
                 ExtentId = staged.Extent.Id,
+                ObjectId = staged.Extent.ObjectId > 0 ? staged.Extent.ObjectId : null,
                 SizeBytes = staged.Extent.SizeBytes,
                 ValueType = ValueTypeEnum.String,
                 Command = command,
@@ -1403,7 +1400,8 @@ namespace PepperX.Core.Services
                 ExpiresUtc = extent.ExpiresUtc,
                 ValueType = extent.ValueType,
                 Version = extent.Version,
-                VersionId = extent.VersionId
+                VersionId = extent.VersionId,
+                FileAttributes = PepperX.Core.Models.FileAttributes.From(extent)
             };
         }
 

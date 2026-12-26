@@ -3,6 +3,7 @@ namespace PepperX.Warden.Core.Services
     using System;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenCIFS.Server;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
@@ -17,6 +18,21 @@ namespace PepperX.Warden.Core.Services
     /// </summary>
     public class UserService
     {
+        /// <summary>
+        /// Shortest SMB password. Longer than other minimums, because whoever records an NTLMv2 sign-in can guess at it offline.
+        /// </summary>
+        public const int MinimumSmbPasswordLength = 12;
+
+        /// <summary>
+        /// Longest SMB password.
+        /// </summary>
+        public const int MaximumSmbPasswordLength = 256;
+
+        /// <summary>
+        /// Bytes of an NT hash.
+        /// </summary>
+        public const int NtHashBytes = 16;
+
         private readonly DatabaseDriverBase _Database;
         private readonly IdentityOptions _Options;
         private readonly PasswordHash _Decoy;
@@ -134,6 +150,57 @@ namespace PepperX.Warden.Core.Services
             existing.PasswordAlgorithm = hash.Algorithm;
             await _Database.Users.UpdateAsync(existing, token).ConfigureAwait(false);
             await RevokeAllAsync(tenantId, id, "Password changed", token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Set a user's SMB password (FP10.2a). It is separate from the login password, and must differ from it, because SMB needs
+        /// the password's NT hash and the login password is kept only as PBKDF2. The hash is stored encrypted. SMB sessions
+        /// signed in with an earlier one end.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="id">User ID.</param>
+        /// <param name="password">New SMB password.</param>
+        /// <param name="secrets">Protector under <c>Auth.SecretEncryptionKey</c>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The user.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="secrets"/> is null.</exception>
+        /// <exception cref="IdentityRuleException">The user does not exist, or the password is too short, too long, or the login
+        /// password.</exception>
+        public async Task<User> SetSmbPasswordAsync(string tenantId, string id, string? password, SecretProtector secrets, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(secrets);
+            User existing = await ReadAsync(tenantId, id, token).ConfigureAwait(false);
+            if (String.IsNullOrEmpty(password) || password.Length < MinimumSmbPasswordLength || password.Length > MaximumSmbPasswordLength)
+            {
+                throw new IdentityRuleException(IdentityRuleEnum.Invalid, "The SMB password must be " + MinimumSmbPasswordLength + " to " + MaximumSmbPasswordLength + " characters.");
+            }
+
+            if (PasswordHasher.Verify(password, existing.PasswordHash, existing.PasswordSalt, existing.PasswordAlgorithm))
+            {
+                throw new IdentityRuleException(IdentityRuleEnum.Invalid, "The SMB password must differ from the user's login password.");
+            }
+
+            existing.SmbPasswordEncrypted = secrets.Protect(Convert.ToBase64String(OpenCifsServerCredential.ComputeNtHash(password)));
+            existing.SmbPasswordSetUtc = DateTime.UtcNow;
+            return IdentityRules.Found(await _Database.Users.UpdateAsync(existing, token).ConfigureAwait(false), "User");
+        }
+
+        /// <summary>
+        /// Remove a user's SMB password. SMB sessions signed in with it end.
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="id">User ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Whether the user had one.</returns>
+        /// <exception cref="IdentityRuleException">The user does not exist.</exception>
+        public async Task<bool> RemoveSmbPasswordAsync(string tenantId, string id, CancellationToken token = default)
+        {
+            User existing = await ReadAsync(tenantId, id, token).ConfigureAwait(false);
+            if (existing.SmbPasswordEncrypted == null && existing.SmbPasswordSetUtc == null) return false;
+            existing.SmbPasswordEncrypted = null;
+            existing.SmbPasswordSetUtc = null;
+            await _Database.Users.UpdateAsync(existing, token).ConfigureAwait(false);
+            return true;
         }
 
         /// <summary>

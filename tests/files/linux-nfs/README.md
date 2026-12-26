@@ -18,7 +18,7 @@ For each version, `run-inside.sh` checks:
 - Write and read.
 - Rename.
 - Symbolic link.
-- Hard link (refused in Memory mode).
+- Hard link.
 - chmod.
 - chown. NFSv3 only checks that the call is accepted (see "Known gaps" in [docs/NFS.md](../../../docs/NFS.md)).
 - Truncate.
@@ -59,6 +59,7 @@ Options:
 - `--pjd-version none` skips pjdfstest.
 - `--skip-build` skips the Lua build.
 - `--dirs`, `--jobs`, and `--timeout` work as in `../pjdfstest`.
+- `--tls-ca FILE` mounts over RPC-with-TLS (see "Over TLS").
 
 A full run takes about 6 minutes. The results directory gets:
 
@@ -69,17 +70,30 @@ A full run takes about 6 minutes. The results directory gets:
 
 The exit code is 0 when every check passed. pjdfstest failures do not change it.
 
-## Results (FP7, 2026-12-25)
+### Over TLS
 
-All 73 checks passed in Memory mode and all 73 in Durable mode (Memory refuses the hard-link check, as expected).
-pjdfstest over the NFSv4.2 mount:
+With `--tls-ca`, the export has `RequireTls` and the mounts go through `../warden-nfs/tls_relay.py`, which speaks TLS 1.3
+to the node and verifies its certificate and name with the CA file. Docker Desktop's kernel has no in-kernel TLS for
+NFS, so the relay stands in for `xprtsec=tls`. The run also checks that a cleartext mount is refused, and that a
+certificate for another name is refused.
+
+1. Make a CA, and a certificate whose subject alternative name is the node's host name.
+2. Start the node with `PEPPERX_NFS_TLS_PEM_CERTIFICATE_FILE` and `PEPPERX_NFS_TLS_PEM_PRIVATE_KEY_FILE`.
+3. Run `run.sh --network my-net --host my-pepperx --versions "4.0 4.1 4.2" --tls-ca ca.pem`.
+
+NFSv3 over TLS is covered by the `NfsNode` suite (`T-NFS-18`): its lock manager would need a second rpcbind here.
+
+## Results (FP6.7 and FP7.7, 2026-12-25)
+
+All 73 checks passed in Memory mode and all 73 in Durable mode. Over TLS (`--tls-ca`, v4.0 to v4.2, without pjdfstest)
+all 59 checks passed in each mode. pjdfstest over the NFSv4.2 mount:
 
 | Mode | Points passed | Pass rate |
 |---|---|---|
-| Memory | 4897 of 8743 | 56.0% |
+| Memory | 4949 of 8743 | 56.6% |
 | Durable | 4949 of 8743 | 56.6% |
 
-The REST shim in `../pjdfstest` passes about 54%. Most of the remaining failures come from a few causes:
+The REST shim in `../pjdfstest` passes 89.5%, because REST can make special files. Most of the remaining failures come from a few causes:
 
 - **Special files.** FIFOs, device nodes, and sockets are not supported, so mkfifo, mknod, and bind fail. Many test
   files loop over every file type, so later points in those files fail too.
@@ -88,4 +102,3 @@ The REST shim in `../pjdfstest` passes about 54%. Most of the remaining failures
   mode bits refuse (`open/06`).
 - **EPERM.** OpenNFS 0.3.1 has no way to answer NFS3ERR_PERM or NFS4ERR_PERM, so chown, chmod, and utimensat refused
   for lack of ownership return EACCES where POSIX wants EPERM (`chown/00`, `chown/07`, `chmod/07`, `utimensat/07`).
-- **Hard links in Memory mode.** Memory mode refuses them (`link/*`).

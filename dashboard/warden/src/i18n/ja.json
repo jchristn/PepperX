@@ -2407,7 +2407,22 @@
     "mode": "モード",
     "owner": "所有者 (uid)",
     "group": "グループ (gid)",
-    "modified": "更新日時"
+    "modified": "更新日時",
+    "linkCount": "リンク数",
+    "changeCounter": "変更カウンター",
+    "accessed": "アクセス日時",
+    "changed": "内容または属性の最終変更日時",
+    "created": "最初の作成日時",
+    "windowsAttributes": "Windows の属性",
+    "windows": {
+      "ReadOnly": "読み取り専用",
+      "Hidden": "隠しファイル",
+      "System": "システム",
+      "Archive": "アーカイブ",
+      "Temporary": "一時ファイル",
+      "Offline": "オフライン",
+      "NotContentIndexed": "インデックス対象外"
+    }
   },
   "jobs": {
     "title": "ジョブ",

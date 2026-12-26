@@ -85,6 +85,7 @@ namespace PepperX.Core.Services
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();
         // Requests run their own jobs; a worker only takes over what a stopped controller left, and retries.
         private const int _WorkersPerKind = 1;
+        private const string _NotLinkedField = "NotLinked";
         private const int _MaxFailedKeysNamed = 5;
         private readonly JobHostService _Jobs;
         private readonly ServiceJobHandler _CloneJobs;
@@ -745,6 +746,8 @@ namespace PepperX.Core.Services
             bool dryRun = result.DryRun;
             DateTime now = DateTime.UtcNow;
 
+            HardLinkRestorer links = new HardLinkRestorer(_Db, _Deletes, container);
+
             // Pass 1: live keys the snapshot does not hold (or holds expired) are deleted.
             string? after = null;
             while (true)
@@ -776,7 +779,9 @@ namespace PepperX.Core.Services
                     }
                     try
                     {
-                        if (await _Deletes.DeleteAsync(container.Name, key, token).ConfigureAwait(false)) result.KeysDeleted++;
+                        // One name of a file with others goes alone.
+                        if ((_Db.Namespace != null && await _Db.Namespace.UnlinkNameAsync(container.Id, key, token).ConfigureAwait(false))
+                            || await _Deletes.DeleteAsync(container.Name, key, token).ConfigureAwait(false)) result.KeysDeleted++;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -807,14 +812,24 @@ namespace PepperX.Core.Services
                     }
                     try
                     {
-                        Extent? live = await _Db.Extents.ReadActiveAsync(container.Id, record.Key, token).ConfigureAwait(false);
-                        if (live != null && (Same(live, record) || SameContent(live, record)))
+                        string? source = await links.SourceOfAsync(record, token).ConfigureAwait(false);
+                        Extent? live = source == null ? await _Db.Extents.ReadActiveAsync(container.Id, record.Key, token).ConfigureAwait(false) : null;
+                        bool unchanged = source != null
+                            ? await links.AreOneObjectAsync(source, record.Key, token).ConfigureAwait(false)
+                            : live != null && (Same(live, record) || SameContent(live, record)) && !await links.HasOtherNamesAsync(live, record, token).ConfigureAwait(false);
+                        if (unchanged)
                         {
+                            links.Restored(record);
                             result.KeysUnchanged++;
                             continue;
                         }
-                        if (dryRun) AddChange(result, record.Key, SnapshotRollbackChangeEnum.Restore);
-                        else await RestoreRecordAsync(record, container, token).ConfigureAwait(false);
+                        if (dryRun)
+                        {
+                            AddChange(result, record.Key, SnapshotRollbackChangeEnum.Restore);
+                            links.Restored(record);
+                        }
+                        else if (source != null) await links.LinkAsync(source, record, token).ConfigureAwait(false);
+                        else await RestoreRecordAsync(record, container, links, token).ConfigureAwait(false);
                         result.KeysRestored++;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
@@ -839,9 +854,9 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Whether a live name the snapshot does not hold is another name (a hard link, FILE_PROTOCOLS_PLAN.md FP4.5) of an
-        /// object the snapshot holds under one of its other names. A snapshot records each object under its stored key, so
-        /// such a name is kept by a rollback rather than deleted.
+        /// Whether a live name the snapshot does not hold is another name (a hard link) of an object the snapshot holds, and the
+        /// snapshot cannot say whether that name existed: its record counts several names but lists none (a snapshot taken before
+        /// names were recorded, FILE_PROTOCOLS_PLAN.md FP4.9). A rollback keeps such a name rather than deleting it.
         /// </summary>
         private async Task<bool> IsLinkToHeldObjectAsync(ISnapshotMethods methods, Container container, Snapshot snapshot, Extent live, string key, CancellationToken token)
         {
@@ -852,7 +867,7 @@ namespace PepperX.Core.Services
             List<BackupObjectRecord> held = await methods.ReadEntriesOfKeysAsync(snapshot.Id, names, token).ConfigureAwait(false);
             foreach (BackupObjectRecord r in held)
             {
-                if (r.State == ExtentStateEnum.Active && !r.IsDeleteMarker && r.ObjectId == live.ObjectId) return true;
+                if (r.State == ExtentStateEnum.Active && !r.IsDeleteMarker && r.ObjectId == live.ObjectId && r.Links == null && r.Posix != null && r.Posix.LinkCount > 1) return true;
             }
             return false;
         }
@@ -917,6 +932,7 @@ namespace PepperX.Core.Services
         private async Task<SnapshotRestoreResult> ApplyRestoreAsync(ISnapshotMethods methods, SnapshotRestoreRequest request, List<string> named, Snapshot snapshot, Container target, bool created, SnapshotRestoreResult result, long ts, CancellationToken token)
         {
             DateTime now = DateTime.UtcNow;
+            HardLinkRestorer links = new HardLinkRestorer(_Db, _Deletes, target);
 
             async Task RestoreOneAsync(BackupObjectRecord record)
             {
@@ -933,12 +949,22 @@ namespace PepperX.Core.Services
                         result.Skipped++;
                         return;
                     }
-                    if (live != null && String.Equals(target.Id, snapshot.ContainerId, StringComparison.Ordinal) && (Same(live, record) || SameContent(live, record)))
+                    string? source = await links.SourceOfAsync(record, token).ConfigureAwait(false);
+                    if (source == null && live != null && String.Equals(target.Id, snapshot.ContainerId, StringComparison.Ordinal) && (Same(live, record) || SameContent(live, record))
+                        && !await links.HasOtherNamesAsync(live, record, token).ConfigureAwait(false))
                     {
+                        links.Restored(record);
                         result.Skipped++;
                         return;
                     }
-                    await RestoreRecordAsync(record, target, token).ConfigureAwait(false);
+                    if (source != null)
+                    {
+                        // FP4.9: another name of a file this restore brought back, or that is still there.
+                        if (await links.LinkAsync(source, record, token).ConfigureAwait(false)) result.KeysRestored++;
+                        else result.Skipped++;
+                        return;
+                    }
+                    await RestoreRecordAsync(record, target, links, token).ConfigureAwait(false);
                     result.KeysRestored++;
                     result.BytesRestored += record.SizeBytes;
                 }
@@ -1560,6 +1586,14 @@ namespace PepperX.Core.Services
             return methods;
         }
 
+        // FP4.9: a record written over a file that also has a name the snapshot does not know would change that name too.
+        private async Task RestoreRecordAsync(BackupObjectRecord record, Container target, HardLinkRestorer links, CancellationToken token)
+        {
+            await links.SeparateAsync(record, token).ConfigureAwait(false);
+            await RestoreRecordAsync(record, target, token).ConfigureAwait(false);
+            if (record.State == ExtentStateEnum.Active) links.Restored(record);
+        }
+
         /// <summary>
         /// Restore one record into a container: in Durable mode the backup service's row-level restore, in Memory mode a write
         /// through the object write service or the data-type engine (SN9), which keeps every index and the memory accounting.
@@ -1579,7 +1613,8 @@ namespace PepperX.Core.Services
             }
 
             object? metadataObject = null;
-            if (record.HasMetadataObject)
+            if (record.MetadataObjectJson != null) metadataObject = MetadataObjectCodec.Decode(record.MetadataObjectJson);
+            else if (record.HasMetadataObject)
             {
                 ExtentHeader header = await DriverOf(record).ReadHeaderAsync(record.StorageLocation, token).ConfigureAwait(false);
                 metadataObject = header.Object;
@@ -1794,6 +1829,7 @@ namespace PepperX.Core.Services
                 StorageDriver = record.StorageDriver ?? default,
                 StorageLocation = record.StorageLocation,
                 HasMetadataObject = record.HasMetadataObject,
+                MetadataObjectJson = record.MetadataObjectJson,
                 Labels = new List<string>(record.Labels),
                 Tags = new Dictionary<string, string>(record.Tags),
                 CreatedUtc = record.CreatedUtc,
@@ -2090,6 +2126,10 @@ namespace PepperX.Core.Services
                     {
                         foreach (JsonNode? key in failed) copy.FailedKeys.Add((string)key!);
                     }
+                    if (context.Job.Payload?[_NotLinkedField] is JsonArray notLinked)
+                    {
+                        foreach (JsonNode? key in notLinked) copy.NotLinked.Add(RedisKeyCodec.FromBase64((string)key!));
+                    }
                     context.State = copy;
                 }
 
@@ -2111,6 +2151,9 @@ namespace PepperX.Core.Services
             int limit = context.BatchSize > 0 ? context.BatchSize : _Settings.CloneCopyBatchSize;
             List<BackupObjectRecord> batch = await methods.ReadEntriesBatchAsync(snapshot.Id, null, cursor.Key, cursor.Sequence, limit, token).ConfigureAwait(false);
             await RequireStillThereAsync(methods, snapshot, token).ConfigureAwait(false);
+            // FP4.9: the names of a file follow each other in key order, possibly with others between them and on another controller.
+            // The names before this one were copied, except those that the job's payload lists.
+            HardLinkRestorer links = new HardLinkRestorer(_Db, _Deletes, target, (record, name) => RedisKeyComparer.Instance.Compare(name, record.Key) < 0 && !copy.NotLinked.Contains(name));
             long units = 0;
             bool changed = false;
             foreach (BackupObjectRecord record in batch)
@@ -2124,6 +2167,7 @@ namespace PepperX.Core.Services
                 {
                     skipKey = await _Db.Extents.ReadActiveAsync(target.Id, record.Key, token).ConfigureAwait(false) != null;
                     cursor = cursor.Decide(record.Key, skipKey);
+                    if (skipKey && record.Links != null && copy.NotLinked.Add(record.Key)) changed = true;
                 }
                 cursor = cursor.MoveTo(record.Key, record.VersionSequence);
                 if (skipped || skipKey) continue;
@@ -2132,7 +2176,9 @@ namespace PepperX.Core.Services
                 if (!record.IsDeleteMarker && IsExpired(record, context.Job.CreatedUtc)) continue;
                 try
                 {
-                    await context.WriteAsync(cursor.Encode(), units, record.IsDeleteMarker ? 0 : record.SizeBytes, changed ? copy.Payload(context.Job) : null, () => RestoreRecordAsync(record, target, token), token).ConfigureAwait(false);
+                    string? source = await links.SourceOfAsync(record, token).ConfigureAwait(false);
+                    await context.WriteAsync(cursor.Encode(), units, record.IsDeleteMarker || source != null ? 0 : record.SizeBytes, changed ? copy.Payload(context.Job) : null,
+                        () => source != null ? links.LinkAsync(source, record, token) : RestoreRecordAsync(record, target, links, token), token).ConfigureAwait(false);
                     units = 0;
                     changed = false;
                     copy.Clone.CopiedObjects = context.Job.UnitsDone;
@@ -2143,6 +2189,7 @@ namespace PepperX.Core.Services
                     units--;
                     copy.Clone.FailedObjects++;
                     changed = true;
+                    if (record.Links != null) copy.NotLinked.Add(record.Key);
                     if (copy.FailedKeys.Count < _MaxFailedKeysNamed) copy.FailedKeys.Add(RedisKeyCodec.Display(record.Key) + " (" + ex.Message.TrimEnd('.') + ")");
                     _Logging?.Warn(_Header + "clone '" + target.Name + "': key '" + RedisKeyCodec.Display(record.Key) + "' could not be copied: " + ex.Message);
                 }
@@ -2521,6 +2568,9 @@ namespace PepperX.Core.Services
 
             internal List<string> FailedKeys { get; } = new List<string>();
 
+            // Names of files with several names that this copy did not write: they were there already, or could not be copied.
+            internal HashSet<string> NotLinked { get; } = new HashSet<string>(StringComparer.Ordinal);
+
             private readonly SnapshotService _Owner;
             private readonly Activity? _Span;
 
@@ -2542,6 +2592,12 @@ namespace PepperX.Core.Services
                 foreach (string key in FailedKeys) keys.Add(key);
                 payload["Failed"] = Clone.FailedObjects;
                 payload["FailedKeys"] = keys;
+                if (NotLinked.Count > 0)
+                {
+                    JsonArray names = new JsonArray();
+                    foreach (string name in NotLinked) names.Add(RedisKeyCodec.ToBase64(name));
+                    payload[_NotLinkedField] = names;
+                }
                 return payload;
             }
 

@@ -1324,6 +1324,23 @@ export default class ApiClient {
     return this._request('DELETE', `/v1.0/admin/nfs/exports/${encodeURIComponent(id)}`);
   }
 
+  // ------------------------------------------------------ Folders of a container
+
+  /** What a path of a container names (docs/FILESYSTEM_API.md): `{ Path, ParentId, Name, Object }`. */
+  resolveFilePath(container, path) {
+    return this._request('GET', `/v1.0/containers/${encodeURIComponent(container)}/fs/resolve${buildQuery({ path })}`);
+  }
+
+  /** One page of what is in a folder, by object ID or `root`: files, folders, and links, each with its `Kind`. */
+  async listFolderEntries(container, folderId = 'root', { maxResults = 1000, continuationToken } = {}) {
+    return toPage(
+      await this._request(
+        'GET',
+        `/v1.0/containers/${encodeURIComponent(container)}/fs/objects/${encodeURIComponent(folderId)}/entries${buildQuery({ maxResults, continuationToken, includeAttributes: true })}`,
+      ),
+    );
+  }
+
   // ------------------------------------------------------ SMB shares and accounts
 
   /**

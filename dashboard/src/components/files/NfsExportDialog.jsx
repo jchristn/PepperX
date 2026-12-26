@@ -16,12 +16,14 @@ import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
+import FolderPicker from '@components/files/FolderPicker.jsx';
 import { DialogBanner } from '@components/storage/StorageActionDialog.jsx';
 import {
   MAX_EXPORT_NAME,
   NFS_SQUASH,
   anyAddressFamilies,
   exportErrorField,
+  folderPath,
   hasNfsCertificate,
   parseClientNetworks,
   suggestExportName,
@@ -48,6 +50,7 @@ export default function NfsExportDialog({ open, mode = 'add', record = null, con
   const [checked, setChecked] = useState({});
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -57,6 +60,7 @@ export default function NfsExportDialog({ open, mode = 'add', record = null, con
     setChecked({});
     setRefusal(null);
     setBusy(false);
+    setPicking(false);
   }, [open, record, mode, container]);
 
   const found = useMemo(() => validateExportDraft(draft), [draft]);
@@ -117,6 +121,7 @@ export default function NfsExportDialog({ open, mode = 'add', record = null, con
     await onSaved?.(result);
   };
 
+  const chosenContainer = String(draft.ContainerName ?? '').trim();
   const uid = String(draft.AnonymousUid).trim() || '65534';
   const refusalText = refusal ? (refusal.isNetworkError ? t('errors.unreachable') : refusal.message || t('common.error')) : null;
 
@@ -151,7 +156,29 @@ export default function NfsExportDialog({ open, mode = 'add', record = null, con
       </Field>
 
       <Field id="nfs-export-folder" label={t('exports.folder')} error={errorOf('Path')}>
-        <input id="nfs-export-folder" type="text" className="mono" dir="ltr" spellCheck={false} autoComplete="off" value={draft.Path} onChange={(event) => set('Path', event.target.value)} />
+        <div className="input-prefix">
+          <input
+            id="nfs-export-folder"
+            type="text"
+            className="mono"
+            dir="ltr"
+            spellCheck={false}
+            autoComplete="off"
+            value={draft.Path}
+            onChange={(event) => set('Path', event.target.value)}
+            aria-invalid={shown('Path') ? true : undefined}
+            aria-describedby={shown('Path') ? 'nfs-export-folder-error' : undefined}
+          />
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => setPicking(true)}
+            disabled={busy || !client || !chosenContainer}
+            title={chosenContainer ? undefined : t('exports.containerRequired')}
+          >
+            {t('exports.chooseFolder')}
+          </button>
+        </div>
       </Field>
 
       <Field
@@ -258,6 +285,18 @@ export default function NfsExportDialog({ open, mode = 'add', record = null, con
           {tlsUnavailable ? t('exports.requireTlsUnavailable') : t('exports.requireTlsHint')}
         </p>
       </fieldset>
+
+      {picking ? (
+        <FolderPicker
+          container={chosenContainer}
+          path={folderPath(draft.Path)}
+          onClose={() => setPicking(false)}
+          onChoose={(folder) => {
+            set('Path', folder);
+            setPicking(false);
+          }}
+        />
+      ) : null}
     </Modal>
   );
 }

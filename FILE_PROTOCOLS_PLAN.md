@@ -93,15 +93,15 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Done on branch (2026-12-25) |
-| FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25; FP4.9 gaps open) |
+| FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25; FP4.10 gaps open) |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
-| FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.7 gaps open) |
-| FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25; FP7.7 gaps open) |
-| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 gaps open) |
+| FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.8 gaps open) |
+| FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25) |
+| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 library parts open) |
 | FP9 | NFS through Warden | FP7 | L | Done on branch (2026-12-25; FP9.8 gaps open) |
-| FP10 | SMB through Warden | FP8 | L | Not started |
+| FP10 | SMB through Warden | FP8 | L | Done on branch (2026-12-25; FP10.2b and FP10.6 open) |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
-| FP12 | Change notification and cache coherence | FP7, FP8 | M | Not started |
+| FP12 | Change notification and cache coherence | FP7, FP8 | M | Done on branch (2026-12-25; Windows check with FP16.4) |
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Not started |
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Not started |
@@ -958,7 +958,7 @@ Log:
 
 ### FP4. Every object protocol on the model
 
-Status: Done on branch (merged 2026-12-25; FP4.9 open) · Depends on: FP2, FP3 · Size: L
+Status: Done on branch (merged 2026-12-25; FP4.10 open) · Depends on: FP2, FP3 · Size: L
 
 - [x] FP4.1 S3, REST, WebSocket, and MCP reads and writes through the content abstraction, with attributes exposed.
 - [x] FP4.2 S3 and REST listings over the entry tree (FP3.7) with the contract unchanged; S3 `InvalidObjectName` for
@@ -974,11 +974,13 @@ Status: Done on branch (merged 2026-12-25; FP4.9 open) · Depends on: FP2, FP3 �
       MCP responses, SDK models in C#, JavaScript, and Python, the node dashboard's object view, Postman, and docs.
 - [x] FP4.8 `FsObjectViewSuite`; `ProtocolParitySuite`; the S3 client matrix against a container written over NFS.
 
-- [ ] FP4.9 FP4 gaps (event names during an asynchronous rename are done, FP3.10): the REST freeform metadata object survives partial writes (a column on piece-list rows); a hard
+- [x] FP4.9 FP4 gaps (event names during an asynchronous rename are done, FP3.10): the REST freeform metadata object survives partial writes (a column on piece-list rows); a hard
       link's other names appear in `ListObjectVersions`, the default REST listing, and key-order listing with `Skip`;
       snapshot restores, rollbacks, and clones carry every name of a hard-linked object; write responses carry
       `FileAttributes`; the Warden dashboard object view shows attributes; events carry the current name during an
       asynchronous rename (with FP3.10).
+- [ ] FP4.10 FP4 gaps: a rebuild from storage restores every name of a hard-linked file (today only one, so the other names
+      are lost after losing the database); a snapshot rollback publishes a Deleted event for a hard link name it removes.
 
 Acceptance: the S3 client matrix passes unchanged; a file written over NFS (after FP7) is listed and read over S3 at
 once; a snapshot taken during NFS writes restores the committed content.
@@ -991,6 +993,8 @@ Log:
   inline and piece-list objects, and rollback dropped a hard link's second name. The S3 client matrix (aws, mc, rclone,
   s3cmd, boto3) passes against a file-written container; the NFS writer plugs in at FP7. Run: 3,193 cases, 3,124
   passed, 66 skipped, 3 failed (two fixed, `T-CDEL-11` fails on the base too).
+- 2026-12-25: FP4.9 merged (fp/fpgaps), migration 38. After the merge with FP12: 599 server cases passed and 25 skipped on macOS,
+  45 passed and 4 skipped in Linux; the SDK tests pass.
 
 ### FP5. Locks, opens, and share modes in PostgreSQL
 
@@ -1010,7 +1014,7 @@ Log:
 
 ### FP6. Node filesystem REST API, OpenAPI, Postman, SDKs
 
-Status: Done on branch (merged 2026-12-25; FP6.7 open) · Depends on: FP2, FP3, FP5, FP21 · Size: L
+Status: Done on branch (merged 2026-12-25; FP6.8 open) · Depends on: FP2, FP3, FP5, FP21 · Size: L
 
 - [x] FP6.1 Routes in [Node filesystem API](#node-filesystem-api) in a route registrar class, typed models.
 - [x] FP6.2 Enumeration tests for the listing route (clamp at 1000, three pages by skip and token, `GET` equals
@@ -1020,12 +1024,16 @@ Status: Done on branch (merged 2026-12-25; FP6.7 open) · Depends on: FP2, FP3, 
 - [x] FP6.5 MCP tools for listing and reading files (paged), writing small files; `docs/MCP_API.md`.
 - [x] FP6.6 WebSocket operations for the filesystem API, in `WsOperationEnum`, with tests.
 
-- [ ] FP6.7 FP6 gaps: parent folder mtime and ctime change on create, link, and remove (Durable and Memory; check what
+- [x] FP6.7 FP6 gaps: parent folder mtime and ctime change on create, link, and remove (Durable and Memory; check what
       FP3.12 left open); listings in
       name byte order in both modes per DX.md, with `EntryCount`; case-insensitive lookups in case-insensitive containers;
       Memory-mode sparse writes past 2 GiB; symlink target length limit; `WriteBufferFull`, `ShareModeConflict`, and
       `TooManyLinks` raised by the routes; a `GET` for grants; every ordering honored or refused; FIFO, device, and socket
       kinds (pjdfstest's largest failure group).
+- [ ] FP6.8 FP6 gaps: S3, RESP, and object routes check share modes (Memory mode can also miss an open behind another client's
+      delegation); `MaxLinkCount` holds for links made at the same moment; an open file without names answers over REST, not 404;
+      `EntryCount` in the namespace transaction, or DX.md changed; a full write-back buffer over NFS answered as a delay, not an I/O
+      error; `FilesEnforceModeBits` in the SDKs; a folder picker for SMB shares.
 
 Acceptance: product checklist complete for REST, SDKs, Postman, and MCP.
 
@@ -1037,10 +1045,13 @@ Log:
   53.9% of 8,731 points pass in Durable, 53.3% in Memory; every failure has a recorded cause (mostly FIFO, device, and
   socket kinds, and permission enforcement, which FP7 and F10 bring). After the merge: 169 cases across the FS, Warden,
   MCP, listing, and backup-format suites, 160 passed, 9 skipped, 0 failed.
+- 2026-12-25: FP6.7 merged (fp/fpgaps), migration 39. pjdfstest over REST: 89.5% of 8,731 points in both modes (53.9% and 53.3%
+  before), much of it from special files. Also fixed in Memory mode: a folder could vanish from a paged listing beside a file whose
+  name starts with it. FP12.2 is the one mechanism that moves folder times.
 
 ### FP7. NFS on a node
 
-Status: Done on branch (merged 2026-12-25; FP7.7 open) · Depends on: L1, L2, L3, FP6, FP21 · Size: L
+Status: Done on branch (merged 2026-12-25) · Depends on: L1, L2, L3, FP6, FP21 · Size: L
 
 - [x] FP7.1 `NfsFrontend` hosting OpenNFS behind `Nfs.Enabled`; `INfsFileSystem`, capabilities, handles, id mapper
       over the filesystem services.
@@ -1050,10 +1061,11 @@ Status: Done on branch (merged 2026-12-25; FP7.7 open) · Depends on: L1, L2, L3
 - [x] FP7.5 Settings, environment overrides, PROXY protocol, analytics.
 - [x] FP7.6 `NfsNodeSuite`; Linux client harness.
 
-- [ ] FP7.7 FP7 gaps: NFS settings in the SDKs (including `Nfs.RpcBindPort`); the dashboard export folder picker and the
-      Hostname, file-handle secret, and PROXY header-timeout settings; the NFSv4.1 TLS path tested with a real
-      certificate; container root folder attributes (its mtime changes; done, FP3.12); EPERM and ACCESS answered by the node once L12
-      lands; Memory-mode hard links (done, FP3.12).
+- [x] FP7.7 FP7 gaps: NFS settings in the SDKs (including `Nfs.RpcBindPort`); the dashboard export folder picker and the
+      Hostname, ~~file-handle secret,~~ and PROXY header-timeout settings (the secret stays off the API; it is set only with
+      `PEPPERX_NFS_FILE_HANDLE_SECRET`); the NFSv4.1 TLS path tested with a real
+      certificate; container root folder attributes (its mtime changes; done, FP3.12); ~~EPERM and ACCESS answered by the node once L12
+      lands~~ (with L12); Memory-mode hard links (done, FP3.12).
 
 Acceptance: a Linux client mounts a container over v4.1, passes `pjdfstest`, and builds a real project tree.
 
@@ -1067,6 +1079,8 @@ Log:
   (REST harness: about 54%); the failure groups are special files, ACCESS granted by the library, EACCES for EPERM, and
   Memory hard links. Acceptance threshold proposed: 56.6% with those groups recorded. After the merge: 158 cases across
   NFS, FS API, namespace, container delete, and Warden coverage suites, 142 passed, 16 skipped, 0 failed.
+- 2026-12-25: FP7.7 merged (fp/fpgaps). Kernel NFS over TLS with a verified certificate: 59 of 59 checks for v4.0 to v4.2 in both
+  modes, through a TLS relay because Docker Desktop's kernel has no TLS for NFS.
 
 ### FP8. SMB on a node
 
@@ -1091,6 +1105,13 @@ Log:
   `tests/files/smb` (smbtorture, `mount.cifs` with pjdfstest, `smbclient`, cross-protocol), expected failures listed with
   causes. After the merge with NFS: 238 server cases passed, 2 skipped. The Docker harness was not run again after the merge.
   Windows and macOS clients are in the manual matrix (FP16.4).
+- 2026-12-25: FP8.6 merged (fp/fp12) except the OpenCIFS parts. Fixed: durable handle reclaim after a disconnect, a failed
+  multi-range LOCK in Durable mode, LastWriteTime on WRITE, requested allocation size (kept in the controller's memory until the
+  last close). `Smb.MaxCredits` (default 8192) is a setting. The lease break finding was a misreading: smbtorture acknowledges a
+  zero key when the server is slow; it passes now, and could fail again on a much slower database. A create, stat, write, and
+  unlink takes 85 to 100 ms in Durable mode (143 ms before), nearly all of it database round trips. Open, in OpenCIFS: replayed
+  requests drop the connection; transactions over 64 KiB; an all-zero `FileBasicInformation`; CLOSE attributes read before the
+  close. Also open: smbtorture `smb2.notify-inotify` fails in Memory mode with a sharing violation on a rename, cause not known.
 
 ### FP9. NFS through Warden
 
@@ -1128,25 +1149,36 @@ Log:
 
 ### FP10. SMB through Warden
 
-Status: Not started · Depends on: FP8 · Size: L
+Status: Done on branch (merged 2026-12-25; FP10.2b and FP10.6 open) · Depends on: FP8 · Size: L
 
-- [ ] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
+- [x] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
       on 3.0 and later.
-- [ ] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
-- [ ] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
+- [x] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
+- [x] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
       NT hash, separate from the login password; migration in all four providers.
-- [ ] FP10.2b Kerberos for SMB (L10) over the tenant realm registration from FP9.2a; tested with Windows joined to Samba
+- [ ] FP10.2b (Waits for OpenCIFS 0.4.0; the setting exists and is refused.) Kerberos for SMB (L10) over the tenant realm registration from FP9.2a; tested with Windows joined to Samba
       AD in Docker and with an MIT KDC.
-- [ ] FP10.2c Tenant file-protocol settings for SMB (F8): enable SMB, allowed methods, encryption policy.
-- [ ] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
-- [ ] FP10.4 Share names as tenant container names; node API client as in FP9.5.
-- [ ] FP10.5 `WardenSmbSuite`; breach-suite rows.
+- [x] FP10.2c Tenant file-protocol settings for SMB (F8): enable SMB, allowed methods, encryption policy.
+- [x] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
+- [x] FP10.4 Share names as tenant container names; node API client as in FP9.5.
+- [x] FP10.5 `WardenSmbSuite`; breach-suite rows.
+- [ ] FP10.6 FP10 gaps: share modes, locks, and pending deletes live in each Warden's memory (F11), as in FP9.8; change
+      notifications reach only the connection that made the change (with FP12); no durable handles; Windows 11 (the acceptance)
+      and macOS clients not run yet (FP16.4). From OpenCIFS: events for failed sign-in and reauthentication (read from
+      diagnostic text today, so recheck on every upgrade), an asynchronous share resolver, share listing, PROXY protocol, and a
+      status for refused locks.
 
 Acceptance: Windows 11 with default policies connects with an access key and secret; operations follow RBAC.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP10.1 to FP10.5 merged (fp/fp10), except FP10.2b. Warden schema migration 6, checked on SQLite, PostgreSQL,
+  MySQL, and SQL Server. `docs/WARDEN_SMB.md`. A lock needs `Object:Update`, a reader's share modes block nobody, and no oplocks
+  or leases are granted. SMB 2 is signed but never encrypted, also when a tenant requires encryption; `minDialect` 3.0 refuses
+  SMB 2. Harness `tests/files/warden-smb`: 64 of 64 checks with `smbclient` (2.0.2 to 3.1.1) and `mount.cifs` (2.1 to 3.1.1).
+  Newman, Warden collection: 538 of 540 assertions; the two failures expected old behavior and are corrected, not rerun.
+  The review before the merge found two leaks into request history, both fixed with tests: a Kerberos keytab in Warden (FP9.2a)
+  and an SMB account's password on a node (FP8.2).
 
 ### FP11. Object-mode exports of ordinary containers
 
@@ -1161,17 +1193,23 @@ Log:
 
 ### FP12. Change notification and cache coherence
 
-Status: Not started · Depends on: FP7, FP8 · Size: M
+Status: Done on branch (merged 2026-12-25) · Depends on: FP7, FP8 · Size: M
 
-- [ ] FP12.1 SMB `CHANGE_NOTIFY` driven by `ObjectEventBus` for filesystem changes from any protocol and node.
-- [ ] FP12.2 NFS change attribute correctness across protocols; Warden attribute cache invalidation.
-- [ ] FP12.3 Tests across two nodes.
+- [x] FP12.1 SMB `CHANGE_NOTIFY` driven by `ObjectEventBus` for filesystem changes from any protocol and node.
+- [x] FP12.2 NFS change attribute correctness across protocols; Warden attribute cache invalidation.
+- [x] FP12.3 Tests across two nodes.
 
 Acceptance: Windows Explorer refreshes when a file is added over S3.
 
 Log:
 
-- (none yet)
+- 2026-12-25: merged (fp/fp12). SMB clients hear of changes from every protocol, share, and controller; `ObjectChangeFeed` is the
+  feed FP13's recalls can use. Adding or removing a name over S3, REST, RESP, WebSockets, or MCP never moved the folder's times,
+  so NFS clients kept stale listings; it does now (migration 33, also for folders without a key). Warden's NFS attribute cache
+  follows node events (`NodeEventFeed`), with its age as the fallback. Limits: events are delivered at most once; changes from
+  another controller need `Notifications.Enabled` and `Notifications.ClusterFanout`; a crash between a write and its folder
+  update loses that time change. Tested with an SMB client that watches a folder; Windows Explorer not tried (FP16.4). After the
+  merge: 297 server cases passed, 7 skipped, and one stale test corrected.
 
 ### FP13. Delegations, oplocks, and leases, cluster-wide
 

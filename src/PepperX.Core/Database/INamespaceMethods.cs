@@ -94,6 +94,40 @@ namespace PepperX.Core.Database
         }
 
         /// <summary>
+        /// The names of a folder after a name, in unsigned byte order (FILE_PROTOCOLS_PLAN.md FP6.7).
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">Folder path; empty for the root.</param>
+        /// <param name="afterName">Name to start after, or null for the first.</param>
+        /// <param name="prefix">Only names that start with this, or null.</param>
+        /// <param name="skip">Names to pass over first.</param>
+        /// <param name="maxResults">Most names.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The names.</returns>
+        Task<List<FsEntry>> ReadNamesAsync(string containerId, string path, string? afterName, string? prefix, long skip, int maxResults, CancellationToken token = default);
+
+        /// <summary>
+        /// Count the names of a folder.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">Folder path; empty for the root.</param>
+        /// <param name="prefix">Only names that start with this, or null.</param>
+        /// <param name="afterName">Also count the names after this one; null counts all of them as after.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The counts; zero when the folder does not exist.</returns>
+        Task<FsEntryCount> CountNamesAsync(string containerId, string path, string? prefix, string? afterName, CancellationToken token = default);
+
+        /// <summary>
+        /// The stored spelling of a path in a case-insensitive container (F14): each part that names something is spelled as it was
+        /// first written; the parts after the first that names nothing stay as given.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">Path; a trailing '/' is kept.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The path as stored.</returns>
+        Task<string> SpellingOfAsync(string containerId, string path, CancellationToken token = default);
+
+        /// <summary>
         /// One page of a folder's names (FP3.7), in an order that is stable while the folder changes: the continuation token is
         /// the cookie of the last name returned, and a name added or removed meanwhile never moves the others.
         /// </summary>
@@ -168,5 +202,39 @@ namespace PepperX.Core.Database
         /// <param name="token">Cancellation token.</param>
         /// <returns>A task.</returns>
         Task TouchRootAsync(string containerId, DateTime nowUtc, CancellationToken token = default);
+
+        /// <summary>
+        /// Record a change of the names in folders (FILE_PROTOCOLS_PLAN.md FP12.2): each folder's modification time becomes
+        /// <paramref name="nowUtc"/>, its change time moves forward, and its change counter goes up by one.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="folders">Folder paths without a trailing '/'; the empty path is the root.</param>
+        /// <param name="chain">For changes that may have made the folders themselves: the folder above one that appeared in the last
+        /// seconds changes too. Either way a folder that is gone (it went with its last name) stands for the nearest one that is
+        /// left above it.</param>
+        /// <param name="nowUtc">The time of the change.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        Task TouchFoldersAsync(string containerId, IReadOnlyCollection<string> folders, bool chain, DateTime nowUtc, CancellationToken token = default);
+
+        /// <summary>
+        /// When a name last changed in a folder that has no version row of its own (an implicit folder), or when the folder
+        /// appeared. Null when the ID names no folder there.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">The folder's object ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The time, or null.</returns>
+        Task<DateTime?> ReadFolderTimeAsync(string containerId, long objectId, CancellationToken token = default);
+
+        /// <summary>
+        /// How many of the folders above a new name appeared with it, counted from the nearest: 2 for the first key
+        /// <c>a/b/c</c> of a container that has <c>x</c> only.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">The new name's path, without a trailing '/'.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Count, 0 or more.</returns>
+        Task<int> CountNewFoldersAsync(string containerId, string path, CancellationToken token = default);
     }
 }

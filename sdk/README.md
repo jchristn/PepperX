@@ -112,7 +112,8 @@ expose a refused field's name (`DataPlane.S3Protocol.BaseDomains`), and filter a
 For NFS through Warden, the management clients also read and update a tenant's file-protocol settings
 (`/v1.0/tenants/{tenantGuid}/file-protocols`), manage TLS client certificates on credentials, Kerberos realms with
 their keytabs (given as bytes, sent base64) and principal mappings, carry `posixUid` and `posixGid` on users and
-credentials, and type the `files` and `dataPlane.nfs` settings sections.
+credentials, and type the `files` and `dataPlane.nfs` settings sections. For SMB through Warden they set the tenant's SMB
+settings, set and remove users' SMB passwords, and type `dataPlane.smb`.
 
 ## Analytics
 
@@ -279,6 +280,11 @@ Every SDK manages NFS exports on the controller over REST (`/v1.0/admin/nfs/expo
 JavaScript), plus an every-page helper (`AllNfsExportsAsync`, `iterate_nfs_exports`, `allNfsExports`). Update is a full
 replace; create and update answers carry `Warnings`. The offline tests in each SDK share
 [fixtures/files/nfs-exports.json](fixtures/files/nfs-exports.json).
+
+The NFS settings are `ServerSettings.Nfs` in C# and `ServerSettings.nfs` in Python and JavaScript. Settings updates take
+`NfsEnabled`, `NfsRpcBindPort`, and the other `Nfs*` fields (`nfs_enabled`, ... in Python, `nfsEnabled`, ... in JavaScript).
+The file handle secret is never in them. The tests share
+[fixtures/settings/nfs-settings.json](fixtures/settings/nfs-settings.json).
 
 ## File sharing
 

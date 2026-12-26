@@ -14,6 +14,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes.KeySpace;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
@@ -115,11 +116,12 @@ namespace PepperX.Core.Services
         /// <exception cref="PepperXException">NotFound or NotADirectory for the folder, AlreadyExists for the name.</exception>
         public async Task<FsEntry> CreateAsync(string containerName, string path, FsCreateRequest request, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             if (request == null) throw new ArgumentNullException(nameof(request));
-            if (request.Kind != FsEntryKindEnum.File && request.Kind != FsEntryKindEnum.Directory && request.Kind != FsEntryKindEnum.Symlink)
-                throw new ArgumentException("Kind must be File, Directory, or Symlink.");
-            if (request.Kind == FsEntryKindEnum.Symlink && String.IsNullOrEmpty(request.SymlinkTarget))
-                throw new ArgumentException("A symbolic link needs SymlinkTarget.");
+            bool special = SpecialFiles.IsSpecial(request.Kind);
+            if (request.Kind != FsEntryKindEnum.File && request.Kind != FsEntryKindEnum.Directory && request.Kind != FsEntryKindEnum.Symlink && !special)
+                throw new ArgumentException("Kind must be File, Directory, Symlink, Fifo, CharacterDevice, BlockDevice, or Socket.");
+            ValidateRequest(request.Kind, request.SymlinkTarget, request.DeviceMajor, request.DeviceMinor);
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
             KeyRules.Validate(path, request.Kind != FsEntryKindEnum.Directory);
@@ -138,12 +140,13 @@ namespace PepperX.Core.Services
             if (attributes.Mode == null && request.Kind == FsEntryKindEnum.Directory)
                 attributes.Mode = Octal(container.DefaultDirectoryMode ?? _Settings.Files.DefaultDirectoryMode);
             string? contentType = request.Kind == FsEntryKindEnum.Symlink ? MemoryNamespaceMethods.SymlinkContentType : null;
+            if (special) contentType = SpecialFiles.ContentTypeOf(request.Kind, request.DeviceMajor ?? 0, request.DeviceMinor ?? 0);
             using (MemoryStream stream = new MemoryStream(content))
             {
                 await _Writes.WriteAsync(containerName, key, stream, contentType, null, null, null, true, token, fileAttributes: attributes).ConfigureAwait(false);
             }
             if (request.Kind == FsEntryKindEnum.Symlink) await Names.MarkSymlinkAsync(container.Id, path, request.SymlinkTarget!, token).ConfigureAwait(false);
-            await TouchFolderAsync(containerName, ParentOf(path), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
             return await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false)
                 ?? throw new PepperXException(ApiErrorEnum.NotFound, 404, "'" + RedisKeyCodec.Display(path) + "' was removed while it was created.");
         }
@@ -158,6 +161,7 @@ namespace PepperX.Core.Services
         /// <returns>The new entry.</returns>
         public async Task<FsEntry> LinkAsync(string containerName, string sourcePath, string targetPath, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             sourcePath = Trim(sourcePath);
             targetPath = Trim(targetPath);
@@ -165,12 +169,19 @@ namespace PepperX.Core.Services
             await RequireFolderAsync(container.Id, ParentOf(targetPath), token).ConfigureAwait(false);
             FsEntry source = await Names.LookupAsync(container.Id, sourcePath, token).ConfigureAwait(false) ?? throw NotFound(sourcePath);
             if (source.Kind == FsEntryKindEnum.Directory) throw IsADirectory(sourcePath);
-            if (source.Kind != FsEntryKindEnum.File) throw new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' is not a file, so it cannot have another name.");
+            if (source.Kind != FsEntryKindEnum.File && !SpecialFiles.IsSpecial(source.Kind))
+                throw new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' is not a file, so it cannot have another name.");
             if (await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) != null) throw AlreadyExists(targetPath);
+            // The limit is checked before the link, not in its transaction: links made at the same moment can pass it by a few.
+            long limit = _Settings.Files.MaxLinkCount;
+            Extent? linking = source.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(source.ObjectId, token).ConfigureAwait(false) : null;
+            if ((linking?.Posix?.LinkCount ?? 1) >= limit)
+                throw new FileSystemException(ApiErrorEnum.TooManyLinks, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' already has " + limit.ToString(CultureInfo.InvariantCulture) + " names (Files.MaxLinkCount).",
+                    new Dictionary<string, object> { { "MaxLinkCount", limit } });
             await Names.LinkAsync(container.Id, sourcePath, targetPath, token).ConfigureAwait(false);
             // FP4.4: the new key is announced as a write of the object it names.
             _Writes.AnnounceName(ObjectEventTypeEnum.Written, container, targetPath, await _Db.Extents.ReadActiveAsync(container.Id, targetPath, token).ConfigureAwait(false));
-            await TouchFolderAsync(containerName, ParentOf(targetPath), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(targetPath), token).ConfigureAwait(false);
             return await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) ?? throw NotFound(targetPath);
         }
 
@@ -186,6 +197,7 @@ namespace PepperX.Core.Services
         /// <returns>Task.</returns>
         public async Task RemoveAsync(string containerName, string path, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
@@ -195,11 +207,11 @@ namespace PepperX.Core.Services
                 // FP4.4: one name of an object with others went; the key is gone for every protocol, so it is announced.
                 Extent? row = entry.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false) : null;
                 _Writes.AnnounceName(ObjectEventTypeEnum.Deleted, container, path, row);
-                await TouchFolderAsync(containerName, ParentOf(path), token).ConfigureAwait(false);
+                await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
                 return;
             }
             if (!await _Deletes.DeleteAsync(containerName, path, token).ConfigureAwait(false)) throw NotFound(path);
-            await TouchFolderAsync(containerName, ParentOf(path), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -211,16 +223,17 @@ namespace PepperX.Core.Services
         /// <returns>Task.</returns>
         public async Task RemoveDirectoryAsync(string containerName, string path, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
             if (path.Length == 0) throw new ArgumentException("The root folder cannot be removed.");
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
             if (entry.Kind != FsEntryKindEnum.Directory) throw NotADirectory(path);
             if (await Names.HasChildrenAsync(container.Id, path, token).ConfigureAwait(false))
-                throw NotEmpty(path);
+                throw NotEmpty(path, (await Names.CountNamesAsync(container.Id, path, null, null, token).ConfigureAwait(false)).Total);
             // An explicit folder is its zero-byte key; an implicit one with no names left is already gone.
             await _Deletes.DeleteAsync(containerName, path + "/", token).ConfigureAwait(false);
-            await TouchFolderAsync(containerName, ParentOf(path), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -238,6 +251,7 @@ namespace PepperX.Core.Services
         /// <returns>The moved entry at its new path.</returns>
         public async Task<FsEntry> RenameAsync(string containerName, string sourcePath, string targetPath, bool replace = false, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             sourcePath = Trim(sourcePath);
             targetPath = Trim(targetPath);
@@ -257,7 +271,7 @@ namespace PepperX.Core.Services
                 if (await memory.RenameAsync(container.Id, sourcePath, targetPath, replace, token).ConfigureAwait(false))
                 {
                     if (replaced != null && replaced.ObjectId != source.ObjectId)
-                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, replaced.Kind == FsEntryKindEnum.Directory ? targetPath + "/" : targetPath, null, null, null);
+                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, replaced.Kind == FsEntryKindEnum.Directory ? targetPath + "/" : targetPath, null, null, null, replaced.ObjectId);
                     return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
                 }
             }
@@ -274,12 +288,20 @@ namespace PepperX.Core.Services
                     if (source.Kind == FsEntryKindEnum.Directory && target.Kind != FsEntryKindEnum.Directory) throw NotADirectory(targetPath);
                     if (source.Kind != FsEntryKindEnum.Directory && target.Kind == FsEntryKindEnum.Directory) throw IsADirectory(targetPath);
                     bool targetIsDirectory = target.Kind == FsEntryKindEnum.Directory;
-                    ExtentCurrentDeleteResult removed = await Names.RenameReplacingAsync(container.Id, sourcePath, targetPath, targetIsDirectory, token).ConfigureAwait(false);
+                    ExtentCurrentDeleteResult removed;
+                    try
+                    {
+                        removed = await Names.RenameReplacingAsync(container.Id, sourcePath, targetPath, targetIsDirectory, token).ConfigureAwait(false);
+                    }
+                    catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.NotEmpty)
+                    {
+                        throw NotEmpty(targetPath, (await Names.CountNamesAsync(container.Id, targetPath, null, null, token).ConfigureAwait(false)).Total);
+                    }
                     if (removed.Deferred) FileDataTelemetry.RecordDeferred();
                     if (Reclaimer != null)
                         foreach (Extent tomb in removed.Reclaimed) await Reclaimer.ReclaimAsync(tomb, token).ConfigureAwait(false);
                     if (removed.Found || removed.Marker != null)
-                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, targetIsDirectory ? targetPath + "/" : targetPath, null, null, null);
+                        Events?.Publish(ObjectEventTypeEnum.Deleted, container.Id, container.Name, targetIsDirectory ? targetPath + "/" : targetPath, null, null, null, target.ObjectId);
                     return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
                 }
                 if (source.Kind == FsEntryKindEnum.Directory)
@@ -308,9 +330,9 @@ namespace PepperX.Core.Services
         // After a rename commits: wakes this controller's rename workers for a folder's job and publishes Renamed.
         private async Task<FsEntry> RenamedAsync(Container container, FsEntry source, string sourcePath, string targetPath, CancellationToken token)
         {
-            await TouchFolderAsync(container.Name, ParentOf(sourcePath), token).ConfigureAwait(false);
+            await TouchFolderAsync(container, ParentOf(sourcePath), token).ConfigureAwait(false);
             if (!String.Equals(ParentOf(sourcePath), ParentOf(targetPath), StringComparison.Ordinal))
-                await TouchFolderAsync(container.Name, ParentOf(targetPath), token).ConfigureAwait(false);
+                await TouchFolderAsync(container, ParentOf(targetPath), token).ConfigureAwait(false);
             bool folder = source.Kind == FsEntryKindEnum.Directory;
             if (folder) Jobs?.Wake(PepperX.Core.Jobs.JobKinds.Rename);
             if (Events != null && Events.Active)
@@ -320,6 +342,7 @@ namespace PepperX.Core.Services
                     EventType = ObjectEventTypeEnum.Renamed,
                     ContainerId = container.Id,
                     ContainerName = container.Name,
+                    ObjectId = source.ObjectId > 0 ? source.ObjectId : null,
                     Key = folder ? targetPath + "/" : targetPath,
                     PreviousKey = folder ? sourcePath + "/" : sourcePath
                 });
@@ -338,6 +361,7 @@ namespace PepperX.Core.Services
         /// <returns>The updated object version.</returns>
         public async Task<Extent> SetAttributesAsync(string containerName, string path, PepperX.Core.Models.FileAttributes update, CancellationToken token = default)
         {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
             if (update == null) throw new ArgumentNullException(nameof(update));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
@@ -432,23 +456,11 @@ namespace PepperX.Core.Services
         }
 
         // POSIX: creating, linking, removing, or renaming a name changes its folder's mtime and ctime, which NFS and SMB clients
-        // use to revalidate cached listings. Only a folder with a key of its own carries attributes: an implicit folder is not
-        // made explicit here (it would outlive its last name). The root keeps its attributes apart (FP3.12).
-        private async Task TouchFolderAsync(string containerName, string folder, CancellationToken token)
+        // use to revalidate cached listings. An implicit folder is not made explicit here (it would outlive its last name); its
+        // time is kept apart, as the root's attributes are (FP3.12, FP12.2).
+        private async Task TouchFolderAsync(Container container, string folder, CancellationToken token)
         {
-            if (folder.Length == 0)
-            {
-                Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-                await Names.TouchRootAsync(container.Id, DateTime.UtcNow, token).ConfigureAwait(false);
-                return;
-            }
-            try
-            {
-                await _Writes.SetAttributesAsync(containerName, folder + "/", new PepperX.Core.Models.FileAttributes { ModifiedUtc = DateTime.UtcNow }, false, token).ConfigureAwait(false);
-            }
-            catch (ObjectNotFoundException)
-            {
-            }
+            await Names.TouchFoldersAsync(container.Id, new string[] { folder }, false, DateTime.UtcNow, token).ConfigureAwait(false);
         }
 
         private INamespaceMethods Names
@@ -505,9 +517,42 @@ namespace PepperX.Core.Services
             return new PepperXException(ApiErrorEnum.NotADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is a file, so nothing can be inside it.");
         }
 
-        internal static PepperXException NotEmpty(string path)
+        internal static PepperXException NotEmpty(string path, long entryCount)
         {
-            return new PepperXException(ApiErrorEnum.NotEmpty, 409, "Folder '" + RedisKeyCodec.Display(path) + "' is not empty. Remove its entries first.");
+            return new FileSystemException(ApiErrorEnum.NotEmpty, 409, "Folder '" + RedisKeyCodec.Display(path) + "' is not empty: it has " + entryCount.ToString(CultureInfo.InvariantCulture)
+                + (entryCount == 1 ? " name" : " names") + ". Remove its entries first.", new Dictionary<string, object> { { "EntryCount", entryCount } });
+        }
+
+        /// <summary>
+        /// Refuse a link target or device number that does not fit the kind of entry.
+        /// </summary>
+        /// <param name="kind">Kind.</param>
+        /// <param name="symlinkTarget">Link target, or null.</param>
+        /// <param name="major">Major device number, or null.</param>
+        /// <param name="minor">Minor device number, or null.</param>
+        internal static void ValidateRequest(FsEntryKindEnum kind, string? symlinkTarget, long? major, long? minor)
+        {
+            if (kind == FsEntryKindEnum.Symlink) ValidateSymlinkTarget(symlinkTarget);
+            else if (symlinkTarget != null) throw new ArgumentException("SymlinkTarget is only for Kind Symlink.");
+            ValidateDevice(kind, major, "DeviceMajor");
+            ValidateDevice(kind, minor, "DeviceMinor");
+        }
+
+        private static void ValidateSymlinkTarget(string? target)
+        {
+            if (String.IsNullOrEmpty(target)) throw new ArgumentException("A symbolic link needs SymlinkTarget.");
+            int bytes = Encoding.UTF8.GetByteCount(target);
+            if (bytes > Constants.MaxSymlinkTargetBytes)
+                throw new FileSystemException(ApiErrorEnum.TooLarge, 413, "A link's target is at most " + Constants.MaxSymlinkTargetBytes.ToString(CultureInfo.InvariantCulture) + " bytes; this one is "
+                    + bytes.ToString(CultureInfo.InvariantCulture) + ".", new Dictionary<string, object> { { "MaxBytes", Constants.MaxSymlinkTargetBytes } });
+        }
+
+        private static void ValidateDevice(FsEntryKindEnum kind, long? number, string field)
+        {
+            if (!number.HasValue) return;
+            if (!SpecialFiles.IsDevice(kind)) throw new ArgumentException(field + " is only for Kind CharacterDevice and BlockDevice.");
+            if (number.Value < 0 || number.Value > SpecialFiles.MaxDeviceNumber)
+                throw new ArgumentException(field + " must be 0 to " + SpecialFiles.MaxDeviceNumber.ToString(CultureInfo.InvariantCulture) + ".");
         }
 
         internal static PepperXException RenameCycle(string sourcePath, string targetPath)

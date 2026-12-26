@@ -392,6 +392,8 @@ container's snapshots and clones. A few things to know:
   the old one (a folder's keys end in `/`). A previous key that is not valid UTF-8 arrives as `PreviousKey` null with
   `PreviousKeyBase64`; `PreviousKeyBytes` gives the bytes either way. A rename that replaced a target also sends
   `Deleted` for the target.
+- `ObjectId` is the object's ID, the one the filesystem API uses; it stays the same when the object is renamed. It is null
+  when it is not known.
 - `SubscribeAsync` returns before the subscription's first notification arrives.
 - Subscriptions end when the connection closes. A connection holds at most 32 subscriptions by
   default, and `SubscribeAsync` throws a `BadRequest` when notifications are disabled on the controller.
@@ -1011,6 +1013,18 @@ only) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets an
 `NotFound` (404), a taken name or `RequireTls` without an `Nfs.Tls` certificate `Conflict` (409), and a `Path` that names a file
 `NotADirectoryException` (409).
 
+### NFS settings
+
+`ServerSettings.Nfs` is the `Nfs` block of the settings: hostname, ports, versions, `Tls`, grace period, limits, and
+`ProxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
+(`PEPPERX_NFS_FILE_HANDLE_SECRET`). `Protocols` lists `NFS` with scheme `nfs`. `SettingsUpdateRequest` takes the fields below.
+`NfsGracePeriodSeconds` applies at once, the others at the next start; an empty string clears a TLS file.
+
+`NfsEnabled`, `NfsHostname`, `NfsPort`, `NfsMountPort`, `NfsLockManagerPort`, `NfsRpcBindPort`, `NfsEnableV3`,
+`NfsEnableV40`, `NfsEnableV41`, `NfsEnableV42`, `NfsTlsPemCertificateFile`, `NfsTlsPemPrivateKeyFile`,
+`NfsTlsRequired`, `NfsGracePeriodSeconds`, `NfsProxyProtocolEnabled`, `NfsTrustedProxies`,
+`NfsProxyProtocolHeaderTimeoutMs`, `NfsMaxConnections`, `NfsMaxIoBytes`.
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
@@ -1071,7 +1085,7 @@ The WebSocket client has the same methods over the `SmbShareList`, `SmbShareCrea
 `ServerSettings.Smb` is the `Smb` block of the settings (listener, dialects, guest IDs, `MinAccountPasswordLength`, the names in
 `Smb.Accounts`; never the account key), and `Protocols` lists `SMB` with scheme `smb`. `SettingsUpdateRequest` takes `SmbEnabled`,
 `SmbPort`, `SmbMinDialect`, `SmbMaxDialect`, `SmbServerName`, and `SmbMaxConnections` (at the next start) and `SmbAllowGuest`,
-`SmbGuestUid`, `SmbGuestGid`, and `SmbMinAccountPasswordLength` (live).
+`SmbGuestUid`, `SmbGuestGid`, `SmbMaxCredits`, and `SmbMinAccountPasswordLength` (live).
 
 ## Server mode and memory
 
@@ -1392,6 +1406,24 @@ lists its keytab's entries (`KeytabEntries`) but never the keytab itself. Users 
 `PosixGid`, the ids NFS clients see as owners; Warden allocates them on create, and `WardenUserRequest` and
 `WardenCredentialRequest` may set them (1000 to 2147483646, not 65534, a uid unique in the tenant).
 
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, or both. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. Kerberos over SMB is not available yet.
+
+```csharp
+await admin.UpdateSmbListenerSettingsAsync(new WardenSmbListenerSettings { Enabled = true, ServerHostnames = new List<string> { "files.example.com" } });   // needs a restart
+await acme.FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest
+{
+    Smb = new WardenSmbTenantSettingsRequest { Enabled = true, AccessKey = true, Password = true, Encryption = WardenSmbEncryptionEnum.Required }
+});
+WardenUser updated = await acme.Users.SetSmbPasswordAsync(user.Id, smbPassword);   // 12 to 256 characters, not the login password
+await acme.Users.RemoveSmbPasswordAsync(user.Id);
+```
+
+The SMB password is never returned; `WardenUser.SmbPasswordSetUtc` says when it was set. Changing or removing it ends the SMB
+sessions made with it. `WardenFilesSettings.AllowedSmbMethods` limits what tenants may turn on.
+
 ### Credentials
 
 Creating or rotating a credential returns its secret key once; afterwards only `SecretKeyLast4` is
@@ -1545,7 +1577,7 @@ the versioning engine. The `SdkObjectAttributes` suite (user metadata, content h
 settings, from the shared fixtures) needs no controller; `SdkObjectAttributesLive` runs against the controller, its per-version
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
 nothing answers there. The `SdkSnapshotUnit` suite (snapshots and clones, from the shared fixture) needs no controller; `SdkSnapshot`
-runs against the controller. The `SdkNfsExportsUnit` suite (NFS exports, from the shared fixture) needs no controller;
+runs against the controller. The `SdkNfsExportsUnit` and `SdkNfsSettingsUnit` suites (NFS exports and settings, from the shared fixtures) need no controller;
 `SdkNfsExports` runs against a bare controller (it skips through Warden). The `SdkStorageUnit` suite (storage
 administration, from the shared fixture) needs no controller; `SdkStorage` runs against the controller, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable controller with at least four
 storage nodes whose data may be lost. `SdkClusterSettingsUnit` (settings for the whole cluster, from the shared fixture) needs

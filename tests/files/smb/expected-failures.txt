@@ -22,7 +22,6 @@
 
 smb2.create.gentest  both  (d) single-bit desired access table expects ACCESS_SYSTEM_SECURITY and SYNCHRONIZE alone to be refused by Windows security checks; access is granted from the share's maximal access
 smb2.create.mkdir-dup  both  (c) the test expects the first of three concurrent folder creates (FILE_CREATE) to succeed; the namespace lets any one of them win, so file 0 can get STATUS_OBJECT_NAME_COLLISION (create.c:1964)
-smb2.create.blob  both  (a) an SMB2_CREATE_ALLOCATION_SIZE request is not kept: AllocationSize is derived from the file size (rounded to 4096), so the requested 1 MiB reads back as 0
 smb2.create.open  both  (b) creation and change times cannot be set: smb2_create_complex_file sets all four times with FileBasicInformation and fails when CreationTime and ChangeTime read back unchanged
 smb2.create.aclfile  both  (b) security descriptors: the create carries an SMB2_CREATE_SD_BUFFER context (STATUS_INVALID_DEVICE_REQUEST)
 smb2.create.acldir  both  (b) security descriptors: same as aclfile, for a directory
@@ -53,7 +52,6 @@ smb2.lease.v2_epoch3  both  (d) expects Windows' V1 response to a V2 request for
 smb2.lock.replay_broken_windows  both  (b) resilient handles: FSCTL_LMR_REQ_RESILIENCY is answered STATUS_NOT_SUPPORTED
 smb2.durable-open.reopen2-lease  both  (d) DHnC with another name and no lease context: [MS-SMB2] 3.3.5.9.7 step 5 (STATUS_INVALID_PARAMETER) comes before step 6; Windows answers STATUS_OBJECT_NAME_NOT_FOUND
 smb2.durable-open.reopen2-lease-v2  both  (d) same as reopen2-lease with a V2 lease
-smb2.durable-open.alloc-size  both  (a) an allocation size requested at create is not kept: AllocationSize follows the file size (0 for an empty file, then 4096), where the test expects the requested 4096 and its doubling
 smb2.durable-v2-open.create-blob  both  (d) DH2C that also carries a DHnQ: [MS-SMB2] 3.3.5.9.12 MUST fail it with STATUS_OBJECT_NAME_NOT_FOUND; Windows answers STATUS_INVALID_PARAMETER
 smb2.durable-v2-open.reopen2-lease  both  (d) DH2C with the right CreateGuid and lease but another name: [MS-SMB2] 3.3.5.9.12 MUST fail it with STATUS_OBJECT_NAME_NOT_FOUND
 smb2.durable-v2-open.reopen2-lease-v2  both  (d) same as reopen2-lease with a V2 lease
@@ -66,7 +64,7 @@ smb2.compound.invalid2  both  (d) same as invalid1
 smb2.compound.invalid3  both  (d) same as invalid1
 smb2.compound.invalid4  both  (d) a related request with the undefined command code 0xFF: [MS-SMB2] 3.3.5.2.6 MUST disconnect; Windows and smbd answer it
 smb2.compound.interim2  both  (d) CHANGE_NOTIFY in the middle of a related chain: [MS-SMB2] 3.3.5.2.7 lets the server fail it (STATUS_INTERNAL_ERROR) and the next related request inherits that error
-smb2.compound_find.compound_find_close  both  (d) the server grants at most 64 credits and the test sends a compound that needs 128 ("Insufficient credits"), so the client drops the connection
+smb2.compound_find.compound_find_close  both  (d) asks for 8 MiB of directory entries in one request; OpenCIFS.Server 0.3.1 offers a MaxTransactSize of 65536, and [MS-SMB2] 3.3.5.18 refuses more with STATUS_INVALID_PARAMETER
 smb2.compound.compound-padding  both  (b) named streams: the chain opens a stream name
 smb2.session.reauth2  both  (b) anonymous sessions are refused (AllowAnonymous is off): the test re-authenticates as anonymous and gets STATUS_LOGON_FAILURE
 smb2.session.reauth3  both  (b) security descriptors: queries SMB2_0_INFO_SECURITY on the handle after re-authentication
@@ -76,12 +74,10 @@ smb2.session.bind_negative_*  both  (b) multichannel: the server does not advert
 smb2.session.ntlmssp_bug14932  both  (d) re-authenticates with a malformed NTLMv2_CLIENT_CHALLENGE; the NTLM check fails and the server returns STATUS_LOGON_FAILURE, where smbd returns STATUS_INVALID_PARAMETER
 smb2.timestamps.time_t_*  both  (b) creation time cannot be set: each subtest sets CreationTime to a boundary value and reads it back
 smb2.timestamps.freeze-thaw  both  (b) creation time cannot be set (the test sets it before checking the -1 and -2 freeze values)
-smb2.timestamps.delayed-write-vs-setbasic  both  (a) a WRITE does not update LastWriteTime (it changes at FLUSH or CLOSE, when the data is committed), so the test sees no write-time change to compare with its FileBasicInformation set
-smb2.timestamps.delayed-1write  both  (a) a WRITE does not update LastWriteTime until FLUSH or CLOSE: 3 seconds after the write, this handle and any other still report the old write time (Windows updates it within about a second)
-smb2.timestamps.delayed-2write  both  (a) same as delayed-1write, with two writes
+smb2.timestamps.delayed-write-vs-setbasic  both  (d) sets an all-zero FileBasicInformation, which must commit a pending write time; OpenCIFS answers it without calling the file system, so PepperX cannot
+smb2.timestamps.delayed-2write  both  (d) the write-time checks pass; the last one expects the CLOSE response to carry the time the close sets, but OpenCIFS reads the attributes for the response before it closes the file
 smb2.streams.*  both  (b) named streams (alternate data streams) are refused by design: a name with ':' is STATUS_OBJECT_NAME_INVALID
 smb2.dosmode  both  (c) the HIDDEN set through FileBasicInformation passes; the second half needs smbd's "hide files" share option
-smb2.credits.*  both  (d) the server grants at most 64 credits (the OpenCIFS.Server 0.3.1 default); the tests expect smbd's 8192
 smb2.notify.valid-req  both  (d) expects Windows' answer to a CHANGE_NOTIFY with an output buffer larger than the overflow limit ([MS-FSA] 2.1.5.11.1 leaves the size to the implementation)
 smb2.notify.mask-change  both  (d) deletes a directory whose child is delete-pending but still open; [MS-FSA] 2.1.5.5 keeps the child until its last close (STATUS_DIRECTORY_NOT_EMPTY)
 smb2.notify.rec  both  (d) same as mask-change
@@ -93,17 +89,7 @@ smb2.ioctl.bug14769  both  (c) sends FSCTL_SMBTORTURE_IOCTL_RESPONSE_BODY_PADDIN
 smb2.ioctl.bug14788.NETWORK_INTERFACE  both  (b) multichannel: FSCTL_QUERY_NETWORK_INTERFACE_INFO is answered only by multichannel servers
 smb2.replay.*  both  (d) OpenCIFS.Server 0.3.1 drops the connection on any request with SMB2_FLAGS_REPLAY_OPERATION ("The SMB2 request header contains flags that are not supported in the current SMB 2.0.2 slice"), even at 3.x where the flag is defined; see README.md "Findings"
 
-# Durable runs only (PostgreSQL shared state; each passes in Memory mode)
-smb2.durable-open.reopen2  Durable  (a) a durable reconnect (DH2C/DHnC) after the connection drops returns STATUS_OBJECT_NAME_NOT_FOUND: the preserved open is not found in the PostgreSQL CIFS state store
-smb2.durable-open.reopen2a  Durable  (a) durable reconnect not found, as reopen2
-smb2.durable-open.delete_on_close2  Durable  (a) durable reconnect not found, as reopen2
-smb2.durable-open.file-position  Durable  (a) durable reconnect not found, as reopen2
-smb2.durable-open.lock-oplock  Durable  (a) durable reconnect not found, as reopen2
-smb2.durable-open.lock-lease  Durable  (a) durable reconnect not found, as reopen2
-smb2.durable-open.read-only  Durable  (a) durable reconnect not found, as reopen2
-smb2.durable-v2-open.reopen2  Durable  (a) durable v2 reconnect not found, as durable-open.reopen2
-smb2.lock.multiple-unlock  Durable  (a) a two-range LOCK whose second range conflicts fails with STATUS_LOCK_NOT_GRANTED but leaves the first range locked; a later lock of the first range alone is refused ([MS-SMB2] 3.3.5.14: the locks taken by a failed request are released)
-smb2.lease.rename_wait  Durable  (a) the LEASE_BREAK acknowledgement for a rename waiting on a lease break returns STATUS_OBJECT_NAME_NOT_FOUND (the server log shows OplockBreak status=ObjectNameNotFound); the rename then completes, but the test's open of the new name fails
+# Durable runs only (PostgreSQL shared state)
 smb2.maxfid  Durable  (c) opens thousands of files; at about 80 ms per create on the Durable test controller it exceeds the 600 s suite timeout (use --torture-timeout 1800)
 smb2.maxfid.maxfid  Durable  (c) the same timeout as smb2.maxfid
 
@@ -137,7 +123,6 @@ pjdfstest:ftruncate/07.t:1-6  both  (c) no symlinks or hard links over SMB (syml
 pjdfstest:ftruncate/12.t:2  both  (b) a size of 999999999999999 bytes is over Storage.MaxObjectBytes; the server answers STATUS_DISK_FULL (ENOSPC) where pjdfstest accepts only success, EFBIG, or EINVAL
 pjdfstest:mkdir/00.t:6,9,12,15  both  (c) no POSIX mode over SMB: the Linux client shows its file_mode/dir_mode (0755) and turns a mode without write bits into the READONLY attribute (0555), so a mode set by chmod, mkdir, or open is not what lstat shows
 pjdfstest:mkdir/00.t:18-23,25-27  both  (c) one SMB identity per mount: pjdfstest's -u/-g callers are checked by the Linux client against the mount's uid 0 and mode 0755 (EACCES where the test expects success), and the server cannot refuse what it never sees
-pjdfstest:mkdir/00.t:33-34  both  (a) PepperX: creating, renaming, or removing an entry over SMB does not update the parent folder's last write and change times
 pjdfstest:mkdir/01.t:5-16  both  (c) no FIFOs, device nodes, or sockets over SMB (mkfifo, mknod, and bind give EOPNOTSUPP); the points that use the object fail with it
 pjdfstest:mkdir/03.t:1-2  both  (a) PepperX: a path longer than 1024 bytes (Storage.MaxKeyBytes) is a bad name (STATUS_OBJECT_NAME_INVALID) for create, lookup, and rename alike; pjdfstest expects a path up to PATH_MAX (4096) to work, and ENOENT or ENAMETOOLONG otherwise
 pjdfstest:mkdir/05.t:4-5,9-10  both  (c) one SMB identity per mount: pjdfstest's -u/-g callers are checked by the Linux client against the mount's uid 0 and mode 0755 (EACCES where the test expects success), and the server cannot refuse what it never sees
@@ -147,7 +132,6 @@ pjdfstest:mkdir/10.t:7-10,12-13,15-16,18  both  (c) no FIFOs, device nodes, or s
 pjdfstest:mkdir/10.t:19,21  both  (c) no symlinks or hard links over SMB (symlink and link give EOPNOTSUPP); the points that use the link fail with it
 pjdfstest:open/00.t:6,9,12,15  both  (c) no POSIX mode over SMB: the Linux client shows its file_mode/dir_mode (0755) and turns a mode without write bits into the READONLY attribute (0555), so a mode set by chmod, mkdir, or open is not what lstat shows
 pjdfstest:open/00.t:18-23,25-27  both  (c) one SMB identity per mount: pjdfstest's -u/-g callers are checked by the Linux client against the mount's uid 0 and mode 0755 (EACCES where the test expects success), and the server cannot refuse what it never sees
-pjdfstest:open/00.t:33-34  both  (a) PepperX: creating, renaming, or removing an entry over SMB does not update the parent folder's last write and change times
 pjdfstest:open/01.t:6-21  both  (c) no FIFOs, device nodes, or sockets over SMB (mkfifo, mknod, and bind give EOPNOTSUPP); the points that use the object fail with it
 pjdfstest:open/02.t:2  both  (c) no POSIX mode over SMB: the Linux client shows its file_mode/dir_mode (0755) and turns a mode without write bits into the READONLY attribute (0555), so a mode set by chmod, mkdir, or open is not what lstat shows
 pjdfstest:open/03.t:1-3  both  (a) PepperX: a path longer than 1024 bytes (Storage.MaxKeyBytes) is a bad name (STATUS_OBJECT_NAME_INVALID) for create, lookup, and rename alike; pjdfstest expects a path up to PATH_MAX (4096) to work, and ENOENT or ENAMETOOLONG otherwise
@@ -190,10 +174,9 @@ pjdfstest:rename/23.t:10-13,18-21,26-29,34-37  both  (c) no FIFOs, device nodes,
 pjdfstest:rename/23.t:4  both  (c) no symlinks or hard links over SMB (symlink and link give EOPNOTSUPP); the points that use the link fail with it
 pjdfstest:rename/23.t:6-7,9,14-17,22-25,30-33,38-41  both  (c) SMB reports no directory link count: the Linux client shows 2 for every folder
 pjdfstest:rename/24.t:4,9  both  (c) SMB reports no directory link count: the Linux client shows 2 for every folder
-pjdfstest:rmdir/00.t:8-9  both  (a) PepperX: creating, renaming, or removing an entry over SMB does not update the parent folder's last write and change times
 pjdfstest:rmdir/01.t:12-14  both  (c) no FIFOs, device nodes, or sockets over SMB (mkfifo, mknod, and bind give EOPNOTSUPP); the points that use the object fail with it
 pjdfstest:rmdir/01.t:9-11  both  (c) no symlinks or hard links over SMB (symlink and link give EOPNOTSUPP); the points that use the link fail with it
-pjdfstest:rmdir/03.t:1-4  both  (a) PepperX: a path longer than 1024 bytes (Storage.MaxKeyBytes) is a bad name (STATUS_OBJECT_NAME_INVALID) for create, lookup, and rename alike; pjdfstest expects a path up to PATH_MAX (4096) to work, and ENOENT or ENAMETOOLONG otherwise
+pjdfstest:rmdir/03.t:1-3  both  (a) PepperX: a path longer than 1024 bytes (Storage.MaxKeyBytes) is a bad name (STATUS_OBJECT_NAME_INVALID) for create, lookup, and rename alike; pjdfstest expects a path up to PATH_MAX (4096) to work, and ENOENT or ENAMETOOLONG otherwise
 pjdfstest:rmdir/05.t:1-6  both  (c) no symlinks or hard links over SMB (symlink and link give EOPNOTSUPP); the points that use the link fail with it
 pjdfstest:rmdir/06.t:8-23  both  (c) no FIFOs, device nodes, or sockets over SMB (mkfifo, mknod, and bind give EOPNOTSUPP); the points that use the object fail with it
 pjdfstest:rmdir/07.t:4,6,8  both  (c) one SMB identity per mount: pjdfstest's -u/-g callers are checked by the Linux client against the mount's uid 0 and mode 0755 (EACCES where the test expects success), and the server cannot refuse what it never sees
@@ -207,8 +190,7 @@ pjdfstest:truncate/12.t:2  both  (b) a size of 999999999999999 bytes is over Sto
 pjdfstest:unlink/00.t:56-58,60-62,64-66,68-70  both  (c) one SMB identity per mount: pjdfstest's -u/-g callers are checked by the Linux client against the mount's uid 0 and mode 0755 (EACCES where the test expects success), and the server cannot refuse what it never sees
 pjdfstest:unlink/00.t:10-12,14-16,18-20,22-24,31-50,55,59,63,67,78-81,84-87,90-93,96-99  both  (c) no FIFOs, device nodes, or sockets over SMB (mkfifo, mknod, and bind give EOPNOTSUPP); the points that use the object fail with it
 pjdfstest:unlink/00.t:6-8,27-29,102-105,108-110  both  (c) no symlinks or hard links over SMB (symlink and link give EOPNOTSUPP); the points that use the link fail with it
-pjdfstest:unlink/00.t:74-75  both  (a) PepperX: creating, renaming, or removing an entry over SMB does not update the parent folder's last write and change times
-pjdfstest:unlink/03.t:1-3  both  (a) PepperX: a path longer than 1024 bytes (Storage.MaxKeyBytes) is a bad name (STATUS_OBJECT_NAME_INVALID) for create, lookup, and rename alike; pjdfstest expects a path up to PATH_MAX (4096) to work, and ENOENT or ENAMETOOLONG otherwise
+pjdfstest:unlink/03.t:1-2  both  (a) PepperX: a path longer than 1024 bytes (Storage.MaxKeyBytes) is a bad name (STATUS_OBJECT_NAME_INVALID) for create, lookup, and rename alike; pjdfstest expects a path up to PATH_MAX (4096) to work, and ENOENT or ENAMETOOLONG otherwise
 pjdfstest:unlink/05.t:4,6,8  both  (c) one SMB identity per mount: pjdfstest's -u/-g callers are checked by the Linux client against the mount's uid 0 and mode 0755 (EACCES where the test expects success), and the server cannot refuse what it never sees
 pjdfstest:unlink/06.t:4,6,8  both  (c) one SMB identity per mount: pjdfstest's -u/-g callers are checked by the Linux client against the mount's uid 0 and mode 0755 (EACCES where the test expects success), and the server cannot refuse what it never sees
 pjdfstest:unlink/07.t:1-6  both  (c) no symlinks or hard links over SMB (symlink and link give EOPNOTSUPP); the points that use the link fail with it

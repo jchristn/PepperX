@@ -14,6 +14,7 @@ import { CopyableId } from '@components/CopyButton.jsx';
 import { enumLabel, enumList, personName } from '../../format.js';
 import SecretDialog from '../../components/SecretDialog.jsx';
 import ClientCertificatesDialog from '../../components/ClientCertificatesDialog.jsx';
+import SmbPasswordDialog from '../../components/SmbPasswordDialog.jsx';
 import { POSIX_ID_MAX, POSIX_ID_MIN, posixIdProblem } from '../../fileProtocols.js';
 import { NukeTenantDialog, NukeUserDialog, PromptDialog, TENANT_HAS_CONTAINERS, TenantHasContainersDialog } from '../../components/AdminDialogs.jsx';
 import { pathFor } from '../../navigation.js';
@@ -50,6 +51,8 @@ export const AUDIT_EVENTS = [
   'fileProtocolsUpdated', 'clientCertificateRegistered', 'clientCertificateUpdated', 'clientCertificateRemoved',
   'kerberosRealmCreated', 'kerberosRealmUpdated', 'kerberosRealmDeleted', 'kerberosKeytabUploaded', 'kerberosKeytabRemoved',
   'kerberosPrincipalMapped', 'kerberosPrincipalUnmapped', 'posixIdsChanged',
+  // FP10: SMB through Warden.
+  'smbPasswordSet', 'smbPasswordRemoved',
 ];
 
 /**
@@ -358,6 +361,13 @@ export const usersConfig = {
         ),
     },
     ...posixColumns(ctx),
+    {
+      // FP10.2a: never the password, only when it was set.
+      key: 'smbPasswordSetUtc',
+      label: ctx.t('warden.fields.smbPassword'),
+      defaultHidden: true,
+      render: (item) => (item.smbPasswordSetUtc ? <span title={ctx.formatters.dateTime(item.smbPasswordSetUtc)}>{ctx.formatters.relative(item.smbPasswordSetUtc)}</span> : ctx.t('warden.common.none')),
+    },
     id(ctx),
     active(ctx),
     created(ctx),
@@ -383,6 +393,15 @@ export const usersConfig = {
   },
   rowActions: (item, ctx) => [
     effectiveAction(ctx, 'User', item),
+    {
+      key: 'smbPassword',
+      label: ctx.t('warden.actions.smbPassword'),
+      hidden: !ctx.allows('tenantAdmin') || !mayEditUser(ctx.auth.whoami, item),
+      onClick: () =>
+        ctx.openDialog(
+          <SmbPasswordDialog api={ctx.api} tenantId={ctx.tenantId} user={item} name={personName(item)} notify={ctx.notify} onChanged={ctx.reload} onClose={() => ctx.openDialog(null)} />,
+        ),
+    },
     {
       key: 'revokeSessions',
       label: ctx.t('warden.actions.revokeSessions'),

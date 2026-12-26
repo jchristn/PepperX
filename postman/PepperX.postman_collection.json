@@ -485,6 +485,11 @@
       "description": "A file object ID (Files folder)."
     },
     {
+      "key": "fsOpenId",
+      "value": "",
+      "description": "A file object ID (Files folder)."
+    },
+    {
       "key": "fsPageFolderId",
       "value": "",
       "description": "The paging folder object ID (Files folder)."
@@ -1373,7 +1378,8 @@
                       "pm.test(\"Status is one of 201, 200\", function () { pm.expect(pm.response.code).to.be.oneOf([201, 200]); });",
                       "const w = pm.response.json();",
                       "pm.test(\"ValueType is String\", function () { pm.expect(w.ValueType).to.eql(\"String\"); });",
-                      "pm.test(\"Version is a number\", function () { pm.expect(w.Version).to.be.a(\"number\"); });"
+                      "pm.test(\"Version is a number\", function () { pm.expect(w.Version).to.be.a(\"number\"); });",
+                      "pm.test(\"FileAttributes carries the mode, link count, and object ID\", function () { pm.expect(w.FileAttributes.Mode).to.match(/^0[0-7]{3}$/); pm.expect(w.FileAttributes.LinkCount).to.be.at.least(1); pm.expect(w.FileAttributes.ObjectId).to.be.above(0); });"
                     ]
                   }
                 }
@@ -2324,7 +2330,19 @@
                   }
                 }
               },
-              "id": "7416b95d-cf3a-503d-b165-8d52e199d21a"
+              "id": "7416b95d-cf3a-503d-b165-8d52e199d21a",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"The attributes come back\", function () { const b = pm.response.json(); pm.expect((b.FileAttributes || b.Attributes || b).Mode).to.be.a(\"string\"); });"
+                    ]
+                  }
+                }
+              ]
             },
             {
               "name": "Update expiry",
@@ -34953,6 +34971,7 @@
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const p = pm.response.json();",
+                      "pm.test(\"Real counts\", function () { pm.expect(p.TotalRecords).to.eql(3); pm.expect(p.RecordsRemaining).to.eql(2); });",
                       "pm.test(\"One entry and a token\", function () { pm.expect(p.Objects.length).to.eql(1); pm.expect(p.EndOfResults).to.eql(false); pm.expect(p.ContinuationToken).to.be.a(\"string\"); });",
                       "pm.collectionVariables.set(\"fsToken\", p.ContinuationToken);"
                     ]
@@ -35153,12 +35172,8 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "if (pm.variables.get(\"serverMode\") === \"Memory\") {",
-                      "  pm.test(\"Memory mode refuses hard links\", function () { pm.expect(pm.response.code).to.eql(409); pm.expect(pm.response.json().Error).to.eql(\"NotSupportedInMode\"); });",
-                      "} else {",
-                      "  pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
-                      "  pm.test(\"Two names\", function () { pm.expect(pm.response.json().Attributes.LinkCount).to.eql(2); });",
-                      "}"
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.test(\"Two names\", function () { pm.expect(pm.response.json().Attributes.LinkCount).to.eql(2); });"
                     ]
                   }
                 }
@@ -35184,7 +35199,7 @@
                   ],
                   "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/link"
                 },
-                "description": "Give the file a second name (a hard link). Durable mode; a Memory node keeps one name per object and answers 409 NotSupportedInMode.",
+                "description": "Give the file a second name (a hard link).",
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"ObjectId\": {{fsObjectId}},\n  \"TargetPath\": \"latest.csv\"\n}",
@@ -35197,6 +35212,331 @@
               },
               "response": [],
               "id": "de8aad2a-0a45-5467-a7e1-28bce5cfa4e0"
+            },
+            {
+              "name": "List in another order (BadRequest)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Error is BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ],
+                  "query": [
+                    {
+                      "key": "ordering",
+                      "value": "KeyDescending",
+                      "description": "Any order but KeyAscending is refused."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries?ordering=KeyDescending"
+                },
+                "description": "Refused on purpose: a folder lists in the byte order of its names, so ordering is KeyAscending or left out."
+              },
+              "response": [],
+              "id": "e9433082-5b86-576c-9484-477dc8e549d2"
+            },
+            {
+              "name": "Create a device",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "const e = pm.response.json();",
+                      "pm.test(\"A device with its numbers\", function () { pm.expect(e.Kind).to.eql(\"CharacterDevice\"); pm.expect(e.Attributes.DeviceMajor).to.eql(1); pm.expect(e.Attributes.DeviceMinor).to.eql(3); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries"
+                },
+                "description": "A character device: a name with attributes and two numbers, and no data. Kind Fifo, BlockDevice, and Socket work the same way (only devices have numbers).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"null\",\n  \"Kind\": \"CharacterDevice\",\n  \"DeviceMajor\": 1,\n  \"DeviceMinor\": 3,\n  \"Mode\": \"0666\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "91226c24-17d7-5238-8c65-09134142e97c"
+            },
+            {
+              "name": "Register a protocol client (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.test(\"The client\", function () { pm.expect(pm.response.json().ClientId).to.eql(\"postman-client\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "state",
+                    "clients"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/state/clients"
+                },
+                "description": "Internal route: a client record for the open below. Its lease ends by itself.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ClientId\": \"postman-client\",\n  \"Protocol\": \"Smb\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "27d6d51f-d8bc-5d94-9d40-1a48c4ea3617"
+            },
+            {
+              "name": "Open without sharing writes (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.collectionVariables.set(\"fsOpenId\", encodeURIComponent(pm.response.json().OpenId));",
+                      "pm.test(\"An open\", function () { pm.expect(pm.response.json().Deny).to.eql(\"Write\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "state",
+                    "opens"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/state/opens"
+                },
+                "description": "Internal route: open q1.csv for reading and refuse other writers, as an SMB or NFSv4 client can.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ObjectId\": {{fsObjectId}},\n  \"ClientId\": \"postman-client\",\n  \"Access\": \"Read\",\n  \"Deny\": \"Write\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "4db5aa7f-11b7-59f1-bd33-60ff8b64ec95"
+            },
+            {
+              "name": "Write a file another client has open (ShareModeConflict)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
+                      "pm.test(\"Error is ShareModeConflict\", function () { pm.expect(pm.response.json().Error).to.eql(\"ShareModeConflict\"); });",
+                      "pm.test(\"Context names the holder\", function () { pm.expect(pm.response.json().Context.Holder).to.eql(\"postman-client\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsObjectId}}",
+                    "data"
+                  ],
+                  "query": [
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "description": "First byte."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsObjectId}}/data?offset=0"
+                },
+                "description": "Refused on purpose: the open does not share writes. Context.Holder names the client. The header x-pepperx-fs-client: postman-client would let the holder itself write.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "x"
+                }
+              },
+              "response": [],
+              "id": "6daa7362-9dcd-5ef1-8846-90c13ef7e94f"
+            },
+            {
+              "name": "List grants (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"An empty list\", function () { pm.expect(pm.response.json()).to.eql([]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "state",
+                    "grants"
+                  ],
+                  "query": [
+                    {
+                      "key": "clientId",
+                      "value": "postman-client",
+                      "description": "Only the grants of this client."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/state/grants?clientId=postman-client"
+                },
+                "description": "Internal route: the delegations clients hold on the files of the container, on any node. None here."
+              },
+              "response": [],
+              "id": "eee9e36c-0fbd-576a-9f34-df5cd63dce6c"
+            },
+            {
+              "name": "Close the open (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "state",
+                    "opens",
+                    "{{fsOpenId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/state/opens/{{fsOpenId}}"
+                },
+                "description": "Internal route: close the open, so writes are taken again."
+              },
+              "response": [],
+              "id": "302d30ec-a1ef-595b-b714-ebd5bcdd1d49"
             },
             {
               "name": "Create an existing name (AlreadyExists)",
@@ -35259,7 +35599,8 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
-                      "pm.test(\"Error is NotEmpty\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotEmpty\"); });"
+                      "pm.test(\"Error is NotEmpty\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotEmpty\"); });",
+                      "pm.test(\"Context counts the names\", function () { pm.expect(pm.response.json().Context.EntryCount).to.be.above(0); });"
                     ]
                   }
                 }
@@ -35398,15 +35739,6 @@
               "name": "Remove the second name",
               "event": [
                 {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "if (pm.variables.get('serverMode') === 'Memory') { pm.execution.skipRequest(); }"
-                    ]
-                  }
-                },
-                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -35446,7 +35778,7 @@
                   ],
                   "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/root/entries?name=latest.csv&expectKind=File"
                 },
-                "description": "Remove latest.csv; the file keeps its other name. Skipped on a Memory node, which made no link."
+                "description": "Remove latest.csv; the file keeps its other name."
               },
               "response": [],
               "id": "eb390edb-eb3b-502e-bda2-1665e8838352"
@@ -36027,6 +36359,342 @@
               "id": "d56202d0-9497-5210-ac80-bbdbdef4ca3a"
             },
             {
+              "name": "Read the NFS settings",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"Nfs block\", function () { pm.expect(s.Nfs).to.include.keys([\"Enabled\", \"Hostname\", \"Port\", \"ProxyProtocol\"]); pm.expect(s.Nfs).to.not.have.property(\"FileHandleSecret\"); });",
+                      "pm.collectionVariables.set(\"origNfsHostname\", s.Nfs.Hostname);",
+                      "pm.collectionVariables.set(\"origNfsHeaderTimeoutMs\", String(s.Nfs.ProxyProtocol.HeaderTimeoutMs));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "description": "The Nfs block of the settings. The filehandle secret is never shown."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Nfs\": {\n    \"Enabled\": false,\n    \"Hostname\": \"*\",\n    \"Port\": 2049,\n    \"ProxyProtocol\": {\n      \"Enabled\": false,\n      \"TrustedProxies\": [],\n      \"HeaderTimeoutMs\": 5000\n    }\n  }\n}"
+                }
+              ],
+              "id": "bd43a915-dfda-5947-9d87-4e74b0595d37"
+            },
+            {
+              "name": "Update the NFS address and PROXY header timeout",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"Both apply at the next start\", function () { pm.expect(s.RestartRequired).to.include.members([\"Nfs.Hostname\", \"Nfs.ProxyProtocol.HeaderTimeoutMs\"]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"NfsHostname\": \"{{origNfsHostname}}\",\n  \"NfsProxyProtocolHeaderTimeoutMs\": {{origNfsHeaderTimeoutMs}}\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Sends the values the request before read, so nothing changes."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"NfsHostname\": \"{{origNfsHostname}}\",\n  \"NfsProxyProtocolHeaderTimeoutMs\": {{origNfsHeaderTimeoutMs}}\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"AppliedLive\": [],\n  \"RestartRequired\": [\n    \"Nfs.Hostname\",\n    \"Nfs.ProxyProtocol.HeaderTimeoutMs\"\n  ],\n  \"Warnings\": []\n}"
+                }
+              ],
+              "id": "250078a6-456c-5056-a4b1-56bbc4bdcf80"
+            },
+            {
+              "name": "Set the PROXY header timeout out of range (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Names the field\", function () { pm.expect(pm.response.json().Message).to.include(\"NfsProxyProtocolHeaderTimeoutMs\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"NfsProxyProtocolHeaderTimeoutMs\": 99\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "100 to 60000 ms."
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"NfsProxyProtocolHeaderTimeoutMs\": 99\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"StatusCode\": 400,\n  \"Message\": \"NfsProxyProtocolHeaderTimeoutMs: 99 is out of range; use 100 to 60000.\"\n}"
+                }
+              ],
+              "id": "a47440c3-0963-5511-9cc1-93614d863cc6"
+            },
+            {
+              "name": "Set the symbolic link depth out of range (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"Names the field\", function () { pm.expect(pm.response.json().Message).to.include(\"FilesMaxSymlinkDepth\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/settings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "settings"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"FilesMaxSymlinkDepth\": 256\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Refused on purpose: FilesMaxSymlinkDepth is 1 to 255 and FilesMaxLinkCount 2 to 4294967294. Both apply at once."
+              },
+              "response": [
+                {
+                  "name": "400 Bad Request",
+                  "originalRequest": {
+                    "method": "PUT",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/settings",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "settings"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"NfsProxyProtocolHeaderTimeoutMs\": 99\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "Bad Request",
+                  "code": 400,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Error\": \"BadRequest\",\n  \"StatusCode\": 400,\n  \"Message\": \"NfsProxyProtocolHeaderTimeoutMs: 99 is out of range; use 100 to 60000.\"\n}"
+                }
+              ],
+              "id": "23baaec5-6933-5905-b104-73ba57b22f1e"
+            },
+            {
               "name": "Read the SMB settings",
               "event": [
                 {
@@ -36049,7 +36717,7 @@
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const s = pm.response.json();",
-                      "pm.test(\"Smb block\", function () { pm.expect(s.Smb).to.include.keys([\"Enabled\", \"Hostname\", \"Port\", \"MinDialect\", \"MaxDialect\", \"EffectiveServerName\", \"AllowGuest\", \"GuestUid\", \"GuestGid\", \"MinAccountPasswordLength\", \"MaxConnections\", \"AccountKeySet\", \"Accounts\"]); pm.expect(s.Smb).to.not.have.property(\"AccountKey\"); });",
+                      "pm.test(\"Smb block\", function () { pm.expect(s.Smb).to.include.keys([\"Enabled\", \"Hostname\", \"Port\", \"MinDialect\", \"MaxDialect\", \"EffectiveServerName\", \"AllowGuest\", \"GuestUid\", \"GuestGid\", \"MinAccountPasswordLength\", \"MaxConnections\", \"MaxCredits\", \"AccountKeySet\", \"Accounts\"]); pm.expect(s.Smb).to.not.have.property(\"AccountKey\"); });",
                       "pm.test(\"SMB protocol entry agrees\", function () { const p = s.Protocols.find(function (x) { return x.Name === \"SMB\"; }); pm.expect(p.Scheme).to.eql(\"smb\"); pm.expect(p.Enabled).to.eql(s.Smb.Enabled); pm.expect(p.Port).to.eql(s.Smb.Port); });",
                       "pm.collectionVariables.set(\"smbAllowGuest\", String(s.Smb.AllowGuest));",
                       "pm.collectionVariables.set(\"smbMinPasswordLength\", String(s.Smb.MinAccountPasswordLength));"
@@ -36100,7 +36768,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Protocols\": [\n    {\n      \"Name\": \"REST\",\n      \"Enabled\": true,\n      \"Hostname\": \"*\",\n      \"Port\": 8000,\n      \"Scheme\": \"http\"\n    },\n    {\n      \"Name\": \"SMB\",\n      \"Enabled\": false,\n      \"Hostname\": \"*\",\n      \"Port\": 445,\n      \"Scheme\": \"smb\"\n    }\n  ],\n  \"Smb\": {\n    \"Enabled\": false,\n    \"Hostname\": \"*\",\n    \"Port\": 445,\n    \"MinDialect\": \"2.0.2\",\n    \"MaxDialect\": \"3.1.1\",\n    \"EffectiveServerName\": \"PEPPERX1\",\n    \"AllowGuest\": false,\n    \"GuestUid\": 65534,\n    \"GuestGid\": 65534,\n    \"MinAccountPasswordLength\": 12,\n    \"MaxConnections\": 1024,\n    \"AccountKeySet\": false,\n    \"Accounts\": []\n  }\n}"
+                  "body": "{\n  \"Protocols\": [\n    {\n      \"Name\": \"REST\",\n      \"Enabled\": true,\n      \"Hostname\": \"*\",\n      \"Port\": 8000,\n      \"Scheme\": \"http\"\n    },\n    {\n      \"Name\": \"SMB\",\n      \"Enabled\": false,\n      \"Hostname\": \"*\",\n      \"Port\": 445,\n      \"Scheme\": \"smb\"\n    }\n  ],\n  \"Smb\": {\n    \"Enabled\": false,\n    \"Hostname\": \"*\",\n    \"Port\": 445,\n    \"MinDialect\": \"2.0.2\",\n    \"MaxDialect\": \"3.1.1\",\n    \"EffectiveServerName\": \"PEPPERX1\",\n    \"AllowGuest\": false,\n    \"GuestUid\": 65534,\n    \"GuestGid\": 65534,\n    \"MinAccountPasswordLength\": 12,\n    \"MaxConnections\": 1024,\n    \"MaxCredits\": 8192,\n    \"AccountKeySet\": false,\n    \"Accounts\": []\n  }\n}"
                 }
               ],
               "id": "2b47967b-9fd4-5c6f-ad27-9bd4e56c460e"

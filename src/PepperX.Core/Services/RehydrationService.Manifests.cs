@@ -307,6 +307,8 @@ namespace PepperX.Core.Services
                 ObjectId = record.ObjectId,
                 ContentForm = record.ContentForm,
                 InlineContent = record.InlineBase64 != null ? Convert.FromBase64String(record.InlineBase64) : null,
+                HasMetadataObject = record.MetadataObjectBase64 != null,
+                MetadataObjectJson = record.MetadataObjectBase64 != null ? Convert.FromBase64String(record.MetadataObjectBase64) : null,
                 Posix = PosixAttributes.CloneOrNull(record.Posix),
                 PosixExplicit = true,
                 Manifested = true

@@ -160,6 +160,28 @@ namespace PepperX.Warden.Core.Services
         }
 
         /// <summary>
+        /// Decrypt the NT hash of a user's SMB password (FP10.2a), for NTLMv2 verification. Never log or return it.
+        /// </summary>
+        /// <param name="user">User.</param>
+        /// <returns>The hash, or null when the user has none or it does not decrypt.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="user"/> is null.</exception>
+        public byte[]? RevealNtHash(User user)
+        {
+            ArgumentNullException.ThrowIfNull(user);
+            string? text;
+            if (String.IsNullOrEmpty(user.SmbPasswordEncrypted) || !_Protector.TryUnprotect(user.SmbPasswordEncrypted, out text) || String.IsNullOrEmpty(text)) return null;
+            try
+            {
+                byte[] hash = Convert.FromBase64String(text);
+                return hash.Length == UserService.NtHashBytes ? hash : null;
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Decrypt a credential's secret, for request-signature verification (W4.7, S3 SigV4). Never log or return it.
         /// </summary>
         /// <param name="credential">Credential.</param>

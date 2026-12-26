@@ -5,8 +5,8 @@ namespace PepperX.Warden.Server.Settings
     using PepperX.Warden.Core.Enums;
 
     /// <summary>
-    /// File protocols through Warden, system-wide (FILE_PROTOCOLS_PLAN.md "Settings", F7, F10): which NFS authentication
-    /// methods tenant administrators may turn on, whether mode bits are checked, and the range POSIX ids are allocated from.
+    /// File protocols through Warden, system-wide (FILE_PROTOCOLS_PLAN.md "Settings", F7, F10): which NFS and SMB
+    /// authentication methods tenant administrators may turn on, whether mode bits are checked, and the range POSIX ids are allocated from.
     /// Each tenant then decides for itself, within these limits, on its File protocols page. Live.
     /// </summary>
     public class FilesSettings
@@ -40,7 +40,24 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
-        /// Whether Warden checks POSIX mode bits as a second layer under RBAC (F10). Default false: RBAC alone decides, and
+        /// The SMB sign-in methods tenant administrators may turn on: <c>AccessKey</c> and <c>Password</c>, both by default, and
+        /// <c>Kerberos</c>, which has no effect until Warden can accept tickets over SMB. Removing one turns it off for every
+        /// tenant at once, as for <see cref="AllowedNfsMethods"/>.
+        /// </summary>
+        public List<SmbAuthMethodEnum> AllowedSmbMethods
+        {
+            get
+            {
+                return _AllowedSmbMethods;
+            }
+            set
+            {
+                _AllowedSmbMethods = value ?? new List<SmbAuthMethodEnum>();
+            }
+        }
+
+        /// <summary>
+        /// Whether Warden checks POSIX mode bits as a second layer under RBAC (F10), for NFS callers. Default false: RBAC alone decides, and
         /// mode bits are stored and shown but never refuse. Live.
         /// </summary>
         public bool EnforceModeBits { get; set; } = false;
@@ -83,6 +100,7 @@ namespace PepperX.Warden.Server.Settings
         }
 
         private List<NfsAuthMethodEnum> _AllowedNfsMethods = new List<NfsAuthMethodEnum> { NfsAuthMethodEnum.Tls, NfsAuthMethodEnum.Kerberos };
+        private List<SmbAuthMethodEnum> _AllowedSmbMethods = new List<SmbAuthMethodEnum> { SmbAuthMethodEnum.AccessKey, SmbAuthMethodEnum.Password };
         private long _PosixIdFirst = 100000;
         private long _PosixIdLast = MaxPosixId;
     }

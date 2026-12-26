@@ -104,6 +104,7 @@ namespace Test.Shared.Suites.Warden
             Check.NotNull(json, "json redacted");
             Check.False(json!.Contains("secret_x") || json.Contains("tok\"") || json.Contains("\"p\"") || json.Contains("\"k\"") || json.Contains("\"a\""), "no secret survives");
             Check.True(json.Contains("access_1") && json.Contains("\"n\"") && json.Contains("\"c\""), "non-secrets kept");
+            Check.False(RequestHistoryRedactor.RedactJson("{\"keytabBase64\":\"BQIAAAB\"}")!.Contains("BQIAAAB", StringComparison.Ordinal), "a Kerberos keytab is masked");
             Check.True(RequestHistoryRedactor.RedactJson("not json") == null, "a body that is not JSON is not kept");
             return Task.CompletedTask;
         }

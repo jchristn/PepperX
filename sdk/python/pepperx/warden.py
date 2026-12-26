@@ -82,6 +82,7 @@ from .warden_models import (
     WardenS3ProtocolSettings,
     WardenSession,
     WardenSettingsUpdateResult,
+    WardenSmbListenerSettings,
     WardenTenant,
     WardenTenantFileProtocols,
     WardenTenantFileProtocolsRequest,
@@ -329,6 +330,12 @@ def _keytab_call(realms: _Ops[Any, WardenEnumerationQuery], realm_id: str, keyta
     return _Call("PUT", realms.item(realm_id, "/keytab"), _record(WardenKerberosRealm.from_wire), body=body)
 
 
+def _smb_password_call(path: str, password: str) -> _Call[WardenUser]:
+    if not password:
+        raise ValueError("A password is required.")
+    return _Call("PUT", path, _record(WardenUser.from_wire), body={"password": password})
+
+
 def _keytab_base64(keytab: bytes) -> str:
     if not keytab:
         raise ValueError("A keytab is required.")
@@ -445,6 +452,15 @@ class WardenUserCollection(WardenCollection[WardenUser, WardenUserRequest]):
         return self._client._run(
             _Call("DELETE", self._ops.item(user_id, "/nuke"), _record(WardenUserNukeResult.from_wire))
         )
+
+    def set_smb_password(self, user_id: str, password: str) -> WardenUser:
+        """Set or replace a user's SMB password (12 to 256 characters, not the login password). It is never returned;
+        SMB sessions made with the password before it end."""
+        return self._client._run(_smb_password_call(self._ops.item(user_id, "/smb-password"), password))
+
+    def remove_smb_password(self, user_id: str) -> None:
+        """Remove a user's SMB password. SMB sessions made with it end."""
+        self._client._run(_Call("DELETE", self._ops.item(user_id, "/smb-password"), _none))
 
     def revoke_sessions(self, user_id: str) -> None:
         """Revoke every session of a user."""
@@ -852,6 +868,15 @@ class WardenManagementClient:
         field but ``server_hostnames`` needs a restart (``restart_required``)."""
         return self._run(_update_nfs_settings(settings))
 
+    def get_smb_settings(self) -> WardenSmbListenerSettings:
+        """The SMB data plane's settings (``dataPlane.smb`` of ``GET /v1.0/settings``)."""
+        return _smb_settings(self.get_settings())
+
+    def update_smb_settings(self, settings: WardenSmbListenerSettings) -> WardenSettingsUpdateResult:
+        """Change SMB data plane settings: sends ``{"dataPlane": {"smb": {...}}}`` with only the fields set. Every
+        field but ``server_hostnames`` needs a restart (``restart_required``)."""
+        return self._run(_update_smb_settings(settings))
+
     def restart(self) -> None:
         """Ask Warden to drain and exit (202); a supervisor is expected to start it again."""
         self._run(_RESTART)
@@ -889,6 +914,10 @@ def _update_nfs_settings(settings: WardenNfsListenerSettings) -> _Call[WardenSet
     return _update_settings({"dataPlane": {"nfs": settings.to_wire()}})
 
 
+def _update_smb_settings(settings: WardenSmbListenerSettings) -> _Call[WardenSettingsUpdateResult]:
+    return _update_settings({"dataPlane": {"smb": settings.to_wire()}})
+
+
 def _files_settings(settings: Mapping[str, Any]) -> WardenFilesSettings:
     section = settings.get("files")
     return WardenFilesSettings.from_wire(section if isinstance(section, Mapping) else {})
@@ -898,6 +927,12 @@ def _nfs_settings(settings: Mapping[str, Any]) -> WardenNfsListenerSettings:
     data_plane = settings.get("dataPlane")
     section = data_plane.get("nfs") if isinstance(data_plane, Mapping) else None
     return WardenNfsListenerSettings.from_wire(section if isinstance(section, Mapping) else {})
+
+
+def _smb_settings(settings: Mapping[str, Any]) -> WardenSmbListenerSettings:
+    data_plane = settings.get("dataPlane")
+    section = data_plane.get("smb") if isinstance(data_plane, Mapping) else None
+    return WardenSmbListenerSettings.from_wire(section if isinstance(section, Mapping) else {})
 
 
 def _overridden_fields(settings: Mapping[str, Any]) -> list[str]:
@@ -988,6 +1023,15 @@ class AsyncWardenUserCollection(AsyncWardenCollection[WardenUser, WardenUserRequ
         """Delete a user with its credentials, sessions, assignments, and request history."""
         path = self._ops.item(user_id, "/nuke")
         return await self._client._run(_Call("DELETE", path, _record(WardenUserNukeResult.from_wire)))
+
+    async def set_smb_password(self, user_id: str, password: str) -> WardenUser:
+        """Set or replace a user's SMB password (12 to 256 characters, not the login password). It is never returned;
+        SMB sessions made with the password before it end."""
+        return await self._client._run(_smb_password_call(self._ops.item(user_id, "/smb-password"), password))
+
+    async def remove_smb_password(self, user_id: str) -> None:
+        """Remove a user's SMB password. SMB sessions made with it end."""
+        await self._client._run(_Call("DELETE", self._ops.item(user_id, "/smb-password"), _none))
 
     async def revoke_sessions(self, user_id: str) -> None:
         """Revoke every session of a user."""
@@ -1376,6 +1420,14 @@ class AsyncWardenManagementClient:
     async def update_nfs_settings(self, settings: WardenNfsListenerSettings) -> WardenSettingsUpdateResult:
         """Change NFS data plane settings: sends ``{"dataPlane": {"nfs": {...}}}`` with only the fields set."""
         return await self._run(_update_nfs_settings(settings))
+
+    async def get_smb_settings(self) -> WardenSmbListenerSettings:
+        """The SMB data plane's settings (``dataPlane.smb`` of ``GET /v1.0/settings``)."""
+        return _smb_settings(await self.get_settings())
+
+    async def update_smb_settings(self, settings: WardenSmbListenerSettings) -> WardenSettingsUpdateResult:
+        """Change SMB data plane settings: sends ``{"dataPlane": {"smb": {...}}}`` with only the fields set."""
+        return await self._run(_update_smb_settings(settings))
 
     async def restart(self) -> None:
         """Ask Warden to drain and exit (202); a supervisor is expected to start it again."""

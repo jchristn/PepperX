@@ -158,8 +158,10 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   over every other protocol at once.
 - **Times and size:** a file's mtime, ctime, and size reflect uncommitted writes to NFS clients.
 - **Folder times:** a folder's mtime and ctime change when an entry is created, linked, removed, or renamed in it,
-  the container's root folder included; the root also takes chmod, chown, and times.
-- **Change attribute and fileid:** the v4 change attribute comes from the object's change time. The fileid is the
+  the container's root folder included; the root also takes chmod, chown, and times. When S3, REST, RESP, WebSockets, or MCP
+  adds or removes a name, the folder's times move within about 50 ms, so a client that revalidates its cached listing sees it.
+- **Change attribute and fileid:** the v4 change attribute comes from the object's change time, which always moves
+  forward for a folder, also when controllers' clocks differ a little. The fileid is the
   object ID, so it is stable across nodes and restarts.
 
 ## Locks, opens, and grace
@@ -197,6 +199,8 @@ RPC-with-TLS (RFC 9289) encrypts NFS traffic. It does not map identities.
 2. To refuse clients without TLS everywhere, set `Nfs.Tls.Required`. To refuse them for one export, set that export's
    `RequireTls`.
 
+TLS is TLS 1.3 only, as the RFC requires. .NET on macOS does not offer it, so a node on macOS cannot serve NFS over TLS.
+
 ## Behind a load balancer (PROXY protocol)
 
 Set `Nfs.ProxyProtocol.Enabled` and list the load balancers in `Nfs.ProxyProtocol.TrustedProxies` (CIDR). The node then
@@ -206,27 +210,33 @@ their own address, and no header from them is trusted. The relay covers the NFS,
 
 ## Settings
 
-Every setting can be set in `pepperx.json`, from the environment, and through `PUT /v1.0/admin/settings`. Out-of-range
-values are clamped. Settings marked Restart take effect at the next start. The dashboard's **Settings > NFS** page
-shows each setting with its Live or Restart badge.
+Settings are set in `pepperx.json`, from the environment, or through `PUT /v1.0/admin/settings` with the field in the API
+column. Out-of-range values are clamped in the file and refused with `400` by the API. Settings marked Restart take effect
+at the next start. The dashboard's **Settings > NFS** page shows each setting with its Live or Restart badge.
 
-| Setting | Environment | Range, default | |
-|---|---|---|---|
-| `Nfs.Enabled` | `PEPPERX_NFS_ENABLED` | false | Restart |
-| `Nfs.Hostname` | `PEPPERX_NFS_HOSTNAME` | `*` or an IP address | Restart |
-| `Nfs.Port` | `PEPPERX_NFS_PORT` | 1 to 65535, 2049 | Restart |
-| `Nfs.MountPort` | `PEPPERX_NFS_MOUNT_PORT` | 1 to 65535, 20048 | Restart |
-| `Nfs.LockManagerPort` | `PEPPERX_NFS_LOCK_MANAGER_PORT` | 1 to 65535, 32803 | Restart |
-| `Nfs.RpcBindPort` | `PEPPERX_NFS_RPCBIND_PORT` | 0 (off) to 65535, 111 | Restart |
-| `Nfs.EnableV3`, `EnableV40`, `EnableV41`, `EnableV42` | `PEPPERX_NFS_ENABLE_V3` and so on | true | Restart |
-| `Nfs.GracePeriodSeconds` | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` | 15 to 600, 90 | Live |
-| `Nfs.MaxConnections` | `PEPPERX_NFS_MAX_CONNECTIONS` | 1 to 65536, 1024 | Restart |
-| `Nfs.MaxIoBytes` | `PEPPERX_NFS_MAX_IO_BYTES` | 65536 to 4194304, 1048576 (`rsize` and `wsize`) | Restart |
-| `Nfs.FileHandleSecret` | `PEPPERX_NFS_FILE_HANDLE_SECRET` | base64 of 32 bytes, generated | Restart |
-| `Nfs.Tls.PemCertificateFile`, `PemPrivateKeyFile` | `PEPPERX_NFS_TLS_PEM_CERTIFICATE_FILE`, `..._PRIVATE_KEY_FILE` | none | Restart |
-| `Nfs.Tls.Required` | `PEPPERX_NFS_TLS_REQUIRED` | false | Restart |
-| `Nfs.ProxyProtocol.Enabled`, `TrustedProxies` | `PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES` | off | Restart |
-| `Files.EnforceModeBits` | `PEPPERX_FILES_ENFORCE_MODE_BITS` | true | Live |
+| Setting | API | Environment | Range, default | |
+|---|---|---|---|---|
+| `Nfs.Enabled` | `NfsEnabled` | `PEPPERX_NFS_ENABLED` | false | Restart |
+| `Nfs.Hostname` | `NfsHostname` | `PEPPERX_NFS_HOSTNAME` | `*` (every IPv4 address), an IP address, or a host name | Restart |
+| `Nfs.Port` | `NfsPort` | `PEPPERX_NFS_PORT` | 1 to 65535, 2049 | Restart |
+| `Nfs.MountPort` | `NfsMountPort` | `PEPPERX_NFS_MOUNT_PORT` | 1 to 65535, 20048 | Restart |
+| `Nfs.LockManagerPort` | `NfsLockManagerPort` | `PEPPERX_NFS_LOCK_MANAGER_PORT` | 1 to 65535, 32803 | Restart |
+| `Nfs.RpcBindPort` | `NfsRpcBindPort` | `PEPPERX_NFS_RPCBIND_PORT` | 0 (off) to 65535, 111 | Restart |
+| `Nfs.EnableV3`, `EnableV40`, `EnableV41`, `EnableV42` | `NfsEnableV3`, `NfsEnableV40`, and so on | `PEPPERX_NFS_ENABLE_V3` and so on | true | Restart |
+| `Nfs.GracePeriodSeconds` | `NfsGracePeriodSeconds` | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` | 15 to 600, 90 | Live |
+| `Nfs.MaxConnections` | `NfsMaxConnections` | `PEPPERX_NFS_MAX_CONNECTIONS` | 1 to 65536, 1024 | Restart |
+| `Nfs.MaxIoBytes` | `NfsMaxIoBytes` | `PEPPERX_NFS_MAX_IO_BYTES` | 65536 to 4194304, 1048576 (`rsize` and `wsize`) | Restart |
+| `Nfs.FileHandleSecret` | none | `PEPPERX_NFS_FILE_HANDLE_SECRET` | base64 of 32 bytes, generated | Restart |
+| `Nfs.Tls.PemCertificateFile`, `PemPrivateKeyFile` | `NfsTlsPemCertificateFile`, `NfsTlsPemPrivateKeyFile` | `PEPPERX_NFS_TLS_PEM_CERTIFICATE_FILE`, `..._PRIVATE_KEY_FILE` | none | Restart |
+| `Nfs.Tls.Required` | `NfsTlsRequired` | `PEPPERX_NFS_TLS_REQUIRED` | false | Restart |
+| `Nfs.ProxyProtocol.Enabled`, `TrustedProxies` | `NfsProxyProtocolEnabled`, `NfsTrustedProxies` | `PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES` | off | Restart |
+| `Nfs.ProxyProtocol.HeaderTimeoutMs` | `NfsProxyProtocolHeaderTimeoutMs` | none | 100 to 60000, 5000: how long a PROXY header may take to arrive | Restart |
+| `Files.EnforceModeBits` | `FilesEnforceModeBits` | `PEPPERX_FILES_ENFORCE_MODE_BITS` | true | Live |
+| `Files.MaxLinkCount` | `FilesMaxLinkCount` | `PEPPERX_FILES_MAX_LINK_COUNT` | 65000 | Live |
+| `Files.MaxSymlinkDepth` | `FilesMaxSymlinkDepth` | `PEPPERX_FILES_MAX_SYMLINK_DEPTH` | 40 | Live |
+
+The API neither accepts nor shows `Nfs.FileHandleSecret`: settings and request history are readable by administrators, and the
+secret signs every file handle. `pepperx.json` does not hold it either. Set it in the environment.
 
 The node refuses to start in these cases:
 
@@ -257,6 +267,9 @@ NFS works in Memory mode with these differences:
 These come from OpenNFS 0.3.1 or are not built yet.
 
 - **Special files.** FIFOs, device nodes, and sockets cannot be created (`NFS3ERR_NOTSUPP`, `NFS4ERR_NOTSUPP`).
+  Those made through the [filesystem API](FILESYSTEM_API.md) show as empty files.
+- **A full write-back buffer.** A WRITE the node refuses because storage does not take its buffered writes
+  (`Files.WriteBackMaxBytes`) is `NFS3ERR_IO` or `NFS4ERR_IO`; OpenNFS offers the host no "try again later".
 - **NFSv3 owners.** v3 attributes always report owner and group 0. OpenNFS 0.3.1 does not pass the host's uid and gid
   into `fattr3`. The node stores and enforces the real owner, and v4 reports it.
 - **ACCESS.** OpenNFS answers ACCESS by itself and grants every right. The client may then allow an open that the node
@@ -286,3 +299,7 @@ These come from OpenNFS 0.3.1 or are not built yet.
 - **Kernel client:** `tests/files/linux-nfs` mounts with the Linux kernel client (v3, v4.0, v4.1, v4.2). It runs
   file, lock, and cross-protocol checks, a source build, and pjdfstest over the real mount. See its README for how to
   run it and the current results.
+- **TLS:** `T-NFS-18` checks NFSv3, MOUNT, and NLM over TLS with a certificate the client verifies, that cleartext
+  cannot mount an export with `RequireTls`, and that a client refuses a certificate it does not trust. It needs Linux:
+  `tests/files/warden-nfs/run-suite-in-linux.sh NfsNode NfsNodeMemory`. `tests/files/linux-nfs/run.sh --tls-ca` runs the
+  kernel client checks over TLS on v4.0, v4.1, and v4.2.

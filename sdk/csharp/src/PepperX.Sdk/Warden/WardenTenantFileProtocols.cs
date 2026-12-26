@@ -4,7 +4,7 @@ namespace PepperX.Sdk.Warden
 
     /// <summary>
     /// A tenant's file-protocol settings (<c>/v1.0/tenants/{tenantGuid}/file-protocols</c>): whether it offers NFS and
-    /// how NFS clients authenticate, with the limits the system sets.
+    /// SMB and how their clients authenticate, with the limits the system sets.
     /// </summary>
     public class WardenTenantFileProtocols
     {
@@ -31,6 +31,21 @@ namespace PepperX.Sdk.Warden
         }
 
         /// <summary>
+        /// SMB settings. Never null.
+        /// </summary>
+        public WardenSmbTenantSettings Smb
+        {
+            get
+            {
+                return _Smb;
+            }
+            set
+            {
+                _Smb = value ?? new WardenSmbTenantSettings();
+            }
+        }
+
+        /// <summary>
         /// What the system allows (read only), or null when Warden did not report it.
         /// </summary>
         public WardenFileProtocolLimits? System { get; set; } = null;
@@ -50,6 +65,7 @@ namespace PepperX.Sdk.Warden
         #region Private-Members
 
         private WardenNfsTenantSettings _Nfs = new WardenNfsTenantSettings();
+        private WardenSmbTenantSettings _Smb = new WardenSmbTenantSettings();
 
         #endregion
 

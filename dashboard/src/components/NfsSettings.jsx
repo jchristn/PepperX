@@ -28,6 +28,7 @@ function LiveBadge({ live }) {
 
 const LABELS = {
   Enabled: 'fileSettings.enabled',
+  Hostname: 'fileSettings.hostname',
   Port: 'fileSettings.port',
   MountPort: 'fileSettings.mountPort',
   LockManagerPort: 'fileSettings.lockManagerPort',
@@ -38,9 +39,12 @@ const LABELS = {
   TlsRequired: 'fileSettings.tlsRequired',
   ProxyProtocolEnabled: 'fileSettings.proxyProtocol',
   TrustedProxies: 'fileSettings.trustedProxies',
+  ProxyHeaderTimeoutMs: 'fileSettings.proxyHeaderTimeout',
   MaxConnections: 'fileSettings.maxConnections',
   MaxIoBytes: 'fileSettings.maxIoBytes',
   EnforceModeBits: 'fileSettings.enforceModeBits',
+  MaxLinkCount: 'fileSettings.maxLinkCount',
+  MaxSymlinkDepth: 'fileSettings.maxSymlinkDepth',
 };
 
 export default function NfsSettings({ settings, onSaved }) {
@@ -128,11 +132,11 @@ export default function NfsSettings({ settings, onSaved }) {
     );
   };
 
-  const textField = (name) => {
+  const textField = (name, extraHint = null) => {
     const field = NFS_FIELD[name];
     const id = `nfs-${name}`;
     return (
-      <ScopedField name={field.update} id={id} label={label(name)} hint={settingHint(name)} error={errorText(name)}>
+      <ScopedField name={field.update} id={id} label={label(name)} hint={settingHint(name, extraHint)} error={errorText(name)}>
         <input id={id} type="text" className="mono" dir="ltr" spellCheck={false} autoComplete="off" value={draft[name]} onChange={(event) => set(name, event.target.value)} {...lockProps(field.update)} />
       </ScopedField>
     );
@@ -151,13 +155,9 @@ export default function NfsSettings({ settings, onSaved }) {
           </KeepFocusButton>
         }
       >
-        <dl className="detail-grid card-padded">
-          <dt>{t('fileSettings.hostname')}</dt>
-          <dd className="mono">{settings.Nfs.Hostname || '*'}</dd>
-        </dl>
-
         <div className="settings-form">
           {checkField('Enabled')}
+          {textField('Hostname', t('fileSettings.hostnameHint'))}
           {numberField('Port')}
           {numberField('MountPort')}
           {numberField('LockManagerPort')}
@@ -208,11 +208,16 @@ export default function NfsSettings({ settings, onSaved }) {
                 {...lockProps(NFS_FIELD.TrustedProxies.update)}
               />
             </ScopedField>
+            {numberField('ProxyHeaderTimeoutMs', t('fileSettings.proxyHeaderTimeoutHint'))}
           </fieldset>
 
           {numberField('MaxConnections')}
           {numberField('MaxIoBytes', Number.isInteger(maxIo) && maxIo > 0 ? formatters.bytes(maxIo) : null)}
 
+          <p className="field-hint">{t('fileSettings.fileHandleSecretHint')}</p>
+
+          {hasField(settings, NFS_FIELD.MaxLinkCount) ? numberField('MaxLinkCount', t('fileSettings.maxLinkCountHint')) : null}
+          {hasField(settings, NFS_FIELD.MaxSymlinkDepth) ? numberField('MaxSymlinkDepth', t('fileSettings.maxSymlinkDepthHint')) : null}
           {hasField(settings, NFS_FIELD.EnforceModeBits) ? checkField('EnforceModeBits', t('fileSettings.enforceModeBitsOffHint')) : null}
           {hasField(settings, NFS_FIELD.EnforceModeBits) && !draft.EnforceModeBits ? (
             <p className="banner banner-warning" role="status">

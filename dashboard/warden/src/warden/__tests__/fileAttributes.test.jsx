@@ -35,6 +35,29 @@ describe('file attributes in the object detail', () => {
     expect(screen.getByText(i18n.t('fileAttributes.modified')).nextElementSibling.textContent).not.toBe('');
   });
 
+  it('shows the times, link count, change counter, and Windows attributes', () => {
+    renderModal({
+      ...DETAIL,
+      FileAttributes: {
+        ObjectId: 78, Kind: 'File', Mode: '0644', Uid: 0, Gid: 0, LinkCount: 2, ChangeCounter: 7,
+        AccessedUtc: '2026-12-23T10:14:02Z', ModifiedUtc: '2026-12-23T10:14:02Z', ChangedUtc: '2026-12-23T10:14:02Z', BirthUtc: '2026-12-22T10:14:02Z',
+        DosAttributes: ['ReadOnly', 'Hidden', 'SomethingNew'],
+      },
+    });
+    const value = (name) => screen.getByText(i18n.t(`fileAttributes.${name}`)).nextElementSibling;
+    expect(value('linkCount')).toHaveTextContent('2');
+    expect(value('changeCounter')).toHaveTextContent('7');
+    for (const name of ['accessed', 'modified', 'changed', 'created']) expect(value(name), name).toHaveTextContent('2026');
+    expect(value('windowsAttributes')).toHaveTextContent('Read-only, Hidden, SomethingNew');
+  });
+
+  it('leaves out what the server does not send', () => {
+    renderModal({ ...DETAIL, FileAttributes: { ...ATTRIBUTES, DosAttributes: [] } });
+    for (const name of ['accessed', 'changed', 'created', 'linkCount', 'changeCounter', 'windowsAttributes']) {
+      expect(screen.queryByText(i18n.t(`fileAttributes.${name}`)), name).toBeNull();
+    }
+  });
+
   it('is absent without a FileAttributes block', () => {
     renderModal(DETAIL);
     expect(screen.queryByRole('heading', { name: i18n.t('fileAttributes.section') })).toBeNull();

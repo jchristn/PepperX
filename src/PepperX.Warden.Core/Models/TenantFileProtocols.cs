@@ -5,7 +5,7 @@ namespace PepperX.Warden.Core.Models
     /// <summary>
     /// A tenant's file-protocol settings (FILE_PROTOCOLS_PLAN.md F7, F8): which of NFS and SMB the tenant offers through
     /// Warden and how its clients authenticate, decided by the tenant's administrator within the system's limits. A tenant
-    /// with no record has every protocol off. SMB joins with FP10.
+    /// with no record has every protocol off.
     /// </summary>
     public class TenantFileProtocols
     {
@@ -30,6 +30,21 @@ namespace PepperX.Warden.Core.Models
         }
 
         /// <summary>
+        /// SMB settings.
+        /// </summary>
+        public SmbTenantSettings Smb
+        {
+            get
+            {
+                return _Smb;
+            }
+            set
+            {
+                _Smb = value ?? new SmbTenantSettings();
+            }
+        }
+
+        /// <summary>
         /// What the system lets tenants enable, for the dashboard and SDKs. Filled in answers; never stored.
         /// </summary>
         public FileProtocolLimits? System { get; set; } = null;
@@ -45,6 +60,7 @@ namespace PepperX.Warden.Core.Models
         public DateTime LastUpdateUtc { get; set; } = DateTime.UtcNow;
 
         private NfsTenantSettings _Nfs = new NfsTenantSettings();
+        private SmbTenantSettings _Smb = new SmbTenantSettings();
 
         /// <summary>
         /// The settings of a tenant that has saved none: everything off.

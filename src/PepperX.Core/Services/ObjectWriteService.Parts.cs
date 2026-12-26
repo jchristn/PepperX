@@ -173,6 +173,7 @@ namespace PepperX.Core.Services
                     ContainerName = container.Name,
                     Key = key,
                     ExtentId = row.Id,
+                    ObjectId = row.ObjectId > 0 ? row.ObjectId : null,
                     SizeBytes = row.SizeBytes,
                     ExpiresUtc = row.ExpiresUtc,
                     Version = row.Version,

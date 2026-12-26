@@ -653,6 +653,8 @@ class ObjectWriteResult:
     deleted: bool = False
     md5: str | None = None
     version_id: str = NULL_VERSION_ID
+    file_attributes: FileAttributes | None = None
+    """The object's file attributes after the write, or None for a structured value or an older server."""
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectWriteResult:
@@ -674,6 +676,7 @@ class ObjectWriteResult:
             deleted=data.get("Deleted", False),
             md5=data.get("Md5"),
             version_id=data.get("VersionId") or NULL_VERSION_ID,
+            file_attributes=FileAttributes.from_wire(data.get("FileAttributes")),
         )
 
 
@@ -834,7 +837,8 @@ class ObjectEvent:
     kept as its string. On a snapshot or clone event ``snapshot_id`` is the snapshot (``snp_...``; ``key`` also holds
     it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction. On a
     ``RENAMED`` event ``key`` is the new key and ``previous_key`` the old one (None, with ``previous_key_bytes`` set,
-    when the old key is not valid UTF-8); a folder's keys end in ``/``.
+    when the old key is not valid UTF-8); a folder's keys end in ``/``. ``object_id`` is the object's ID, which the
+    filesystem API uses and which stays the same when the object is renamed; None when it is not known.
     """
 
     event_id: str = ""
@@ -855,6 +859,7 @@ class ObjectEvent:
     snapshot_id: str | None = None
     previous_key: str | None = None
     previous_key_bytes: bytes | None = None
+    object_id: int | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ObjectEvent:
@@ -880,6 +885,7 @@ class ObjectEvent:
             snapshot_id=data.get("SnapshotId"),
             previous_key=previous_key,
             previous_key_bytes=previous_key_bytes,
+            object_id=data.get("ObjectId"),
         )
 
 
@@ -2345,6 +2351,121 @@ class ClusterSettings:
 
 
 @dataclass
+class NfsTlsSettings:
+    """RPC-with-TLS (RFC 9289) for NFS.
+
+    - ``pem_certificate_file``: PEM file with the server certificate and its chain, or None for no TLS
+      (``Nfs.Tls.PemCertificateFile``).
+    - ``pem_private_key_file``: PEM file with the private key, or None when the certificate file holds it
+      (``Nfs.Tls.PemPrivateKeyFile``).
+    - ``required``: Whether connections without TLS are refused (``Nfs.Tls.Required``).
+    - ``configured``: Whether a certificate is configured. Read-only.
+    """
+
+    pem_certificate_file: str | None = None
+    pem_private_key_file: str | None = None
+    required: bool = False
+    configured: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> NfsTlsSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return NfsTlsSettings(
+            pem_certificate_file=data.get("PemCertificateFile"),
+            pem_private_key_file=data.get("PemPrivateKeyFile"),
+            required=bool(data.get("Required", False)),
+            configured=bool(data.get("Configured", False)),
+        )
+
+
+@dataclass
+class ProxyProtocolSettings:
+    """PROXY protocol on a listener: which load balancers may say what a client's address is.
+
+    - ``enabled``: Whether a PROXY protocol header is accepted from the trusted proxies (``ProxyProtocol.Enabled``).
+    - ``trusted_proxies``: Addresses and CIDR ranges that may send a header (``ProxyProtocol.TrustedProxies``).
+    - ``header_timeout_ms``: Milliseconds a header may take to finish once it has started
+      (``ProxyProtocol.HeaderTimeoutMs``).
+    """
+
+    enabled: bool = False
+    trusted_proxies: list[str] = field(default_factory=list)
+    header_timeout_ms: int = 5000
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> ProxyProtocolSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return ProxyProtocolSettings(
+            enabled=bool(data.get("Enabled", False)),
+            trusted_proxies=list(data.get("TrustedProxies") or []),
+            header_timeout_ms=data.get("HeaderTimeoutMs", 5000),
+        )
+
+
+@dataclass
+class NfsSettings:
+    """The ``Nfs`` block of the settings response, without the file handle secret, which the server never shows.
+
+    - ``enabled``: Whether the NFS listeners run (``Nfs.Enabled``).
+    - ``hostname``: Address the listeners bind, ``*`` for every IPv4 address (``Nfs.Hostname``).
+    - ``port``: The port of NFSv3 and every NFSv4 minor version (``Nfs.Port``).
+    - ``mount_port``: The MOUNT port, for NFSv3 clients (``Nfs.MountPort``).
+    - ``lock_manager_port``: The NLM (lock manager) port, for NFSv3 clients (``Nfs.LockManagerPort``).
+    - ``rpc_bind_port``: The rpcbind (portmapper) port, for NFSv3 clients. 0 when it is off (``Nfs.RpcBindPort``).
+    - ``enable_v3``: Whether NFSv3 is served, with MOUNT and NLM (``Nfs.EnableV3``).
+    - ``enable_v40``: Whether NFSv4.0 is served (``Nfs.EnableV40``).
+    - ``enable_v41``: Whether NFSv4.1 is served (``Nfs.EnableV41``).
+    - ``enable_v42``: Whether NFSv4.2 is served (``Nfs.EnableV42``).
+    - ``tls``: RPC-with-TLS (``Nfs.Tls``).
+    - ``grace_period_seconds``: Seconds clients have to reclaim their locks after a controller fails
+      (``Nfs.GracePeriodSeconds``).
+    - ``max_connections``: Most connections at once (``Nfs.MaxConnections``).
+    - ``max_io_bytes``: Largest read and write offered to clients, in bytes (``Nfs.MaxIoBytes``).
+    - ``proxy_protocol``: PROXY protocol from a load balancer (``Nfs.ProxyProtocol``).
+    """
+
+    enabled: bool = False
+    hostname: str = "*"
+    port: int = 2049
+    mount_port: int = 20048
+    lock_manager_port: int = 32803
+    rpc_bind_port: int = 111
+    enable_v3: bool = True
+    enable_v40: bool = True
+    enable_v41: bool = True
+    enable_v42: bool = True
+    tls: NfsTlsSettings = field(default_factory=NfsTlsSettings)
+    grace_period_seconds: int = 90
+    max_connections: int = 1024
+    max_io_bytes: int = 1048576
+    proxy_protocol: ProxyProtocolSettings = field(default_factory=ProxyProtocolSettings)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> NfsSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return NfsSettings(
+            enabled=bool(data.get("Enabled", False)),
+            hostname=data.get("Hostname", "*"),
+            port=data.get("Port", 2049),
+            mount_port=data.get("MountPort", 20048),
+            lock_manager_port=data.get("LockManagerPort", 32803),
+            rpc_bind_port=data.get("RpcBindPort", 111),
+            enable_v3=bool(data.get("EnableV3", True)),
+            enable_v40=bool(data.get("EnableV40", True)),
+            enable_v41=bool(data.get("EnableV41", True)),
+            enable_v42=bool(data.get("EnableV42", True)),
+            tls=NfsTlsSettings.from_wire(data.get("Tls")),
+            grace_period_seconds=data.get("GracePeriodSeconds", 90),
+            max_connections=data.get("MaxConnections", 1024),
+            max_io_bytes=data.get("MaxIoBytes", 1048576),
+            proxy_protocol=ProxyProtocolSettings.from_wire(data.get("ProxyProtocol")),
+        )
+
+
+@dataclass
 class SmbSettings:
     """The ``Smb`` block of the settings response, without the account key.
 
@@ -2358,6 +2479,7 @@ class SmbSettings:
     - ``guest_uid``, ``guest_gid``: POSIX IDs of guests.
     - ``min_account_password_length``: Shortest password an account may have.
     - ``max_connections``: Most connections at once.
+    - ``max_credits``: Most credits, and so requests waiting at once, of one connection.
     - ``account_key_set``: Whether ``Smb.AccountKey`` is set. The key itself is never shown.
     - ``accounts``: Names of the accounts defined in ``Smb.Accounts``.
     """
@@ -2374,6 +2496,7 @@ class SmbSettings:
     guest_gid: int = 65534
     min_account_password_length: int = 12
     max_connections: int = 1024
+    max_credits: int = 8192
     account_key_set: bool = False
     accounts: list[str] = field(default_factory=list)
 
@@ -2394,6 +2517,7 @@ class SmbSettings:
             guest_gid=data.get("GuestGid", 65534),
             min_account_password_length=data.get("MinAccountPasswordLength", 12),
             max_connections=data.get("MaxConnections", 1024),
+            max_credits=data.get("MaxCredits", 8192),
             account_key_set=bool(data.get("AccountKeySet", False)),
             accounts=list(data.get("Accounts") or []),
         )
@@ -2436,6 +2560,7 @@ class ServerSettings:
     distributed: DistributedStorageSettings = field(default_factory=DistributedStorageSettings)
     analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
     smb: SmbSettings = field(default_factory=SmbSettings)
+    nfs: NfsSettings = field(default_factory=NfsSettings)
     applied_live: list[str] = field(default_factory=list)
     restart_required: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -2470,6 +2595,7 @@ class ServerSettings:
             distributed=DistributedStorageSettings.from_wire(data.get("Distributed") or {}),
             analytics=AnalyticsSettings.from_wire(data.get("Analytics")),
             smb=SmbSettings.from_wire(data.get("Smb")),
+            nfs=NfsSettings.from_wire(data.get("Nfs")),
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
             warnings=list(data.get("Warnings") or []),
@@ -2545,6 +2671,28 @@ _SETTINGS_UPDATE_FIELDS = {
     "smb_guest_gid": "SmbGuestGid",
     "smb_min_account_password_length": "SmbMinAccountPasswordLength",
     "smb_max_connections": "SmbMaxConnections",
+    "smb_max_credits": "SmbMaxCredits",
+    "files_max_link_count": "FilesMaxLinkCount",
+    "files_max_symlink_depth": "FilesMaxSymlinkDepth",
+    "nfs_enabled": "NfsEnabled",
+    "nfs_hostname": "NfsHostname",
+    "nfs_port": "NfsPort",
+    "nfs_mount_port": "NfsMountPort",
+    "nfs_lock_manager_port": "NfsLockManagerPort",
+    "nfs_rpc_bind_port": "NfsRpcBindPort",
+    "nfs_enable_v3": "NfsEnableV3",
+    "nfs_enable_v40": "NfsEnableV40",
+    "nfs_enable_v41": "NfsEnableV41",
+    "nfs_enable_v42": "NfsEnableV42",
+    "nfs_tls_pem_certificate_file": "NfsTlsPemCertificateFile",
+    "nfs_tls_pem_private_key_file": "NfsTlsPemPrivateKeyFile",
+    "nfs_tls_required": "NfsTlsRequired",
+    "nfs_grace_period_seconds": "NfsGracePeriodSeconds",
+    "nfs_proxy_protocol_enabled": "NfsProxyProtocolEnabled",
+    "nfs_trusted_proxies": "NfsTrustedProxies",
+    "nfs_proxy_protocol_header_timeout_ms": "NfsProxyProtocolHeaderTimeoutMs",
+    "nfs_max_connections": "NfsMaxConnections",
+    "nfs_max_io_bytes": "NfsMaxIoBytes",
 }
 
 
@@ -2633,8 +2781,8 @@ class SettingsUpdateRequest:
     analytics_top_keys_per_container: int | None = None
     analytics_capture_clients: bool | None = None
     # SMB (FP8): the flat Smb* fields of the settings API. smb_enabled, smb_port, the dialects, smb_server_name (an
-    # empty string clears it), and smb_max_connections apply at the next start; the guest fields and
-    # smb_min_account_password_length apply at once.
+    # empty string clears it), and smb_max_connections apply at the next start; the guest fields,
+    # smb_max_credits, and smb_min_account_password_length apply at once.
     smb_enabled: bool | None = None
     smb_port: int | None = None
     smb_min_dialect: str | None = None
@@ -2645,6 +2793,31 @@ class SettingsUpdateRequest:
     smb_guest_gid: int | None = None
     smb_min_account_password_length: int | None = None
     smb_max_connections: int | None = None
+    smb_max_credits: int | None = None
+    # Files (FP6.7): most names a file can have, and links one path may pass through. Both apply at once.
+    files_max_link_count: int | None = None
+    files_max_symlink_depth: int | None = None
+    # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds applies at once, the rest at the
+    # next start. An empty string clears a TLS file; nfs_rpc_bind_port 0 turns rpcbind off.
+    nfs_enabled: bool | None = None
+    nfs_hostname: str | None = None
+    nfs_port: int | None = None
+    nfs_mount_port: int | None = None
+    nfs_lock_manager_port: int | None = None
+    nfs_rpc_bind_port: int | None = None
+    nfs_enable_v3: bool | None = None
+    nfs_enable_v40: bool | None = None
+    nfs_enable_v41: bool | None = None
+    nfs_enable_v42: bool | None = None
+    nfs_tls_pem_certificate_file: str | None = None
+    nfs_tls_pem_private_key_file: str | None = None
+    nfs_tls_required: bool | None = None
+    nfs_grace_period_seconds: int | None = None
+    nfs_proxy_protocol_enabled: bool | None = None
+    nfs_trusted_proxies: list[str] | None = None
+    nfs_proxy_protocol_header_timeout_ms: int | None = None
+    nfs_max_connections: int | None = None
+    nfs_max_io_bytes: int | None = None
 
     def to_wire(self) -> dict[str, Any]:
         """Serialize the set fields to the server's JSON representation."""
@@ -5352,6 +5525,11 @@ class FileKind(str, Enum):
     SYMLINK = "Symlink"
     STRUCTURED_VALUE = "StructuredValue"
     """A structured value (a hash, a stream, ...), read-only as a file: its bytes are its serialized form."""
+    FIFO = "Fifo"
+    CHARACTER_DEVICE = "CharacterDevice"
+    BLOCK_DEVICE = "BlockDevice"
+    SOCKET = "Socket"
+    """A FIFO, device, or socket is a name with attributes and no data; nothing passes through it."""
 
 
 def _file_kind(value: Any) -> FileKind | str:
@@ -5369,12 +5547,15 @@ def _file_mode(mode: str | int | None) -> str | None:
 @dataclass
 class FileEntryAttributes(FileAttributes):
     """An entry's attributes in a listing with ``include_attributes``: the :class:`FileAttributes` block plus the size,
-    the link target, the value type of a structured value, and a folder's entry count, where they apply."""
+    the link target, the value type of a structured value, a folder's entry count, and a device's numbers, where they
+    apply."""
 
     size_bytes: int | None = None
     symlink_target: str | None = None
     value_type: ValueType | str | None = None
     entry_count: int | None = None
+    device_major: int | None = None
+    device_minor: int | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any] | None) -> FileEntryAttributes | None:
@@ -5388,6 +5569,8 @@ class FileEntryAttributes(FileAttributes):
             symlink_target=data.get("SymlinkTarget"),
             value_type=_parse_lenient(ValueType, data.get("ValueType")),
             entry_count=data.get("EntryCount"),
+            device_major=data.get("DeviceMajor"),
+            device_minor=data.get("DeviceMinor"),
         )
 
 
@@ -5405,7 +5588,8 @@ class FileObject:
     - ``file_attributes``: Mode, owner, group, timestamps, link count, and change counter.
     - ``symlink_target``: A link's target, as stored.
     - ``value_type``: A structured value's type.
-    - ``entry_count``: A folder's number of entries, when the server sends it.
+    - ``entry_count``: A folder's number of entries.
+    - ``device_major``, ``device_minor``: A device's numbers.
     """
 
     object_id: int = 0
@@ -5420,6 +5604,8 @@ class FileObject:
     symlink_target: str | None = None
     value_type: ValueType | str | None = None
     entry_count: int | None = None
+    device_major: int | None = None
+    device_minor: int | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> FileObject:
@@ -5437,6 +5623,8 @@ class FileObject:
             symlink_target=data.get("SymlinkTarget"),
             value_type=_parse_lenient(ValueType, data.get("ValueType")),
             entry_count=data.get("EntryCount"),
+            device_major=data.get("DeviceMajor"),
+            device_minor=data.get("DeviceMinor"),
         )
 
 
@@ -5522,10 +5710,11 @@ class FileEntryQuery:
 
 @dataclass
 class FileEntryCreateRequest:
-    """A file (empty), folder, or link to create in a folder.
+    """A file (empty), folder, link, FIFO, device, or socket to create in a folder.
 
     Give one of ``name`` (one part), ``name_base64``, ``path`` (several parts below the folder), or ``path_base64``.
-    ``create_parents`` creates missing folders of ``path`` (``mkdir -p``). ``symlink_target`` is required for a link.
+    ``create_parents`` creates missing folders of ``path`` (``mkdir -p``). ``symlink_target`` is required for a link
+    and at most 4096 bytes. ``device_major`` and ``device_minor`` are only for a device.
     ``mode`` is a string of octal digits (``"0644"``) or an int (``0o644``); ``mode``, ``uid``, and ``gid`` default
     from the container. ``exclusive`` (the default) refuses an existing name with
     :class:`~pepperx.AlreadyExistsError`; False returns the existing entry when it has the same kind.
@@ -5538,6 +5727,8 @@ class FileEntryCreateRequest:
     create_parents: bool = False
     kind: FileKind | str = FileKind.FILE
     symlink_target: str | None = None
+    device_major: int | None = None
+    device_minor: int | None = None
     mode: str | int | None = None
     uid: int | None = None
     gid: int | None = None
@@ -5553,6 +5744,8 @@ class FileEntryCreateRequest:
                 "PathBase64": self.path_base64,
                 "Kind": self.kind,
                 "SymlinkTarget": self.symlink_target,
+                "DeviceMajor": self.device_major,
+                "DeviceMinor": self.device_minor,
                 "Mode": _file_mode(self.mode),
                 "Uid": self.uid,
                 "Gid": self.gid,

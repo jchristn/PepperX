@@ -60,6 +60,8 @@ import type {
   WardenS3ProtocolSettingsUpdate,
   WardenSession,
   WardenSettingsUpdateResult,
+  WardenSmbSettings,
+  WardenSmbSettingsUpdate,
   WardenTenant,
   WardenTenantFileProtocols,
   WardenTenantFileProtocolsRequest,
@@ -258,6 +260,7 @@ export function toS3ProtocolSettings(data: Record<string, any>): WardenS3Protoco
 export function toFilesSettings(data: Record<string, any>): WardenFilesSettings {
   return {
     allowedNfsMethods: Array.isArray(data.allowedNfsMethods) ? data.allowedNfsMethods.map(String) : ['tls', 'kerberos'],
+    allowedSmbMethods: Array.isArray(data.allowedSmbMethods) ? data.allowedSmbMethods.map(String) : ['accessKey', 'password'],
     enforceModeBits: data.enforceModeBits === true,
     posixIdFirst: typeof data.posixIdFirst === 'number' ? data.posixIdFirst : 100000,
     posixIdLast: typeof data.posixIdLast === 'number' ? data.posixIdLast : 2147483646,
@@ -295,6 +298,23 @@ export function toNfsSettings(data: Record<string, any>): WardenNfsSettings {
       trustedProxies: Array.isArray(proxy.trustedProxies) ? proxy.trustedProxies.map(String) : [],
       headerTimeoutMs: number(proxy.headerTimeoutMs, 5000),
     },
+  };
+}
+
+/** Map `dataPlane.smb` from Warden's settings, with Warden's defaults for missing fields. */
+export function toWardenSmbSettings(data: Record<string, any>): WardenSmbSettings {
+  const number = (value: unknown, fallback: number): number => (typeof value === 'number' ? value : fallback);
+  const text = (value: unknown, fallback: string): string => (typeof value === 'string' ? value : fallback);
+  return {
+    enabled: data.enabled === true,
+    hostname: text(data.hostname, '*'),
+    serverHostnames: Array.isArray(data.serverHostnames) ? data.serverHostnames.map(String) : [],
+    port: number(data.port, 445),
+    minDialect: text(data.minDialect, '2.0.2'),
+    maxDialect: text(data.maxDialect, '3.1.1'),
+    maxConnections: number(data.maxConnections, 1024),
+    nodeTimeoutMs: number(data.nodeTimeoutMs, 30000),
+    nodeConnections: number(data.nodeConnections, 64),
   };
 }
 
@@ -480,6 +500,19 @@ export class WardenUserCollection extends WardenCollection<WardenUser, WardenUse
     return this.transport.empty('DELETE', `${this.path}/${enc(userId)}/sessions`);
   }
 
+  /**
+   * Set or replace a user's SMB password (`PUT users/{id}/smb-password`): 12 to 256 characters, and not the login
+   * password. It is never returned. SMB sessions made with the password before it end.
+   */
+  setSmbPassword(userId: string, password: string): Promise<WardenUser> {
+    return this.transport.json<WardenUser>('PUT', `${this.path}/${enc(userId)}/smb-password`, { password });
+  }
+
+  /** Remove a user's SMB password (`DELETE users/{id}/smb-password`). SMB sessions made with it end. */
+  removeSmbPassword(userId: string): Promise<void> {
+    return this.transport.empty('DELETE', `${this.path}/${enc(userId)}/smb-password`);
+  }
+
   /** A user's effective roles and grants. */
   permissions(userId: string): Promise<WardenEffectivePermissions> {
     return this.transport.json<WardenEffectivePermissions>('GET', `${this.path}/${enc(userId)}/permissions`);
@@ -583,19 +616,20 @@ export class WardenFileProtocols {
     readonly path: string,
   ) {}
 
-  /** The tenant's NFS settings and what the system allows (`GET`). */
+  /** The tenant's NFS and SMB settings and what the system allows (`GET`). */
   get(): Promise<WardenTenantFileProtocols> {
     return this.transport.json<WardenTenantFileProtocols>('GET', this.path);
   }
 
   /**
-   * Change the tenant's NFS settings (`PUT`); fields left unset keep their values.
-   * @throws {WardenError} `BadRequest` (400) when NFS would be on with only AUTH_SYS, or a method the system does not
-   * allow would be turned on.
+   * Change the tenant's NFS and SMB settings (`PUT`); fields left unset keep their values.
+   * @throws {WardenError} `BadRequest` (400) when NFS would be on with only AUTH_SYS, SMB would be on without a sign-in
+   * method, or a method the system does not allow would be turned on.
    */
   update(request: WardenTenantFileProtocolsRequest): Promise<WardenTenantFileProtocols> {
     const body: Record<string, unknown> = {};
     if (request?.nfs) body.nfs = wardenRequestBody(request.nfs);
+    if (request?.smb) body.smb = wardenRequestBody(request.smb);
     return this.transport.json<WardenTenantFileProtocols>('PUT', this.path, body);
   }
 }
@@ -1017,6 +1051,22 @@ export class WardenManagementClient {
     const nfs = wardenRequestBody(update);
     if (update.proxyProtocol) nfs.proxyProtocol = wardenRequestBody(update.proxyProtocol);
     return this.updateSettings({ dataPlane: { nfs } });
+  }
+
+  /** The SMB listener's settings (`dataPlane.smb` of `GET /v1.0/settings`). */
+  async getSmbSettings(): Promise<WardenSmbSettings> {
+    const settings = await this.getSettings();
+    const dataPlane = (settings.dataPlane ?? {}) as Record<string, unknown>;
+    return toWardenSmbSettings((dataPlane.smb ?? {}) as Record<string, unknown>);
+  }
+
+  /**
+   * Change the SMB listener's settings (`PUT /v1.0/settings` with `{"dataPlane":{"smb":{...}}}`); only the fields set
+   * are sent. Everything but `serverHostnames` needs a restart.
+   * @throws {WardenError} `InvalidSettings` (400) for a refused value; {@link WardenError.fieldErrors} names the field.
+   */
+  updateSmbSettings(update: WardenSmbSettingsUpdate): Promise<WardenSettingsUpdateResult> {
+    return this.updateSettings({ dataPlane: { smb: wardenRequestBody(update) } });
   }
 
   /** Ask Warden to drain and exit (`POST /v1.0/restart`); a supervisor is expected to start it again. */

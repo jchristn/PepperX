@@ -267,6 +267,8 @@ namespace Test.Shared
         {
             await using (NpgsqlCommand cmd = Pg(driver).DataSource.CreateCommand(sql))
             {
+                // Seeds of a million rows take 20 to 30 s, the driver's default limit. Cases time their own work, not the seed.
+                cmd.CommandTimeout = 180;
                 for (int i = 0; i < args.Length; i++) cmd.Parameters.AddWithValue("p" + i, args[i]);
                 return await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }

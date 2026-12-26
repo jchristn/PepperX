@@ -44,7 +44,7 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor("WardenDatabase", "MigrateFromEmpty", p + ": a new database gets every table at schema version 5", _ => WithDatabaseAsync(async db =>
                     {
-                        Check.Equal(5, db.SchemaVersion, "schema version");
+                        Check.Equal(6, db.SchemaVersion, "schema version");
                         foreach (string table in Tables)
                         {
                             DataTable count = await db.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM " + table).ConfigureAwait(false);
@@ -52,7 +52,7 @@ namespace Test.Shared.Suites.Warden
                         }
 
                         DataTable applied = await db.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                        Check.Equal(5L, RowReader.GetInt64(applied.Rows[0], "c"), "five migrations recorded");
+                        Check.Equal(6L, RowReader.GetInt64(applied.Rows[0], "c"), "six migrations recorded");
                     })),
 
                     new TestCaseDescriptor("WardenDatabase", "SecondStart", p + ": initializing an existing database changes nothing", async _ =>
@@ -67,9 +67,9 @@ namespace Test.Shared.Suites.Warden
 
                             await using (DatabaseDriverBase second = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
                             {
-                                Check.Equal(5, second.SchemaVersion, "schema version");
+                                Check.Equal(6, second.SchemaVersion, "schema version");
                                 DataTable applied = await second.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                                Check.Equal(5L, RowReader.GetInt64(applied.Rows[0], "c"), "still five migrations recorded");
+                                Check.Equal(6L, RowReader.GetInt64(applied.Rows[0], "c"), "still six migrations recorded");
                                 DataTable tenants = await second.ExecuteQueryAsync("SELECT COUNT(*) AS c FROM tenants").ConfigureAwait(false);
                                 Check.Equal(1L, RowReader.GetInt64(tenants.Rows[0], "c"), "data kept");
                             }
@@ -92,14 +92,14 @@ namespace Test.Shared.Suites.Warden
                                 await first.ExecuteQueryAsync("ALTER TABLE auditrecords DROP COLUMN details").ConfigureAwait(false);
                                 await first.ExecuteQueryAsync("DROP TABLE protectionpolicypublications").ConfigureAwait(false);
                                 await first.ExecuteQueryAsync("DROP TABLE snapshotownership").ConfigureAwait(false);
-                                // Migration 5 adds columns to users and credentials, which SQLite and MySQL cannot add conditionally, so it
-                                // stays recorded; versions 2 to 4 are undone and replayed.
+                                // Migrations 5 and 6 add columns, which SQLite and MySQL cannot do conditionally, so they
+                                // stay recorded; versions 2 to 4 are undone and replayed.
                                 await first.ExecuteQueryAsync("DELETE FROM schema_migrations WHERE version >= 2 AND version <= 4").ConfigureAwait(false);
                             }
 
                             await using (DatabaseDriverBase second = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
                             {
-                                Check.Equal(5, second.SchemaVersion, "schema version after the upgrade");
+                                Check.Equal(6, second.SchemaVersion, "schema version after the upgrade");
                                 AuditRecord? kept = await second.AuditRecords.ReadAsync(old.Id).ConfigureAwait(false);
                                 Check.Equal("before the upgrade", kept?.StatusDescription, "the record from before the upgrade");
                                 Check.True(kept!.Details == null, "it has no details");
@@ -107,6 +107,54 @@ namespace Test.Shared.Suites.Warden
                                 await second.AuditRecords.CreateAsync(added).ConfigureAwait(false);
                                 AuditRecord? read = await second.AuditRecords.ReadAsync(added.Id).ConfigureAwait(false);
                                 Check.Equal(AuditRecord.MaxDetailsLength, read?.Details?.Length ?? 0, "details are stored and cut to the limit");
+                            }
+                        }
+                        finally
+                        {
+                            await WardenTestDatabase.DropAsync(settings).ConfigureAwait(false);
+                        }
+                    }),
+
+                    new TestCaseDescriptor("WardenDatabase", "UpgradeFromVersion5", p + ": a version 5 database gets the SMB columns; its tenants have SMB off and its users no SMB password (FP10)", async _ =>
+                    {
+                        DatabaseSettings settings = WardenTestDatabase.NewSettings();
+                        try
+                        {
+                            User user = new User { TenantId = "ten_old", FirstName = "F", LastName = "A", Email = "old@example.com", PasswordHash = "h", PasswordSalt = "s", PasswordAlgorithm = "pbkdf2-sha256" };
+                            await using (DatabaseDriverBase first = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
+                            {
+                                await InsertTenantAsync(first, "ten_old", "old").ConfigureAwait(false);
+                                TenantFileProtocols before = TenantFileProtocols.Defaults("ten_old");
+                                before.Nfs.Enabled = true;
+                                before.Nfs.Tls = FileAuthModeEnum.Required;
+                                await first.TenantFileProtocols.WriteAsync(before).ConfigureAwait(false);
+                                await first.Users.CreateAsync(user).ConfigureAwait(false);
+                                foreach (string column in new[] { "tenantfileprotocols.smbenabled", "tenantfileprotocols.smbaccesskey", "tenantfileprotocols.smbpassword", "tenantfileprotocols.smbkerberos", "tenantfileprotocols.smbencryption", "users.smbpasswordencrypted", "users.smbpasswordsetutc" })
+                                {
+                                    string table = column.Substring(0, column.IndexOf('.', StringComparison.Ordinal));
+                                    string name = column.Substring(table.Length + 1);
+                                    if (WardenTestDatabase.Provider == DatabaseTypeEnum.SqlServer)
+                                    {
+                                        // SQL Server names a default itself and does not drop a column that has one.
+                                        await first.ExecuteQueryAsync("DECLARE @c nvarchar(256); SELECT @c = d.name FROM sys.default_constraints d JOIN sys.columns c ON c.object_id = d.parent_object_id AND c.column_id = d.parent_column_id WHERE d.parent_object_id = OBJECT_ID(N'" + table + "') AND c.name = N'" + name + "'; IF @c IS NOT NULL EXEC(N'ALTER TABLE " + table + " DROP CONSTRAINT [' + @c + N']')").ConfigureAwait(false);
+                                    }
+
+                                    await first.ExecuteQueryAsync("ALTER TABLE " + table + " DROP COLUMN " + name).ConfigureAwait(false);
+                                }
+
+                                await first.ExecuteQueryAsync("DELETE FROM schema_migrations WHERE version = 6").ConfigureAwait(false);
+                            }
+
+                            await using (DatabaseDriverBase second = await WardenTestDatabase.OpenAsync(settings).ConfigureAwait(false))
+                            {
+                                Check.Equal(6, second.SchemaVersion, "schema version after the upgrade");
+                                TenantFileProtocols? kept = await second.TenantFileProtocols.ReadAsync("ten_old").ConfigureAwait(false);
+                                Check.True(kept!.Nfs.Enabled, "the NFS settings are kept");
+                                Check.False(kept.Smb.Enabled || kept.Smb.AccessKey || kept.Smb.Password || kept.Smb.Kerberos, "SMB is off");
+                                Check.Equal(SmbEncryptionEnum.Required, kept.Smb.Encryption, "encryption is required");
+                                User? read = await second.Users.ReadAsync("ten_old", user.Id).ConfigureAwait(false);
+                                Check.Equal("old@example.com", read?.Email, "the user is kept");
+                                Check.True(read!.SmbPasswordEncrypted == null && read.SmbPasswordSetUtc == null, "without an SMB password");
                             }
                         }
                         finally
@@ -125,9 +173,9 @@ namespace Test.Shared.Suites.Warden
                             List<Task<DatabaseDriverBase>> starts = new List<Task<DatabaseDriverBase>>();
                             for (int i = 0; i < 4; i++) starts.Add(Task.Run(() => WardenTestDatabase.OpenAsync(settings)));
                             drivers.AddRange(await Task.WhenAll(starts).ConfigureAwait(false));
-                            foreach (DatabaseDriverBase d in drivers) Check.Equal(5, d.SchemaVersion, "schema version");
+                            foreach (DatabaseDriverBase d in drivers) Check.Equal(6, d.SchemaVersion, "schema version");
                             DataTable applied = await drivers[0].ExecuteQueryAsync("SELECT COUNT(*) AS c FROM schema_migrations").ConfigureAwait(false);
-                            Check.Equal(5L, RowReader.GetInt64(applied.Rows[0], "c"), "five migrations recorded");
+                            Check.Equal(6L, RowReader.GetInt64(applied.Rows[0], "c"), "six migrations recorded");
                         }
                         finally
                         {
@@ -182,6 +230,18 @@ namespace Test.Shared.Suites.Warden
                         Check.Equal(FileAuthModeEnum.Off, stored.Nfs.Kerberos, "the second write replaced the first");
                         Check.Equal(KerberosFlavorEnum.Krb5i, stored.Nfs.KerberosMinimumFlavor, "minimum flavor");
 
+                        Check.False(stored.Smb.Enabled, "SMB is off by default");
+                        Check.Equal(SmbEncryptionEnum.Required, stored.Smb.Encryption, "and requires encryption");
+                        settings.Smb.Enabled = true;
+                        settings.Smb.AccessKey = true;
+                        settings.Smb.Password = true;
+                        settings.Smb.Encryption = SmbEncryptionEnum.Preferred;
+                        await db.TenantFileProtocols.WriteAsync(settings).ConfigureAwait(false);
+                        TenantFileProtocols? smb = await db.TenantFileProtocols.ReadAsync("ten_fa").ConfigureAwait(false);
+                        Check.True(smb!.Smb.Enabled && smb.Smb.AccessKey && smb.Smb.Password && !smb.Smb.Kerberos, "SMB settings round trip");
+                        Check.Equal(SmbEncryptionEnum.Preferred, smb.Smb.Encryption, "SMB encryption round trips");
+                        Check.True(smb.Nfs.Enabled, "NFS settings beside them");
+
                         Check.Equal(1L, await db.PosixIds.NextAsync("ten_fa").ConfigureAwait(false), "first counter value");
                         Check.Equal(2L, await db.PosixIds.NextAsync("ten_fa").ConfigureAwait(false), "second counter value");
                         Check.Equal(1L, await db.PosixIds.NextAsync("ten_fb").ConfigureAwait(false), "counters are per tenant");
@@ -195,6 +255,14 @@ namespace Test.Shared.Suites.Warden
                         Credential credential = new Credential { TenantId = "ten_fa", UserId = user.Id, Name = "nfs", AccessKey = "AKFP9DBTEST000000001", SecretKeyEncrypted = "x", SecretKeyLast4 = "0001" };
                         await db.Credentials.CreateAsync(credential).ConfigureAwait(false);
                         Check.True((await db.Users.ReadAsync("ten_fa", user.Id).ConfigureAwait(false))!.PosixUid == null, "a new user has no uid until allocated");
+                        DateTime smbSet = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+                        user.SmbPasswordEncrypted = "sealed";
+                        user.SmbPasswordSetUtc = smbSet;
+                        await db.Users.UpdateAsync(user).ConfigureAwait(false);
+                        User? withSmb = await db.Users.ReadByIdAsync(user.Id).ConfigureAwait(false);
+                        Check.Equal("sealed", withSmb?.SmbPasswordEncrypted, "the encrypted SMB password round trips");
+                        Check.Equal(smbSet, withSmb?.SmbPasswordSetUtc, "and when it was set");
+                        Check.True(await db.Users.ReadByIdAsync(user.Id.ToUpperInvariant()).ConfigureAwait(false) == null, "a user ID is matched exactly");
                         Check.True(await db.PosixIds.SetUserAsync("ten_fa", user.Id, 100001, 100001).ConfigureAwait(false), "user ids set");
                         Check.True(await db.PosixIds.SetCredentialAsync("ten_fa", credential.Id, 100002, 100001).ConfigureAwait(false), "credential ids set");
                         User? withIds = await db.Users.ReadAsync("ten_fa", user.Id).ConfigureAwait(false);

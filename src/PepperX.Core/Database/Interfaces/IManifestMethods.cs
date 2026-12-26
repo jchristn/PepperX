@@ -97,6 +97,15 @@ namespace PepperX.Core.Database.Interfaces
         Task<bool> ApplyRenameAsync(string containerId, long objectId, string key, CancellationToken token = default);
 
         /// <summary>
+        /// Rebuild: the files whose link count is above the number of names they came back with (FP4.9). Extent files and manifest
+        /// records name one key of an object, so the other names of a hard-linked file exist only in the database and its backups.
+        /// </summary>
+        /// <param name="mutate">Set each link count to the names the file has.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The files, with the link counts they had.</returns>
+        Task<IReadOnlyList<Extent>> FindMissingLinksAsync(bool mutate, CancellationToken token = default);
+
+        /// <summary>
         /// Rebuild: move the object ID sequence past every object ID in use, and give rows whose object ID was allocated
         /// during the rebuild (files written before 0.7.0) new ones when that ID is also another object's.
         /// </summary>

@@ -252,7 +252,16 @@ def test_request_models_serialize_only_what_is_set() -> None:
 def test_file_kind_members() -> None:
     assert FileKind.DIRECTORY.value == "Directory"
     assert FileKind.STRUCTURED_VALUE.value == "StructuredValue"
-    assert [kind.value for kind in FileKind] == ["File", "Directory", "Symlink", "StructuredValue"]
+    assert [kind.value for kind in FileKind] == [
+        "File",
+        "Directory",
+        "Symlink",
+        "StructuredValue",
+        "Fifo",
+        "CharacterDevice",
+        "BlockDevice",
+        "Socket",
+    ]
 
 
 # ------------------------------------------------------------------------------------------ errors
@@ -477,6 +486,23 @@ def test_create_symlink() -> None:
     assert handler.json()["SymlinkTarget"] == "q1.csv"
     assert handler.json()["Kind"] == "Symlink"
     assert entry.kind is FileKind.SYMLINK
+
+
+def test_create_device() -> None:
+    wire = entry_wire(5001, "null", 0, "CharacterDevice")
+    wire["Attributes"] = {"Mode": "0666", "DeviceMajor": 1, "DeviceMinor": 3}
+    handler = Recorder(ok(wire, 201))
+    with sync_client(handler) as client:
+        entry = client.create_entry(
+            "shop",
+            "root",
+            FileEntryCreateRequest(name="null", kind=FileKind.CHARACTER_DEVICE, device_major=1, device_minor=3),
+        )
+    assert handler.json()["Kind"] == "CharacterDevice"
+    assert (handler.json()["DeviceMajor"], handler.json()["DeviceMinor"]) == (1, 3)
+    assert entry.kind is FileKind.CHARACTER_DEVICE
+    assert entry.attributes is not None
+    assert (entry.attributes.device_major, entry.attributes.device_minor) == (1, 3)
 
 
 def test_create_directories() -> None:

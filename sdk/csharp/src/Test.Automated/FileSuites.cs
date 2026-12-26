@@ -286,7 +286,7 @@ namespace PepperX.Sdk.Test.Automated
             {
                 EnumerationResult<FileEntry> page = await client.EnumerateEntriesAsync("shop", 77, new FileEntryQuery { MaxResults = 2, IncludeAttributes = true, Prefix = "q" }).ConfigureAwait(false);
                 SdkSuites.AssertEqual("POST " + Fs + "/objects/77/entries/enumerate", handler.Lines[0], "request line");
-                CheckFields(new JsonObject { ["MaxResults"] = 2, ["IncludeAttributes"] = true, ["Prefix"] = "q" }, BodyJson(handler, 0), "body");
+                CheckFields(new JsonObject { ["MaxResults"] = 2, ["IncludeAttributes"] = true, ["Prefix"] = "q", ["Ordering"] = "KeyAscending" }, BodyJson(handler, 0), "body");
                 SdkSuites.AssertEqual("bjpxMS1zdW1tYXJ5LnBkZg", page.ContinuationToken, "ContinuationToken");
                 SdkSuites.Assert(!page.EndOfResults, "more pages");
                 SdkSuites.AssertEqual(2, page.MaxResults, "MaxResults");
@@ -358,6 +358,9 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.AssertEqual("POST " + Fs + "/objects/77/entries", handler.Lines[1], "into a folder");
                 CheckFields(new JsonObject { ["Name"] = "link", ["Kind"] = "Symlink", ["SymlinkTarget"] = "../q1.csv", ["Exclusive"] = false }, BodyJson(handler, 1), "link body");
                 SdkSuites.AssertEqual(4182L, existing.ObjectId, "200 is read as well");
+
+                await client.CreateEntryAsync("shop", 77, new FileEntryCreateRequest { Name = "null", Kind = FileKindEnum.CharacterDevice, DeviceMajor = 1, DeviceMinor = 3 }).ConfigureAwait(false);
+                CheckFields(new JsonObject { ["Name"] = "null", ["Kind"] = "CharacterDevice", ["DeviceMajor"] = 1, ["DeviceMinor"] = 3 }, BodyJson(handler, 2), "device body");
             }
 
             using (PepperXRestClient client = FakeRest(Always(409, Error("AlreadyExists"))))

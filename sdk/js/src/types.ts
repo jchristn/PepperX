@@ -3,6 +3,7 @@
  */
 
 import type { AnalyticsSettings, AnalyticsSettingsUpdate } from './analytics.js';
+import type { NfsSettings, NfsSettingsUpdate } from './nfs-settings.js';
 import type { SmbSettings, SmbSettingsUpdate } from './smb-settings.js';
 import type { JsonData, ValueType } from './values.js';
 
@@ -512,6 +513,8 @@ export interface ObjectWriteResult {
   md5: string | null;
   /** The version the write created, or `"null"` for a null version (an unversioned or suspended container). */
   versionId: string;
+  /** The object's file attributes after the write, or null for a structured value or an older server. */
+  fileAttributes: FileAttributes | null;
 }
 
 /** An object's payload plus the identifying headers the server returned. */
@@ -1085,6 +1088,8 @@ export interface ObjectEvent {
   keyBytes: Uint8Array | null;
   /** Backing extent identifier, when applicable. */
   extentId: string | null;
+  /** The object's ID, which the filesystem API uses and which stays the same when the object is renamed. Null when it is not known. */
+  objectId: number | null;
   /** Payload size in bytes, when applicable. */
   sizeBytes: number | null;
   /** Absolute UTC expiry after the change, or null when the object never expires. */
@@ -1352,6 +1357,8 @@ export interface ServerSettings {
   analytics: AnalyticsSettings;
   /** The SMB listener (the `Smb` block), without the account key. Its protocol entry is `SMB` with scheme `smb`. */
   smb: SmbSettings;
+  /** The NFS listeners (the `Nfs` block), without the file handle secret. */
+  nfs: NfsSettings;
   /** After an update, settings that took effect at once. Empty on a read. */
   appliedLive: string[];
   /** After an update, settings that apply at the next start. Empty on a read. */
@@ -1427,7 +1434,11 @@ export interface ClusterSettings {
  * A partial settings update for `PUT /v1.0/admin/settings`. Only the fields that are set are sent;
  * out-of-range values are refused with 400 naming the field.
  */
-export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate, SmbSettingsUpdate {
+export interface SettingsUpdateRequest extends AnalyticsSettingsUpdate, NfsSettingsUpdate, SmbSettingsUpdate {
+  /** `Files.MaxLinkCount`: most names a file can have, 2 to 4294967294. Live. */
+  filesMaxLinkCount?: number;
+  /** `Files.MaxSymlinkDepth`: links one path may pass through, 1 to 255. Live. */
+  filesMaxSymlinkDepth?: number;
   logMinimumSeverity?: string;
   verifyChecksumOnRead?: boolean;
   deleteCoordinationMode?: 'Cluster' | 'Local';

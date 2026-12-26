@@ -433,6 +433,10 @@ export type {
   WaitForStorageJobOptions,
 } from './storage.js';
 
+// The NFS settings
+export { nfsSettingsUpdateNames } from './nfs-settings.js';
+export type { NfsSettings, NfsSettingsUpdate, NfsTlsSettings, ProxyProtocolSettings } from './nfs-settings.js';
+
 // File sharing: SMB shares and accounts
 export {
   PepperXSmbClient,
@@ -549,6 +553,7 @@ export {
   toFilesSettings,
   toNfsSettings,
   toS3ProtocolSettings,
+  toWardenSmbSettings,
   wardenErrorType,
   wardenPages,
   wardenQueryString,
@@ -585,6 +590,12 @@ export type {
   WardenNfsTenantSettingsRequest,
   WardenPrincipalMappingRule,
   WardenProxyProtocolSettings,
+  WardenSmbAuthMethod,
+  WardenSmbEncryption,
+  WardenSmbSettings,
+  WardenSmbSettingsUpdate,
+  WardenSmbTenantSettings,
+  WardenSmbTenantSettingsRequest,
   WardenTenantFileProtocols,
   WardenTenantFileProtocolsRequest,
   WardenContainer,

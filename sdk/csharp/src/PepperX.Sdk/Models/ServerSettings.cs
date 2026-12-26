@@ -100,6 +100,9 @@ namespace PepperX.Sdk.Models
         /// <summary>The SMB listener (the <c>Smb</c> block), without the account key. Its protocol entry is <c>SMB</c> with scheme <c>smb</c>.</summary>
         public SmbSettings Smb { get; set; } = new SmbSettings();
 
+        /// <summary>The NFS listeners (the <c>Nfs</c> block), without the file handle secret.</summary>
+        public NfsSettings Nfs { get; set; } = new NfsSettings();
+
         /// <summary>After an update, the settings (by settings-file path, for example <c>Storage.Memory.EvictionPolicy</c>) that took effect at once. Empty on a read.</summary>
         public List<string> AppliedLive
         {

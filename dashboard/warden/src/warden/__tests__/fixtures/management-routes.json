@@ -1,5 +1,5 @@
 {
-  "source": "GET /openapi.json on a live Warden v0.2.0, 2026-12-09 (W15, with the W14.5 proxy routes); FP9 file-protocol, client certificate, and Kerberos routes from src/PepperX.Warden.Server/Routes, 2026-12-25",
+  "source": "GET /openapi.json on a live Warden v0.2.0, 2026-12-09 (W15, with the W14.5 proxy routes); FP9 file-protocol, client certificate, and Kerberos routes from src/PepperX.Warden.Server/Routes, 2026-12-25; FP10 SMB password routes, 2026-12-25",
   "routes": [
     "DELETE /v1.0/accounts/{accountGuid}",
     "DELETE /v1.0/admins/{adminGuid}",
@@ -24,6 +24,7 @@
     "DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}",
     "DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/nuke",
     "DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/sessions",
+    "DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password",
     "DELETE /v1.0/token",
     "GET /openapi.json",
     "GET /swagger",
@@ -144,6 +145,7 @@
     "PUT /v1.0/tenants/{tenantGuid}/userrolemaps",
     "PUT /v1.0/tenants/{tenantGuid}/userrolemaps/{mapGuid}",
     "PUT /v1.0/tenants/{tenantGuid}/users",
-    "PUT /v1.0/tenants/{tenantGuid}/users/{userGuid}"
+    "PUT /v1.0/tenants/{tenantGuid}/users/{userGuid}",
+    "PUT /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password"
   ]
 }

@@ -121,6 +121,32 @@ namespace PepperX.Core.Jobs
         }
 
         /// <summary>
+        /// Do work that comes before a record's own write, in transactions of its own: they check the lease, but must not save the
+        /// record's progress, or a crash before the record is written would leave it out.
+        /// </summary>
+        /// <param name="work">Work.</param>
+        /// <returns>Task.</returns>
+        internal static async Task BeforeRecordAsync(Func<Task> work)
+        {
+            JobFence? fence = _Current.Value;
+            JobStepSave? pending = fence == null || fence.PendingSaved ? null : fence.Pending;
+            if (pending == null)
+            {
+                await work().ConfigureAwait(false);
+                return;
+            }
+            fence!.Pending = null;
+            try
+            {
+                await work().ConfigureAwait(false);
+            }
+            finally
+            {
+                fence.Pending = pending;
+            }
+        }
+
+        /// <summary>
         /// Add the check that <see cref="CheckAsync"/> makes to a batch, as its last command, which saves a round trip. Outside a job,
         /// and when a step's progress is still to be saved with the record, the batch stays as it is and <see cref="CommitAsync"/>
         /// has the work to do.

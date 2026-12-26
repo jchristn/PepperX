@@ -25,6 +25,11 @@ namespace PepperX.Warden.Core.Database.Converters
             obj.Nfs.Tls = Enum.Parse<FileAuthModeEnum>(RowReader.GetRequiredString(row, "nfstls"), true);
             obj.Nfs.Kerberos = Enum.Parse<FileAuthModeEnum>(RowReader.GetRequiredString(row, "nfskerberos"), true);
             obj.Nfs.KerberosMinimumFlavor = Enum.Parse<KerberosFlavorEnum>(RowReader.GetRequiredString(row, "nfskerberosminimum"), true);
+            obj.Smb.Enabled = RowReader.GetBoolean(row, "smbenabled");
+            obj.Smb.AccessKey = RowReader.GetBoolean(row, "smbaccesskey");
+            obj.Smb.Password = RowReader.GetBoolean(row, "smbpassword");
+            obj.Smb.Kerberos = RowReader.GetBoolean(row, "smbkerberos");
+            obj.Smb.Encryption = Enum.Parse<SmbEncryptionEnum>(RowReader.GetRequiredString(row, "smbencryption"), true);
             obj.CreatedUtc = RowReader.GetDateTime(row, "createdutc");
             obj.LastUpdateUtc = RowReader.GetDateTime(row, "lastupdateutc");
             return obj;
@@ -47,6 +52,11 @@ namespace PepperX.Warden.Core.Database.Converters
                 .With("nfstls", obj.Nfs.Tls.ToString())
                 .With("nfskerberos", obj.Nfs.Kerberos.ToString())
                 .With("nfskerberosminimum", obj.Nfs.KerberosMinimumFlavor.ToString())
+                .With("smbenabled", obj.Smb.Enabled)
+                .With("smbaccesskey", obj.Smb.AccessKey)
+                .With("smbpassword", obj.Smb.Password)
+                .With("smbkerberos", obj.Smb.Kerberos)
+                .With("smbencryption", obj.Smb.Encryption.ToString())
                 .With("createdutc", obj.CreatedUtc)
                 .With("lastupdateutc", obj.LastUpdateUtc);
         }

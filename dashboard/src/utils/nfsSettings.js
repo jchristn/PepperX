@@ -11,10 +11,12 @@ import { isValidCidr } from './nfsExports.js';
 
 /**
  * Each editable field: the draft name, the update property, the setting's name in the file (shown in the help), its
- * kind, bounds, whether it applies live, and how to read it from the settings response.
+ * kind, bounds, what an empty text means (`empty`), whether it applies live, and how to read it from the settings response.
+ * The file handle secret is not among them: the settings API neither reports nor takes it.
  */
 export const NFS_FIELDS = [
   { name: 'Enabled', update: 'NfsEnabled', setting: 'Nfs.Enabled', kind: 'bool', live: false, read: (s) => s?.Nfs?.Enabled },
+  { name: 'Hostname', update: 'NfsHostname', setting: 'Nfs.Hostname', kind: 'text', empty: '*', live: false, read: (s) => s?.Nfs?.Hostname },
   { name: 'Port', update: 'NfsPort', setting: 'Nfs.Port', kind: 'integer', min: 1, max: 65535, live: false, read: (s) => s?.Nfs?.Port },
   { name: 'MountPort', update: 'NfsMountPort', setting: 'Nfs.MountPort', kind: 'integer', min: 1, max: 65535, live: false, read: (s) => s?.Nfs?.MountPort },
   { name: 'LockManagerPort', update: 'NfsLockManagerPort', setting: 'Nfs.LockManagerPort', kind: 'integer', min: 1, max: 65535, live: false, read: (s) => s?.Nfs?.LockManagerPort },
@@ -29,9 +31,12 @@ export const NFS_FIELDS = [
   { name: 'TlsRequired', update: 'NfsTlsRequired', setting: 'Nfs.Tls.Required', kind: 'bool', live: false, read: (s) => s?.Nfs?.Tls?.Required },
   { name: 'ProxyProtocolEnabled', update: 'NfsProxyProtocolEnabled', setting: 'Nfs.ProxyProtocol.Enabled', kind: 'bool', live: false, read: (s) => s?.Nfs?.ProxyProtocol?.Enabled },
   { name: 'TrustedProxies', update: 'NfsTrustedProxies', setting: 'Nfs.ProxyProtocol.TrustedProxies', kind: 'networks', live: false, read: (s) => s?.Nfs?.ProxyProtocol?.TrustedProxies },
+  { name: 'ProxyHeaderTimeoutMs', update: 'NfsProxyProtocolHeaderTimeoutMs', setting: 'Nfs.ProxyProtocol.HeaderTimeoutMs', kind: 'integer', min: 100, max: 60000, live: false, read: (s) => s?.Nfs?.ProxyProtocol?.HeaderTimeoutMs },
   { name: 'MaxConnections', update: 'NfsMaxConnections', setting: 'Nfs.MaxConnections', kind: 'integer', min: 1, max: 65536, live: false, read: (s) => s?.Nfs?.MaxConnections },
   { name: 'MaxIoBytes', update: 'NfsMaxIoBytes', setting: 'Nfs.MaxIoBytes', kind: 'integer', min: 65536, max: 4194304, live: false, read: (s) => s?.Nfs?.MaxIoBytes },
   { name: 'EnforceModeBits', update: 'FilesEnforceModeBits', setting: 'Files.EnforceModeBits', kind: 'bool', live: true, read: (s) => s?.Files?.EnforceModeBits },
+  { name: 'MaxLinkCount', update: 'FilesMaxLinkCount', setting: 'Files.MaxLinkCount', kind: 'integer', min: 2, max: 4294967294, live: true, read: (s) => s?.Files?.MaxLinkCount },
+  { name: 'MaxSymlinkDepth', update: 'FilesMaxSymlinkDepth', setting: 'Files.MaxSymlinkDepth', kind: 'integer', min: 1, max: 255, live: true, read: (s) => s?.Files?.MaxSymlinkDepth },
 ];
 
 export const NFS_FIELD = Object.fromEntries(NFS_FIELDS.map((field) => [field.name, field]));
@@ -59,9 +64,10 @@ export function parseNetworks(text) {
   return result;
 }
 
-/** Whether the field is in this response (`Files.EnforceModeBits` is newer than the rest). */
+/** Whether the field is in this response (the `Files` fields are newer than the rest). */
 export function hasField(settings, field) {
   if (field.name === 'EnforceModeBits') return typeof settings?.Files?.EnforceModeBits === 'boolean';
+  if (field.name === 'MaxLinkCount' || field.name === 'MaxSymlinkDepth') return Number.isInteger(settings?.Files?.[field.name]);
   return Boolean(settings?.Nfs);
 }
 
@@ -74,7 +80,7 @@ export function toNfsDraft(settings) {
     if (field.kind === 'bool') draft[field.name] = Boolean(value);
     else if (field.kind === 'integer') draft[field.name] = value === undefined || value === null ? '' : String(value);
     else if (field.kind === 'networks') draft[field.name] = listText(value);
-    else draft[field.name] = value ?? '';
+    else draft[field.name] = value || field.empty || '';
   }
   return draft;
 }
@@ -115,8 +121,9 @@ export function nfsUpdate(settings, draft) {
     } else if (field.kind === 'networks') {
       const list = parseNetworks(after);
       if (list.join('\n') !== parseNetworks(before).join('\n')) update[field.update] = list;
-    } else if (String(after).trim() !== String(before)) {
-      update[field.update] = String(after).trim();
+    } else {
+      const text = String(after).trim() || field.empty || '';
+      if (text !== String(before)) update[field.update] = text;
     }
   }
   return update;

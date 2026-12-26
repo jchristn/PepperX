@@ -739,7 +739,8 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
   "ExpiresUtc": "2026-12-07T09:07:02.719Z",
   "MemberCount": 0,
   "Deleted": false,
-  "VersionId": "null"
+  "VersionId": "null",
+  "FileAttributes": { "ObjectId": 4711, "Kind": "File", "Mode": "0644", "Uid": 0, "Gid": 0, "LinkCount": 1, "ChangeCounter": 1 }
 }
 ```
 
@@ -752,6 +753,7 @@ Headers were chosen over a multipart body so a string payload stays a plain byte
 | `Deleted` | `true` when an envelope with no members deleted the key (Redis never keeps an empty hash, list, set, or sorted set). The status is then `200` |
 | `ExpiresUtc` | Present only when the value has an expiry |
 | `VersionId` | The [version](#versioning) the write created, also sent as `x-pepperx-version-id`; the string `null` in an unversioned container |
+| `FileAttributes` | The object's [file attributes](#file-attributes) after the write; absent for a structured value. The answers of `PUT .../object/metadata` and of the WebSocket and MCP writes carry it too |
 
 Other outcomes: `400 InvalidValueEnvelope` for a malformed envelope (the message names the problem
 and the JSON path), `404` if the container does not exist, `409` with `nooverwrite` when the key
@@ -1474,7 +1476,8 @@ no disjunction; run separate queries and union the results if you need one.
 Each object in `Objects` has the [metadata](#get-v10containerscontainerobjectmetadatakeykey) shape,
 including `ValueType`, `Version`, `MemberCount`, `MemberBytes`, and `EncodingHint`, and `Key` null
 plus `KeyBase64` for a key that is not valid UTF-8 ([binary keys](#binary-keys-and-the-empty-key)).
-`TotalRecords` counts everything matching the filter, not just this page. Page by following
+`TotalRecords` counts everything matching the filter, not just this page. A file with several names
+(hard links) is listed, and counted, under each of them, in every order. Page by following
 `ContinuationToken` until `EndOfResults` is true; that is stable under concurrent writes in a way that
 `Skip` is not.
 
@@ -2543,6 +2546,9 @@ curl -X PUT http://127.0.0.1:8000/v1.0/admin/settings \
 | `SnapshotsCaptureAttempts` | `Snapshots.CaptureAttempts` | 1 to 10 | Live |
 | `SnapshotsCloneCopyBatchSize` | `Snapshots.CloneCopyBatchSize` | 10 to 10,000 | Live |
 | `SnapshotsExclusiveBytesIntervalSeconds` | `Snapshots.ExclusiveBytesIntervalSeconds` | 60 to 86,400 | Live |
+| `NfsHostname` | `Nfs.Hostname` | `*`, an IP address, or a host name | Restart |
+| `NfsProxyProtocolHeaderTimeoutMs` | `Nfs.ProxyProtocol.HeaderTimeoutMs` | 100 to 60,000 | Restart |
+| Other `Nfs...`, `Smb...` | `Nfs`, `Smb` | [NFS.md](NFS.md#settings), [SMB.md](SMB.md) | |
 | `SnapshotsStaleJobSeconds` | `Snapshots.StaleJobSeconds` | 60 to 86,400; a capture or clone whose node stopped is marked failed after this long | Live |
 
 A value out of range is refused with `400` naming the field, for example
@@ -2735,12 +2741,12 @@ bytes at an offset, and commit buffered writes. [FILESYSTEM_API.md](FILESYSTEM_A
 |---|---|---|
 | `GET` | `/v1.0/containers/{container}/fs/resolve?path=` | Resolve a path to its entry and object |
 | `GET`, `PATCH` | `/v1.0/containers/{container}/fs/objects/{id}` | Read or change an object's attributes; truncate |
-| `GET` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | List a folder by page |
+| `GET` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | List a folder by page, in name byte order |
 | `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries/enumerate` | The same, with the query in the body |
-| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | Create a file, folder, or link |
+| `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | Create a file, folder, link, FIFO, device, or socket |
 | `DELETE` | `/v1.0/containers/{container}/fs/objects/{id}/entries?name=` | Remove a name |
 | `POST` | `/v1.0/containers/{container}/fs/rename` | Rename or move a name |
-| `POST` | `/v1.0/containers/{container}/fs/link` | Give a file another name (Durable mode) |
+| `POST` | `/v1.0/containers/{container}/fs/link` | Give a file another name |
 | `GET`, `PUT` | `/v1.0/containers/{container}/fs/objects/{id}/data` | Read or write bytes by range |
 | `POST` | `/v1.0/containers/{container}/fs/objects/{id}/commit` | Commit buffered writes |
 
@@ -3965,7 +3971,8 @@ One record in full, including request and response headers and bodies.
 Bodies are truncated at `RequestHistory.MaxRequestBodyBytes` / `MaxResponseBodyBytes` (64 KiB each by
 default), with `RequestBodyTruncated` / `ResponseBodyTruncated` flagging it. Paths matching
 `RequestHistory.ExcludeBodyPaths` have their bodies dropped entirely. Object payload routes are
-excluded by default, since capturing them would double every write.
+excluded by default, since capturing them would double every write. Bodies of `/v1.0/admin/settings/raw` and
+`/v1.0/admin/smb/accounts` are never stored, because they hold credentials.
 
 A script in a `/command` or `/transaction` body is not stored. Its entry keeps the command, the number of arguments, the
 SHA-1 and size of the source (or the SHA-1 or function name that was sent), and no keys or arguments:

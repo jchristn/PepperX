@@ -208,14 +208,25 @@ export function ObjectDetailModal({ detail, container, onClose, onDelete = null,
 }
 
 /**
- * An object's file attributes (FILE_PROTOCOLS_PLAN.md FP1.6, FP4.7), read-only: object ID, mode, owner, group,
- * modified time, link count, and change counter. Renders nothing when the metadata carries no `FileAttributes` block (a structured value, a delete
- * marker, or an older server).
+ * An object's file attributes (FILE_PROTOCOLS_PLAN.md FP1.6, FP4.7, FP4.9), read-only: object ID, mode, owner, group,
+ * times, link count, change counter, and Windows attributes; one that the server leaves out is not shown. Renders
+ * nothing when the metadata carries no `FileAttributes` block (a structured value, a delete marker, or an older server).
  */
 export function FileAttributesDetail({ attributes }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   if (!attributes) return null;
+
+  const time = (value) => (value ? formatters.dateTime(value) : null);
+  const windows = attributes.DosAttributes?.map((name) => t(`fileAttributes.windows.${name}`, { defaultValue: name })).join(', ');
+  const optional = [
+    ['accessed', time(attributes.AccessedUtc)],
+    ['changed', time(attributes.ChangedUtc)],
+    ['created', time(attributes.BirthUtc)],
+    ['linkCount', attributes.LinkCount],
+    ['changeCounter', attributes.ChangeCounter],
+    ['windowsAttributes', windows],
+  ].filter(([, value]) => value !== undefined && value !== null && value !== '');
 
   return (
     <>
@@ -230,19 +241,13 @@ export function FileAttributesDetail({ attributes }) {
         <dt>{t('fileAttributes.group')}</dt>
         <dd className="mono">{attributes.Gid}</dd>
         <dt>{t('fileAttributes.modified')}</dt>
-        <dd>{attributes.ModifiedUtc ? formatters.dateTime(attributes.ModifiedUtc) : null}</dd>
-        {attributes.LinkCount != null && (
-          <>
-            <dt>{t('fileAttributes.linkCount')}</dt>
-            <dd className="mono">{attributes.LinkCount}</dd>
-          </>
-        )}
-        {attributes.ChangeCounter != null && (
-          <>
-            <dt>{t('fileAttributes.changeCounter')}</dt>
-            <dd className="mono">{attributes.ChangeCounter}</dd>
-          </>
-        )}
+        <dd>{time(attributes.ModifiedUtc)}</dd>
+        {optional.map(([name, value]) => (
+          <React.Fragment key={name}>
+            <dt>{t(`fileAttributes.${name}`)}</dt>
+            <dd>{value}</dd>
+          </React.Fragment>
+        ))}
       </dl>
     </>
   );

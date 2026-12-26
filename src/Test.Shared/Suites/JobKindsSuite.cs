@@ -25,7 +25,7 @@ namespace Test.Shared.Suites
     /// killed controller's step is then let go on, as a paused process does, and must change nothing. Cancel, retry, and Memory
     /// mode are covered beside it.
     /// </summary>
-    public static class JobKindsSuite
+    public static partial class JobKindsSuite
     {
         #region Public-Members
 
@@ -89,6 +89,7 @@ namespace Test.Shared.Suites
             foreach (string point in new string[] { "pass-started", "pass-done" })
                 foreach (string kind in _Passes)
                     cases.Add(Pair("Pass-" + kind + "-" + point, kind + " killed at " + point + ": taken over, and only what is due goes", (a, b, ct) => PassKilledAsync(a, b, kind, point, ct)));
+            cases.AddRange(HardLinkCases());
             foreach (TestCaseDescriptor shared in SharedCases()) cases.Add(shared);
             return new TestSuiteDescriptor(SuiteId, "Feature jobs: takeover, cancel, and retry of every kind", cases);
         }
@@ -809,7 +810,7 @@ namespace Test.Shared.Suites
             string[] schedules = new string[] { "cluster-cleanup", "history-prune", "multipart-expiry", "snapshot-maintenance", "version-retention" };
             string[] durableSchedules = new string[] { "tombstone-sweep", "shard-delete", "extent-cleanup", "unreferenced-files", "backup-retention", "manifest-pass", "structured-snapshot-pickup", "compaction-scan", "storage-health", "expiry-sweep" };
             string[] loops = new string[] { "jobs.dispatcher", "jobs.scheduler", "jobs.monitor", "janitor.node", "rest.request-history" };
-            string[] durableLoops = new string[] { "node.heartbeat", "settings.watch", "settings.listener", "snapshot.writer", "compaction.queue", "storage.probe", "storage.listener", "storage.plan", "storage.work", "storage.renew", "storage.shard-delete", "events.sender", "events.listener" };
+            string[] durableLoops = new string[] { "node.heartbeat", "settings.watch", "settings.listener", "snapshot.writer", "compaction.queue", "storage.probe", "storage.listener", "storage.plan", "storage.work", "storage.renew", "storage.shard-delete", "events.sender", "events.listener", "files.folder-times" };
             await using (RestTestServer server = await RestTestServer.StartAsync(stack.Target, false, false, false, false, null, ct).ConfigureAwait(false))
             {
                 await ExpectListedAsync(server, "kinds", "Kind", kinds, durable ? durableKinds : Array.Empty<string>(), ct).ConfigureAwait(false);

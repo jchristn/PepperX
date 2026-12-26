@@ -569,7 +569,7 @@ existing convention: `RespNotifyKeyspaceEvents` for `Resp.NotifyKeyspaceEvents`)
 | Setting | Flat name | Environment | Default | Range | Applies |
 |---|---|---|---|---|---|
 | `Nfs.Enabled` | `NfsEnabled` | `PEPPERX_NFS_ENABLED` | false | | Restart |
-| `Nfs.Hostname` | | `PEPPERX_NFS_HOSTNAME` | `*` | as `Rest.Hostname` | Restart |
+| `Nfs.Hostname` | `NfsHostname` | `PEPPERX_NFS_HOSTNAME` | `*` | as `Rest.Hostname` | Restart |
 | `Nfs.Port` | `NfsPort` | `PEPPERX_NFS_PORT` | 2049 | 1 to 65535 | Restart |
 | `Nfs.MountPort` | `NfsMountPort` | `PEPPERX_NFS_MOUNT_PORT` | 20048 | 1 to 65535 | Restart |
 | `Nfs.LockManagerPort` (**Proposed**) | `NfsLockManagerPort` | `PEPPERX_NFS_LOCK_MANAGER_PORT` | 32803 | 1 to 65535 | Restart |
@@ -579,7 +579,7 @@ existing convention: `RespNotifyKeyspaceEvents` for `Resp.NotifyKeyspaceEvents`)
 | `Nfs.Tls.PemCertificateFile`, `Nfs.Tls.PemPrivateKeyFile` | `NfsTlsPemCertificateFile`, `NfsTlsPemPrivateKeyFile` | `PEPPERX_NFS_TLS_CERTIFICATE_FILE`, `PEPPERX_NFS_TLS_PRIVATE_KEY_FILE` | null | readable files | Restart |
 | `Nfs.Tls.Required` | `NfsTlsRequired` | `PEPPERX_NFS_TLS_REQUIRED` | false | needs a certificate | Restart |
 | `Nfs.GracePeriodSeconds` | `NfsGracePeriodSeconds` | | 90 | 15 to 600 | Live |
-| `Nfs.ProxyProtocol` | `NfsProxyProtocolEnabled`, `NfsTrustedProxies` | `PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES` | `ProxyProtocolSettings`, off | as `Resp.ProxyProtocol` | Restart |
+| `Nfs.ProxyProtocol` | `NfsProxyProtocolEnabled`, `NfsTrustedProxies`, `NfsProxyProtocolHeaderTimeoutMs` | `PEPPERX_NFS_PROXY_PROTOCOL`, `PEPPERX_NFS_TRUSTED_PROXIES` | `ProxyProtocolSettings`, off | as `Resp.ProxyProtocol` | Restart |
 | `Smb.Enabled` | `SmbEnabled` | `PEPPERX_SMB_ENABLED` | false | | Restart |
 | `Smb.Hostname` | | `PEPPERX_SMB_HOSTNAME` | `*` | | Restart |
 | `Smb.Port` | `SmbPort` | `PEPPERX_SMB_PORT` | 445 | 1 to 65535 | Restart |

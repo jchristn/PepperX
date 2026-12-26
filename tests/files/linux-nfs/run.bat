@@ -11,7 +11,7 @@ setlocal enabledelayedexpansion
 ::           [--mode Durable|Memory] [--versions "3 4.0 4.1 4.2"]
 ::           [--pjd-version V|none] [--dirs "chmod chown ..."] [--jobs N]
 ::           [--timeout S] [--skip-build] [--results DIR] [--label TEXT]
-::           [--image TAG] [--name NAME]
+::           [--image TAG] [--name NAME] [--tls-ca FILE]
 ::
 :: Arguments (all optional):
 ::   --host HOST     The PepperX node as the harness container sees it.
@@ -30,6 +30,9 @@ setlocal enabledelayedexpansion
 ::   --label TEXT    Label for the pjdfstest summary. Default: nfs
 ::   --image TAG     Image tag. Default: px-linux-nfs:local
 ::   --name NAME     Container name. Default: px-linux-nfs-<random>
+::   --tls-ca FILE   Mount over RPC-with-TLS (TLS 1.3) through a relay that
+::                   verifies the node's certificate with this CA; its name
+::                   must be HOST. NFSv4 only: --versions "4.0 4.1 4.2".
 ::
 :: Exits 0 when every check passed, 1 when one failed, 2 on bad arguments,
 :: 3 when docker or the server is unavailable.
@@ -47,6 +50,7 @@ set "DIRS="
 set "JOBS=4"
 set "TIMEOUT=900"
 set "SKIP_BUILD=0"
+set "TLS_CA="
 set "RESULTS=%CD%\linux-nfs-results"
 set "LABEL=nfs"
 set "IMAGE=px-linux-nfs:local"
@@ -69,6 +73,7 @@ if "%~1"=="--results"     ( set "RESULTS=%~2"& shift & shift & goto args )
 if "%~1"=="--label"       ( set "LABEL=%~2"& shift & shift & goto args )
 if "%~1"=="--image"       ( set "IMAGE=%~2"& shift & shift & goto args )
 if "%~1"=="--name"        ( set "NAME=%~2"& shift & shift & goto args )
+if "%~1"=="--tls-ca"      ( set "TLS_CA=%~f2"& shift & shift & goto args )
 if "%~1"=="-h" goto usage
 if "%~1"=="--help" goto usage
 echo unknown argument: %~1
@@ -95,12 +100,17 @@ set "NET_ARGS=--add-host host.docker.internal:host-gateway"
 if not "%NETWORK%"=="" set "NET_ARGS=--network %NETWORK%"
 set "DIR_ARGS="
 if not "%DIRS%"=="" set DIR_ARGS=-e "PJD_DIRS=%DIRS%"
+if not "%TLS_CA%"=="" (
+  if not exist "%TLS_CA%" ( echo no such file: %TLS_CA%& exit /b 2 )
+  if "%VERSIONS:~0,1%"=="3" ( echo --tls-ca needs --versions without 3& exit /b 2 )
+  set DIR_ARGS=!DIR_ARGS! -e "PX_TLS_CA=/tls/ca.pem" -v "%TLS_CA%:/tls/ca.pem:ro"
+)
 
 docker run --rm --privileged --name "%NAME%" %NET_ARGS% ^
   -e PX_HOST="%HOST%" -e PX_REST_PORT="%REST_PORT%" -e PX_S3_PORT="%S3_PORT%" ^
   -e PX_MODE="%MODE%" -e NFS_VERSIONS="%VERSIONS%" -e PJD_VERSION="%PJD_VERSION%" ^
   -e PJD_JOBS="%JOBS%" -e PJD_TIMEOUT="%TIMEOUT%" -e PJD_LABEL="%LABEL%" -e SKIP_BUILD="%SKIP_BUILD%" ^
-  %DIR_ARGS% ^
+  !DIR_ARGS! ^
   -v "%RESULTS%:/results" ^
   "%IMAGE%"
 set "RC=%ERRORLEVEL%"

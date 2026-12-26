@@ -2,19 +2,24 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
+    using System.Linq;
     using System.Net;
     using System.Net.Http;
     using System.Net.Sockets;
+    using System.Security.Cryptography.X509Certificates;
     using System.Text;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Client;
+    using OpenNFS.Rpc.Transport.Tls;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Settings;
     using Test.Shared.FileProtocols;
+    using Test.Shared.Suites.Warden;
     using Touchstone.Core;
 
     /// <summary>
@@ -39,7 +44,8 @@ namespace Test.Shared.Suites
         {
             { "T-NFS-10", "Two nodes on one database exist only in Durable mode" },
             { "T-NFS-12", "Two nodes on one database exist only in Durable mode" },
-            { "T-NFS-13", "Grace after a node dies needs two nodes on one database (Durable mode)" }
+            { "T-NFS-13", "Grace after a node dies needs two nodes on one database (Durable mode)" },
+            { "T-NFS-16", "Two nodes on one database exist only in Durable mode" }
         };
 
         #endregion
@@ -78,7 +84,11 @@ namespace Test.Shared.Suites
                 Case("T-NFS-11", "NLM locks on one node: a conflicting owner is denied, released locks are granted", LocksOneNodeAsync),
                 Case("T-NFS-12", "NLM locks conflict across two nodes on one database", LocksTwoNodesAsync),
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
-                Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync)
+                Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
+                Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
+                Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),
+                Case("T-NFS-17", "Settings over REST: Hostname and the PROXY header timeout are set, shown, and checked; the filehandle secret is neither", SettingsRestAsync),
+                new TestCaseDescriptor(SuiteId, "T-NFS-18", "T-NFS-18 RPC-with-TLS with a certificate the client verifies: MOUNT, NFS, and NLM work, cleartext cannot mount an export with RequireTls, and an untrusted certificate is refused", TlsAsync, skipReason: WardenNfsFixture.TlsSkip)
             };
             return new TestSuiteDescriptor(SuiteId, "NFS on a node (FP7)", cases);
         }
@@ -123,6 +133,28 @@ namespace Test.Shared.Suites
 
             await SendAsync(http, HttpMethod.Delete, "/v1.0/admin/nfs/exports/" + id, null, 204, "delete", ct);
             await SendAsync(http, HttpMethod.Get, "/v1.0/admin/nfs/exports/" + id, null, 404, "read after delete", ct);
+        }
+
+        private static async Task SettingsRestAsync(NfsNode n, CancellationToken ct)
+        {
+            HttpClient http = n.Server.Client;
+            const string path = "/v1.0/admin/settings";
+            JsonElement updated = await SendAsync(http, HttpMethod.Put, path, "{\"NfsHostname\":\"localhost\",\"NfsProxyProtocolHeaderTimeoutMs\":2500}", 200, "update", ct);
+            List<string?> restart = updated.GetProperty("RestartRequired").EnumerateArray().Select(e => e.GetString()).ToList();
+            Check.True(restart.Contains("Nfs.Hostname") && restart.Contains("Nfs.ProxyProtocol.HeaderTimeoutMs"), "both apply at the next start");
+
+            JsonElement nfs = (await SendAsync(http, HttpMethod.Get, path, null, 200, "read", ct)).GetProperty("Nfs");
+            Check.Equal("localhost", nfs.GetProperty("Hostname").GetString(), "Hostname shows");
+            Check.Equal(2500, nfs.GetProperty("ProxyProtocol").GetProperty("HeaderTimeoutMs").GetInt32(), "HeaderTimeoutMs shows");
+            Check.False(nfs.TryGetProperty("FileHandleSecret", out JsonElement _), "the filehandle secret is not shown");
+
+            await SendAsync(http, HttpMethod.Put, path, "{\"NfsHostname\":\"\"}", 200, "an empty host name", ct);
+            nfs = (await SendAsync(http, HttpMethod.Get, path, null, 200, "read again", ct)).GetProperty("Nfs");
+            Check.Equal("*", nfs.GetProperty("Hostname").GetString(), "an empty host name is every address");
+            Check.Equal(2500, nfs.GetProperty("ProxyProtocol").GetProperty("HeaderTimeoutMs").GetInt32(), "the timeout is left alone");
+
+            foreach (string body in new string[] { "{\"NfsHostname\":\"not a host\"}", "{\"NfsProxyProtocolHeaderTimeoutMs\":99}", "{\"NfsProxyProtocolHeaderTimeoutMs\":60001}", "{\"NfsFileHandleSecret\":\"x\"}" })
+                await SendAsync(http, HttpMethod.Put, path, body, 400, body, ct);
         }
 
         private static async Task MountReadWriteAsync(NfsNode n, CancellationToken ct)
@@ -313,6 +345,125 @@ namespace Test.Shared.Suites
             }
         }
 
+        private static async Task<OpenNfsV3Attributes> AttributesAsync(NfsTestMount m, string path, CancellationToken ct)
+        {
+            NfsTestResult result = await m.GetAttributesAsync(path, ct);
+            Ok(result, "attributes of '" + path + "'");
+            return result.Attributes!;
+        }
+
+        // A change and the folders whose change attribute it must move.
+        private static async Task MovesAsync(NfsTestMount m, string what, Func<Task> change, CancellationToken ct, params string[] folders)
+        {
+            Dictionary<string, OpenNfsV3Attributes> before = new Dictionary<string, OpenNfsV3Attributes>(StringComparer.Ordinal);
+            foreach (string folder in folders) before[folder] = await AttributesAsync(m, folder, ct);
+            await change();
+            foreach (string folder in folders)
+            {
+                bool moved = await TestWait.UntilAsync(async () => Later((await AttributesAsync(m, folder, ct)).ChangeTime, before[folder].ChangeTime), ct, TimeSpan.FromSeconds(10));
+                Check.True(moved, what + " moves the change time of '" + folder + "'");
+                Check.True(Later((await AttributesAsync(m, folder, ct)).ModifyTime, before[folder].ModifyTime), what + " moves the modification time of '" + folder + "'");
+            }
+        }
+
+        private static async Task SendOkAsync(HttpClient http, HttpMethod method, string path, string? body, CancellationToken ct)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(method, path))
+            {
+                if (body != null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                using (HttpResponseMessage response = await http.SendAsync(request, ct))
+                {
+                    if ((int)response.StatusCode >= 300) throw new InvalidOperationException(method + " " + path + " answered " + (int)response.StatusCode);
+                }
+            }
+        }
+
+        private static async Task OtherProtocolFolderTimesAsync(NfsNode n, CancellationToken ct)
+        {
+            HttpClient http = n.Server.Client;
+            string container = "/v1.0/containers/" + n.Container;
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                // "docs" is implicit (NfsNode wrote docs/readme.txt over REST); "made" has a row of its own.
+                Ok(await m.MakeDirectoryAsync("made", ct), "mkdir");
+                foreach (string folder in new string[] { "docs", "made", String.Empty })
+                {
+                    string prefix = folder.Length == 0 ? String.Empty : folder + "/";
+                    await MovesAsync(m, "a REST write", () => PutObjectAsync(n, prefix + "rest.txt", "1", ct), ct, folder);
+                    await MovesAsync(m, "a data-type command", () => SendOkAsync(http, HttpMethod.Post, container + "/command?key=" + prefix + "tags", "{\"Command\":\"SADD\",\"Arguments\":[\"a\"]}", ct), ct, folder);
+                    await MovesAsync(m, "a REST delete", () => SendOkAsync(http, HttpMethod.Delete, container + "/object?key=" + prefix + "rest.txt", null, ct), ct, folder);
+                }
+
+                // A key that makes folders: the one above the first new folder changes too.
+                await MovesAsync(m, "a write that makes folders", () => PutObjectAsync(n, "docs/a/b/c.txt", "1", ct), ct, "docs");
+                await MovesAsync(m, "a delete that takes them", () => SendOkAsync(http, HttpMethod.Delete, container + "/object?key=docs/a/b/c.txt", null, ct), ct, "docs");
+
+                // Over NFS too: in Durable mode the folder goes with its last name, and the folder above it changes.
+                await PutObjectAsync(n, "docs/brief/x.txt", "1", ct);
+                await TestWait.UntilAsync(async () => (await m.HandleAsync("docs/brief/x.txt", ct)).Ok, ct, TimeSpan.FromSeconds(5));
+                await Task.Delay(500, ct);
+                OpenNfsV3Attributes above = await AttributesAsync(m, "docs", ct);
+                Ok(await m.RemoveAsync("docs/brief/x.txt", ct), "remove");
+                if (!(await m.HandleAsync("docs/brief", ct)).Ok)
+                    Check.True(Later((await AttributesAsync(m, "docs", ct)).ChangeTime, above.ChangeTime), "a folder that goes with its last name moves the change time of the folder above it");
+
+                // Replacing an object adds no name.
+                await PutObjectAsync(n, "docs/readme.txt", "again", ct);
+                await Task.Delay(500, ct);
+                OpenNfsV3Attributes still = await AttributesAsync(m, "docs", ct);
+                await PutObjectAsync(n, "docs/readme.txt", "and again", ct);
+                await Task.Delay(500, ct);
+                Check.True(!Later((await AttributesAsync(m, "docs", ct)).ChangeTime, still.ChangeTime), "replacing an object does not move its folder's times");
+            }
+        }
+
+        private static async Task ChangeAttributeAcrossNodesAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(EnableNfs, ct))
+            {
+                NfsCluster c = await NfsCluster.CreateAsync(cluster, ct);
+                using (HttpClient http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:" + cluster.SettingsA.Rest.Port) })
+                await using (NfsTestMount a = await NfsTestMount.MountAsync(_Loopback, cluster.SettingsA.Nfs.Port, cluster.SettingsA.Nfs.MountPort, "/" + c.ExportName, 0, 0, ct))
+                await using (NfsTestMount b = await NfsTestMount.MountAsync(_Loopback, cluster.SettingsB.Nfs.Port, cluster.SettingsB.Nfs.MountPort, "/" + c.ExportName, 0, 0, ct))
+                {
+                    Task PutAsync(string key, string text) => PutRawAsync(http, c.Container, key, text, ct);
+                    await PutAsync("docs/one.txt", "1");
+                    await MovesAsync(b, "a REST write on node A", () => PutAsync("docs/two.txt", "2"), ct, "docs");
+                    await MovesAsync(b, "a REST write of the root on node A", () => PutAsync("top.txt", "2"), ct, String.Empty);
+                    await MovesAsync(b, "an NFS create on node A", async () => Ok(await a.CreateFileAsync("docs/three.txt", ct), "create"), ct, "docs");
+                    await MovesAsync(b, "a REST delete on node A", () => SendOkAsync(http, HttpMethod.Delete, "/v1.0/containers/" + c.Container + "/object?key=docs/two.txt", null, ct), ct, "docs");
+
+                    // Node B wrote the file through its buffer; what node A writes afterwards shows on node B.
+                    Ok(await b.WriteAsync("docs/three.txt", 0, Encoding.ASCII.GetBytes("from B"), OpenNfsWriteStability.Unstable, ct), "write on B");
+                    Ok(await b.CommitAsync("docs/three.txt", ct), "commit on B");
+                    OpenNfsV3Attributes before = await AttributesAsync(b, "docs/three.txt", ct);
+                    await PutAsync("docs/three.txt", "FROM A");
+                    Check.True(Later((await AttributesAsync(b, "docs/three.txt", ct)).ChangeTime, before.ChangeTime), "a REST write on node A moves the file's change time on node B");
+
+                    // A node whose clock is behind still moves the change time: put the folder's times ahead, as such a node finds them.
+                    int ahead = await NfsCluster.ExecAsync(cluster, "UPDATE fs_root_attributes SET changed_utc = now() + interval '1 hour';", ct)
+                        + await NfsCluster.ExecAsync(cluster, "UPDATE fs_folder_changes SET changed_utc = now() + interval '1 hour';", ct);
+                    Check.True(ahead >= 2, "the root and the implicit folder have stored times: " + ahead);
+                    foreach (string folder in new string[] { "docs", String.Empty })
+                    {
+                        OpenNfsV3Attributes high = await AttributesAsync(b, folder, ct);
+                        await PutAsync((folder.Length == 0 ? String.Empty : folder + "/") + "late.txt", "3");
+                        bool moved = await TestWait.UntilAsync(async () => Later((await AttributesAsync(b, folder, ct)).ChangeTime, high.ChangeTime), ct, TimeSpan.FromSeconds(10));
+                        Check.True(moved, "a node whose clock is behind moves the change time of '" + folder + "'");
+                    }
+                }
+            }
+        }
+
+        private static async Task PutRawAsync(HttpClient http, string container, string key, string text, CancellationToken token)
+        {
+            using (HttpContent content = new StringContent(text, Encoding.UTF8, "text/plain"))
+            {
+                HttpResponseMessage response = await http.PutAsync("/v1.0/containers/" + container + "/object?key=" + Uri.EscapeDataString(key), content, token);
+                if ((int)response.StatusCode >= 300) throw new InvalidOperationException("PUT object " + key + " answered " + (int)response.StatusCode);
+            }
+        }
+
         private static async Task HandlesAsync(NfsNode n, CancellationToken ct)
         {
             await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
@@ -423,6 +574,76 @@ namespace Test.Shared.Suites
                     Check.Equal(OpenNfsNlmV4Status.Granted, await lockB.LockAsync(handle, "survivor", 7, 0, 10, true, true, ct), "the holder reclaims its lock through B");
                 }
             }
+        }
+
+        private static async Task TlsAsync(CancellationToken ct)
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "px-nfs-tls-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WardenNfsCertificates.WriteServer(directory, out string certificateFile, out string keyFile);
+                await using (NfsNode n = await NfsNode.StartAsync(settings =>
+                {
+                    EnableNfs(settings);
+                    settings.Nfs.Tls.PemCertificateFile = certificateFile;
+                    settings.Nfs.Tls.PemPrivateKeyFile = keyFile;
+                }, ct))
+                using (X509Certificate2 trusted = X509Certificate2.CreateFromPemFile(certificateFile, keyFile))
+                using (X509Certificate2 stranger = WardenNfsCertificates.NewClient("stranger"))
+                {
+                    string name = "tls" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    await n.Server.Server.NfsExports!.CreateAsync(new NfsExportRequest
+                    {
+                        Name = name,
+                        ContainerName = n.Container,
+                        ClientNetworks = new List<string> { _Loopback },
+                        Squash = NfsSquashEnum.None,
+                        RequireTls = true
+                    }, ct);
+
+                    await using (NfsTestMount m = await NfsTestMount.MountAsync(_Loopback, n.NfsPort, n.MountPort, "/" + name, 0, 0, Verifying(trusted), ct))
+                    {
+                        Ok(await m.CreateFileAsync("tls.txt", ct), "create over TLS");
+                        Ok(await m.WriteAsync("tls.txt", 0, Encoding.ASCII.GetBytes("sealed"), OpenNfsWriteStability.FileSync, ct), "write over TLS");
+                        Check.Equal("sealed", Encoding.ASCII.GetString((await m.ReadAllAsync("tls.txt", ct)).Data!), "read over TLS");
+                        NfsTestResult handle = await m.HandleAsync("tls.txt", ct);
+                        await using (NfsLockClient locks = await NfsLockClient.ConnectAsync(_Loopback, n.LockPort, Verifying(trusted), ct))
+                        {
+                            Check.Equal(OpenNfsNlmV4Status.Granted, await locks.LockAsync(handle.Handle!, "client-a", 1, 0, 10, true, false, ct), "a lock over TLS");
+                            Check.Equal(OpenNfsNlmV4Status.Granted, await locks.UnlockAsync(handle.Handle!, "client-a", 1, 0, 10, ct), "unlock over TLS");
+                        }
+
+                        // The same handle over cleartext: the export refuses the call, not only MOUNT.
+                        await using (NfsTestMount plain = await NfsTestMount.AttachAsync(_Loopback, n.NfsPort, n.MountPort, "/" + name, m.RootHandle, null, ct))
+                        {
+                            NfsTestResult refused = await plain.ReadAllAsync("tls.txt", ct);
+                            Check.False(refused.Ok, "a cleartext read of an export with RequireTls is refused");
+                        }
+                    }
+
+                    Check.True(await NfsTestMount.TryMountAsync(_Loopback, n.NfsPort, n.MountPort, "/" + name, ct) != OpenNfsMountV3Status.Ok, "a cleartext MOUNT is refused");
+                    Check.Equal(OpenNfsMountV3Status.Ok, await NfsTestMount.TryMountAsync(_Loopback, n.NfsPort, n.MountPort, "/" + n.ExportName, ct), "an export without RequireTls still takes cleartext");
+                    await Check.ThrowsAsync<Exception>(() => NfsTestMount.TryMountAsync(_Loopback, n.NfsPort, n.MountPort, "/" + name, Verifying(stranger), ct), "a client that does not trust the certificate ends the handshake");
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
+        }
+
+        /// <summary>
+        /// Client TLS options that verify the server certificate: its name, and its chain up to the root given.
+        /// </summary>
+        private static RpcTlsClientOptions Verifying(X509Certificate2 root)
+        {
+            X509ChainPolicy policy = new X509ChainPolicy
+            {
+                TrustMode = X509ChainTrustMode.CustomRootTrust,
+                RevocationMode = X509RevocationMode.NoCheck
+            };
+            policy.CustomTrustStore.Add(root);
+            return new RpcTlsClientOptions("localhost") { ServerCertificateChainPolicy = policy };
         }
 
         private static async Task LinksAsync(NfsNode n, CancellationToken ct)

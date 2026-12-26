@@ -26,6 +26,26 @@ namespace PepperX.Core.Enums
         /// <summary>
         /// A hash, list, set, sorted set, stream, or other structured value: read-only as a file.
         /// </summary>
-        StructuredValue
+        StructuredValue,
+
+        /// <summary>
+        /// A FIFO (named pipe): a name with attributes and no data. PepperX keeps it for clients; nothing passes through it.
+        /// </summary>
+        Fifo,
+
+        /// <summary>
+        /// A character device: its numbers and no data.
+        /// </summary>
+        CharacterDevice,
+
+        /// <summary>
+        /// A block device: its numbers and no data.
+        /// </summary>
+        BlockDevice,
+
+        /// <summary>
+        /// A socket: a name with attributes and no data.
+        /// </summary>
+        Socket
     }
 }
