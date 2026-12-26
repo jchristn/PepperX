@@ -5,7 +5,6 @@ namespace Test.Shared.Suites.Warden
     using System.Net.Http;
     using System.Threading;
     using System.Threading.Tasks;
-    using Npgsql;
     using OpenCIFS.Client;
     using OpenCIFS.Protocol;
     using PepperX.Core.Enums;
@@ -268,11 +267,7 @@ namespace Test.Shared.Suites.Warden
                 WardenHarness h = s.Fixture.Harness;
                 await using SmbTestClient a = await s.FirstAsync(s.Admin, ct).ConfigureAwait(false);
                 OpenCifsClientOpenHandle held = await OpenAsync(a, SmbTestClient.ShareNone, ct).ConfigureAwait(false);
-                await using (NpgsqlDataSource db = NpgsqlDataSource.Create(TestEnvironment.SettingsFor(h.ClusterDatabase!).BuildConnectionString()))
-                await using (NpgsqlCommand end = db.CreateCommand("UPDATE fs_state_instances SET expires_utc = now() - interval '1 second' WHERE instance_id LIKE 'warden-%';"))
-                {
-                    Check.True(await end.ExecuteNonQueryAsync(ct).ConfigureAwait(false) >= 2, "both Wardens are registered");
-                }
+                Check.True(await WardenInstances.EndLeasesAsync(h, ct).ConfigureAwait(false) >= 2, "both Wardens are registered");
 
                 await h.Nodes[0].Server.FileState!.RunMaintenanceAsync(ct).ConfigureAwait(false);
                 // A node checks at most once a second that an instance that only reads is live.

@@ -5,7 +5,6 @@ namespace Test.Shared.Suites.Warden
     using System.Security.Cryptography.X509Certificates;
     using System.Threading;
     using System.Threading.Tasks;
-    using Npgsql;
     using OpenCIFS.Client;
     using OpenCIFS.Protocol;
     using OpenNFS.Client;
@@ -316,11 +315,7 @@ namespace Test.Shared.Suites.Warden
                 await using (NfsLockClient a = await s.LocksAsync(0, s.AdminCertificate, ct).ConfigureAwait(false))
                 {
                     await GrantedAsync(a, s.Handle, "host-a", 0, 5, "before", ct).ConfigureAwait(false);
-                    await using (NpgsqlDataSource db = NpgsqlDataSource.Create(TestEnvironment.SettingsFor(h.ClusterDatabase!).BuildConnectionString()))
-                    await using (NpgsqlCommand end = db.CreateCommand("UPDATE fs_state_instances SET expires_utc = now() - interval '1 second' WHERE instance_id LIKE 'warden-%';"))
-                    {
-                        Check.True(await end.ExecuteNonQueryAsync(ct).ConfigureAwait(false) >= 1, "Warden is registered");
-                    }
+                    Check.True(await WardenInstances.EndLeasesAsync(h, ct).ConfigureAwait(false) >= 1, "Warden is registered");
 
                     Check.True(!await IsGrantedAsync(() => a.LockAsync(s.Handle, "host-a", 1, 6, 1, true, false, ct)).ConfigureAwait(false), "a lock under the lost registration");
                 }

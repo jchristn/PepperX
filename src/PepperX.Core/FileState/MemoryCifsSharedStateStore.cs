@@ -97,7 +97,12 @@ namespace PepperX.Core.FileState
             List<string> ids;
             lock (_Lock)
             {
-                ids = new List<string>(_Instances.Keys);
+                // A server outside the cluster renews its own.
+                ids = new List<string>();
+                foreach (KeyValuePair<string, FileStateInstanceLease> entry in _Instances)
+                {
+                    if (!entry.Value.IsRemote) ids.Add(entry.Key);
+                }
             }
             int renewed = 0;
             foreach (string id in ids)
@@ -187,6 +192,10 @@ namespace PepperX.Core.FileState
         public async Task ReleaseAsync(string instanceId, CancellationToken token)
         {
             await _Inner.UnregisterInstanceAsync(instanceId, token).ConfigureAwait(false);
+            lock (_Lock)
+            {
+                _Instances.Remove(instanceId);
+            }
             await ReviewUsesAsync(token).ConfigureAwait(false);
         }
 
@@ -316,8 +325,12 @@ namespace PepperX.Core.FileState
         internal async Task<bool> LeaseRemoteAsync(string instanceId, TimeSpan lease, bool start, CancellationToken token)
         {
             // Such an instance grants no oplock or lease, so nothing is ever broken there.
-            if (!start) return await _Inner.RenewInstanceAsync(instanceId, token).ConfigureAwait(false);
+            if (!start) return await RenewInstanceAsync(instanceId, token).ConfigureAwait(false);
             await _Inner.RegisterInstanceAsync(instanceId, lease, new NoBreakHandler(), token).ConfigureAwait(false);
+            lock (_Lock)
+            {
+                _Instances[instanceId] = new FileStateInstanceLease(lease, _Clock.GetUtcNow().Add(lease)) { IsRemote = true };
+            }
             return true;
         }
 
