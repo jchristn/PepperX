@@ -19,7 +19,9 @@
     "Resp",
     "Websocket",
     "McpHttp",
-    "McpTcp"
+    "McpTcp",
+    "Nfs",
+    "Smb"
   ],
   "Operations": [
     {
@@ -161,6 +163,16 @@
       "Protocol": "S3",
       "Operation": "GetBucketOwnershipControls",
       "Count": 1
+    },
+    {
+      "Protocol": "Nfs",
+      "Operation": "READ",
+      "Count": 60
+    },
+    {
+      "Protocol": "Smb",
+      "Operation": "CREATE",
+      "Count": 14
     }
   ],
   "Containers": [

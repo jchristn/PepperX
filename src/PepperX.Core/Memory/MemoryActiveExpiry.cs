@@ -5,6 +5,7 @@ namespace PepperX.Core.Memory
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Memory.Engine;
     using PepperX.Core.Telemetry;
 
@@ -21,6 +22,11 @@ namespace PepperX.Core.Memory
     public sealed class MemoryActiveExpiry : IDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// Time budget per pass in milliseconds. Default 25.
@@ -223,6 +229,7 @@ namespace PepperX.Core.Memory
 
         private async Task RunLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.Register("memory.active-expiry", "Removes expired keys and hash fields.", TimeSpan.FromMilliseconds(_Store.ActiveExpiryIntervalMs));
             while (!token.IsCancellationRequested)
             {
                 try
@@ -237,13 +244,16 @@ namespace PepperX.Core.Memory
                 try
                 {
                     RunPass();
+                    live?.Tick();
+                    if (live != null) live.ExpectedInterval = TimeSpan.FromMilliseconds(_Store.ActiveExpiryIntervalMs);
                 }
                 catch (ObjectDisposedException)
                 {
                     return;
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     // A failed pass is recorded as such in telemetry; the next pass tries again.
                 }
             }

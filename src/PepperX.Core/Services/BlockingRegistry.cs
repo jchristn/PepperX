@@ -13,6 +13,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Memory;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
@@ -29,6 +30,11 @@ namespace PepperX.Core.Services
     public sealed class BlockingRegistry : IDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// Default <see cref="WakeupChannel"/>. The PostgreSQL driver also announces deleted containers and changed database
@@ -122,6 +128,7 @@ namespace PepperX.Core.Services
 
         #region Private-Members
 
+        private LivenessHandle? _SenderLive = null;
         private const int StateWaiting = 0;
         private const int StateServing = 1;
         private const int StateDone = 2;
@@ -503,6 +510,8 @@ namespace PepperX.Core.Services
 
         private async Task PumpAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.RegisterWaiting("blocking.sender", "Tells the other controllers which keys changed, for their waiting commands.");
+            _SenderLive = live;
             try
             {
                 while (await _Wakeups.Reader.WaitToReadAsync(token).ConfigureAwait(false))
@@ -536,6 +545,7 @@ namespace PepperX.Core.Services
             try
             {
                 await _Cluster!.PublishAsync(_WakeupChannel, payload, token).ConfigureAwait(false);
+                _SenderLive?.Tick();
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
@@ -543,12 +553,14 @@ namespace PepperX.Core.Services
             }
             catch (Exception ex)
             {
+                _SenderLive?.Fail(ex.Message);
                 _Logging?.Debug(_Header + "wake-up notify failed: " + ex.Message);
             }
         }
 
         private async Task ListenLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.RegisterWaiting("blocking.listener", "Receives the keys that other controllers changed.");
             int backoffMs = 250;
             while (!token.IsCancellationRequested)
             {
@@ -557,6 +569,7 @@ namespace PepperX.Core.Services
                     await _Cluster!.ListenAsync(_WakeupChannel, OnWakeup, () =>
                     {
                         backoffMs = 250;
+                        live?.Tick();
                         Volatile.Write(ref _Connected, 1);
                         _Listening.TrySetResult(true);
                         // Messages sent while this node was not listening are lost.
@@ -569,6 +582,7 @@ namespace PepperX.Core.Services
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "wake-up listener disconnected: " + ex.Message + "; reconnecting");
                 }
                 finally
@@ -611,6 +625,7 @@ namespace PepperX.Core.Services
 
         private async Task PollLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.Register("blocking.poll", "Looks again for waiting commands whose wake-up was lost.", _PollInterval);
             while (!token.IsCancellationRequested)
             {
                 try
@@ -623,6 +638,7 @@ namespace PepperX.Core.Services
                 }
                 if (Volatile.Read(ref _Connected) == 0) ContainersChanged?.Invoke(null);
                 SignalContainer(null);
+                live?.Tick();
             }
         }
 

@@ -16,6 +16,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane.Nfs;
     using Test.Shared.FileProtocols;
     using Touchstone.Core;
@@ -53,7 +54,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "NodesDown", "While no node answers, opens and locks are delayed or refused; unlocking and closing succeed", NodesDownAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "LeaseLost", "A Warden whose lease ended starts its NFS server again and serves", LeaseLostAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "Isolation", "A client of another tenant or principal that uses the same client name, lock owner, and NFSv4 client ID neither shares nor releases a lock", IsolationAsync, null, skip),
-                    new TestCaseDescriptor(_SuiteId, "NlmRelease", "NLM locks are released when the client restarts, when its principal loses the right to lock, and when it is silent and does not answer; a client that answers keeps them", NlmReleaseAsync, null, skip)
+                    new TestCaseDescriptor(_SuiteId, "NlmRelease", "NLM locks are released when the client restarts, when its principal loses the right to lock, and when it is silent and does not answer; a client that answers keeps them", NlmReleaseAsync, null, skip),
+                    new TestCaseDescriptor(_SuiteId, "RecordedOnce", "Opens, locks, refusals, unlocks, and closes through Warden are recorded once by Warden and once by the node, and the node's gauges count what Warden's clients hold", RecordedOnceAsync, null, skip)
                 });
         }
 
@@ -416,6 +418,76 @@ namespace Test.Shared.Suites.Warden
                 await credentials.UpdateAsync(s.Tenant.Id, credential, ct).ConfigureAwait(false);
                 Check.True(await TestWait.UntilAsync(async () => await admin.LockAsync(s.Handle, "probe", 1, 0, 5, true, false, ct).ConfigureAwait(false) == OpenNfsNlmV4Status.Granted, ct, _Limit).ConfigureAwait(false), "released once the credential is disabled");
             }
+        }
+
+        private static async Task RecordedOnceAsync(CancellationToken ct)
+        {
+            await using (WardenNfsStateSetup s = await WardenNfsStateSetup.StartAsync(2, true, ct).ConfigureAwait(false))
+            {
+                WardenHarness h = s.Fixture.Harness;
+                CredentialSecret viewer = await h.CredentialAsync(s.Tenant.Id, "viewer@nfs-a.example", BuiltInRoles.Viewer, null, ct).ConfigureAwait(false);
+                X509Certificate2 viewerCertificate = (await s.Fixture.RegisterAsync(viewer.Credential, "viewer", ct).ConfigureAwait(false)).Key;
+                await using NfsLockClient a = await s.LocksAsync(0, s.AdminCertificate, ct).ConfigureAwait(false);
+                await using NfsLockClient b = await s.LocksAsync(1, s.EditorCertificate, ct).ConfigureAwait(false);
+                await using NfsLockClient v = await s.LocksAsync(0, viewerCertificate, ct).ConfigureAwait(false);
+                await using NfsTestMount ma = await s.MountAsync(0, s.AdminCertificate, ct).ConfigureAwait(false);
+                await using NfsTestMount mb = await s.MountAsync(1, s.EditorCertificate, ct).ConfigureAwait(false);
+                NfsV40TestClient ca = await NfsV40TestClient.StartAsync(ma.Client, "four-a", "open", ct).ConfigureAwait(false);
+                NfsV40TestClient cb = await NfsV40TestClient.StartAsync(mb.Client, "four-b", "open", ct).ConfigureAwait(false);
+                using (WardenMetricCapture warden = new WardenMetricCapture())
+                using (TelemetryCapture node = new TelemetryCapture())
+                {
+                    await GrantedAsync(a, s.Handle, "host-a", 0, 5, "NLM through Warden A", ct).ConfigureAwait(false);
+                    CheckCount(warden, node, "LOCK", 1, 0);
+                    await DeniedAsync(b, s.Handle, "host-b", 4, 2, "NLM through Warden B", ct).ConfigureAwait(false);
+                    CheckCount(warden, node, "LOCK", 1, 1);
+                    // OpenNFS takes a refused lock back at the host. That is no unlock of a client.
+                    CheckCount(warden, node, "LOCKU", 0, 0);
+                    Check.True(await v.LockAsync(s.Handle, "host-v", 1, 8, 1, true, false, ct).ConfigureAwait(false) != OpenNfsNlmV4Status.Granted, "a viewer's lock");
+                    Check.Equal(1L, warden.Sum(WardenTelemetry.FileOperationDurationSeconds, "protocol=nfs", "operation=LOCK", "outcome=denied"), "a refusal is Warden's");
+                    CheckCount(warden, node, "LOCK", 1, 1);
+
+                    OpenNfsV40StateId oa = await OpenedAsync(ca, OpenNfsV40ShareDeny.None, "NFSv4 through Warden A", ct).ConfigureAwait(false);
+                    CheckCount(warden, node, "OPEN", 1, 0);
+                    Check.Equal(OpenNfsV40Status.ShareDenied, (await cb.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.Write, ct).ConfigureAwait(false)).Status, "an open that denies writes, with a writer at Warden A");
+                    CheckCount(warden, node, "OPEN", 1, 1);
+                    OpenNfsV40LockResult la = await ca.LockAsync(s.Handle, oa, 5, 2, ct).ConfigureAwait(false);
+                    Check.Equal(OpenNfsV40Status.Ok, la.Status, "LOCK");
+                    CheckCount(warden, node, "LOCK", 2, 1);
+                    Check.Equal(1.0, node.Sum("pepperx.files.conflicts", "pepperx.protocol", "nfs", "pepperx.kind", "lock"), "one lock conflict");
+                    Check.Equal(1.0, node.Sum("pepperx.files.conflicts", "pepperx.protocol", "nfs", "pepperx.kind", "share"), "one share conflict");
+                    await h.Nodes[1].Server.FileState!.PublishStatisticsAsync(ct).ConfigureAwait(false);
+                    Check.Equal(1.0, node.Observe("pepperx.files.opens", "pepperx.protocol", "nfs"), "one open");
+                    Check.Equal(2.0, node.Observe("pepperx.files.locks", "pepperx.protocol", "nfs"), "two locks");
+
+                    Check.Equal(OpenNfsV40Status.Ok, (await ca.UnlockAsync(s.Handle, la.StateId!, 5, 2, ct).ConfigureAwait(false)).Status, "LOCKU");
+                    CheckCount(warden, node, "LOCKU", 1, 0);
+                    await UnlockedAsync(a, s.Handle, "host-a", 0, 5, ct).ConfigureAwait(false);
+                    CheckCount(warden, node, "LOCKU", 2, 0);
+                    Check.Equal(OpenNfsV40Status.Ok, await ca.CloseAsync(s.Handle, oa, ct).ConfigureAwait(false), "CLOSE");
+                    CheckCount(warden, node, "CLOSE", 1, 0);
+                    await h.Nodes[0].Server.FileState!.PublishStatisticsAsync(ct).ConfigureAwait(false);
+                    Check.Equal(0.0, node.Observe("pepperx.files.opens", "pepperx.protocol", "nfs"), "no open is left");
+                    Check.Equal(0.0, node.Observe("pepperx.files.locks", "pepperx.protocol", "nfs"), "no lock is left");
+                    Check.Equal(warden.Sum(WardenTelemetry.RequestsTotal, "protocol=nfs"), warden.Sum(WardenTelemetry.FileOperationDurationSeconds, "protocol=nfs"), "each request has one duration");
+                    foreach (System.Diagnostics.Activity span in node.Spans)
+                    {
+                        foreach (KeyValuePair<string, object?> tag in span.TagObjects)
+                        {
+                            string value = tag.Value?.ToString() ?? String.Empty;
+                            if (span.OperationName.StartsWith("nfs ", StringComparison.Ordinal)) Check.False(value.Contains("host-", StringComparison.Ordinal) || value.Contains(s.BackendName, StringComparison.Ordinal) || value.Contains(s.Tenant.Id, StringComparison.Ordinal), span.OperationName + " says " + tag.Key + "=" + value);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void CheckCount(WardenMetricCapture warden, TelemetryCapture node, string operation, int done, int refused)
+        {
+            Check.Equal((long)done, warden.Sum(WardenTelemetry.FileOperationDurationSeconds, "protocol=nfs", "operation=" + operation, "outcome=success"), operation + " done, at Warden");
+            Check.Equal((long)refused, warden.Sum(WardenTelemetry.FileOperationDurationSeconds, "protocol=nfs", "operation=" + operation, "outcome=client_error"), operation + " refused, at Warden");
+            Check.Equal(done, node.Of("pepperx.files.operation.duration").FindAll(m => m.Matches("pepperx.protocol", "nfs", "pepperx.operation", operation, "pepperx.status", "ok")).Count, operation + " done, at the node");
+            Check.Equal(refused, node.Of("pepperx.files.operation.duration").FindAll(m => m.Matches("pepperx.protocol", "nfs", "pepperx.operation", operation, "pepperx.status", "client_error")).Count, operation + " refused, at the node");
         }
 
         private static async Task GrantedAsync(NfsLockClient client, byte[] handle, string caller, ulong offset, ulong length, string what, CancellationToken ct)

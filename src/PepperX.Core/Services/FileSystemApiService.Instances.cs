@@ -3,6 +3,7 @@ namespace PepperX.Core.Services
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading;
@@ -16,6 +17,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// File protocol state of servers outside the cluster (FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6): Warden's NFS and SMB servers keep
@@ -96,6 +98,7 @@ namespace PepperX.Core.Services
             {
                 restarted = true;
                 await state.Nfs.BeginGraceAsync(new NfsGraceRequest(NfsGraceReason.InstanceRestarted, new string[] { instanceId }, DateTimeOffset.UtcNow, state.GracePeriod), token).ConfigureAwait(false);
+                FileStateTelemetry.RecordGracePeriod();
             }
             if (!await state.Owners.LeaseAsync(protocol, guard, TimeSpan.FromSeconds(seconds), true, token).ConfigureAwait(false)) throw Fenced(instanceId);
 
@@ -160,7 +163,7 @@ namespace PepperX.Core.Services
             guard.GraceGeneration = request.GraceGeneration;
             try
             {
-                return await RunNfsAsync(state, guard, request, token).ConfigureAwait(false);
+                return await RecordNfsAsync(request, () => RunNfsAsync(state, guard, request, token)).ConfigureAwait(false);
             }
             catch (FileStateRefusedException ex) when (ex.Reason == FileStateRefusalEnum.Stale)
             {
@@ -200,9 +203,13 @@ namespace PepperX.Core.Services
                 guard.Item = file.ToString();
                 guard.Sequence = request.Sequence;
                 CifsReplaceOutcomeEnum outcome;
+                CifsOwnState own = OwnOf(request, instanceId);
+                long started = Stopwatch.GetTimestamp();
                 try
                 {
-                    outcome = await state.Smb.ReplaceOwnAsync(file, OwnOf(request, instanceId), guard, token).ConfigureAwait(false);
+                    outcome = await state.Smb.ReplaceOwnAsync(file, own, guard, token).ConfigureAwait(false);
+                    // Any other outcome is not an answer to a client: the caller decides the lock again.
+                    if (outcome == CifsReplaceOutcomeEnum.Replaced && own.ChangesLocksOnly) FileOperationTelemetry.Record(FileOperationTelemetry.Smb, "LOCK", _Granted, Stopwatch.GetElapsedTime(started));
                 }
                 catch (FileStateRefusedException ex) when (ex.Reason == FileStateRefusalEnum.Stale)
                 {

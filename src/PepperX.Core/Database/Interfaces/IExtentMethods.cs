@@ -335,6 +335,19 @@ namespace PepperX.Core.Database.Interfaces
         }
 
         /// <summary>
+        /// List current objects stored as pieces that nothing has written for a while, by object ID, for the scheduled compaction.
+        /// </summary>
+        /// <param name="afterObjectId">List object IDs above this one.</param>
+        /// <param name="quiet">How long nothing has written them.</param>
+        /// <param name="limit">Most to list.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Object IDs, ascending. Always empty in Memory mode, where no controller takes over another's work.</returns>
+        Task<IReadOnlyList<long>> ListPiecedObjectsAsync(long afterObjectId, TimeSpan quiet, int limit, CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<long>>(Array.Empty<long>());
+        }
+
+        /// <summary>
         /// Read the current live string version of an object by its object ID (FILE_PROTOCOLS_PLAN.md FP2.1), wherever its key
         /// is, with its labels, tags, and attributes, or null when no live current version has the ID. Added in 0.7.0 with a
         /// default implementation that returns null.

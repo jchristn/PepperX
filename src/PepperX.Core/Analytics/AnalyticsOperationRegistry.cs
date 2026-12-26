@@ -40,7 +40,7 @@ namespace PepperX.Core.Analytics
         private readonly object _Lock = new object();
         private readonly ConcurrentDictionary<object, AnalyticsSeriesHandle> _RestByRoute = new ConcurrentDictionary<object, AnalyticsSeriesHandle>(ReferenceEqualityComparer.Instance);
         private readonly ConcurrentDictionary<string, AnalyticsSeriesHandle> _RestByPath = new ConcurrentDictionary<string, AnalyticsSeriesHandle>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, AnalyticsSeriesHandle>[] _Named = new ConcurrentDictionary<string, AnalyticsSeriesHandle>[(int)AnalyticsProtocolEnum.Nfs + 1];
+        private readonly ConcurrentDictionary<string, AnalyticsSeriesHandle>[] _Named = new ConcurrentDictionary<string, AnalyticsSeriesHandle>[(int)AnalyticsProtocolEnum.Smb + 1];
         private readonly ConcurrentDictionary<string, int> _RespIds = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, bool> _RespBlocking = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, string> _RespFamilies = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -96,7 +96,7 @@ namespace PepperX.Core.Analytics
         }
 
         /// <summary>
-        /// The handle of a named operation of a protocol (S3, WebSockets, MCP), cached.
+        /// The handle of a named operation of a protocol (S3, WebSockets, MCP, NFS, SMB), cached.
         /// </summary>
         /// <param name="protocol">Protocol.</param>
         /// <param name="operation">Operation name.</param>

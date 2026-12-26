@@ -62,6 +62,11 @@ namespace PepperX.Core.Jobs
         /// </summary>
         public bool Saved { get; set; } = false;
 
+        /// <summary>
+        /// For Failed, what went wrong.
+        /// </summary>
+        public Exception? Error { get; private set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -109,6 +114,17 @@ namespace PepperX.Core.Jobs
         public static JobStepResult Busy(TimeSpan delay)
         {
             return new JobStepResult { Status = JobStepStatusEnum.Busy, Delay = delay };
+        }
+
+        /// <summary>
+        /// The job failed for good (an input it can never get past, or work that must not be repeated unasked): it goes to Failed at
+        /// once, whatever attempts are left, and waits for a retry.
+        /// </summary>
+        /// <param name="error">What went wrong.</param>
+        /// <returns>Result.</returns>
+        public static JobStepResult Fail(Exception error)
+        {
+            return new JobStepResult { Status = JobStepStatusEnum.Failed, Error = error ?? throw new ArgumentNullException(nameof(error)) };
         }
 
         /// <summary>

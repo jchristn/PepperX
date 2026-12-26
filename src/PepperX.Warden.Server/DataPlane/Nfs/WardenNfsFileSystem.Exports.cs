@@ -1,5 +1,6 @@
 namespace PepperX.Warden.Server.DataPlane.Nfs
 {
+    using System.IO;
     using System;
     using System.Collections.Generic;
     using System.Threading.Tasks;
@@ -77,23 +78,40 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             string exportPath = request.ExportDefinition.ExportPath;
             if (String.Equals(exportPath, PseudoRootExportPath, StringComparison.Ordinal)) return new NfsAuthorizeMountResponse(refused);
             if (!WardenNfsSourceId.TryParse(request.ExportDefinition.SourcePath, out WardenNfsSourceId id) || id.IsPseudo) return new NfsAuthorizeMountResponse(refused);
+            if (request.Operation == NfsMountOperation.ListExports) return new NfsAuthorizeMountResponse(await MayListAsync(request, id).ConfigureAwait(false) ? NfsMountAccessDisposition.Allow : refused);
             try
             {
-                WardenNfsPrincipal principal = await _Auth.AuthenticateAsync(request.Caller, request.CancellationToken).ConfigureAwait(false);
-                FrontendContainer? container = await ContainerAsync(principal, id.ContainerId, request.CancellationToken).ConfigureAwait(false);
-                if (container == null) return new NfsAuthorizeMountResponse(refused);
-                if (request.Operation == NfsMountOperation.Mount)
+                return await RunAsync("MOUNT", request.Caller, async principal =>
                 {
+                    FrontendContainer? container = await ContainerAsync(principal, id.ContainerId, request.CancellationToken).ConfigureAwait(false);
+                    if (container == null) throw new FileNotFoundException("The container does not exist.");
                     await AuthorizeAsync(principal, request.Caller, "MOUNT", container, null, request.CancellationToken).ConfigureAwait(false);
                     _Logging?.Info(_Header + principal.Display + " of tenant " + principal.TenantId + " mounted " + exportPath);
-                }
-
-                return new NfsAuthorizeMountResponse(NfsMountAccessDisposition.Allow);
+                    return new NfsAuthorizeMountResponse(NfsMountAccessDisposition.Allow);
+                }).ConfigureAwait(false);
+            }
+            catch (FileNotFoundException)
+            {
+                return new NfsAuthorizeMountResponse(refused);
             }
             catch (UnauthorizedAccessException ex)
             {
-                if (request.Operation == NfsMountOperation.Mount) _Logging?.Info(_Header + "mount of " + exportPath + " refused: " + ex.Message);
+                _Logging?.Info(_Header + "mount of " + exportPath + " refused: " + ex.Message);
                 return new NfsAuthorizeMountResponse(refused);
+            }
+        }
+
+        // An export list is not an operation on a container: whoever may not see one is simply not shown it.
+        private async Task<bool> MayListAsync(NfsAuthorizeMountRequest request, WardenNfsSourceId id)
+        {
+            try
+            {
+                WardenNfsPrincipal principal = await _Auth.AuthenticateAsync(request.Caller, request.CancellationToken).ConfigureAwait(false);
+                return await ContainerAsync(principal, id.ContainerId, request.CancellationToken).ConfigureAwait(false) != null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
             }
         }
 

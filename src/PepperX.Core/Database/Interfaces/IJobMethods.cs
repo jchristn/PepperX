@@ -32,9 +32,10 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="kind">Kind.</param>
         /// <param name="nodeId">Controller.</param>
         /// <param name="leaseSeconds">Lease length.</param>
+        /// <param name="jobId">Claim this job only, or null for whichever is next.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The claimed job, or null when none is due.</returns>
-        Task<Job?> ClaimAsync(string kind, string nodeId, int leaseSeconds, CancellationToken token = default);
+        Task<Job?> ClaimAsync(string kind, string nodeId, int leaseSeconds, string? jobId = null, CancellationToken token = default);
 
         /// <summary>
         /// Renew the lease of a job the controller holds.
@@ -132,9 +133,10 @@ namespace PepperX.Core.Database.Interfaces
         /// so that its controller ends it after the batch in hand.
         /// </summary>
         /// <param name="id">Identifier.</param>
+        /// <param name="onWorker">Whether a worker must end a job that is not running (its kind has work to do at a cancel).</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The job afterwards, or null.</returns>
-        Task<Job?> CancelAsync(string id, CancellationToken token = default);
+        Task<Job?> CancelAsync(string id, bool onWorker = false, CancellationToken token = default);
 
         /// <summary>
         /// Queue a failed job that is not one of the data protection jobs again, its attempts reset.
@@ -159,6 +161,38 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Jobs removed.</returns>
         Task<int> SweepAsync(IReadOnlyCollection<string> kinds, int retentionHours, CancellationToken token = default);
+
+        /// <summary>
+        /// The open job (Queued, Running, or Failed) of a kind with a purpose key.
+        /// </summary>
+        /// <param name="kind">Kind.</param>
+        /// <param name="purposeKey">Purpose key.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The job, or null.</returns>
+        Task<Job?> ReadOpenAsync(string kind, string purposeKey, CancellationToken token = default);
+
+        /// <summary>
+        /// Read the job of a kind that completed last, for a kind whose payload carries its result.
+        /// </summary>
+        /// <param name="kind">Kind.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The job, or null when none of the kind is kept.</returns>
+        Task<Job?> ReadLastCompletedAsync(string kind, CancellationToken token = default);
+
+        /// <summary>
+        /// Make a queued job due now, whatever is left of its backoff: somebody asks for the work again.
+        /// </summary>
+        /// <param name="jobId">Job identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when the job was queued.</returns>
+        Task<bool> ExpediteAsync(string jobId, CancellationToken token = default);
+
+        /// <summary>
+        /// Count the jobs of each kind that a worker could claim now, in one read for all kinds.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Claimable jobs by kind; a kind without any is not listed.</returns>
+        Task<Dictionary<string, int>> CountClaimableAsync(CancellationToken token = default);
 
         /// <summary>
         /// Create a schedule from its definition if none has the name, and otherwise bring its defaults up to date (an operator's

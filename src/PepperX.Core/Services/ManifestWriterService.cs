@@ -6,9 +6,12 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Database;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Manifest;
+    using PepperX.Core.Telemetry;
     using SyslogLogging;
 
     /// <summary>
@@ -28,7 +31,6 @@ namespace PepperX.Core.Services
         private readonly PepperXSettings _Settings;
         private readonly LoggingModule? _Logging;
         private readonly SemaphoreSlim _Pass = new SemaphoreSlim(1, 1);
-        private Timer? _Timer;
         private bool _Disposed;
 
         #endregion
@@ -70,13 +72,25 @@ namespace PepperX.Core.Services
         #region Public-Methods
 
         /// <summary>
-        /// Start the periodic passes.
+        /// Register the recurring pass with a job host: a schedule enqueues one job for the cluster every
+        /// <c>Storage.StructuredSnapshotDelaySeconds</c>, and it goes on until the queue is empty.
         /// </summary>
-        public void Start()
+        /// <param name="jobs">Job host.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>
+        public void RegisterJobs(JobHostService jobs)
         {
-            int seconds = Math.Max(FilesSettings.ManifestMinimumIntervalSeconds, _Settings.Storage.StructuredSnapshotDelaySeconds);
-            int intervalMs = seconds * 1000;
-            _Timer = new Timer(_ => Tick(), null, intervalMs, intervalMs);
+            ArgumentNullException.ThrowIfNull(jobs);
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.ManifestPass, "manifest-pass", "Writes queued manifest records to storage.", "records",
+                settings => Math.Max(FilesSettings.ManifestMinimumIntervalSeconds, settings.Storage.StructuredSnapshotDelaySeconds), _ => true, async (context, token) =>
+                {
+                    while (true)
+                    {
+                        int written = await RunOnceAsync(token).ConfigureAwait(false);
+                        if (written == 0) return JobStepResult.Done(0);
+                        await context.ReportAsync(written, null, 0, token).ConfigureAwait(false);
+                        await context.CheckpointAsync("manifest-batch").ConfigureAwait(false);
+                    }
+                }));
         }
 
         /// <summary>
@@ -165,8 +179,7 @@ namespace PepperX.Core.Services
         {
             if (_Disposed) return;
             _Disposed = true;
-            _Timer?.Dispose();
-            _Timer = null;
+            _Pass.Dispose();
         }
 
         #endregion
@@ -193,22 +206,7 @@ namespace PepperX.Core.Services
         {
             if (!await _Storage.WriteObjectManifestAsync(segment, token).ConfigureAwait(false))
                 throw new InvalidOperationException("The storage driver keeps no object manifests.");
-        }
-
-        private void Tick()
-        {
-            if (_Disposed) return;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await RunOnceAsync(CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _Logging?.Warn(_Header + "pass failed, retrying next pass: " + ex.Message);
-                }
-            });
+            FileDataTelemetry.RecordManifestRecords(segment.Records.Count);
         }
 
         #endregion

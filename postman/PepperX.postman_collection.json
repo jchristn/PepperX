@@ -25087,7 +25087,8 @@
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
                       "const kinds = pm.response.json();",
                       "pm.test('Is an array of kinds', function () { pm.expect(kinds).to.be.an('array'); kinds.forEach(function (k) { pm.expect(k.Kind).to.be.a('string'); pm.expect(k.Cancellable).to.be.a('boolean'); pm.expect(k.Storage).to.be.a('boolean'); }); });",
-                      "pm.test('A rename cannot be cancelled', function () { const r = kinds.find(function (k) { return k.Kind === 'Rename'; }); if (r) { pm.expect(r.Cancellable).to.eql(false); } });"
+                      "pm.test('A rename cannot be cancelled', function () { const r = kinds.find(function (k) { return k.Kind === 'Rename'; }); if (r) { pm.expect(r.Cancellable).to.eql(false); } });",
+                      "pm.test('Backups, clones, and deletes are kinds', function () { const names = kinds.map(function (k) { return k.Kind; }); pm.expect(names).to.include.members(['Clone', 'ContainerDelete', 'ClusterCleanup']); });"
                     ]
                   }
                 }
@@ -25899,7 +25900,8 @@
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.be.oneOf([200]); });",
                       "const loops = pm.response.json();",
-                      "pm.test('Is an array of loops', function () { pm.expect(loops).to.be.an('array'); loops.forEach(function (l) { pm.expect(l.Name).to.be.a('string'); pm.expect(['Healthy', 'Degraded', 'Stalled', 'Stopped']).to.include(l.State); }); });"
+                      "pm.test('Is an array of loops', function () { pm.expect(loops).to.be.an('array'); loops.forEach(function (l) { pm.expect(l.Name).to.be.a('string'); pm.expect(['Healthy', 'Degraded', 'Stalled', 'Stopped']).to.include(l.State); }); });",
+                      "pm.test('A loop has an interval, or 0 when it waits for events', function () { loops.forEach(function (l) { pm.expect(l.ExpectedIntervalMs).to.be.at.least(0); }); pm.expect(loops.map(function (l) { return l.Name; })).to.include('jobs.scheduler'); });"
                     ]
                   }
                 }
@@ -26225,7 +26227,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Mode\": \"Memory\",\n  \"FromUtc\": \"2026-12-05T11:00:00Z\",\n  \"ToUtc\": \"2026-12-06T11:00:00Z\",\n  \"BucketMinutes\": 15,\n  \"Resolution\": \"QuarterHour\",\n  \"Partial\": false,\n  \"Nodes\": [\n    {\n      \"NodeId\": \"node-m\",\n      \"LastFlushUtc\": \"2026-12-06T10:59:00Z\",\n      \"IsAlive\": true\n    }\n  ],\n  \"Enabled\": true,\n  \"Protocols\": [\n    \"Rest\",\n    \"S3\",\n    \"Resp\",\n    \"Websocket\",\n    \"McpHttp\",\n    \"McpTcp\"\n  ],\n  \"Operations\": [\n    {\n      \"Protocol\": \"Resp\",\n      \"Operation\": \"GET\",\n      \"Count\": 8000\n    },\n    {\n      \"Protocol\": \"Rest\",\n      \"Operation\": \"GET /v1.0/admin/stats\",\n      \"Count\": 12\n    }\n  ],\n  \"Containers\": [\n    \"cache\",\n    \"media\"\n  ],\n  \"Tiers\": [\n    {\n      \"BucketMinutes\": 1,\n      \"RetentionHours\": 26,\n      \"OldestBucketUtc\": \"2026-12-05T09:00:00Z\"\n    },\n    {\n      \"BucketMinutes\": 15,\n      \"RetentionHours\": 192,\n      \"OldestBucketUtc\": \"2026-11-28T11:00:00Z\"\n    },\n    {\n      \"BucketMinutes\": 60,\n      \"RetentionHours\": 840,\n      \"OldestBucketUtc\": null\n    },\n    {\n      \"BucketMinutes\": 360,\n      \"RetentionHours\": 2160,\n      \"OldestBucketUtc\": null\n    }\n  ],\n  \"StoredBytes\": 2097152,\n  \"MaxBytes\": 67108864,\n  \"Series\": 48,\n  \"OverflowedSeries\": 0,\n  \"Settings\": {\n    \"Enabled\": true,\n    \"FlushIntervalSeconds\": 15,\n    \"SampleIntervalSeconds\": 60,\n    \"MinuteRetentionHours\": 26,\n    \"QuarterHourRetentionDays\": 8,\n    \"HourRetentionDays\": 35,\n    \"SixHourRetentionDays\": 90,\n    \"MemoryMaxBytes\": 67108864,\n    \"MaxSeries\": 2000,\n    \"MaxContainers\": 500,\n    \"RecorderStripes\": 0,\n    \"ExcludePaths\": [\n      \"/v1.0/admin/analytics*\"\n    ],\n    \"SlowRequestThresholdMs\": 100,\n    \"SlowRequestMaxPerMinute\": 60,\n    \"SlowRequestRetentionDays\": 7,\n    \"CaptureKeys\": true,\n    \"KeySampleRate\": 100,\n    \"TopKeysPerContainer\": 32,\n    \"CaptureClients\": true\n  }\n}",
+                  "body": "{\n  \"Mode\": \"Memory\",\n  \"FromUtc\": \"2026-12-05T11:00:00Z\",\n  \"ToUtc\": \"2026-12-06T11:00:00Z\",\n  \"BucketMinutes\": 15,\n  \"Resolution\": \"QuarterHour\",\n  \"Partial\": false,\n  \"Nodes\": [\n    {\n      \"NodeId\": \"node-m\",\n      \"LastFlushUtc\": \"2026-12-06T10:59:00Z\",\n      \"IsAlive\": true\n    }\n  ],\n  \"Enabled\": true,\n  \"Protocols\": [\n    \"Rest\",\n    \"S3\",\n    \"Resp\",\n    \"Websocket\",\n    \"McpHttp\",\n    \"McpTcp\",\n    \"Nfs\",\n    \"Smb\"\n  ],\n  \"Operations\": [\n    {\n      \"Protocol\": \"Resp\",\n      \"Operation\": \"GET\",\n      \"Count\": 8000\n    },\n    {\n      \"Protocol\": \"Rest\",\n      \"Operation\": \"GET /v1.0/admin/stats\",\n      \"Count\": 12\n    }\n  ],\n  \"Containers\": [\n    \"cache\",\n    \"media\"\n  ],\n  \"Tiers\": [\n    {\n      \"BucketMinutes\": 1,\n      \"RetentionHours\": 26,\n      \"OldestBucketUtc\": \"2026-12-05T09:00:00Z\"\n    },\n    {\n      \"BucketMinutes\": 15,\n      \"RetentionHours\": 192,\n      \"OldestBucketUtc\": \"2026-11-28T11:00:00Z\"\n    },\n    {\n      \"BucketMinutes\": 60,\n      \"RetentionHours\": 840,\n      \"OldestBucketUtc\": null\n    },\n    {\n      \"BucketMinutes\": 360,\n      \"RetentionHours\": 2160,\n      \"OldestBucketUtc\": null\n    }\n  ],\n  \"StoredBytes\": 2097152,\n  \"MaxBytes\": 67108864,\n  \"Series\": 48,\n  \"OverflowedSeries\": 0,\n  \"Settings\": {\n    \"Enabled\": true,\n    \"FlushIntervalSeconds\": 15,\n    \"SampleIntervalSeconds\": 60,\n    \"MinuteRetentionHours\": 26,\n    \"QuarterHourRetentionDays\": 8,\n    \"HourRetentionDays\": 35,\n    \"SixHourRetentionDays\": 90,\n    \"MemoryMaxBytes\": 67108864,\n    \"MaxSeries\": 2000,\n    \"MaxContainers\": 500,\n    \"RecorderStripes\": 0,\n    \"ExcludePaths\": [\n      \"/v1.0/admin/analytics*\"\n    ],\n    \"SlowRequestThresholdMs\": 100,\n    \"SlowRequestMaxPerMinute\": 60,\n    \"SlowRequestRetentionDays\": 7,\n    \"CaptureKeys\": true,\n    \"KeySampleRate\": 100,\n    \"TopKeysPerContainer\": 32,\n    \"CaptureClients\": true\n  }\n}",
                   "originalRequest": {
                     "method": "GET",
                     "header": [],
@@ -27003,6 +27005,123 @@
                 }
               ],
               "id": "1a02a2c1-7ae4-5d9d-b16d-962269ea7b21"
+            },
+            {
+              "name": "Breakdown of file protocol operations",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/analytics/breakdown?protocol=Nfs,Smb&groupBy=operation&orderBy=p99&limit=50&range=day",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "analytics",
+                    "breakdown"
+                  ],
+                  "query": [
+                    {
+                      "key": "protocol",
+                      "value": "Nfs,Smb",
+                      "description": "Rest, S3, Resp, Websocket, McpHttp, McpTcp, Nfs, Smb; comma-separated."
+                    },
+                    {
+                      "key": "groupBy",
+                      "value": "operation",
+                      "description": "protocol, operation, container, node, statusClass, commandFamily, statusCode, or client."
+                    },
+                    {
+                      "key": "orderBy",
+                      "value": "p99",
+                      "description": "count, errors, errorRate, p99, or bytes."
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    },
+                    {
+                      "key": "range",
+                      "value": "day"
+                    }
+                  ]
+                },
+                "description": "The slowest NFS and SMB operations: totals per operation (`READ`, `WRITE`, `LOOKUP`, `CREATE`, `LOCK`, ...), ordered by the 99th percentile of total time. A controller without NFS or SMB traffic answers no rows."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Mode\": \"Durable\",\n  \"FromUtc\": \"2026-12-05T11:00:00Z\",\n  \"ToUtc\": \"2026-12-06T11:00:00Z\",\n  \"BucketMinutes\": 15,\n  \"Resolution\": \"QuarterHour\",\n  \"Partial\": false,\n  \"Nodes\": [\n    {\n      \"NodeId\": \"node-a\",\n      \"LastFlushUtc\": \"2026-12-06T10:59:00Z\",\n      \"IsAlive\": true\n    },\n    {\n      \"NodeId\": \"node-b\",\n      \"LastFlushUtc\": \"2026-12-06T10:59:00Z\",\n      \"IsAlive\": true\n    }\n  ],\n  \"Rows\": [\n    {\n      \"Value\": null,\n      \"Protocol\": \"Nfs\",\n      \"Operation\": \"READ\",\n      \"ContainerName\": null,\n      \"NodeId\": null,\n      \"StatusClass\": null,\n      \"Count\": 8000,\n      \"SharePercent\": 99.9,\n      \"ClientErrorCount\": 0,\n      \"ServerErrorCount\": 0,\n      \"ErrorRate\": 0.0,\n      \"BytesIn\": 120000,\n      \"BytesOut\": 900000,\n      \"RequestBytesAverage\": 15.0,\n      \"RequestBytesP95\": 16,\n      \"ResponseBytesAverage\": 112.5,\n      \"ResponseBytesP95\": 256,\n      \"Ttfb\": {\n        \"AverageMs\": 0.21,\n        \"P50Ms\": 0.18,\n        \"P95Ms\": 0.5,\n        \"P99Ms\": 0.9,\n        \"P999Ms\": 2.0,\n        \"MaxMs\": 7.5\n      },\n      \"Total\": {\n        \"AverageMs\": 0.3,\n        \"P50Ms\": 0.25,\n        \"P95Ms\": 0.7,\n        \"P99Ms\": 1.3,\n        \"P999Ms\": 3.1,\n        \"MaxMs\": 9.0\n      },\n      \"TotalMeasured\": true,\n      \"BytesMeasured\": true\n    },\n    {\n      \"Value\": null,\n      \"Protocol\": \"Smb\",\n      \"Operation\": \"CREATE\",\n      \"ContainerName\": null,\n      \"NodeId\": null,\n      \"StatusClass\": null,\n      \"Count\": 12,\n      \"SharePercent\": 0.1,\n      \"ClientErrorCount\": 1,\n      \"ServerErrorCount\": 0,\n      \"ErrorRate\": 0.0833,\n      \"BytesIn\": 0,\n      \"BytesOut\": 0,\n      \"RequestBytesAverage\": 0.0,\n      \"RequestBytesP95\": 0,\n      \"ResponseBytesAverage\": 0.0,\n      \"ResponseBytesP95\": 0,\n      \"Ttfb\": {\n        \"AverageMs\": 0.3,\n        \"P50Ms\": 0.25,\n        \"P95Ms\": 0.7,\n        \"P99Ms\": 1.3,\n        \"P999Ms\": 3.1,\n        \"MaxMs\": 9.0\n      },\n      \"Total\": {\n        \"AverageMs\": 0.3,\n        \"P50Ms\": 0.25,\n        \"P95Ms\": 0.7,\n        \"P99Ms\": 1.3,\n        \"P999Ms\": 3.1,\n        \"MaxMs\": 9.0\n      },\n      \"TotalMeasured\": false,\n      \"BytesMeasured\": false\n    }\n  ]\n}",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/analytics/breakdown?protocol=Nfs,Smb&groupBy=operation&orderBy=p99&limit=50&range=day",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "analytics",
+                        "breakdown"
+                      ],
+                      "query": [
+                        {
+                          "key": "protocol",
+                          "value": "Nfs,Smb",
+                          "description": "Rest, S3, Resp, Websocket, McpHttp, McpTcp, Nfs, Smb; comma-separated."
+                        },
+                        {
+                          "key": "groupBy",
+                          "value": "operation",
+                          "description": "protocol, operation, container, node, statusClass, commandFamily, statusCode, or client."
+                        },
+                        {
+                          "key": "orderBy",
+                          "value": "p99",
+                          "description": "count, errors, errorRate, p99, or bytes."
+                        },
+                        {
+                          "key": "limit",
+                          "value": "50"
+                        },
+                        {
+                          "key": "range",
+                          "value": "day"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                      "pm.test('only NFS and SMB operations are listed', () => {",
+                      "  const rows = pm.response.json().Rows;",
+                      "  pm.expect(rows).to.be.an('array');",
+                      "  rows.forEach((row) => pm.expect(row.Protocol).to.be.oneOf(['Nfs', 'Smb']));",
+                      "});"
+                    ]
+                  }
+                }
+              ]
             },
             {
               "name": "Breakdown by status code",

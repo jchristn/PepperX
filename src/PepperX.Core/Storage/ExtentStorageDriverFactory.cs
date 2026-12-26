@@ -5,6 +5,7 @@ namespace PepperX.Core.Storage
     using System.Threading.Tasks;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Memory;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage.Distributed;
@@ -63,9 +64,10 @@ namespace PepperX.Core.Storage
         /// <param name="logging">Logging. May be null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <param name="isConversion">True for the conversion tool only: the database may hold extents in the old format.</param>
+        /// <param name="liveness">Registry that shows the driver's loops, or null.</param>
         /// <returns>Initialized driver. The caller disposes it.</returns>
         /// <exception cref="InvalidOperationException">The database and the settings do not fit together. The message says what to do.</exception>
-        public static async Task<DistributedExtentStorageDriver> CreateDistributedAsync(StorageSettings settings, IMetadataDatabaseDriver db, string nodeId, LoggingModule? logging, CancellationToken token = default, bool isConversion = false)
+        public static async Task<DistributedExtentStorageDriver> CreateDistributedAsync(StorageSettings settings, IMetadataDatabaseDriver db, string nodeId, LoggingModule? logging, CancellationToken token = default, bool isConversion = false, LivenessRegistry? liveness = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentNullException.ThrowIfNull(db);
@@ -73,7 +75,7 @@ namespace PepperX.Core.Storage
             long legacy = isConversion ? 0 : await db.StorageCluster.CountExtentsAsync(StorageDriverTypeEnum.Disk, token).ConfigureAwait(false);
             if (legacy > 0) throw new InvalidOperationException("The database holds " + legacy + " extents in the old .pxe format. Stop every controller and run \"dotnet PepperX.Server.dll convert-storage\". Nothing was changed.");
 
-            DistributedExtentStorageDriver driver = new DistributedExtentStorageDriver(new StorageCluster(db, settings.Distributed, nodeId, logging), db.Shards, logging);
+            DistributedExtentStorageDriver driver = new DistributedExtentStorageDriver(new StorageCluster(db, settings.Distributed, nodeId, logging) { Liveness = liveness }, db.Shards, logging);
             try
             {
                 await driver.InitializeAsync(token).ConfigureAwait(false);

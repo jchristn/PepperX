@@ -1,0 +1,97 @@
+# Alert rules for NFS, SMB, and the filesystem API (FP14). Grafana shows them under Alerting; to be told, add a contact
+# point and a notification policy there (labels: service=pepperx, severity=critical|warning). Described in
+# docs/TELEMETRY.md. The lock table and grace periods belong to the cluster, so those rules take the highest value any
+# controller reports. No data is no alert.
+
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: pepperx-files
+    folder: PepperX
+    interval: 30s
+    rules:
+      - uid: pepperx-files-lock-table-growth
+        title: Lock table keeps growing
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'There are {{ $values.A.Value }} opens, locks, and caching grants, and the number has grown by more than a fifth in 30 minutes.'
+          description: 'Clients may be leaving locks behind. Look at PepperX - Files for the protocol, and restart clients that are gone.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum(max by (pepperx_protocol) (pepperx_files_opens + pepperx_files_locks + pepperx_files_caching_grants)) * (sum(max by (pepperx_protocol) (pepperx_files_opens + pepperx_files_locks + pepperx_files_caching_grants)) > bool 1.2 * min_over_time(sum(max by (pepperx_protocol) (pepperx_files_opens + pepperx_files_locks + pepperx_files_caching_grants))[30m:1m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [10000] }
+      - uid: pepperx-files-writeback-saturated
+        title: Write-back buffer nearly full
+        condition: B
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'A controller''s write-back buffer is more than 80% full, so clients wait for flushes.'
+          description: 'Storage does not keep up with file writes. Look at PepperX - Files and PepperX - Storage; raise Files.WriteBackMaxBytes only if storage has room to spare.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(pepperx_files_writeback_bytes / clamp_min(pepperx_files_writeback_limit, 1))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.8] }
+      - uid: pepperx-files-grace-storm
+        title: NFS grace periods follow one another
+        condition: B
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          service: pepperx
+          severity: warning
+        annotations:
+          summary: 'NFS was in a grace period for {{ $values.A.Value }} of the last 30 minutes. New opens and locks wait during one.'
+          description: 'Controllers restart too often. Look at PepperX - Cluster and the controllers'' logs.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum_over_time((max(pepperx_files_grace_active))[30m:1m])'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [8] }

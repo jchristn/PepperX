@@ -4,6 +4,7 @@ namespace PepperX.Core.Events
     using System.Threading;
     using System.Threading.Channels;
     using System.Threading.Tasks;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
 
@@ -40,6 +41,7 @@ namespace PepperX.Core.Events
         private readonly CancellationTokenSource _Stop = new CancellationTokenSource();
         private readonly Action<ObjectEvent> _Observer;
         private readonly ObjectEventSubscription? _Remote;
+        private readonly LivenessHandle? _Live;
         private readonly Task _Pump;
         private readonly Task _RemotePump;
         private int _Disposed = 0;
@@ -56,13 +58,15 @@ namespace PepperX.Core.Events
         /// <param name="capture">State to read at the time of a local change, before the producer goes on, or null. Same rules as <paramref name="wanted"/>.</param>
         /// <param name="handler">Handles one change. An exception is logged and the feed goes on.</param>
         /// <param name="logging">Logging, or null.</param>
-        internal ObjectChangeFeed(ObjectEventBus events, Func<ObjectEvent, bool> wanted, Func<ObjectEvent, object?>? capture, Func<ObjectChange, CancellationToken, Task> handler, LoggingModule? logging = null)
+        /// <param name="live">The feed's entry in the liveness registry, or null. The feed disposes it.</param>
+        internal ObjectChangeFeed(ObjectEventBus events, Func<ObjectEvent, bool> wanted, Func<ObjectEvent, object?>? capture, Func<ObjectChange, CancellationToken, Task> handler, LoggingModule? logging = null, LivenessHandle? live = null)
         {
             _Events = events ?? throw new ArgumentNullException(nameof(events));
             _Wanted = wanted ?? throw new ArgumentNullException(nameof(wanted));
             _Capture = capture;
             _Handler = handler ?? throw new ArgumentNullException(nameof(handler));
             _Logging = logging;
+            _Live = live;
             _Queue = Channel.CreateBounded<ObjectChange>(new BoundedChannelOptions(Capacity) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = false });
             _Observer = OnLocal;
             _Events.AddObserver(_Observer);
@@ -92,6 +96,7 @@ namespace PepperX.Core.Events
             catch (AggregateException)
             {
             }
+            _Live?.Dispose();
             _Stop.Dispose();
         }
 
@@ -140,9 +145,11 @@ namespace PepperX.Core.Events
                         try
                         {
                             await _Handler(change, token).ConfigureAwait(false);
+                            _Live?.Tick();
                         }
                         catch (Exception ex) when (!token.IsCancellationRequested)
                         {
+                            _Live?.Fail(ex.Message);
                             _Logging?.Debug(_Header + "a change was not handled: " + ex.GetType().Name + ": " + ex.Message);
                         }
                     }

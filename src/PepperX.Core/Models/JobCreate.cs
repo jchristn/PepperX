@@ -80,6 +80,23 @@ namespace PepperX.Core.Models
         public DateTime? NotBeforeUtc { get; set; } = null;
 
         /// <summary>
+        /// The controller that creates the job already claimed, to run it at once, or null to queue it. Another controller takes it
+        /// over only when the claim's lease lapses.
+        /// </summary>
+        public string? ClaimNodeId { get; set; } = null;
+
+        /// <summary>
+        /// Seconds the claim of <see cref="ClaimNodeId"/> lasts before its first renewal.
+        /// </summary>
+        public int ClaimLeaseSeconds { get; set; } = 30;
+
+        /// <summary>
+        /// When an open job already has the purpose key, make sure a run starts after this moment: a running one runs once more when
+        /// it completes, a waiting one runs now, and a failed one is tried again.
+        /// </summary>
+        public bool Rerun { get; set; } = false;
+
+        /// <summary>
         /// Instantiate.
         /// </summary>
         public JobCreate()

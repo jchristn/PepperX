@@ -256,11 +256,17 @@ namespace Test.Shared.Suites
             await RemoveAsync(fs, one, "Nfs", t1, ct).ConfigureAwait(false);
         }
 
+        private static int Recorded(TelemetryCapture capture, string protocol, string operation)
+        {
+            return capture.Of("pepperx.files.operation.duration").FindAll(m => m.Matches("pepperx.protocol", protocol, "pepperx.operation", operation)).Count;
+        }
+
         private static async Task LateRequestsAsync(FsApiClient fs, RestTestServer server, CancellationToken ct)
         {
             string id = NewId();
             string token = (await RegisterAsync(fs, id, "Nfs", NewSecret(), ct).ConfigureAwait(false)).Str("Token")!;
             long file = await fs.NewFileAsync("late", ct).ConfigureAwait(false);
+            using TelemetryCapture capture = new TelemetryCapture();
             await NfsAsync(fs, id, token, ClientBody(id, "a"), ct).ConfigureAwait(false);
             Dictionary<string, object?> none = LockBody("SetLocks", fs, id, file, "a", 2, 0, 0, false);
             none["Ranges"] = Array.Empty<object>();
@@ -273,6 +279,8 @@ namespace Test.Shared.Suites
             close["Operation"] = "RemoveOpen";
             await NfsAsync(fs, id, token, close, ct).ConfigureAwait(false);
             Check.Equal("Stale", Outcome(await NfsAsync(fs, id, token, OpenBody(fs, id, file, "a", 1, 1, 3), ct).ConfigureAwait(false)), "an open sent before its close");
+            foreach (string once in new string[] { "LOCKU", "LOCK", "CLOSE" }) Check.Equal(1, Recorded(capture, "nfs", once), once + " is recorded once, and not again when it comes late");
+            Check.Equal(0, Recorded(capture, "nfs", "OPEN"), "an open that came too late is not recorded");
             await RemoveAsync(fs, id, "Nfs", token, ct).ConfigureAwait(false);
 
             string smb = NewId();
@@ -280,7 +288,14 @@ namespace Test.Shared.Suites
             Check.Equal("Done", Outcome(await ReplaceAsync(fs, smb, token, file, 5, new object[] { SmbOpenOf(smb, "x", _ReadData, _ShareAll) }, Array.Empty<object>(), ct).ConfigureAwait(false)), "open");
             Check.Equal("Stale", Outcome(await ReplaceAsync(fs, smb, token, file, 4, Array.Empty<object>(), Array.Empty<object>(), ct).ConfigureAwait(false)), "an earlier change");
             Check.Equal("Changed", Outcome(await ReplaceAsync(fs, smb, token, file, 6, Array.Empty<object>(), Array.Empty<object>(), ct, 0).ConfigureAwait(false)), "a change of another version");
-            Check.Equal("Done", Outcome(await ReplaceAsync(fs, smb, token, file, 7, Array.Empty<object>(), Array.Empty<object>(), ct).ConfigureAwait(false)), "close");
+            object[] opens = new object[] { SmbOpenOf(smb, "x", _ReadData, _ShareAll) };
+            object[] locks = new object[] { new { OpenId = smb + "|x", Offset = 0, Length = 1, Exclusive = false } };
+            Check.Equal("Changed", Outcome(await ReplaceAsync(fs, smb, token, file, 7, opens, locks, ct, 0).ConfigureAwait(false)), "a lock decided on another version");
+            Check.Equal(0, Recorded(capture, "smb", "LOCK"), "is not recorded, because the server decides it again");
+            Check.Equal("Done", Outcome(await ReplaceAsync(fs, smb, token, file, 8, opens, locks, ct).ConfigureAwait(false)), "a lock");
+            Check.Equal(1, Recorded(capture, "smb", "LOCK"), "is recorded once");
+            Check.Equal("Done", Outcome(await ReplaceAsync(fs, smb, token, file, 9, Array.Empty<object>(), Array.Empty<object>(), ct).ConfigureAwait(false)), "close");
+            Check.Equal(1, Recorded(capture, "smb", "LOCK"), "a close is no unlock");
             await RemoveAsync(fs, smb, "Smb", token, ct).ConfigureAwait(false);
         }
 
@@ -301,8 +316,10 @@ namespace Test.Shared.Suites
                 await NfsAsync(fs, other, theirs, ClientBody(other, "b"), ct).ConfigureAwait(false);
                 await NfsAsync(fs, id, token, LockBody("AcquireLock", fs, id, file, "a", 1, 0, 10, true, key), ct).ConfigureAwait(false);
 
+                using TelemetryCapture capture = new TelemetryCapture();
                 FsApiReply again = await RegisterAsync(fs, id, "Nfs", secret, ct).ConfigureAwait(false);
                 token = again.Str("Token")!;
+                Check.Equal(1.0, capture.Sum("pepperx.files.grace_periods"), "one grace period is counted");
                 Check.True(again.Json.GetProperty("Restarted").GetBoolean(), "state was held");
                 long generation = again.Json.GetProperty("Grace").GetProperty("Generation").GetInt64();
                 Check.True(again.Json.GetProperty("Grace").GetProperty("RemainingMs").GetInt64() > 1000, "time to reclaim");
@@ -317,6 +334,8 @@ namespace Test.Shared.Suites
                 Check.True((await NfsAsync(fs, id, token, ask, ct).ConfigureAwait(false)).Json.GetProperty("Value").GetBoolean(), "the client may reclaim");
                 ask["Identity"] = "warden:t2:a";
                 Check.False((await NfsAsync(fs, id, token, ask, ct).ConfigureAwait(false)).Json.GetProperty("Value").GetBoolean(), "the same client name of another tenant may not");
+                Check.Equal(1.0, capture.Sum("pepperx.files.reclaims", "pepperx.status", "ok"), "a reclaim is counted");
+                Check.Equal(1.0, capture.Sum("pepperx.files.reclaims", "pepperx.status", "refused"), "and a refused one");
                 ask["Operation"] = "ConflictsWithReclaim";
                 ask["Write"] = true;
                 ask["Ranges"] = new object[] { new { Offset = 0, Length = 1 } };

@@ -2,10 +2,12 @@ namespace PepperX.Warden.Server.DataPlane.Smb
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Protocol;
     using OpenCIFS.Server;
+    using PepperX.Warden.Core.Enums;
 
     /// <summary>
     /// The state store as one SMB connection sees it: <see cref="WardenSmbStateStore"/> with the rule that a caller who may only
@@ -82,6 +84,37 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 if (closing != null) deleteBy = closing.Session;
             }
 
+            // Locks that go with their open are part of its CLOSE.
+            if (replacement.Opens.Count != expected.Opens.Count || replacement.Locks.Count == expected.Locks.Count)
+            {
+                await RequireLockRightAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+                return await ReplaceAsync(expected, replacement, deleteBy).ConfigureAwait(false);
+            }
+
+            // Not replaced: another change came first, or no node answered, and OpenCIFS decides the lock again. Each LOCK is
+            // recorded once, when it is decided.
+            long started = Stopwatch.GetTimestamp();
+            try
+            {
+                await RequireLockRightAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+                bool replaced = await ReplaceAsync(expected, replacement, deleteBy).ConfigureAwait(false);
+                if (replaced) WardenFileCall.StartedAt(ProtocolEnum.Smb, "LOCK", started).End(RequestOutcomeEnum.Success);
+                return replaced;
+            }
+            catch (Exception ex)
+            {
+                WardenFileCall.StartedAt(ProtocolEnum.Smb, "LOCK", started).End(ex is ProtocolEncodingException ? RequestOutcomeEnum.Denied : WardenFileCall.OutcomeOf(ex), ex);
+                throw;
+            }
+        }
+
+        private Task<bool> ReplaceAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, WardenSmbSession? deleteBy)
+        {
+            return _Store.TryReplaceAsync(expected, replacement, replacement.IsDeletePending && !expected.IsDeletePending ? deleteBy : null, _Connection.Generation);
+        }
+
+        private async Task RequireLockRightAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken cancellationToken)
+        {
             if (replacement.Locks.Count > expected.Locks.Count)
             {
                 string owner = replacement.Locks[replacement.Locks.Count - 1].OwnerOpenId;
@@ -91,8 +124,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                     throw new ProtocolEncodingException("The session may not lock files in this container.");
                 }
             }
-
-            return await _Store.TryReplaceAsync(expected, replacement, replacement.IsDeletePending && !expected.IsDeletePending ? deleteBy : null, _Connection.Generation).ConfigureAwait(false);
         }
 
         /// <inheritdoc />

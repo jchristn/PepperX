@@ -3,7 +3,9 @@ namespace PepperX.Core.Services
     using System;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Memory;
     using SyslogLogging;
 
@@ -17,6 +19,11 @@ namespace PepperX.Core.Services
     public sealed class TelemetryMonitorService : IDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// How often counters are read. Default 5 seconds; at least 100 milliseconds.
@@ -64,6 +71,26 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// The file state whose counts the gauges of <see cref="PepperX.Core.Telemetry.FileStateTelemetry"/> show, or null.
+        /// </summary>
+        public FileStateService? FileState { get; set; } = null;
+
+        /// <summary>
+        /// How often the file state gauges are refreshed. Default 15 seconds, the scrape interval; at least one second.
+        /// </summary>
+        public TimeSpan FileStateRefreshInterval
+        {
+            get
+            {
+                return _FileStateRefreshInterval;
+            }
+            set
+            {
+                _FileStateRefreshInterval = value < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : value;
+            }
+        }
+
+        /// <summary>
         /// Eviction-pressure warnings logged since start.
         /// </summary>
         public long EvictionWarnings
@@ -89,6 +116,7 @@ namespace PepperX.Core.Services
 
         #region Private-Members
 
+        private LivenessHandle? _Live = null;
         private readonly string _Header = "[TelemetryMonitor] ";
         private readonly MemoryStore? _Store;
         private readonly StatisticsService? _Statistics;
@@ -97,6 +125,8 @@ namespace PepperX.Core.Services
         private TimeSpan _CheckInterval = TimeSpan.FromSeconds(5);
         private TimeSpan _LogInterval = TimeSpan.FromSeconds(60);
         private TimeSpan _KeyspaceRefreshInterval = TimeSpan.FromSeconds(60);
+        private TimeSpan _FileStateRefreshInterval = TimeSpan.FromSeconds(15);
+        private DateTime _LastFileStateRefreshUtc = DateTime.MinValue;
         private Timer? _Timer;
         private int _Running;
         private bool _Disposed;
@@ -149,6 +179,7 @@ namespace PepperX.Core.Services
             {
                 if (_Disposed) throw new ObjectDisposedException(nameof(TelemetryMonitorService));
                 if (_Timer != null) return;
+                _Live = Liveness?.Register("telemetry.monitor", "Counts keys and memory for the metrics, and warns of evictions.", _CheckInterval);
                 _Timer = new Timer(_ => Tick(), null, _CheckInterval, _CheckInterval);
             }
         }
@@ -162,6 +193,20 @@ namespace PepperX.Core.Services
         {
             DateTime now = DateTime.UtcNow;
             if (_Store != null) CheckMemory(now);
+
+            FileStateService? state = FileState;
+            if (state != null && now - _LastFileStateRefreshUtc >= _FileStateRefreshInterval)
+            {
+                _LastFileStateRefreshUtc = now;
+                try
+                {
+                    await state.PublishStatisticsAsync(token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _Logging?.Debug(_Header + "file state refresh failed: " + ex.Message);
+                }
+            }
 
             if (_Store == null && _Statistics != null && now - _LastKeyspaceRefreshUtc >= _KeyspaceRefreshInterval)
             {
@@ -188,6 +233,7 @@ namespace PepperX.Core.Services
                 if (_Disposed) return;
                 _Disposed = true;
                 _Timer?.Dispose();
+                _Live?.Dispose();
                 _Timer = null;
             }
         }
@@ -204,9 +250,11 @@ namespace PepperX.Core.Services
                 try
                 {
                     await CheckAsync(CancellationToken.None).ConfigureAwait(false);
+                    _Live?.Tick();
                 }
                 catch (Exception ex)
                 {
+                    _Live?.Fail(ex.Message);
                     _Logging?.Debug(_Header + "check failed: " + ex.Message);
                 }
                 finally

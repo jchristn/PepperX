@@ -1883,6 +1883,7 @@
       "Websocket": "WebSocket",
       "McpHttp": "MCP HTTP",
       "McpTcp": "MCP TCP",
+      "Nfs": "NFS",
       "Smb": "SMB"
     },
     "statusClass": {
@@ -3057,7 +3058,7 @@
   },
   "jobs": {
     "title": "Tâches",
-    "subtitle": "Le travail en arrière-plan sur tous les contrôleurs : renommages de dossiers, suppressions différées, balayages d'expiration et tâches de protection des données. Ce qui tourne, ce qui attend, ce qui a échoué, les planifications qui lancent les tâches et les boucles qui les animent.",
+    "subtitle": "Le travail en arrière-plan sur tous les contrôleurs : sauvegardes, clones, suppressions, renommages de dossiers, nettoyage et tâches de protection des données. Ce qui tourne, ce qui attend, ce qui a échoué, les planifications qui lancent les tâches et les boucles qui les animent.",
     "storageLink": "Tâches de stockage",
     "refused": "Votre rôle ne permet pas de gérer les tâches en arrière-plan. Adressez-vous à un administrateur système.",
     "unsupported": "Ce contrôleur ne répond pas aux routes des tâches (/v1.0/admin/jobs). Il exécute une version plus ancienne de PepperX.",
@@ -3065,6 +3066,28 @@
       "Rename": "Renommage de dossier",
       "DeferredDelete": "Suppression différée",
       "ExpirySweep": "Balayage d'expiration",
+      "Backup": "Sauvegarde",
+      "Restore": "Restauration",
+      "BackupDelete": "Suppression de sauvegarde",
+      "Clone": "Clone",
+      "SnapshotDelete": "Suppression d'instantané",
+      "ContainerDelete": "Suppression de conteneur",
+      "TombstoneSweep": "Balayage des données supprimées",
+      "ShardDelete": "Suppression de fragments",
+      "Compaction": "Compactage de fichier",
+      "StorageHealth": "Contrôle de l'état du stockage",
+      "ClusterCleanup": "Nettoyage du cluster",
+      "HistoryPrune": "Nettoyage de l'historique des requêtes",
+      "MultipartExpiry": "Expiration des envois multiparties",
+      "ExtentCleanup": "Nettoyage des extents",
+      "UnreferencedFiles": "Contrôle des fichiers non référencés",
+      "BackupRetention": "Rétention des sauvegardes",
+      "SnapshotSchedule": "Instantané planifié",
+      "SnapshotMaintenance": "Maintenance des instantanés",
+      "VersionRetention": "Rétention des versions",
+      "ManifestPass": "Écriture des manifestes",
+      "StructuredSnapshotPickup": "Copies des valeurs structurées",
+      "AnalyticsRetention": "Rétention des données d'analyse",
       "Repair": "Réparation",
       "Drain": "Drainage",
       "Reprotect": "Reprotection",
@@ -3074,7 +3097,16 @@
     "unit": {
       "keys": "clés",
       "objects": "objets",
-      "extents": "extents"
+      "extents": "extents",
+      "backups": "sauvegardes",
+      "files": "fichiers",
+      "reads": "lectures",
+      "records": "enregistrements",
+      "shards": "fragments",
+      "snapshots": "instantanés",
+      "uploads": "envois",
+      "values": "valeurs",
+      "versions": "versions"
     },
     "summary": {
       "title": "Résumé",
@@ -3100,7 +3132,7 @@
       "progress": "Progression",
       "cancelRequested": "Annulation demandée",
       "noMatch": "Aucune tâche ne correspond à ces filtres.",
-      "empty": "Aucune tâche pour l'instant. Les tâches apparaissent ici quand un contrôleur renomme un dossier, supprime en arrière-plan, balaie les objets expirés ou protège des données.",
+      "empty": "Aucune tâche pour l'instant. Les tâches apparaissent ici quand un contrôleur sauvegarde, clone, renomme un dossier, supprime en arrière-plan, nettoie ou protège des données.",
       "actionsFor": "Actions pour la tâche {{id}}"
     },
     "detail": {
@@ -3189,7 +3221,7 @@
     },
     "liveness": {
       "title": "Vivacité",
-      "help": "Les boucles qui animent le travail en arrière-plan. Une boucle qui ne bat plus bloque le travail qu'elle anime.",
+      "help": "Les boucles que ce contrôleur exécute en permanence. Une boucle qui ne bat plus bloque son travail.",
       "name": "Boucle",
       "state": "État",
       "states": {
@@ -3205,7 +3237,8 @@
       "ticks": "Battements",
       "failures": "Échecs",
       "lastError": "Dernière erreur",
-      "empty": "Aucune boucle enregistrée."
+      "empty": "Aucune boucle enregistrée.",
+      "waits": "Attend des événements"
     }
   },
   "exports": {

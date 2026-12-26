@@ -40,7 +40,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                     if (request.Operation == NfsLockOperation.Lock && request.Caller?.ProtocolVersion != _NfsV4 && Locks != null)
                         await Locks.LockingAsync(principal.Key, request.Owner.CallerName, request.State, request.Caller).ConfigureAwait(false);
                     return new NfsLockResponse(NfsLockDisposition.Granted);
-                }).ConfigureAwait(false);
+                }, request.Operation != NfsLockOperation.Cancel).ConfigureAwait(false);
             }
             catch (FileNotFoundException)
             {

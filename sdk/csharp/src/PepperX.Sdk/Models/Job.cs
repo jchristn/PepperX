@@ -15,8 +15,8 @@ namespace PepperX.Sdk.Models
         public string Id { get; set; } = String.Empty;
 
         /// <summary>
-        /// The kind, one of the registry's (see <see cref="JobKindInfo"/>): for example <c>Rename</c>, <c>DeferredDelete</c>,
-        /// <c>ExpirySweep</c>, <c>Repair</c>, <c>Drain</c>, <c>Reprotect</c>, <c>Rebalance</c>, or <c>OrphanPurge</c>.
+        /// The kind, one of the registry's (see <see cref="JobKindInfo"/>): for example <c>Backup</c>, <c>Clone</c>,
+        /// <c>ContainerDelete</c>, <c>Repair</c>, <c>Drain</c>, <c>Reprotect</c>, <c>Rebalance</c>, or <c>OrphanPurge</c>.
         /// </summary>
         public string Kind { get; set; } = String.Empty;
 

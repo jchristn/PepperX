@@ -17,6 +17,7 @@ namespace PepperX.Core.Nfs
     using PepperX.Core.FileState;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
     using SyslogLogging;
 
     /// <summary>
@@ -53,6 +54,17 @@ namespace PepperX.Core.Nfs
         /// </summary>
         public int RpcBindPort { get; private set; }
 
+        /// <summary>
+        /// Open NFS connections (NFS, MOUNT, and lock manager) of this process.
+        /// </summary>
+        public long ActiveConnectionCount
+        {
+            get
+            {
+                return _Connections.Count;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -81,6 +93,7 @@ namespace PepperX.Core.Nfs
         private readonly FileDataService _Data;
         private readonly string _NodeId;
         private readonly LoggingModule? _Logging;
+        private readonly NfsConnectionCounter _Connections = new NfsConnectionCounter();
         private OpenNfsServerApplication? _App;
         private NfsProxyRelay? _Relay;
         private NfsRpcBindListener? _RpcBind;
@@ -193,6 +206,7 @@ namespace PepperX.Core.Nfs
                 await _App.DisposeAsync().ConfigureAwait(false);
                 _App = null;
             }
+            _Connections.Dispose();
         }
 
         #endregion
@@ -230,6 +244,7 @@ namespace PepperX.Core.Nfs
             {
                 NfsClusterGraceCoordinator coordinator = new NfsClusterGraceCoordinator(store, grace);
                 NfsGracePeriod period = await coordinator.ReportInstanceRestartedAsync(_NodeId, grace, token).ConfigureAwait(false);
+                FileStateTelemetry.RecordGracePeriod();
                 _Logging?.Warn(_Header + "NFS state from this node's previous run is held for reclaim until " + period.EndsUtc.UtcDateTime.ToString("o", CultureInfo.InvariantCulture));
             }
             await _FileState.RegisterNfsInstanceAsync(_NodeId, token).ConfigureAwait(false);
@@ -238,7 +253,7 @@ namespace PepperX.Core.Nfs
             IPAddress bind = ListenAddress(nfs.Hostname);
             NfsStateSettings state = new NfsStateSettings
             {
-                Store = store,
+                Store = new NfsStateRecorder(store, FileSystem),
                 InstanceId = _NodeId,
                 GracePeriod = grace,
                 LockConflictScope = NfsStateConflictScope.AllInstances

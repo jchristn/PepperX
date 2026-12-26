@@ -21,6 +21,12 @@ namespace PepperX.Sdk.Models
         McpHttp,
 
         /// <summary>MCP over TCP.</summary>
-        McpTcp
+        McpTcp,
+
+        /// <summary>NFS. Operations are READ, WRITE, LOOKUP, OPEN, LOCK, ....</summary>
+        Nfs,
+
+        /// <summary>SMB. Operations are CREATE, READ, WRITE, CLOSE, QUERY_INFO, ....</summary>
+        Smb
     }
 }

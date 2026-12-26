@@ -11,6 +11,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Smb;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Server.DataPlane.Nfs;
 
@@ -87,6 +88,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             ArgumentNullException.ThrowIfNull(request);
             _Connection.SignInSettled();
             if (!_Container.Active) return OpenCifsShareAuthorizationResult.Denied;
+            WardenFileCall call = WardenFileCall.Start(ProtocolEnum.Smb, "TREE_CONNECT");
             try
             {
                 OpenCifsServerSessionIdentity identity = request.Identity;
@@ -96,20 +98,21 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 PepperX.Core.Models.Container backend = await _Frontend.Node.ReadContainerAsync(_Container.BackendName, cancellationToken).ConfigureAwait(false);
                 _Insensitive = backend.NameCase == NameCaseEnum.Insensitive;
                 _Capabilities = NewCapabilities(_Insensitive);
-                Record("TREE_CONNECT", "ok");
+                call.End(RequestOutcomeEnum.Success);
 
                 // The share grants everything and each request is authorized on its own: a grant or a removal then takes effect
                 // without reconnecting, and every refusal is made, and audited, here.
                 return OpenCifsShareAuthorizationResult.ReadWrite;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
+                call.End(RequestOutcomeEnum.ClientError, ex);
                 throw;
             }
             catch (Exception ex)
             {
                 NtStatus status = SmbErrors.StatusOf(ex);
-                Record("TREE_CONNECT", status == NtStatus.AccessDenied ? "denied" : "error");
+                call.End(WardenFileCall.OutcomeOf(ex), ex);
                 if (status != NtStatus.AccessDenied) _Frontend.LogInfo("SMB connect to container " + _Container.Id + " failed: " + ex.GetType().Name + ": " + ex.Message);
                 return OpenCifsShareAuthorizationResult.Denied;
             }
@@ -164,15 +167,16 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             if (smb.Closed) return;
             smb.Closed = true;
             if (smb.IsDirectory || !smb.Dirty) return;
+            WardenFileCall call = WardenFileCall.Start(ProtocolEnum.Smb, "CLOSE");
             try
             {
                 // The bytes were authorized when they were written; the commit makes them last (F22).
                 await CommitAsync(smb, cancellationToken).ConfigureAwait(false);
-                Record("CLOSE", "ok");
+                call.End(RequestOutcomeEnum.Success);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                Record("CLOSE", "error");
+                call.End(WardenFileCall.OutcomeOf(ex), ex);
                 OpenCifsFileSystemException mapped = SmbErrors.ToSeam(ex);
                 // Deleted while open: nothing is left to commit.
                 if (mapped.Status == NtStatus.FileClosed || mapped.Status == NtStatus.ObjectNameNotFound) return;
@@ -304,6 +308,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             // The last handle to close deletes a marked file, whoever holds it. The delete is by whoever marked the file. Another
             // Warden or a node that marked it asked for the right to delete then; its session is not known here.
             WardenSmbFileHandle smb = HandleOf(handle);
+            WardenFileCall call = WardenFileCall.Start(ProtocolEnum.Smb, "DELETE");
             try
             {
                 WardenSmbMark? mark = await _Frontend.State.DeleteByAsync(new OpenCifsSharedFileKey(_Container.Id, smb.FileId), cancellationToken).ConfigureAwait(false);
@@ -316,11 +321,11 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 }
 
                 await DeleteCoreAsync(smb, cancellationToken).ConfigureAwait(false);
-                Record("DELETE", "ok");
+                call.End(RequestOutcomeEnum.Success);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                throw Failed("DELETE", ex);
+                throw Failed("DELETE", call, ex);
             }
         }
 

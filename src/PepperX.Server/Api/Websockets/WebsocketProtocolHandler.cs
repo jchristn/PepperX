@@ -20,6 +20,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -97,6 +98,7 @@ namespace PepperX.Server.Api.Websockets
 
         #region Private-Members
 
+        private LivenessHandle? _SendersLive = null;
         private readonly PepperXSerializer _Serializer = new PepperXSerializer(true);
         private readonly ContainerService _Containers;
         private readonly ObjectWriteService _Writes;
@@ -206,6 +208,7 @@ namespace PepperX.Server.Api.Websockets
         private void StartWith(List<string> hosts)
         {
             // Analytics connection counts (M25.5) beside the telemetry ones.
+            _SendersLive ??= Storage?.Liveness.RegisterWaiting("websocket.senders", "Sends replies and notifications to the WebSocket clients.");
             _Server = new WatsonWsServer(hosts, _Settings.Port, false);
             _Server.MessageReceived += OnMessageReceived;
             _Server.ClientConnected += (_, args) =>
@@ -213,7 +216,7 @@ namespace PepperX.Server.Api.Websockets
                 // Behind a trusted proxy (Websocket.TrustedProxies) the upgrade request's X-Forwarded-For names the
                 // client; the connection keeps that address for its lifetime.
                 RememberForwardedClient(args);
-                _Senders[args.Client.Guid] = new WsConnectionSender(_Server!, args.Client.Guid);
+                _Senders[args.Client.Guid] = new WsConnectionSender(_Server!, args.Client.Guid, _SendersLive);
                 PepperXTelemetry.WsConnectionOpened();
                 _Analytics?.Recorder.ConnectionOpened(AnalyticsProtocolEnum.Websocket);
             };
@@ -1088,7 +1091,7 @@ namespace PepperX.Server.Api.Websockets
         {
             if (_Senders.TryGetValue(clientGuid, out WsConnectionSender? sender)) return sender;
             WatsonWsServer? server = _Server;
-            return server == null ? null : new WsConnectionSender(server, clientGuid);
+            return server == null ? null : new WsConnectionSender(server, clientGuid, _SendersLive);
         }
 
         private async Task<bool> SendNotificationAsync(Guid clientGuid, WsNotificationEnvelope envelope)

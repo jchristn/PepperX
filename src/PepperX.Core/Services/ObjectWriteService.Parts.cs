@@ -53,7 +53,7 @@ namespace PepperX.Core.Services
         internal async Task<PartExtentWrite> WritePartExtentAsync(Container container, string key, Stream source, CancellationToken token)
         {
             PieceCrcStream crcs = new PieceCrcStream(source, container.PieceBytes);
-            Extent data = await WriteDataStreamAsync(container, key, 0, 0, () => crcs, null, IdGenerator.GenerateExtentId(), token).ConfigureAwait(false);
+            Extent data = await WriteDataStreamAsync(container, key, 0, 0, () => crcs, null, IdGenerator.GenerateExtentId(), _SourceObject, token).ConfigureAwait(false);
             return new PartExtentWrite(data, crcs.Crcs);
         }
 

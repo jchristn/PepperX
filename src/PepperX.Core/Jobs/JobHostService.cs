@@ -8,6 +8,8 @@ namespace PepperX.Core.Jobs
     using PepperX.Core.Database;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -30,6 +32,9 @@ namespace PepperX.Core.Jobs
         private const int _RenewalsPerLease = 3;
         private const double _RateSmoothing = 0.5;
         private const int _MillisecondsPerSecond = 1000;
+        private const int _FollowMinMs = 25;
+        private const int _MostWakes = 16;
+        private const int _FollowMaxMs = 250;
 
         private readonly IMetadataDatabaseDriver _Db;
         private readonly PepperXSettings _Settings;
@@ -45,7 +50,9 @@ namespace PepperX.Core.Jobs
         private readonly object _StartLock = new object();
         private Task _Released = Task.CompletedTask;
         private bool _Started = false;
+        private readonly ConcurrentDictionary<string, Task> _Runs = new ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
         private bool _Halting = false;
+        private volatile bool _Killed = false;
         private bool _Disposed = false;
 
         #endregion
@@ -67,6 +74,12 @@ namespace PepperX.Core.Jobs
                 return _Db.Jobs != null;
             }
         }
+
+        /// <summary>
+        /// Called at the points handlers name with <see cref="JobStepContext.CheckpointAsync"/>, or null (always, in service). The
+        /// kill tests set it.
+        /// </summary>
+        public Func<JobStepContext, string, Task>? Checkpoint { get; set; } = null;
 
         /// <summary>
         /// The registered handlers, by kind.
@@ -127,6 +140,20 @@ namespace PepperX.Core.Jobs
         }
 
         /// <summary>
+        /// Register the handler of a kind unless the kind has one, for a service that several owners may build over one host.
+        /// </summary>
+        /// <param name="handler">Handler.</param>
+        public void RegisterOnce(IJobHandler handler)
+        {
+            ArgumentNullException.ThrowIfNull(handler);
+            lock (_StartLock)
+            {
+                if (_Started || _Handlers.ContainsKey(handler.Kind)) return;
+                Register(handler);
+            }
+        }
+
+        /// <summary>
         /// The handler of a kind, or null.
         /// </summary>
         /// <param name="kind">Kind.</param>
@@ -152,6 +179,7 @@ namespace PepperX.Core.Jobs
                 using (ExecutionContext.SuppressFlow())
                 {
                     // The jobs this controller held before a crash or restart are free again at once, not when their leases lapse.
+                    // A job that a request runs is created after this, or it would be let go too.
                     _Released = Task.Run(() => PrepareAsync(_Stop.Token));
                     foreach (IJobHandler handler in _Handlers.Values)
                     {
@@ -159,6 +187,7 @@ namespace PepperX.Core.Jobs
                         for (int i = 0; i < concurrency; i++) _Loops.Add(Task.Run(() => WorkerLoopAsync(handler, _Stop.Token)));
                         workers += concurrency;
                     }
+                    _Loops.Add(Task.Run(() => DispatchLoopAsync(_Stop.Token)));
                     _Loops.Add(Task.Run(() => SchedulerLoopAsync(_Stop.Token)));
                     _Loops.Add(Task.Run(() => MonitorLoopAsync(_Stop.Token)));
                 }
@@ -207,10 +236,10 @@ namespace PepperX.Core.Jobs
             int completed = 0;
             foreach (IJobHandler handler in Selected(kind))
             {
-                while (true)
+                while (!_Killed)
                 {
                     token.ThrowIfCancellationRequested();
-                    Job? job = await jobs.ClaimAsync(handler.Kind, NodeId, _Settings.Jobs.LeaseSeconds, token).ConfigureAwait(false);
+                    Job? job = await jobs.ClaimAsync(handler.Kind, NodeId, _Settings.Jobs.LeaseSeconds, null, token).ConfigureAwait(false);
                     if (job == null) break;
                     JobStepResult? last = await RunClaimedAsync(handler, job, 0, Int32.MaxValue, token).ConfigureAwait(false);
                     if (last != null && last.Status == JobStepStatusEnum.Done) completed++;
@@ -232,7 +261,7 @@ namespace PepperX.Core.Jobs
             IJobMethods? jobs = _Db.Jobs;
             IJobHandler? handler = HandlerOf(kind);
             if (jobs == null || handler == null) return null;
-            Job? job = await jobs.ClaimAsync(kind, NodeId, _Settings.Jobs.LeaseSeconds, token).ConfigureAwait(false);
+            Job? job = await jobs.ClaimAsync(kind, NodeId, _Settings.Jobs.LeaseSeconds, null, token).ConfigureAwait(false);
             if (job == null) return null;
             return await RunClaimedAsync(handler, job, batchSize, 1, token).ConfigureAwait(false);
         }
@@ -258,6 +287,12 @@ namespace PepperX.Core.Jobs
                 {
                     enqueued++;
                     JobTelemetry.RecordFired(schedule.Name, "enqueued");
+                    Wake(schedule.Kind);
+                }
+                else if (await RetryFailedRunAsync(jobs, fired, token).ConfigureAwait(false))
+                {
+                    enqueued++;
+                    JobTelemetry.RecordFired(schedule.Name, "retried");
                     Wake(schedule.Kind);
                 }
                 else
@@ -311,8 +346,9 @@ namespace PepperX.Core.Jobs
             JobSchedule schedule = await jobs.ReadScheduleAsync(idOrName, token).ConfigureAwait(false) ?? throw new Exceptions.JobScheduleNotFoundException(idOrName);
             JobCreateResult? fired = await jobs.FireScheduleAsync(schedule.Id, schedule.NextRunUtc, schedule.NextRunUtc, RunOf(schedule), true, token).ConfigureAwait(false);
             if (fired == null) throw new Exceptions.JobScheduleNotFoundException(idOrName);
-            JobTelemetry.RecordFired(schedule.Name, fired.Created ? "enqueued" : "skipped");
-            if (fired.Created) Wake(schedule.Kind);
+            bool retried = await RetryFailedRunAsync(jobs, fired, token).ConfigureAwait(false);
+            JobTelemetry.RecordFired(schedule.Name, fired.Created ? "enqueued" : retried ? "retried" : "skipped");
+            if (fired.Created || retried) Wake(schedule.Kind);
             return fired;
         }
 
@@ -349,6 +385,91 @@ namespace PepperX.Core.Jobs
         public double UnitsPerSecond(string kind)
         {
             return _Rates.TryGetValue(kind, out double rate) ? rate : 0;
+        }
+
+        /// <summary>
+        /// Create a job and run it at once on this controller, waiting for it to end: what a request does whose caller expects the
+        /// work to be done when it is answered. No worker or poll is involved, so the wait is the work itself. If the controller
+        /// dies, another one takes the job over. When the purpose key already has an open job, that job is waited for instead (a
+        /// failed one is tried again).
+        /// </summary>
+        /// <param name="create">What to create.</param>
+        /// <param name="handler">The handler to run it with, or null for the registered one.</param>
+        /// <param name="token">Ends the wait; the job goes on.</param>
+        /// <returns>How the job ended, or what its first failed step threw (the job itself is retried).</returns>
+        public async Task<JobRun> RunHereAsync(JobCreate create, IJobHandler? handler = null, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(create);
+            IJobMethods jobs = Require();
+            await PrepareRunAsync(create).ConfigureAwait(false);
+            JobCreateResult created = await jobs.CreateAsync(create, token).ConfigureAwait(false);
+            if (!created.Created && created.Job.State == JobStateEnum.Failed) await jobs.RetryAsync(created.Job.Id, token).ConfigureAwait(false);
+            else if (!created.Created && created.Job.State == JobStateEnum.Queued) await jobs.ExpediteAsync(created.Job.Id, token).ConfigureAwait(false);
+            return await StartHere(created, handler).WaitAsync(token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Make a job creation one that this controller has claimed already, for a caller that inserts it in a transaction of its
+        /// own and then calls <see cref="StartHere"/>.
+        /// </summary>
+        /// <param name="create">What to create.</param>
+        /// <returns>Task.</returns>
+        public async Task PrepareRunAsync(JobCreate create)
+        {
+            ArgumentNullException.ThrowIfNull(create);
+            if (_Disposed || _Stop.IsCancellationRequested) throw new ObjectDisposedException(nameof(JobHostService));
+            await _Released.ConfigureAwait(false);
+            create.ClaimNodeId = NodeId;
+            create.ClaimLeaseSeconds = _Settings.Jobs.LeaseSeconds;
+        }
+
+        /// <summary>
+        /// Run a job on this controller, beside the workers, until it ends: at once when this controller holds it (it was created
+        /// claimed), and otherwise as soon as it can be claimed, or until whoever holds it has ended it.
+        /// </summary>
+        /// <param name="created">The job, and whether this call's creation made it (then this controller holds it).</param>
+        /// <param name="handler">The handler to run it with, or null for the registered one.</param>
+        /// <returns>A task that ends with the job. The controller waits for it when it stops.</returns>
+        public Task<JobRun> StartHere(JobCreateResult created, IJobHandler? handler = null)
+        {
+            ArgumentNullException.ThrowIfNull(created);
+            Job job = created.Job;
+            bool held = created.Created && job.State == JobStateEnum.Running && String.Equals(job.OwnerNodeId, NodeId, StringComparison.Ordinal);
+            IJobHandler with = handler ?? HandlerOf(job.Kind) ?? throw new InvalidOperationException("No handler for kind '" + job.Kind + "'.");
+            string key = IdGenerator.GenerateJobId();
+            Task<JobRun> run = Task.Run(() => FollowAsync(with, job, held, _Stop.Token));
+            _Runs[key] = run;
+            _ = run.ContinueWith(_ => _Runs.TryRemove(key, out Task? _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return run;
+        }
+
+        /// <summary>
+        /// Wait for the jobs that requests started on this controller.
+        /// </summary>
+        /// <returns>Task.</returns>
+        public async Task WaitForRunsAsync()
+        {
+            foreach (Task run in _Runs.Values)
+            {
+                try
+                {
+                    await run.ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Recorded on the job.
+                }
+            }
+        }
+
+        /// <summary>
+        /// Stop taking and renewing jobs without cancelling the step in hand, as a killed or paused process does: its leases lapse
+        /// and another controller takes over, while the step may still wake up and must find itself fenced out. For the kill tests.
+        /// </summary>
+        public void Kill()
+        {
+            _Killed = true;
+            _Halting = true;
         }
 
         /// <summary>
@@ -423,13 +544,20 @@ namespace PepperX.Core.Jobs
         {
             if (_Stop.IsCancellationRequested) return;
             _Stop.Cancel();
+            // A killed host's step may never end.
+            if (_Killed) return;
             try
             {
                 await Task.WhenAll(_Loops).ConfigureAwait(false);
+                await Task.WhenAll(_Runs.Values).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 // Stopping.
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Debug(_Header + "a job a request ran ended with an error while stopping: " + ex.Message);
             }
         }
 
@@ -453,12 +581,12 @@ namespace PepperX.Core.Jobs
             IJobMethods jobs = _Db.Jobs!;
             SemaphoreSlim wake = _Wakes[handler.Kind];
             await _Released.ConfigureAwait(false);
-            while (!token.IsCancellationRequested)
+            while (!token.IsCancellationRequested && !_Killed)
             {
                 Job? job = null;
                 try
                 {
-                    job = await jobs.ClaimAsync(handler.Kind, NodeId, _Settings.Jobs.LeaseSeconds, token).ConfigureAwait(false);
+                    job = await jobs.ClaimAsync(handler.Kind, NodeId, _Settings.Jobs.LeaseSeconds, null, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -473,7 +601,7 @@ namespace PepperX.Core.Jobs
                 {
                     try
                     {
-                        await wake.WaitAsync(_Settings.Jobs.PollMs, token).ConfigureAwait(false);
+                        await wake.WaitAsync(token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
@@ -498,23 +626,36 @@ namespace PepperX.Core.Jobs
         }
 
         // Runs steps of a claimed job until it is done, waits, is lost, fails, or maxSteps have run (then it is released). Returns
-        // the last step's result, or null when a step failed. A failed step is recorded on the job, not thrown.
-        private async Task<JobStepResult?> RunClaimedAsync(IJobHandler handler, Job job, int batchSize, int maxSteps, CancellationToken token)
+        // the last step's result, or null when a step failed. A failed step is recorded on the job, not thrown (and added to errors).
+        private async Task<JobStepResult?> RunClaimedAsync(IJobHandler handler, Job job, int batchSize, int maxSteps, CancellationToken token, List<Exception>? errors = null)
+        {
+            JobClaim claim = new JobClaim((units, total, bytes, ct) => ReportAsync(handler, job, units, total, bytes, ct), SaveRecordAsync, Checkpoint);
+            try
+            {
+                return await RunStepsAsync(handler, job, claim, batchSize, maxSteps, token, errors).ConfigureAwait(false);
+            }
+            finally
+            {
+                await claim.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        private async Task<JobStepResult?> RunStepsAsync(IJobHandler handler, Job job, JobClaim claim, int batchSize, int maxSteps, CancellationToken token, List<Exception>? errors)
         {
             IJobMethods jobs = _Db.Jobs!;
             long epoch = job.LeaseEpoch;
             bool cancellable = handler.Describe(_Settings).Cancellable;
-            if (job.CancelRequested && cancellable)
-            {
-                await EndCancelledAsync(jobs, job, epoch).ConfigureAwait(false);
-                return JobStepResult.Lost();
-            }
-
             using (CancellationTokenSource lease = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 Task renewer = RenewLoopAsync(jobs, job.Id, epoch, lease);
                 try
                 {
+                    if (job.CancelRequested && cancellable)
+                    {
+                        await EndAsync(jobs, handler, job, claim, JobStateEnum.Cancelled, null, lease.Token).ConfigureAwait(false);
+                        return JobStepResult.Lost();
+                    }
+
                     JobStepResult? last = null;
                     for (int step = 0; step < maxSteps; step++)
                     {
@@ -522,7 +663,18 @@ namespace PepperX.Core.Jobs
                         JobStepResult result;
                         try
                         {
-                            result = await handler.RunStepAsync(new JobStepContext(job, NodeId, epoch, _Settings.Jobs.LeaseSeconds, batchSize, step), lease.Token).ConfigureAwait(false);
+                            result = await StepAsync(handler, ContextOf(job, claim, batchSize, step), lease.Token).ConfigureAwait(false);
+                        }
+                        catch (JobLeaseLostException)
+                        {
+                            JobTelemetry.RecordStep(handler.Kind, "lost", 0);
+                            _Logging?.Warn(_Header + handler.Kind + " job " + job.Id + " was taken over during a step");
+                            return JobStepResult.Lost();
+                        }
+                        catch (JobCancelledException)
+                        {
+                            await EndAsync(jobs, handler, job, claim, JobStateEnum.Cancelled, null, lease.Token).ConfigureAwait(false);
+                            return JobStepResult.Lost();
                         }
                         catch (OperationCanceledException) when (token.IsCancellationRequested)
                         {
@@ -537,19 +689,25 @@ namespace PepperX.Core.Jobs
                         }
                         catch (Exception ex)
                         {
-                            await FailStepAsync(jobs, handler, job, epoch, ex).ConfigureAwait(false);
+                            errors?.Add(ex);
+                            await FailStepAsync(jobs, handler, job, claim, ex, _Settings.Jobs.MaxAttempts, lease.Token).ConfigureAwait(false);
                             return null;
                         }
 
                         last = result;
                         CountUnits(handler.Kind, result.UnitsDone);
-                        JobTelemetry.RecordStep(handler.Kind, result.Status.ToString().ToLowerInvariant(), result.UnitsDone);
+                        if (result.Status != JobStepStatusEnum.Failed) JobTelemetry.RecordStep(handler.Kind, result.Status.ToString().ToLowerInvariant(), result.UnitsDone);
                         switch (result.Status)
                         {
                             case JobStepStatusEnum.Done:
-                                if (!result.Saved) await jobs.CompleteAsync(SaveOf(job, epoch, result), CancellationToken.None).ConfigureAwait(false);
+                                if (!result.Saved && !await jobs.CompleteAsync(SaveOf(job, epoch, result), CancellationToken.None).ConfigureAwait(false)) return JobStepResult.Lost();
+                                Apply(job, result);
                                 await RecordScheduleAsync(jobs, job, JobStateEnum.Completed, null).ConfigureAwait(false);
                                 return result;
+                            case JobStepStatusEnum.Failed:
+                                errors?.Add(result.Error!);
+                                await FailStepAsync(jobs, handler, job, claim, result.Error!, 1, lease.Token).ConfigureAwait(false);
+                                return null;
                             case JobStepStatusEnum.Lost:
                                 return result;
                             case JobStepStatusEnum.Wait:
@@ -588,7 +746,7 @@ namespace PepperX.Core.Jobs
                         Apply(job, result);
                         if (saved.CancelRequested && cancellable)
                         {
-                            await EndCancelledAsync(jobs, job, epoch).ConfigureAwait(false);
+                            await EndAsync(jobs, handler, job, claim, JobStateEnum.Cancelled, null, lease.Token).ConfigureAwait(false);
                             return JobStepResult.Lost();
                         }
                     }
@@ -608,6 +766,36 @@ namespace PepperX.Core.Jobs
                     }
                 }
             }
+        }
+
+        // The step's writes carry the lease (JobFence); the fence ends with this method's execution context.
+        private async Task<JobStepResult> StepAsync(IJobHandler handler, JobStepContext context, CancellationToken token)
+        {
+            JobFence.Current = new JobFence(context.Job.Id, NodeId, context.LeaseEpoch);
+            return await handler.RunStepAsync(context, token).ConfigureAwait(false);
+        }
+
+        private JobStepContext ContextOf(Job job, JobClaim claim, int batchSize, int step)
+        {
+            return new JobStepContext(job, NodeId, job.LeaseEpoch, _Settings.Jobs.LeaseSeconds, batchSize, step, claim);
+        }
+
+        private async Task SaveRecordAsync(JobStepSave save, CancellationToken token)
+        {
+            JobSaveResult saved = await _Db.Jobs!.SaveStepAsync(save, token).ConfigureAwait(false);
+            if (!saved.Saved) throw new JobLeaseLostException(save.JobId);
+        }
+
+        private async Task ReportAsync(IJobHandler handler, Job job, long units, long? total, long bytes, CancellationToken token)
+        {
+            JobStepSave save = new JobStepSave { JobId = job.Id, NodeId = NodeId, LeaseEpoch = job.LeaseEpoch, LeaseSeconds = _Settings.Jobs.LeaseSeconds, UnitsDone = units, UnitsTotal = total, BytesDone = bytes };
+            JobSaveResult saved = await _Db.Jobs!.SaveStepAsync(save, token).ConfigureAwait(false);
+            if (!saved.Saved) throw new JobLeaseLostException(job.Id);
+            job.UnitsDone += units;
+            job.BytesDone += bytes;
+            if (total.HasValue) job.UnitsTotal = total.Value;
+            CountUnits(handler.Kind, units);
+            if (saved.CancelRequested && handler.Describe(_Settings).Cancellable) throw new JobCancelledException(job.Id);
         }
 
         private JobStepSave SaveOf(Job job, long epoch, JobStepResult result)
@@ -644,6 +832,7 @@ namespace PepperX.Core.Jobs
             while (!lease.IsCancellationRequested)
             {
                 await Task.Delay(interval, lease.Token).ConfigureAwait(false);
+                if (_Killed) return;
                 bool held;
                 try
                 {
@@ -666,22 +855,55 @@ namespace PepperX.Core.Jobs
             }
         }
 
-        private async Task FailStepAsync(IJobMethods jobs, IJobHandler handler, Job job, long epoch, Exception ex)
+        private async Task FailStepAsync(IJobMethods jobs, IJobHandler handler, Job job, JobClaim claim, Exception ex, int maxAttempts, CancellationToken token)
         {
             JobTelemetry.RecordStep(handler.Kind, "error", 0);
-            string? code = (ex as Exceptions.PepperXException)?.ErrorType.ToString();
             _Logging?.Warn(_Header + handler.Kind + " job " + job.Id + " step failed: " + ex.Message);
-            JobStateEnum? state = await jobs.FailAsync(job.Id, NodeId, epoch, ex.Message, code, _Settings.Jobs.MaxAttempts, _Settings.Jobs.BackoffBaseSeconds, _Settings.Jobs.BackoffMaxSeconds, CancellationToken.None).ConfigureAwait(false);
-            if (state == JobStateEnum.Failed) await RecordScheduleAsync(jobs, job, JobStateEnum.Failed, ex.Message).ConfigureAwait(false);
+            string? code = (ex as Exceptions.PepperXException)?.ErrorType.ToString();
+            if (job.Attempts + 1 >= maxAttempts)
+            {
+                await EndAsync(jobs, handler, job, claim, JobStateEnum.Failed, ex, token).ConfigureAwait(false);
+                return;
+            }
+            await jobs.FailAsync(job.Id, NodeId, job.LeaseEpoch, ex.Message, code, maxAttempts, _Settings.Jobs.BackoffBaseSeconds, _Settings.Jobs.BackoffMaxSeconds, CancellationToken.None).ConfigureAwait(false);
         }
 
-        private async Task EndCancelledAsync(IJobMethods jobs, Job job, long epoch)
+        // Lets the kind tidy up, then records the job as Cancelled or Failed. When the tidying itself fails, the job stays open and
+        // is tried again after a backoff, so nothing is left half ended.
+        private async Task EndAsync(IJobMethods jobs, IJobHandler handler, Job job, JobClaim claim, JobStateEnum state, Exception? error, CancellationToken token)
         {
-            if (await jobs.EndCancelledAsync(job.Id, NodeId, epoch, CancellationToken.None).ConfigureAwait(false))
+            try
             {
+                if (handler.EndsWithWork)
+                {
+                    JobFence.Current = new JobFence(job.Id, NodeId, job.LeaseEpoch);
+                    await handler.EndAsync(ContextOf(job, claim, 0, 0), state, error?.Message, token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Stopping, or taken over: the next holder ends it.
+                await ReleaseOnStopAsync(jobs, job).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex)
+            {
+                _Logging?.Warn(_Header + "ending " + handler.Kind + " job " + job.Id + " failed: " + ex.Message);
+                await jobs.FailAsync(job.Id, NodeId, job.LeaseEpoch, ex.Message, null, Int32.MaxValue, _Settings.Jobs.BackoffBaseSeconds, _Settings.Jobs.BackoffMaxSeconds, CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
+
+            if (state == JobStateEnum.Cancelled)
+            {
+                if (!await jobs.EndCancelledAsync(job.Id, NodeId, job.LeaseEpoch, CancellationToken.None).ConfigureAwait(false)) return;
                 JobTelemetry.RecordStep(job.Kind, "cancelled", 0);
                 await RecordScheduleAsync(jobs, job, JobStateEnum.Cancelled, null).ConfigureAwait(false);
+                return;
             }
+            string message = error?.Message ?? "The job failed.";
+            string? code = (error as Exceptions.PepperXException)?.ErrorType.ToString();
+            JobStateEnum? ended = await jobs.FailAsync(job.Id, NodeId, job.LeaseEpoch, message, code, 1, _Settings.Jobs.BackoffBaseSeconds, _Settings.Jobs.BackoffMaxSeconds, CancellationToken.None).ConfigureAwait(false);
+            if (ended == JobStateEnum.Failed) await RecordScheduleAsync(jobs, job, JobStateEnum.Failed, message).ConfigureAwait(false);
         }
 
         private async Task RecordScheduleAsync(IJobMethods jobs, Job job, JobStateEnum result, string? error)
@@ -710,9 +932,89 @@ namespace PepperX.Core.Jobs
             }
         }
 
+        // Runs a job here when it can be claimed, and otherwise waits for whoever has it.
+        private async Task<JobRun> FollowAsync(IJobHandler handler, Job job, bool held, CancellationToken token)
+        {
+            // A job may be started from within another's step; it writes under its own lease, not that one's.
+            JobFence.Current = null;
+            IJobMethods jobs = _Db.Jobs!;
+            Job? mine = held ? job : null;
+            int delay = _FollowMinMs;
+            while (true)
+            {
+                if (mine != null)
+                {
+                    List<Exception> errors = new List<Exception>();
+                    JobStepResult? last = await RunClaimedAsync(handler, mine, 0, Int32.MaxValue, token, errors).ConfigureAwait(false);
+                    if (last != null && last.Status == JobStepStatusEnum.Done && errors.Count == 0)
+                    {
+                        mine.State = JobStateEnum.Completed;
+                        return new JobRun(mine, null);
+                    }
+                    if (errors.Count > 0) return new JobRun(await jobs.ReadAsync(job.Id, CancellationToken.None).ConfigureAwait(false) ?? mine, errors[0]);
+                    delay = _FollowMinMs;
+                }
+                Job? now = await jobs.ReadAsync(job.Id, token).ConfigureAwait(false);
+                if (now == null) return new JobRun(mine ?? job, new JobNotFoundException(job.Id));
+                if (now.State == JobStateEnum.Completed || now.State == JobStateEnum.Cancelled || now.State == JobStateEnum.Failed) return new JobRun(now, null);
+                mine = await jobs.ClaimAsync(job.Kind, NodeId, _Settings.Jobs.LeaseSeconds, job.Id, token).ConfigureAwait(false);
+                if (mine != null) continue;
+                await Task.Delay(delay, token).ConfigureAwait(false);
+                delay = Math.Min(_FollowMaxMs, delay * 2);
+            }
+        }
+
         private void CountUnits(string kind, long units)
         {
             if (units > 0) _Units.AddOrUpdate(kind, units, (_, current) => current + units);
+        }
+
+        // Looks for work of every kind in one read and wakes the workers that have some: jobs other controllers created, retries
+        // whose backoff is over, and jobs whose lease lapsed.
+        private async Task DispatchLoopAsync(CancellationToken token)
+        {
+            await _Released.ConfigureAwait(false);
+            using (LivenessHandle? live = _Liveness?.Register("jobs.dispatcher", "Looks for jobs to run and wakes their workers.", TimeSpan.FromMilliseconds(_Settings.Jobs.PollMs)))
+            {
+                while (!token.IsCancellationRequested && !_Killed)
+                {
+                    try
+                    {
+                        foreach (KeyValuePair<string, int> waiting in await _Db.Jobs!.CountClaimableAsync(token).ConfigureAwait(false))
+                        {
+                            if (!_Wakes.TryGetValue(waiting.Key, out SemaphoreSlim? wake)) continue;
+                            int missing = waiting.Value - wake.CurrentCount;
+                            if (missing > 0) wake.Release(Math.Min(missing, _MostWakes));
+                        }
+                        live?.Tick();
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        live?.Fail(ex.Message);
+                        _Logging?.Warn(_Header + "looking for jobs failed: " + ex.Message);
+                    }
+
+                    try
+                    {
+                        await Task.Delay(_Settings.Jobs.PollMs, token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+
+        // A run that failed for good would keep its schedule from ever running again: the schedule's next turn tries that run again.
+        private async Task<bool> RetryFailedRunAsync(IJobMethods jobs, JobCreateResult fired, CancellationToken token)
+        {
+            if (fired.Created || fired.Job.State != JobStateEnum.Failed) return false;
+            return await jobs.RetryAsync(fired.Job.Id, token).ConfigureAwait(false) != null;
         }
 
         private async Task SchedulerLoopAsync(CancellationToken token)

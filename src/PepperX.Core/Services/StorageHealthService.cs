@@ -5,14 +5,18 @@ namespace PepperX.Core.Services
     using System.Diagnostics;
     using System.Globalization;
     using System.Linq;
+    using System.Text.Json.Nodes;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
+    using PepperX.Core.Serialization;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Distributed;
@@ -36,9 +40,16 @@ namespace PepperX.Core.Services
         private StorageHealth? _Health = null;
         private DateTime _ExpiresUtc = DateTime.MinValue;
         private static readonly TimeSpan _RefreshInterval = TimeSpan.FromSeconds(30);
+        private const string _ScheduleName = "storage-health";
+        private const string _Purpose = "storage-health";
+        private const string _HealthField = "Health";
+        private const string _SecondsField = "Seconds";
         private readonly CancellationTokenSource _Stop = new CancellationTokenSource();
         private readonly LoggingModule? _Logging;
+        private readonly PepperXSerializer _Serializer = new PepperXSerializer();
         private Task? _Refreshing = null;
+        private LivenessHandle? _Live = null;
+        private JobHostService? _Jobs = null;
 
         #endregion
 
@@ -67,6 +78,21 @@ namespace PepperX.Core.Services
         #region Public-Methods
 
         /// <summary>
+        /// Count on a job host: one controller counts for the cluster, as a <c>StorageHealth</c> job whose payload is the answer, and
+        /// the others read it. While telemetry is on, a schedule keeps the answer fresh.
+        /// </summary>
+        /// <param name="jobs">Job host.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>
+        public void UseJobs(JobHostService jobs)
+        {
+            ArgumentNullException.ThrowIfNull(jobs);
+            // In Memory mode the answer is a sum over the containers of this one node.
+            if (_Db.StorageAudit == null) return;
+            _Jobs = jobs;
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.StorageHealth, _ScheduleName, "Reads whether every extent is safe, once for the cluster.", "reads", _ => (int)_RefreshInterval.TotalSeconds, settings => settings.Telemetry.Enabled, RunJobAsync));
+        }
+
+        /// <summary>
         /// Read the health of the storage.
         /// </summary>
         /// <param name="token">Cancellation token.</param>
@@ -77,12 +103,18 @@ namespace PepperX.Core.Services
             try
             {
                 if (_Health != null && DateTime.UtcNow < _ExpiresUtc) return _Health;
+                if (_Jobs != null)
+                {
+                    Job? last = await _Db.Jobs!.ReadLastCompletedAsync(JobKinds.StorageHealth, token).ConfigureAwait(false);
+                    if (!TakeFresh(last?.Payload)) TakeAny((await _Jobs.RunHereAsync(new JobCreate { Kind = JobKinds.StorageHealth, PurposeKey = _Purpose, Unit = "reads" }, null, token).ConfigureAwait(false)).ThrowUnlessCompleted().Payload);
+                    DistributedStorageTelemetry.SetHealth(_Health!, ZonesOf(await _Topology.ReadAsync(token).ConfigureAwait(false)));
+                    return _Health!;
+                }
                 Stopwatch watch = Stopwatch.StartNew();
                 StorageTopology topology = await _Topology.ReadAsync(token).ConfigureAwait(false);
                 _Health = _Db.StorageAudit == null ? await ComputeInMemoryAsync(topology, token).ConfigureAwait(false) : await ComputeAsync(topology, _Db.StorageAudit, token).ConfigureAwait(false);
                 DistributedStorageTelemetry.SetHealth(_Health, ZonesOf(topology));
-                // On a large cluster, spend at most a twentieth of the time on counting.
-                _ExpiresUtc = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Max(_Settings.Storage.Distributed.StorageNodeHealthIntervalSeconds, watch.Elapsed.TotalSeconds * _CostFactor));
+                _ExpiresUtc = ExpiryOf(DateTime.UtcNow, watch.Elapsed.TotalSeconds);
                 return _Health;
             }
             finally
@@ -107,10 +139,12 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Keep the answer fresh, for metrics that nobody asks for.
+        /// Keep this controller's metrics fresh, which nobody asks for.
         /// </summary>
-        public void StartRefreshing()
+        /// <param name="liveness">Registry that shows the loop, or null.</param>
+        public void StartRefreshing(LivenessRegistry? liveness = null)
         {
+            _Live ??= liveness?.Register("storage.health", "Refreshes the storage health metrics of this controller.", _RefreshInterval);
             _Refreshing ??= Task.Run(() => RefreshAsync(_Stop.Token));
         }
 
@@ -120,6 +154,7 @@ namespace PepperX.Core.Services
             if (_Stop.IsCancellationRequested) return;
             await _Stop.CancelAsync().ConfigureAwait(false);
             if (_Refreshing != null) await _Refreshing.ConfigureAwait(false);
+            _Live?.Dispose();
             _Stop.Dispose();
             _Computing.Dispose();
         }
@@ -127,6 +162,61 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private async Task<JobStepResult> RunJobAsync(JobStepContext context, CancellationToken token)
+        {
+            JobStepResult done = JobStepResult.Done(0);
+            // The last answer is kept when it still holds, for example when a request asked just before the schedule was due.
+            Job? last = await _Db.Jobs!.ReadLastCompletedAsync(JobKinds.StorageHealth, token).ConfigureAwait(false);
+            if (last?.Payload != null && TryRead(last.Payload, out StorageHealth? kept, out double cost) && DateTime.UtcNow < ExpiryOf(kept!.ComputedUtc, cost))
+            {
+                done.Payload = (JsonObject)last.Payload.DeepClone();
+                return done;
+            }
+            Stopwatch watch = Stopwatch.StartNew();
+            StorageTopology topology = await _Topology.ReadAsync(token).ConfigureAwait(false);
+            StorageHealth health = await ComputeAsync(topology, _Db.StorageAudit!, token).ConfigureAwait(false);
+            done.Payload = new JsonObject { [_HealthField] = JsonNode.Parse(_Serializer.SerializeJson(health)!), [_SecondsField] = watch.Elapsed.TotalSeconds };
+            return done;
+        }
+
+        private bool TakeFresh(JsonObject? payload)
+        {
+            if (payload == null || !TryRead(payload, out StorageHealth? health, out double seconds)) return false;
+            DateTime expires = ExpiryOf(health!.ComputedUtc, seconds);
+            if (DateTime.UtcNow >= expires) return false;
+            _Health = health;
+            _ExpiresUtc = expires;
+            return true;
+        }
+
+        private void TakeAny(JsonObject? payload)
+        {
+            if (payload == null || !TryRead(payload, out StorageHealth? health, out double seconds)) throw new InvalidOperationException("The storage health job left no answer.");
+            _Health = health;
+            _ExpiresUtc = ExpiryOf(health!.ComputedUtc, seconds);
+        }
+
+        private bool TryRead(JsonObject payload, out StorageHealth? health, out double seconds)
+        {
+            health = payload[_HealthField] is JsonNode node ? _Serializer.DeserializeJson<StorageHealth>(node.ToJsonString()) : null;
+            // The serializer reads dates as local time.
+            if (health != null)
+            {
+                health.ComputedUtc = health.ComputedUtc.ToUniversalTime();
+                health.Scrub.OldestCompletedUtc = health.Scrub.OldestCompletedUtc?.ToUniversalTime();
+                health.Repair.StartsUtc = health.Repair.StartsUtc?.ToUniversalTime();
+                health.Repair.EstimatedCompletionUtc = health.Repair.EstimatedCompletionUtc?.ToUniversalTime();
+            }
+            seconds = (double?)payload[_SecondsField] ?? 0;
+            return health != null;
+        }
+
+        // On a large cluster, spend at most a twentieth of the time on counting.
+        private DateTime ExpiryOf(DateTime computedUtc, double seconds)
+        {
+            return computedUtc + TimeSpan.FromSeconds(Math.Max(_Settings.Storage.Distributed.StorageNodeHealthIntervalSeconds, seconds * _CostFactor));
+        }
 
         private async Task RefreshAsync(CancellationToken token)
         {
@@ -137,9 +227,11 @@ namespace PepperX.Core.Services
                     try
                     {
                         await ReadAsync(token).ConfigureAwait(false);
+                        _Live?.Tick();
                     }
                     catch (Exception ex) when (!token.IsCancellationRequested)
                     {
+                        _Live?.Fail(ex.Message);
                         _Logging?.Debug("[StorageHealth] could not be computed: " + ex.Message);
                     }
                     await Task.Delay(_RefreshInterval, token).ConfigureAwait(false);

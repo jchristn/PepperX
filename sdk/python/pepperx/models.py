@@ -4113,7 +4113,7 @@ class Job:
     expiry sweep, or a data protection job of the storage layer (repair, drain, reprotect, rebalance, orphan purge).
 
     - ``id``: Identifier, prefix job_.
-    - ``kind``: The kind, one of the registry's: for example ``Rename``, ``DeferredDelete``, ``ExpirySweep``,
+    - ``kind``: The kind, one of the registry's: for example ``Backup``, ``Clone``, ``ContainerDelete``,
       ``Repair``, ``Drain``, ``Reprotect``, ``Rebalance``, or ``OrphanPurge``.
     - ``state``: State.
     - ``priority``: Work with a lower number goes first.
@@ -4403,7 +4403,7 @@ class LivenessLoop:
     - ``name``: Name, unique on the controller.
     - ``description``: What the loop does.
     - ``state``: Health.
-    - ``expected_interval_ms``: Milliseconds between ticks the loop expects.
+    - ``expected_interval_ms``: Milliseconds between ticks the loop expects; 0 for a loop that waits for events.
     - ``registered_utc``: When it registered.
     - ``last_tick_utc``: When it last ticked, or None.
     - ``seconds_since_tick``: Seconds since its last tick (or since it registered, when it never ticked).

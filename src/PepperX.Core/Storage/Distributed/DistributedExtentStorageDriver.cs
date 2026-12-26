@@ -15,6 +15,7 @@ namespace PepperX.Core.Storage.Distributed
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Serialization;
     using PepperX.Core.Services;
@@ -99,6 +100,17 @@ namespace PepperX.Core.Storage.Distributed
                 return new StorageCapacitySnapshot(capacity.TotalBytes, capacity.FreeBytes);
             });
             _Deleter.Start();
+        }
+
+        /// <summary>
+        /// Run the driver's jobs on a controller's job host, and register their kinds with it.
+        /// </summary>
+        /// <param name="jobs">Job host.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>
+        public void UseJobs(JobHostService jobs)
+        {
+            ArgumentNullException.ThrowIfNull(jobs);
+            _Deleter.UseJobs(jobs);
         }
 
         /// <inheritdoc />

@@ -17,6 +17,7 @@ namespace PepperX.Core.Storage.Distributed
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
     using PepperX.Core.Settings;
@@ -37,6 +38,11 @@ namespace PepperX.Core.Storage.Distributed
     public sealed class StorageCluster : IAsyncDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// Settings.
@@ -523,12 +529,15 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task ProbeLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.Register("storage.probe", "Asks every storage node how it is.", TimeSpan.FromSeconds(Settings.StorageNodeHealthIntervalSeconds));
             while (!token.IsCancellationRequested)
             {
                 try
                 {
                     await Task.Delay(TimeSpan.FromSeconds(Settings.StorageNodeHealthIntervalSeconds), token).ConfigureAwait(false);
                     await ProbeAsync(token).ConfigureAwait(false);
+                    live?.Tick();
+                    if (live != null) live.ExpectedInterval = TimeSpan.FromSeconds(Settings.StorageNodeHealthIntervalSeconds);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -537,6 +546,7 @@ namespace PepperX.Core.Storage.Distributed
                 catch (Exception ex)
                 {
                     // The last view stays. The database is needed for every request anyway.
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "could not look at the storage nodes: " + ex.Message);
                 }
             }
@@ -544,6 +554,7 @@ namespace PepperX.Core.Storage.Distributed
 
         private async Task ListenLoopAsync(CancellationToken token)
         {
+            using LivenessHandle? live = Liveness?.RegisterWaiting("storage.listener", "Loads the storage nodes again when another controller changed them.");
             SemaphoreSlim changed = new SemaphoreSlim(0);
             Task listening = Task.Run(async () =>
             {
@@ -551,7 +562,7 @@ namespace PepperX.Core.Storage.Distributed
                 {
                     try
                     {
-                        await _Db.Events.ListenAsync(PostgresqlStorageClusterMethods.Channel, payload => changed.Release(), null, token).ConfigureAwait(false);
+                        await _Db.Events.ListenAsync(PostgresqlStorageClusterMethods.Channel, payload => changed.Release(), () => live?.Tick(), token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
                     {
@@ -559,6 +570,7 @@ namespace PepperX.Core.Storage.Distributed
                     }
                     catch (Exception ex)
                     {
+                        live?.Fail(ex.Message);
                         _Logging?.Debug(_Header + "lost the notifications of storage changes, connecting again: " + ex.Message);
                         await Task.Delay(_ReconnectDelay, token).ContinueWith(ignored => { }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).ConfigureAwait(false);
                     }
@@ -574,6 +586,7 @@ namespace PepperX.Core.Storage.Distributed
                         // One load covers all that came so far.
                     }
                     await RefreshAsync(token).ConfigureAwait(false);
+                    live?.Tick();
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -581,6 +594,7 @@ namespace PepperX.Core.Storage.Distributed
                 }
                 catch (Exception ex)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Debug(_Header + "could not load the storage nodes: " + ex.Message);
                 }
             }

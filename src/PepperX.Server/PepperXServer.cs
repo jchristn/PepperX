@@ -16,6 +16,7 @@ namespace PepperX.Server
     using PepperX.Core.Events;
     using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Memory;
     using PepperX.Core.Nfs;
@@ -336,6 +337,7 @@ namespace PepperX.Server
         private LocalLockRegistry? _LocalLocks;
         private ContainerCacheManager? _Cache;
         private NodeHeartbeatService? _Heartbeat;
+        private readonly LivenessRegistry _Liveness = new LivenessRegistry();
         private JanitorService? _Janitor;
         private StorageMaintenance? _Maintenance;
         private StructuredSnapshotWriter? _Snapshots;
@@ -343,7 +345,6 @@ namespace PepperX.Server
         private ManifestWriterService? _ManifestWriter;
         private FileDataService? _FileData;
         private FileCompactionService? _Compactor;
-        private VersionRetentionService? _Retention;
         private ObjectEventBus? _Events;
         private FolderTimeService? _FolderTimes;
         private RequestHistoryCaptureService? _Capture;
@@ -413,7 +414,7 @@ namespace PepperX.Server
                 _Db = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(_Settings.Database, _Logging, token).ConfigureAwait(false);
                 // Before anything reads the settings, so that also those that only a start can change have the values of the cluster.
                 if (_Db.ClusterSettings != null) new SettingsUpdateService(_Settings, _NodeId, _Logging, null).ApplyCluster(await _Db.ClusterSettings.ReadAsync(token).ConfigureAwait(false));
-                _Storage = await ExtentStorageDriverFactory.CreateDistributedAsync(_Settings.Storage, _Db, _NodeId, _Logging, token).ConfigureAwait(false);
+                _Storage = await ExtentStorageDriverFactory.CreateDistributedAsync(_Settings.Storage, _Db, _NodeId, _Logging, token, false, _Liveness).ConfigureAwait(false);
             }
 
             _LocalLocks = new LocalLockRegistry();
@@ -421,7 +422,7 @@ namespace PepperX.Server
             // D21: in Memory mode the values already live in process memory, so no container cache is built; cache
             // settings are accepted, stored, and reported with Applicable false.
             _Cache = _Mode == ServerModeEnum.Memory ? new ContainerCacheManager(_Logging, true) : new ContainerCacheManager(_Logging);
-            _Events = new ObjectEventBus(_Settings.Notifications, _NodeId, _Db, _Logging);
+            _Events = new ObjectEventBus(_Settings.Notifications, _NodeId, _Db, _Logging) { Liveness = _Liveness };
             await _Events.StartAsync(null, token).ConfigureAwait(false);
 
             // FP3.2: the entry cache follows the live setting, and object events from every controller drop entries early.
@@ -447,14 +448,12 @@ namespace PepperX.Server
             if (_ManifestWriter != null)
             {
                 writes.ManifestFlush = _ManifestWriter.FlushObjectAsync;
-                _ManifestWriter.Start();
             }
             // FP2: the file data path, one per controller (the NFS and SMB servers use it).
-            _FileData = new FileDataService(_Db, _Storage, writes, _Settings, _Logging, _NodeId);
+            _FileData = new FileDataService(_Db, _Storage, writes, _Settings, _Logging, _NodeId) { Liveness = _Liveness };
             _FileData.Start();
             _Compactor = new FileCompactionService(_Db, _Storage, writes, _Settings, _Logging);
             writes.PieceListCommitted = _Compactor.Enqueue;
-            _Compactor.Start();
             // F26: open handles by object ID, and the reaper that frees objects unlinked while open after their last close.
             FileHandles = new FsHandleService(_Db, deletes, _Settings, _NodeId, _FileData, null, _Logging);
             ObjectExpiryService expiry = new ObjectExpiryService(_Db, _Storage, _Events);
@@ -467,15 +466,15 @@ namespace PepperX.Server
             RehydrationService rehydration = new RehydrationService(_Db, _Storage, _Logging);
             MultipartUploadService multipart = new MultipartUploadService(_Db, _Storage, writes, reads, _Settings.S3, _Logging);
 
-            _Heartbeat = new NodeHeartbeatService(_Db, _Settings, _NodeId, Environment.MachineName, _Logging, (_Storage as DistributedExtentStorageDriver)?.Cluster.InProcessNode?.StorageNodeId);
+            _Heartbeat = new NodeHeartbeatService(_Db, _Settings, _NodeId, Environment.MachineName, _Logging, (_Storage as DistributedExtentStorageDriver)?.Cluster.InProcessNode?.StorageNodeId) { Liveness = _Liveness };
             await _Heartbeat.StartAsync(token).ConfigureAwait(false);
 
             _Janitor = new JanitorService(_Db, _Storage, deletes, _Settings, _Logging);
             FileState = FileStateService.Create(_Db, _Settings, _NodeId, null, _Logging);
+            FileState.Liveness = _Liveness;
             FileState.Start();
             FileStateService fileStateForJanitor = FileState;
             _Janitor.FileStateMaintenance = async ct => (await fileStateForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false)).Total;
-            _Janitor.Start();
 
             if (_Storage is DistributedExtentStorageDriver distributed)
             {
@@ -483,20 +482,28 @@ namespace PepperX.Server
                 _Maintenance = new StorageMaintenance(distributed, _Db, _Settings.Storage, _Settings.Cluster, _Logging);
                 _Maintenance.Start();
             }
-            StorageAdmin = new StorageAdminServices(_Db, _Storage, _Settings, _NodeId, containers, _Maintenance, _MemoryStore, _Logging);
+            StorageAdmin = new StorageAdminServices(_Db, _Storage, _Settings, _NodeId, containers, _Maintenance, _MemoryStore, _Logging, _Liveness);
+            // F27: container deletes, sweeps after a flush, and shard deletes.
+            containers.UseJobs(StorageAdmin.JobHost);
+            (_Storage as DistributedExtentStorageDriver)?.UseJobs(StorageAdmin.JobHost);
+            _Compactor.UseJobs(StorageAdmin.JobHost);
+            _Compactor.Start(StorageAdmin.Liveness);
+            _ManifestWriter?.RegisterJobs(StorageAdmin.JobHost);
+            _Janitor.RegisterJobs(StorageAdmin.JobHost);
+            _Janitor.Start(StorageAdmin.Liveness);
             // F26: the handle lease loop is a liveness loop; each object unlinked while open is a DeferredDelete job.
             FileHandles.Start(StorageAdmin.Liveness);
             if (FileHandles.Available) StorageAdmin.JobHost.Register(new DeferredDeleteJobHandler(FileHandles, _Settings));
 
-            // Object version retention (V4) runs in both modes; in Durable mode one node runs each pass.
-            _Retention = new VersionRetentionService(_Db, deletes, _Settings, _Logging);
-            _Retention.Start();
+            // Object version retention (V4) runs in both modes.
+            new VersionRetentionService(_Db, deletes, _Settings, _Logging).RegisterJobs(StorageAdmin.JobHost);
 
             if (_MemoryStore != null)
             {
                 // Memory mode: keys and hash fields expire by lazy checks plus this sampled loop (D17); the Durable
                 // sweeper and snapshot writer have nothing to do.
-                _ActiveExpiry = new MemoryActiveExpiry(_MemoryStore);
+                _ActiveExpiry = new MemoryActiveExpiry(_MemoryStore) { Liveness = _Liveness };
+                _MemoryStore.Evictor.Liveness = _Liveness;
                 _ActiveExpiry.Start();
             }
             else
@@ -506,7 +513,8 @@ namespace PepperX.Server
                 if (_Db.StructuredValues != null)
                 {
                     _Snapshots = new StructuredSnapshotWriter(_Db, _Storage, _Settings.Storage, _Logging);
-                    _Snapshots.Start();
+                    _Snapshots.Start(StorageAdmin.Liveness);
+                    _Snapshots.RegisterJobs(StorageAdmin.JobHost);
                 }
 
                 // F27: the sweep runs as ExpirySweep jobs that the expiry-sweep schedule enqueues, once for the cluster.
@@ -520,18 +528,14 @@ namespace PepperX.Server
                 }
             }
 
-            // F27: every job kind is registered; run their workers and the scheduler on this controller. A job a stopped
-            // controller held is taken over when its lease lapses.
-            StorageAdmin.JobHost.Start();
-
             // Backups (D37): constructed in both modes so every surface answers; in Memory mode each operation is
             // refused with NotSupportedInMode.
-            Backups = new BackupService(_Db, _Storage, _Settings, containers, deletes, _Cache, _Snapshots, _Events, _NodeId, _Logging);
+            Backups = new BackupService(_Db, _Storage, _Settings, containers, deletes, _Cache, _Snapshots, _Events, _NodeId, _Logging, StorageAdmin.JobHost);
             BackupService backupsForJanitor = Backups;
-            if (backupsForJanitor.Available) _Janitor.BackupMaintenance = async ct => { await backupsForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false); };
+            if (backupsForJanitor.Available) _Janitor.BackupMaintenance = ct => backupsForJanitor.RunMaintenanceAsync(ct);
 
             // Snapshots and clones reuse the backup service's per-record restore and snapshot-file writer.
-            ContainerSnapshots = new SnapshotService(_Db, _Storage, _Settings, containers, Backups, deletes, _Cache, _Events, _NodeId, _Logging);
+            ContainerSnapshots = new SnapshotService(_Db, _Storage, _Settings, containers, Backups, deletes, _Cache, _Events, _NodeId, _Logging, StorageAdmin.JobHost);
             // A snapshot keeps the container's search catalog and a clone recreates it (SN10), in both modes.
             ContainerSnapshots.SearchEngine = _DataTypes;
             if (_MemoryStore != null)
@@ -543,23 +547,24 @@ namespace PepperX.Server
             // FP4.8: the namespace operations the file protocols use, over the same services as every object protocol.
             Namespace = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes, Events = _Events, Jobs = StorageAdmin.JobHost, Reclaimer = deletes };
             // FP12.2: a name the object protocols add to a folder or take away moves the folder's times, which file clients check.
-            if (_Db.Namespace != null) _FolderTimes = new FolderTimeService(_Events, _Db.Namespace, _Logging);
+            if (_Db.Namespace != null) _FolderTimes = new FolderTimeService(_Events, _Db.Namespace, _Logging, _Liveness);
             SnapshotService snapshotsForJanitor = ContainerSnapshots;
             if (_Db.Snapshots != null)
             {
-                _Janitor.SnapshotMaintenance = async ct => { await snapshotsForJanitor.RunMaintenanceAsync(ct).ConfigureAwait(false); };
+                _Janitor.SnapshotMaintenance = ct => snapshotsForJanitor.RunMaintenanceAsync(ct);
+                _Janitor.GaugeRefresh = snapshotsForJanitor.RefreshGaugesAsync;
                 containers.Deleted = (id, ct) => snapshotsForJanitor.OnContainerDeletedAsync(id, ct);
             }
 
             _RestForwarded = new ForwardedClientResolver(_Settings.Rest.TrustedProxies);
-            _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging, _RestForwarded);
+            _Capture = new RequestHistoryCaptureService(_Db, _Settings.RequestHistory, _Logging, _RestForwarded, _Liveness);
 
             // M13-03, M13-04, M15: the settings and memory surfaces, and telemetry registration.
             statistics.Snapshots = _Snapshots;
             SettingsUpdates = new SettingsUpdateService(_Settings, _NodeId, _Logging, _MemoryStore) { Snapshots = _Snapshots, Engine = _DataTypes };
             MemoryAdmin = new MemoryAdminService(_MemoryStore, _Db, SettingsUpdates);
             RegisterTelemetry();
-            TelemetryMonitor = new TelemetryMonitorService(_MemoryStore, statistics, _Logging);
+            TelemetryMonitor = new TelemetryMonitorService(_MemoryStore, statistics, _Logging) { Liveness = _Liveness, FileState = FileState };
             TelemetryMonitor.Start();
 
             // M25: analytics, before the listeners so each protocol records from its first request.
@@ -571,9 +576,13 @@ namespace PepperX.Server
             SettingsUpdates.AnalyticsApplied = analyticsHost.ApplySettings;
             _Janitor.AnalyticsMaintenance = analyticsHost.PruneAsync;
 
+            // F27: every job kind is registered and nothing listens yet; run their workers and the scheduler on this controller. A
+            // job a stopped controller held is taken over when its lease lapses.
+            StorageAdmin.JobHost.Start();
+
             if (_Db.ClusterSettings != null)
             {
-                ClusterWideSettings = new ClusterSettingsService(_Db.ClusterSettings, _Db.Nodes, SettingsUpdates, (_Storage as DistributedExtentStorageDriver)?.Cluster, _Settings.Cluster, _NodeId, _Logging);
+                ClusterWideSettings = new ClusterSettingsService(_Db.ClusterSettings, _Db.Nodes, SettingsUpdates, (_Storage as DistributedExtentStorageDriver)?.Cluster, _Settings.Cluster, _NodeId, _Logging) { Liveness = _Liveness };
                 await ClusterWideSettings.StartAsync(token).ConfigureAwait(false);
             }
 
@@ -593,6 +602,7 @@ namespace PepperX.Server
                 NfsRequestRecorder recorder = (operation, status, start, end, bytesIn, bytesOut, container, client) =>
                     analyticsHost.RecordRequest(AnalyticsProtocolEnum.Nfs, operation, status, start, end, end, bytesIn, bytesOut, container, null, client);
                 Nfs = await NfsFrontend.StartAsync(_Settings, _Db, FileSystem, _FileData, NfsExports, FileState, _NodeId, recorder, _Logging, token).ConfigureAwait(false);
+                _AnalyticsGauges.Nfs = Nfs;
             }
             if (_Db.Smb != null)
             {
@@ -623,12 +633,12 @@ namespace PepperX.Server
             {
                 if (_DataTypes == null) throw new InvalidOperationException("RESP needs the data-type engine; the metadata driver provides no structured values.");
                 bool cluster = _MemoryStore == null && _Db is PepperX.Core.Database.Postgresql.PostgresqlMetadataDatabaseDriver;
-                PubSub = cluster ? new PostgresqlPubSubBroker(_Db, _NodeId, _Logging) : new LocalPubSubBroker();
+                PubSub = cluster ? new PostgresqlPubSubBroker(_Db, _NodeId, _Logging) { Liveness = _Liveness } : new LocalPubSubBroker();
                 await PubSub.StartAsync(token).ConfigureAwait(false);
-                Blocking = new BlockingRegistry(_Events, cluster ? _Db.Events : null, _NodeId, _Logging);
+                Blocking = new BlockingRegistry(_Events, cluster ? _Db.Events : null, _NodeId, _Logging) { Liveness = _Liveness };
                 await Blocking.StartAsync(token).ConfigureAwait(false);
-                KeyspaceNotifier = new RespKeyspaceNotifier(_Settings.Resp, PubSub, _Events, _Db, _Logging);
-                _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking, _Storage);
+                KeyspaceNotifier = new RespKeyspaceNotifier(_Settings.Resp, PubSub, _Events, _Db, _Logging, _Liveness);
+                _RespHandler = new RespProtocolHandler(containers, _Db, _Settings, _DataTypes, _MemoryStore, _Logging, _NodeId, PubSub, Blocking, _Storage) { Liveness = _Liveness };
                 _RespHandler.AttachAnalytics(analyticsHost);
                 _RespHandler.SettingsUpdates = SettingsUpdates;
                 _RespHandler.Snapshots = ContainerSnapshots;
@@ -678,14 +688,15 @@ namespace PepperX.Server
             {
                 if (SmbAccounts == null || SmbShares == null) throw new InvalidOperationException("SMB needs a metadata driver that keeps SMB shares and accounts.");
                 IExtentStorageDriver capacity = _Storage;
-                Smb = new SmbFrontend(_Db, FileSystem, Namespace, _FileData, FileState, SmbShares, SmbAccounts, _Settings, _NodeId, _Logging);
-                Smb.Recorder = analyticsHost.Recorder;
+                Smb = new SmbFrontend(_Db, FileSystem, Namespace, _FileData, FileState, SmbShares, SmbAccounts, _Settings, _NodeId, _Logging) { Liveness = _Liveness };
+                Smb.Recorder = SmbRecorder(analyticsHost);
                 Smb.Events = _Events;
                 Smb.CapacitySource = t => capacity.GetCapacityAsync(t);
                 await Smb.StartAsync(token).ConfigureAwait(false);
                 _AnalyticsGauges.Smb = Smb;
             }
 
+            analyticsHost.Liveness = _Liveness;
             await analyticsHost.StartAsync(token).ConfigureAwait(false);
 
             _StartupBanner = BuildBanner();
@@ -729,7 +740,7 @@ namespace PepperX.Server
             if (SmbShares == null || SmbAccounts == null) throw new InvalidOperationException("SMB needs a metadata driver that keeps SMB shares and accounts.");
             IExtentStorageDriver capacity = _Storage;
             SmbFrontend frontend = new SmbFrontend(_Db, FileSystem, Namespace, _FileData, FileState, SmbShares, SmbAccounts, settings, _NodeId, _Logging);
-            frontend.Recorder = Analytics?.Recorder;
+            if (Analytics != null) frontend.Recorder = SmbRecorder(Analytics);
             frontend.CapacitySource = t => capacity.GetCapacityAsync(t);
             return frontend;
         }
@@ -795,7 +806,6 @@ namespace PepperX.Server
             FileHandles = null;
             _FileData?.Dispose();
             _ManifestWriter?.Dispose();
-            _Retention?.Dispose();
             _Janitor?.Dispose();
             if (FileState != null)
             {
@@ -894,6 +904,13 @@ namespace PepperX.Server
                 _Settings.Notifications.ClusterFanout = false;
                 Warn("Memory mode: Notifications.ClusterFanout forced to false (a Memory-mode node has no peers)");
             }
+        }
+
+        // One SMB operation goes to analytics as every other protocol's does, so it counts for slow requests too.
+        private static SmbRequestRecorder SmbRecorder(AnalyticsHost analytics)
+        {
+            return (operation, status, start, end, bytesIn, bytesOut, container, client) =>
+                analytics.RecordRequest(AnalyticsProtocolEnum.Smb, operation, status, start, end, end, bytesIn, bytesOut, container, null, client);
         }
 
         private void RegisterTelemetry()

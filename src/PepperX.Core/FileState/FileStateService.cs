@@ -8,8 +8,10 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Database;
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Nfs;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
     using SyslogLogging;
 
     /// <summary>
@@ -32,6 +34,11 @@ namespace PepperX.Core.FileState
     public sealed class FileStateService : IAsyncDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// The NFS state store.
@@ -84,6 +91,7 @@ namespace PepperX.Core.FileState
 
         #region Private-Members
 
+        private LivenessHandle? _Live = null;
         private readonly string _Header = "[FileStateService] ";
         private readonly PepperXSettings _Settings;
         private readonly TimeProvider _Clock;
@@ -164,6 +172,8 @@ namespace PepperX.Core.FileState
         public void Start()
         {
             TimeSpan interval = RenewalInterval();
+            _Live = Liveness?.Register("files.state-lease", "Renews this controller's leases on NFS and SMB state.", interval);
+            if (Smb is PostgresqlCifsSharedStateStore shared) shared.Liveness = Liveness;
             _RenewalTimer = new Timer(_ => RenewTick(), null, interval, interval);
         }
 
@@ -222,6 +232,7 @@ namespace PepperX.Core.FileState
             if (lapsed.Count > 0)
             {
                 NfsGracePeriod grace = await Nfs.BeginGraceAsync(new NfsGraceRequest(NfsGraceReason.InstanceFailed, lapsed, now, GracePeriod), token).ConfigureAwait(false);
+                FileStateTelemetry.RecordGracePeriod();
                 result.NfsInstancesFailed = lapsed.Count;
                 _Logging?.Warn(_Header + "NFS instance lease lapsed for " + String.Join(", ", lapsed) + "; state held for reclaim until " + grace.EndsUtc.UtcDateTime.ToString("o"));
             }
@@ -247,11 +258,24 @@ namespace PepperX.Core.FileState
             return result;
         }
 
+        /// <summary>
+        /// Read the counts of both stores and publish them for the gauges of <see cref="FileStateTelemetry"/>.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task PublishStatisticsAsync(CancellationToken token = default)
+        {
+            FileStateStatistics nfs = await Nfs.ReadStatisticsAsync(_Clock.GetUtcNow(), token).ConfigureAwait(false);
+            FileStateStatistics smb = await Smb.ReadStatisticsAsync(token).ConfigureAwait(false);
+            FileStateTelemetry.SetStatistics(nfs, smb);
+        }
+
         /// <inheritdoc />
         public async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref _Disposed, 1) != 0) return;
             _RenewalTimer?.Dispose();
+            _Live?.Dispose();
             _RenewalTimer = null;
             await Nfs.DisposeAsync().ConfigureAwait(false);
             await Smb.DisposeAsync().ConfigureAwait(false);
@@ -275,10 +299,13 @@ namespace PepperX.Core.FileState
                 try
                 {
                     await RenewAsync(CancellationToken.None).ConfigureAwait(false);
+                    _Live?.Tick();
+                    if (_Live != null) _Live.ExpectedInterval = RenewalInterval();
                     _RenewalTimer?.Change(RenewalInterval(), RenewalInterval());
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
+                    _Live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "instance lease renewal failed: " + ex.Message);
                 }
                 finally

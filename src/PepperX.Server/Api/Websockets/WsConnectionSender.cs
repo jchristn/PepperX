@@ -5,6 +5,7 @@ namespace PepperX.Server.Api.Websockets
     using System.Net.WebSockets;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Scripting.Host;
     using WatsonWebsocket;
 
@@ -44,6 +45,7 @@ namespace PepperX.Server.Api.Websockets
 
         private readonly WatsonWsServer _Server;
         private readonly Guid _Client;
+        private readonly LivenessHandle? _Live;
         private readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
         // Timestamp of the current message's start, or 0 while nothing is sent.
         private long _Started = 0;
@@ -58,11 +60,13 @@ namespace PepperX.Server.Api.Websockets
         /// </summary>
         /// <param name="server">Server.</param>
         /// <param name="client">Client.</param>
+        /// <param name="live">Handle that all the senders tick, or null.</param>
         /// <exception cref="ArgumentNullException"><paramref name="server"/> is null.</exception>
-        internal WsConnectionSender(WatsonWsServer server, Guid client)
+        internal WsConnectionSender(WatsonWsServer server, Guid client, LivenessHandle? live = null)
         {
             _Server = server ?? throw new ArgumentNullException(nameof(server));
             _Client = client;
+            _Live = live;
             Label = "WebSocket client " + client.ToString();
         }
 
@@ -99,7 +103,9 @@ namespace PepperX.Server.Api.Websockets
             {
                 Interlocked.Exchange(ref _MessageBytes, utf8.Length);
                 Interlocked.Exchange(ref _Started, Stopwatch.GetTimestamp());
-                return await _Server.SendAsync(_Client, utf8, WebSocketMessageType.Text, CancellationToken.None).ConfigureAwait(false);
+                bool sent = await _Server.SendAsync(_Client, utf8, WebSocketMessageType.Text, CancellationToken.None).ConfigureAwait(false);
+                _Live?.Tick();
+                return sent;
             }
             finally
             {

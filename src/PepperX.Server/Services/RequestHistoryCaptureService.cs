@@ -7,6 +7,7 @@ namespace PepperX.Server.Services
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Database;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
@@ -24,6 +25,7 @@ namespace PepperX.Server.Services
     {
         #region Private-Members
 
+        private readonly LivenessHandle? _Live;
         private readonly string _Header = "[RequestHistoryCaptureService] ";
         private readonly IMetadataDatabaseDriver _Db;
         private readonly RequestHistorySettings _Settings;
@@ -43,10 +45,12 @@ namespace PepperX.Server.Services
         /// <param name="settings">Request history settings.</param>
         /// <param name="logging">Optional logging module.</param>
         /// <param name="forwarded">Resolves the source address of a request behind trusted proxies
+        /// <param name="liveness">Registry that shows the capture, or null.</param>
         /// (<c>Rest.TrustedProxies</c>); null (the default) records the peer address.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public RequestHistoryCaptureService(IMetadataDatabaseDriver db, RequestHistorySettings settings, LoggingModule? logging = null, ForwardedClientResolver? forwarded = null)
+        public RequestHistoryCaptureService(IMetadataDatabaseDriver db, RequestHistorySettings settings, LoggingModule? logging = null, ForwardedClientResolver? forwarded = null, LivenessRegistry? liveness = null)
         {
+            _Live = liveness?.RegisterWaiting("rest.request-history", "Records the REST requests.");
             _Forwarded = forwarded ?? ForwardedClientResolver.None;
             _Db = db ?? throw new ArgumentNullException(nameof(db));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -82,10 +86,12 @@ namespace PepperX.Server.Services
                     {
                         await _Db.RequestHistory.CreateAsync(entry, CancellationToken.None).ConfigureAwait(false);
                         PepperXTelemetry.RequestHistoryCaptured();
+                        _Live?.Tick();
                     }
                     catch (Exception ex)
                     {
                         PepperXTelemetry.RequestHistoryDropped();
+                        _Live?.Fail(ex.Message);
                         _Logging?.Debug(_Header + "failed to persist request history: " + ex.Message);
                     }
                 });

@@ -133,7 +133,7 @@ namespace PepperX.Warden.Server.DataPlane
                 {
                     try
                     {
-                        await _Node.StateAsync(HttpMethod.Delete, _Base + held.InstanceId + "?protocol=" + _Protocol, null, held.Token, "state_remove", limit.Token).ConfigureAwait(false);
+                        await _Node.StateAsync(HttpMethod.Delete, _Base + held.InstanceId + "?protocol=" + _Protocol, null, held.Token, "state_remove", limit.Token, false).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
@@ -161,7 +161,7 @@ namespace PepperX.Warden.Server.DataPlane
         /// <exception cref="FileStateDeniedException">The node refused the call for good, and changed nothing.</exception>
         public Task<FileNfsStateResult?> NfsAsync(FileNfsStateRequest request, bool changes, CancellationToken token)
         {
-            return SendAsync<FileNfsStateResult>("nfs", request, "state_" + request.Operation.ToString().ToLowerInvariant(), changes, token);
+            return SendAsync<FileNfsStateResult>("nfs", request, "state_" + request.Operation.ToString().ToLowerInvariant(), changes, true, token);
         }
 
         /// <summary>
@@ -174,10 +174,11 @@ namespace PepperX.Warden.Server.DataPlane
         /// <exception cref="FileStateDeniedException">The node refused the call for good, and changed nothing.</exception>
         public Task<FileSmbStateResult?> SmbAsync(FileSmbStateRequest request, bool changes, CancellationToken token)
         {
-            return SendAsync<FileSmbStateResult>("smb", request, "state_" + request.Operation.ToString().ToLowerInvariant(), changes, token);
+            // A wait is as long as nothing happens.
+            return SendAsync<FileSmbStateResult>("smb", request, "state_" + request.Operation.ToString().ToLowerInvariant(), changes, request.Operation != FileSmbStateOperationEnum.Wait, token);
         }
 
-        private async Task<T?> SendAsync<T>(string route, object request, string operation, bool changes, CancellationToken token) where T : class
+        private async Task<T?> SendAsync<T>(string route, object request, string operation, bool changes, bool timed, CancellationToken token) where T : class
         {
             FileStateInstance? held = Volatile.Read(ref _Registration);
             // A node may believe for a moment longer that the lease runs; what was held may be another's by then.
@@ -191,7 +192,7 @@ namespace PepperX.Warden.Server.DataPlane
             for (int attempt = 0; attempt < (changes ? 1 : _ReadAttempts); attempt++)
             {
                 // The second attempt goes to the next node when the first one's connection broke.
-                answer = await _Node.StateAsync(HttpMethod.Post, _Base + held.InstanceId + "/" + route, request, held.Token, operation, changes ? CancellationToken.None : token).ConfigureAwait(false);
+                answer = await _Node.StateAsync(HttpMethod.Post, _Base + held.InstanceId + "/" + route, request, held.Token, operation, changes ? CancellationToken.None : token, timed).ConfigureAwait(false);
                 if (answer.Status != 0) break;
             }
 
@@ -260,7 +261,7 @@ namespace PepperX.Warden.Server.DataPlane
                         while (Volatile.Read(ref _Registration) != null)
                         {
                             long asked = Environment.TickCount64;
-                            NodeAnswer renewed = await _Node.StateAsync(HttpMethod.Post, _Base + held.InstanceId + "/renew?protocol=" + _Protocol, null, held.Token, "state_renew", token).ConfigureAwait(false);
+                            NodeAnswer renewed = await _Node.StateAsync(HttpMethod.Post, _Base + held.InstanceId + "/renew?protocol=" + _Protocol, null, held.Token, "state_renew", token, false).ConfigureAwait(false);
                             if (renewed.Status >= 200 && renewed.Status < 300)
                             {
                                 Volatile.Write(ref _LeaseEndsMs, asked + ((long)lease * 1000));
@@ -278,7 +279,7 @@ namespace PepperX.Warden.Server.DataPlane
                     identity ??= await _Host.IdentifyAsync(refused, token).ConfigureAwait(false);
                     refused = null;
                     long sent = Environment.TickCount64;
-                    NodeAnswer answer = await _Node.StateAsync(HttpMethod.Put, _Base + identity.InstanceId, new FileStateInstanceRequest { Protocol = _Protocol, Secret = identity.Secret }, null, "state_register", token).ConfigureAwait(false);
+                    NodeAnswer answer = await _Node.StateAsync(HttpMethod.Put, _Base + identity.InstanceId, new FileStateInstanceRequest { Protocol = _Protocol, Secret = identity.Secret }, null, "state_register", token, false).ConfigureAwait(false);
                     if (answer.Status == _TakenStatus)
                     {
                         _Logging?.Warn(_Header + "the nodes have another server named " + identity.InstanceId + "; registering under a new name");

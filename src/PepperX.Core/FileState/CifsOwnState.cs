@@ -36,6 +36,12 @@ namespace PepperX.Core.FileState
         /// </summary>
         public string? DeleteBy { get; }
 
+        /// <summary>
+        /// Whether the change took or released locks and left the opens as they were, which is a LOCK request. Known once the
+        /// change was compared with the current state.
+        /// </summary>
+        public bool ChangesLocksOnly { get; private set; } = false;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -100,6 +106,8 @@ namespace PepperX.Core.FileState
                 locks.Add(known >= 0 ? before[known] : held);
                 if (known >= 0) before.RemoveAt(known);
             }
+            // As for a controller's own clients: only a change of how many there are.
+            ChangesLocksOnly = opens.Count == current.Opens.Count && locks.Count != current.Locks.Count;
             return new OpenCifsSharedFileState(current.Key, current.Version, opens, locks, DeletePending);
         }
 

@@ -49,7 +49,7 @@ flowchart TB
         handlers["Protocol handlers: REST, S3, WebSockets, MCP, RESP"]
         services["Object services: write, read, delete, expiry, multipart, search, backup, snapshot"]
         engine["Data-type engine"]
-        workers["Background work: job host (rename, deferred delete, expiry sweep jobs; schedules), janitor (with snapshot schedules), snapshot writer, manifest writer, retention, heartbeat"]
+        workers["Background work: job host (jobs of every kind, and schedules), and hosted loops (heartbeat, leases, delivery, flushing)"]
         meta["IMetadataDatabaseDriver"]
         storage["IExtentStorageDriver"]
         handlers --> services
@@ -383,7 +383,7 @@ sequenceDiagram
 
 The client gets its answer when enough shards are on disk (two of three copies by default) and the transaction is committed. Shards that
 are missing then are added by repair. If the controller dies before the commit, the row is still `Pending`, and the
-janitor removes it with its shards after `Storage.PendingExtentTimeoutSeconds` (3,600). Writers of one key are serialized by a lock in
+`extent-cleanup` schedule removes it with its shards after `Storage.PendingExtentTimeoutSeconds` (3,600). Writers of one key are serialized by a lock in
 PostgreSQL, and the last one wins.
 
 String commands over RESP follow the same protocol inside the engine's transaction. The shards of a `MULTI` are written
@@ -427,10 +427,10 @@ when `Storage.VerifyChecksumOnRead` is on.
 A delete marks the row and returns. The shards go later, after the leases have drained, and under a lock on the row that
 also checks whether a backup, a container snapshot, or a restored object still refers to it. Such an extent is kept as `Retained`.
 
-Each Durable controller runs the same background work, and no controller is a leader. Where two controllers could collide, locks or claims
-in PostgreSQL decide. The janitor finishes deletes, reclaims abandoned writes and uploads, purges expired leases and
-dead controllers, and reports extents that no row names. It does not delete those. It also runs container snapshot
-maintenance: due schedules and their keep rules, expired snapshots, and exclusive bytes. The other loops sweep expired keys, write
+Each Durable controller runs the same background work, and no controller is a leader. The work is jobs, which one controller claims at a
+time and any other can finish ([JOBS.md](JOBS.md)). Schedules enqueue the recurring ones: they finish deletes, reclaim abandoned writes
+and uploads, purge expired leases and dead controllers, and report extents that no row names. They do not delete those. They also run
+container snapshot maintenance: due schedules and their keep rules, expired snapshots, and exclusive bytes. Others sweep expired keys, write
 structured snapshots, write queued manifest records to the storage nodes (with a checkpoint segment of the whole
 container every `Files.ManifestCheckpointEvery` segments, after which earlier segments are deleted), apply version
 retention, and send heartbeats. A Memory controller expires keys on access and with a
@@ -510,13 +510,14 @@ A handler does one idempotent step at a time from the saved cursor; the host sav
 worker whose lease was taken over writes nothing. A restarted controller releases the jobs it held; a stopped one's jobs are claimed
 by others after `Jobs.LeaseSeconds`. A schedule enqueues an ordinary job of its kind once for the cluster: the controller that wins the
 compare-and-set on the schedule's next run inserts the run, and the run's purpose key keeps a second one from being enqueued while it
-is open. The few loops that must tick on every controller at a short period (the scheduler, the monitor, the file handle lease) stay
+is open. The few loops that must tick on every controller at a short period (the scheduler, leases, event delivery) stay
 hosted services and report to the liveness registry.
 
-The kinds so far are `Rename` (above), `DeferredDelete` (an object unlinked while a file client held it open, freed once no live
-handle holds it), and `ExpirySweep` (the expiry sweep, run by the `expiry-sweep` schedule). The data protection jobs share the table
-and keep their own rules. Clones, backups, restores, container-delete and `FLUSHDB` sweeps, the tombstone sweeper, compaction, and
-the janitor's passes move onto the framework in FP27.
+A job that a request waits for (a container delete, a backup, a restore) is created already claimed and runs at once on the controller
+that got the request, so it costs the caller no poll; if that controller dies, another one finishes it. Every transaction in which a job
+changes data checks its lease epoch, so a controller that was paused and lost the job cannot delete or write anything afterwards.
+
+[JOBS.md](JOBS.md#kinds) lists the kinds and schedules. The data protection jobs share the table and keep their own rules.
 
 ## Snapshots and clones
 

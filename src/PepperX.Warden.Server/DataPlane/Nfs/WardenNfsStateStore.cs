@@ -3,7 +3,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
+    using System.Runtime.CompilerServices;
     using System.Security.Cryptography.X509Certificates;
     using System.Text;
     using System.Threading;
@@ -15,6 +17,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
+    using PepperX.Warden.Core.Enums;
     using SyslogLogging;
 
     /// <summary>
@@ -236,12 +239,22 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         }
 
         /// <inheritdoc />
-        public async Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(open);
+            return RecordAsync("OPEN", unanswered => AddOpenAsync(open, scope, unanswered), result => result.Succeeded);
+        }
+
+        private async Task<NfsStateOpenResult> AddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, StrongBox<bool> unanswered)
+        {
             NfsStateFile? file = FileOf(open.FileKey);
             FileNfsStateRequest? request = file == null ? null : await OpenRequestAsync(file, open, scope).ConfigureAwait(false);
-            if (request == null) return Delayed(open);
+            if (request == null)
+            {
+                unanswered.Value = file != null;
+                return Delayed(open);
+            }
+
             NfsStateOpenEntry entry = new NfsStateOpenEntry(open.OpenKey, open.ClientKey, open.ShareAccess, open.ShareDeny);
             lock (_Lock) _Opens[open.OpenKey] = entry;
             await entry.Gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -268,6 +281,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
 
                 // Without an answer the nodes may have the open, or get it yet; a later removal ends both.
                 entry.Unsettled = result == null;
+                unanswered.Value = result == null;
                 return RefusedOpen(open, result);
             }
             finally
@@ -284,11 +298,19 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             // OpenNFS checks before it creates a file, with a key nothing else has. TryAddOpenAsync decides once there is a file.
             if (open.FileKey.StartsWith(_PendingFile, StringComparison.Ordinal)) return NfsStateOpenResult.Allowed;
             NfsStateFile? file = FileOf(open.FileKey);
+            long started = Stopwatch.GetTimestamp();
             FileNfsStateRequest? request = file == null ? null : await OpenRequestAsync(file, open, scope).ConfigureAwait(false);
-            if (request == null) return Delayed(open);
-            request.Operation = FileNfsStateOperationEnum.CheckOpen;
-            FileNfsStateResult? result = await SendAsync(request, false, cancellationToken).ConfigureAwait(false);
-            return result != null && result.Outcome == FileNfsStateOutcomeEnum.Done ? NfsStateOpenResult.Allowed : RefusedOpen(open, result);
+            FileNfsStateResult? result = null;
+            if (request != null)
+            {
+                request.Operation = FileNfsStateOperationEnum.CheckOpen;
+                result = await SendAsync(request, false, cancellationToken).ConfigureAwait(false);
+                if (result != null && result.Outcome == FileNfsStateOutcomeEnum.Done) return NfsStateOpenResult.Allowed;
+            }
+
+            // A refusal ends the OPEN here. An open that may go on is recorded when it is added.
+            WardenFileCall.StartedAt(ProtocolEnum.Nfs, "OPEN", started).End(file != null && result == null ? RequestOutcomeEnum.BackendError : RequestOutcomeEnum.ClientError);
+            return request == null ? Delayed(open) : RefusedOpen(open, result);
         }
 
         /// <inheritdoc />
@@ -304,13 +326,22 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// <inheritdoc />
         public Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken)
         {
-            return ChangeOpenAsync(openKey, open => open.Held = false);
+            return RecordAsync("CLOSE", async _ =>
+            {
+                await ChangeOpenAsync(openKey, open => open.Held = false).ConfigureAwait(false);
+                return true;
+            }, done => done);
         }
 
         /// <inheritdoc />
-        public async Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(lockRequest);
+            return RecordAsync("LOCK", unanswered => AcquireLockAsync(lockRequest, unanswered, cancellationToken), result => result.Granted);
+        }
+
+        private async Task<NfsStateLockResult> AcquireLockAsync(NfsStateLock lockRequest, StrongBox<bool> unanswered, CancellationToken cancellationToken)
+        {
             NfsStateLockEntry? entry = await RentAsync(lockRequest, true, cancellationToken).ConfigureAwait(false);
             if (entry == null) return NfsStateLockResult.LimitExceededResult;
             try
@@ -318,8 +349,12 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 await entry.Gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
                 try
                 {
-                    if (entry.Unsettled && !await SettleAsync(entry).ConfigureAwait(false)) return NfsStateLockResult.LimitExceededResult;
-                    if (entry.PrincipalKey == null && !await BindAsync(entry.ClientKey, entry.File.TenantId).ConfigureAwait(false)) return NfsStateLockResult.LimitExceededResult;
+                    if ((entry.Unsettled && !await SettleAsync(entry).ConfigureAwait(false)) || (entry.PrincipalKey == null && !await BindAsync(entry.ClientKey, entry.File.TenantId).ConfigureAwait(false)))
+                    {
+                        unanswered.Value = true;
+                        return NfsStateLockResult.LimitExceededResult;
+                    }
+
                     FileNfsStateRequest request = LockRequestOf(entry, FileNfsStateOperationEnum.AcquireLock);
                     request.Ranges = new List<FileStateRange> { RangeOf(lockRequest) };
                     request.Sequence = Interlocked.Increment(ref _Sequence);
@@ -328,6 +363,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                     if (result == null)
                     {
                         entry.Unsettled = true;
+                        unanswered.Value = true;
                         return NfsStateLockResult.LimitExceededResult;
                     }
 
@@ -359,9 +395,15 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         }
 
         /// <inheritdoc />
-        public async Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(lockRequest);
+            // A question, not a refusal: a held range is an answer.
+            return RecordAsync("LOCKT", unanswered => CheckLockAsync(lockRequest, unanswered, cancellationToken), _ => true);
+        }
+
+        private async Task<NfsStateLockResult> CheckLockAsync(NfsStateLock lockRequest, StrongBox<bool> unanswered, CancellationToken cancellationToken)
+        {
             NfsStateLockEntry? entry = await RentAsync(lockRequest, true, cancellationToken).ConfigureAwait(false);
             try
             {
@@ -371,6 +413,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                     FileNfsStateRequest request = LockRequestOf(entry, FileNfsStateOperationEnum.TestLock);
                     request.Ranges = new List<FileStateRange> { RangeOf(lockRequest) };
                     result = await SendAsync(request, false, cancellationToken).ConfigureAwait(false);
+                    unanswered.Value = result == null;
                 }
 
                 if (result != null && result.Outcome == FileNfsStateOutcomeEnum.Done) return NfsStateLockResult.GrantedResult;
@@ -384,9 +427,18 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         }
 
         /// <inheritdoc />
-        public async Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken)
+        public Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(lockRequest);
+            return RecordAsync("LOCKU", async _ =>
+            {
+                await UnlockAsync(lockRequest).ConfigureAwait(false);
+                return true;
+            }, done => done);
+        }
+
+        private async Task UnlockAsync(NfsStateLock lockRequest)
+        {
             // A kernel client repeats an unlock that ends in an error for ever, so this never throws.
             NfsStateLockEntry? entry = null;
             try
@@ -526,6 +578,25 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 Ranges = new List<FileStateRange> { new FileStateRange { Offset = offset, Length = length } }
             }, false, cancellationToken).ConfigureAwait(false);
             return result == null || result.Value;
+        }
+
+        // Record a call that OpenNFS makes here once per operation of a client. An operation without an answer from the nodes is their
+        // failure, not the client's.
+        private static async Task<T> RecordAsync<T>(string operation, Func<StrongBox<bool>, Task<T>> body, Func<T, bool> succeeded)
+        {
+            WardenFileCall call = WardenFileCall.Start(ProtocolEnum.Nfs, operation);
+            StrongBox<bool> unanswered = new StrongBox<bool>(false);
+            try
+            {
+                T result = await body(unanswered).ConfigureAwait(false);
+                call.End(unanswered.Value ? RequestOutcomeEnum.BackendError : succeeded(result) ? RequestOutcomeEnum.Success : RequestOutcomeEnum.ClientError);
+                return result;
+            }
+            catch (Exception ex)
+            {
+                call.End(ex is OperationCanceledException ? RequestOutcomeEnum.ClientError : WardenFileCall.OutcomeOf(ex), ex);
+                throw;
+            }
         }
 
         private async Task<bool> CanReclaimAsync(string fileKey, string identity, FileNfsStateRequest request, CancellationToken token)

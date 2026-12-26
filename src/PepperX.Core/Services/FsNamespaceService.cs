@@ -2,6 +2,7 @@ namespace PepperX.Core.Services
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
     using System.IO;
     using System.Text;
@@ -117,6 +118,7 @@ namespace PepperX.Core.Services
         public async Task<FsEntry> CreateAsync(string containerName, string path, FsCreateRequest request, CancellationToken token = default)
         {
             using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
+            using Activity? span = PepperXTelemetry.StartActivity("namespace.create");
             if (request == null) throw new ArgumentNullException(nameof(request));
             bool special = SpecialFiles.IsSpecial(request.Kind);
             if (request.Kind != FsEntryKindEnum.File && request.Kind != FsEntryKindEnum.Directory && request.Kind != FsEntryKindEnum.Symlink && !special)
@@ -162,6 +164,7 @@ namespace PepperX.Core.Services
         public async Task<FsEntry> LinkAsync(string containerName, string sourcePath, string targetPath, CancellationToken token = default)
         {
             using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
+            using Activity? span = PepperXTelemetry.StartActivity("namespace.link");
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             sourcePath = Trim(sourcePath);
             targetPath = Trim(targetPath);
@@ -198,6 +201,7 @@ namespace PepperX.Core.Services
         public async Task RemoveAsync(string containerName, string path, CancellationToken token = default)
         {
             using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
+            using Activity? span = PepperXTelemetry.StartActivity("namespace.remove");
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
@@ -224,6 +228,7 @@ namespace PepperX.Core.Services
         public async Task RemoveDirectoryAsync(string containerName, string path, CancellationToken token = default)
         {
             using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
+            using Activity? span = PepperXTelemetry.StartActivity("namespace.remove_directory");
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
             if (path.Length == 0) throw new ArgumentException("The root folder cannot be removed.");
@@ -252,6 +257,7 @@ namespace PepperX.Core.Services
         public async Task<FsEntry> RenameAsync(string containerName, string sourcePath, string targetPath, bool replace = false, CancellationToken token = default)
         {
             using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
+            using Activity? span = PepperXTelemetry.StartActivity("namespace.rename");
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             sourcePath = Trim(sourcePath);
             targetPath = Trim(targetPath);
@@ -362,6 +368,7 @@ namespace PepperX.Core.Services
         public async Task<Extent> SetAttributesAsync(string containerName, string path, PepperX.Core.Models.FileAttributes update, CancellationToken token = default)
         {
             using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
+            using Activity? span = PepperXTelemetry.StartActivity("namespace.set_attributes");
             if (update == null) throw new ArgumentNullException(nameof(update));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);
@@ -424,6 +431,7 @@ namespace PepperX.Core.Services
         /// <returns>The page.</returns>
         public async Task<EnumerationResult<FsEntry>> ReadDirectoryAsync(string containerName, string path, string? continuationToken = null, int maxResults = _DefaultPage, CancellationToken token = default)
         {
+            using Activity? span = PepperXTelemetry.StartActivity("namespace.read_directory");
             if (maxResults < 1 || maxResults > _MaxPage) throw new ArgumentOutOfRangeException(nameof(maxResults), "MaxResults must be from 1 to " + _MaxPage + ".");
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             path = Trim(path);

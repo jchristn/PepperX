@@ -1,6 +1,6 @@
 /**
- * The loops that drive background work (the job scheduler, the job monitor, the file handle leases): whether each one
- * still ticks, when it last did, and what failed.
+ * The loops a controller runs all the time (heartbeat, lease renewal, job scheduler, event delivery): whether each one
+ * still ticks, when it last did, and what failed. A loop with no period waits for events.
  */
 
 import React from 'react';
@@ -42,7 +42,9 @@ export default function LivenessCard({ loops, error = null, onRetry }) {
               render: (loop) => (
                 <span className="cell-stack">
                   <span className="mono">{loop.Name}</span>
-                  {loop.ExpectedIntervalMs > 0 ? <span className="cell-note">{t('jobs.liveness.expected', { duration: formatters.approximate(loop.ExpectedIntervalMs) })}</span> : null}
+                  <span className="cell-note">
+                    {loop.ExpectedIntervalMs > 0 ? t('jobs.liveness.expected', { duration: formatters.approximate(loop.ExpectedIntervalMs) }) : t('jobs.liveness.waits')}
+                  </span>
                 </span>
               ),
             },

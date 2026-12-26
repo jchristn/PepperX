@@ -163,8 +163,15 @@ credential may read the container. Warden learns of them from the nodes' object 
 - The first use of a credential in each `audit.credentialUsedIntervalSeconds` is audited. A sign-in with an SMB password is
   not audited, but shows in request history.
 - Request history has one entry per connection, with its operations and denials.
-- Metrics use `protocol="smb"` on `warden_requests_total` and the connection gauge, and calls to nodes count under `smb` and
-  `smb_frontend`.
+- Metrics use `protocol="smb"`: `warden_requests_total` by outcome, `warden_file_operation_duration_seconds` by operation and
+  outcome, `warden_request_duration_seconds` for the stages `authorize` and `backend`, and the connection gauge. Calls to nodes
+  count under the surface `smb`. A permission answered from the cache is not timed as `authorize`.
+- `LOCK` counts locks and unlocks, once here and once on the node that holds the state. A lock that waits or is refused because of
+  another client's lock is not counted: OpenCIFS decides that before Warden is asked. A lock the role does not allow is `denied`
+  here and does not reach a node.
+- Each operation has a span `smb <OPERATION>` that holds its node calls, except `LOCK`, whose node calls stand beside it. It names
+  no file, tenant, or user.
+- `PepperX.Warden - Protocols` in Grafana shows all of this. [TELEMETRY.md](TELEMETRY.md#nfs-and-smb) has the metrics of the nodes.
 
 ## Settings
 

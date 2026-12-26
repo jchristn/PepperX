@@ -15,6 +15,7 @@ and each tenant (`nfs.enabled`, the tenant administrator).
 - [Roles](#roles)
 - [Owners and mode bits](#owners-and-mode-bits)
 - [Locks](#locks)
+- [Audit, history, and telemetry](#audit-history-and-telemetry)
 - [Settings](#settings)
 - [Known gaps](#known-gaps)
 - [Testing](#testing)
@@ -132,6 +133,21 @@ NFSv4 clients have a lease. NFSv3 clients do not, so Warden releases a v3 client
 - it restarts and asks for a lock again;
 - it makes no call for `lockClientTimeoutSeconds`, and its host then does not answer three probes of TCP port 111. A refused
   connection is an answer. A host that never answered a probe, such as one whose firewall drops them, keeps its locks.
+
+## Audit, history, and telemetry
+
+- Refused calls and mounts are audited with `protocol` `Nfs`.
+- Request history has one entry per connection, with who called first, its calls, and its refusals. OpenNFS does not say when a
+  connection ends, so the entry is written after 5 minutes without a call, or when Warden stops. A connection that calls again
+  after that gets another entry. One whose caller was never accepted has status 401.
+- Metrics use `protocol="nfs"`: `warden_requests_total` by outcome, `warden_file_operation_duration_seconds` by operation and
+  outcome, `warden_request_duration_seconds` for the stages `authenticate`, `authorize`, and `backend`, and the connection gauge,
+  which counts connections that called in the last 5 minutes. Calls to nodes count under the surface `nfs`. A permission answered
+  from the cache is not timed as `authorize`.
+- `OPEN`, `CLOSE`, `LOCK`, `LOCKT`, and `LOCKU` are counted once here and once on the node that holds the state. A call that no
+  node answered is a `backend_error`. A lock the role does not allow is `denied` here and does not reach a node.
+- Each operation has a span `nfs <OPERATION>` that holds its node calls. It names no file, tenant, or user.
+- `PepperX.Warden - Protocols` in Grafana shows all of this. [TELEMETRY.md](TELEMETRY.md#nfs-and-smb) has the metrics of the nodes.
 
 ## Settings
 

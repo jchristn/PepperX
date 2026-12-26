@@ -17,6 +17,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.Settings;
     using Test.Shared.FileProtocols;
     using Touchstone.Core;
@@ -31,6 +32,7 @@ namespace Test.Shared.Suites.Warden
         private const string _NodeUser = "nodeuser";
         private const string _NodePassword = "a long password of a node";
         private const int _LeaseSeconds = 15;
+        private const uint _ReadOnly = 0x00120089U;
 
         /// <summary>
         /// Build the suite.
@@ -50,7 +52,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "KilledNode", "A killed node loses no lock or share mode of a Warden client, which goes on over the other node", KilledNodeAsync, null, durable),
                     new TestCaseDescriptor(_SuiteId, "NodesDown", "While no node answers, opens, locks, and reads are refused; closing and unlocking work", NodesDownAsync, null, durable),
                     new TestCaseDescriptor(_SuiteId, "LeaseLost", "A Warden whose lease ended closes its SMB connections, registers under a new name, and serves again", LeaseLostAsync, null, durable),
-                    new TestCaseDescriptor(_SuiteId, "Notifications", "A client that watches a folder hears of changes made over REST, by another connection, through another Warden, and at a node; clients of another tenant or without the right to read do not", NotificationsAsync, null, durable)
+                    new TestCaseDescriptor(_SuiteId, "Notifications", "A client that watches a folder hears of changes made over REST, by another connection, through another Warden, and at a node; clients of another tenant or without the right to read do not", NotificationsAsync, null, durable),
+                    new TestCaseDescriptor(_SuiteId, "RecordedOnce", "A lock, a refused lock, and an unlock through Warden are recorded once by Warden and once by the node, and the node's gauges count what Warden's clients hold", RecordedOnceAsync, null, durable)
                 });
         }
 
@@ -330,6 +333,51 @@ namespace Test.Shared.Suites.Warden
                 await Task.Delay(1500, ct).ConfigureAwait(false);
                 Check.Equal(before, watcher.Snapshot().Count, "a disabled credential hears nothing");
             }
+        }
+
+        private static async Task RecordedOnceAsync(CancellationToken ct)
+        {
+            await using (WardenSmbStateSetup s = await SetupAsync(ct).ConfigureAwait(false))
+            {
+                WardenHarness h = s.Fixture.Harness;
+                CredentialSecret viewer = await h.CredentialAsync(s.Tenant.Id, "viewer@smb-a.example", BuiltInRoles.Viewer, null, ct).ConfigureAwait(false);
+                using (WardenMetricCapture warden = new WardenMetricCapture())
+                using (TelemetryCapture node = new TelemetryCapture())
+                await using (SmbTestClient a = await s.FirstAsync(s.Editor, ct).ConfigureAwait(false))
+                await using (SmbTestClient b = await s.SecondAsync(s.Admin, ct).ConfigureAwait(false))
+                await using (SmbTestClient v = await s.FirstAsync(viewer, ct).ConfigureAwait(false))
+                {
+                    OpenCifsClientOpenHandle ha = await OpenAsync(a, SmbTestClient.ShareAll, ct).ConfigureAwait(false);
+                    OpenCifsClientOpenHandle hb = await OpenAsync(b, SmbTestClient.ShareAll, ct).ConfigureAwait(false);
+                    await a.Connection.LockAsync(ha, Lock(0, 5), ct).ConfigureAwait(false);
+                    await b.Connection.LockAsync(hb, Lock(5, 1), ct).ConfigureAwait(false);
+                    CheckLocks(warden, node, 2, "after two locks");
+                    await h.Nodes[1].Server.FileState!.PublishStatisticsAsync(ct).ConfigureAwait(false);
+                    Check.Equal(2.0, node.Observe("pepperx.files.opens", "pepperx.protocol", "smb"), "two opens");
+                    Check.Equal(2.0, node.Observe("pepperx.files.locks", "pepperx.protocol", "smb"), "two locks");
+
+                    await a.Connection.LockAsync(ha, new Smb2LockElement[] { new Smb2LockElement { Offset = 0, Length = 5, Flags = Smb2LockFlags.Unlock } }, ct).ConfigureAwait(false);
+                    CheckLocks(warden, node, 3, "an unlock counts too");
+                    await b.Connection.CloseAsync(hb, false, ct).ConfigureAwait(false);
+                    CheckLocks(warden, node, 3, "a lock that goes with its open does not");
+
+                    OpenCifsClientOpenHandle hv = await v.OpenAsync("k", _ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                    await WardenSmbFixture.RefusedAsync(() => v.Connection.LockAsync(hv, Lock(0, 1), ct), NtStatus.InvalidParameter, "a viewer's lock").ConfigureAwait(false);
+                    Check.Equal(1L, warden.Sum(WardenTelemetry.FileOperationDurationSeconds, "protocol=smb", "operation=LOCK", "outcome=denied"), "a refusal is Warden's");
+                    CheckLocks(warden, node, 3, "and does not reach a node");
+                    await a.Connection.CloseAsync(ha, false, ct).ConfigureAwait(false);
+                    await h.Nodes[0].Server.FileState!.PublishStatisticsAsync(ct).ConfigureAwait(false);
+                    Check.Equal(0.0, node.Observe("pepperx.files.opens", "pepperx.protocol", "smb"), "no open is left");
+                    Check.Equal(0.0, node.Observe("pepperx.files.locks", "pepperx.protocol", "smb"), "no lock is left");
+                    Check.Equal(warden.Sum(WardenTelemetry.RequestsTotal, "protocol=smb"), warden.Sum(WardenTelemetry.FileOperationDurationSeconds, "protocol=smb"), "each request has one duration");
+                }
+            }
+        }
+
+        private static void CheckLocks(WardenMetricCapture warden, TelemetryCapture node, int expected, string when)
+        {
+            Check.Equal((long)expected, warden.Sum(WardenTelemetry.FileOperationDurationSeconds, "protocol=smb", "operation=LOCK", "outcome=success"), "at Warden, " + when);
+            Check.Equal(expected, node.Of("pepperx.files.operation.duration").FindAll(m => m.Matches("pepperx.protocol", "smb", "pepperx.operation", "LOCK", "pepperx.status", "ok")).Count, "at the node, " + when);
         }
 
         private static async Task<FileNfsStateResult> NfsAsync(FileSystemApiService files, string instance, string token, FileNfsStateRequest request, FileNfsStateOperationEnum operation, int access, int deny, ulong offset, ulong length, CancellationToken ct)

@@ -234,7 +234,7 @@ file added over S3 without a refresh.
 Every controller with `Smb.Enabled` serves every share. Put them behind DNS or a TCP load balancer that keeps a client on
 one controller (SMB is one long TCP connection). Each listener registers an instance in the shared state store and renews
 it every third of `Files.LockLeaseSeconds`. When a controller dies its opens, locks, oplocks, and leases stay until that
-lease lapses, then another controller's janitor releases them, and clients reconnecting elsewhere can open the files.
+lease lapses, then the `cluster-cleanup` schedule releases them, and clients reconnecting elsewhere can open the files.
 Set `Smb.AccountKey` the same on every controller.
 
 ## Memory mode
@@ -302,8 +302,8 @@ or account is `404`; a taken name is `409 Conflict`; a share folder that is a fi
 | Warn | `SMB session from {client} refused: {reason}` (unknown account, no password, address not in the share's networks, guest access off, account not listed, encryption required) |
 | Warn | `Smb.AccountKey is not set, so SMB account secrets are encrypted with a key kept in the database. ...` (once, Durable mode, SMB on) |
 
-Analytics records SMB as its own protocol (`Smb`): per-command series (`CREATE`, `READ`, `WRITE`, `FLUSH`, `CLOSE`,
-`QUERY_INFO`, `SET_INFO`, `QUERY_DIRECTORY`, `DELETE`, `IOCTL`) with latency, bytes in and out, and status class, per
+Analytics records SMB as its own protocol (`Smb`): per-command series (`TREE_CONNECT`, `CREATE`, `READ`, `WRITE`, `FLUSH`,
+`CLOSE`, `LOCK`, `QUERY_INFO`, `SET_INFO`, `QUERY_DIRECTORY`, `DELETE`, `IOCTL`) with latency, bytes in and out, and status class, per
 container, and the open connection gauge. OpenTelemetry metrics and spans from the `OpenCIFS.Server` meter and activity
 source (connections, sessions, commands, storage calls) are exported with the controller's own when telemetry is on.
 

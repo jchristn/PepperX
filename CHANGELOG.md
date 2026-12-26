@@ -58,11 +58,18 @@ All notable changes to PepperX are documented here. The format follows
   whose root folder's attributes changed, deleted with the container.
 - **Migration 33 (folder times) adds a table and a function and moves no data**: `fs_folder_changes`, the last change of the names in
   a folder that has no key of its own, and `pepperx_fs_touch_folders`.
+- **Migration 35 (background work as jobs) adds a column and two indexes and moves no data**: `storage_jobs.rerun`, an index on `clones`
+  by source snapshot, and one on `extents` for files stored in pieces (built while the migration runs, so a large table takes time).
 - **Migration 38 (metadata objects and hard links of files) adds a column and an index, replaces two functions, and moves no data**:
   `extents.metadata_object` (null for existing rows), `ix_extents_linked`, `pepperx_fs_link`, and `pepperx_fs_unlink_name`.
 - **Migration 39 (names in any case) adds a function and moves no data**: `pepperx_fs_spelling`.
 - **Warden with NFS connects to the nodes' WebSocket port** (`backend.websocketsPort`) for object events. When a firewall closes it,
   NFS works as before and cached attributes last their full age.
+- **Work in progress during the upgrade.** A backup that the old version was taking has no job; it is marked `Failed` after
+  `Backups.StaleCreatingSeconds`, and a clone after `Snapshots.StaleJobSeconds`. A container that the old version was deleting is
+  still there with the objects it had left: delete it again. A restore that it was running left what it had restored until then,
+  and no record: restore again.
+- **A client that disconnects no longer stops a backup, a restore, or a container delete.** They are jobs: cancel the job instead.
 - **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
   `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
@@ -77,6 +84,20 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **All background work runs as jobs** (FP27, decision F27; [JOBS.md](docs/JOBS.md)). New kinds: `Backup`, `Restore`, `BackupDelete`,
+  `Clone`, `SnapshotDelete`, `ContainerDelete`, `TombstoneSweep`, `ShardDelete`, `Compaction`, `StorageHealth`, `ClusterCleanup`,
+  `HistoryPrune`, `MultipartExpiry`, `ExtentCleanup`, `UnreferencedFiles`, `BackupRetention`, `SnapshotSchedule`,
+  `SnapshotMaintenance`, `VersionRetention`, `ManifestPass`, `StructuredSnapshotPickup`, and `AnalyticsRetention`. When a controller
+  dies, another one finishes its work: a backup, a restore, a clone, or a container delete goes on from where it was. The routes, SDK
+  methods, and dashboard pages of these features are unchanged and read their progress from the job.
+- **Sixteen schedules** instead of the janitor's timer (FP27.4): `cluster-cleanup`, `history-prune`, `multipart-expiry`,
+  `extent-cleanup`, `tombstone-sweep`, `shard-delete`, `unreferenced-files`, `backup-retention`, `snapshot-maintenance`,
+  `version-retention`, `manifest-pass`, `structured-snapshot-pickup`, `compaction-scan`, `storage-health`, `analytics-retention`, and
+  `expiry-sweep`. Each runs once for the cluster and shows its last run, next run, and failures. A run that failed for good is
+  retried at the schedule's next turn; before, it kept the schedule from running again.
+- **Every hosted loop reports its health** (FP27.5): heartbeat, leases, event and message delivery, write-back, analytics, storage
+  node probes, and the others are in `GET /v1.0/admin/jobs/liveness`. A loop that waits for events has `ExpectedIntervalMs` 0.
+- **One query looks for due jobs** of every kind on each controller every `Jobs.PollMs`, instead of one per kind.
 - **NFS over TLS tested with a real certificate** (FP7.7): NFSv3, MOUNT, and NLM in the `NfsNode` suite, and v4.0, v4.1, and v4.2
   with the Linux kernel client (`tests/files/linux-nfs/run.sh --tls-ca`).
 - **Filesystem API rules** (FP6.7, [docs/FILESYSTEM_API.md](docs/FILESYSTEM_API.md)):
@@ -443,6 +464,16 @@ All notable changes to PepperX are documented here. The format follows
   `NfsRpcBindPort`, `NfsHostname`, and `NfsProxyProtocolHeaderTimeoutMs` (FP7.7).
 - **The NFS export editor has a folder picker**, and the NFS settings card edits the hostname and the PROXY header timeout and says how
   the file handle secret is set (FP7.7).
+- **NFS and SMB in telemetry** (FP14): operation durations by protocol, operation, and outcome; bytes, pieces, compaction, and
+  write-back metrics that show write amplification and its cause; opens, locks, conflicts, delegation recalls, grace periods, and
+  reclaims; spans for each operation with its namespace transaction and chunk I/O. Labels hold no paths, names, addresses, or users.
+- **Grafana dashboard `PepperX - Files`** and three alerts: the lock table keeps growing, a write-back buffer is nearly full, and NFS
+  grace periods follow one another. `PepperX.Warden - Protocols` shows NFS and SMB (FP14).
+- **Opens and locks through Warden in telemetry**: each is counted once by Warden and once by the node that holds it, and the nodes'
+  conflicts, reclaims, grace periods, and gauges include them (FP9.8, FP10.6, FP14).
+- **NFS and SMB as analytics protocols** in the C#, JavaScript, and Python SDKs and in the protocol filter of both dashboards (FP14).
+- **Warden counts and times NFS and SMB operations** (`warden_requests_total`, `warden_file_operation_duration_seconds`, stage
+  durations, spans), exports the OpenNFS and OpenCIFS meters, and writes one request history entry per NFS connection (FP14).
 
 ### Fixed
 
@@ -540,8 +571,15 @@ All notable changes to PepperX are documented here. The format follows
   entry's kind 3 becomes 1 and its target is cleared (migration 31), and in both modes the `inode/symlink` content type no longer
   carries over from the link. Changing a link's attributes or expiry keeps it a link.
 
+- **Analytics queries for SMB operations failed** because the operation registry was one protocol short, and the SDKs did not know the
+  protocols `Nfs` and `Smb` (FP14.1).
+- **NFS conflicts counted as server errors in analytics.** A refused lock or a full link count is now a client error (FP14.2).
+- **Warden's Grafana panels counted every node call as an error**, because they looked for an outcome that no call has (FP14.3).
+
 ### Documentation
 
+- **`docs/TELEMETRY.md`** has a section on NFS and SMB (metrics, spans, write amplification, and which numbers of the protocol
+  libraries to trust), and `docs/WARDEN_NFS.md` one on audit, history, and telemetry (FP14).
 - **`docs/NFS.md`**: enabling NFS, exports, mounting v3 and v4 (with and without rpcbind), squash and mode bits, COMMIT, locks and
   grace, filehandles, TLS, PROXY protocol, settings, Memory mode, and the known gaps from OpenNFS 0.3.1. `REST_API.md` gains an NFS
   exports section.

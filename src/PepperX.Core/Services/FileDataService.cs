@@ -9,6 +9,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -27,6 +28,11 @@ namespace PepperX.Core.Services
     public sealed partial class FileDataService : IDisposable
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
         /// This controller's write verifier (FP2.3): 16 hexadecimal digits derived from its node ID and boot instance ID. It
@@ -62,6 +68,7 @@ namespace PepperX.Core.Services
 
         #region Private-Members
 
+        private LivenessHandle? _Live = null;
         private readonly string _Header = "[FileDataService] ";
         private readonly IMetadataDatabaseDriver _Db;
         private readonly ObjectWriteService _Writes;
@@ -125,6 +132,7 @@ namespace PepperX.Core.Services
             ThrowIfDisposed();
             if (_AgeTimer != null) return;
             int interval = AgeCheckIntervalMs();
+            _Live = Liveness?.Register("files.write-back", "Commits written file data older than Files.WriteBackMaxAgeMs.", TimeSpan.FromMilliseconds(interval));
             _AgeTimer = new Timer(_ => AgeTick(), null, interval, interval);
         }
 
@@ -355,6 +363,7 @@ namespace PepperX.Core.Services
         {
             if (_Disposed) return;
             _AgeTimer?.Dispose();
+            _Live?.Dispose();
             _AgeTimer = null;
             try
             {
@@ -436,13 +445,18 @@ namespace PepperX.Core.Services
             if (bytes == 0) return null;
             RangeChange change = new RangeChange();
             change.Spans.AddRange(dirty.Ranges.ToSpans());
+            using Activity? span = PepperXTelemetry.StartActivity("files.commit");
+            span?.SetTag("pepperx.trigger", trigger);
+            span?.SetTag("pepperx.bytes", bytes);
             ContentCommitResult committed = await _Writes.CommitObjectAsync(dirty.ObjectId, change, CommitOptions(dirty), token).ConfigureAwait(false);
 
             Interlocked.Add(ref _BufferedBytes, -bytes);
             Interlocked.Increment(ref _Flushes);
             Interlocked.Add(ref _FlushedBytes, bytes);
             Interlocked.Add(ref _ExtentBytes, committed.DataBytesWritten);
-            FileDataTelemetry.RecordFlush(trigger);
+            FileDataTelemetry.RecordFlush(trigger, bytes);
+            FileDataTelemetry.RecordPieces(committed.PieceCount);
+            span?.SetTag("pepperx.pieces", committed.PieceCount);
             dirty.Ranges.Reset();
             dirty.OldestDirtyTimestamp = 0;
             dirty.ModifiedUtc = null;
@@ -534,9 +548,11 @@ namespace PepperX.Core.Services
                 try
                 {
                     await FlushAgedAsync(CancellationToken.None).ConfigureAwait(false);
+                    _Live?.Tick();
                 }
                 catch (Exception ex)
                 {
+                    _Live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "age flush pass failed: " + ex.Message);
                 }
                 finally
@@ -547,6 +563,7 @@ namespace PepperX.Core.Services
                     {
                         int interval = AgeCheckIntervalMs();
                         _AgeTimer?.Change(interval, interval);
+                        if (_Live != null) _Live.ExpectedInterval = TimeSpan.FromMilliseconds(interval);
                     }
                     catch (ObjectDisposedException)
                     {
@@ -572,13 +589,12 @@ namespace PepperX.Core.Services
                 if (age >= maxAge)
                 {
                     if (await TryFlushAsync(dirty, "age", token).ConfigureAwait(false)) flushed++;
+                    // Flushed, it has no age; still dirty (the flush failed), it is what the gauge must show.
+                    age = dirty.AgeMs;
                 }
-                else if (age > oldest)
-                {
-                    oldest = age;
-                }
+                if (age > oldest) oldest = age;
             }
-            FileDataTelemetry.SetWriteBack(Interlocked.Read(ref _BufferedBytes), oldest);
+            FileDataTelemetry.SetWriteBack(Interlocked.Read(ref _BufferedBytes), oldest, _Settings.Files.WriteBackMaxBytes);
             return flushed;
         }
 
@@ -596,6 +612,8 @@ namespace PepperX.Core.Services
             int committedLength = (int)Math.Max(0, committedEnd - start);
             if (committedLength > 0)
             {
+                using Activity? span = PepperXTelemetry.StartActivity("files.read");
+                span?.SetTag("pepperx.bytes", committedLength);
                 await using (ExtentPayloadStream stream = await _Content.OpenAsync(current, start, committedLength, true, token).ConfigureAwait(false))
                 {
                     int at = 0;

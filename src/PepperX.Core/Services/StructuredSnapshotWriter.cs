@@ -13,6 +13,8 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enums;
     using PepperX.Core.Helpers;
+    using PepperX.Core.Jobs;
+    using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -259,7 +261,7 @@ namespace PepperX.Core.Services
         private TimeSpan _PickupGrace;
         private int _PickupBatchSize = 100;
         private int _WriteConcurrency = 8;
-        private DateTime _LastPickupUtc = DateTime.MinValue;
+        private LivenessHandle? _Live = null;
         private Timer? _Timer;
         private int _Running;
         private long _Written;
@@ -303,11 +305,27 @@ namespace PepperX.Core.Services
         #region Public-Methods
 
         /// <summary>
-        /// Start the background timer that writes due dirty values and picks up stale ones.
+        /// Register the recurring pickup with a job host: values whose controller stopped before it wrote their storage copy. A
+        /// schedule enqueues one job for the cluster every <see cref="PickupInterval"/>.
         /// </summary>
-        public void Start()
+        /// <param name="jobs">Job host.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>
+        public void RegisterJobs(JobHostService jobs)
+        {
+            ArgumentNullException.ThrowIfNull(jobs);
+            jobs.RegisterOnce(new PassJobHandler(JobKinds.StructuredSnapshotPickup, "structured-snapshot-pickup", "Writes the storage copies of structured values that a stopped controller did not write.", "values",
+                _ => (int)Math.Ceiling(_PickupInterval.TotalSeconds), _ => true, async token => (long)await PickupStaleAsync(token).ConfigureAwait(false)));
+        }
+
+        /// <summary>
+        /// Start the background timer that writes the values this controller changed. They are known only in its memory, so this
+        /// stays a loop of its own.
+        /// </summary>
+        /// <param name="liveness">Registry that shows the loop, or null.</param>
+        public void Start(LivenessRegistry? liveness = null)
         {
             if (_Disposed) throw new ObjectDisposedException(nameof(StructuredSnapshotWriter));
+            _Live = liveness?.Register("snapshot.writer", "Writes the storage copies of structured values that this controller changed.", _TickInterval);
             _Timer = new Timer(_ => Tick(), null, _TickInterval, _TickInterval);
         }
 
@@ -606,6 +624,7 @@ namespace PepperX.Core.Services
             if (_Disposed) return;
             _Timer?.Dispose();
             _Timer = null;
+            _Live?.Dispose();
             _Disposed = true;
         }
 
@@ -662,14 +681,11 @@ namespace PepperX.Core.Services
                 {
                     await WriteDirtyAsync(DateTime.UtcNow - Delay, CancellationToken.None).ConfigureAwait(false);
                     WarnIfLagging();
-                    if (DateTime.UtcNow - _LastPickupUtc >= _PickupInterval)
-                    {
-                        _LastPickupUtc = DateTime.UtcNow;
-                        await PickupStaleAsync(CancellationToken.None).ConfigureAwait(false);
-                    }
+                    _Live?.Tick();
                 }
                 catch (Exception ex)
                 {
+                    _Live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "snapshot pass failed: " + ex.Message);
                 }
                 finally

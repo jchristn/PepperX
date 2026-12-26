@@ -11,6 +11,7 @@ namespace PepperX.Core.FileState
     using OpenCIFS.Server;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enums;
+    using PepperX.Core.Jobs;
     using SyslogLogging;
 
     /// <summary>
@@ -32,6 +33,11 @@ namespace PepperX.Core.FileState
     public sealed partial class PostgresqlCifsSharedStateStore : IClusterCifsStateStore
     {
         #region Public-Members
+
+        /// <summary>
+        /// Registry that shows this service's loops, or null. Set it before the service starts.
+        /// </summary>
+        public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <inheritdoc />
         public string NodeId { get; }
@@ -665,11 +671,16 @@ namespace PepperX.Core.FileState
         private async Task ListenLoopAsync(TaskCompletionSource<bool> listening)
         {
             CancellationToken token = _Stop.Token;
+            using LivenessHandle? live = Liveness?.RegisterWaiting("files.state-listener", "Hears of changed SMB opens and break requests on other controllers.");
             while (!token.IsCancellationRequested)
             {
                 try
                 {
-                    await _Events.ListenAsync(FileStateSql.Channel, OnNotification, () => listening.TrySetResult(true), token).ConfigureAwait(false);
+                    await _Events.ListenAsync(FileStateSql.Channel, OnNotification, () =>
+                    {
+                        live?.Tick();
+                        listening.TrySetResult(true);
+                    }, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -677,6 +688,7 @@ namespace PepperX.Core.FileState
                 }
                 catch (Exception ex) when (ex is NpgsqlException || ex is System.IO.IOException || ex is InvalidOperationException || ex is TimeoutException)
                 {
+                    live?.Fail(ex.Message);
                     _Logging?.Warn(_Header + "notification listener failed, reconnecting: " + ex.Message);
                 }
 

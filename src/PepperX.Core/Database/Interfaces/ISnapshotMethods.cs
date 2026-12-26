@@ -330,9 +330,11 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="id">Schedule.</param>
         /// <param name="expectedNextRunUtc">The next run that was read.</param>
         /// <param name="nextRunUtc">The run after it.</param>
+        /// <param name="job">The job that does the run. PostgreSQL creates it in the transaction that moves the next run on, so a
+        /// run is never lost; in Memory mode the caller creates it.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>True when this caller claimed the run.</returns>
-        Task<bool> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, CancellationToken token = default);
+        /// <returns>Null when another node claimed the run, otherwise the claim, with the job where this call created it.</returns>
+        Task<ReleasedDelete?> ClaimScheduleRunAsync(string id, DateTime expectedNextRunUtc, DateTime? nextRunUtc, JobCreate job, CancellationToken token = default);
 
         /// <summary>
         /// Record a run's outcome.
@@ -351,6 +353,25 @@ namespace PepperX.Core.Database.Interfaces
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
         Task CreateCloneAsync(CloneRecord clone, CancellationToken token = default);
+
+        /// <summary>
+        /// Insert a clone's record and the job that fills it, in one transaction.
+        /// </summary>
+        /// <param name="clone">Clone.</param>
+        /// <param name="job">Its job.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The job, or null when the store cannot create it (Memory mode: the caller creates it).</returns>
+        Task<JobCreateResult?> CreateCloneAsync(CloneRecord clone, JobCreate job, CancellationToken token = default);
+
+        /// <summary>
+        /// Delete a snapshot and enqueue the job that frees what it held, in one transaction. A snapshot that an open clone still
+        /// reads is refused, whichever controller copies it and even while none does.
+        /// </summary>
+        /// <param name="id">Snapshot identifier.</param>
+        /// <param name="job">The clean-up job.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The extents released and the job (null in Memory mode), or null when there is no such snapshot.</returns>
+        Task<ReleasedDelete?> DeleteAsync(string id, JobCreate job, CancellationToken token = default);
 
         /// <summary>
         /// Read a clone's record by the clone's container identifier, or null.

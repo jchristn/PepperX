@@ -1883,6 +1883,7 @@
       "Websocket": "WebSocket",
       "McpHttp": "MCP HTTP",
       "McpTcp": "MCP TCP",
+      "Nfs": "NFS",
       "Smb": "SMB"
     },
     "statusClass": {
@@ -3057,7 +3058,7 @@
   },
   "jobs": {
     "title": "Jobs",
-    "subtitle": "Background work on every controller: folder renames, deferred deletes, expiry sweeps, and the data protection jobs. What runs, what waits, what failed, the schedules that start jobs, and the loops that drive them.",
+    "subtitle": "Background work on every controller: backups, clones, deletes, folder renames, cleanup, and the data protection jobs. What runs, what waits, what failed, the schedules that start jobs, and the loops that drive them.",
     "storageLink": "Storage jobs",
     "refused": "Your role does not include managing background jobs. Ask a system administrator.",
     "unsupported": "This controller does not answer the jobs routes (/v1.0/admin/jobs). It runs an older version of PepperX.",
@@ -3065,6 +3066,28 @@
       "Rename": "Folder rename",
       "DeferredDelete": "Deferred delete",
       "ExpirySweep": "Expiry sweep",
+      "Backup": "Backup",
+      "Restore": "Restore",
+      "BackupDelete": "Backup delete",
+      "Clone": "Clone",
+      "SnapshotDelete": "Snapshot delete",
+      "ContainerDelete": "Container delete",
+      "TombstoneSweep": "Deleted data sweep",
+      "ShardDelete": "Shard delete",
+      "Compaction": "File compaction",
+      "StorageHealth": "Storage health check",
+      "ClusterCleanup": "Cluster cleanup",
+      "HistoryPrune": "Request history cleanup",
+      "MultipartExpiry": "Multipart upload expiry",
+      "ExtentCleanup": "Extent cleanup",
+      "UnreferencedFiles": "Unreferenced file check",
+      "BackupRetention": "Backup retention",
+      "SnapshotSchedule": "Scheduled snapshot",
+      "SnapshotMaintenance": "Snapshot maintenance",
+      "VersionRetention": "Version retention",
+      "ManifestPass": "Manifest writing",
+      "StructuredSnapshotPickup": "Structured value copies",
+      "AnalyticsRetention": "Analytics retention",
       "Repair": "Repair",
       "Drain": "Drain",
       "Reprotect": "Re-protect",
@@ -3074,7 +3097,16 @@
     "unit": {
       "keys": "keys",
       "objects": "objects",
-      "extents": "extents"
+      "extents": "extents",
+      "backups": "backups",
+      "files": "files",
+      "reads": "reads",
+      "records": "records",
+      "shards": "shards",
+      "snapshots": "snapshots",
+      "uploads": "uploads",
+      "values": "values",
+      "versions": "versions"
     },
     "summary": {
       "title": "Summary",
@@ -3100,7 +3132,7 @@
       "progress": "Progress",
       "cancelRequested": "Cancel requested",
       "noMatch": "No jobs match these filters.",
-      "empty": "No jobs yet. Jobs appear here when a controller renames a folder, deletes in the background, sweeps expired objects, or protects data.",
+      "empty": "No jobs yet. Jobs appear here when a controller backs up, clones, renames a folder, deletes in the background, cleans up, or protects data.",
       "actionsFor": "Actions for job {{id}}"
     },
     "detail": {
@@ -3189,7 +3221,7 @@
     },
     "liveness": {
       "title": "Liveness",
-      "help": "The loops that drive background work. A loop that stops ticking stalls the work it drives.",
+      "help": "The loops that this controller runs all the time. A loop that stops ticking stalls the work it does.",
       "name": "Loop",
       "state": "State",
       "states": {
@@ -3205,7 +3237,8 @@
       "ticks": "Ticks",
       "failures": "Failures",
       "lastError": "Last error",
-      "empty": "No loops are registered."
+      "empty": "No loops are registered.",
+      "waits": "Waits for events"
     }
   },
   "exports": {
