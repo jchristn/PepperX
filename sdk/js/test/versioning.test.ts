@@ -381,7 +381,8 @@ describe('versioning error classification', () => {
   it('names the Warden resource type and audit event', () => {
     const resource: WardenResourceType = 'objectVersion';
     const event: WardenAuditEventType = 'objectVersionDeleted';
-    expect([resource, event]).toEqual(['objectVersion', 'objectVersionDeleted']);
+    const snapshots: WardenResourceType[] = ['snapshot', 'snapshotContent'];
+    expect([resource, event, ...snapshots]).toEqual(['objectVersion', 'objectVersionDeleted', 'snapshot', 'snapshotContent']);
   });
 });
 

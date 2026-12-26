@@ -714,10 +714,11 @@ names rewritten in both directions.
 
 - **Permissions.** The resource type is `Snapshot`, scopable to one container, with `Create`, `Read`, `Delete`, and
   `Admin` (rollback, restore, and schedules). A clone also needs `Container:Create`, and a restore into another container
-  needs `Snapshot:Admin` there too. `TenantAdmin` and `ContainerAdmin` hold every snapshot operation; `Editor` and
-  `Viewer` hold none.
-- **NFS and SMB.** `.snapshot` and previous versions need `Snapshot:Read` beside what the live path needs, so an `Editor` or `Viewer`
-  does not see them. See [WARDEN_NFS.md](WARDEN_NFS.md#snapshots) and [WARDEN_SMB.md](WARDEN_SMB.md#previous-versions).
+  needs `Snapshot:Admin` there too. `TenantAdmin` and `ContainerAdmin` hold every snapshot operation. `Snapshot:Read`
+  shows which snapshots there are; what is inside one, and a clone from one, needs `SnapshotContent:Read`. `Editor` and `Viewer` hold
+  `Snapshot:Read` only, so they see snapshots and can do nothing with them.
+- **NFS and SMB.** `.snapshot` and previous versions need `SnapshotContent:Read` beside what the live path needs, so an `Editor` or `Viewer`
+  cannot open them. See [WARDEN_NFS.md](WARDEN_NFS.md#snapshots) and [WARDEN_SMB.md](WARDEN_SMB.md#previous-versions).
 - **Tenant scoping.** A tenant sees only its own containers' snapshots; another tenant's container or snapshot is `404`,
   and `GET /v1.0/snapshots` is narrowed to the tenant's containers. Lineage hides clones in other tenants.
 - **Clones are provisioned** like a container create, with a tenant-scoped backend name and quota accounting.

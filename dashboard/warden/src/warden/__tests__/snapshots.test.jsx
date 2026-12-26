@@ -242,6 +242,19 @@ describe('Snapshots page', () => {
     );
   });
 
+  it('shows a caller who may only see snapshots their details, and neither loads nor offers what is inside', async () => {
+    const client = stubClient();
+    renderPage({ client, mayDo: (resource, operation) => operation === 'Read' && (resource === 'Snapshot' || resource === 'Container') }, '/dashboard/data/snapshots?container=media');
+    fireEvent.click(await screen.findByText('nightly'));
+    const detail = await screen.findByRole('dialog');
+    expect(within(detail).getByText(t('warden.snapshots.objectsNotAllowed'))).toBeInTheDocument();
+    expect(client.listSnapshotObjects).not.toHaveBeenCalled();
+    for (const action of ['clone', 'restore', 'rollback', 'compare']) {
+      expect(within(detail).queryByRole('button', { name: t(`warden.snapshots.${action}`) })).not.toBeInTheDocument();
+    }
+    expect(within(detail).queryByRole('button', { name: t('common.delete') })).not.toBeInTheDocument();
+  });
+
   it('hides what the caller may not do', async () => {
     const client = stubClient();
     const mayDo = (resource, operation) => resource === 'Snapshot' && operation === 'Read';
@@ -871,7 +884,7 @@ describe('snapshot helpers and tables', () => {
     const item = NAV_ITEMS.find((entry) => entry.id === 'snapshots');
     expect(item.path).toBe('data/snapshots');
     expect(item.requires).toEqual({ resource: 'Snapshot', operation: 'Read' });
-    expect(RESOURCE_TYPES).toContain('Snapshot');
+    expect(RESOURCE_TYPES).toEqual(expect.arrayContaining(['Snapshot', 'SnapshotContent']));
     for (const event of ['snapshotCreated', 'snapshotDeleted', 'snapshotRolledBack', 'snapshotRestored', 'containerCloned']) expect(AUDIT_EVENTS).toContain(event);
   });
 });

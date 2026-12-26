@@ -105,7 +105,7 @@ Every operation is authorized against the container, and a refusal is audited wi
 | WRITE, COMMIT, SETATTR, RENAME, LOCK | `Object:Update` |
 | REMOVE, RMDIR, a RENAME onto an existing name | `Object:Delete` |
 | LOCKT, LOCKU, NLM TEST, UNLOCK, and CANCEL | `Object:Read` |
-| Anything in `.snapshot` | The above, and `Snapshot:Read` |
+| Anything in `.snapshot` | The above, and `SnapshotContent:Read` |
 
 An application on a client may see a write succeed and the refusal later: the kernel sends the data on `fsync` or
 `close`, and that call returns the error.
@@ -152,7 +152,7 @@ is still there loses it without being asked ([what it sees](REST_API.md#open-fil
 ## Snapshots
 
 Every folder has a hidden `.snapshot` with the container's snapshots, as on a node ([NFS.md](NFS.md#snapshots)). Warden checks the
-live folder first, as for any call, and then `Snapshot:Read` on the container. A caller without it is refused, and the refusal
+live folder first, as for any call, and then `SnapshotContent:Read` on the container. A caller without it is refused, and the refusal
 is audited: NFSv3 clients see `EACCES`, NFSv4 clients `ENOENT`, because OpenNFS answers a refused lookup as a missing name there. Of the built-in roles, `TenantAdmin` and `ContainerAdmin` have it; give others a custom role.
 
 A deleted snapshot answers `ESTALE` within about two seconds. Locking a file in a snapshot needs `Object:Update`, as on a live file.

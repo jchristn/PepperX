@@ -38,7 +38,8 @@ namespace PepperX.Warden.Core.Security
             ResourceTypeEnum.SearchIndex,
             ResourceTypeEnum.Backup,
             ResourceTypeEnum.Analytics,
-            ResourceTypeEnum.Snapshot
+            ResourceTypeEnum.Snapshot,
+            ResourceTypeEnum.SnapshotContent
         };
 
         /// <summary>
@@ -150,7 +151,7 @@ namespace PepperX.Warden.Core.Security
         public const string VersionDeleteRequestType = "ObjectVersionDelete";
 
         /// <summary>
-        /// The request type of a clone of a snapshot (<c>POST .../snapshots/{snapshot}/clone</c>): <c>Snapshot:Read</c>
+        /// The request type of a clone of a snapshot (<c>POST .../snapshots/{snapshot}/clone</c>): <c>SnapshotContent:Read</c>
         /// on the source, and <c>Container:Create</c> for the new container.
         /// </summary>
         public const string CloneFromSnapshotRequestType = "CloneFromSnapshot";
@@ -180,9 +181,9 @@ namespace PepperX.Warden.Core.Security
 
         /// <summary>
         /// What one read inside a RESP snapshot session (<c>PEPPERX.SNAPSHOT.SELECT</c>) needs on the snapshot's
-        /// container: <c>Snapshot:Read</c>. Never null.
+        /// container: <c>SnapshotContent:Read</c>. Never null.
         /// </summary>
-        public static OperationScope RespSnapshotRead { get; } = Authorized("Resp:SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+        public static OperationScope RespSnapshotRead { get; } = Authorized("Resp:SnapshotRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
 
         /// <summary>
         /// Request type of the filesystem API's rename (FP6).
@@ -200,7 +201,7 @@ namespace PepperX.Warden.Core.Security
         /// clone of the live container (<see cref="CloneFromContainerRequestType"/>), what they are without a snapshot.
         /// Never null.
         /// </summary>
-        public static OperationScope CloneFromSnapshot { get; } = Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+        public static OperationScope CloneFromSnapshot { get; } = Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
 
         #endregion
 
@@ -425,7 +426,7 @@ namespace PepperX.Warden.Core.Security
 
         /// <summary>
         /// The scope of an S3 request that names a snapshot (header <see cref="S3SnapshotHeader"/> or query
-        /// <see cref="S3SnapshotQuery"/>): for a read in <see cref="S3SnapshotReads"/>, <c>Snapshot:Read</c> on the bucket
+        /// <see cref="S3SnapshotQuery"/>): for a read in <see cref="S3SnapshotReads"/>, <c>SnapshotContent:Read</c> on the bucket
         /// with the original request type prefixed by <c>Snapshot</c> (<c>SnapshotGetObject</c>); for anything else the
         /// original scope (the caller refuses it with 405). A request naming no snapshot keeps its scope.
         /// </summary>
@@ -438,7 +439,7 @@ namespace PepperX.Warden.Core.Security
         {
             ArgumentNullException.ThrowIfNull(scope);
             if (!namesSnapshot || !scope.IsMapped || operation == null || !S3SnapshotReads.Contains(operation)) return scope;
-            return new OperationScope("Snapshot" + operation, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, scope.Gate, false, false, scope.ResourceParameter, true);
+            return new OperationScope("Snapshot" + operation, ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, scope.Gate, false, false, scope.ResourceParameter, true);
         }
 
         #endregion
@@ -793,20 +794,20 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", c + "/snapshots/enumerate", Authorized("SnapshotEnumerate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}", Authorized("SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("DELETE", c + "/snapshots/{snapshot}", Authorized("SnapshotDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container")));
-            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/objects", Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/objects/enumerate", Authorized("SnapshotObjectEnumerate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("HEAD", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectHead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object/metadata", Authorized("SnapshotObjectReadMetadata", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/objects", Authorized("SnapshotObjectList", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/objects/enumerate", Authorized("SnapshotObjectEnumerate", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("HEAD", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectHead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object/metadata", Authorized("SnapshotObjectReadMetadata", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
             // Snapshots as folders and files (FILE_PROTOCOLS_PLAN.md FP25); also what Warden's own NFS and SMB servers read.
-            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entry", Authorized("SnapshotFileRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entries", Authorized("SnapshotFileList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
-            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/data", Authorized("SnapshotFileDataRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entry", Authorized("SnapshotFileRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entries", Authorized("SnapshotFileList", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/data", Authorized("SnapshotFileDataRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/fs/objects/{id}/snapshots", Authorized("SnapshotFolderList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/rollback", Admin("SnapshotRollback", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/rollback/preview", Admin("SnapshotRollbackPreview", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/restore", Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
-            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/clone", Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/clone", Authorized(CloneFromSnapshotRequestType, ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/clone", Authorized(CloneFromContainerRequestType, ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container")));
             r.Add(new RouteTemplate("GET", c + "/clone", Authorized("CloneRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshot-space", Authorized("SnapshotSpaceRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
@@ -1101,8 +1102,8 @@ namespace PepperX.Warden.Core.Security
             d["SnapshotCreate"] = Authorized("SnapshotCreate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container");
             d["SnapshotList"] = Listing("SnapshotList", ResourceTypeEnum.Snapshot);
             d["SnapshotRead"] = Authorized("SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
-            d["SnapshotObjectList"] = Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
-            d["SnapshotObjectRead"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["SnapshotObjectList"] = Authorized("SnapshotObjectList", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
+            d["SnapshotObjectRead"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
             d["SnapshotDelete"] = Authorized("SnapshotDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container");
             d["SnapshotRestore"] = Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container");
             d["SnapshotSpace"] = Authorized("SnapshotSpaceRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
@@ -1125,7 +1126,7 @@ namespace PepperX.Warden.Core.Security
             Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
             d["MOUNT"] = Authorized("Nfs:MOUNT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
             // Everything under .snapshot, on top of the scope of the call itself (FP25).
-            d["SNAPSHOT"] = Authorized("Nfs:SNAPSHOT", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["SNAPSHOT"] = Authorized("Nfs:SNAPSHOT", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
             foreach (string read in new string[] { "GETATTR", "LOOKUP", "LOOKUPP", "READDIR", "READ", "READLINK", "GETOWNER", "LOCKT", "LOCKU" })
                 d[read] = Authorized("Nfs:" + read, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             foreach (string create in new string[] { "CREATE", "MKDIR", "SYMLINK", "LINK" })
@@ -1142,7 +1143,7 @@ namespace PepperX.Warden.Core.Security
             Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
             d["TREE_CONNECT"] = Authorized("Smb:TREE_CONNECT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
             // Previous versions, on top of the scope of the call itself (FP25).
-            d["SNAPSHOT"] = Authorized("Smb:SNAPSHOT", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["SNAPSHOT"] = Authorized("Smb:SNAPSHOT", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
             foreach (string read in new string[] { "CREATE:Open", "READ", "QUERY_DIRECTORY", "QUERY_INFO" })
                 d[read] = Authorized("Smb:" + read, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["CREATE:New"] = Authorized("Smb:CREATE:New", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");
@@ -1178,8 +1179,8 @@ namespace PepperX.Warden.Core.Security
             d["pepperx_snapshot_create"] = Authorized("SnapshotCreate", ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "container");
             d["pepperx_snapshot_list"] = Listing("SnapshotList", ResourceTypeEnum.Snapshot);
             d["pepperx_snapshot_read"] = Authorized("SnapshotRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
-            d["pepperx_snapshot_object_list"] = Authorized("SnapshotObjectList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
-            d["pepperx_snapshot_object_read"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["pepperx_snapshot_object_list"] = Authorized("SnapshotObjectList", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
+            d["pepperx_snapshot_object_read"] = Authorized("SnapshotObjectRead", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
             d["pepperx_snapshot_delete"] = Authorized("SnapshotDelete", ResourceTypeEnum.Snapshot, OperationTypeEnum.Delete, "container");
             d["pepperx_snapshot_restore"] = Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container");
             d["pepperx_snapshot_space"] = Authorized("SnapshotSpaceRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
@@ -1316,7 +1317,7 @@ namespace PepperX.Warden.Core.Security
 
             // A snapshot session (S6): the snapshot's container is the argument; every read inside the session needs
             // RespSnapshotRead on it, and writes are answered READONLY.
-            d["pepperx.snapshot.select"] = Authorized("Resp:PEPPERX.SNAPSHOT.SELECT", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
+            d["pepperx.snapshot.select"] = Authorized("Resp:PEPPERX.SNAPSHOT.SELECT", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "container");
 
             // WATCH reads keys.
             d["watch"] = Authorized("Resp:WATCH", ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");

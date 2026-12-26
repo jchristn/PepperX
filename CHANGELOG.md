@@ -30,6 +30,9 @@ All notable changes to PepperX are documented here. The format follows
   that rebuilds from a new manifest leaves those files out of the snapshot, as it did before.
 - **Never rebuild the storage of this version with 0.6.x.** A 0.6.x `rehydrate` does not read manifest segments, so it does not know files
   made of pieces, folders, links, or renames. Use the images of this version for `rehydrate`, `Repair` included.
+- **Reading what is inside a snapshot through Warden needs `SnapshotContent:Read`.** `Snapshot:Read` now only shows which snapshots there are. A
+  custom role that opens, downloads from, or clones snapshots needs the new permission; without it those requests are answered `403`.
+  `TenantAdmin` and `ContainerAdmin` have it. `Editor` and `Viewer` now see snapshots, and still cannot open them or do anything with them.
 - **`.snapshot` is a special name over NFS** (`Nfs.SnapshotDirectory`, on by default): NFS clients cannot create it. An existing file or
   folder of that name stays as it is.
 - **Upgrade every controller before relying on locks between NFS and SMB.** A controller of an earlier version does not check the
@@ -115,7 +118,7 @@ All notable changes to PepperX are documented here. The format follows
   - SMB: snapshots are previous versions, listed on request and opened with `@GMT-YYYY.MM.DD-HH.MM.SS` in the path. Opening one from
     Windows Explorer needs a later OpenCIFS ([docs/SMB.md](docs/SMB.md#previous-versions)).
   - Renamed folders keep their snapshots. Opens and locks in a snapshot never meet those of the live file.
-  - Through Warden both need `Snapshot:Read` beside the permission on the live path.
+  - Through Warden both need `SnapshotContent:Read` beside the permission on the live path.
   - Settings `Nfs.SnapshotDirectory` and `Smb.PreviousVersions` (live; in the API, SDKs, and dashboard), and
     `DataPlane.Nfs.SnapshotDirectory` and `DataPlane.Smb.PreviousVersions` for Warden.
 - **Snapshots as folders and files over REST** (FP25): `GET .../snapshots/{snapshot}/fs/entry`, `/entries`, and `/data`, and

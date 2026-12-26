@@ -7824,7 +7824,7 @@
                 }
               ]
             },
-            "description": "`Snapshot:Read`. Records in key order; `includeVersions` adds noncurrent versions and delete markers.",
+            "description": "`SnapshotContent:Read`. Records in key order; `includeVersions` adds noncurrent versions and delete markers.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -7876,7 +7876,7 @@
                 }
               ]
             },
-            "description": "`Snapshot:Read`. The payload as the snapshot holds it, with `x-pepperx-snapshot`.",
+            "description": "`SnapshotContent:Read`. The payload as the snapshot holds it, with `x-pepperx-snapshot`.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -7929,7 +7929,7 @@
                 }
               ]
             },
-            "description": "`Snapshot:Read`. The record without the payload.",
+            "description": "`SnapshotContent:Read`. The record without the payload.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -8309,7 +8309,7 @@
                 "clone"
               ]
             },
-            "description": "`Snapshot:Read` on the source and `Container:Create`. Warden provisions the new container in the caller's tenant; with `Wait` the answer is `201` once the copy finishes. Audited as `ContainerCloned`.",
+            "description": "`SnapshotContent:Read` on the source and `Container:Create`. Warden provisions the new container in the caller's tenant; with `Wait` the answer is `201` once the copy finishes. Audited as `ContainerCloned`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"Name\": \"pm-clone-{{runId}}\",\n  \"Wait\": true\n}",

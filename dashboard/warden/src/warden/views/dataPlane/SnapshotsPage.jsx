@@ -11,7 +11,7 @@
  *
  * A controller that does not support snapshots answers every snapshot route `409 NotSupportedInMode`, and the page shows
  * that answer, code and message, as the Backups page does. Actions the
- * caller's effective permissions do not allow (`Snapshot:Create`, `Delete`, `Admin`; `Container:Create` for clones)
+ * caller's effective permissions do not allow (`Snapshot:Create`, `Delete`, `Admin`; `SnapshotContent:Read` to open one; `Container:Create` for clones)
  * are hidden; the server decides either way.
  */
 
@@ -131,7 +131,8 @@ function useSnapshotPermissions() {
     create: allowed('Snapshot', 'Create'),
     delete: allowed('Snapshot', 'Delete'),
     admin: allowed('Snapshot', 'Admin'),
-    clone: allowed('Snapshot', 'Read') && allowed('Container', 'Create'),
+    browse: allowed('SnapshotContent', 'Read'),
+    clone: allowed('SnapshotContent', 'Read') && allowed('Container', 'Create'),
     lineage: allowed('Container', 'Read'),
     deleteContainer: allowed('Container', 'Delete'),
     cloneLive: allowed('Snapshot', 'Create') && allowed('Container', 'Create'),

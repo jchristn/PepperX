@@ -154,7 +154,7 @@ and otherwise renders the PepperX view with that client.
   (`SnapshotParts.jsx`, `POST .../rollback/preview`), and the schedule form previews the next run (`POST .../preview`).
   Adding a schedule sends `CreateOnly`, so it never replaces one. The calls are on `WardenDataClient`. On a Memory-mode
   node the page asks `GET /v1.0/snapshots` first and shows the
-  node's `409 NotSupportedInMode` answer, as Backups does. The tab is gated on `Snapshot:Read`, and actions the
+  node's `409 NotSupportedInMode` answer, as Backups does. The tab is gated on `Snapshot:Read`, the objects in a snapshot on `SnapshotContent:Read`, and actions the
   caller's permissions do not allow are hidden. Tests: `src/warden/__tests__/snapshots.test.jsx`.
 - Analytics: the copied `AnalyticsView` at `/dashboard/analytics/:tab`. A tenant principal gets Protocols, Throughput,
   Latency, Errors, and Hotspots; its catalog is built by `WardenDataClient.analyticsCatalog` from its own containers

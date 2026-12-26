@@ -1606,7 +1606,8 @@ Log:
 - 2026-12-25: Decided: `.snapshot` is reachable by name in every folder and never listed; a real `.snapshot` made by another
   protocol wins; the mode bits recorded in the snapshot apply inside it; a snapshot file's opens and locks never meet the live
   file's; a deleted snapshot answers STALE (NFS) or `STATUS_FILE_CLOSED` (SMB). Through Warden a caller needs what the live
-  path needs and `Snapshot:Read`, which the built-in Editor and Viewer roles do not have.
+  path needs and ~~`Snapshot:Read`~~ `SnapshotContent:Read`, which the built-in Editor and Viewer roles do not have. (2026-12-26, decided by the
+  maintainer: both roles see snapshots and clones, `Snapshot:Read`, and can do nothing with them.)
 - 2026-12-25: Real clients (`tests/files/snapshots`): 132 passed and 3 known library gaps on each of a Memory and a Durable node;
   through Warden NFS 73 and SMB 81. The new SDK methods have not run against a live node (FP23).
 

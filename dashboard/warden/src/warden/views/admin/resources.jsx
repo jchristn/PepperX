@@ -25,7 +25,7 @@ import { PROTOCOLS } from '../RequestHistoryView.jsx';
 
 export const RESOURCE_TYPES = [
   'All', 'Account', 'Tenant', 'Admin', 'User', 'Credential', 'Session', 'Role', 'Permission', 'Assignment', 'Audit',
-  'Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Script', 'Backup', 'Snapshot', 'Analytics', 'RequestHistory', 'Node', 'Proxy', 'Settings',
+  'Container', 'Object', 'ObjectVersion', 'SearchIndex', 'Channel', 'Script', 'Backup', 'Snapshot', 'SnapshotContent', 'Analytics', 'RequestHistory', 'Node', 'Proxy', 'Settings',
 ];
 export const OPERATION_TYPES = ['All', 'Create', 'Read', 'Write', 'Update', 'Delete', 'Execute', 'Admin'];
 export const AUTH_MODES = ['DirectHeader', 'SignedRequest', 'SessionExchange', 'Hybrid'];

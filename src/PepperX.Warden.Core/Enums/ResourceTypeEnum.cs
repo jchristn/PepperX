@@ -127,11 +127,18 @@ namespace PepperX.Warden.Core.Enums
 
         /// <summary>
         /// Snapshots of a container, and clones made from them (<c>archive/SNAPSHOTS_AND_CLONES_PLAN.md</c> SN13). Scopable to
-        /// the container the snapshot was taken of. <c>Read</c> lists and reads snapshots and their objects (and clones
-        /// from one, with <c>Container:Create</c>), <c>Create</c> takes one (and clones a container as it is now),
+        /// the container the snapshot was taken of. <c>Read</c> shows which snapshots there are: lists, details, space, and
+        /// schedules, but nothing inside a snapshot (<see cref="SnapshotContent"/>). <c>Create</c> takes one (and clones a container as it is now),
         /// <c>Delete</c> removes one, and <c>Admin</c> rolls a container back, restores from a snapshot, and changes
         /// snapshot schedules.
         /// </summary>
-        Snapshot
+        Snapshot,
+
+        /// <summary>
+        /// What is inside a snapshot. Scopable to the container the snapshot was taken of. <c>Read</c> lists and reads its
+        /// objects, folders, and files on every protocol (<c>.snapshot</c> over NFS and previous versions over SMB too), and
+        /// makes a clone from it, with <c>Container:Create</c>. The other operations have no meaning here.
+        /// </summary>
+        SnapshotContent
     }
 }

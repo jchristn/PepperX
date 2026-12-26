@@ -243,7 +243,7 @@ export function SnapshotDetailModal({ snapshot, containerState, showContainerId 
   }, [snapshot, client]);
 
   useEffect(() => {
-    if (!id || record?.State !== 'Ready') return undefined;
+    if (!id || !permissions.browse || record?.State !== 'Ready') return undefined;
     let alive = true;
     setObjectsLoading(true);
     setObjectsError(null);
@@ -255,7 +255,7 @@ export function SnapshotDetailModal({ snapshot, containerState, showContainerId 
     return () => {
       alive = false;
     };
-  }, [client, id, containerName, record?.State, currentToken, appliedPrefix, includeVersions]);
+  }, [client, id, containerName, permissions.browse, record?.State, currentToken, appliedPrefix, includeVersions]);
 
   const download = async (item) => {
     try {
@@ -366,7 +366,9 @@ export function SnapshotDetailModal({ snapshot, containerState, showContainerId 
       {record.Error ? <p className="field-error">{record.Error}</p> : null}
 
       <h3 className="detail-heading">{t('warden.snapshots.objectsTitle')}</h3>
-      {!ready ? (
+      {!permissions.browse ? (
+        <p className="muted">{t('warden.snapshots.objectsNotAllowed')}</p>
+      ) : !ready ? (
         <p className="muted">{t('warden.snapshots.objectsNotReady')}</p>
       ) : (
         <>

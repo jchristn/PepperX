@@ -101,7 +101,7 @@ namespace Test.Shared.Suites.Warden
         private static Task ScopeMapAsync()
         {
             Expect("MOUNT", ResourceTypeEnum.Container, OperationTypeEnum.Read);
-            Expect("SNAPSHOT", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read);
+            Expect("SNAPSHOT", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read);
             foreach (string op in new[] { "GETATTR", "LOOKUP", "LOOKUPP", "READDIR", "READ", "READLINK", "GETOWNER", "LOCKT", "LOCKU" }) Expect(op, ResourceTypeEnum.Object, OperationTypeEnum.Read);
             foreach (string op in new[] { "CREATE", "MKDIR", "SYMLINK", "LINK" }) Expect(op, ResourceTypeEnum.Object, OperationTypeEnum.Create);
             foreach (string op in new[] { "WRITE", "COMMIT", "SETATTR", "SETOWNER", "RENAME", "LOCK" }) Expect(op, ResourceTypeEnum.Object, OperationTypeEnum.Update);

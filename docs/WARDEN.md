@@ -425,7 +425,8 @@ Warden uses the identity resource types from `AUTHENTICATION.md` (`Account`, `Te
 | `Channel` | Pub/sub publish and subscribe, WebSocket subscriptions | No, tenant-wide |
 | `Script` | Lua scripts and functions over RESP, REST, and WebSockets, when scripting is enabled ([Scripts and functions](#scripts-and-functions)) | No, tenant-wide |
 | `Backup` | Container backups and restores | Yes |
-| `Snapshot` | Container snapshots, their objects, rollback, restore, clones, and snapshot schedules ([Snapshots and clones](#snapshots-and-clones)) | Yes |
+| `Snapshot` | Which snapshots a container has (`Read`), taking, deleting, rollback, restore, and schedules ([Snapshots and clones](#snapshots-and-clones)) | Yes |
+| `SnapshotContent` | `Read`: what is inside a snapshot, on every protocol, and clones made from it | Yes |
 | `Analytics` | Per-container analytics and top keys | Yes |
 | `RequestHistory` | Warden's request history | No |
 | `Node` | PepperX controller administration (system administrators only) | No |
@@ -446,8 +447,8 @@ plus the lowercase name, such as `rol_builtin_editor`), so every tenant can assi
 | `SecurityAdmin` | Tenant scope | `Admin` on users, credentials, sessions, roles, permissions, assignments, audit, and the tenant; `Read` on those plus request history |
 | `Auditor` | Tenant scope | `Read` on users, credentials, sessions, roles, permissions, assignments, audit, the tenant, and request history |
 | `ContainerAdmin` | One container | Every operation on the container, its objects and object versions, search indexes, backups, snapshots, and analytics |
-| `Editor` | One container | `Read`, `Write`, and `Delete` on objects, search indexes, channels, and scripts; `Read` on the container |
-| `Viewer` | One container | `Read` on the container, its objects, search indexes, channels, and scripts |
+| `Editor` | One container | `Read`, `Write`, and `Delete` on objects, search indexes, channels, and scripts; `Read` on the container and on `Snapshot` |
+| `Viewer` | One container | `Read` on the container, its objects, search indexes, channels, and scripts, and on `Snapshot` |
 | `TenantMember` | Tenant scope | `Read` on the tenant record |
 | `Custom` | Template | None |
 
@@ -505,8 +506,11 @@ Warden serves the controller's snapshot routes on the REST data port with the sa
 names in paths, bodies, and responses are the tenant's frontend names, rewritten in both directions as on every other
 route. The resource type is `Snapshot`, scopable to one container like `Backup`; a clone also needs `Container:Create`.
 Of the built-in roles, `TenantAdmin` holds every snapshot operation through `All`, and `ContainerAdmin` holds every
-snapshot operation on its container. `Editor` and `Viewer` hold none, so they are answered `403` and the dashboard shows them
-no snapshots: to let someone read snapshots, or take them, assign a custom role with `Snapshot:Read` or `Snapshot:Create`.
+snapshot operation on its container. `Editor` and `Viewer` hold `Snapshot:Read` only: they
+see which snapshots and clones there are, with details, space, and schedules, and can do nothing with them. Listing or reading what is
+inside a snapshot needs `SnapshotContent:Read`, on every protocol, and so does a clone from one. To let someone open snapshots, or
+take them, assign a custom role with `SnapshotContent:Read` or `Snapshot:Create`. A clone is a container like any other once it is
+made: a role assigned to it, or to the whole tenant, applies to it.
 
 | Route | Request type | Needs |
 |---|---|---|
@@ -515,19 +519,19 @@ no snapshots: to let someone read snapshots, or take them, assign a custom role 
 | `POST /v1.0/containers/{c}/snapshots/enumerate` | `SnapshotEnumerate` | `Snapshot:Read`; `MaxResults` is capped as on the GET form |
 | `GET /v1.0/containers/{c}/snapshots/{s}` | `SnapshotRead` | `Snapshot:Read` |
 | `DELETE /v1.0/containers/{c}/snapshots/{s}` | `SnapshotDelete` | `Snapshot:Delete` |
-| `GET /v1.0/containers/{c}/snapshots/{s}/objects` | `SnapshotObjectList` | `Snapshot:Read` |
-| `POST /v1.0/containers/{c}/snapshots/{s}/objects/enumerate` | `SnapshotObjectEnumerate` | `Snapshot:Read` |
-| `GET /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectRead` | `Snapshot:Read` |
-| `HEAD /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectHead` | `Snapshot:Read` |
-| `GET /v1.0/containers/{c}/snapshots/{s}/object/metadata?key=` | `SnapshotObjectReadMetadata` | `Snapshot:Read` |
-| `GET /v1.0/containers/{c}/snapshots/{s}/fs/entry` | `SnapshotFileRead` | `Snapshot:Read` |
-| `GET /v1.0/containers/{c}/snapshots/{s}/fs/entries` | `SnapshotFileList` | `Snapshot:Read` |
-| `GET /v1.0/containers/{c}/snapshots/{s}/fs/data` | `SnapshotFileDataRead` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/objects` | `SnapshotObjectList` | `SnapshotContent:Read` |
+| `POST /v1.0/containers/{c}/snapshots/{s}/objects/enumerate` | `SnapshotObjectEnumerate` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectRead` | `SnapshotContent:Read` |
+| `HEAD /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectHead` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/object/metadata?key=` | `SnapshotObjectReadMetadata` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/fs/entry` | `SnapshotFileRead` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/fs/entries` | `SnapshotFileList` | `SnapshotContent:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/fs/data` | `SnapshotFileDataRead` | `SnapshotContent:Read` |
 | `GET /v1.0/containers/{c}/fs/objects/{id}/snapshots` | `SnapshotFolderList` | `Snapshot:Read` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` | `SnapshotRollback` | `Snapshot:Admin` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/rollback/preview` | `SnapshotRollbackPreview` | `Snapshot:Admin` (it names live keys) |
 | `POST /v1.0/containers/{c}/snapshots/{s}/restore` | `SnapshotRestore` | `Snapshot:Admin` on the container, and on `TargetContainer` when the body names one |
-| `POST /v1.0/containers/{c}/snapshots/{s}/clone` | `CloneFromSnapshot` | `Snapshot:Read` on the container and `Container:Create` |
+| `POST /v1.0/containers/{c}/snapshots/{s}/clone` | `CloneFromSnapshot` | `SnapshotContent:Read` on the container and `Container:Create` |
 | `POST /v1.0/containers/{c}/clone` | `CloneFromContainer` | `Snapshot:Create` on the container and `Container:Create` |
 | `GET /v1.0/containers/{c}/clone` | `CloneRead` | `Container:Read` |
 | `GET /v1.0/containers/{c}/snapshot-space` | `SnapshotSpaceRead` | `Snapshot:Read` |
@@ -585,23 +589,25 @@ other data-plane denial. Reads are in request history only.
 |---|---|---|
 | WebSockets | `SnapshotCreate` (envelope `Container`, body as the REST create) | `Snapshot:Create` |
 | WebSockets | `SnapshotList`: with `Container`, that container's snapshots; without, the tenant's snapshots, narrowed as `GET /v1.0/snapshots` is | `Snapshot:Read` |
-| WebSockets | `SnapshotRead`, `SnapshotObjectList`, `SnapshotObjectRead` (envelope field `Snapshot` names the snapshot), `SnapshotSpace`, `SnapshotScheduleList`, `SnapshotScheduleRead` | `Snapshot:Read` |
+| WebSockets | `SnapshotRead`, `SnapshotSpace`, `SnapshotScheduleList`, `SnapshotScheduleRead` (envelope field `Snapshot` names the snapshot) | `Snapshot:Read` |
+| WebSockets | `SnapshotObjectList`, `SnapshotObjectRead` | `SnapshotContent:Read` |
 | WebSockets | `SnapshotDelete` | `Snapshot:Delete` |
 | WebSockets | `SnapshotRestore` (a `TargetContainer` that does not exist is created in the tenant) | `Snapshot:Admin`, and `Container:Create` to create the target |
-| WebSockets | `CloneCreate` with the envelope's `Snapshot`; without it | `Snapshot:Read`; `Snapshot:Create`. Both need `Container:Create` for the new container |
+| WebSockets | `CloneCreate` with the envelope's `Snapshot`; without it | `SnapshotContent:Read`; `Snapshot:Create`. Both need `Container:Create` for the new container |
 | WebSockets | `CloneRead`, `ContainerLineage` | `Container:Read` |
 | MCP | `pepperx_snapshot_create` | `Snapshot:Create` |
-| MCP | `pepperx_snapshot_list`, `pepperx_snapshot_read`, `pepperx_snapshot_object_list`, `pepperx_snapshot_object_read`, `pepperx_snapshot_space`, `pepperx_snapshot_schedule_list`, `pepperx_snapshot_schedule_read` | `Snapshot:Read` |
+| MCP | `pepperx_snapshot_list`, `pepperx_snapshot_read`, `pepperx_snapshot_space`, `pepperx_snapshot_schedule_list`, `pepperx_snapshot_schedule_read` | `Snapshot:Read` |
+| MCP | `pepperx_snapshot_object_list`, `pepperx_snapshot_object_read` | `SnapshotContent:Read` |
 | MCP | `pepperx_snapshot_delete`, `pepperx_snapshot_restore`, `pepperx_clone_create`, `pepperx_clone_read`, `pepperx_container_lineage` | As the WebSocket operations of the same names |
-| S3 | `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2` with the header `x-pepperx-snapshot` or the query parameter `?snapshot=` | `Snapshot:Read` on the bucket (request types `SnapshotGetObject` and so on) |
+| S3 | `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2` with the header `x-pepperx-snapshot` or the query parameter `?snapshot=` | `SnapshotContent:Read` on the bucket (request types `SnapshotGetObject` and so on) |
 | S3 | Any other operation that names a snapshot | Authorized as without the snapshot; the controller refuses it with `405` |
-| RESP | `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>` | `Snapshot:Read` on the container |
+| RESP | `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>` | `SnapshotContent:Read` on the container |
 
 WebSocket and MCP creates, deletes, restores, and clones are audited like their REST routes. WebSocket creates and
 deletes also update `snapshotownership`; snapshots taken over MCP are recorded when their container is deleted. Warden provisions a clone's container itself, on every protocol. Over RESP,
 `PEPPERX.SNAPSHOT.SELECT` names the tenant's container (or one it deleted whose snapshots it still owns; the select never
 creates a container); after it, reads on the connection come from the snapshot, and
-each needs `Snapshot:Read` on that container. Writes answer `READONLY`; `MULTI`, `WATCH`, and scripts are refused.
+each needs `SnapshotContent:Read` on that container. Writes answer `READONLY`; `MULTI`, `WATCH`, and scripts are refused.
 `PEPPERX.SNAPSHOT.SELECT NONE`, `SELECT`, `PEPPERX.SELECT`, or `RESET` returns the connection to live data.
 
 ### Scripts and functions

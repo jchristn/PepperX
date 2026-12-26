@@ -59,7 +59,7 @@ namespace PepperX.Sdk.Warden
         public int? NodeConnections { get; set; } = null;
 
         /// <summary>
-        /// Whether snapshots are offered as previous versions, to callers with <c>Snapshot:Read</c> (default true), or null.
+        /// Whether snapshots are offered as previous versions, to callers with <c>SnapshotContent:Read</c> (default true), or null.
         /// </summary>
         public bool? PreviousVersions { get; set; } = null;
 

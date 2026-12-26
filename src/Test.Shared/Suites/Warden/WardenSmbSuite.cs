@@ -59,7 +59,7 @@ namespace Test.Shared.Suites.Warden
         {
             Row("TREE_CONNECT", ResourceTypeEnum.Container, OperationTypeEnum.Read);
             foreach (string name in new[] { "CREATE:Open", "READ", "QUERY_DIRECTORY", "QUERY_INFO" }) Row(name, ResourceTypeEnum.Object, OperationTypeEnum.Read);
-            Row("SNAPSHOT", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read);
+            Row("SNAPSHOT", ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read);
             Row("CREATE:New", ResourceTypeEnum.Object, OperationTypeEnum.Create);
             foreach (string name in new[] { "CREATE:Write", "CREATE:Share", "WRITE", "FLUSH", "LOCK", "SET_INFO", "SET_INFO:Rename" }) Row(name, ResourceTypeEnum.Object, OperationTypeEnum.Update);
             foreach (string name in new[] { "SET_INFO:Delete", "SET_INFO:Replace" }) Row(name, ResourceTypeEnum.Object, OperationTypeEnum.Delete);
