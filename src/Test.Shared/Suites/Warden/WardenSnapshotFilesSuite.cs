@@ -332,11 +332,13 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(OpenNfsV40Status.Ok, await writer.CloseAsync(live, held.State!, ct).ConfigureAwait(false), "CLOSE");
                 Check.Equal(OpenNfsV40Status.Ok, await reader.CloseAsync(old, read.State!, ct).ConfigureAwait(false), "CLOSE of the version");
 
-                // A snapshot that goes under a lock takes nothing with it: the unlock still works.
+                // OpenNFS finds the file before it unlocks, so a lock on a snapshot that went ends with its client, as on a removed file.
                 Check.Equal(OpenNfsNlmV4Status.Granted, await lb.LockAsync(old, "host-b", 1, 0, 5, true, false, ct).ConfigureAwait(false), "a lock before the snapshot goes");
                 await SendAsync(h, admin, HttpMethod.Delete, "/open/snapshots/" + snapshot, null, 204, ct).ConfigureAwait(false);
                 await Task.Delay((2 * SnapshotTreeService.FolderCacheMs) + 200, ct).ConfigureAwait(false);
-                Check.Equal(OpenNfsNlmV4Status.Granted, await lb.UnlockAsync(old, "host-b", 1, 0, 5, ct).ConfigureAwait(false), "unlock after it went");
+                Check.Equal(OpenNfsNlmV4Status.StaleFileHandle, await lb.UnlockAsync(old, "host-b", 1, 0, 5, ct).ConfigureAwait(false), "unlock after it went");
+                Check.Equal(OpenNfsNlmV4Status.Granted, await lb.LockAsync(live, "host-b", 1, 0, 5, true, false, 99, ct).ConfigureAwait(false), "a lock of the client after a restart, which lets go of what it held");
+                Check.Equal(OpenNfsNlmV4Status.Granted, await lb.UnlockAsync(live, "host-b", 1, 0, 5, ct).ConfigureAwait(false), "its unlock");
                 Check.Equal(0, h.Server.Nfs!.StateCount, "Warden holds nothing");
                 FileStateStatistics left = await h.Nodes[0].Server.FileState!.Nfs.ReadStatisticsAsync(DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
                 Check.Equal("0 opens, 0 locks", left.Opens + " opens, " + left.Locks + " locks", "nor do the nodes");

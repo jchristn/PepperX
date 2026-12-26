@@ -823,7 +823,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 OpenOwner = open.OwnerKey,
                 Access = (int)(open.ShareAccess & _ShareBits),
                 Deny = (int)(open.ShareDeny & _ShareBits),
-                OtherInstancesOnly = scope == NfsStateConflictScope.OtherInstances
+                // OpenNFS checks its own opens by handle, and a snapshot's file has one for each folder it is reached through.
+                OtherInstancesOnly = scope == NfsStateConflictScope.OtherInstances && file.SnapshotFile == null
             };
         }
 
