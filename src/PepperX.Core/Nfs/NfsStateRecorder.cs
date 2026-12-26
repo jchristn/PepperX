@@ -206,6 +206,12 @@ namespace PepperX.Core.Nfs
         }
 
         /// <inheritdoc />
+        public Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            return _Inner.RequestDelegationRecallAsync(fileKey, instanceId, kind, now, cancellationToken);
+        }
+
+        /// <inheritdoc />
         public Task<NfsGracePeriod?> GetGracePeriodAsync(CancellationToken cancellationToken)
         {
             return _Inner.GetGracePeriodAsync(cancellationToken);

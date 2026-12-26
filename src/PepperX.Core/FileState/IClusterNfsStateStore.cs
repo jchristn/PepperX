@@ -91,19 +91,6 @@ namespace PepperX.Core.FileState
         Task<IReadOnlyList<string>> ListLapsedInstancesAsync(DateTimeOffset now, CancellationToken token);
 
         /// <summary>
-        /// Record a recall request for every delegation another instance granted on the file that conflicts with a change about
-        /// to be made through <paramref name="instanceId"/> or outside NFS (RFC 8881 10.2). The OpenNFS 0.4.0 store member
-        /// (L8); declared here so PepperX calls it before the package that declares it ships.
-        /// </summary>
-        /// <param name="fileKey">File key.</param>
-        /// <param name="instanceId">The instance making the change; its own delegations are not included.</param>
-        /// <param name="kind">Whether the change reads or writes.</param>
-        /// <param name="now">Current time.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>The conflicting delegations, each now with a recall request.</returns>
-        Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken token);
-
-        /// <summary>
         /// An open of the file by another client whose share mode does not allow an access, or null.
         /// </summary>
         /// <param name="containerId">Container ID.</param>
