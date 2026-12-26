@@ -63,7 +63,9 @@ namespace Test.Shared.Suites
                     Case("T-MFILE-05", "Evicting one name of a hard-linked file leaves the object under the others, with the right link count", EvictLinkAsync),
                     Case("T-MFILE-06", "A write that does not fit is refused before it is taken, and buffered writes stay", RefusedWriteAsync),
                     Case("T-MFILE-07", "A name being overwritten is seen by every lookup, listing, and link count", OverwriteRaceAsync),
-                    Case("T-MFILE-08", "Mixed file operations at once leave names, content, and the accounts whole", StressAsync)
+                    Case("T-MFILE-08", "Mixed file operations at once leave names, content, and the accounts whole", StressAsync),
+                    Case("T-MFILE-10", "A delete that waits while its file gets another name takes only the name, and nothing stays charged", DeleteLinkRaceAsync),
+                    Case("T-MFILE-11", "A rename to a longer or shorter path charges what the path takes, and nothing stays charged", RenameLengthAsync)
                 });
         }
 
@@ -429,9 +431,9 @@ namespace Test.Shared.Suites
 
         private static async Task StepAsync(ServiceStack stack, string c, string cid, Random random, CancellationToken ct)
         {
-            string folder = "d" + random.Next(3);
-            string path = folder + "/f" + random.Next(6);
-            string other = "d" + random.Next(3) + "/f" + random.Next(6);
+            string folder = FolderName(random);
+            string path = folder + "/" + FileName(random);
+            string other = FolderName(random) + "/" + FileName(random);
             FsEntry? entry = await stack.Namespace.LookupAsync(c, path, ct).ConfigureAwait(false);
             long id = entry != null && entry.Kind == FsEntryKindEnum.File ? entry.ObjectId : 0;
             switch (random.Next(14))
@@ -453,7 +455,7 @@ namespace Test.Shared.Suites
                     await stack.Namespace.RenameAsync(c, path, other, random.Next(2) == 0, ct).ConfigureAwait(false);
                     break;
                 case 7:
-                    await stack.Namespace.RenameAsync(c, folder, "d" + random.Next(3), false, ct).ConfigureAwait(false);
+                    await stack.Namespace.RenameAsync(c, folder, FolderName(random), false, ct).ConfigureAwait(false);
                     break;
                 case 8:
                     await stack.Namespace.LinkAsync(c, path, other, ct).ConfigureAwait(false);
@@ -487,6 +489,110 @@ namespace Test.Shared.Suites
             }
         }
 
+        // Names of different lengths, so a rename changes the bytes a key takes.
+        private static string FolderName(Random random)
+        {
+            int n = random.Next(3);
+            return "d" + n + new string('d', n * 7);
+        }
+
+        private static string FileName(Random random)
+        {
+            int n = random.Next(6);
+            return "f" + n + new string('f', n * 5);
+        }
+
+        private static async Task DeleteLinkRaceAsync(CancellationToken ct)
+        {
+            using (ServiceStack stack = await ServiceStack.CreateMemoryAsync(null, null, ct).ConfigureAwait(false))
+            {
+                MemoryStore store = stack.MemoryStore!;
+                string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                MemoryContainer container = store.GetContainer(cid)!;
+                long start = store.Accountant.UsedBytes;
+                string text = new string('a', 50000);
+                foreach (bool open in new bool[] { false, true })
+                {
+                    string when = open ? "held open" : "closed";
+                    await UnifiedStorageSuite.WriteAsync(stack, c, "a", text, ct).ConfigureAwait(false);
+                    long id = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, "a", ct).ConfigureAwait(false);
+                    FsOpenHandle? handle = open ? await stack.Handles.OpenAsync(id, ct).ConfigureAwait(false) : null;
+
+                    // The delete looks for other names, finds none, and waits for the container; meanwhile the file gets one.
+                    Task<ExtentCurrentDeleteResult> delete;
+                    await container.Gate.EnterWriteAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        delete = stack.Db.Extents.DeleteCurrentAsync(cid, "a", true, false, ct);
+                        Check.False(delete.IsCompleted, when + ": the delete waits");
+                        store.AddName(container, store.GetEntryForWrite(container, "a")!, "b");
+                    }
+                    finally
+                    {
+                        container.Gate.ExitWrite();
+                    }
+                    ExtentCurrentDeleteResult result = await delete.ConfigureAwait(false);
+                    Check.True(result.Found, when + ": the name was deleted");
+                    Check.False(result.Deferred, when + ": the object still has a name, so its delete is not deferred");
+                    Check.Equal(0, result.Reclaimed.Count, when + ": nor is anything reclaimed");
+                    Check.True(await stack.Namespace.LookupAsync(c, "a", ct).ConfigureAwait(false) == null, when + ": the name is gone");
+                    Check.True(store.Unlinked.GetRow(id) == null, when + ": the object is not unlinked");
+                    Extent left = (await stack.Db.Extents.ReadCurrentByObjectIdAsync(id, ct).ConfigureAwait(false))!;
+                    Check.Equal("b", left.Key, when + ": the object is found under its other name");
+                    Check.Equal(1L, left.Posix?.LinkCount ?? 1L, when + ": its link count");
+                    Check.Equal(text, await UnifiedStorageSuite.ReadAllAsync(stack, c, "b", ct).ConfigureAwait(false), when + ": its content");
+                    await FollowsAsync(stack, cid, "the race, " + when, ct).ConfigureAwait(false);
+
+                    await stack.Deletes.DeleteAsync(c, "b", ct).ConfigureAwait(false);
+                    if (handle != null) Check.True(await stack.Handles.CloseAsync(handle, ct).ConfigureAwait(false), "the last close frees the object");
+                    await SettleAsync(store, start, "the other name is deleted, " + when, ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task RenameLengthAsync(CancellationToken ct)
+        {
+            foreach (bool versioned in new bool[] { false, true })
+            {
+                using (ServiceStack stack = await ServiceStack.CreateMemoryAsync(null, null, ct).ConfigureAwait(false))
+                {
+                    MemoryStore store = stack.MemoryStore!;
+                    string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                    string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                    if (versioned) await stack.Containers.SetVersioningAsync(c, ContainerVersioningStateEnum.Enabled, ct).ConfigureAwait(false);
+                    string kind = versioned ? " (versioned)" : String.Empty;
+                    string longer = new string('l', 200);
+                    await stack.Namespace.CreateAsync(c, "d", new FsCreateRequest { Kind = FsEntryKindEnum.Directory }, ct).ConfigureAwait(false);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/" + i, "content", ct).ConfigureAwait(false);
+                        await UnifiedStorageSuite.WriteAsync(stack, c, "d/" + i, "changed", ct).ConfigureAwait(false);
+                    }
+                    long before = await SettledAsync(store, "written" + kind, ct).ConfigureAwait(false);
+
+                    await stack.Namespace.RenameAsync(c, "d/0", "d/" + longer, false, ct).ConfigureAwait(false);
+                    long names = versioned ? 2 : 1;
+                    Check.Equal(before + 2 * 199 * names, await SettledAsync(store, "a file renamed" + kind, ct).ConfigureAwait(false), "a longer name takes more" + kind);
+                    await stack.Namespace.RenameAsync(c, "d/" + longer, "d/0", false, ct).ConfigureAwait(false);
+                    Check.Equal(before, await SettledAsync(store, "a file renamed back" + kind, ct).ConfigureAwait(false), "and gives it back" + kind);
+
+                    await stack.Namespace.RenameAsync(c, "d", longer, false, ct).ConfigureAwait(false);
+                    Check.Equal(before + 2 * 199 * (1 + 3 * names), await SettledAsync(store, "a folder renamed" + kind, ct).ConfigureAwait(false), "every key under a longer folder takes more" + kind);
+                    await stack.Namespace.RenameAsync(c, longer, "d", false, ct).ConfigureAwait(false);
+                    Check.Equal(before, await SettledAsync(store, "a folder renamed back" + kind, ct).ConfigureAwait(false), "and gives it back" + kind);
+                }
+            }
+        }
+
+        // The used bytes once what was replaced is reclaimed: only entries are charged then.
+        private static async Task<long> SettledAsync(MemoryStore store, string when, CancellationToken ct)
+        {
+            await TestWait.UntilAsync(() => Task.FromResult(store.Accountant.StagedBytes == 0 && store.Accountant.UsedBytes == store.Accountant.EntryBytes), ct, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            Check.Equal(store.Accountant.EntryBytes, store.Accountant.UsedBytes, "used bytes are the entries' once " + when + Inventory(store));
+            return store.Accountant.UsedBytes;
+        }
+
         private static async Task FillAsync(ServiceStack stack, string container, string prefix, CancellationToken ct)
         {
             // Enough rounds that a key eviction may take is taken, however the sampling falls.
@@ -497,17 +603,25 @@ namespace Test.Shared.Suites
         private static async Task FollowsAsync(ServiceStack stack, string containerId, string when, CancellationToken ct, params long[] unlinked)
         {
             MemoryStore store = stack.MemoryStore!;
-            // Reads that hold a replaced payload let it go a moment after they answer.
+            // Reads that hold a replaced payload let it go a moment after they answer, and what a write replaced is reclaimed in the
+            // background, which moves its bytes from the staged ones to an entry that shares them. So the counts are compared in one
+            // reading taken while nothing moves, not one after the other.
             (long Low, long High) range = (0, 0);
+            long used = 0;
+            long entries = 0;
+            long staged = 0;
+            long recount = 0;
             bool follows = await TestWait.UntilAsync(() =>
             {
+                used = store.Accountant.UsedBytes;
+                entries = store.Accountant.EntryBytes;
+                staged = store.Accountant.StagedBytes;
+                recount = MemoryTestHelper.RecountEntryBytes(store);
                 range = Held(store, containerId, unlinked);
-                long used = store.Accountant.UsedBytes;
-                return Task.FromResult(used >= range.Low && used <= range.High);
+                return Task.FromResult(used >= range.Low && used <= range.High && used == entries + staged && entries == recount);
             }, ct, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            Check.True(follows, "after " + when + ": " + store.Accountant.UsedBytes + " accounted, " + range.Low + " held, at most " + range.High);
-            Check.Equal(store.Accountant.UsedBytes, store.Accountant.EntryBytes + store.Accountant.StagedBytes, "after " + when + ": entries and staged bytes add up");
-            Check.Equal(store.Accountant.EntryBytes, MemoryTestHelper.RecountEntryBytes(store), "after " + when + ": the entries' own counts add up");
+            string found = used + " accounted, " + range.Low + " held, at most " + range.High + "; entries " + entries + ", their own counts " + recount + ", staged " + staged;
+            Check.True(follows, "after " + when + ": " + found + Inventory(store));
         }
 
         private static (long Low, long High) Held(MemoryStore store, string containerId, long[] unlinked)
@@ -543,10 +657,23 @@ namespace Test.Shared.Suites
             return (content, content + overhead);
         }
 
+        // Everything the store still holds that counts, for a failure's message.
+        private static string Inventory(MemoryStore store)
+        {
+            StringBuilder text = new StringBuilder(" [entries " + store.Accountant.EntryBytes + ", staged " + store.Accountant.StagedBytes);
+            foreach (MemoryPayloadRecord record in store.SnapshotPayloadRecords())
+            {
+                if (!record.Owned) text.Append("; record " + record.Location + " " + record.AccountedBytes + " natives " + record.Payload.Natives + " sharers " + (record.Payload.Sharers?.Count ?? 0));
+            }
+            foreach (FsDeferredDelete item in store.Unlinked.List(null, Int32.MaxValue)) text.Append("; unlinked " + item.ObjectId + " " + item.Key + " " + item.SizeBytes);
+            foreach (Extent tomb in store.ListTombstones(Int32.MaxValue)) text.Append("; tombstone " + tomb.Id + " object " + tomb.ObjectId + " " + tomb.Key + " " + tomb.SizeBytes + " " + tomb.ContentForm);
+            return text.Append("; handles " + store.Unlinked.HandleCount + "]").ToString();
+        }
+
         private static async Task SettleAsync(MemoryStore store, long expected, string when, CancellationToken ct)
         {
             await TestWait.UntilAsync(() => Task.FromResult(store.Accountant.UsedBytes == expected), ct, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            Check.Equal(expected, store.Accountant.UsedBytes, "used bytes once " + when);
+            Check.Equal(expected, store.Accountant.UsedBytes, "used bytes once " + when + Inventory(store));
         }
 
         private static async Task NearAsync(ServiceStack stack, long heapBefore, long usedBefore, string when, CancellationToken ct)

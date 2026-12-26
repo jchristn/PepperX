@@ -125,6 +125,8 @@ namespace PepperX.Core.Memory
                 }
             }
 
+            // A longer or shorter path takes more or fewer bytes, and removing the entry releases what it takes then.
+            _Accountant.Charge(baseDelta);
             container.AddAccountedBytes(baseDelta);
             foreach (MemoryEntry entry in moved)
             {

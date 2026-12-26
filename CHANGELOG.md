@@ -518,6 +518,11 @@ All notable changes to PepperX are documented here. The format follows
 - **Memory mode: NFSv3 locks of a server that registered again could stay for good** (FP19). A server with only NFSv3 locks (a Warden, or the
   node itself after its lease lapsed) got no grace period, and its old locks were held until the process ended. A second server failing
   during a grace period no longer drops what the first one's clients may reclaim. The SMB instance gauge counts Wardens.
+- **Memory mode: deleting a file at the moment it got a hard link could remove the object while the other name stood** (FP19). With the
+  file open, the object was then freed twice over and its bytes stayed charged until the process ended, so a long-running node could
+  come to refuse writes. The delete now takes only the name.
+- **Memory mode: a rename in place to a longer or shorter path did not change the used bytes** (FP19). Each rename to a shorter path left
+  the difference charged for good, once for every key and version under a renamed folder, and one to a longer path counted too little.
 - **Memory mode: `pepperx.files.reclaims_pending` reports the locks held for reclaim** (FP19).
 - **Memory mode: the SMB gauges for opens, locks, and oplocks read their real values** (FP19), and delete marks an SMB server left behind
   when it stopped in the middle of a delete are removed after a minute, as in Durable mode.
