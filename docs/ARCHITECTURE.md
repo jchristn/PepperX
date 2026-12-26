@@ -14,6 +14,7 @@ The API, the settings, the compose service, and the database table call a contro
 - [Components](#components)
 - [Where data lives](#where-data-lives)
 - [Deployment modes](#deployment-modes)
+- [Files: NFS, SMB, and the filesystem API](#files-nfs-smb-and-the-filesystem-api)
 - [Writes](#writes)
 - [Reads](#reads)
 - [Deletes and background work](#deletes-and-background-work)
@@ -24,11 +25,11 @@ The API, the settings, the compose service, and the database table call a contro
 
 | Component | What it does | Listens on (container ports) |
 |---|---|---|
-| Controller (`pepperx-server`) | Serves all client protocols, runs the data-type engine, decides where data goes, and does the background work and repairs | 8000 REST, 8001 S3, 8002 WebSockets, 8003 MCP over HTTP, 8004 MCP over TCP, 6379 RESP |
+| Controller (`pepperx-server`) | Serves all client protocols, runs the data-type engine, decides where data goes, and does the background work and repairs | 8000 REST, 8001 S3, 8002 WebSockets, 8003 MCP over HTTP, 8004 MCP over TCP, 6379 RESP. When turned on: 2049 NFS, with 20048 MOUNT, 32803 NLM, and 111 rpcbind for NFSv3, and 445 SMB |
 | Storage node (`pepperx-storage`) | Keeps shards (copies or coded pieces of objects) on its own volumes, and checks them. Takes signed requests from controllers only. A single controller can run one inside its process instead | 8010 |
 | PostgreSQL 17 | Metadata, structured values, shard locations, and coordination between controllers, in Durable mode only. Switchboard and Warden keep their own databases on the same server in the compose stacks | 5432 |
-| Switchboard | Load balancer. One listener per PepperX port, health checks, failover, draining, and the web interfaces | The six PepperX ports, 9000 management, 3000 to 3002 web |
-| Warden (`pepperx-warden`) | Authentication, tenants, access control, container name rewriting, and accounting, in front of the controllers. Embeds its own Switchboard for the data plane | The six PepperX ports, 9000 management |
+| Switchboard | Load balancer. One listener per PepperX port, health checks, failover, draining, and the web interfaces | The six PepperX ports, 9000 management, 3000 to 3002 web, and the five NFS and SMB ports |
+| Warden (`pepperx-warden`) | Authentication, tenants, access control, container name rewriting, and accounting, in front of the controllers. Embeds its own Switchboard for the six PepperX ports, and serves NFS and SMB itself | The six PepperX ports, 9000 management. When turned on: the five NFS and SMB ports |
 | PepperX dashboard | Static web console. The browser calls the controller's REST API directly | 80 |
 | Warden dashboard | Static web console for Warden. The browser calls the management, REST, and S3 ports | 80 |
 | Switchboard UI | Web console for Switchboard | 80 |
@@ -38,7 +39,8 @@ A controller has no authentication, except for optional S3 request signing. Whoe
 controller belongs on a private network or behind [Warden](WARDEN.md).
 
 All protocols reach the same objects. A string written with RESP `SET` is an object that S3 and REST can read, and a hash
-written over REST is a hash to a Redis client. Inside the controller, the protocol handlers are thin. REST, S3,
+written over REST is a hash to a Redis client. A container is also a folder tree, so the key `reports/q1.csv` is the
+file `q1.csv` in the folder `reports` over NFS, SMB, and the filesystem API ([FILES.md](FILES.md)). Inside the controller, the protocol handlers are thin. REST, S3,
 WebSockets, and MCP call the object services (`ObjectWriteService`, `ObjectReadService`, `ObjectDeleteService`), and
 commands go to a data-type engine. Below them are two interfaces, `IMetadataDatabaseDriver` and
 `IExtentStorageDriver`, and the mode decides which implementation of each is loaded.
@@ -47,23 +49,33 @@ commands go to a data-type engine. Below them are two interfaces, `IMetadataData
 flowchart TB
     subgraph node["Controller"]
         handlers["Protocol handlers: REST, S3, WebSockets, MCP, RESP"]
+        files["File frontends: NFS (OpenNFS), SMB (OpenCIFS),<br/>filesystem API on REST, WebSockets, and MCP"]
         services["Object services: write, read, delete, expiry, multipart, search, backup, snapshot"]
         engine["Data-type engine"]
+        ns["Namespace: paths, folders, create, rename, link, remove"]
+        data["File data: range reads and writes, write-back buffer, commit, compaction"]
+        state["File state: opens, share modes, locks, oplocks, grace"]
         workers["Background work: job host (jobs of every kind, and schedules), and hosted loops (heartbeat, leases, delivery, flushing)"]
         meta["IMetadataDatabaseDriver"]
         storage["IExtentStorageDriver"]
         handlers --> services
         handlers --> engine
+        files --> ns
+        files --> data
+        files --> state
         engine --> services
+        data --> services
         services --> meta
         services --> storage
         engine --> meta
         engine --> storage
+        ns --> meta
+        state --> meta
         workers --> meta
         workers --> storage
     end
     meta --> pg[("Durable: PostgreSQL")]
-    storage --> files["Durable: storage nodes"]
+    storage --> sn["Durable: storage nodes"]
     meta -.-> mem["Memory: MemoryStore, in process"]
     storage -.-> mem
 ```
@@ -83,16 +95,19 @@ times, DOS attributes). Its content takes one of three forms, and every protocol
 
 | Form | Used for | The bytes are in |
 |---|---|---|
-| Single extent | Every whole-object write (REST, S3, RESP, WebSockets, MCP), and every object written before 0.7.0 | One extent, named by the object's row, as in 0.6.0 |
-| Piece list | A range write or a resize | Ranges of several immutable data extents (state `Piece`), named by rows of `content_pieces`. A range no piece covers reads as zeros |
+| Single extent | A whole-object write (REST, S3 `PutObject`, RESP, WebSockets, MCP), and every object written before 0.7.0 | One extent, named by the object's row, as in 0.6.0 |
+| Piece list | A range write or a resize (NFS, SMB, the filesystem API, RESP `APPEND` and `SETRANGE` on larger strings), and a completed S3 multipart upload | Ranges of several immutable data extents (state `Piece`), named by rows of `content_pieces`. A range no piece covers reads as zeros |
 | Inline | Content up to `Files.InlineMaxBytes` (4096), where the writer allows it | The object's row |
 
-No protocol writes a piece list or inline content yet: the file data path that does (range writes from NFS, SMB, and
-RESP `SETRANGE`) is still being built.
+The inline form is built and read by every protocol, but no protocol asks for it in this version, so new content is in extents.
 
 | Data | Durable mode | Memory mode |
 |---|---|---|
 | Containers, keys, labels, tags, sizes, digests, versions | PostgreSQL | Process memory |
+| Names: which folder holds which name, and the object it stands for | `entries` in PostgreSQL | Process memory |
+| NFS and SMB opens, share modes, locks, and oplocks | The `fs_*` tables in PostgreSQL, under a lease of the controller that took them | Process memory |
+| NFS exports, SMB shares and accounts | `nfs_exports`, `smb_shares`, `smb_accounts` in PostgreSQL | Process memory |
+| File writes not committed yet | The write-back buffer of the controller that took them | The same |
 | Object IDs, file attributes, and each container's piece size, name case, and default attributes | PostgreSQL | Process memory |
 | Inline content | The object's row in PostgreSQL | Process memory |
 | Piece lists | `content_pieces` in PostgreSQL; the data extents they name are shards on storage nodes | Process memory |
@@ -122,7 +137,9 @@ The reverse does not work: what is on no storage node any more is lost. How many
 
 Four compose files are deployments, and a fifth (`compose.test.yaml`) only runs databases for the test suites. In the
 diagrams, a solid arrow is client or data traffic and a dotted arrow is telemetry. Ports on arrows from clients are the
-published defaults, all of which can be moved in `docker/.env`.
+published defaults, all of which can be moved in `docker/.env`. Ports marked "commented out" are in the compose file as comments:
+NFS and SMB are off until you turn them on ([FILES.md](FILES.md#turn-it-on)). The Memory and single-node files have no NFS or SMB ports;
+the controller in them can serve both once you add the ports and the settings.
 
 ### Memory
 
@@ -238,9 +255,11 @@ flowchart TB
             graf["grafana :3000<br/>volume grafana-data"]
         end
     end
+    fclients["NFS and SMB clients"]
     clients -->|"8000 REST, 8001 S3, 8002 WebSockets,<br/>8003 MCP HTTP, 8004 MCP TCP, 6379 RESP,<br/>9000 management, 3000 to 3002 web"| sb
-    sb -->|"six PepperX ports"| n1
-    sb -->|"six PepperX ports"| n2
+    fclients -->|"commented out: 2049 NFS, 20048 MOUNT,<br/>32803 NLM, 111 rpcbind, 445 SMB"| sb
+    sb -->|"six PepperX ports,<br/>five NFS and SMB ports"| n1
+    sb -->|"six PepperX ports,<br/>five NFS and SMB ports"| n2
     sb -->|3000| dash
     sb -->|3001| graf
     sb -->|3002| sbui
@@ -266,7 +285,8 @@ flowchart TB
 ```
 
 REST, S3, WebSockets, and MCP over HTTP are balanced round robin, with MCP sessions kept on the controller that issued them.
-RESP and MCP over TCP go to the controller with the fewest connections and stay there. PostgreSQL and Switchboard
+RESP, MCP over TCP, and SMB connections go to the controller with the fewest connections and stay there. NFS connections go to a controller
+chosen by the client's address, so a client that reconnects reaches the same one ([Balancing](#balancing-nfs-and-smb)). PostgreSQL and Switchboard
 are each single in this file. [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md) describes failover and what to change for
 production.
 
@@ -301,9 +321,11 @@ flowchart TB
             bh["bench-harness<br/>volumes bench-nuget, bench-build"]
         end
     end
+    fclients["NFS and SMB clients"]
     clients -->|"8000 to 8004 and 6379 data plane,<br/>9000 Warden management, 9001 edge management,<br/>3000 to 3002 web"| edge
-    edge -->|"six PepperX ports, 9000"| w1
-    edge -->|"six PepperX ports, 9000"| w2
+    fclients -->|"commented out: 2049 NFS, 20048 MOUNT,<br/>32803 NLM, 111 rpcbind, 445 SMB"| edge
+    edge -->|"six PepperX ports, 9000,<br/>five NFS and SMB ports"| w1
+    edge -->|"six PepperX ports, 9000,<br/>five NFS and SMB ports"| w2
     edge -->|3000| wdash
     edge -->|3001| graf
     edge -->|3002| eui
@@ -332,6 +354,9 @@ flowchart TB
     graf -.-> loki
 ```
 
+Warden answers NFS and SMB itself and reaches the files through the controllers' filesystem API, on their REST port
+([The Warden path](#the-warden-path)). The controllers' own NFS and SMB listeners stay off.
+
 Prometheus and Tempo are also published here, on 127.0.0.1 only (9090 and 3200). Rate-limit counters and change messages
 that the replicas share are kept in a reserved PepperX container, `wx-system-state`, which Warden reaches over RESP. The
 file has a `bench` profile as well, with a second Switchboard (`bench-switchboard`) and a .NET SDK container
@@ -349,13 +374,215 @@ flowchart TB
     warden["Warden, one or more replicas"]
     wdb[("Warden database<br/>SQLite for one replica,<br/>MySQL, PostgreSQL, or SQL Server for more")]
     node["PepperX node in Memory mode<br/>all metadata, payloads, and snapshots in process memory"]
-    clients -->|"8000 to 8004 and 6379 data plane,<br/>9000 management"| warden
+    clients -->|"8000 to 8004 and 6379 data plane,<br/>9000 management, and NFS and SMB when turned on"| warden
     warden --> wdb
     warden -->|"six PepperX ports"| node
 ```
 
 A restart of the controller loses the tenants' data and the shared rate-limit counters. Accounts, roles, and the mapping of
 container names survive in Warden's database.
+
+## Files: NFS, SMB, and the filesystem API
+
+Every container is a folder tree, whichever protocol wrote it. [FILES.md](FILES.md) describes that for users; this section shows how it
+is built.
+
+### One storage model
+
+A name is a row of `entries` that points at its folder and at an object ID. The object's current row has its attributes and says where
+the bytes are. NFS, SMB, and the filesystem API resolve a path name by name through `entries`; the object protocols use the same rows by key.
+
+```mermaid
+flowchart LR
+    subgraph PG["PostgreSQL"]
+        ctr["containers<br/>root object ID, piece size, name case,<br/>default owner and modes"]
+        ent["entries<br/>(container, parent, name) to object ID"]
+        ver["extents: version rows<br/>object ID, attributes, change counter, content form"]
+        pcs["content_pieces<br/>object offset, length, extent, extent offset, CRC32C"]
+        dat["extents: data extents, state Piece"]
+        shd["extent_shards<br/>where every shard is"]
+        mq["manifest_queue"]
+    end
+    subgraph SN["Storage nodes"]
+        sf["shard files"]
+        ms["manifest segments"]
+    end
+    ctr --> ent
+    ent -->|"object ID"| ver
+    ver -->|"single extent: the row is the extent"| shd
+    ver -->|"piece list"| pcs
+    pcs --> dat
+    pcs -->|"ranges of an earlier version's extent"| ver
+    dat --> shd
+    shd --> sf
+    mq -->|"manifest writer"| ms
+```
+
+Extents never change. A new version names ranges of old extents and of new ones, so writing 4 KiB into a large file stores 4 KiB:
+
+```mermaid
+flowchart LR
+    subgraph v1["Version 1: S3 PutObject, 2 MiB"]
+        p1["single extent"]
+    end
+    subgraph v2["Version 2: NFS appends 96 KiB"]
+        q1["piece 0 to 2 MiB"]
+        q2["piece 2 MiB to 2 MiB + 96 KiB"]
+    end
+    subgraph v3["Version 3: NFS rewrites the first 4 KiB"]
+        r1["piece 0 to 4 KiB"]
+        r2["piece 4 KiB to 2 MiB"]
+        r3["piece 2 MiB to 2 MiB + 96 KiB"]
+    end
+    eo[("extent O, 2 MiB")]
+    en[("extent N, 96 KiB")]
+    ef[("extent F, 4 KiB")]
+    p1 --> eo
+    q1 --> eo
+    q2 --> en
+    r1 --> ef
+    r2 -->|"from offset 4 KiB"| eo
+    r3 --> en
+```
+
+A compaction job later merges small pieces ([STORAGE.md](STORAGE.md)).
+
+### A partial write
+
+An NFS client appends to a file in several `UNSTABLE` writes and commits. SMB takes the same path, with `FLUSH` and `CLOSE` in place of
+`COMMIT`. Nothing reaches PostgreSQL or a storage node before the commit, unless the buffered bytes grow old
+(`Files.WriteBackMaxAgeMs`) or the buffer fills (`Files.WriteBackMaxBytes`).
+
+```mermaid
+sequenceDiagram
+    participant C as NFS client
+    participant A as Controller
+    participant P as PostgreSQL
+    participant S as Storage nodes
+    participant O as Other controllers
+    C->>A: WRITE at 2 MiB, 32 KiB, UNSTABLE (three times)
+    A->>A: Keep the ranges in the write-back buffer
+    A-->>C: OK, UNSTABLE, write verifier V
+    C->>A: COMMIT
+    A->>P: Record one new extent of 96 KiB as Pending, and where its shards go
+    A->>S: PUT its shards
+    S-->>A: Stored
+    A->>P: In one transaction, lock the key and lay the new ranges over the committed piece list
+    A->>P: Set size, times, and change counter, and queue the manifest record
+    P-->>A: Committed
+    A-)O: Object changed
+    A-->>C: OK, verifier V
+```
+
+Two controllers that write one file have a buffer each. Their commits wait for each other on the key's lock, and each lays its ranges
+over what the other committed. A controller that restarts has a new verifier, which tells an NFS client to send its uncommitted writes
+again. An SMB client does not do that ([Durability](SMB.md#durability)).
+
+### Opens and locks across controllers
+
+Opens, share modes, byte-range locks, and SMB oplocks and leases are rows in PostgreSQL, owned by the controller that took them. A request on
+any controller, over either protocol, is checked against all of them.
+
+```mermaid
+flowchart TB
+    nc["NFS client"]
+    sc["SMB client"]
+    oc["S3 client"]
+    subgraph ctls["Controllers"]
+        c1["controller 1<br/>NFS"]
+        c2["controller 2<br/>SMB"]
+        c3["controller 3<br/>S3"]
+    end
+    subgraph pg["PostgreSQL"]
+        inst["fs_state_instances<br/>one per NFS or SMB server, with a lease"]
+        locks["fs_locks, fs_lock_owners"]
+        opens["fs_opens, fs_share_reservations, fs_smb_files"]
+        grants["fs_caching_grants, fs_break_requests<br/>SMB oplocks and leases"]
+        grace["fs_grace, fs_reclaims"]
+    end
+    nc --> c1
+    sc --> c2
+    oc --> c3
+    c1 --> locks
+    c1 --> opens
+    c2 --> locks
+    c2 --> opens
+    c2 --> grants
+    c3 -->|"share modes"| opens
+    c1 -.->|"renew"| inst
+    c2 -.->|"renew"| inst
+    inst -.->|"an NFS lease lapsed"| grace
+```
+
+When a controller stops renewing for `Files.LockLeaseSeconds` (90), its SMB state is released. Its NFS state is held for reclaim during a
+grace period of `Nfs.GracePeriodSeconds` (90). In Memory mode the same state is in the one controller's memory.
+
+### Balancing NFS and SMB
+
+```mermaid
+flowchart LR
+    a["NFS client 10.0.0.5"]
+    b["NFS client 10.0.0.9"]
+    c["SMB clients"]
+    subgraph sb["switchboard"]
+        h["2049, 20048, 32803, 111:<br/>Hash of the client's address"]
+        lc["445: LeastConnections"]
+    end
+    c1["controller 1"]
+    c2["controller 2"]
+    c3["controller 3"]
+    a --> h
+    b --> h
+    c --> lc
+    h -->|"10.0.0.5"| c1
+    h -->|"10.0.0.9"| c3
+    lc --> c1
+    lc --> c2
+    lc --> c3
+```
+
+- Each port hashes by itself, so an NFSv3 client's MOUNT, NLM, and rpcbind connections may reach other controllers than its NFS connection. That works, because
+  filehandles and locks are the cluster's.
+- When a controller stops, Switchboard sends its clients to another one at once. That suits SMB. It costs NFS clients that hold locks those
+  locks ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#nfs-and-smb)).
+
+### The Warden path
+
+Warden ends NFS and SMB connections itself. Each operation passes the same three steps as every other Warden protocol, then becomes a call to
+the filesystem API.
+
+```mermaid
+flowchart TB
+    nfsi["NFS: client certificate over RPC-with-TLS"]
+    smbi["SMB: NTLMv2 with an access key and secret,<br/>or a user ID and SMB password"]
+    sys["AUTH_SYS alone, SMB guests"]
+    refuse["Refused"]
+    subgraph w["Warden"]
+        id["1. Identity<br/>certificate thumbprint to its credential;<br/>access key or user to its principal;<br/>the tenant has the protocol and method on"]
+        az["2. Authorization<br/>the operation's permission on the container, by role"]
+        map["3. Tenant mapping<br/>container name to its wx- backend name;<br/>new files take the caller's uid and gid"]
+        deny["Access denied, audited"]
+    end
+    subgraph n["Controllers"]
+        api["REST 8000: filesystem API<br/>/v1.0/containers/wx-.../fs/..."]
+        st["REST 8000: file state<br/>opens and locks"]
+        ev["WebSockets 8002: object events"]
+    end
+    nfsi --> id
+    smbi --> id
+    sys --> refuse
+    id -->|"unknown, or turned off"| refuse
+    id --> az
+    az -->|"not permitted"| deny
+    az --> map
+    map --> api
+    map --> st
+    ev -.->|"drop cached attributes,<br/>SMB change notification"| w
+```
+
+Warden keeps tenant settings, registered certificates, and SMB password hashes in its own database. Locks, opens, and buffered writes are on the
+controllers. A Warden replica sends its NFS calls to one controller at a time, and its SMB calls to one, because a file's buffered writes and
+their commit must reach the same one. It moves to another when that one cannot be reached. [WARDEN_NFS.md](WARDEN_NFS.md) and [WARDEN_SMB.md](WARDEN_SMB.md) have the rules.
 
 ## Writes
 
