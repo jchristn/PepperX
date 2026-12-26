@@ -18,7 +18,7 @@ namespace PepperX.Core.Telemetry
     /// <item><c>pepperx.files.grace_periods</c> (counter): NFS grace periods this controller began or extended</item>
     /// <item><c>pepperx.files.reclaims</c> (counter; <c>pepperx.status</c> ok, refused): opens and locks NFS 4 clients asked to take back in a grace period</item>
     /// <item><c>pepperx.files.opens</c>, <c>.locks</c>, <c>.caching_grants</c>, <c>.reclaims_pending</c> (gauges): rows of the state store</item>
-    /// <item><c>pepperx.files.clients</c> (gauge): NFS clients, or SMB server instances for SMB</item>
+    /// <item><c>pepperx.files.clients</c> (gauge): NFS 4 clients; like the next, only for nfs</item>
     /// <item><c>pepperx.files.grace_active</c> (gauge): 1 during an NFS grace period</item>
     /// </list>
     /// The gauges are read from the store in the background. In Durable mode the store is shared, so every controller reports the
@@ -73,9 +73,9 @@ namespace PepperX.Core.Telemetry
             Gauge("pepperx.files.opens", "Opens in the file state store.", s => s.Opens);
             Gauge("pepperx.files.locks", "Byte-range locks in the file state store.", s => s.Locks);
             Gauge("pepperx.files.caching_grants", "Delegations, oplocks, and leases in the file state store.", s => s.CachingGrants);
-            Gauge("pepperx.files.clients", "NFS clients, or SMB server instances, in the file state store.", s => s.Clients);
-            Gauge("pepperx.files.reclaims_pending", "Opens and locks held for clients to take back.", s => s.Reclaims);
-            Gauge("pepperx.files.grace_active", "1 during a grace period.", s => s.GraceActive ? 1 : 0);
+            Gauge("pepperx.files.clients", "NFS 4 clients in the file state store.", s => s.Clients, true);
+            Gauge("pepperx.files.reclaims_pending", "Opens and locks held for clients to take back.", s => s.Reclaims, true);
+            Gauge("pepperx.files.grace_active", "1 during a grace period.", s => s.GraceActive ? 1 : 0, true);
         }
 
         #endregion
@@ -134,18 +134,18 @@ namespace PepperX.Core.Telemetry
 
         #region Private-Methods
 
-        private static void Gauge(string name, string description, Func<FileStateStatistics, long> read)
+        private static void Gauge(string name, string description, Func<FileStateStatistics, long> read, bool nfsOnly = false)
         {
-            PepperXTelemetry.Meter.CreateObservableGauge<long>(name, () => Observe(read), null, description);
+            PepperXTelemetry.Meter.CreateObservableGauge<long>(name, () => Observe(read, nfsOnly), null, description);
         }
 
-        private static List<Measurement<long>> Observe(Func<FileStateStatistics, long> read)
+        private static List<Measurement<long>> Observe(Func<FileStateStatistics, long> read, bool nfsOnly)
         {
             List<Measurement<long>> values = new List<Measurement<long>>(2);
             FileStateStatistics? nfs = Volatile.Read(ref _Nfs);
             FileStateStatistics? smb = Volatile.Read(ref _Smb);
             if (nfs != null) values.Add(new Measurement<long>(read(nfs), new KeyValuePair<string, object?>(_TagProtocol, FileOperationTelemetry.Nfs)));
-            if (smb != null) values.Add(new Measurement<long>(read(smb), new KeyValuePair<string, object?>(_TagProtocol, FileOperationTelemetry.Smb)));
+            if (smb != null && !nfsOnly) values.Add(new Measurement<long>(read(smb), new KeyValuePair<string, object?>(_TagProtocol, FileOperationTelemetry.Smb)));
             return values;
         }
 

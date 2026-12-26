@@ -1839,8 +1839,8 @@
     {
       "id": 29,
       "type": "timeseries",
-      "title": "Clients",
-      "description": "NFS clients, and SMB server instances.",
+      "title": "NFS 4 clients",
+      "description": "Clients with NFS 4 state. NFS 3 keeps none, and SMB clients are under Connections.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
