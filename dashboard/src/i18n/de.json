@@ -1767,6 +1767,11 @@
     "deleteFreesUnknown": "Wie viel dadurch frei wird, ist noch nicht berechnet."
   },
   "clients": {
+    "howToConnect": "So verbinden Sie sich",
+    "containerNotShared": "Dieser Container ist noch nicht über SMB freigegeben.",
+    "containerNotExported": "Dieser Container ist noch nicht über NFS exportiert.",
+    "containerNoRedis": "Dieser Container hat keinen Redis-Datenbankindex. Bearbeiten Sie den Container, um einen zu wählen.",
+    "allClients": "Alle Clients und Beispiele",
     "title": "Verbinden",
     "subtitle": "Endpunkte und Client-Snippets für diesen Controller.",
     "memoryTitle": "Dieser Controller läuft im Memory-Modus",

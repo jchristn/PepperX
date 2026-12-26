@@ -1767,6 +1767,11 @@
     "deleteFreesUnknown": "尚未计算可释放的空间。"
   },
   "clients": {
+    "howToConnect": "如何连接",
+    "containerNotShared": "此容器尚未通过 SMB 共享。",
+    "containerNotExported": "此容器尚未通过 NFS 导出。",
+    "containerNoRedis": "此容器没有 Redis 数据库索引。请编辑容器以选择一个。",
+    "allClients": "所有客户端和示例",
     "title": "连接",
     "subtitle": "此控制器的端点和客户端代码片段。",
     "memoryTitle": "此控制器运行在内存模式下",

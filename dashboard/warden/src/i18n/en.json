@@ -1311,6 +1311,7 @@
     "protectionHint": "Backups are stored with the same protection as the data."
   },
   "clients": {
+    "allClients": "All clients and examples",
     "title": "Connect",
     "subtitle": "Endpoints and client snippets for this controller.",
     "memoryTitle": "This controller runs in Memory mode",

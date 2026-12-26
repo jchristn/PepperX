@@ -1767,6 +1767,11 @@
     "deleteFreesUnknown": "解放される量はまだ計算されていません。"
   },
   "clients": {
+    "howToConnect": "接続方法",
+    "containerNotShared": "このコンテナーはまだ SMB で共有されていません。",
+    "containerNotExported": "このコンテナーはまだ NFS でエクスポートされていません。",
+    "containerNoRedis": "このコンテナーには Redis データベースインデックスがありません。コンテナーを編集して選択してください。",
+    "allClients": "すべてのクライアントと例",
     "title": "接続",
     "subtitle": "このコントローラーのエンドポイントとクライアントのスニペットです。",
     "memoryTitle": "このコントローラーは Memory モードで動作しています",

@@ -1311,6 +1311,7 @@
     "protectionHint": "Les sauvegardes sont stockées avec la même protection que les données."
   },
   "clients": {
+    "allClients": "Tous les clients et exemples",
     "title": "Connexion",
     "subtitle": "Points de terminaison et extraits de code client pour ce contrôleur.",
     "memoryTitle": "Ce contrôleur fonctionne en mode Mémoire",

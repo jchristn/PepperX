@@ -41,6 +41,7 @@ import { ChipInput, Field, FilterActions, FilterGrid, TagEditor, cleanTags } fro
 import { ContainerIcon, PlusIcon, UploadIcon } from '@components/Icons.jsx';
 import { ContainerUrls, ObjectUrlModal, useS3Base } from '@components/ObjectUrls.jsx';
 import { restContainerUrl, restObjectUrl, s3ContainerUrl, s3ObjectUrl } from '@utils/objectUrls.js';
+import { ContainerConnectModal } from '../warden/components/ContainerConnect.jsx';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 import { ObjectVersionsModal, VersionListing, useVersionPermissions, versionHistoryGate } from '@components/Versioning.jsx';
@@ -106,6 +107,7 @@ export default function ObjectsView() {
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [urlTarget, setUrlTarget] = useState(null);
+  const [connectOpen, setConnectOpen] = useState(false);
   const s3Base = useS3Base();
 
   // Drag and drop: files dropped on the page are uploaded into the container, each under its file name.
@@ -500,6 +502,9 @@ export default function ObjectsView() {
                   <span>{t('versioning.showVersions')}</span>
                 </label>
               ) : null}
+              <button type="button" className="button-secondary" onClick={() => setConnectOpen(true)}>
+                {t('warden.shares.howToConnect')}
+              </button>
               {canWrite ? (
                 <>
                   <button type="button" className="button-secondary" onClick={() => setEditorTarget({ key: null, envelope: null })}>
@@ -516,6 +521,8 @@ export default function ObjectsView() {
           ) : null
         }
       />
+
+      <ContainerConnectModal container={connectOpen ? container : null} onClose={() => setConnectOpen(false)} />
 
       {discrete ? null : <ContainerTabs container={container} />}
 

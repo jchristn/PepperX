@@ -1,7 +1,8 @@
 /**
  * Controller > Connect, NFS card (design/files/UX.md U4, "Node: NFS card"): pick an export, a version, and the client,
  * and copy the mount command. Every command comes from this controller's NFS settings (`utils/nfsSnippets.js`).
- * `?export=` preselects an export; the card's anchor is `#nfs`.
+ * `?export=` preselects an export; the card's anchor is `#nfs`. With `container`, only that container's exports, without
+ * the card (`ContainerConnect`), and `onUseSmb` goes to its SMB instructions.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -10,22 +11,21 @@ import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
-import { ClientTabs, Command, Troubleshooting } from '@components/ConnectParts.jsx';
-import { Card } from '@components/PageHeader.jsx';
+import { ClientTabs, Command, ConnectFrame, Troubleshooting } from '@components/ConnectParts.jsx';
 import { NFS_SETTINGS_PATH, nfsExportsPath, nfsState } from '@utils/nfsExports.js';
 import { NFS_CLIENTS, NFS_TROUBLESHOOTING, nfsCommands, nfsListener, nfsVersions } from '@utils/nfsSnippets.js';
 import { isLoopbackHost } from '@utils/smbSnippets.js';
 
 const CHOICES = 1000;
 
-export default function NfsConnectCard({ settings, settingsFailed = false }) {
+export default function NfsConnectCard({ settings, settingsFailed = false, container = null, onUseSmb = null }) {
   const { t } = useTranslation();
   const { client, endpoint } = useApp();
   const formatters = useFormatters();
   const [params] = useSearchParams();
   const { hash } = useLocation();
   const anchor = useRef(null);
-  const wanted = params.get('export');
+  const wanted = container ? null : params.get('export');
 
   const [exports, setExports] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -37,7 +37,7 @@ export default function NfsConnectCard({ settings, settingsFailed = false }) {
     if (!client) return undefined;
     let isCurrent = true;
     client
-      .listNfsExports({ maxResults: CHOICES })
+      .listNfsExports({ ...(container ? { container } : {}), maxResults: CHOICES })
       .then((page) => {
         if (!isCurrent) return;
         setExports(page.items);
@@ -52,11 +52,11 @@ export default function NfsConnectCard({ settings, settingsFailed = false }) {
     return () => {
       isCurrent = false;
     };
-  }, [client]);
+  }, [client, container]);
 
   useEffect(() => {
-    if (hash === '#nfs' && exports !== null) anchor.current?.scrollIntoView?.({ block: 'start' });
-  }, [hash, exports]);
+    if (!container && hash === '#nfs' && exports !== null) anchor.current?.scrollIntoView?.({ block: 'start' });
+  }, [container, hash, exports]);
 
   const record = exports?.find((entry) => entry.Name === name) ?? null;
   const listener = nfsListener(settings, endpoint);
@@ -66,7 +66,13 @@ export default function NfsConnectCard({ settings, settingsFailed = false }) {
   const vers = versions.includes(chosenVersion) ? chosenVersion : versions[0] ?? '4.2';
   const commands = nfsCommands({ ...listener, name: record?.Name ?? 'EXPORT', vers, versions, tls });
   const copyTitle = t('clients.copyCommand', { client: t(`clients.${clientOs}`) });
-  const smbLink = <Link to="#smb">{t('clients.useSmb')}</Link>;
+  const smbLink = onUseSmb ? (
+    <button type="button" className="button-secondary button-small" onClick={onUseSmb}>
+      {t('clients.useSmb')}
+    </button>
+  ) : (
+    <Link to="#smb">{t('clients.useSmb')}</Link>
+  );
 
   const panel = () => {
     if (clientOs === 'macos') {
@@ -111,8 +117,8 @@ export default function NfsConnectCard({ settings, settingsFailed = false }) {
   } else if (!failed && exports.length === 0) {
     body = (
       <div className="card-padded">
-        <p>{t('clients.noExports')}</p>
-        <Link className="button-primary" to={`${nfsExportsPath()}?add=`}>
+        <p>{container ? t('clients.containerNotExported') : t('clients.noExports')}</p>
+        <Link className="button-primary" to={`${nfsExportsPath()}?add=${encodeURIComponent(container ?? '')}`}>
           {t('exports.add')}
         </Link>
       </div>
@@ -172,8 +178,8 @@ export default function NfsConnectCard({ settings, settingsFailed = false }) {
 
   const state = nfsState(settings);
   return (
-    <section id="nfs" ref={anchor}>
-      <Card title={t('clients.nfsTitle')} help={t('clients.nfsHelp')}>
+    <section id={container ? undefined : 'nfs'} ref={anchor}>
+      <ConnectFrame embedded={Boolean(container)} title={t('clients.nfsTitle')} help={t('clients.nfsHelp')}>
         {settingsFailed ? (
           <div className="banner banner-warning" role="status">
             <span>{t('clients.settingsDefaults')}</span>
@@ -194,7 +200,7 @@ export default function NfsConnectCard({ settings, settingsFailed = false }) {
             action: t(`clients.nfsTrouble.${row.id}.do`, { host: listener.host, port: String(listener.port) }),
           }))}
         />
-      </Card>
+      </ConnectFrame>
     </section>
   );
 }

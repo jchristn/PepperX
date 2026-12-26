@@ -20,6 +20,7 @@ import useFormatters from '@hooks/useFormatters.js';
 import { MISSING_VALUE } from '../i18n/formatters.js';
 import ActionMenu from '@components/ActionMenu.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
+import { ContainerConnectModal } from '@components/ContainerConnect.jsx';
 import { JsonViewerModal } from '@components/JsonViewer.jsx';
 import { EditMetadataModal, ExpiryValue } from '@components/ObjectModals.jsx';
 import ObjectValueModal from '@components/values/ObjectValueModal.jsx';
@@ -108,6 +109,7 @@ export default function ObjectsView() {
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [urlTarget, setUrlTarget] = useState(null);
+  const [connectOpen, setConnectOpen] = useState(false);
   const s3Base = useS3Base();
 
   // Drag and drop: files dropped on the page are uploaded into the container, each under its file name.
@@ -504,6 +506,9 @@ export default function ObjectsView() {
                   <span>{t('versioning.showVersions')}</span>
                 </label>
               ) : null}
+              <button type="button" className="button-secondary" onClick={() => setConnectOpen(true)}>
+                {t('clients.howToConnect')}
+              </button>
               <button type="button" className="button-secondary" onClick={() => setEditorTarget({ key: null, envelope: null })}>
                 <PlusIcon size={16} />
                 {t('editor.newValue')}
@@ -516,6 +521,8 @@ export default function ObjectsView() {
           ) : null
         }
       />
+
+      <ContainerConnectModal container={connectOpen ? container : null} respIndex={containerRecord?.RespDatabaseIndex} onClose={() => setConnectOpen(false)} />
 
       {discrete ? null : <ContainerTabs container={container} />}
 

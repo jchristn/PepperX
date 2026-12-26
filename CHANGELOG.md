@@ -147,6 +147,9 @@ All notable changes to PepperX are documented here. The format follows
 - **Every hosted loop reports its health** (FP27.5): heartbeat, leases, event and message delivery, write-back, analytics, storage
   node probes, and the others are in `GET /v1.0/admin/jobs/liveness`. A loop that waits for events has `ExpectedIntervalMs` 0.
 - **One query looks for due jobs** of every kind on each controller every `Jobs.PollMs`, instead of one per kind.
+- **How to connect to a container**, in both dashboards: its REST and S3 addresses and the SMB and NFS commands (and Redis on the node)
+  for that container alone, in its details, from its menu, and on the Objects page. The container details dialog now takes 95% of the
+  window, with its sections side by side.
 - **Files in the dashboard** (FP15). Each container has a **Files** tab: browse folders, upload files and folders, download, create,
   rename, move, and delete, and change owner and permissions. Names are shown and used exactly as stored, and deleting a folder says
   what is in it first. A new container can choose its chunk size, whether names differ by case, and the owner and permissions of new

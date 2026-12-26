@@ -369,6 +369,7 @@ describe('a container\u2019s file settings', () => {
       serverSettings: vi.fn(async () => SETTINGS),
       listNfsExports: vi.fn(async () => ({ items: [], totalCount: 0 })),
       listSmbShares: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      listSmbAccounts: vi.fn(async () => ({ items: [], totalCount: 0 })),
       createContainer: vi.fn(async () => ({})),
     };
     renderWith(client, <ContainersView />);

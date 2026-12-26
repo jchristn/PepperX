@@ -13,6 +13,7 @@ import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import ActionMenu from '@components/ActionMenu.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
+import ContainerConnect, { ContainerConnectModal } from '@components/ContainerConnect.jsx';
 import DataTable from '@components/DataTable.jsx';
 import Modal from '@components/Modal.jsx';
 import PageHeader, { Metric } from '@components/PageHeader.jsx';
@@ -375,6 +376,7 @@ export default function ContainersView() {
   const [detailMode, setDetailMode] = useState('view');
   const choices = useProtectionChoices();
   const [jsonTarget, setJsonTarget] = useState(null);
+  const [connectTarget, setConnectTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [snapshotSource, setSnapshotSource] = useState('');
   const [cloneSource, setCloneSource] = useState('');
@@ -626,6 +628,7 @@ export default function ContainersView() {
             { key: 'json', label: t('common.viewJson'), onClick: () => setJsonTarget(item) },
             { key: 'browse', label: t('containers.browse'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}`) },
             { key: 'browseFiles', label: t('containers.browseFiles'), onClick: () => navigate(filesPath(item.Name)) },
+            { key: 'connect', label: t('clients.howToConnect'), onClick: () => setConnectTarget(item) },
             { key: 'browseUploads', label: t('containers.browseUploads'), onClick: () => navigate(`/data/uploads?container=${encodeURIComponent(item.Name)}`) },
             { key: 'snapshots', label: t('snapshots.tab'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}/snapshots`) },
             { key: 'lineage', label: t('snapshots.lineageTab'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}/lineage`) },
@@ -852,6 +855,8 @@ export default function ContainersView() {
         onChanged={() => load()}
       />
 
+      <ContainerConnectModal container={connectTarget?.Name ?? null} respIndex={connectTarget?.RespDatabaseIndex} onClose={() => setConnectTarget(null)} />
+
       <JsonViewerModal
         open={Boolean(jsonTarget)}
         onClose={() => setJsonTarget(null)}
@@ -888,7 +893,8 @@ export default function ContainersView() {
 /**
  * Container details in view or edit mode.
  *
- * View and Edit are the same layout; edit mode makes tags writable and shows a Save button. Name,
+ * Nearly the whole window: the figures on top, then how to connect, what the container holds, and its settings side by side,
+ * and its uploads under them. View and Edit are the same layout; edit mode makes tags writable and shows a Save button. Name,
  * ID, counts, and dates are derived or immutable, so they are read-only in both; the only thing a
  * container has that can change is its tags.
  */
@@ -1142,8 +1148,12 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
       open={Boolean(container)}
       onClose={onClose}
       title={t('common.typeDetails', { type: t('common.typeContainer') })}
-      subtitle={<CopyableId value={container.Id} />}
-      size="medium"
+      subtitle={
+        <>
+          <strong>{container.Name}</strong> <CopyableId value={container.Id} />
+        </>
+      }
+      size="full"
       footer={
         editable ? (
           <>
@@ -1161,215 +1171,238 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
         )
       }
     >
-      <dl className="detail-grid">
-        <dt>{t('common.name')}</dt>
-        <dd>
-          <strong>{container.Name}</strong>
-        </dd>
-        <dt>{t('containers.objects')}</dt>
-        <dd>{formatters.number(container.ObjectCount)}</dd>
-        <dt>{t('containers.size')}</dt>
-        <dd>{formatters.bytes(container.TotalBytes)}</dd>
-        <dt>{t('containers.created')}</dt>
-        <dd title={formatters.dateTime(container.CreatedUtc)}>{formatters.dateTime(container.CreatedUtc)}</dd>
-        <dt>{t('containers.updated')}</dt>
-        <dd title={formatters.dateTime(container.LastUpdateUtc)}>{formatters.dateTime(container.LastUpdateUtc)}</dd>
+      <dl className="detail-facts">
+        <div>
+          <dt>{t('containers.objects')}</dt>
+          <dd>{formatters.number(container.ObjectCount)}</dd>
+        </div>
+        <div>
+          <dt>{t('containers.size')}</dt>
+          <dd>{formatters.bytes(container.TotalBytes)}</dd>
+        </div>
+        <div>
+          <dt>{t('containers.created')}</dt>
+          <dd>{formatters.dateTime(container.CreatedUtc)}</dd>
+        </div>
+        <div>
+          <dt>{t('containers.updated')}</dt>
+          <dd>{formatters.dateTime(container.LastUpdateUtc)}</dd>
+        </div>
       </dl>
 
-      <ContainerFilesDetails key={container.Id} container={container} client={client} />
-
-      {choices && protection ? (
-        <>
-          <h3 className="detail-heading">{t('containers.protection')}</h3>
-          {editable && hasProtectionChoice(choices, protection) ? (
-            <ProtectionFields
-              idPrefix="edit"
-              choices={choices}
-              protection={protection}
-              draft={protectionDraft}
-              error={policyError}
-              onChange={(next) => {
-                setPolicyError(null);
-                if (next.Volatile && !protectionDraft.Volatile && container.ObjectCount > 0) setConfirmVolatile(true);
-                else setProtectionDraft(next);
-              }}
-            />
-          ) : (
-            <ProtectionDetails protection={protection} choices={choices} />
-          )}
-        </>
-      ) : null}
-
-      <h3 className="detail-heading">{t('containers.tags')}</h3>
-      {editable ? (
-        <TagEditor
-          tags={tags}
-          onChange={setTags}
-          keyLabel={t('containers.tagKey')}
-          valueLabel={t('containers.tagValue')}
-          addLabel={t('containers.addTag')}
-        />
-      ) : Object.keys(container.Tags ?? {}).length ? (
-        <div className="chip-list">
-          {Object.entries(container.Tags).map(([key, value]) => (
-            <span className="chip is-static" key={key}>
-              {key}={value}
-            </span>
-          ))}
+      <div className="detail-columns">
+        <div>
+          <section className="detail-section">
+            <h3 className="detail-heading">{t('clients.howToConnect')}</h3>
+            <ContainerConnect container={container.Name} respIndex={container.RespDatabaseIndex} />
+          </section>
         </div>
-      ) : (
-        <p className="muted">{t('common.none')}</p>
-      )}
+        <div>
+          <section className="detail-section">
+            <ContainerFilesDetails key={container.Id} container={container} client={client} />
+          </section>
+          {choices && protection ? (
+            <section className="detail-section">
+              <h3 className="detail-heading">{t('containers.protection')}</h3>
+              {editable && hasProtectionChoice(choices, protection) ? (
+                <ProtectionFields
+                  idPrefix="edit"
+                  choices={choices}
+                  protection={protection}
+                  draft={protectionDraft}
+                  error={policyError}
+                  onChange={(next) => {
+                    setPolicyError(null);
+                    if (next.Volatile && !protectionDraft.Volatile && container.ObjectCount > 0) setConfirmVolatile(true);
+                    else setProtectionDraft(next);
+                  }}
+                />
+              ) : (
+                <ProtectionDetails protection={protection} choices={choices} />
+              )}
+            </section>
+          ) : null}
+          <section className="detail-section">
+            <h3 className="detail-heading">{t('containers.tags')}</h3>
+            {editable ? (
+              <TagEditor
+                tags={tags}
+                onChange={setTags}
+                keyLabel={t('containers.tagKey')}
+                valueLabel={t('containers.tagValue')}
+                addLabel={t('containers.addTag')}
+              />
+            ) : Object.keys(container.Tags ?? {}).length ? (
+              <div className="chip-list">
+                {Object.entries(container.Tags).map(([key, value]) => (
+                  <span className="chip is-static" key={key}>
+                    {key}={value}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="muted">{t('common.none')}</p>
+            )}
+          </section>
+          <section className="detail-section">
+            <h3 className="detail-heading">{t('resp.section')}</h3>
+            {editable ? (
+              <RespIndexField
+                idPrefix="edit"
+                value={respIndexDraft}
+                error={respError}
+                onChange={(next) => {
+                  setRespIndexDraft(next);
+                  setRespError(null);
+                }}
+              />
+            ) : (
+              <dl className="detail-grid">
+                <dt>{t('resp.label')}</dt>
+                <dd>
+                  {container.RespDatabaseIndex === undefined || container.RespDatabaseIndex === null
+                    ? t('resp.notSet')
+                    : formatters.number(container.RespDatabaseIndex)}
+                </dd>
+              </dl>
+            )}
 
-      <h3 className="detail-heading">{t('cache.settings')}</h3>
-      {serverMode === 'Memory' || cache?.Applicable === false ? (
-        <CacheMemoryNote />
-      ) : editable ? (
-        <>
-          <CacheSettingsFields
-            idPrefix="edit-cache"
-            draft={cacheDraft}
-            onChange={(next) => {
-              setCacheDraft(next);
-              setCacheError(null);
+            {editable ? (
+              <MultipartExpiryField
+                idPrefix="edit"
+                value={expiryDraft}
+                error={expiryError}
+                onChange={(next) => {
+                  setExpiryDraft(next);
+                  setExpiryError(null);
+                }}
+              />
+            ) : (
+              <dl className="detail-grid">
+                <dt>{t('multipartExpiry.label')}</dt>
+                <dd>
+                  {container.MultipartUploadExpiryDays === undefined || container.MultipartUploadExpiryDays === null
+                    ? t('multipartExpiry.notSet')
+                    : formatters.number(container.MultipartUploadExpiryDays)}
+                </dd>
+              </dl>
+            )}
+
+            {editable ? (
+              <DefaultTtlField
+                idPrefix="edit"
+                value={ttlDraft}
+                error={ttlError}
+                onChange={(next) => {
+                  setTtlDraft(next);
+                  setTtlError(null);
+                }}
+              />
+            ) : (
+              <dl className="detail-grid">
+                <dt>{t('defaultTtl.label')}</dt>
+                <dd>
+                  <DefaultTtlValue seconds={container.DefaultTtlSeconds} />
+                </dd>
+              </dl>
+            )}
+          </section>
+        </div>
+        <div>
+          <section className="detail-section">
+            <h3 className="detail-heading">{t('cache.settings')}</h3>
+            {serverMode === 'Memory' || cache?.Applicable === false ? (
+              <CacheMemoryNote />
+            ) : editable ? (
+              <>
+                <CacheSettingsFields
+                  idPrefix="edit-cache"
+                  draft={cacheDraft}
+                  onChange={(next) => {
+                    setCacheDraft(next);
+                    setCacheError(null);
+                  }}
+                />
+                {cacheError ? <p className="field-error">{cacheError}</p> : null}
+              </>
+            ) : cacheLoading ? (
+              <p className="muted">{t('common.loading')}</p>
+            ) : (
+              <>
+                <dl className="detail-grid">
+                  <dt>{t('cache.enabledLabel')}</dt>
+                  <dd>{cache?.Enabled ? t('common.yes') : t('common.no')}</dd>
+                  {cache?.Enabled ? (
+                    <>
+                      <dt>{t('cache.policy')}</dt>
+                      <dd>{cache.Policy}</dd>
+                      <dt>{t('cache.maxObjects')}</dt>
+                      <dd>{formatters.number(cache.MaxObjects)}</dd>
+                      <dt>{t('cache.maxMemory')}</dt>
+                      <dd>{cache.MaxMemoryBytes > 0 ? formatters.bytes(cache.MaxMemoryBytes) : t('cache.noCap')}</dd>
+                      <dt>{t('cache.evictCount')}</dt>
+                      <dd>{formatters.number(cache.EvictCount)}</dd>
+                      <dt>{t('cache.maxObjectSize')}</dt>
+                      <dd>
+                        {cache.MaxCacheableObjectBytes > 0 ? formatters.bytes(cache.MaxCacheableObjectBytes) : t('cache.noCeiling')}
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
+
+                {cache?.Enabled ? (
+                  <>
+                    <h3 className="detail-heading">{t('cache.statistics')}</h3>
+                    <dl className="detail-grid">
+                      <dt>{t('cache.hitRate')}</dt>
+                      <dd>{formatters.percent(cache.HitRate)}</dd>
+                      <dt>{t('cache.currentCount')}</dt>
+                      <dd>{formatters.number(cache.CurrentCount)}</dd>
+                      <dt>{t('cache.currentMemory')}</dt>
+                      <dd>{formatters.bytes(cache.CurrentMemoryBytes)}</dd>
+                      <dt>{t('cache.hits')}</dt>
+                      <dd>{formatters.number(cache.HitCount)}</dd>
+                      <dt>{t('cache.misses')}</dt>
+                      <dd>{formatters.number(cache.MissCount)}</dd>
+                      <dt>{t('cache.evictions')}</dt>
+                      <dd>{formatters.number(cache.EvictionCount)}</dd>
+                    </dl>
+                  </>
+                ) : (
+                  <p className="muted">{t('cache.disabled')}</p>
+                )}
+              </>
+            )}
+          </section>
+          <section className="detail-section">
+            <ContainerVersioningSection container={container} editable={editable} onChanged={onChanged} />
+          </section>
+        </div>
+      </div>
+
+      <section className="detail-section">
+        <h3 className="detail-heading">{t('multipart.section')}</h3>
+        <p className="muted">{t('multipart.hint')}</p>
+        {uploadsLoading ? (
+          <p className="muted">{t('common.loading')}</p>
+        ) : (
+          <DataTable
+            columns={uploadColumns}
+            items={uploads}
+            rowId={(item) => item.UploadId}
+            emptyMessage={t('multipart.empty')}
+            bulkDelete={{
+              enabled: mayDelete ? mayDelete('Object') : true,
+              deleteOne: (item) => client.abortMultipartUpload(container.Name, item.UploadId),
+              rowLabel: (item) => item.Key,
+              actionLabel: t('multipart.abortSelected'),
+              confirmMessage: (count) => t('multipart.bulkAbortConfirm', { count }),
+              successMessage: (count) => t('multipart.bulkAborted', { count }),
+              onDone: () => loadUploads(),
             }}
           />
-          {cacheError ? <p className="field-error">{cacheError}</p> : null}
-        </>
-      ) : cacheLoading ? (
-        <p className="muted">{t('common.loading')}</p>
-      ) : (
-        <>
-          <dl className="detail-grid">
-            <dt>{t('cache.enabledLabel')}</dt>
-            <dd>{cache?.Enabled ? t('common.yes') : t('common.no')}</dd>
-            {cache?.Enabled ? (
-              <>
-                <dt>{t('cache.policy')}</dt>
-                <dd>{cache.Policy}</dd>
-                <dt>{t('cache.maxObjects')}</dt>
-                <dd>{formatters.number(cache.MaxObjects)}</dd>
-                <dt>{t('cache.maxMemory')}</dt>
-                <dd>{cache.MaxMemoryBytes > 0 ? formatters.bytes(cache.MaxMemoryBytes) : t('cache.noCap')}</dd>
-                <dt>{t('cache.evictCount')}</dt>
-                <dd>{formatters.number(cache.EvictCount)}</dd>
-                <dt>{t('cache.maxObjectSize')}</dt>
-                <dd>
-                  {cache.MaxCacheableObjectBytes > 0 ? formatters.bytes(cache.MaxCacheableObjectBytes) : t('cache.noCeiling')}
-                </dd>
-              </>
-            ) : null}
-          </dl>
-
-          {cache?.Enabled ? (
-            <>
-              <h3 className="detail-heading">{t('cache.statistics')}</h3>
-              <dl className="detail-grid">
-                <dt>{t('cache.hitRate')}</dt>
-                <dd>{formatters.percent(cache.HitRate)}</dd>
-                <dt>{t('cache.currentCount')}</dt>
-                <dd>{formatters.number(cache.CurrentCount)}</dd>
-                <dt>{t('cache.currentMemory')}</dt>
-                <dd>{formatters.bytes(cache.CurrentMemoryBytes)}</dd>
-                <dt>{t('cache.hits')}</dt>
-                <dd>{formatters.number(cache.HitCount)}</dd>
-                <dt>{t('cache.misses')}</dt>
-                <dd>{formatters.number(cache.MissCount)}</dd>
-                <dt>{t('cache.evictions')}</dt>
-                <dd>{formatters.number(cache.EvictionCount)}</dd>
-              </dl>
-            </>
-          ) : (
-            <p className="muted">{t('cache.disabled')}</p>
-          )}
-        </>
-      )}
-
-      <h3 className="detail-heading">{t('resp.section')}</h3>
-      {editable ? (
-        <RespIndexField
-          idPrefix="edit"
-          value={respIndexDraft}
-          error={respError}
-          onChange={(next) => {
-            setRespIndexDraft(next);
-            setRespError(null);
-          }}
-        />
-      ) : (
-        <dl className="detail-grid">
-          <dt>{t('resp.label')}</dt>
-          <dd>
-            {container.RespDatabaseIndex === undefined || container.RespDatabaseIndex === null
-              ? t('resp.notSet')
-              : formatters.number(container.RespDatabaseIndex)}
-          </dd>
-        </dl>
-      )}
-
-      {editable ? (
-        <MultipartExpiryField
-          idPrefix="edit"
-          value={expiryDraft}
-          error={expiryError}
-          onChange={(next) => {
-            setExpiryDraft(next);
-            setExpiryError(null);
-          }}
-        />
-      ) : (
-        <dl className="detail-grid">
-          <dt>{t('multipartExpiry.label')}</dt>
-          <dd>
-            {container.MultipartUploadExpiryDays === undefined || container.MultipartUploadExpiryDays === null
-              ? t('multipartExpiry.notSet')
-              : formatters.number(container.MultipartUploadExpiryDays)}
-          </dd>
-        </dl>
-      )}
-
-      {editable ? (
-        <DefaultTtlField
-          idPrefix="edit"
-          value={ttlDraft}
-          error={ttlError}
-          onChange={(next) => {
-            setTtlDraft(next);
-            setTtlError(null);
-          }}
-        />
-      ) : (
-        <dl className="detail-grid">
-          <dt>{t('defaultTtl.label')}</dt>
-          <dd>
-            <DefaultTtlValue seconds={container.DefaultTtlSeconds} />
-          </dd>
-        </dl>
-      )}
-
-      <ContainerVersioningSection container={container} editable={editable} onChanged={onChanged} />
-
-      <h3 className="detail-heading">{t('multipart.section')}</h3>
-      <p className="muted">{t('multipart.hint')}</p>
-      {uploadsLoading ? (
-        <p className="muted">{t('common.loading')}</p>
-      ) : (
-        <DataTable
-          columns={uploadColumns}
-          items={uploads}
-          rowId={(item) => item.UploadId}
-          emptyMessage={t('multipart.empty')}
-          bulkDelete={{
-            enabled: mayDelete ? mayDelete('Object') : true,
-            deleteOne: (item) => client.abortMultipartUpload(container.Name, item.UploadId),
-            rowLabel: (item) => item.Key,
-            actionLabel: t('multipart.abortSelected'),
-            confirmMessage: (count) => t('multipart.bulkAbortConfirm', { count }),
-            successMessage: (count) => t('multipart.bulkAborted', { count }),
-            onDone: () => loadUploads(),
-          }}
-        />
-      )}
+        )}
+      </section>
     </Modal>
 
     <ConfirmModal

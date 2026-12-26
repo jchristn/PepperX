@@ -1311,6 +1311,7 @@
     "protectionHint": "Las copias de seguridad se guardan con la misma protección que los datos."
   },
   "clients": {
+    "allClients": "Todos los clientes y ejemplos",
     "title": "Conectar",
     "subtitle": "Endpoints y fragmentos de cliente para este controlador.",
     "memoryTitle": "Este controlador se ejecuta en modo Memoria",

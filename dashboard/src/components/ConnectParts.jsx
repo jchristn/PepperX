@@ -5,6 +5,17 @@ import { useTranslation } from 'react-i18next';
 
 import Collapsible from '@components/Collapsible.jsx';
 import CopyButton from '@components/CopyButton.jsx';
+import { Card } from '@components/PageHeader.jsx';
+
+/** Around the instructions of one protocol: a card on the Connect page, nothing where a container's own instructions show (`embedded`). */
+export function ConnectFrame({ embedded, title, help, children }) {
+  if (embedded) return <div className="connect-embedded">{children}</div>;
+  return (
+    <Card title={title} help={help}>
+      {children}
+    </Card>
+  );
+}
 
 /** One command. Long ones wrap on screen; the button copies it as it is. */
 export function Command({ label, value, copyTitle }) {

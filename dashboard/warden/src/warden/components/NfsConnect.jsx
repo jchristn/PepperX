@@ -10,10 +10,9 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
-import { Command, Troubleshooting } from '@components/ConnectParts.jsx';
+import { Command, ConnectFrame, Troubleshooting } from '@components/ConnectParts.jsx';
 import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
-import { Card } from '@components/PageHeader.jsx';
 import { enumLabel } from '../format.js';
 import { KERBEROS_FLAVORS, mountCommand, mountHosts, normalizeMode, publicPort } from '../fileProtocols.js';
 import { pathFor } from '../navigation.js';
@@ -46,8 +45,9 @@ const NFS_ERRORS = { refused: 'access denied by server while mounting', tls: 'mo
  * @param {string|null} props.tenantId
  * @param {Function} props.allows
  * @param {string} [props.initialContainer]
+ * @param {boolean} [props.embedded] For `initialContainer` alone: no card, and no field to choose another (`ContainerConnect`).
  */
-export default function NfsConnect({ api, tenantId, allows, initialContainer = '' }) {
+export default function NfsConnect({ api, tenantId, allows, initialContainer = '', embedded = false }) {
   const { t } = useTranslation();
   const [state, setState] = useState({ loaded: false, answer: null, error: null });
   const [container, setContainer] = useState(initialContainer);
@@ -73,9 +73,9 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
 
   if (!state.loaded) {
     return (
-      <Card title={t('warden.nfsConnect.title')}>
+      <ConnectFrame embedded={embedded} title={t('warden.nfsConnect.title')}>
         <LoadingState />
-      </Card>
+      </ConnectFrame>
     );
   }
 
@@ -94,7 +94,7 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
   const settingsLink = allows('tenantAdmin') ? <Link to={pathFor('fileProtocols')}>{t('warden.nfsConnect.openSettings')}</Link> : null;
 
   return (
-    <Card title={t('warden.nfsConnect.title')} help={t('warden.nfsConnect.summary')}>
+    <ConnectFrame embedded={embedded} title={t('warden.nfsConnect.title')} help={t('warden.nfsConnect.summary')}>
       <div className="stack">
         {!tenantId ? <div className="banner banner-info">{t('warden.nfsConnect.noTenant')}</div> : null}
         {error ? <div className="banner banner-info">{error.status === 403 ? t('warden.nfsConnect.notReadable') : t('warden.nfsConnect.unknown')}</div> : null}
@@ -112,11 +112,13 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
         {!off ? (
           <>
             <div className="form-grid">
-              <div className="form-field">
-                <label htmlFor="nfs-container">{t('warden.nfsConnect.container')}</label>
-                <ContainerNameInput id="nfs-container" className="mono" value={container} onChange={setContainer} />
-                <p className="field-hint">{t('warden.nfsConnect.containerHelp')}</p>
-              </div>
+              {embedded ? null : (
+                <div className="form-field">
+                  <label htmlFor="nfs-container">{t('warden.nfsConnect.container')}</label>
+                  <ContainerNameInput id="nfs-container" className="mono" value={container} onChange={setContainer} />
+                  <p className="field-hint">{t('warden.nfsConnect.containerHelp')}</p>
+                </div>
+              )}
               <div className="form-field">
                 <label htmlFor="nfs-version">{t('warden.nfsConnect.version')}</label>
                 <select id="nfs-version" value={version} onChange={(event) => setVersion(event.target.value)}>
@@ -192,6 +194,6 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
           </>
         ) : null}
       </div>
-    </Card>
+    </ConnectFrame>
   );
 }

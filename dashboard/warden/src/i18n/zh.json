@@ -1311,6 +1311,7 @@
     "protectionHint": "备份与数据采用相同的保护方式存储。"
   },
   "clients": {
+    "allClients": "所有客户端和示例",
     "title": "连接",
     "subtitle": "此控制器的端点和客户端代码片段。",
     "memoryTitle": "此控制器运行在内存模式下",

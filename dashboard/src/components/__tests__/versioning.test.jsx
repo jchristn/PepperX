@@ -191,6 +191,7 @@ function containersClient(record) {
     serverSettings: vi.fn(async () => ({})),
     listNfsExports: vi.fn(async () => ({ items: [], totalCount: 0 })),
     listSmbShares: vi.fn(async () => ({ items: [], totalCount: 0 })),
+    listSmbAccounts: vi.fn(async () => ({ items: [], totalCount: 0 })),
     containerCache: vi.fn(async () => ({ Applicable: false })),
     containerMultipartUploads: vi.fn(async () => ({ Uploads: [] })),
     setVersioning: vi.fn(async (name, state) => ({ State: state })),

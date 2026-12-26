@@ -1767,6 +1767,11 @@
     "deleteFreesUnknown": "L'espace libéré n'a pas encore été calculé."
   },
   "clients": {
+    "howToConnect": "Comment se connecter",
+    "containerNotShared": "Ce conteneur n'est pas encore partagé via SMB.",
+    "containerNotExported": "Ce conteneur n'est pas encore exporté via NFS.",
+    "containerNoRedis": "Ce conteneur n'a pas d'index de base de données Redis. Modifiez le conteneur pour en choisir un.",
+    "allClients": "Tous les clients et exemples",
     "title": "Connexion",
     "subtitle": "Points de terminaison et extraits de code client pour ce contrôleur.",
     "memoryTitle": "Ce contrôleur fonctionne en mode Mémoire",

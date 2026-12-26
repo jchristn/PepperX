@@ -9,10 +9,9 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
-import { Command, Troubleshooting } from '@components/ConnectParts.jsx';
+import { Command, ConnectFrame, Troubleshooting } from '@components/ConnectParts.jsx';
 import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
-import { Card } from '@components/PageHeader.jsx';
 import { DEFAULT_SMB_PORT, SMB_METHODS, publicPort, smbCommands, smbDraft, smbHosts } from '../fileProtocols.js';
 import { enumLabel } from '../format.js';
 import { pathFor } from '../navigation.js';
@@ -30,8 +29,9 @@ const SMB_ERRORS = { signIn: 'mount error(13)', ticket: 'mount error(126)', dial
  * @param {object|null} props.whoami
  * @param {string} [props.initialContainer]
  * @param {string} [props.initialAccessKey] A credential to sign in with, other than the caller's own.
+ * @param {boolean} [props.embedded] For `initialContainer` alone: no card, and no field to choose another (`ContainerConnect`).
  */
-export default function SmbConnect({ api, tenantId, allows, whoami, initialContainer = '', initialAccessKey = '' }) {
+export default function SmbConnect({ api, tenantId, allows, whoami, initialContainer = '', initialAccessKey = '', embedded = false }) {
   const { t } = useTranslation();
   const [state, setState] = useState({ loaded: false, answer: null, error: null });
   const [container, setContainer] = useState(initialContainer);
@@ -59,9 +59,9 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
 
   if (!state.loaded) {
     return (
-      <Card title={t('warden.smb.title')}>
+      <ConnectFrame embedded={embedded} title={t('warden.smb.title')}>
         <LoadingState />
-      </Card>
+      </ConnectFrame>
     );
   }
 
@@ -81,7 +81,7 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
   const settingsLink = allows('tenantAdmin') ? <Link to={pathFor('fileProtocols')}>{t('warden.smb.openSettings')}</Link> : null;
 
   return (
-    <Card title={t('warden.smb.title')} help={t('warden.smb.connectHelp')}>
+    <ConnectFrame embedded={embedded} title={t('warden.smb.title')} help={t('warden.smb.connectHelp')}>
       <div className="stack">
         {!tenantId || error ? <div className="banner banner-info">{t('warden.smb.notReadable')}</div> : null}
         {!settings.enabled ? (
@@ -97,11 +97,13 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
         {settings.enabled && chosen ? (
           <>
             <div className="form-grid">
-              <div className="form-field">
-                <label htmlFor="smb-container">{t('warden.smb.container')}</label>
-                <ContainerNameInput id="smb-container" className="mono" value={container} onChange={setContainer} />
-                <p className="field-hint">{t('warden.smb.containerHelp')}</p>
-              </div>
+              {embedded ? null : (
+                <div className="form-field">
+                  <label htmlFor="smb-container">{t('warden.smb.container')}</label>
+                  <ContainerNameInput id="smb-container" className="mono" value={container} onChange={setContainer} />
+                  <p className="field-hint">{t('warden.smb.containerHelp')}</p>
+                </div>
+              )}
               <div className="form-field">
                 <label htmlFor="smb-method">{t('warden.smb.signIn')}</label>
                 <select id="smb-method" value={chosen} onChange={(event) => setMethod(event.target.value)}>
@@ -146,6 +148,6 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
           </>
         ) : null}
       </div>
-    </Card>
+    </ConnectFrame>
   );
 }

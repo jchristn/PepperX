@@ -4,7 +4,7 @@
  * is built from this controller's SMB listener settings (`utils/smbSnippets.js`) and none holds a secret: Windows asks
  * for the password, macOS asks for it, and Linux reads it from a credentials file that
  * a command asks for. `?share=` preselects a share; the
- * card's anchor is `#smb`. A folded troubleshooting section says what the common client errors mean.
+ * card's anchor is `#smb`. With `container`, only that container's shares, without the card (`ContainerConnect`). A folded troubleshooting section says what the common client errors mean.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -14,22 +14,21 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import useFormatters from '@hooks/useFormatters.js';
 import Collapsible from '@components/Collapsible.jsx';
-import { ClientTabs, Command, Troubleshooting } from '@components/ConnectParts.jsx';
-import { Card } from '@components/PageHeader.jsx';
+import { ClientTabs, Command, ConnectFrame, Troubleshooting } from '@components/ConnectParts.jsx';
 import { SMB_SETTINGS_PATH, accountsPath, sharesPath, smbListener } from '@utils/smb.js';
 import { SMB_CLIENTS, SMB_TROUBLESHOOTING, WINDOWS_GUEST_POLICY, isLoopbackHost, smbCommands } from '@utils/smbSnippets.js';
 
 const GUEST = '\u0000guest';
 const CHOICES = 100;
 
-export default function SmbConnectCard({ settings, settingsFailed = false }) {
+export default function SmbConnectCard({ settings, settingsFailed = false, container = null }) {
   const { t } = useTranslation();
   const { client, endpoint } = useApp();
   const formatters = useFormatters();
   const [params] = useSearchParams();
   const { hash } = useLocation();
   const anchor = useRef(null);
-  const wanted = params.get('share');
+  const wanted = container ? null : params.get('share');
 
   const [shares, setShares] = useState(null);
   const [sharesFailed, setSharesFailed] = useState(false);
@@ -42,7 +41,7 @@ export default function SmbConnectCard({ settings, settingsFailed = false }) {
     if (!client) return undefined;
     let isCurrent = true;
     client
-      .listSmbShares({ pageSize: CHOICES })
+      .listSmbShares({ ...(container ? { container } : {}), pageSize: CHOICES })
       .then((page) => {
         if (!isCurrent) return;
         setShares(page.items);
@@ -65,11 +64,11 @@ export default function SmbConnectCard({ settings, settingsFailed = false }) {
     return () => {
       isCurrent = false;
     };
-  }, [client]);
+  }, [client, container]);
 
   useEffect(() => {
-    if (hash === '#smb' && shares !== null) anchor.current?.scrollIntoView?.({ block: 'start' });
-  }, [hash, shares]);
+    if (!container && hash === '#smb' && shares !== null) anchor.current?.scrollIntoView?.({ block: 'start' });
+  }, [container, hash, shares]);
 
   const share = shares?.find((entry) => entry.Name === shareName) ?? null;
   const guestOk = Boolean(share && share.GuestAccess && share.GuestAccess !== 'None');
@@ -151,8 +150,8 @@ export default function SmbConnectCard({ settings, settingsFailed = false }) {
   } else if (!sharesFailed && shares.length === 0) {
     body = (
       <div className="card-padded">
-        <p>{t('clients.noShares')}</p>
-        <Link className="button-primary" to={`${sharesPath()}?add=`}>
+        <p>{container ? t('clients.containerNotShared') : t('clients.noShares')}</p>
+        <Link className="button-primary" to={`${sharesPath()}?add=${encodeURIComponent(container ?? '')}`}>
           {t('shares.add')}
         </Link>
       </div>
@@ -212,8 +211,8 @@ export default function SmbConnectCard({ settings, settingsFailed = false }) {
   }
 
   return (
-    <section id="smb" ref={anchor}>
-      <Card title={t('clients.smbTitle')} help={t('clients.smbHelp')}>
+    <section id={container ? undefined : 'smb'} ref={anchor}>
+      <ConnectFrame embedded={Boolean(container)} title={t('clients.smbTitle')} help={t('clients.smbHelp')}>
         {settingsFailed ? (
           <div className="banner banner-warning" role="status">
             <span>{t('clients.settingsDefaults')}</span>
@@ -234,7 +233,7 @@ export default function SmbConnectCard({ settings, settingsFailed = false }) {
             action: t(`clients.smbTrouble.${row.id}.do`, { host: listener.host, port: listener.port }),
           }))}
         />
-      </Card>
+      </ConnectFrame>
     </section>
   );
 }

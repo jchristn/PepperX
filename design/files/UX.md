@@ -870,6 +870,12 @@ alice@corp.example." A principal of another realm: "bob@OTHER.EXAMPLE is not in 
 
 ## Connect: commands per client
 
+**How to connect to one container.** Both dashboards also show these instructions for a single container: its REST and S3
+addresses, then a tab each for SMB and NFS (and Redis on the node) with that container's own shares and exports only. They are in
+the container's details, under **How to connect** in its menu, and behind a button of the same name on the Objects page. A
+container that is not shared or exported says so and offers to do it. The container details dialog takes 95% of the window in both
+directions: the figures on top, then the sections side by side, and the uploads under them.
+
 Both dashboards build the same cards from a shared helper, `utils/fileSnippets.js` (node) and its copy in Warden, with
 unit tests per client, port, and option. Inputs: host, ports, export or share, account or user name, method, TLS. The host
 follows `listenerHost` in `ClientsView.jsx`; when the browser reached the controller by `localhost` or `127.0.0.1`, the

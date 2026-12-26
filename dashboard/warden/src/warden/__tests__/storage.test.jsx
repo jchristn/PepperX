@@ -365,7 +365,8 @@ describe("a tenant's choice", () => {
     fireEvent.click(await screen.findByText('media'));
     const dialog = within(await screen.findByRole('dialog'));
     expect(await dialog.findByText(/2 copies, by host/)).toBeInTheDocument();
-    expect(dialog.queryByRole('combobox')).toBeNull();
+    // The connection instructions have a choice of their own; the policy has none here.
+    expect(dialog.queryByLabelText('Protection policy')).toBeNull();
     expect(dialog.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New container' })).toBeNull();
   });

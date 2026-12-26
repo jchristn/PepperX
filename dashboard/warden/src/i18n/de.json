@@ -1311,6 +1311,7 @@
     "protectionHint": "Backups werden mit demselben Schutz gespeichert wie die Daten."
   },
   "clients": {
+    "allClients": "Alle Clients und Beispiele",
     "title": "Verbinden",
     "subtitle": "Endpunkte und Client-Snippets für diesen Controller.",
     "memoryTitle": "Dieser Controller läuft im Memory-Modus",

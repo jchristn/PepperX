@@ -1767,6 +1767,11 @@
     "deleteFreesUnknown": "How much this frees has not been computed yet."
   },
   "clients": {
+    "howToConnect": "How to connect",
+    "containerNotShared": "This container is not shared over SMB yet.",
+    "containerNotExported": "This container is not exported over NFS yet.",
+    "containerNoRedis": "This container has no Redis database index. Edit the container to choose one.",
+    "allClients": "All clients and examples",
     "title": "Connect",
     "subtitle": "Endpoints and client snippets for this controller.",
     "memoryTitle": "This controller runs in Memory mode",

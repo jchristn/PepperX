@@ -113,6 +113,35 @@ describe('Data > Shares', () => {
   });
 });
 
+describe('How to connect to one container', () => {
+  it('opens from its menu, with its commands and no field for another container', async () => {
+    renderAt('/dashboard/data/containers');
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for container shop' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'How to connect' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText(/^net use .*files\.acme\.test\\shop/)).toBeInTheDocument();
+    expect(dialog.queryByLabelText('Share (container)')).toBeNull();
+    fireEvent.click(dialog.getByRole('tab', { name: 'NFS' }));
+    expect(await dialog.findByText(/xprtsec=mtls nfs\.acme\.test:\/shop \/mnt\/shop$/)).toBeInTheDocument();
+    expect(dialog.getByRole('link', { name: 'All clients and examples' })).toHaveAttribute('href', '/dashboard/data/connect?container=shop');
+  });
+
+  it('opens from the Objects page, for a reader too', async () => {
+    renderAt('/dashboard/data/containers/shop', { whoami: withRights(['Container', 'Read'], ['Object', 'Read']), protocols: null });
+    fireEvent.click(await screen.findByRole('button', { name: 'How to connect' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText(/^net use .*\\shop/)).toBeInTheDocument();
+  });
+
+  it('is part of the details, which fill the window', async () => {
+    renderAt('/dashboard/data/containers');
+    fireEvent.click(await screen.findByText('shop'));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveClass('modal-full');
+    expect(await within(dialog).findByText(/^net use .*files\.acme\.test\\shop/)).toBeInTheDocument();
+  });
+});
+
 describe('Connect, from a link', () => {
   it('fills the container in for both protocols, as single-line commands', async () => {
     renderAt('/dashboard/data/connect?container=shop');
