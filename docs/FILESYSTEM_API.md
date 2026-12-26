@@ -94,6 +94,8 @@ internal in the same way:
 - **A change carries a sequence number.** One that arrives after a later one changes nothing (`Outcome: Stale`).
 - **When the lease ends,** SMB state is released. NFS state is held for reclaim in a grace period, as for a node that died. A `PUT` with
   the secret does the same at once.
+- **Releases.** Warden asks `GET .../releases` for the opens and locks of its clients that an administrator
+  [released](REST_API.md#open-files-and-locks) (a long poll), lets go of them, and answers with `POST .../releases`.
 
 ## Resolve a path
 

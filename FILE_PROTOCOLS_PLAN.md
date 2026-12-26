@@ -1349,7 +1349,7 @@ Status: Done on branch (merged 2026-12-25; FP16.4 open) · Depends on: FP7 to FP
 - [ ] FP16.4 [HUMAN] Manual Windows and macOS matrix. The checklist is `tests/files/MANUAL.md`.
 - [x] FP16.5 Sizes through Warden: look for the race FP16 found on a node (a row read before a commit, the buffer after it), and
       test it.
-- [ ] FP16.6 Locks of a client that vanished: NFSv3 locks on a live node are never released, and SMB opens stay behind a proxy
+- [x] FP16.6 Locks of a client that vanished: NFSv3 locks on a live node are never released, and SMB opens stay behind a proxy
       without keepalive. Decide on a release by an administrator or a time limit.
 
 Acceptance: harnesses run green from a clean checkout; the manual matrix is recorded.
@@ -1379,6 +1379,22 @@ Log:
   SizesDuringCommit, WardenSmbState SizesDuringFlush; each failed before). `ObjectOfAsync` now reads as the node's NFS does. Warden's
   NFS attribute cache no longer replaces a newer size with an older answer, and its SMB no longer keeps sizes of its own. Not affected:
   data reads and ranges (`GetSizeAsync` already used the mark) and the node's SMB server (it uses the mark wherever it reads a size).
+- 2026-12-26: FP16.5, found by repeating its test: a size read while the file's buffer was changed or flushed could fail (`400 Index was
+  out of range` from the API, an error over NFS; 2 of 6 cold starts) or be too small for a moment. It was there before for the node's NFS
+  too (`GetSizeAsync`). `FileDirtyRanges.End` is now published once per change (FsData BufferedEnd, which fails without it).
+- 2026-12-25: FP16.6: a release by an administrator, not a time limit, so that nobody loses a lock on a guess: list what clients hold
+  on every node and Warden, and release one open or lock, or all of a client's (`docs/REST_API.md`, Open files and locks). The server
+  that serves the client does it, so its own memory lets go too; another server is told through `fs_hold_releases` (migration 45). On
+  Warden: Admin on Tenant for the tenant's own containers, audited as `FileHoldsReleased`. Tests: FsHold, WardenSmbState and
+  WardenNfsState HoldRelease, and `tests/files/linux-nfs/hold_release.py` with Linux clients over v3 to v4.2.
+- 2026-12-25: Linux clients showed two faults the test clients had not: releasing an NFSv4 open left its locks in the state store, and
+  `SEQ4_STATUS_ADMIN_STATE_REVOKED` stayed up, so a v4.1 client recovered its state at every call and lost locks it had just taken.
+- 2026-12-25: For L12: OpenCIFS 0.3.1 and OpenNFS 0.3.1 have neither an option nor a hook for TCP keepalive on accepted sockets, so
+  PepperX cannot turn it on. Behind a proxy that ends TCP it would only test the proxy; `docs/SMB.md` names HAProxy's `clitcpka`. OpenNFS
+  has no public way to revoke state: `NfsStateRevoker` uses its internals by name, and says at the start which one is missing.
+- 2026-12-26: Open, older than this work: while no node answers, an NLM unlock through Warden ends in an RPC error (`SYSTEM_ERR`) once
+  its attribute cache no longer has the file, because `WardenNfsFileSystem.ProcessLockAsync` resolves the file first. WardenNfsState
+  NodesDown passes only inside the cache time. The unlock should go on to the state store, as it does for a snapshot that is gone.
 
 ### FP17. Benchmarks
 

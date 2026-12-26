@@ -855,6 +855,24 @@ SMB 3 ([WARDEN_SMB.md](WARDEN_SMB.md#signing-and-encryption)). `system` adds `sm
 `smbKerberosAvailable` (`false`), `smbHostnames`, `smbPort`, and `smbMinDialect`. Enabling SMB with no method, with one the
 system does not allow, or with `kerberos` is `400 BadRequest`.
 
+### Open files and locks
+
+What NFS and SMB clients have open and locked in the tenant's containers, and its release for a client that is gone.
+
+| Route | Needs | Answers |
+|---|---|---|
+| `GET /v1.0/tenants/{tenantGuid}/file-protocols/holds` | `Tenant:Admin` | `EnumerationResult<FileHold>`; `kind`, `protocol`, `clientId`, `nodeId`, `container`, paging |
+| `POST .../holds/enumerate` | `Tenant:Admin` | The same with the query in the body |
+| `POST .../holds/release` | `Tenant:Admin` | FileHoldReleaseResult; the body is `{ "id": "..." }` or `{ "clientId": "..." }`, with `containers` and `reason` |
+
+The fields, the outcomes, and what the client sees are those of the
+[nodes' routes](REST_API.md#open-files-and-locks), in camelCase, with the tenant's container names. A tenant sees and releases
+only what is in its own containers, whoever holds it. An ID or a client of another tenant is a `404`. A release is audited as
+`FileHoldsReleased` with the client, the files, the outcome, and the reason. `503` means that no node answered.
+
+System administrators can use the nodes' routes, WebSocket operations, and MCP tools through Warden's data plane, for every tenant at
+once. That is audited as `FileHoldsReleased` too, with the entry or client and the reason.
+
 ### Kerberos realms
 
 Realms, keytabs, and mappings can be registered now; NFS accepts tickets once OpenNFS 0.4.0 ships.
@@ -1140,7 +1158,7 @@ Event types: `AuthSuccess`, `AuthFailure`, `AdminApiKeyUsed`, `RateLimited`, `Te
 `ReconcileFinding`, `AuditPurged`, `AccountCreated`, `AccountUpdated`, `AccountDeleted`, `TenantNuked`,
 `TenantNukeIncomplete`, `UserNuked`, `NodeDrained`, `NodeUndrained`, `ObjectVersionDeleted`, `ScriptManaged`,
 `ContainerPolicyChanged`, `ProtectionPolicyPublished`, `StorageNodeStateChanged`, `SnapshotCreated`, `SnapshotDeleted`,
-`SnapshotRolledBack`, `SnapshotRestored`, `ContainerCloned`. In a body, an unknown event type is a `400`; records return them in camelCase.
+`SnapshotRolledBack`, `SnapshotRestored`, `ContainerCloned`, `FileProtocolsUpdated`, `FileHoldsReleased`. In a body, an unknown event type is a `400`; records return them in camelCase.
 
 There is no event type for a successful object read or write: on every protocol (REST, WebSockets, RESP, MCP, and
 S3, `PutObject`, `CopyObject`, `DeleteObject`, `DeleteObjects`, `CompleteMultipartUpload`, and POST uploads

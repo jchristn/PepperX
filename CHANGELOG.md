@@ -20,6 +20,9 @@ All notable changes to PepperX are documented here. The format follows
 - **Migration 44 (folders of snapshots) adds a table and fills it for existing snapshots**: `snapshot_folders`, with the root folder and
   the folders made explicitly. Other folders of snapshots taken before it have no `.snapshot` or previous versions of their own; the
   folders above them do.
+- **Migration 45 (release of open files and locks) adds a table and a column and moves no data**: `fs_hold_releases`, and `client_name` on
+  `fs_opens`. During a rolling upgrade a node or Warden that still runs the older version does not carry out releases for its clients:
+  they stay `Pending`.
 - **`.snapshot` is a special name over NFS** (`Nfs.SnapshotDirectory`, on by default): NFS clients cannot create it. An existing file or
   folder of that name stays as it is.
 - **Upgrade every controller before relying on locks between NFS and SMB.** A controller of an earlier version does not check the
@@ -215,6 +218,15 @@ All notable changes to PepperX are documented here. The format follows
   tenant's handle answers STALE. Mode bits are stored and shown and enforced only when `Files.EnforceModeBits` is on (F10).
   Settings: `DataPlane.Nfs` (ports, versions, PEM files, `ClientCaPemFile`, `RequireTls`, `AttributeCacheMs`, `NodeTimeoutMs`,
   `NodeConnections`, PROXY protocol). See [WARDEN_NFS.md](docs/WARDEN_NFS.md).
+- **Open files and locks, and their release by an administrator** (FP16.6). `GET /v1.0/admin/files/holds` lists what NFS and SMB
+  clients have open and locked on every node and Warden, with the client, file, node, age, and for NFSv4 when it was last seen.
+  `POST /v1.0/admin/files/holds/release` releases one of them, or everything of one client, for a client that never comes back: NFSv3
+  locks have no lease, and SMB opens stay while a proxy keeps the connection. The server that serves the client lets go in its own
+  memory too, on every node and Warden and in both modes. Also over WebSockets (`FileHoldEnumerate`, `FileHoldRelease`), as MCP tools
+  (`pepperx_file_hold_list`, `pepperx_file_hold_release`), in both dashboards, the SDKs, and Postman, and counted in
+  `pepperx.files.releases`. In Warden a tenant's administrators do it for their own containers
+  (`/v1.0/tenants/{tenantGuid}/file-protocols/holds`), audited as `FileHoldsReleased`. There is no automatic time limit. See
+  [REST_API.md](docs/REST_API.md#open-files-and-locks).
 - **Tenant file-protocol settings** (Warden, FP9.2b): `GET` and `PUT /v1.0/tenants/{tenantGuid}/file-protocols` let a tenant
   administrator turn NFS on and set client certificates and Kerberos each to off, allowed, or required, with the weakest
   Kerberos flavor accepted (`krb5`, `krb5i`, `krb5p`). NFS cannot be on without a method; the system limits which methods
@@ -521,6 +533,8 @@ All notable changes to PepperX are documented here. The format follows
   Warden, could see a file they had just written as empty. During a commit, SMB clients of the same Warden could see the old size as
   well, and Warden's NFS attribute cache could keep it. `SizeBytes` by path, by object ID, and in listings now includes the writes the
   controller has buffered, as reads there do.
+- **Asking for the size of a file while it was written or flushed could fail** (FP16.5): the filesystem API answered `400` ("Index was
+  out of range"), and an NFS client an error. The size could also be too small for a moment.
 - **A snapshot rollback raises a `Deleted` event for a hard link name it removes** (FP4.10). Before, the name went without one, so
   subscribers and SMB folder watches did not hear of it.
 - **A rebuild from storage alone restores every name of a hard-linked file** (FP4.10). It restored one. Manifests carry the names of

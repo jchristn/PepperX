@@ -39,6 +39,7 @@ and so on) looks like when you read or write it is described once, in
 - [NFS exports](#nfs-exports)
 - [Key renames](#key-renames)
 - [SMB shares and accounts](#smb-shares-and-accounts)
+- [Open files and locks](#open-files-and-locks)
 - [Storage](#storage)
 - [Jobs](#jobs)
 - [Memory (Memory mode)](#memory-memory-mode)
@@ -2854,6 +2855,79 @@ The routes work whether or not `Smb.Enabled` is set. Fields, rules, examples, an
 | `PUT /v1.0/admin/smb/accounts/{name}/password` | `{ "Password": "..." }`, or `{ "Generate": true }` to get one back once |
 
 Accounts from `Smb.Accounts` answer `409 Conflict` to a change. A field error is `400 BadRequest` with `Context.Field`.
+
+## Open files and locks
+
+Which files NFS and SMB clients have open and which byte ranges they have locked, on every node and every Warden of the
+cluster, and a way to release them for a client that is gone ([NFS](NFS.md#a-client-that-vanished),
+[SMB](SMB.md#a-client-that-vanished)).
+
+| Route | |
+|---|---|
+| `GET /v1.0/admin/files/holds` | List, the oldest first. Parameters: `kind` (`Open`, `Lock`), `protocol` (`Nfs`, `Smb`), `clientId`, `nodeId`, `container` (name), `maxResults`, `skip`, `continuationToken` |
+| `POST /v1.0/admin/files/holds/enumerate` | The same with the query in the body (`Kind`, `Protocol`, `ClientId`, `NodeId`, `Containers`, `MaxResults`, `Skip`, `ContinuationToken`) |
+| `POST /v1.0/admin/files/holds/release` | Release one entry (`Id`), or everything a client holds (`ClientId`) |
+
+```json
+{
+  "Id": "6f1c0d6c3b1e4f0f9a7d2f5e8c4b1a90", "Kind": "Lock", "Protocol": "Nfs", "ClientProtocol": "nfs3",
+  "ClientId": "node-a|build-7", "ClientName": "build-7", "Owner": "7",
+  "Container": "shop", "Path": "reports/q1.csv", "ObjectId": 5121,
+  "Access": "None", "Deny": "None", "Ranges": [ { "Offset": 0, "Length": 100, "Exclusive": true } ],
+  "InstanceId": "node-a", "NodeId": "node-a", "InstanceLive": true,
+  "SinceUtc": "2026-12-25T09:12:44Z", "AgeSeconds": 8125, "Detached": false
+}
+```
+
+- An entry is one open, or all ranges one lock owner has in one file. Its `Id` stays the same while the client holds it.
+- `ClientName` is what the client calls itself: the host name for NFSv3, the owner string for NFSv4, the user and address for SMB.
+  It proves nothing.
+- `SinceUtc` is when the file was opened, or when the owner last changed its ranges.
+- Fields without a value are left out: `Path` when the file was deleted while open, `Container` when the container is gone.
+- `LastSeenUtc` and `ExpiresUtc` are there for NFSv4 only, whose clients renew a lease. For NFSv3 and SMB nothing says that a client
+  is still there.
+- `InstanceId` is the server that serves the client: a node, a node's SMB server (`smb-...`), or a Warden (`warden-...`).
+- Delegations, oplocks, leases, and what waits for reclaim in a grace period are not listed.
+
+**Release.** The body has either `Id` or `ClientId`, optionally `Containers` (release only what is in these) and `Reason` (up to 256
+characters, for the log).
+
+```bash
+curl -X POST 'http://127.0.0.1:8000/v1.0/admin/files/holds/release' \
+  -H 'Content-Type: application/json' -d '{"ClientId":"node-a|build-7","Reason":"build-7 was scrapped"}'
+```
+
+```json
+{ "Released": 2, "Pending": 0, "Failed": 0, "Items": [ { "Hold": { "Id": "6f1c0d6c3b1e4f0f9a7d2f5e8c4b1a90" }, "Outcome": "Released" } ] }
+```
+
+**Nothing checks that the client is gone.** One that is still there loses its lock without being asked, and another client can
+change the file under it. Look at the client first.
+
+| Client | What it sees after a release |
+|---|---|
+| NFSv3 | Nothing. It believes that it holds the lock until it unlocks, which succeeds. Another client may hold the lock by then |
+| NFSv4.0 | `NFS4ERR_BAD_STATEID` at its next use of the open or the lock |
+| NFSv4.1, 4.2 | `NFS4ERR_ADMIN_REVOKED` at its next use of the open or the lock. It can open the file again in the same session |
+| SMB, an open | `STATUS_FILE_CLOSED` at its next use. What it had written is kept. A lost connection's open cannot be taken back |
+| SMB, a lock | Nothing until it unlocks (`STATUS_RANGE_NOT_LOCKED`) or meets another client's lock |
+
+On Linux a program that has the file open over NFSv4 gets `EIO` for every read and write on that file descriptor, whether the open or
+the lock was released. Unlocking and closing succeed, and opening the file again works.
+
+Releasing an open also releases the locks taken through it.
+
+- The server that serves the client does the release, so that its memory lets go as well. The answer waits up to 10 seconds for it.
+  `Pending` means that it has not answered: list again. A server older than this release never answers.
+- When a server's lease has ended, what its clients held is released without it.
+- `404` means that nobody holds that any more, `400` that the request names both or neither. SMB clients older than SMB 2.1 share a
+  client ID of zeros, which is refused with `400`: release what they hold one by one.
+- Each release is logged as a warning with the file, the client, and the reason, and counted in `pepperx.files.releases`.
+
+Like every admin route these have no authorization of their own on a node. Warden gives the routes above to system administrators, and
+the administrators of a tenant [their own](WARDEN_REST_API.md#open-files-and-locks).
+
+---
 
 ## Key renames
 

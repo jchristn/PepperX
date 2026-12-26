@@ -286,6 +286,16 @@ the death with the default lease, and the schedule's interval (60 seconds) later
 Behind a proxy, turn on TCP keepalive towards the clients (`option clitcpka` in HAProxy): the opens of a client that vanished
 without closing its connection stay until the proxy closes it.
 
+### A client that vanished
+
+SMB has no lease. When a client disappears without closing its connection (power, network), its opens and locks stay as long as the
+connection does. OpenCIFS 0.3.1 has no setting for TCP keepalive on its connections, and behind a proxy that ends the client's
+connection it would not help: the proxy answers for the client. So the proxy has to notice, as above.
+
+For what stays, open **Open files and locks** in the dashboard, or `GET /v1.0/admin/files/holds?protocol=Smb`, make sure that the
+client is gone, and release the file or everything of the client. What it had written is kept. What a client that is still there sees:
+[REST_API.md](REST_API.md#open-files-and-locks).
+
 A controller that runs but cannot reach the database for as long as the lease loses it the same way. When it notices, it logs
 a warning, closes its SMB connections (their opens and locks are no longer protected), and starts its listener again within
 seconds. Clients reconnect and open their files again.

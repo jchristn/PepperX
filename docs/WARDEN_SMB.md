@@ -154,6 +154,10 @@ SMB and NFS on the nodes.
 
 Every open, lock, read, write, and close asks a node first, which costs one round trip.
 
+A client that disappears without closing its connection keeps its opens and locks until the connection ends. A tenant's administrator
+can release them: **Open files and locks** in the dashboard, or [the management API](WARDEN_REST_API.md#open-files-and-locks).
+[SMB.md](SMB.md#a-client-that-vanished) says how a proxy in front should be set up.
+
 ## Previous versions
 
 A container's snapshots are previous versions, as on a node, with the same limits ([SMB.md](SMB.md#previous-versions)). Warden checks

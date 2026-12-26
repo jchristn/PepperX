@@ -195,6 +195,19 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   its next renewal, it logs a warning, closes its NFS connections, and starts its listeners again, so its clients reclaim their
   locks as after a restart.
 
+### A client that vanished
+
+An NFSv4 client renews a lease, so what it held is released soon after it is gone. An NFSv3 client has no lease: its locks stay until
+it unlocks. A restart of its machine does not release them either, because that needs NSM, which OpenNFS 0.3.1 does not have. An
+administrator releases them. There is no time limit, because a server cannot tell a client that is gone from one that is quiet.
+
+1. Open **Open files and locks** in the dashboard, or `GET /v1.0/admin/files/holds?protocol=Nfs`. It shows the client, the file, the
+   ranges, and since when.
+2. Make sure that the client is gone. One that is still running goes on as if it held the lock and may damage the file.
+3. Release the lock, or everything of the client.
+
+What clients see and how it works: [REST_API.md](REST_API.md#open-files-and-locks).
+
 ## Snapshots
 
 Every folder has a `.snapshot` folder with the container's [snapshots](SNAPSHOTS.md), by name, read-only:
