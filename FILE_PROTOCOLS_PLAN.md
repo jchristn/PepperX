@@ -110,7 +110,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
-| FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Not started |
+| FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | In progress (merged 2026-12-25; one accounting leak open, FP19.5) |
 | FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
 | FP21 | DX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP21.3 and FP21.4 open) |
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
@@ -1377,19 +1377,31 @@ Log:
 
 ### FP19. Memory mode
 
-Status: Not started · Depends on: FP1 to FP4 (built alongside) · Size: L
+Status: In progress (merged 2026-12-25; FP19.5 open) · Depends on: FP1 to FP4 (built alongside) · Size: L
 
 - [x] FP19.1 [HUMAN] Memory mode supports NFS and SMB from the first release (F6, answered 2026-12-23).
-- [ ] FP19.2 In-memory piece lists, entry tree, attributes, and object IDs under the container gate and key stripes,
+- [x] FP19.2 In-memory piece lists, entry tree, attributes, and object IDs under the container gate and key stripes,
       counted against the memory limit.
-- [ ] FP19.3 NFS and SMB listeners on Memory nodes; locks and opens in memory (one node, no cluster state).
-- [ ] FP19.4 Every file suite runs with the Memory target.
+- [x] FP19.3 NFS and SMB listeners on Memory nodes; locks and opens in memory (one node, no cluster state).
+- [x] FP19.4 Every file suite runs with the Memory target.
+- [ ] FP19.5 Under concurrent file operations some bytes stay counted after what they stood for is gone (T-MFILE-08, about one run
+      in fifteen): find the causes, fix them, and pass 200 runs in a row.
 
 Acceptance: the file suites pass on Memory nodes as on Durable ones.
 
 Log:
 
 - 2026-12-23: F6 answered; moved into M1 and M2.
+- 2026-12-25: Merged (fp/fp19), after an audit of what the other items had built. Fixed in Memory mode: `APPEND`, `SETRANGE`, and
+  `SETBIT` on a file written over a file protocol lost data; `RENAME a/b a` lost the key; NFSv3 locks were never released once their
+  server registered again. A name no longer vanishes for a moment while it is overwritten. In both modes `RENAME` keeps the object
+  ID, attributes, and hard links, except in versioned containers.
+- 2026-12-25: Accounting: shared payloads count once, and folders, buffered writes, unlinked files, snapshots, and file state count
+  too. Eviction leaves files that are open, locked, or partly written, and all folders. `docs/MEMORY_MODE.md` states the margin.
+- 2026-12-25: Found while merging: a `RENAME` onto a key that ran out of memory lost the destination's value (hard-linked files);
+  the memory is now taken first (T-MFILE-09). Memory snapshots did not record folders that exist only through the names under them,
+  so such a folder had no `.snapshot`; fixed.
+- 2026-12-25: `FsRenameJob` and `FsRenameBench` stay Durable only: Memory mode has no rename job.
 
 ### FP20. UX design pass
 

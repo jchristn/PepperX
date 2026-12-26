@@ -159,11 +159,14 @@ namespace Test.Shared
                     TestTarget.Retarget(UnifiedStorageSuite.Build(), TestTargetEnum.Memory),
                     FsNamespaceSuite.Build(),
                     TestTarget.Retarget(FsNamespaceSuite.Build(), TestTargetEnum.Memory, FsNamespaceSuite.MemorySkips),
+                    // Durable only: the jobs rewrite stored keys behind a folder rename. Memory mode moves the keys in the rename itself and
+                    // has no such job; FsNamespaceMemory and FsModeParity cover its renames.
                     FsRenameJobSuite.Build(),
                     JobFrameworkSuite.Build(),
                     JobKindsSuite.Build(),
                     TestTarget.Retarget(JobKindsSuite.BuildShared(), TestTargetEnum.Memory),
                     TestTarget.Retarget(JobFrameworkSuite.Build(), TestTargetEnum.Memory, JobFrameworkSuite.MemorySkips),
+                    // Durable only, for the same reason, and only with PEPPERX_BENCH.
                     FsRenameBenchSuite.Build(),
                     ObjectLatencyBenchSuite.Build(),
                     FsUnlinkSuite.Build(),
@@ -338,6 +341,8 @@ namespace Test.Shared
                     TestTarget.Retarget(RespBlockingSuite.Build(), TestTargetEnum.Memory, RespBlockingSuite.MemorySkips),
                     ProtocolParitySuite.Build(),
                     TestTarget.Retarget(ProtocolParitySuite.Build(), TestTargetEnum.Memory),
+                    MemoryFileSuite.Build(),
+                    FsModeParitySuite.Build(),
                     FsObjectViewSuite.Build(),
                     TestTarget.Retarget(FsObjectViewSuite.Build(), TestTargetEnum.Memory, FsObjectViewSuite.MemorySkips),
                     FsRoundTripSuite.Build(),

@@ -4,6 +4,7 @@ namespace PepperX.Core.FileState
     using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenCIFS.Protocol;
     using OpenCIFS.Server;
     using OpenNFS.Server.State;
     using PepperX.Core.Enums;
@@ -34,7 +35,13 @@ namespace PepperX.Core.FileState
         private readonly OpenCifsInMemorySharedStateStore _Inner;
         private readonly TimeProvider _Clock;
         private readonly object _Lock = new object();
+        // A delete mark this old on a file nobody has open: the server that set it died before the deletion (as the PostgreSQL store).
+        private static readonly TimeSpan _AbandonedDelete = TimeSpan.FromMinutes(1);
         private readonly Dictionary<string, string> _DeleteBy = new Dictionary<string, string>(StringComparer.Ordinal);
+        // The files with SMB state and when it last changed; the library's store does not list them.
+        private readonly Dictionary<OpenCifsSharedFileKey, DateTimeOffset> _Files = new Dictionary<OpenCifsSharedFileKey, DateTimeOffset>();
+        // The files with opens or locks.
+        private readonly HashSet<string> _Used = new HashSet<string>(StringComparer.Ordinal);
         private MemoryNfsStateStore? _Nfs = null;
         private MemoryFileStateOwnerStore? _Owners = null;
         private readonly Dictionary<string, FileStateInstanceLease> _Instances = new Dictionary<string, FileStateInstanceLease>(StringComparer.Ordinal);
@@ -90,7 +97,12 @@ namespace PepperX.Core.FileState
             List<string> ids;
             lock (_Lock)
             {
-                ids = new List<string>(_Instances.Keys);
+                // A server outside the cluster renews its own.
+                ids = new List<string>();
+                foreach (KeyValuePair<string, FileStateInstanceLease> entry in _Instances)
+                {
+                    if (!entry.Value.IsRemote) ids.Add(entry.Key);
+                }
             }
             int renewed = 0;
             foreach (string id in ids)
@@ -108,6 +120,7 @@ namespace PepperX.Core.FileState
             {
                 _Instances.Remove(instanceId);
             }
+            await ReviewUsesAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -118,6 +131,8 @@ namespace PepperX.Core.FileState
             {
                 foreach (string id in expired) _Instances.Remove(id);
             }
+            await ReviewUsesAsync(cancellationToken).ConfigureAwait(false);
+            await RemoveAbandonedMarksAsync(cancellationToken).ConfigureAwait(false);
             return expired;
         }
 
@@ -174,9 +189,14 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
-        public Task ReleaseAsync(string instanceId, CancellationToken token)
+        public async Task ReleaseAsync(string instanceId, CancellationToken token)
         {
-            return _Inner.UnregisterInstanceAsync(instanceId, token);
+            await _Inner.UnregisterInstanceAsync(instanceId, token).ConfigureAwait(false);
+            lock (_Lock)
+            {
+                _Instances.Remove(instanceId);
+            }
+            await ReviewUsesAsync(token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -184,7 +204,7 @@ namespace PepperX.Core.FileState
         {
             ArgumentNullException.ThrowIfNull(expected);
             ArgumentNullException.ThrowIfNull(replacement);
-            if (_Nfs == null) return await _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+            if (_Nfs == null) return await StoreAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
             await _Nfs.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
@@ -233,7 +253,7 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
-        public Task<FileStateStatistics> ReadStatisticsAsync(CancellationToken token)
+        public async Task<FileStateStatistics> ReadStatisticsAsync(CancellationToken token)
         {
             FileStateStatistics stats = new FileStateStatistics();
             DateTimeOffset now = _Clock.GetUtcNow();
@@ -245,7 +265,18 @@ namespace PepperX.Core.FileState
                     if (lease.ExpiresUtc <= now) stats.LapsedInstances++;
                 }
             }
-            return Task.FromResult(stats);
+            foreach (OpenCifsSharedFileKey file in ListFiles())
+            {
+                OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false);
+                stats.Opens += state.Opens.Count;
+                stats.Locks += state.Locks.Count;
+                foreach (OpenCifsSharedOpen open in state.Opens)
+                {
+                    // What the PostgreSQL store keeps a caching grant for.
+                    if (open.OplockLevel != Smb2OplockLevel.None || open.LeaseKey.HasValue || open.LeaseState != Smb2LeaseState.None) stats.CachingGrants++;
+                }
+            }
+            return stats;
         }
 
         /// <inheritdoc />
@@ -257,6 +288,20 @@ namespace PepperX.Core.FileState
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// Whether an SMB client has an object open.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>True when one has.</returns>
+        internal bool IsOpen(string containerId, long objectId)
+        {
+            lock (_Lock)
+            {
+                return _Used.Count > 0 && _Used.Contains(FileStateSql.SmbMatch(new FileStateObjectReference(containerId, objectId)));
+            }
+        }
 
         /// <summary>
         /// Name the NFS state of the same files and the instances of servers outside the cluster.
@@ -280,8 +325,12 @@ namespace PepperX.Core.FileState
         internal async Task<bool> LeaseRemoteAsync(string instanceId, TimeSpan lease, bool start, CancellationToken token)
         {
             // Such an instance grants no oplock or lease, so nothing is ever broken there.
-            if (!start) return await _Inner.RenewInstanceAsync(instanceId, token).ConfigureAwait(false);
+            if (!start) return await RenewInstanceAsync(instanceId, token).ConfigureAwait(false);
             await _Inner.RegisterInstanceAsync(instanceId, lease, new NoBreakHandler(), token).ConfigureAwait(false);
+            lock (_Lock)
+            {
+                _Instances[instanceId] = new FileStateInstanceLease(lease, _Clock.GetUtcNow().Add(lease)) { IsRemote = true };
+            }
             return true;
         }
 
@@ -377,7 +426,100 @@ namespace PepperX.Core.FileState
                 }
                 if (locks.Count > 0 && FileStateAcrossProtocols.Conflicts(locks, _Nfs!.LocksForSmb(target))) return CifsReplaceOutcomeEnum.Changed;
             }
-            return await _Inner.TryReplaceFileStateAsync(expected, next, token).ConfigureAwait(false) ? CifsReplaceOutcomeEnum.Replaced : CifsReplaceOutcomeEnum.Changed;
+            return await StoreAsync(expected, next, token).ConfigureAwait(false) ? CifsReplaceOutcomeEnum.Replaced : CifsReplaceOutcomeEnum.Changed;
+        }
+
+        private async Task<bool> StoreAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState next, CancellationToken token)
+        {
+            // Noted first, so state is never held unlisted; the statistics forget a file whose state turns out empty.
+            lock (_Lock)
+            {
+                _Files[expected.Key] = _Clock.GetUtcNow();
+                if (next.Opens.Count > 0 || next.Locks.Count > 0) _Used.Add(expected.Key.ToString());
+            }
+            bool replaced = await _Inner.TryReplaceFileStateAsync(expected, next, token).ConfigureAwait(false);
+            if (!replaced || (next.Opens.Count == 0 && next.Locks.Count == 0)) await ReviewUseAsync(expected.Key, token).ConfigureAwait(false);
+            return replaced;
+        }
+
+        // Note whether a file still has opens or locks, from the library's store.
+        private async Task ReviewUseAsync(OpenCifsSharedFileKey file, CancellationToken token)
+        {
+            OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false);
+            lock (_Lock)
+            {
+                if (state.Opens.Count > 0 || state.Locks.Count > 0) _Used.Add(file.ToString());
+                else _Used.Remove(file.ToString());
+            }
+        }
+
+        private async Task ReviewUsesAsync(CancellationToken token)
+        {
+            if (_Nfs != null) await _Nfs.Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                foreach (OpenCifsSharedFileKey file in ListFiles())
+                {
+                    bool used;
+                    lock (_Lock) used = _Used.Contains(file.ToString());
+                    if (used) await ReviewUseAsync(file, token).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                if (_Nfs != null) _Nfs.Gate.Release();
+            }
+        }
+
+        private List<OpenCifsSharedFileKey> ListFiles()
+        {
+            lock (_Lock)
+            {
+                return new List<OpenCifsSharedFileKey>(_Files.Keys);
+            }
+        }
+
+        // Forget a file with no state left, unless it changed again since the caller read it.
+        private void Forget(OpenCifsSharedFileKey file, DateTimeOffset asOf)
+        {
+            lock (_Lock)
+            {
+                DateTimeOffset changed;
+                if (_Files.TryGetValue(file, out changed) && changed < asOf)
+                {
+                    _Files.Remove(file);
+                    _DeleteBy.Remove(file.ToString());
+                }
+            }
+        }
+
+        private async Task RemoveAbandonedMarksAsync(CancellationToken token)
+        {
+            if (_Nfs != null) await _Nfs.Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                foreach (OpenCifsSharedFileKey file in ListFiles())
+                {
+                    DateTimeOffset now = _Clock.GetUtcNow();
+                    OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false);
+                    if (state.IsEmpty)
+                    {
+                        Forget(file, now);
+                        continue;
+                    }
+                    if (!state.IsDeletePending || state.Opens.Count > 0) continue;
+                    lock (_Lock)
+                    {
+                        DateTimeOffset changed;
+                        if (!_Files.TryGetValue(file, out changed) || now - changed <= _AbandonedDelete) continue;
+                    }
+                    if (await _Inner.TryReplaceFileStateAsync(state, state.WithDeletePending(false), token).ConfigureAwait(false)) Forget(file, now);
+                }
+            }
+            finally
+            {
+                if (_Nfs != null) _Nfs.Gate.Release();
+            }
         }
 
         #endregion

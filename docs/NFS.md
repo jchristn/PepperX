@@ -309,7 +309,14 @@ NFS works in Memory mode with these differences:
 
 - Hard links work as in Durable mode; they last until the process ends, like everything else in Memory mode.
 - Filehandles go stale on restart unless `PEPPERX_NFS_FILE_HANDLE_SECRET` is set.
-- There is no second node, so there is no cross-node grace.
+- There is no second node, so there is no cross-node grace. A node that stood still for longer than `Files.LockLeaseSeconds` (a suspended
+  machine) closes its connections, starts its listeners again, and gives its clients a grace period to reclaim their locks, as in
+  Durable mode.
+- Under an evicting policy a file can disappear like any key; its handle is then stale. Files that are open (NFSv4), locked, or partly
+  written, and folders, are never evicted. NFSv3 has no opens, so only a lock or an uncommitted write protects a file there. See
+  [Files and eviction](MEMORY_MODE.md#files-and-eviction).
+- A write that does not fit under the memory limit answers `NFS3ERR_IO` or `NFS4ERR_IO`, because OpenNFS 0.3.1 offers the host no "no space"
+  answer.
 
 ## Known gaps
 

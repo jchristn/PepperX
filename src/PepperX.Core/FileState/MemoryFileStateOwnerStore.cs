@@ -134,6 +134,32 @@ namespace PepperX.Core.FileState
             }
         }
 
+        /// <summary>
+        /// End every lease now, as when the servers stood still for too long.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Leases ended.</returns>
+        internal async Task<int> EndLeasesAsync(CancellationToken token)
+        {
+            List<string> ended = new List<string>();
+            lock (_Lock)
+            {
+                foreach (KeyValuePair<string, MemoryFileStateOwner> entry in _Owners)
+                {
+                    entry.Value.ExpiresUtc = _Clock.GetUtcNow();
+                    ended.Add(entry.Key);
+                }
+            }
+            foreach (string key in ended)
+            {
+                int split = key.IndexOf('|');
+                string instanceId = key.Substring(split + 1);
+                if (String.Equals(key.Substring(0, split), FileStateSql.Smb, StringComparison.Ordinal)) await _Smb.ReleaseAsync(instanceId, token).ConfigureAwait(false);
+                else _Nfs.LeaseRemote(instanceId, TimeSpan.Zero);
+            }
+            return ended.Count;
+        }
+
         #endregion
 
         #region Private-Methods

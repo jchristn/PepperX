@@ -85,6 +85,8 @@ namespace PepperX.Core.Services
         private long _Flushes = 0;
         private long _FlushedBytes = 0;
         private long _ExtentBytes = 0;
+        // The store whose limit the buffer counts against, in Memory mode.
+        private readonly Memory.MemoryStore? _Memory;
         private Timer? _AgeTimer = null;
         private int _AgeTickRunning = 0;
         private bool _Disposed = false;
@@ -111,6 +113,8 @@ namespace PepperX.Core.Services
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging;
             _Content = new ContentResolver(db, storage);
+            _Memory = (db as Database.Memory.MemoryMetadataDatabaseDriver)?.Store;
+            _Memory?.FileUses.Add(null, IsBuffered);
             string node = nodeId ?? settings.Cluster.NodeId ?? String.Empty;
             string boot = bootInstanceId ?? Helpers.BootInstance.Id;
             byte[] digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(node + "/" + boot));
@@ -222,8 +226,12 @@ namespace PepperX.Core.Services
                     }
                     if (copy.Length > 0)
                     {
+                        // Memory mode: buffered bytes need room under the memory limit as stored ones do.
+                        if (_Memory != null) await _Memory.ReserveBufferAsync(copy.Length, token).ConfigureAwait(false);
                         dirty.ModifiedUtc = modifiedUtc;
-                        Interlocked.Add(ref _BufferedBytes, dirty.Ranges.Put(offset, copy));
+                        long grown = dirty.Ranges.Put(offset, copy);
+                        Interlocked.Add(ref _BufferedBytes, grown);
+                        _Memory?.FileUses.Charge(grown - copy.Length);
                         if (dirty.OldestDirtyTimestamp == 0) dirty.OldestDirtyTimestamp = Stopwatch.GetTimestamp();
                     }
                     TouchSession(objectId);
@@ -240,10 +248,11 @@ namespace PepperX.Core.Services
                     }
                     result.ChangeCounter = dirty.CommittedCounter;
                     result.VersionId = dirty.CommittedVersionId;
-                    if (dirty.Ranges.Count == 0) Forget(dirty);
                 }
                 finally
                 {
+                    // Nothing buffered, also after a refusal: the object is not in use here.
+                    if (dirty.Ranges.Count == 0) Forget(dirty);
                     dirty.Gate.Release();
                 }
                 break;
@@ -343,7 +352,7 @@ namespace PepperX.Core.Services
                 try
                 {
                     dropped += dirty.Ranges.Bytes;
-                    Interlocked.Add(ref _BufferedBytes, -dirty.Ranges.Bytes);
+                    AddBuffered(-dirty.Ranges.Bytes);
                     dirty.Ranges.Reset();
                     dirty.OldestDirtyTimestamp = 0;
                     Forget(dirty);
@@ -372,6 +381,12 @@ namespace PepperX.Core.Services
             catch (Exception ex)
             {
                 _Logging?.Warn(_Header + "buffered writes could not all be committed at shutdown: " + ex.Message);
+            }
+            if (_Memory != null)
+            {
+                _Memory.FileUses.Remove(IsBuffered);
+                // What could not be committed goes with this service.
+                AddBuffered(-Interlocked.Read(ref _BufferedBytes));
             }
             _Disposed = true;
         }
@@ -421,7 +436,7 @@ namespace PepperX.Core.Services
             {
                 // The object is gone (deleted, or no longer a string): its buffered writes have nowhere to go.
                 _Logging?.Warn(_Header + "object " + dirty.ObjectId + " is gone; " + dirty.Ranges.Bytes + " buffered byte(s) dropped");
-                Interlocked.Add(ref _BufferedBytes, -dirty.Ranges.Bytes);
+                AddBuffered(-dirty.Ranges.Bytes);
                 dirty.Ranges.Reset();
                 dirty.OldestDirtyTimestamp = 0;
                 Forget(dirty);
@@ -448,7 +463,7 @@ namespace PepperX.Core.Services
             using Activity? span = PepperXTelemetry.StartActivity("files.commit");
             span?.SetTag("pepperx.trigger", trigger);
             span?.SetTag("pepperx.bytes", bytes);
-            ContentCommitResult committed = await _Writes.CommitObjectAsync(dirty.ObjectId, change, CommitOptions(dirty), token).ConfigureAwait(false);
+            ContentCommitResult committed = await CommitBufferedAsync(dirty, change, bytes, token).ConfigureAwait(false);
 
             Interlocked.Add(ref _BufferedBytes, -bytes);
             Interlocked.Increment(ref _Flushes);
@@ -506,6 +521,35 @@ namespace PepperX.Core.Services
         }
 
         // Caller holds the gate. An entry with nothing dirty leaves the buffer.
+        // Commit a change that holds the object's buffered bytes. Memory mode: they leave the buffer's account for the commit, which
+        // reserves what it stores, and come back when it fails, so the limit never counts them twice.
+        private async Task<ContentCommitResult> CommitBufferedAsync(FileDirtyObject dirty, RangeChange change, long bytes, CancellationToken token)
+        {
+            _Memory?.FileUses.Charge(-bytes);
+            bool done = false;
+            try
+            {
+                ContentCommitResult committed = await _Writes.CommitObjectAsync(dirty.ObjectId, change, CommitOptions(dirty), token).ConfigureAwait(false);
+                done = true;
+                return committed;
+            }
+            finally
+            {
+                if (!done) _Memory?.FileUses.Charge(bytes);
+            }
+        }
+
+        private void AddBuffered(long delta)
+        {
+            Interlocked.Add(ref _BufferedBytes, delta);
+            _Memory?.FileUses.Charge(delta);
+        }
+
+        private bool IsBuffered(string containerId, long objectId)
+        {
+            return _Dirty.ContainsKey(objectId);
+        }
+
         private void Forget(FileDirtyObject dirty)
         {
             if (dirty.Ranges.Count > 0 || dirty.Removed) return;

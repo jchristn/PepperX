@@ -505,6 +505,42 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **A folder keeps its place the same way in Durable and Memory mode** (FP19). A folder that exists only through its files stays, as
+  the same object and with a key `path/`, when a file protocol removes its last file; before, a Durable node dropped it. An object delete
+  that empties it takes it along; before, a Memory node kept a folder a file client had seen. A Memory node no longer writes the key
+  `path/` just because a file client looked at the folder. The `Written` event of such a key has `Reason` `FolderKept`.
+- **Memory mode: a name never vanishes for an instant while its content is replaced** (FP19), so a concurrent `LOOKUP`, `READDIR`, or
+  listing always sees it, and a hard link's count survives an overwrite of the file.
+- **Memory mode counts what files really hold** (FP19): a piece that keeps a larger payload alive counts that payload, content shared by
+  hard links, snapshots, and pieces counts once, and the content of an unlinked open file counts until it is freed.
+- **Memory mode counts buffered writes, file state, and what snapshots keep** (FP19) against `Storage.Memory.MaxMemoryBytes`. A write over a
+  file protocol that does not fit is refused before the node takes it.
+- **Memory mode never evicts a file in use** (FP19): one a client has open, locked, or partly written, or a folder.
+- **Memory mode: a file deleted while a client has it open over NFS or SMB stays readable through the open handle** (FP19), as in Durable
+  mode; before, only handles of the filesystem API kept it.
+- **Memory mode: `APPEND`, `SETRANGE`, and `SETBIT` on a file written over NFS, SMB, or the filesystem API could lose data** (FP19): readers
+  kept seeing the content from before the command.
+- **Memory mode: `RENAME a/b a` lost the key when `a/` held other names** (FP19): the command was refused after the source had gone. It is
+  refused before anything changes, and always, as in Durable mode.
+- **Memory mode: a `RENAME` onto a key that ran out of memory could lose that key's value** (FP19). It is refused first now; the room
+  the replaced value frees counts, so a rename that fits in it still works on a full node.
+- **`RENAME` keeps the object** (FP19): its ID, mode, owner, and symbolic link target. A Durable node wrote the value again as a new
+  object, and could not rename over a symbolic link. A hard-linked name moves and stays linked; before, both modes made it a copy.
+  `RENAME` that changes only the case of a name works in a case-insensitive container on a Memory node.
+- **Memory mode keeps the object ID when a write changes a key's type** (FP19), and when a rename replaces a folder's only file the folder
+  keeps its ID.
+- **SMB: deleting or renaming a file with several names acts on the name that was opened** (FP19), in both modes; before, it could take
+  another one. Renaming one name onto another of the same file leaves the target name.
+- **Durable mode: an expired key is hidden from file clients at once** (FP19), and not only when the sweep removes it.
+- **Durable mode: the object kind follows the key's type after `SET` or a `PUT` over a structured value** (FP19).
+- **Durable mode: removing one hard link can empty its folder** (FP19); the folder now goes as it does with any object delete.
+- **Durable mode: a delete that met a folder time update in the database could answer 500** (FP19, a deadlock); both now try again.
+- **Memory mode: NFSv3 locks of a server that registered again could stay for good** (FP19). A server with only NFSv3 locks (a Warden, or the
+  node itself after its lease lapsed) got no grace period, and its old locks were held until the process ended. A second server failing
+  during a grace period no longer drops what the first one's clients may reclaim. The SMB instance gauge counts Wardens.
+- **Memory mode: `pepperx.files.reclaims_pending` reports the locks held for reclaim** (FP19).
+- **Memory mode: the SMB gauges for opens, locks, and oplocks read their real values** (FP19), and delete marks an SMB server left behind
+  when it stopped in the middle of a delete are removed after a minute, as in Durable mode.
 - **NFS locks after a lapsed lease**: a controller that could not renew its NFS lease in time never registered again. After the
   grace period another controller could grant a lock that a client of the first one still held. The controller now starts its NFS
   listeners again and registers, so its clients reclaim their locks in the grace period, as after a restart.

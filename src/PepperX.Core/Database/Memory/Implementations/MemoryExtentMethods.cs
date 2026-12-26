@@ -98,17 +98,11 @@ namespace PepperX.Core.Database.Memory.Implementations
             // F26: an object unlinked while open has no name and is read through its unlinked row.
             Extent? unlinked = _Store.Unlinked.GetRow(objectId);
             if (unlinked != null) return unlinked;
-            // The hint is stale (a rename moved the object without a commit under its ID): look through the entries.
-            foreach (MemoryContainer container in _Store.GetContainers())
-            {
-                foreach (MemoryEntry entry in container.SnapshotEntries())
-                {
-                    if (entry.Metadata.ObjectId != objectId || entry.Removed) continue;
-                    Extent? found = await ReadActiveAsync(container.Id, entry.Key, token).ConfigureAwait(false);
-                    if (found != null && found.ObjectId == objectId) return found;
-                }
-            }
-            return null;
+            // Renamed since its place was read: read once more.
+            MemoryObjectLocation? moved = hint == null ? null : _Store.LocateObject(objectId);
+            if (moved == null || ReferenceEquals(moved, hint)) return null;
+            Extent? found = await ReadActiveAsync(moved.ContainerId, moved.Key, token).ConfigureAwait(false);
+            return found != null && found.ObjectId == objectId ? found : null;
         }
 
         /// <summary>
@@ -1010,7 +1004,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             MemoryEntry prepared = Prepare(newExtent);
             if (old != null)
             {
-                _Store.SupersedeEntry(container, old);
+                _Store.SupersedeEntry(container, old, true);
                 if (old.Metadata.State == ExtentStateEnum.Noncurrent) result.Noncurrent = old.ToExtent();
             }
 
@@ -1058,15 +1052,15 @@ namespace PepperX.Core.Database.Memory.Implementations
                 {
                     // FP4.1: content written through the file data path reads the same over RESP as over any protocol.
                     byte[] inline = metadata.InlineContent ?? Array.Empty<byte>();
-                    value = new MemoryStringValue(inline.LongLength, () => MemoryPayload.FromBytes(inline));
+                    MemoryPayload held = MemoryPayload.Adopt(inline);
+                    value = new MemoryStringValue(inline.LongLength, 0, inline.Length > 0 ? new MemoryPayload[] { held } : null, () => held);
                 }
                 else if (metadata.ContentForm == ContentFormEnum.Pieces)
                 {
                     Extent pieces = metadata;
-                    // A hole takes no memory: the value is charged for the bytes its pieces hold.
-                    long stored = 0;
-                    if (pieces.StoredPieces != null) foreach (ContentPiece piece in pieces.StoredPieces) stored += piece.Length;
-                    value = new MemoryStringValue(extent.SizeBytes, stored, () => Materialize(pieces));
+                    // A hole takes no memory, and a piece keeps the whole payload it reads from: each payload is charged once, in full,
+                    // among the versions, links, and copies that hold it.
+                    value = new MemoryStringValue(extent.SizeBytes, pieces.StoredPieces?.Count ?? 0, MemoryStore.PayloadsOf(pieces.StoredPieces), () => Materialize(pieces));
                 }
                 else
                 {
@@ -1236,7 +1230,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (replacing != null)
             {
                 MemoryRemovalReasonEnum reason = replacing.IsExpiredAt(_Store.Clock.UtcNow) ? MemoryRemovalReasonEnum.Expired : MemoryRemovalReasonEnum.Deleted;
-                _Store.TombstoneEntry(container, replacing, reason);
+                _Store.TombstoneEntry(container, replacing, reason, true);
             }
 
             _Store.CommitEntry(container, entry, keepVersionId);
@@ -1347,7 +1341,8 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             foreach (MemoryEntry entry in Candidates(container, query, keyOrdered, out presorted))
             {
-                if (entry.Removed) continue;
+                // A key that a write is replacing at this moment is listed: its entry leaves the index only with the new one in place.
+                if (entry.Removed && !entry.Superseded) continue;
                 if (liveAt.HasValue && entry.IsExpiredAt(liveAt.Value)) continue;
                 if (filter.Matches(entry)) matched.Add(entry);
             }

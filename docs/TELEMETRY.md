@@ -444,7 +444,7 @@ same cause.
 | `pepperx_files_clients` | gauge | `pepperx_protocol` (`nfs`); NFS 4 clients. NFS 3 keeps no client records |
 | `pepperx_files_conflicts` | counter | `pepperx_protocol` (`nfs`, or `rest` for the filesystem API), `pepperx_kind` (`lock`, `share`, `delegation`); requests refused because another client holds the file |
 | `pepperx_files_recalls` | counter | `pepperx_protocol`, `pepperx_kind`; NFS delegations recalled |
-| `pepperx_files_grace_active`, `pepperx_files_reclaims_pending` | gauge | `pepperx_protocol`; 1 during an NFS grace period, and opens and locks still to be taken back |
+| `pepperx_files_grace_active`, `pepperx_files_reclaims_pending` | gauge | `pepperx_protocol`; 1 during an NFS grace period, and opens and locks still to be taken back (in Memory mode, locks only) |
 | `pepperx_files_grace_periods` | counter | `pepperx_protocol`; grace periods this controller began or extended |
 | `pepperx_files_reclaims` | counter | `pepperx_protocol`, `pepperx_status` (`ok`, `refused`); opens and locks NFS 4 clients asked to take back. NFS 3 reclaims are not counted: the lock manager grants them without asking the state store |
 

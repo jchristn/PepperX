@@ -835,7 +835,8 @@ class ObjectEvent:
     ``event_type`` is ``MODIFIED`` when a data-type command changed a structured value in place, in
     which case ``command`` names it (for example ``hset``). An event type this SDK does not know is
     kept as its string. On a snapshot or clone event ``snapshot_id`` is the snapshot (``snp_...``; ``key`` also holds
-    it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction. On a
+    it, for older clients) and ``reason`` its name; ``reason`` is ``Evicted`` for a Memory-mode eviction, and
+    ``FolderKept`` when a folder that existed only through its files got a key of its own. On a
     ``RENAMED`` event ``key`` is the new key and ``previous_key`` the old one (None, with ``previous_key_bytes`` set,
     when the old key is not valid UTF-8); a folder's keys end in ``/``. ``object_id`` is the object's ID, which the
     filesystem API uses and which stays the same when the object is renamed; None when it is not known.

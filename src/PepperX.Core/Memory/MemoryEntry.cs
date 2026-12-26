@@ -13,7 +13,7 @@ namespace PepperX.Core.Memory
     /// <see cref="MemoryStore"/> under the key's stripe, which keeps the indexes and accounting exact; readers
     /// take a snapshot with <see cref="ToExtent"/>.
     /// </summary>
-    public sealed class MemoryEntry
+    public sealed class MemoryEntry : MemoryHolder
     {
         #region Public-Members
 
@@ -164,11 +164,11 @@ namespace PepperX.Core.Memory
         /// <summary>
         /// Total accounted bytes (what <c>MEMORY USAGE</c> reports).
         /// </summary>
-        public long AccountedBytes
+        public override long AccountedBytes
         {
             get
             {
-                return _BaseBytes + _ChargedValueBytes;
+                return _BaseBytes + _ChargedValueBytes + SharedBytes;
             }
         }
 
@@ -417,6 +417,18 @@ namespace PepperX.Core.Memory
         }
 
         internal bool OwnsRecord { get; set; } = false;
+
+        /// <summary>
+        /// Another write is replacing this entry: it left the key's locks and counters, and its key stays in the index until the new
+        /// entry takes it, so a reader of names never misses the name (FILE_PROTOCOLS_PLAN.md FP19.2).
+        /// </summary>
+        internal bool Superseded { get; set; } = false;
+
+        /// <inheritdoc />
+        internal override ValueTypeEnum HolderType => _Value.ValueType;
+
+        /// <inheritdoc />
+        internal override string HolderContainerId => _ContainerId;
 
         /// <summary>
         /// The entry was created by a write whose first event has not been published yet (it carries

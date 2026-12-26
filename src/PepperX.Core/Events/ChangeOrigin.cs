@@ -43,6 +43,22 @@ namespace PepperX.Core.Events
             }
         }
 
+        /// <summary>
+        /// Whether the operation only gives a key to a folder that exists already as the parent of names, so the key it writes is no
+        /// new name.
+        /// </summary>
+        internal static bool KeepsFolder
+        {
+            get
+            {
+                for (ChangeOrigin? origin = _Current.Value; origin != null; origin = origin._Outer)
+                {
+                    if (!Volatile.Read(ref origin._Ended) && origin._KeepsFolder) return true;
+                }
+                return false;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -51,17 +67,19 @@ namespace PepperX.Core.Events
         private readonly ChangeOrigin? _Outer;
         private readonly string? _SmbShareId;
         private readonly bool _MovesFolderTimes;
+        private readonly bool _KeepsFolder;
         private bool _Ended = false;
 
         #endregion
 
         #region Constructors-and-Factories
 
-        private ChangeOrigin(ChangeOrigin? outer, string? smbShareId, bool movesFolderTimes)
+        private ChangeOrigin(ChangeOrigin? outer, string? smbShareId, bool movesFolderTimes, bool keepsFolder)
         {
             _Outer = outer;
             _SmbShareId = smbShareId;
             _MovesFolderTimes = movesFolderTimes;
+            _KeepsFolder = keepsFolder;
         }
 
         /// <summary>
@@ -69,10 +87,11 @@ namespace PepperX.Core.Events
         /// </summary>
         /// <param name="smbShareId">The SMB share whose clients hear of its changes from the SMB server, or null.</param>
         /// <param name="movesFolderTimes">Whether it moves the times of the folders it changes itself.</param>
+        /// <param name="keepsFolder">Whether it only gives a key to a folder that exists already.</param>
         /// <returns>The scope; dispose it at the operation's end.</returns>
-        internal static ChangeOrigin Begin(string? smbShareId, bool movesFolderTimes)
+        internal static ChangeOrigin Begin(string? smbShareId, bool movesFolderTimes, bool keepsFolder = false)
         {
-            ChangeOrigin origin = new ChangeOrigin(_Current.Value, smbShareId, movesFolderTimes);
+            ChangeOrigin origin = new ChangeOrigin(_Current.Value, smbShareId, movesFolderTimes, keepsFolder);
             _Current.Value = origin;
             return origin;
         }

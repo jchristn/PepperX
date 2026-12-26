@@ -444,30 +444,27 @@ namespace Test.Shared.Suites
             Check.Equal("0666", back.GetProperty("FileAttributes").GetProperty("Mode").GetString(), "mode");
         }
 
-        // Storage refuses the flush: in Memory mode by its memory limit, which buffered writes do not count against.
+        // Storage refuses the flush: in Memory mode by a memory limit lowered under what is stored. (A write that finds the limit
+        // reached itself is 507 there: buffered bytes count.)
         private static async Task WriteBufferFullAsync(CancellationToken ct)
         {
             await using (RestTestServer server = await RestTestServer.StartAsync(TestTargetEnum.Memory, false, false, false, false, settings =>
             {
                 settings.Storage.Memory.MaxMemoryBytes = 64L * _MiB;
-                settings.Files.WriteBackMaxBytes = FilesSettings.MinWriteBackBytes;
+                settings.Files.WriteBackMaxBytes = 32L * _MiB;
                 settings.Files.WriteBackMaxAgeMs = FilesSettings.MaxWriteBackAgeMs;
             }, ct).ConfigureAwait(false))
             {
                 FsApiClient fs = await FsApiClient.CreateAsync(server.Client, null, ct).ConfigureAwait(false);
-                for (int i = 0; i < 14; i++) await PutAsync(fs, "filler" + i, new string('f', 4 * _MiB), ct).ConfigureAwait(false);
-
                 long id = await fs.NewFileAsync("buffered", ct).ConfigureAwait(false);
-                FsApiReply? refused = null;
-                int accepted = 0;
-                for (int i = 0; i < 12 && refused == null; i++)
-                {
-                    FsApiReply reply = await fs.WriteAsync(id, (long)i * 4 * _MiB, new byte[4 * _MiB], false, ct).ConfigureAwait(false);
-                    if (reply.Status == 200) accepted++;
-                    else refused = reply;
-                }
-                Check.True(refused != null, "a write was refused (" + accepted + " accepted)");
-                refused!.ExpectError(503, "WriteBufferFull", "the buffer is full");
+                const int accepted = 5;
+                for (int i = 0; i < accepted; i++) (await fs.WriteAsync(id, (long)i * 4 * _MiB, new byte[4 * _MiB], false, ct).ConfigureAwait(false)).Expect(200, "buffered write " + i);
+
+                PepperXSettings settings = server.Settings!;
+                settings.Files.WriteBackMaxBytes = FilesSettings.MinWriteBackBytes;
+                settings.Storage.Memory.MaxMemoryBytes = 16L * _MiB;
+                server.Server.MemoryStore!.ApplySettings(settings.Storage.Memory);
+                (await fs.WriteAsync(id, (long)accepted * 4 * _MiB, new byte[4 * _MiB], false, ct).ConfigureAwait(false)).ExpectError(503, "WriteBufferFull", "the buffer is full");
                 using (HttpContent content = new ByteArrayContent(new byte[1]))
                 using (HttpResponseMessage response = await fs.Http.PutAsync(fs.Base() + "/objects/" + id + "/data?offset=0&stable=false", content, ct).ConfigureAwait(false))
                 {
@@ -475,10 +472,21 @@ namespace Test.Shared.Suites
                     Check.Equal("1", response.Headers.GetValues("Retry-After").First(), "Retry-After");
                 }
 
-                for (int i = 0; i < 14; i++) (await fs.SendAsync(HttpMethod.Delete, "/objects/root/entries?name=filler" + i, null, ct).ConfigureAwait(false)).Expect(204, "make room " + i);
+                settings.Storage.Memory.MaxMemoryBytes = 64L * _MiB;
+                server.Server.MemoryStore!.ApplySettings(settings.Storage.Memory);
                 (await fs.WriteAsync(id, 0, Encoding.ASCII.GetBytes("ok"), false, ct).ConfigureAwait(false)).Expect(200, "a write drains the buffer and is taken");
                 (await fs.PostAsync("/objects/" + id + "/commit", String.Empty, ct).ConfigureAwait(false)).Expect(200, "commit");
                 Check.Equal((long)accepted * 4 * _MiB, (await fs.GetAsync("/objects/" + id, ct).ConfigureAwait(false)).Long("SizeBytes"), "every accepted write is there");
+
+                // At the limit itself a write is refused at once, and nothing is lost.
+                FsApiReply? refused = null;
+                for (int i = 0; i < 16 && refused == null; i++)
+                {
+                    FsApiReply reply = await fs.WriteAsync(id, (long)(accepted + i) * 4 * _MiB, new byte[4 * _MiB], false, ct).ConfigureAwait(false);
+                    if (reply.Status != 200) refused = reply;
+                }
+                Check.True(refused != null, "a write past the memory limit is refused");
+                refused!.ExpectError(507, "InsufficientStorage", "the memory limit");
             }
         }
 

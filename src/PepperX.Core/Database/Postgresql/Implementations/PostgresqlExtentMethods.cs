@@ -471,11 +471,15 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, CancellationToken token)
+        public Task<ExtentCurrentDeleteResult> DeleteCurrentAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, CancellationToken token)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
+            return PostgresqlDeadlockRetry.RunAsync(() => DeleteCurrentOnceAsync(containerId, key, liveOnly, alwaysMarker, condition, token), token);
+        }
 
+        private async Task<ExtentCurrentDeleteResult> DeleteCurrentOnceAsync(string containerId, string key, bool liveOnly, bool alwaysMarker, ObjectWriteCondition? condition, CancellationToken token)
+        {
             ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
             ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(_DataSource, containerId, token).ConfigureAwait(false);
             if (!PostgresqlVersioning.IsVersioned(versioning) && condition != null)
@@ -524,7 +528,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     // The key cannot be a path here (F15), or a case-insensitive container holds the name in another case (F14).
                     throw PostgresqlNamespaceErrors.Translate(ex, null)!;
                 }
-                catch (PostgresException ex) when (ex.SqlState == _UniqueViolation || ex.SqlState == _DeadlockDetected || ex.SqlState == _SerializationFailure)
+                catch (PostgresException ex) when (ex.SqlState == _UniqueViolation)
                 {
                     await tx.RollbackAsync(token).ConfigureAwait(false);
                     throw new ConcurrentModificationException("A concurrent write to key '" + PepperX.Core.DataTypes.RedisKeyCodec.Display(key) + "' occurred; retry the operation.");

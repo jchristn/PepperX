@@ -545,7 +545,7 @@ namespace PepperX.Server
                 ContainerSnapshots.MemoryEngine = _DataTypes;
             }
             // FP4.8: the namespace operations the file protocols use, over the same services as every object protocol.
-            Namespace = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes, Events = _Events, Jobs = StorageAdmin.JobHost, Reclaimer = deletes };
+            Namespace = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes, Events = _Events, Jobs = StorageAdmin.JobHost, Reclaimer = deletes, Logging = _Logging };
             // FP12.2: a name the object protocols add to a folder or take away moves the folder's times, which file clients check.
             if (_Db.Namespace != null) _FolderTimes = new FolderTimeService(_Events, _Db.Namespace, _Logging, _Liveness);
             SnapshotService snapshotsForJanitor = ContainerSnapshots;

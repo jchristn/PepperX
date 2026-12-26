@@ -196,6 +196,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             List<Copied> copies = new List<Copied>();
             long rootObjectId = 0;
             FsRootAttributes? root = null;
+            List<KeyValuePair<long, string>> implicitFolders;
 
             long started = Stopwatch.GetTimestamp();
             if (!await container.Gate.EnterWriteAsync(TimeSpan.FromMilliseconds(Math.Max(1, maxStallMs)), token).ConfigureAwait(false))
@@ -208,6 +209,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 result.AsOfUtc = DateTime.UtcNow;
                 rootObjectId = container.RootObjectId;
                 root = container.ReadRootAttributes();
+                implicitFolders = container.SnapshotFolders();
                 long nowMs = MemoryEntry.ToUnixMs(result.AsOfUtc);
                 Dictionary<string, MemoryEntry> live = new Dictionary<string, MemoryEntry>(StringComparer.Ordinal);
                 foreach (MemoryEntry entry in container.SnapshotEntries())
@@ -279,11 +281,19 @@ namespace PepperX.Core.Database.Memory.Implementations
             {
                 if (c.Stored != null) bytes += c.Stored.AccountedBytes;
             }
-            if (bytes > 0 && !_Store.Accountant.TryReserve(bytes, _Store.MaxMemoryBytes))
+            // Inline content counts as a copy; pieces are shared with the files and count only once nobody else pays for them.
+            MemorySnapshotContent content = new MemorySnapshotContent();
+            foreach (Copied c in copies) content.Add(c.Record);
+            bytes += content.InlineBytes;
+            long unpaid = MemoryStore.UnchargedBytes(content.Payloads);
+            if (bytes + unpaid > 0 && !_Store.Accountant.TryReserve(bytes + unpaid, _Store.MaxMemoryBytes))
             {
                 throw new InsufficientStorageException("A snapshot of container '" + snapshot.ContainerName + "' needs " + bytes.ToString(CultureInfo.InvariantCulture)
                     + " bytes, more than MaxMemoryBytes leaves free; snapshots never evict. Delete snapshots or raise the limit.");
             }
+
+            _Store.Accountant.Release(unpaid);
+            content.Hold(_Store);
 
             List<BackupObjectRecord> entries = new List<BackupObjectRecord>(copies.Count);
             List<string> locations = new List<string>();
@@ -305,13 +315,17 @@ namespace PepperX.Core.Database.Memory.Implementations
                 {
                     held.SetEntries(entries, locations, bytes);
                     held.Folders = FoldersOf(rootObjectId, entries);
+                    // A folder that exists only through the names under it has no entry, but may have an ID by which it is asked for.
+                    foreach (KeyValuePair<long, string> folder in implicitFolders) held.Folders.TryAdd(folder.Key, folder.Value);
                     held.Root = root;
+                    held.Content = content;
                     kept = true;
                 }
             }
             if (!kept)
             {
                 foreach (string location in locations) _Store.RemovePayloadRecord(location);
+                content.Release(_Store);
             }
             if (sink != null) await sink.OnProgressAsync(copies.Count, copies.Count, token).ConfigureAwait(false);
             return result;
@@ -371,6 +385,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         public Task<IReadOnlyList<Extent>> FailAsync(string id, string error, CancellationToken token = default)
         {
             List<string> drop;
+            MemorySnapshotContent? kept;
             lock (_Sync)
             {
                 if (!_Snapshots.TryGetValue(id, out Held? held) || (held.Model.State != SnapshotStateEnum.Capturing && held.Model.State != SnapshotStateEnum.Failed))
@@ -379,9 +394,11 @@ namespace PepperX.Core.Database.Memory.Implementations
                 held.Model.Error = error;
                 held.Model.CompletedUtc = DateTime.UtcNow;
                 held.Model.LastUpdateUtc = DateTime.UtcNow;
+                kept = held.Content;
                 drop = held.ClearEntries();
             }
             foreach (string location in drop) _Store.RemovePayloadRecord(location);
+            kept?.Release(_Store);
             return Task.FromResult<IReadOnlyList<Extent>>(Array.Empty<Extent>());
         }
 
@@ -389,12 +406,15 @@ namespace PepperX.Core.Database.Memory.Implementations
         public Task<IReadOnlyList<Extent>?> DeleteAsync(string id, CancellationToken token = default)
         {
             List<string> drop;
+            MemorySnapshotContent? kept;
             lock (_Sync)
             {
                 if (!_Snapshots.Remove(id, out Held? held)) return Task.FromResult<IReadOnlyList<Extent>?>(null);
+                kept = held.Content;
                 drop = held.ClearEntries();
             }
             foreach (string location in drop) _Store.RemovePayloadRecord(location);
+            kept?.Release(_Store);
             return Task.FromResult<IReadOnlyList<Extent>?>(Array.Empty<Extent>());
         }
 
@@ -1126,6 +1146,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             internal IReadOnlyList<BackupObjectRecord> Listing = Array.Empty<BackupObjectRecord>();
             internal List<string> Locations = new List<string>();
             internal long ChargedBytes = 0;
+            internal MemorySnapshotContent? Content = null;
             internal string? SearchCatalog = null;
             internal Dictionary<long, string> Folders = new Dictionary<long, string>();
             internal FsRootAttributes? Root = null;
@@ -1170,6 +1191,7 @@ namespace PepperX.Core.Database.Memory.Implementations
                 ChargedBytes = 0;
                 Folders = new Dictionary<long, string>();
                 _ByHash = null;
+                Content = null;
                 return drop;
             }
         }

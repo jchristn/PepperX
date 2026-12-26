@@ -465,8 +465,10 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <summary>
-        /// Move a value to another key (and container): structured values re-key their row (members stay); strings
-        /// are rewritten under the new key so the extent file's header names it (rehydration reads the header).
+        /// Move a value to another key (and container): structured values re-key their row (members stay), and so do strings that
+        /// stay in their container (the object keeps its ID, its content, and the clients that have it open; a rename record tells a
+        /// rebuild the new key). Other strings are rewritten under the new key: into another container, in a versioned container
+        /// (the source key keeps its versions), and one this transaction wrote.
         /// Any destination value is replaced. Publishes <c>Deleted</c> for the source and <c>Written</c> or
         /// <c>Modified</c> for the destination, named <c>rename_from</c> and <c>rename_to</c> (<c>move_from</c> and
         /// <c>move_to</c> for <c>MOVE</c>).
@@ -478,6 +480,12 @@ namespace PepperX.Core.Database.Postgresql
             s.EnsureKeyLength(destinationKey);
             if (source.ValueType == ValueTypeEnum.String)
             {
+                if (String.Equals(from.Id, to.Id, StringComparison.Ordinal) && !s.IsStaged(source)
+                    && !await s.IsVersionedAsync(from, token).ConfigureAwait(false))
+                {
+                    await s.MoveStringAsync(from, source, destinationKey, destination, fromCommand, toCommand, token).ConfigureAwait(false);
+                    return;
+                }
                 byte[] payload = await s.ReadStringAsync(from, source, token).ConfigureAwait(false);
                 await s.DeleteAsync(from, source, true, fromCommand, token).ConfigureAwait(false);
                 await s.WriteStringAsync(to, destinationKey, payload, source.ExpiresUtc, source, source.EncodingHint, toCommand, token).ConfigureAwait(false);
@@ -498,6 +506,7 @@ namespace PepperX.Core.Database.Postgresql
             {
                 version = Math.Max(version, destination.Version + 1);
                 await s.DeleteAsync(to, destination, false, token).ConfigureAwait(false);
+                await s.ReleaseLinkNameAsync(to, destination, token).ConfigureAwait(false);
             }
             else
             {

@@ -1,6 +1,7 @@
 namespace PepperX.Core.Memory
 {
     using System;
+    using System.Collections.Generic;
 
     /// <summary>
     /// An immutable string payload held in process memory, in one of two layouts. A payload built from pieces
@@ -49,6 +50,17 @@ namespace PepperX.Core.Memory
         }
 
         /// <summary>
+        /// Bytes the payload counts as.
+        /// </summary>
+        public long AccountedBytes
+        {
+            get
+            {
+                return MemoryAccountant.StringValueBytes(_Length, _Segments.Length);
+            }
+        }
+
+        /// <summary>
         /// Number of segments. Zero for the empty payload, one for an adopted array of any length. Accounting does
         /// not depend on it (<see cref="MemoryAccountant.StringValueBytes(long)"/>).
         /// </summary>
@@ -66,6 +78,11 @@ namespace PepperX.Core.Memory
 
         private static readonly int _SegmentBytes = 65536;
         private static readonly MemoryPayload _Empty = new MemoryPayload(Array.Empty<byte[]>(), 0);
+
+        // Who is charged for it (MemoryStore.Shares.cs). Guarded by a lock on the payload.
+        internal int Natives = 0;
+        internal MemoryHolder? ChargedTo = null;
+        internal HashSet<MemoryHolder>? Sharers = null;
 
         private readonly byte[][] _Segments;
         private readonly long _Length;

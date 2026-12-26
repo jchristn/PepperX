@@ -90,8 +90,10 @@ namespace Test.Shared.Suites.Warden
                 nfs.LockManagerPort = setup._Reuse.LockManagerPort;
             }, token, o =>
             {
-                o.NodeCount = nodes;
-                o.Cluster = true;
+                // A Memory node keeps its state itself: both Wardens front the one node.
+                bool durable = TestTarget.Current == TestTargetEnum.Durable;
+                o.NodeCount = durable ? nodes : 1;
+                o.Cluster = durable;
                 o.Websockets = false;
                 Action<WardenSettings>? inner = o.Configure;
                 o.Configure = s =>

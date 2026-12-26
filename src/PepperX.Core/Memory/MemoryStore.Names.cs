@@ -85,6 +85,7 @@ namespace PepperX.Core.Memory
             long baseDelta = 0;
             lock (container.SyncRoot)
             {
+                if (folder) container.MoveFoldersLocked(sourcePath, targetPath);
                 foreach (MemoryEntry entry in moved)
                 {
                     string newKey = targetPath + entry.Key.Substring(sourcePath.Length);
@@ -92,6 +93,8 @@ namespace PepperX.Core.Memory
                     if (delta != 0) _Accountant.AddEntryBytes(entry.ValueType, delta);
                     baseDelta += delta;
                 }
+
+                container.LeaveFoldersLocked(folder ? sourcePath + "/" : sourcePath, Events.ChangeOrigin.MovesFolderTimes);
 
                 List<string> versionKeys = folder ? container.VersionKeysUnderLocked(sourcePath + "/") : new List<string> { sourcePath };
                 foreach (string key in versionKeys)
@@ -146,13 +149,16 @@ namespace PepperX.Core.Memory
         /// <param name="container">Container.</param>
         /// <param name="source">Live entry of a file (a string).</param>
         /// <param name="key">New name.</param>
+        /// <param name="replace">Takes the value the key has, for a caller that replaces it; runs once the memory is admitted. Or null.</param>
+        /// <param name="freed">Bytes <paramref name="replace"/> frees, which the new name may use.</param>
         /// <returns>The new entry.</returns>
-        internal MemoryEntry AddName(MemoryContainer container, MemoryEntry source, string key)
+        internal MemoryEntry AddName(MemoryContainer container, MemoryEntry source, string key, Action? replace = null, long freed = 0)
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (source == null) throw new ArgumentNullException(nameof(source));
             if (source.ValueType != ValueTypeEnum.String) throw new ArgumentException("Only a file can have another name.", nameof(source));
-            MemoryEntry entry = SharedCopy(container, source, key);
+            MemoryEntry entry = SharedCopy(container, source, key, freed);
+            replace?.Invoke();
             CommitEntry(container, entry);
             List<string>? names;
             lock (container.SyncRoot)
@@ -186,6 +192,8 @@ namespace PepperX.Core.Memory
             }
             DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted);
             names.Remove(key);
+            // The links are gone when one name is left, so its place is noted here.
+            _ObjectLocations[entry.Metadata.ObjectId] = new MemoryObjectLocation(container.Id, names[0]);
             SetLinkCount(container, names, DateTime.UtcNow);
             return true;
         }
@@ -212,7 +220,7 @@ namespace PepperX.Core.Memory
                 if (String.Equals(name, written.Key, StringComparison.Ordinal)) continue;
                 MemoryEntry? old = GetEntryIncludingExpired(container, name);
                 MemoryEntry copy = SharedCopy(container, written, name);
-                if (old != null) SupersedeEntry(container, old);
+                if (old != null) SupersedeEntry(container, old, true);
                 CommitEntry(container, copy);
             }
             SetLinkCount(container, names, null);
@@ -270,7 +278,27 @@ namespace PepperX.Core.Memory
             List<string> others = before.FindAll(name => !String.Equals(name, key, StringComparison.Ordinal));
             if (others.Count == 0) return;
             lock (container.SyncRoot) container.RemoveLinkLocked(key);
+            MemoryEntry? left = GetEntryIncludingExpired(container, others[0]);
+            if (left != null) _ObjectLocations[left.Metadata.ObjectId] = new MemoryObjectLocation(container.Id, left.Key);
             SetLinkCount(container, others, DateTime.UtcNow);
+        }
+
+        /// <summary>
+        /// Eviction took one name of an object: the names that are left count themselves again.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="lost">The removed entry.</param>
+        private void LoseLinkedName(MemoryContainer container, MemoryEntry lost)
+        {
+            List<string> left = new List<string>();
+            lock (container.SyncRoot)
+            {
+                string? other = container.OtherNameLocked(lost.Metadata.ObjectId, lost.Key);
+                if (other == null) return;
+                container.RemoveLinkLocked(lost.Key);
+                left.AddRange(container.LinkedNamesLocked(other) ?? new List<string> { other });
+            }
+            SetLinkCount(container, left, DateTime.UtcNow);
         }
 
         /// <summary>
@@ -324,8 +352,9 @@ namespace PepperX.Core.Memory
         #region Private-Methods
 
         // A new entry under another key that holds the same object: metadata copied with a new extent ID and location, the value
-        // sharing the source's immutable payload (or, for a piece list or inline content, its metadata carrying the content).
-        private MemoryEntry SharedCopy(MemoryContainer container, MemoryEntry source, string key)
+        // sharing the source's immutable payload (or, for a piece list or inline content, its metadata carrying the content). Bytes the caller is about
+        // to free are charged first, without a limit check, and settled with the entry.
+        private MemoryEntry SharedCopy(MemoryContainer container, MemoryEntry source, string key, long freed = 0)
         {
             Extent metadata = CopyExtent(source.Metadata);
             metadata.Id = IdGenerator.GenerateExtentId();
@@ -339,7 +368,8 @@ namespace PepperX.Core.Memory
             metadata.IsDeleteMarker = false;
             MemoryStringValue? text = source.Value as MemoryStringValue;
             MemoryValue value = text != null ? text.Shared() : new MemoryStringValue(source.Metadata.SizeBytes);
-            MemoryEntry entry = PrepareEntry(metadata, value, source.MetadataObjectBytes, 0);
+            _Accountant.Charge(freed);
+            MemoryEntry entry = PrepareEntry(metadata, value, source.MetadataObjectBytes, freed);
             entry.MetadataObject = source.MetadataObject;
             return entry;
         }
