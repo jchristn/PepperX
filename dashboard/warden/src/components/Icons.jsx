@@ -240,6 +240,12 @@ export const FileIcon = (props) => (
   </Icon>
 );
 
+export const FolderIcon = (props) => (
+  <Icon {...props}>
+    <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.5h8.4A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />
+  </Icon>
+);
+
 export const PlayIcon = (props) => (
   <Icon {...props}>
     <path d="M7 4.5v15l13-7.5z" />

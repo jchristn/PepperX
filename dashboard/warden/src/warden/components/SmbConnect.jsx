@@ -8,7 +8,8 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
-import CopyButton from '@components/CopyButton.jsx';
+import { Command, Troubleshooting } from '@components/ConnectParts.jsx';
+import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { Card } from '@components/PageHeader.jsx';
 import { DEFAULT_SMB_PORT, smbCommands, smbDraft, smbHosts } from '../fileProtocols.js';
@@ -17,18 +18,26 @@ import { pathFor } from '../navigation.js';
 
 const CLIENTS = ['windows', 'macos', 'linux', 'smbclient'];
 
+/** What the client prints, by row of the troubleshooting table. */
+const SMB_ERRORS = { signIn: 'mount error(13)', dialect: 'mount error(95)', share: 'mount error(2)', denied: 'Permission denied' };
+
 /**
  * @param {object} props
  * @param {object} props.api
  * @param {string|null} props.tenantId
  * @param {Function} props.allows
  * @param {object|null} props.whoami
+ * @param {string} [props.initialContainer]
+ * @param {string} [props.initialAccessKey] A credential to sign in with, other than the caller's own.
  */
-export default function SmbConnect({ api, tenantId, allows, whoami }) {
+export default function SmbConnect({ api, tenantId, allows, whoami, initialContainer = '', initialAccessKey = '' }) {
   const { t } = useTranslation();
   const [state, setState] = useState({ loaded: false, answer: null, error: null });
-  const [container, setContainer] = useState('');
+  const [container, setContainer] = useState(initialContainer);
   const [method, setMethod] = useState('accessKey');
+  // Who signs in: the caller, or the credential the link names. Both can be typed over.
+  const [accessKey, setAccessKey] = useState(initialAccessKey || whoami?.accessKey || '');
+  const [userId, setUserId] = useState(whoami?.userId || '');
   const [host, setHost] = useState('');
 
   useEffect(() => {
@@ -63,7 +72,9 @@ export default function SmbConnect({ api, tenantId, allows, whoami }) {
   const hosts = smbHosts(system, api.baseUrl);
   const chosenHost = hosts.includes(host) ? host : hosts[0];
   const port = system?.smbPort || DEFAULT_SMB_PORT;
-  const user = chosen === 'password' ? whoami?.userId || '<user ID>' : whoami?.accessKey || '<access key>';
+  const [signIn, setSignIn] = chosen === 'password' ? [userId, setUserId] : [accessKey, setAccessKey];
+  // An ID holds no spaces or quotes, and nothing else may end up in a command to paste.
+  const user = signIn.replace(/[^\w.@-]/g, '') || (chosen === 'password' ? 'USER_ID' : 'ACCESS_KEY');
   const commands = smbCommands({ host: chosenHost, port, container, user, encryption: settings.encryption });
   const settingsLink = allows('tenantAdmin') ? <Link to={pathFor('fileProtocols')}>{t('warden.smb.openSettings')}</Link> : null;
 
@@ -86,7 +97,7 @@ export default function SmbConnect({ api, tenantId, allows, whoami }) {
             <div className="form-grid">
               <div className="form-field">
                 <label htmlFor="smb-container">{t('warden.smb.container')}</label>
-                <input id="smb-container" className="mono" value={container} autoComplete="off" spellCheck={false} onChange={(event) => setContainer(event.target.value)} />
+                <ContainerNameInput id="smb-container" className="mono" value={container} onChange={setContainer} />
                 <p className="field-hint">{t('warden.smb.containerHelp')}</p>
               </div>
               <div className="form-field">
@@ -98,7 +109,14 @@ export default function SmbConnect({ api, tenantId, allows, whoami }) {
                     </option>
                   ))}
                 </select>
-                <p className="field-hint">{t(`warden.smb.${chosen}Help`)}</p>
+                <p className="field-hint">
+                  {t(`warden.smb.${chosen}Help`)} {chosen === 'accessKey' ? t('warden.smb.roleNote') : null}
+                </p>
+              </div>
+              <div className="form-field">
+                <label htmlFor="smb-user">{t(chosen === 'password' ? 'warden.smb.userId' : 'warden.smb.accessKey')}</label>
+                <input id="smb-user" className="mono" value={signIn} autoComplete="off" spellCheck={false} onChange={(event) => setSignIn(event.target.value)} />
+                {signIn ? null : <p className="field-hint">{t('warden.smb.userMissing')}</p>}
               </div>
               {hosts.length > 1 ? (
                 <div className="form-field">
@@ -115,19 +133,12 @@ export default function SmbConnect({ api, tenantId, allows, whoami }) {
             </div>
             {Number(port) !== DEFAULT_SMB_PORT ? <div className="banner banner-info">{t('warden.smb.otherPort', { port })}</div> : null}
             {CLIENTS.map((client) => (
-              <section key={client} className="snippet">
-                <div className="snippet-head">
-                  <h3 className="detail-heading">{t(`warden.smb.client.${client}`)}</h3>
-                  <CopyButton value={commands[client]} />
-                </div>
-                <pre className="value-pre">
-                  <code>{commands[client]}</code>
-                </pre>
-              </section>
+              <Command key={client} label={t(`warden.smb.client.${client}`)} value={commands[client]} />
             ))}
             <p className="field-hint">
               {t('warden.smb.asksPassword')} {t('warden.smb.encryptionHelp')}
             </p>
+            <Troubleshooting rows={Object.entries(SMB_ERRORS).map(([id, says]) => ({ id, says, means: t(`warden.smb.trouble.${id}.means`), action: t(`warden.smb.trouble.${id}.action`) }))} />
           </>
         ) : null}
       </div>

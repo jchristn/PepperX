@@ -121,7 +121,8 @@
     "storageJobs": "Aufträge",
     "storageRebalance": "Neuverteilung",
     "fileProtocols": "Dateiprotokolle",
-    "jobs": "Aufträge"
+    "jobs": "Aufträge",
+    "shares": "Freigaben"
   },
   "auth": {
     "restoring": "Ihre Sitzung wird wiederhergestellt",
@@ -225,7 +226,8 @@
     "reconcile": "Jetzt abgleichen",
     "s3Connect": "S3-Verbindung",
     "clientCertificates": "Client-Zertifikate",
-    "smbPassword": "SMB-Passwort"
+    "smbPassword": "SMB-Passwort",
+    "connectSmb": "SMB-Anleitung"
   },
   "confirm": {
     "deleteTitle": "{{noun}} löschen?",
@@ -990,7 +992,8 @@
   "dataPlane": {
     "unavailableTitle": "Datenebene nicht verfügbar",
     "unreachable": "Die REST-Datenebene von Warden unter {{url}} hat nicht geantwortet. Prüfen Sie die Datenebenen-URL auf der Anmeldeseite und ob Warden einen PepperX-Controller erreicht.",
-    "failed": "Die REST-Datenebene von Warden unter {{url}} antwortete mit {{status}}: {{message}}"
+    "failed": "Die REST-Datenebene von Warden unter {{url}} antwortete mit {{status}}: {{message}}",
+    "denied": "Sie dürfen das nicht. Dafür ist die Berechtigung {{permission}} nötig; ein Mandantenadministrator kann sie erteilen."
   },
   "scripts": {
     "notAllowed": "Warden oder der Controller hat das Skript abgelehnt. Skripte brauchen die Berechtigung Script, die Warden-Einstellung scripting.enabled und die Controller-Einstellung Resp.Scripting.AllowOnCommandInterface."
@@ -1027,7 +1030,11 @@
     "openContainer": "Container öffnen",
     "goHome": "Zur Startseite",
     "failed": "Der Schritt ist fehlgeschlagen.",
-    "noDataPlane": "Container werden über die Datenebene von Warden angelegt, und es ist keine Datenebenen-URL konfiguriert. Legen Sie sie auf der Anmeldeseite fest oder überspringen Sie diesen Schritt."
+    "noDataPlane": "Container werden über die Datenebene von Warden angelegt, und es ist keine Datenebenen-URL konfiguriert. Legen Sie sie auf der Anmeldeseite fest oder überspringen Sie diesen Schritt.",
+    "role": "Rolle der Anmeldedaten",
+    "roleNone": "Noch keine Rolle",
+    "roleHelp": "Ohne Rolle kann sich der Zugriffsschlüssel anmelden, aber nichts tun. Viewer liest, Editor schreibt und löscht auch. Keine Rolle erlaubt mehr, als der Besitzer darf.",
+    "roleFailed": "Die Anmeldedaten wurden erstellt, aber die Rolle wurde nicht zugewiesen: {{message}} Weisen Sie sie unter Zugriff > Zuweisungen zu."
   },
   "tour": {
     "take": "Rundgang starten",
@@ -1358,7 +1365,8 @@
     "clusterNote": "Die Controller und Speicherknoten hinter Warden, über alle Mandanten hinweg. Den Client-Verkehr zu einem Controller halten Sie auf der Proxy-Seite an:",
     "storageNote": "Alle Mandanten teilen sich den Speicher. Änderungen hier betreffen alle.",
     "proxyLink": "Proxy",
-    "jobsNote": "Aufträge, Zeitpläne und Schleifen gehören den Controllern und dienen allen Mandanten. Änderungen hier betreffen alle."
+    "jobsNote": "Aufträge, Zeitpläne und Schleifen gehören den Controllern und dienen allen Mandanten. Änderungen hier betreffen alle.",
+    "filesBypassWarden": "NFS oder SMB ist auf diesem Controller hinter Warden eingeschaltet. Clients könnten seine Daten ohne Warden erreichen. Schalten Sie Nfs.Enabled und Smb.Enabled aus."
   },
   "capacity": {
     "nodeNote": "Diese Werte gelten für ganz PepperX über alle Mandanten und nennen Container mit ihren Backend-Namen (wx-). Die Ansicht Mandant zeigt, was Warden für den in der oberen Leiste gewählten Mandanten zählt.",
@@ -1596,7 +1604,7 @@
     "authSys": "AUTH_SYS allein wird immer abgelehnt.",
     "tlsTitle": "Gegenseitiges TLS",
     "tlsStep1": "Registrieren Sie das Zertifikat des Clients bei Anmeldedaten: Zugriff > Anmeldedaten, dann Client-Zertifikate in ihrer Zeile. Der Client handelt als diese Anmeldedaten.",
-    "tlsStep2": "Installieren Sie ktls-utils und verweisen Sie tlshd auf das Zertifikat und seinen Schlüssel, der auf dem Client bleibt; starten Sie dann tlshd neu.",
+    "tlsStep2": "Installieren Sie ktls-utils. Lassen Sie sich vom Systemadministrator die Zertifizierungsstelle von Wardens NFS-Zertifikat geben und speichern Sie sie als /etc/pki/nfs/warden-ca.pem. Richten Sie dann tlshd mit dem zweiten Befehl ein.",
     "tlsStep3": "Hängen Sie mit xprtsec=mtls ein.",
     "tlshd": "tlshd-Konfiguration",
     "tlsOff": "Gegenseitiges TLS ist für diesen Mandanten aus.",
@@ -1607,7 +1615,26 @@
     "kerberosClient": "Ticket und rpc.gssd",
     "kerberosOff": "Kerberos ist für diesen Mandanten aus.",
     "mount": "Einhängen",
-    "bothRequired": "Der Mandant verlangt beide Methoden, daher läuft auch ein Kerberos-Einhängen innerhalb von gegenseitigem TLS."
+    "bothRequired": "Der Mandant verlangt beide Methoden, daher läuft auch ein Kerberos-Einhängen innerhalb von gegenseitigem TLS.",
+    "openCredentials": "Anmeldedaten öffnen",
+    "makeCertificate": "Zertifikat auf dem Client erstellen",
+    "tlsStepMake": "Erstellen Sie auf dem Client mit dem ersten Befehl unten einen Schlüssel und ein Zertifikat. Er gibt das Zertifikat aus; der Schlüssel bleibt auf dem Client.",
+    "v3Help": "NFSv3 fragt Wardens Port 111 nach den Diensten, und auf dem Client muss rpcbind laufen. Verwenden Sie besser NFSv4.2.",
+    "trouble": {
+      "refused": {
+        "means": "Das Zertifikat oder Ticket wurde abgelehnt, der Container existiert nicht oder Sie dürfen ihn nicht lesen.",
+        "action": "Prüfen Sie, ob das Zertifikat registriert, aktiviert und nicht abgelaufen ist. Die Ablehnung steht unter Aktivität > Audit."
+      },
+      "tls": {
+        "means": "Der Kernel des Clients ist älter als 6.5, oder tlshd läuft nicht.",
+        "action": "Prüfen Sie es mit uname -r und systemctl status tlshd."
+      },
+      "denied": {
+        "means": "Ihre Rolle erlaubt das nicht.",
+        "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
+      }
+    },
+    "roleNote": "Die Anmeldedaten brauchen eine Rolle, die den Container liest: Zugriff > Zuweisungen."
   },
   "smb": {
     "title": "SMB",
@@ -1660,6 +1687,44 @@
     "passwordSaved": "SMB-Passwort gesetzt.",
     "passwordRemoved": "SMB-Passwort entfernt.",
     "passwordHelp": "Die Benutzer-ID ist der Benutzername und das SMB-Passwort des Benutzers das Passwort. Ein Administrator setzt es unter Zugriff > Benutzer.",
-    "passwordDialogHelp": "SMB-Clients melden sich mit der Benutzer-ID und diesem Passwort an. Es ist vom Anmeldepasswort getrennt und wird nie wieder angezeigt."
+    "passwordDialogHelp": "SMB-Clients melden sich mit der Benutzer-ID und diesem Passwort an. Es ist vom Anmeldepasswort getrennt und wird nie wieder angezeigt.",
+    "accessKey": "SMB-Benutzername (Zugriffsschlüssel)",
+    "userId": "SMB-Benutzername (Benutzer-ID)",
+    "userMissing": "Füllen Sie das aus, bevor Sie einen Befehl kopieren. Ein Administrator findet es unter Zugriff.",
+    "trouble": {
+      "signIn": {
+        "means": "Der Benutzername oder das Passwort stimmt nicht, diese Anmeldemethode ist ausgeschaltet, oder der Zugriffsschlüssel oder Benutzer hat keine Rolle, die diesen Container liest.",
+        "action": "Verwenden Sie den Zugriffsschlüssel mit seinem geheimen Schlüssel oder die Benutzer-ID mit dem SMB-Passwort, nicht das Anmeldepasswort."
+      },
+      "dialect": {
+        "means": "Der Client hat eine SMB-Version verlangt, die Warden nicht anbietet, oder nicht verschlüsselt.",
+        "action": "Verwenden Sie vers=3.1.1 und seal wie im Befehl oben."
+      },
+      "share": {
+        "means": "Der Container existiert nicht, oder Sie dürfen ihn nicht lesen.",
+        "action": "Prüfen Sie den Namen unter Daten > Freigaben."
+      },
+      "denied": {
+        "means": "Ihre Rolle erlaubt das nicht.",
+        "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
+      }
+    },
+    "roleNote": "Ein neuer Zugriffsschlüssel kann nichts, bis er eine Rolle hat: Zugriff > Zuweisungen."
+  },
+  "shares": {
+    "summary": "Jeder Container des Mandanten ist ein NFS-Export und eine SMB-Freigabe, solange das Protokoll für den Mandanten eingeschaltet ist. Sie sehen die Container, die Sie lesen dürfen.",
+    "changeSettings": "Dateiprotokoll-Einstellungen",
+    "container": "Container",
+    "nfsExport": "NFS-Export",
+    "smbShare": "SMB-Freigabe",
+    "notOffered": "Aus",
+    "howToConnect": "So verbinden Sie sich",
+    "empty": "Noch keine Container. Erstellen Sie einen unter Container.",
+    "state": {
+      "on": "{{protocol}} ist eingeschaltet.",
+      "off": "{{protocol}} ist für diesen Mandanten ausgeschaltet. Ein Mandantenadministrator schaltet es unter Zugriff > Dateiprotokolle ein.",
+      "listenerOff": "Der Mandant hat {{protocol}} eingeschaltet, aber Wardens {{protocol}}-Listener ist aus. Niemand kann sich verbinden, bis ein Systemadministrator ihn einschaltet.",
+      "unknown": "Nur Mandantenadministratoren sehen, ob {{protocol}} eingeschaltet ist. Fragen Sie dort nach, bevor Sie sich verbinden."
+    }
   }
 }

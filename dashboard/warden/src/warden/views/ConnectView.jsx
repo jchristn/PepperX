@@ -9,13 +9,18 @@
  *
  * FP9: an NFS card below (`NfsConnect`) shows how to mount the tenant's containers with mutual TLS or Kerberos.
  * FP10: an SMB card (`SmbConnect`) shows how to open them as shares.
+ * `?container=` fills both in; the Shares and Containers pages link here with it. `?accessKey=` fills in the SMB sign-in of
+ * a credential, for its row under Access > Credentials.
  */
 
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
+import AppContext from '@context/AppContext.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { useTenantClientContext } from '../components/DataPlane.jsx';
 import NfsConnect from '../components/NfsConnect.jsx';
 import SmbConnect from '../components/SmbConnect.jsx';
 import S3Connect, { S3DocsLink } from '../components/S3Connect.jsx';
@@ -24,6 +29,11 @@ import { DEFAULT_REGION, S3_DOC_ANCHORS } from '../s3.js';
 export default function ConnectView() {
   const { t } = useTranslation();
   const { api, tenantId, allows, whoami } = useAuth();
+  const context = useTenantClientContext();
+  const [params] = useSearchParams();
+  const container = params.get('container') ?? '';
+  const accessKey = params.get('accessKey') ?? '';
+  const filesFirst = Boolean(container || accessKey);
   const globalAdmin = allows('globalAdmin');
   const [tenant, setTenant] = useState(null);
   const [s3Settings, setS3Settings] = useState(null);
@@ -50,6 +60,21 @@ export default function ConnectView() {
   const shared = s3Settings?.baseDomains || [];
   const region = s3Settings?.regions?.[0] || DEFAULT_REGION;
 
+  // A link with a container or an access key came for its file commands, so those are first then.
+  const s3Card = (
+    <Card title={tenant?.name || whoami?.tenantName ? t('warden.pages.connect.cardTitle', { tenant: tenant?.name || whoami?.tenantName }) : t('warden.settings.s3.title')}>
+      {loaded ? (
+        <S3Connect
+          key={`${tenantId || ''}|${tenant?.s3BaseDomain || ''}|${shared.join(',')}|${region}`}
+          accessKey={whoami?.accessKey || ''}
+          tenantDomain={tenant?.s3BaseDomain || ''}
+          sharedDomains={shared}
+          region={region}
+        />
+      ) : null}
+    </Card>
+  );
+
   return (
     <div className="page">
       <PageHeader title={t('warden.nav.connect')} subtitle={t('warden.pages.connect.summary')} />
@@ -60,19 +85,12 @@ export default function ConnectView() {
           {t('warden.pages.connect.postUploadsOff')} <S3DocsLink anchor={S3_DOC_ANCHORS.postUploads}>{t('warden.s3.docsLink')}</S3DocsLink>
         </div>
       ) : null}
-      <Card title={tenant?.name || whoami?.tenantName ? t('warden.pages.connect.cardTitle', { tenant: tenant?.name || whoami?.tenantName }) : t('warden.settings.s3.title')}>
-        {loaded ? (
-          <S3Connect
-            key={`${tenantId || ''}|${tenant?.s3BaseDomain || ''}|${shared.join(',')}|${region}`}
-            accessKey={whoami?.accessKey || ''}
-            tenantDomain={tenant?.s3BaseDomain || ''}
-            sharedDomains={shared}
-            region={region}
-          />
-        ) : null}
-      </Card>
-      <NfsConnect api={api} tenantId={tenantId} allows={allows} />
-      <SmbConnect api={api} tenantId={tenantId} allows={allows} whoami={whoami} />
+      {filesFirst ? null : s3Card}
+      <AppContext.Provider value={context}>
+        <NfsConnect key={`nfs|${container}`} api={api} tenantId={tenantId} allows={allows} initialContainer={container} />
+        <SmbConnect key={`smb|${container}|${accessKey}`} api={api} tenantId={tenantId} allows={allows} whoami={whoami} initialContainer={container} initialAccessKey={accessKey} />
+      </AppContext.Provider>
+      {filesFirst ? s3Card : null}
     </div>
   );
 }

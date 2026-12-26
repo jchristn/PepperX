@@ -286,7 +286,8 @@ button {
 
 /* A link styled as a button (the value viewer's Download envelope) gets the button box, which the
    element selector above does not reach. */
-a.button-secondary {
+a.button-secondary,
+a.button-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -298,6 +299,15 @@ a.button-secondary {
   font-size: var(--font-size-sm);
   font-weight: 500;
   color: var(--color-text);
+  text-decoration: none;
+}
+
+a.button-primary {
+  border-color: transparent;
+  color: var(--color-text-inverse);
+}
+
+a.button-primary:hover {
   text-decoration: none;
 }
 

@@ -121,7 +121,8 @@
     "storageJobs": "Jobs",
     "storageRebalance": "Rebalance",
     "fileProtocols": "File protocols",
-    "jobs": "Jobs"
+    "jobs": "Jobs",
+    "shares": "Shares"
   },
   "auth": {
     "restoring": "Restoring your session",
@@ -225,7 +226,8 @@
     "reconcile": "Reconcile now",
     "s3Connect": "S3 connection",
     "clientCertificates": "Client certificates",
-    "smbPassword": "SMB password"
+    "smbPassword": "SMB password",
+    "connectSmb": "SMB instructions"
   },
   "confirm": {
     "deleteTitle": "Delete {{noun}}?",
@@ -990,7 +992,8 @@
   "dataPlane": {
     "unavailableTitle": "Data plane not available",
     "unreachable": "Warden's REST data plane at {{url}} did not answer. Check the data plane URL on the login page, and that Warden reaches a PepperX controller.",
-    "failed": "Warden's REST data plane at {{url}} answered {{status}}: {{message}}"
+    "failed": "Warden's REST data plane at {{url}} answered {{status}}: {{message}}",
+    "denied": "You are not allowed to do this. It needs the permission {{permission}}; a tenant administrator can give it."
   },
   "scripts": {
     "notAllowed": "Warden or the controller refused the script. Scripts need the Script permission, Warden's setting scripting.enabled, and the controller's setting Resp.Scripting.AllowOnCommandInterface."
@@ -1027,7 +1030,11 @@
     "openContainer": "Open the container",
     "goHome": "Go to Home",
     "failed": "The step failed.",
-    "noDataPlane": "Containers are created through Warden's data plane, and no data plane URL is configured. Set it on the login page, or skip this step."
+    "noDataPlane": "Containers are created through Warden's data plane, and no data plane URL is configured. Set it on the login page, or skip this step.",
+    "role": "Role of the credential",
+    "roleNone": "No role yet",
+    "roleHelp": "Without a role the access key signs in and can do nothing. Viewer reads, Editor also writes and deletes. Neither can do more than the owner.",
+    "roleFailed": "The credential was made, but its role was not assigned: {{message}} Assign it under Access > Assignments."
   },
   "tour": {
     "take": "Take the tour",
@@ -1358,7 +1365,8 @@
     "clusterNote": "The controllers and storage nodes behind Warden, across every tenant. To stop client traffic to a controller, use the Proxy page:",
     "storageNote": "Storage is shared by every tenant. Changes here affect all of them.",
     "proxyLink": "Proxy",
-    "jobsNote": "Jobs, schedules, and loops belong to the controllers and serve every tenant. Changes here affect all of them."
+    "jobsNote": "Jobs, schedules, and loops belong to the controllers and serve every tenant. Changes here affect all of them.",
+    "filesBypassWarden": "NFS or SMB is on for this controller, which sits behind Warden. Clients could reach its data without Warden. Turn Nfs.Enabled and Smb.Enabled off."
   },
   "capacity": {
     "nodeNote": "These figures are for all of PepperX, across every tenant, and name containers by their backend (wx-) names. The Tenant view shows what Warden counts for the tenant chosen in the topbar.",
@@ -1596,7 +1604,7 @@
     "authSys": "AUTH_SYS alone is always refused.",
     "tlsTitle": "Mutual TLS",
     "tlsStep1": "Register the client's certificate on a credential: Access > Credentials, then Client certificates on its row. The client acts as that credential.",
-    "tlsStep2": "Install ktls-utils and point tlshd at the certificate and its key, which stays on the client, then restart tlshd.",
+    "tlsStep2": "Install ktls-utils. Ask a system administrator for the authority of Warden's NFS certificate and save it as /etc/pki/nfs/warden-ca.pem. Then set up tlshd with the second command.",
     "tlsStep3": "Mount with xprtsec=mtls.",
     "tlshd": "tlshd configuration",
     "tlsOff": "Mutual TLS is off for this tenant.",
@@ -1607,7 +1615,26 @@
     "kerberosClient": "Ticket and rpc.gssd",
     "kerberosOff": "Kerberos is off for this tenant.",
     "mount": "Mount",
-    "bothRequired": "The tenant requires both methods, so a Kerberos mount also runs inside mutual TLS."
+    "bothRequired": "The tenant requires both methods, so a Kerberos mount also runs inside mutual TLS.",
+    "openCredentials": "Open Credentials",
+    "makeCertificate": "Make a certificate on the client",
+    "tlsStepMake": "On the client, make a key and a certificate with the first command below. It prints the certificate; the key stays on the client.",
+    "v3Help": "NFSv3 asks Warden's port 111 where its services are, and rpcbind must run on the client. Prefer NFSv4.2.",
+    "trouble": {
+      "refused": {
+        "means": "The certificate or ticket was refused, the container does not exist, or you may not read it.",
+        "action": "Check that the certificate is registered, enabled, and not expired. The denial is in Activity > Audit."
+      },
+      "tls": {
+        "means": "The client's kernel is older than 6.5, or tlshd is not running.",
+        "action": "Check with uname -r and systemctl status tlshd."
+      },
+      "denied": {
+        "means": "Your role does not allow this.",
+        "action": "Ask a tenant administrator for the permission."
+      }
+    },
+    "roleNote": "The credential needs a role that reads the container: Access > Assignments."
   },
   "smb": {
     "title": "SMB",
@@ -1660,6 +1687,44 @@
     "passwordSaved": "SMB password set.",
     "passwordRemoved": "SMB password removed.",
     "passwordHelp": "The user ID is the user name and the user's SMB password the password. An administrator sets it in Access > Users.",
-    "passwordDialogHelp": "SMB clients sign in with the user ID and this password. It is separate from the login password and is never shown again."
+    "passwordDialogHelp": "SMB clients sign in with the user ID and this password. It is separate from the login password and is never shown again.",
+    "accessKey": "SMB user name (access key)",
+    "userId": "SMB user name (user ID)",
+    "userMissing": "Fill this in before you copy a command. An administrator finds it in Access.",
+    "trouble": {
+      "signIn": {
+        "means": "The user name or password is not correct, this sign-in method is off, or the access key or user has no role that reads this container.",
+        "action": "Use the access key and its secret key, or the user ID and the SMB password, not the login password."
+      },
+      "dialect": {
+        "means": "The client asked for an SMB version Warden does not offer, or did not encrypt.",
+        "action": "Use vers=3.1.1 and seal, as in the command above."
+      },
+      "share": {
+        "means": "The container does not exist, or you may not read it.",
+        "action": "Check the name under Data > Shares."
+      },
+      "denied": {
+        "means": "Your role does not allow this.",
+        "action": "Ask a tenant administrator for the permission."
+      }
+    },
+    "roleNote": "A new access key can do nothing until it has a role: Access > Assignments."
+  },
+  "shares": {
+    "summary": "Every container of the tenant is an NFS export and an SMB share while the tenant has the protocol on. You see the containers you may read.",
+    "changeSettings": "File protocol settings",
+    "container": "Container",
+    "nfsExport": "NFS export",
+    "smbShare": "SMB share",
+    "notOffered": "Off",
+    "howToConnect": "How to connect",
+    "empty": "No containers yet. Create one under Containers.",
+    "state": {
+      "on": "{{protocol}} is on.",
+      "off": "{{protocol}} is off for this tenant. A tenant administrator turns it on in Access > File protocols.",
+      "listenerOff": "The tenant has {{protocol}} on, but Warden's {{protocol}} listener is off, so nobody can connect until a system administrator turns it on.",
+      "unknown": "Only tenant administrators may see whether {{protocol}} is on. Ask one before you connect."
+    }
   }
 }

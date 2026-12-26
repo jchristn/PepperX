@@ -9,6 +9,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
+import { useApp } from '@context/AppContext.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import ProtectionFields, { offeredChoices } from '@components/storage/ContainerProtection.jsx';
@@ -20,6 +21,9 @@ import SecretDialog from '../components/SecretDialog.jsx';
 import { useTour } from '../components/Tour.jsx';
 import { pathFor } from '../navigation.js';
 import { offeredPolicies } from '../protection.js';
+
+/** The built-in roles the credential step offers, by their own names. */
+const CREDENTIAL_ROLES = ['Viewer', 'Editor'];
 
 export const SETUP_STEPS = ['tenant', 'user', 'credential', 'container', 'done'];
 
@@ -37,6 +41,7 @@ function messageOf(error, t) {
 export default function SetupView() {
   const { t } = useTranslation();
   const { api, whoami, tenantId, tenantName, setActiveTenant, allows, dataUrl, getToken } = useAuth();
+  const { notify } = useApp();
   const tour = useTour();
   const systemAdmin = allows('globalAdmin');
 
@@ -49,7 +54,7 @@ export default function SetupView() {
   const [tenantChoice, setTenantChoice] = useState(systemAdmin && tenantId ? 'existing' : 'new');
   const [tenantForm, setTenantForm] = useState({ name: '' });
   const [userForm, setUserForm] = useState({ email: '', password: '', firstName: '', lastName: '', isTenantAdmin: false });
-  const [credentialForm, setCredentialForm] = useState({ name: '', userId: '' });
+  const [credentialForm, setCredentialForm] = useState({ name: '', userId: '', role: '' });
   const [containerForm, setContainerForm] = useState({ name: '' });
   const [protection, setProtection] = useState(NO_PROTECTION);
   const [policies, setPolicies] = useState([]);
@@ -150,6 +155,15 @@ export default function SetupView() {
       const credential = answer?.credential || answer;
       setMade((previous) => ({ ...previous, credential }));
       if (answer?.secretKey) setSecret({ accessKey: credential?.accessKey, secretKey: answer.secretKey });
+      if (!credentialForm.role) return;
+      // The credential is there and its secret is shown once, so a role that cannot be assigned is only told.
+      try {
+        const roles = await api.builtInRoles(activeTenant);
+        const roleId = (roles?.objects ?? roles ?? []).find((role) => role.name === credentialForm.role)?.id;
+        await api.collection('credentialScopeAssignments', activeTenant).create({ credentialId: credential.id, roleId, resourceScope: 'Tenant' });
+      } catch (caught) {
+        notify(t('warden.setup.roleFailed', { message: messageOf(caught, t) }), 'danger');
+      }
     });
   };
 
@@ -169,7 +183,7 @@ export default function SetupView() {
     setTenantChoice(systemAdmin && tenantId ? 'existing' : 'new');
     setTenantForm({ name: '' });
     setUserForm({ email: '', password: '', firstName: '', lastName: '', isTenantAdmin: false });
-    setCredentialForm({ name: '', userId: '' });
+    setCredentialForm({ name: '', userId: '', role: '' });
     setContainerForm({ name: '' });
   };
 
@@ -289,6 +303,18 @@ export default function SetupView() {
                 <input id="setup-credential-owner" className="mono" required value={credentialForm.userId} onChange={(event) => setCredentialForm({ ...credentialForm, userId: event.target.value })} />
                 <p className="field-hint">{t('warden.help.credentialOwner')}</p>
               </div>
+              <div className="form-field">
+                <label htmlFor="setup-credential-role">{t('warden.setup.role')}</label>
+                <select id="setup-credential-role" value={credentialForm.role} onChange={(event) => setCredentialForm({ ...credentialForm, role: event.target.value })}>
+                  <option value="">{t('warden.setup.roleNone')}</option>
+                  {CREDENTIAL_ROLES.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+                <p className="field-hint">{t('warden.setup.roleHelp')}</p>
+              </div>
             </div>
             <div className="row">
               {back}
@@ -334,6 +360,11 @@ export default function SetupView() {
               <button type="button" className="button-secondary" onClick={restart}>
                 {t('warden.setup.again')}
               </button>
+              {made.container ? (
+                <Link className="button-secondary" to={`${pathFor('connect')}?container=${encodeURIComponent(made.container.name)}`}>
+                  {t('warden.shares.howToConnect')}
+                </Link>
+              ) : null}
               {made.container ? (
                 <Link className="button-primary" to={`${pathFor('containers')}/${encodeURIComponent(made.container.name)}`}>
                   {t('warden.setup.openContainer')}

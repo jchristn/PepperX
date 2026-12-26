@@ -287,14 +287,14 @@ describe('Connect commands', () => {
     expect(mac.macos.terminal).toBe('mkdir -p ~/shop && mount_smbfs //alice@h/shop ~/shop');
     expect(smbCommands({ host: 'h', port: 4450, share: 'shop', account: 'alice' }).macos.finder).toBe('smb://alice@h:4450/shop');
     expect(mac.linux.mount).toBe(
-      'sudo mkdir -p /mnt/shop &&\n  sudo mount -t cifs //h/shop /mnt/shop -o credentials=/etc/pepperx-shop.cred,uid=$(id -u),gid=$(id -g),vers=3.1.1',
+      'sudo mkdir -p /mnt/shop &&\n  sudo mount -t cifs //h/shop /mnt/shop -o credentials=/etc/pepperx-shop.cred,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8',
     );
     // Asks for the password without showing it, and writes the file that the mount reads for root only.
     expect(mac.linux.credentials).toBe(
       `sudo sh -c 'umask 077; printf "Password for alice: "; stty -echo; IFS= read -r p; stty echo; echo; printf "username=alice\\npassword=%s\\n" "$p" > /etc/pepperx-shop.cred'`,
     );
     const sealed = smbCommands({ host: 'h', port: 4450, share: 'shop', account: 'alice', encryptionRequired: true, maxDialect: '3.0.2' });
-    expect(sealed.linux.mount).toContain('vers=3.02,seal,port=4450');
+    expect(sealed.linux.mount).toContain('vers=3.02,iocharset=utf8,seal,port=4450');
     const guest = smbCommands({ host: 'h', share: 'my share' });
     expect(guest.linux.mount).toContain("'//h/my share' /mnt/my_share -o guest,");
     expect(guest.linux.credentials).toBeNull();
@@ -622,7 +622,7 @@ describe('Controller > Connect, SMB card', () => {
     expect(within(card).getByText('net use Z: \\\\node\\media /TCPPORT:4450 /user:alice *')).toBeInTheDocument();
     expect(within(card).getByText(/Ports other than 445 need Windows 11 24H2/)).toBeInTheDocument();
     fireEvent.click(within(card).getByRole('tab', { name: 'Linux' }));
-    expect(within(card).getByText(/vers=3\.02,seal,port=4450/)).toBeInTheDocument();
+    expect(within(card).getByText(/vers=3\.02,iocharset=utf8,seal,port=4450/)).toBeInTheDocument();
     expect(within(card).getByText(/password=%s.*pepperx-media\.cred'$/)).toBeInTheDocument();
     fireEvent.click(within(card).getByRole('tab', { name: 'macOS' }));
     expect(within(card).getByText('smb://alice@node:4450/media')).toBeInTheDocument();

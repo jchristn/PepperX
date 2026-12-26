@@ -74,6 +74,11 @@ All notable changes to PepperX are documented here. The format follows
   what is in it first. A new container can choose its chunk size, whether names differ by case, and the owner and permissions of new
   files. The Connect page has an NFS card for Linux, macOS, and Windows, the SMB share dialog has a folder picker, Settings has a Files
   card, and Home says when NFS or SMB is on and nothing is shared. In six languages.
+- **Files and shares in the Warden dashboard** (FP15). The same **Files** tab, with each control following the caller's permissions, and
+  the same choices for a new container. **Data > Shares** lists every container as an NFS export and an SMB share. Connect takes the
+  container from a list, has the command that makes a client certificate, and explains the errors a client prints; a credential's row
+  opens it with the access key filled in. The setup wizard can give the new credential a role. Controller settings warn when
+  the node behind Warden serves NFS or SMB itself.
 - **NFS over TLS tested with a real certificate** (FP7.7): NFSv3, MOUNT, and NLM in the `NfsNode` suite, and v4.0, v4.1, and v4.2
   with the Linux kernel client (`tests/files/linux-nfs/run.sh --tls-ca`).
 - **Filesystem API rules** (FP6.7, [docs/FILESYSTEM_API.md](docs/FILESYSTEM_API.md)):
@@ -431,6 +436,10 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **Accented names over SMB from Linux**: the mount commands of both dashboards now have `iocharset=utf8`. Without it, a kernel whose
+  default character set is Latin-1 stored `é` as `Ã©`. Rename files that were written that way.
+- **Warden refused browsers that change a file's attributes**: its CORS preflight did not list `PATCH`.
+- **Warden dashboard: a refused request names the missing permission** instead of "The request is not permitted."
 - **The Linux commands for SMB on the Connect page failed when pasted from top to bottom**: they mounted before the password file
   existed. A first command now asks for the password and saves it for root only, then the mount follows.
 - **Filesystem API and file clients** (FP6.7):

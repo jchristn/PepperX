@@ -83,15 +83,19 @@ Every session is signed. `smb.encryption` sets what SMB 3 sessions must do:
 
 ## Connecting
 
-The share is the container name. The dashboard's **Data > Connect** page fills these in.
+The share is the container name. **Data > Shares** lists them, and **Data > Connect** fills these commands in. A new access key
+can do nothing until it has a role (**Access > Assignments**).
 
 | Client | Command |
 |---|---|
 | Windows | `net use Z: \\warden.example.com\shop /user:ACCESS_KEY *` |
 | macOS | `open 'smb://ACCESS_KEY@warden.example.com/shop'` |
-| Linux | `sudo mount -t cifs -o username=ACCESS_KEY,vers=3.1.1,seal,nosharesock //warden.example.com/shop /mnt/shop` |
+| Linux | `sudo mount -t cifs -o username=ACCESS_KEY,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //warden.example.com/shop /mnt/shop` |
 | smbclient | `smbclient //warden.example.com/shop -U ACCESS_KEY --client-protection=encrypt` |
 
+- `iocharset=utf8` keeps names with accents or other scripts intact. Without it, a Linux kernel whose default character set
+  is Latin-1 stores such names wrongly. If the mount answers `mount error(79)`, the kernel lacks the `nls_utf8` module:
+  install the package that holds it (`linux-modules-extra-$(uname -r)` on Ubuntu).
 - Most Windows versions connect only to port 445. Windows 11 24H2 and later accept `/TCPPORT:`.
 - **One tenant per connection.** The first sign-in ties the connection to its tenant, and a sign-in of another tenant on it is
   refused and audited. The Linux client shares one connection between mounts of the same server, so give each mount

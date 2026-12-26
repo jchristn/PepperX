@@ -20,7 +20,7 @@ async function canReplace(client, container, entry, objectId) {
   return there?.Kind === 'File' || isLink(there);
 }
 
-export default function MoveDialog({ client, container, folder, entries, onClose, onMoved }) {
+export default function MoveDialog({ client, container, folder, entries, mayReplace = true, onClose, onMoved }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -50,7 +50,7 @@ export default function MoveDialog({ client, container, folder, entries, onClose
           await rename(false);
         } catch (caught) {
           if (caught.errorType !== 'AlreadyExists') throw caught;
-          const replaceable = await canReplace(client, container, entry, caught.context?.ObjectId);
+          const replaceable = mayReplace && (await canReplace(client, container, entry, caught.context?.ObjectId));
           let choice = always;
           if (!choice || (choice === 'replace' && !replaceable)) {
             const answer = await ask({ name: entry.Name, path: label, others: entries.length - index - 1, choices: replaceable ? ['replace', 'skip'] : ['skip'] });

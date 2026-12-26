@@ -8,6 +8,7 @@
 
 import { decodeBase64, encodeBase64, isBytes, resolveKey, textToBytes } from './keys.js';
 import { utf8OrNull } from './valueTypes.js';
+import { containerPath } from './containerPaths.js';
 
 /** The longest name, in bytes of UTF-8. */
 export const MAX_NAME_BYTES = 255;
@@ -107,7 +108,7 @@ export function pathFromParams(params) {
 /** The browser's URL for a folder of a container. */
 export function filesPath(container, path = '') {
   const query = new URLSearchParams(pathParams(path)).toString();
-  return `/data/containers/${encodeURIComponent(container)}/files${query ? `?${query}` : ''}`;
+  return `${containerPath(container)}/files${query ? `?${query}` : ''}`;
 }
 
 /** An object's key as a path reference. */

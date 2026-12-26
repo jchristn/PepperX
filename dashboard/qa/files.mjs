@@ -7,8 +7,8 @@
 //
 //   PEPPERX_DASHBOARD=http://127.0.0.1:3000 PEPPERX_ENDPOINT=http://127.0.0.1:8000 node qa/files.mjs /tmp/shots
 //
-// In Warden's dashboard set PEPPERX_QA_SESSION to a storage state file made by qa/warden-session.mjs, and
-// PEPPERX_QA_API / PEPPERX_QA_API_TOKEN to where the harness itself reaches the data plane.
+// In Warden's dashboard set PEPPERX_ENDPOINT to Warden's REST data plane and PEPPERX_QA_SESSION to a storage state file
+// made by warden/qa/tenant.mjs.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,8 +18,9 @@ const OUT = process.argv[2] || 'qa-shots';
 const BASE = process.env.PEPPERX_DASHBOARD || 'http://127.0.0.1:3000';
 const ENDPOINT = process.env.PEPPERX_ENDPOINT || 'http://127.0.0.1:8000';
 const SESSION = process.env.PEPPERX_QA_SESSION || null;
-const API = process.env.PEPPERX_QA_API || ENDPOINT;
-const TOKEN = process.env.PEPPERX_QA_API_TOKEN || null;
+const API = ENDPOINT;
+const PAGES = `${BASE}${SESSION ? '/dashboard' : ''}/data/containers`;
+const TOKEN = SESSION ? JSON.parse(JSON.parse(fs.readFileSync(SESSION, 'utf8')).origins[0].localStorage.find((entry) => entry.name === 'warden.session').value).token : null;
 const PREFIX = process.env.PEPPERX_QA_PREFIX ? `${process.env.PEPPERX_QA_PREFIX}-` : '';
 /** Entries of the large folder: more than two pages of 200. */
 const MANY = Number(process.env.PEPPERX_QA_MANY || 450);
@@ -103,7 +104,7 @@ async function open(options = {}) {
   return page;
 }
 
-const filesUrl = (container, folder = '') => `${BASE}/data/containers/${container}/files${folder ? `?path=${encodeURIComponent(folder)}` : ''}`;
+const filesUrl = (container, folder = '') => `${PAGES}/${container}/files${folder ? `?path=${encodeURIComponent(folder)}` : ''}`;
 /** The row whose name is exactly `name`. */
 const row = (page, name) => page.locator('tbody tr').filter({ has: page.locator('.file-name').filter({ hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) });
 const rowNames = (page) => page.locator('tbody .file-name').evaluateAll((all) => all.map((node) => node.textContent));

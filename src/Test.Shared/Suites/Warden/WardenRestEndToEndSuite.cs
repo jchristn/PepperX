@@ -614,6 +614,15 @@ namespace Test.Shared.Suites.Warden
                     Check.True(exposed.Contains("Retry-After", StringComparison.OrdinalIgnoreCase) && exposed.Contains("x-pepperx-labels", StringComparison.OrdinalIgnoreCase) && exposed.Contains("x-pepperx-version-id", StringComparison.OrdinalIgnoreCase) && exposed.Contains("x-pepperx-delete-marker", StringComparison.OrdinalIgnoreCase), "Warden's and the node's exposed headers on " + path + ": " + exposed);
                 }
 
+                // Every method of the data plane is allowed to a page: PATCH changes a file's attributes.
+                Dictionary<string, string> preflight = new Dictionary<string, string> { { "Origin", "http://127.0.0.1:5173" }, { "Access-Control-Request-Method", "PATCH" }, { "Access-Control-Request-Headers", "authorization" } };
+                reply = await SendAsync(http, HttpMethod.Options, rest + "/v1.0/containers/images/fs/objects/root", preflight, null, ct).ConfigureAwait(false);
+                Check.Equal(204, reply.Status, "preflight: " + reply);
+                foreach (string allowed in new string[] { "GET", "HEAD", "PUT", "POST", "PATCH", "DELETE" })
+                {
+                    Check.True((HeaderOf(reply, "Access-Control-Allow-Methods") ?? String.Empty).Split(", ").Contains(allowed, StringComparer.Ordinal), allowed + " is allowed by the preflight: " + reply.Headers);
+                }
+
                 h.Settings.Management.CorsOrigins = new List<string> { "http://127.0.0.1:5173" };
                 foreach (string path in forwarded)
                 {

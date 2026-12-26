@@ -18,6 +18,7 @@ import { Field } from '@components/FilterBar.jsx';
 import JsonViewer from '@components/JsonViewer.jsx';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
+import { containerPath } from '@utils/containerPaths.js';
 import { isDownloadable, isLink, octalMode, parseMode, shownPath } from '@utils/files.js';
 import { isBytes, keyQuery } from '@utils/keys.js';
 import { errorText } from '@utils/storage.js';
@@ -283,12 +284,12 @@ export default function FileDetailsDialog({ client, container, target, can, onCl
                 ) : null}
                 {object.ETag ? (
                   <>
-                    <dt>ETag</dt>
+                    <dt>{t('versioning.etag')}</dt>
                     <dd className="mono">{object.ETag}</dd>
                   </>
                 ) : null}
               </dl>
-              <Link to={`/data/containers/${encodeURIComponent(container)}?${keyQuery(path)}`}>{t('files.openAsObject')}</Link>
+              <Link to={`${containerPath(container)}?${keyQuery(path)}`}>{t('files.openAsObject')}</Link>
             </>
           ) : null}
 

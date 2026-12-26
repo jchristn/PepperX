@@ -11,10 +11,11 @@
 // The client container runs privileged and has nfs-common, cifs-utils, sudo, util-linux (`script`), and a user with
 // uid 1000 who may use sudo without a password (PEPPERX_QA_CLIENT_USER, default `pat`).
 import { chromium } from 'playwright';
-import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+
+import { clientShell } from './client.mjs';
 
 const OUT = process.argv[2] || 'qa-shots';
 const BASE = process.env.PEPPERX_DASHBOARD || 'http://127.0.0.1:3000';
@@ -37,50 +38,7 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || !detail ? '' : `: ${detail}`}`);
 };
 
-/** Run a command in the client as the user, without a terminal. */
-const run = (command) => {
-  try {
-    return { code: 0, out: execFileSync('docker', ['exec', '-u', USER, CLIENT, 'bash', '-c', command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim() };
-  } catch (error) {
-    return { code: error.status, out: `${error.stdout}${error.stderr}`.trim() };
-  }
-};
-
-/** Paste `text` into an interactive shell on a terminal; `answers` are typed when their prompt shows. */
-const paste = (text, answers = []) =>
-  new Promise((resolve, reject) => {
-    const shell = spawn('docker', ['exec', '-i', '-u', USER, '-w', `/home/${USER}`, CLIENT, 'script', '-qfc', 'bash --norc -i', '/dev/null']);
-    let seen = '';
-    let stage = 'start';
-    const waiting = [...answers];
-    const timer = setTimeout(() => {
-      shell.kill();
-      reject(new Error(`The shell did not finish: ${seen.slice(-400)}`));
-    }, 60000);
-    // One thing at a time, as a person does: what is typed ahead goes to `sudo`, which has a terminal of its own.
-    let from = 0;
-    shell.stdout.on('data', (data) => {
-      seen += data;
-      const fresh = seen.slice(from);
-      const isPrompt = /bash[^\n]*\$ $/.test(fresh);
-      if (stage === 'start' && isPrompt) {
-        stage = 'pasted';
-        from = seen.length;
-        shell.stdin.write(`${text}\n`);
-      } else if (stage === 'pasted' && waiting.length && fresh.endsWith(waiting[0].prompt)) {
-        from = seen.length;
-        shell.stdin.write(`${waiting.shift().answer}\n`);
-      } else if (stage === 'pasted' && !waiting.length && isPrompt) {
-        stage = 'done';
-        shell.stdin.write('echo "exit code $?"; exit\n');
-      }
-    });
-    shell.on('close', () => {
-      clearTimeout(timer);
-      const code = /exit code (\d+)/.exec(seen.replace(/echo "exit code[^\n]*/g, ''))?.[1];
-      resolve({ code: Number(code ?? -1), out: seen });
-    });
-  });
+const { run, paste } = clientShell(CLIENT, USER);
 
 const browser = await chromium.launch({ args: RESOLVE ? [`--host-resolver-rules=MAP ${RESOLVE.replace('=', ' ')}`] : [] });
 const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
@@ -186,9 +144,12 @@ try {
   if (await pasted('SMB', await commandUnder(smb, 'Then mount'))) {
     const wrote = run(`cat '${folder}/from ${versions[0]}.txt' && echo smb > '${folder}/from smb.txt' && cat '${folder}/from smb.txt'`);
     check('SMB: the user reads the file written over NFS and writes one', wrote.code === 0 && wrote.out.endsWith('smb'), wrote.out);
+    run(`echo smb > '${folder}/caf\u00e9 \u65e5\u672c.txt'`);
     check('SMB: unmounts', run(`sudo umount ${folder}`).code === 0);
   }
-  await smb.getByLabel('Sign in as').selectOption({ label: ACCOUNT });
+  await page.goto(`${BASE}/data/containers/${BOX}/files`);
+  await page.getByRole('button', { name: 'from smb.txt', exact: true }).waitFor();
+  check('SMB: a name with accents arrives as written', await page.getByRole('button', { name: 'caf\u00e9 \u65e5\u672c.txt', exact: true }).isVisible());
   check('no page errors', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (error) {
   check('the journey completes', false, String(error).split('\n').slice(0, 4).join(' '));

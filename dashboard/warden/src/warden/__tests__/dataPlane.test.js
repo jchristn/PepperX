@@ -5,6 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import i18n from '../../i18n/index.js';
 import WardenDataClient, { STATS_CONTAINER_LIMIT, downloadFileName } from '../api/dataPlaneClient.js';
 import { UNAUTHORIZED_EVENT } from '../api/transport.js';
 
@@ -199,5 +200,22 @@ describe('node pages and the analytics catalog', () => {
     const catalog = await new WardenDataClient(DATA, { getToken: () => 'tok', getTenantId: () => 'ten_acme', systemAdmin: true }).analyticsCatalog({});
     expect(catalog.Enabled).toBe(true);
     expect(fetchMock.mock.calls[0][0]).toContain('/v1.0/admin/analytics/catalog');
+  });
+});
+
+describe('a refused request', () => {
+  it('names the permission that is missing, in the reader’s language', async () => {
+    const client = new WardenDataClient('http://127.0.0.1:8000', { getToken: () => 't', getTenantId: () => 'ten_a' });
+    const body = { error: 'AuthorizationDenied', message: 'The request is not permitted.', details: { reason: 'no permission grants Object:Create', requiredPermission: 'object:create' } };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 403, headers: { get: () => null }, text: async () => JSON.stringify(body) })));
+    try {
+      await i18n.changeLanguage('en');
+      await expect(client.createContainer('x')).rejects.toMatchObject({ errorType: 'AuthorizationDenied', message: 'You are not allowed to do this. It needs the permission object:create; a tenant administrator can give it.' });
+      await i18n.changeLanguage('de');
+      await expect(client.createContainer('x')).rejects.toMatchObject({ message: expect.stringContaining('Berechtigung object:create') });
+    } finally {
+      await i18n.changeLanguage('en');
+      vi.unstubAllGlobals();
+    }
   });
 });

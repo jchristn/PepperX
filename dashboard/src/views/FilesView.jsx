@@ -6,7 +6,8 @@
  * is renamed meanwhile, or a name with odd characters, never makes it act on something else. A path that is a file opens
  * its folder and its details, so other pages can link to a file.
  *
- * In a Warden data plane `mayDo` says what the caller may do and controls they may not use are left out.
+ * In a Warden data plane `mayDo` says what the caller may do and controls they may not use are left out. Writing a file
+ * asks for Object:Update there and a new folder for Object:Create; a rename that replaces a file also for Object:Delete.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -36,6 +37,7 @@ import { FileIcon, FolderIcon, PlusIcon, RefreshIcon, UploadIcon } from '@compon
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import ContainerTabs from '@components/snapshots/ContainerTabs.jsx';
 import { isVersioned } from '@utils/api.js';
+import { CONTAINERS_PATH, containerPath } from '@utils/containerPaths.js';
 import { downloadName, saveObject } from '@utils/download.js';
 import {
   ENTRIES_PER_PAGE,
@@ -300,7 +302,7 @@ export default function FilesView() {
     try {
       await client.renameFolderEntry(container, { sourceId: folder.id, entry, name });
     } catch (caught) {
-      if (caught.errorType === 'AlreadyExists' && !isFolder(entry) && caught.context?.ObjectId) {
+      if (caught.errorType === 'AlreadyExists' && !isFolder(entry) && caught.context?.ObjectId && can('Delete')) {
         const there = await client.readFileObject(container, caught.context.ObjectId).catch(() => null);
         if (there && (there.Kind === 'File' || isLink(there))) {
           setRenaming(null);
@@ -340,7 +342,7 @@ export default function FilesView() {
       hidden: Boolean(entry.NameBase64) || isBytes(folder?.path),
       onClick: () => void copyToClipboard(shownPath(pathOf(entry))).then((ok) => ok && notify(t('common.copied'), 'success')),
     },
-    { key: 'object', label: t('files.openAsObject'), hidden: isFolder(entry), onClick: () => navigate(`/data/containers/${encodeURIComponent(container)}?${keyQuery(pathOf(entry))}`) },
+    { key: 'object', label: t('files.openAsObject'), hidden: isFolder(entry), onClick: () => navigate(`${containerPath(container)}?${keyQuery(pathOf(entry))}`) },
     { key: 'delete', label: t('common.delete'), variant: 'danger', hidden: !can('Delete'), onClick: () => startDelete([entry]) },
   ];
 
@@ -435,7 +437,7 @@ export default function FilesView() {
   const shown = foldersFirst(entries);
   const chosen = shown.filter((entry) => selected.has(entryId(entry)));
   const gone = isFolderGone(error) && !isRoot(path);
-  const canUpload = can('Create') && Boolean(folder);
+  const canUpload = can('Update') && Boolean(folder);
   const parts = splitPath(path);
 
   const hasFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
@@ -491,7 +493,7 @@ export default function FilesView() {
       ) : null}
 
       <PageHeader
-        breadcrumb={<Link to="/data/containers">{t('nav.containers')}</Link>}
+        breadcrumb={<Link to={CONTAINERS_PATH}>{t('nav.containers')}</Link>}
         title={t('files.title', { container })}
         subtitle={t('files.subtitle')}
         actions={
@@ -500,15 +502,17 @@ export default function FilesView() {
               <RefreshIcon size={16} />
               {t('common.refresh')}
             </button>
-            <Link className="button-secondary" to={`/data/containers/${encodeURIComponent(container)}${isRoot(path) || isBytes(path) ? '' : `?prefix=${encodeURIComponent(`${path}/`)}`}`}>
+            <Link className="button-secondary" to={`${containerPath(container)}${isRoot(path) || isBytes(path) ? '' : `?prefix=${encodeURIComponent(`${path}/`)}`}`}>
               {t('files.showAsObjects')}
             </Link>
             {can('Create') ? (
+              <button type="button" className="button-secondary" onClick={() => setNewFolder(true)} disabled={!folder}>
+                <PlusIcon size={16} />
+                {t('files.newFolder')}
+              </button>
+            ) : null}
+            {can('Update') ? (
               <>
-                <button type="button" className="button-secondary" onClick={() => setNewFolder(true)} disabled={!folder}>
-                  <PlusIcon size={16} />
-                  {t('files.newFolder')}
-                </button>
                 <button type="button" className="button-secondary" onClick={() => folderInput.current?.click()} disabled={!canUpload || isRunning}>
                   <UploadIcon size={16} />
                   {t('files.uploadFolder')}
@@ -658,6 +662,7 @@ export default function FilesView() {
           container={container}
           folder={folder}
           entries={moving}
+          mayReplace={can('Delete')}
           onClose={() => setMoving(null)}
           onMoved={async ({ moved, target, failure }) => {
             setMoving(null);

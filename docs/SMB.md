@@ -150,8 +150,12 @@ Linux. The second command asks for the password and saves it in a file that only
 ```bash
 sudo mkdir -p /mnt/shop
 sudo sh -c 'umask 077; printf "Password for alice: "; stty -echo; IFS= read -r p; stty echo; echo; printf "username=alice\npassword=%s\n" "$p" > /etc/pepperx-shop.cred'
-sudo mount -t cifs //pepperx.example.com/shop /mnt/shop -o credentials=/etc/pepperx-shop.cred,uid=$(id -u),gid=$(id -g),vers=3.1.1
+sudo mount -t cifs //pepperx.example.com/shop /mnt/shop -o credentials=/etc/pepperx-shop.cred,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8
 ```
+
+`iocharset=utf8` keeps names with accents or other scripts intact. Without it, a Linux kernel whose default character set is
+Latin-1 stores such names wrongly. If the mount answers `mount error(79)`, the kernel lacks the `nls_utf8` module: install
+the package that holds it (`linux-modules-extra-$(uname -r)` on Ubuntu).
 
 macOS:
 

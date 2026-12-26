@@ -121,7 +121,8 @@
     "storageJobs": "作业",
     "storageRebalance": "重新平衡",
     "fileProtocols": "文件协议",
-    "jobs": "作业"
+    "jobs": "作业",
+    "shares": "共享"
   },
   "auth": {
     "restoring": "正在恢复你的会话",
@@ -225,7 +226,8 @@
     "reconcile": "立即协调",
     "s3Connect": "S3 连接",
     "clientCertificates": "客户端证书",
-    "smbPassword": "SMB 密码"
+    "smbPassword": "SMB 密码",
+    "connectSmb": "SMB 连接说明"
   },
   "confirm": {
     "deleteTitle": "删除{{noun}}？",
@@ -990,7 +992,8 @@
   "dataPlane": {
     "unavailableTitle": "数据平面不可用",
     "unreachable": "Warden 位于 {{url}} 的 REST 数据平面没有响应。请检查登录页上的数据平面 URL，以及 Warden 是否能连接到 PepperX 控制器。",
-    "failed": "Warden 位于 {{url}} 的 REST 数据平面返回 {{status}}：{{message}}"
+    "failed": "Warden 位于 {{url}} 的 REST 数据平面返回 {{status}}：{{message}}",
+    "denied": "您无权执行此操作。需要权限 {{permission}}，租户管理员可以授予。"
   },
   "scripts": {
     "notAllowed": "Warden 或控制器拒绝了该脚本。脚本需要 Script 权限、Warden 的设置 scripting.enabled，以及控制器的设置 Resp.Scripting.AllowOnCommandInterface。"
@@ -1027,7 +1030,11 @@
     "openContainer": "打开容器",
     "goHome": "前往首页",
     "failed": "此步骤失败。",
-    "noDataPlane": "容器通过 Warden 的数据平面创建，但未配置数据平面 URL。请在登录页面上设置，或跳过此步骤。"
+    "noDataPlane": "容器通过 Warden 的数据平面创建，但未配置数据平面 URL。请在登录页面上设置，或跳过此步骤。",
+    "role": "凭据的角色",
+    "roleNone": "暂无角色",
+    "roleHelp": "没有角色时，访问密钥可以登录但无法执行任何操作。Viewer 可读取，Editor 还可写入和删除。二者都不会超出所有者的权限。",
+    "roleFailed": "凭据已创建，但未分配角色：{{message}} 请在“访问控制”>“分配”中分配。"
   },
   "tour": {
     "take": "开始导览",
@@ -1358,7 +1365,8 @@
     "clusterNote": "Warden 后面的控制器和存储节点，由所有租户共用。要停止客户端到某个控制器的流量，请使用代理页面：",
     "storageNote": "所有租户共用存储。此处的更改会影响所有租户。",
     "proxyLink": "代理",
-    "jobsNote": "作业、计划和循环属于控制器，服务于所有租户。此处的更改会影响所有租户。"
+    "jobsNote": "作业、计划和循环属于控制器，服务于所有租户。此处的更改会影响所有租户。",
+    "filesBypassWarden": "此控制器位于 Warden 之后，但已开启 NFS 或 SMB。客户端可能绕过 Warden 访问其数据。请关闭 Nfs.Enabled 和 Smb.Enabled。"
   },
   "capacity": {
     "nodeNote": "这些数据是整个 PepperX、所有租户的数据，容器以后端名称（wx-）显示。“租户”视图显示 Warden 为顶栏中所选租户统计的数据。",
@@ -1596,7 +1604,7 @@
     "authSys": "仅使用 AUTH_SYS 始终会被拒绝。",
     "tlsTitle": "双向 TLS",
     "tlsStep1": "在凭据上注册客户端的证书：访问控制 > 凭据，然后在其所在行选择 客户端证书。客户端以该凭据的身份操作。",
-    "tlsStep2": "安装 ktls-utils，并让 tlshd 使用该证书及其私钥（私钥留在客户端上），然后重启 tlshd。",
+    "tlsStep2": "安装 ktls-utils。向系统管理员索取 Warden 的 NFS 证书的颁发机构证书，并保存为 /etc/pki/nfs/warden-ca.pem。然后用第二条命令配置 tlshd。",
     "tlsStep3": "使用 xprtsec=mtls 挂载。",
     "tlshd": "tlshd 配置",
     "tlsOff": "此租户的双向 TLS 已关闭。",
@@ -1607,7 +1615,26 @@
     "kerberosClient": "票据和 rpc.gssd",
     "kerberosOff": "此租户的 Kerberos 已关闭。",
     "mount": "挂载",
-    "bothRequired": "租户要求两种方式，因此 Kerberos 挂载也在双向 TLS 内进行。"
+    "bothRequired": "租户要求两种方式，因此 Kerberos 挂载也在双向 TLS 内进行。",
+    "openCredentials": "打开凭据",
+    "makeCertificate": "在客户端创建证书",
+    "tlsStepMake": "在客户端用下面的第一条命令创建密钥和证书。它会显示证书；密钥留在客户端。",
+    "v3Help": "NFSv3 会向 Warden 的 111 端口查询服务位置，并且客户端必须运行 rpcbind。建议使用 NFSv4.2。",
+    "trouble": {
+      "refused": {
+        "means": "证书或票据被拒绝、容器不存在，或者您无权读取。",
+        "action": "请确认证书已注册、已启用且未过期。拒绝记录在“活动”>“审计”中。"
+      },
+      "tls": {
+        "means": "客户端内核低于 6.5，或 tlshd 未运行。",
+        "action": "用 uname -r 和 systemctl status tlshd 检查。"
+      },
+      "denied": {
+        "means": "您的角色不允许此操作。",
+        "action": "请向租户管理员申请权限。"
+      }
+    },
+    "roleNote": "该凭据需要可读取此容器的角色：访问控制 > 分配。"
   },
   "smb": {
     "title": "SMB",
@@ -1660,6 +1687,44 @@
     "passwordSaved": "SMB 密码已设置。",
     "passwordRemoved": "SMB 密码已移除。",
     "passwordHelp": "用户 ID 是用户名，用户的 SMB 密码是密码。由管理员在 访问 > 用户 中设置。",
-    "passwordDialogHelp": "SMB 客户端使用用户 ID 和此密码登录。它与登录密码不同，并且不会再次显示。"
+    "passwordDialogHelp": "SMB 客户端使用用户 ID 和此密码登录。它与登录密码不同，并且不会再次显示。",
+    "accessKey": "SMB 用户名（访问密钥）",
+    "userId": "SMB 用户名（用户 ID）",
+    "userMissing": "复制命令前请填写。管理员可在“访问控制”中找到它。",
+    "trouble": {
+      "signIn": {
+        "means": "用户名或密码不正确、此登录方式已关闭，或者访问密钥或用户没有可读取此容器的角色。",
+        "action": "请使用访问密钥及其私密密钥，或用户 ID 和 SMB 密码，而不是登录密码。"
+      },
+      "dialect": {
+        "means": "客户端请求了 Warden 不提供的 SMB 版本，或未加密。",
+        "action": "如上面的命令所示，使用 vers=3.1.1 和 seal。"
+      },
+      "share": {
+        "means": "容器不存在，或者您无权读取。",
+        "action": "请在“数据”>“共享”下检查名称。"
+      },
+      "denied": {
+        "means": "您的角色不允许此操作。",
+        "action": "请向租户管理员申请权限。"
+      }
+    },
+    "roleNote": "新的访问密钥在获得角色之前无法执行任何操作：访问控制 > 分配。"
+  },
+  "shares": {
+    "summary": "只要租户开启了相应协议，租户的每个容器就是一个 NFS 导出和一个 SMB 共享。您看到的是您可以读取的容器。",
+    "changeSettings": "文件协议设置",
+    "container": "容器",
+    "nfsExport": "NFS 导出",
+    "smbShare": "SMB 共享",
+    "notOffered": "已关闭",
+    "howToConnect": "如何连接",
+    "empty": "还没有容器。请在“容器”下创建一个。",
+    "state": {
+      "on": "{{protocol}} 已开启。",
+      "off": "此租户的 {{protocol}} 已关闭。租户管理员可在“访问控制”>“文件协议”中开启。",
+      "listenerOff": "租户已开启 {{protocol}}，但 Warden 的 {{protocol}} 监听器已关闭；在系统管理员开启之前无法连接。",
+      "unknown": "只有租户管理员可以查看 {{protocol}} 是否已开启。连接前请先询问管理员。"
+    }
   }
 }

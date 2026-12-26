@@ -71,6 +71,8 @@ export function smbCommands({ host = 'localhost', port = DEFAULT_SMB_PORT, share
     'uid=$(id -u)',
     'gid=$(id -g)',
     `vers=${cifsVersion(maxDialect)}`,
+    // Without it, a kernel whose default is Latin-1 stores the bytes of an accented name as other characters.
+    'iocharset=utf8',
     ...(encryptionRequired ? ['seal'] : []),
     ...(customPort ? [`port=${port}`] : []),
   ].join(',');

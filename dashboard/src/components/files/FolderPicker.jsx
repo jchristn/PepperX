@@ -16,8 +16,7 @@ import { useApp } from '@context/AppContext.jsx';
 import { FolderIcon } from '@components/Icons.jsx';
 import Modal from '@components/Modal.jsx';
 import FileName from '@components/files/FileName.jsx';
-import { entryId, joinPath, nameRef, shownPath, splitPath } from '@utils/files.js';
-import { folderLabel } from '@utils/nfsExports.js';
+import { entryId, joinPath, nameRef, rootedPath, shownPath, splitPath } from '@utils/files.js';
 import { errorText } from '@utils/storage.js';
 
 /** Pages read for one click while none of them has a folder. */
@@ -95,7 +94,7 @@ export default function FolderPicker({ container, path = '', onClose, onChoose, 
           <button type="button" className="button-secondary" onClick={onClose} disabled={isBusy}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="button-primary" onClick={() => onChoose(folderLabel(shownPath(chosen)), { id: listing.id, path: chosen })} disabled={loading || isBusy || Boolean(error)}>
+          <button type="button" className="button-primary" onClick={() => onChoose(rootedPath(shownPath(chosen)), { id: listing.id, path: chosen })} disabled={loading || isBusy || Boolean(error)}>
             {chooseLabel ?? t('exports.useFolder')}
           </button>
         </>

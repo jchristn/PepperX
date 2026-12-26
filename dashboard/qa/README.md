@@ -171,6 +171,11 @@ PEPPERX_DASHBOARD=http://127.0.0.1:3000 PEPPERX_ENDPOINT=http://px-node:8000 \
   PEPPERX_QA_RESOLVE=px-node:8000=127.0.0.1:8000 PEPPERX_QA_CLIENT=px-client node qa/mount.mjs ./qa-output-mount
 ```
 
+## Files through Warden
+
+`files.mjs` runs the same checks against the Warden dashboard. `warden/qa/tenant.mjs` makes a tenant with an administrator and
+writes the signed-in session, which `PEPPERX_QA_SESSION` names; see `warden/qa/README.md`.
+
 Every script writes screenshots plus a report into the output directory. Review the screenshots
 even when the report is clean: they catch what assertions cannot, like a chart with colliding axis
 labels or a card with an unbalanced header.
