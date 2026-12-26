@@ -105,6 +105,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **SMB on a node accepts any user name and password by default.** `Smb.AllowGuest` is true and a share's `GuestAccess` is `ReadWrite` unless
+  set otherwise; these sessions are neither signed nor encrypted. A name that has an account needs its password. Set `Smb.AllowGuest` to
+  false to accept accounts only. Warden is unchanged: it never accepts guests.
 - **Connect shows the ports clients use.** When a container or load balancer publishes a listener on another port, `PublicPorts`
   (`PEPPERX_PUBLIC_*_PORT`) names it, and `WARDEN_NFS_PUBLIC_PORT` and `WARDEN_SMB_PUBLIC_PORT` do so for the Warden dashboard. The compose files set them
   from their host ports. `Protocols` of `GET /v1.0/admin/settings` has `PublicPort`, also in the SDKs.

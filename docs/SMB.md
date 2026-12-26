@@ -46,7 +46,7 @@ the listener runs, so they can be prepared before it is turned on.
 Or `PEPPERX_SMB_ENABLED=true`. Restart the controller. It logs:
 
 ```
-SMB listening on *:445 (dialects 2.0.2 to 3.1.1, guest off, 1 accounts)
+SMB listening on *:445 (dialects 2.0.2 to 3.1.1, guest on, 1 accounts)
 ```
 
 Port 445 needs privileges on Linux and macOS. In containers publish it (`-p 445:445`); on a workstation pick a high
@@ -106,7 +106,7 @@ curl -X POST "$PX/v1.0/admin/smb/shares" -H 'Content-Type: application/json' -d 
   "Path": "",
   "ClientNetworks": ["10.0.4.0/24"],
   "Accounts": ["alice", "bob"],
-  "GuestAccess": "None",
+  "GuestAccess": "ReadWrite",
   "Encryption": "Preferred",
   "WriteThroughAlways": false
 }'
@@ -120,7 +120,7 @@ curl -X POST "$PX/v1.0/admin/smb/shares" -H 'Content-Type: application/json' -d 
 | `ClientNetworks` | 1 to 64 CIDR ranges, IPv4 or IPv6. `0.0.0.0/0` or `::/0` is allowed with a warning |
 | `ReadOnly` | Every session is read-only |
 | `Accounts` | `null` (default): every account. A list: only those, each must exist; an empty list is `400` |
-| `GuestAccess` | `None` (default), `ReadOnly`, `ReadWrite`. Needs `Smb.AllowGuest`; saved either way, with a warning |
+| `GuestAccess` | `ReadWrite` (default), `ReadOnly`, `None`. Needs `Smb.AllowGuest`; saved either way, with a warning |
 | `Encryption` | `Preferred` (default), `Required`, `Off`. See below |
 | `WriteThroughAlways` | Commit every write before answering it. See [Durability](#durability) |
 
@@ -135,7 +135,7 @@ encryption applies at the next request or tree connect. A new share is seen by c
 
 ### Encryption and signing
 
-With `Smb.AllowGuest` false (the default) every session must sign, and SMB 3.x sessions must encrypt. With guests
+With `Smb.AllowGuest` false every session must sign, and SMB 3.x sessions must encrypt. With guests
 allowed the listener cannot require either globally (a guest has no session key), so:
 
 - `Encryption: Required` refuses a session that is not encrypted (so guests, and SMB 2.x, which cannot encrypt).
@@ -173,7 +173,9 @@ net use S: \\pepperx.example.com\shop /user:alice *
 
 `smbclient //pepperx.example.com/shop -U alice -m SMB3` lists and copies without mounting.
 
-A guest signs in with the user name `guest` and any password (`smbclient //pepperx.example.com/shop -U 'guest%'`), on a
+With `Smb.AllowGuest` true (the default) any user name without an account signs in as a guest, with any password. A name that has an account
+needs that account's password. Some clients refuse to be guests under another name: in the macOS Finder choose **Guest** (or use
+`smb://guest@host/share`), and Windows 11 needs an account unless its policy allows guests. For example, a guest signs in with the user name `guest` (`smbclient //pepperx.example.com/shop -U 'guest%'`), on a
 share with guest access while `Smb.AllowGuest` is true.
 
 ## Durability
@@ -319,7 +321,7 @@ fit under the memory limit answers `STATUS_DISK_FULL`. See [Files and eviction](
 | `Smb.Port` | `SmbPort` | `PEPPERX_SMB_PORT` | 445 | 1 to 65535 | Restart |
 | `Smb.MinDialect`, `Smb.MaxDialect` | `SmbMinDialect`, `SmbMaxDialect` | `PEPPERX_SMB_MIN_DIALECT`, `PEPPERX_SMB_MAX_DIALECT` | `2.0.2`, `3.1.1` | `2.0.2`, `2.1`, `3.0`, `3.0.2`, `3.1.1`; min at most max | Restart |
 | `Smb.ServerName` | `SmbServerName` | `PEPPERX_SMB_SERVER_NAME` | host name, upper case, 15 characters | 1 to 15 letters, digits, `-` | Restart |
-| `Smb.AllowGuest` | `SmbAllowGuest` | `PEPPERX_SMB_ALLOW_GUEST` | false | | Live (new connections) |
+| `Smb.AllowGuest` | `SmbAllowGuest` | `PEPPERX_SMB_ALLOW_GUEST` | true | | Live (new connections) |
 | `Smb.PreviousVersions` | `SmbPreviousVersions` | `PEPPERX_SMB_PREVIOUS_VERSIONS` | true | | Live |
 | `Smb.GuestUid`, `Smb.GuestGid` | `SmbGuestUid`, `SmbGuestGid` | `PEPPERX_SMB_GUEST_UID`, `PEPPERX_SMB_GUEST_GID` | 65534 | 0 to 4294967294 | Live |
 | `Smb.Accounts` | | `PEPPERX_SMB_ACCOUNTS`, `PEPPERX_SMB_ACCOUNT_PASSWORD_<NAME>` | `[]` | | Restart |

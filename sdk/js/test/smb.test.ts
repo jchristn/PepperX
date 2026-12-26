@@ -180,7 +180,7 @@ describe('SMB wire forms', () => {
       ContainerName: 'shop',
       ClientNetworks: ['10.0.4.0/24'],
       ReadOnly: false,
-      GuestAccess: 'None',
+      GuestAccess: 'ReadWrite',
       Encryption: 'Preferred',
       WriteThroughAlways: false,
     });

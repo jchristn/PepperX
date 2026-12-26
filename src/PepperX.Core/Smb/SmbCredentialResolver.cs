@@ -14,7 +14,6 @@ namespace PepperX.Core.Smb
     {
         #region Private-Members
 
-        private const string _GuestUserName = SmbFrontend.GuestUserName;
         private readonly SmbFrontend _Frontend;
 
         #endregion
@@ -50,8 +49,8 @@ namespace PepperX.Core.Smb
             }
             if (identity == null)
             {
-                // With guests allowed, the guest user name signs in as the guest; that is not a refusal.
-                if (!(_Frontend.Settings.Smb.AllowGuest && String.Equals(request.UserName, _GuestUserName, StringComparison.OrdinalIgnoreCase)))
+                // With guests allowed, a name without an account signs in as a guest; that is not a refusal.
+                if (!_Frontend.Settings.Smb.AllowGuest)
                     _Frontend.LogRefusal(request.Workstation, "unknown account '" + request.UserName + "'");
                 return null;
             }

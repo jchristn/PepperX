@@ -5387,7 +5387,7 @@ class SmbShareRequest:
     path: str | None = None
     read_only: bool = False
     accounts: list[str] | None = None
-    guest_access: SmbGuestAccess = SmbGuestAccess.NONE
+    guest_access: SmbGuestAccess = SmbGuestAccess.READ_WRITE
     encryption: SmbEncryption = SmbEncryption.PREFERRED
     write_through_always: bool = False
 

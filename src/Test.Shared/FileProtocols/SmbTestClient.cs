@@ -92,14 +92,15 @@ namespace Test.Shared.FileProtocols
         /// <param name="token">Cancellation token.</param>
         /// <param name="maximumDialect">Highest dialect to offer.</param>
         /// <param name="encryption">Whether the client offers SMB 3 encryption.</param>
+        /// <param name="signing">Whether a signed-in client requires signing. A server that makes it a guest cannot sign.</param>
         /// <returns>Connected client.</returns>
-        public static async Task<SmbTestClient> ConnectAsync(int port, string share, string? user, string? password, CancellationToken token, SmbDialect maximumDialect = SmbDialect.Smb311, bool encryption = true)
+        public static async Task<SmbTestClient> ConnectAsync(int port, string share, string? user, string? password, CancellationToken token, SmbDialect maximumDialect = SmbDialect.Smb311, bool encryption = true, bool signing = true)
         {
             bool guest = user == null;
             OpenCifsClient client = new OpenCifsClientBuilder()
                 .WithServer("127.0.0.1", port)
                 .WithDialectRange(SmbDialect.Smb2002, maximumDialect)
-                .WithSigningRequired(!guest)
+                .WithSigningRequired(!guest && signing)
                 .WithPreferredEncryption(!guest && encryption)
                 .WithRequestTimeoutMs(_RequestTimeoutMs)
                 .Build();

@@ -1077,7 +1077,7 @@ await foreach (SmbShare item in client.AllSmbSharesAsync(new SmbShareQuery { Con
 | `SetSmbAccountPasswordAsync(name, password)`, `GenerateSmbAccountPasswordAsync(name)` | `PUT .../accounts/{name}/password` with `{ Password }` or `{ Generate: true }` |
 
 `UpdateSmbShareAsync` sends every field of `SmbShareRequest`: one left at its default takes that default (`Accounts` null is every
-account, `GuestAccess` `None`, `Encryption` `Preferred`). Neither the password nor its NT one-way function value is ever returned:
+account, `GuestAccess` `ReadWrite`, `Encryption` `Preferred`). Neither the password nor its NT one-way function value is ever returned:
 an account shows `HasPassword` and `PasswordSetUtc`, and only `GenerateSmbAccountPasswordAsync` answers with a password. Accounts from
 `Smb.Accounts` list with `Source` `SmbAccountSourceEnum.Settings`; changing or deleting one throws a `PepperXException` with 409
 `Conflict`. A `Path` that names a file throws `NotADirectoryException`.

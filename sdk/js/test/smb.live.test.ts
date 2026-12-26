@@ -62,7 +62,7 @@ describe('SMB shares and accounts', () => {
 
       const share = await client.createSmbShare({ name: container, containerName: container, clientNetworks: ['127.0.0.0/8'], accounts: [account] });
       expect(share.id).toMatch(/^shr_/);
-      expect(share).toMatchObject({ containerName: container, encryption: 'Preferred', guestAccess: 'None' });
+      expect(share).toMatchObject({ containerName: container, encryption: 'Preferred', guestAccess: 'ReadWrite' });
       expect(await client.readSmbShare(share.id)).toMatchObject({ accounts: [account] });
       const changed = await client.updateSmbShare(share.id, {
         name: container,

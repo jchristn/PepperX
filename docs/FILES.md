@@ -217,7 +217,7 @@ cannot be reached.
 
 - **A controller trusts NFS clients.** It checks the client's address against the export and believes the user IDs it sends. Export
   only to networks where you control the machines, and keep the default `Squash` of `Root` unless root on every client may be root in the export.
-- **SMB has accounts,** signs every session, and encrypts SMB 3 unless guests are allowed. SMB 2 is signed only: set `Smb.MinDialect` to `3.0`
+- **SMB accepts any user name and password by default,** and those sessions are neither signed nor encrypted. With `Smb.AllowGuest` false it takes accounts only, signs every session, and encrypts SMB 3. SMB 2 is signed only: set `Smb.MinDialect` to `3.0`
   to refuse it.
 - **Set `PEPPERX_SMB_ACCOUNT_KEY`** before you create accounts. Without it, the key that protects the stored password hashes is in the database beside them.
 - **Mode bits** apply to NFS on a controller. SMB decides by share and account.
