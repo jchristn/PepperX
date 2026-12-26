@@ -11,7 +11,7 @@ tabs come from `src/utils/navigation.js`; the routes are in `src/App.jsx`. A pag
 | Data | Containers `/data/containers` | `ContainersView` |
 | Data | One container: Objects `/data/containers/:container`, Files `.../files?path=`, Snapshots `.../snapshots`, one snapshot `.../snapshots/:snapshot`, Lineage `.../lineage`, Renamed keys `.../key-renames` | `ObjectsView`, `FilesView`, `ContainerSnapshotsView`, `SnapshotDetailView`, `ContainerLineageView`, `KeyRenamesView` |
 | Data | Objects `/data/objects`, Uploads `/data/uploads`, Search `/data/search`, Query `/data/query`, Backups `/data/backups`, Snapshots `/data/snapshots` | One view each |
-| File sharing | NFS exports `/files/exports`, SMB shares `/files/shares`, SMB accounts `/files/accounts`, Renamed keys `/files/key-renames` | `NfsExportsView`, `SmbSharesView`, `SmbAccountsView`, `KeyRenamesView` |
+| File sharing | NFS exports `/files/exports`, SMB shares `/files/shares`, SMB accounts `/files/accounts`, Open files and locks `/files/open-files`, Renamed keys `/files/key-renames` | `NfsExportsView`, `SmbSharesView`, `SmbAccountsView`, `FileHoldsView`, `KeyRenamesView` |
 | Cluster | `/cluster`, `/cluster/storage-nodes/:id`, `/jobs` | `ClusterView`, `StorageNodeView`, `JobsView` |
 | Storage | `/storage/overview`, `volumes`, `policies`, `jobs`, `rebalance`, `rebalance/:id` | One view each |
 | Node | Capacity `/node/capacity`, Clients `/node/clients`, Settings `/node/settings` | `CapacityView`, `ClientsView`, `SettingsView` |
@@ -42,6 +42,8 @@ The old top-level paths (`/containers`, `/objects`, `/settings`, ...) redirect t
 | Settings: Files card | Missing | Build |
 | Home: a protocol is on and nothing is shared | Missing | Build |
 | Object details: file attributes | Existed | None |
+
+FP16.6 added Open files and locks, which UX.md does not have.
 
 ## Differs from UX.md, on purpose
 

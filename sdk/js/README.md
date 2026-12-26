@@ -992,6 +992,32 @@ with 409 `Conflict`. A `path` that names a file throws `NotADirectoryError`. Ove
 the next start) and `smbAllowGuest`, `smbPreviousVersions`, `smbGuestUid`, `smbGuestGid`, `smbMaxCredits`, and
 `smbMinAccountPasswordLength` (live).
 
+## Open files and locks
+
+The files that NFS and SMB clients have open and the byte ranges they have locked (`/v1.0/admin/files/holds`), on every
+controller and on Warden's file servers. Release what a client left behind when it is gone for good: nothing checks that it
+is, and a client that is still there loses its lock or open file without being asked.
+
+```ts
+for await (const hold of client.allFileHolds({ kind: 'Lock', containers: ['shop'] })) {
+  console.log(hold.path, 'locked by', hold.clientName, 'since', hold.sinceUtc, hold.id);
+}
+
+const result = await client.releaseFileHolds({ id: holdId, reason: 'build-07 was replaced' });
+for (const item of result.items) console.log(item.hold.path, item.outcome, item.message);
+
+await client.releaseFileHolds({ clientId });   // everything it holds; containers limits it
+```
+
+| Method | Purpose |
+|---|---|
+| `enumerateFileHolds(query)`, `allFileHolds(query)` | One page, or all; filters `kind`, `protocol`, `clientId`, `nodeId`, `containers`; the oldest first |
+| `releaseFileHolds(request)` | `{ released, pending, failed, items }`; exactly one of `id` and `clientId`; throws on 404 |
+
+A release takes up to about 10 seconds when another controller or a Warden serves the client, so do not set `timeoutMs`
+lower. An item that is still `Pending` then is released by that server when it can. Over WebSockets the methods are the
+`FileHoldEnumerate` and `FileHoldRelease` operations. Offsets and lengths of a lock above 2^53 are rounded.
+
 ## WebSockets
 
 Browsers supply a `WebSocket` global; on Node, pass an implementation such as [`ws`](https://www.npmjs.com/package/ws):
@@ -1326,6 +1352,17 @@ await acme.users.removeSmbPassword(user.id);
 The SMB password is never returned; `smbPasswordSetUtc` on the user says when it was set. Changing or removing it ends the
 SMB sessions made with it. `updateFilesSettings({ allowedSmbMethods })` limits what tenants may turn on. Audit records use
 the `smb` protocol and the `ntlmAccessKey` and `ntlmSmbPassword` auth schemes.
+
+### Open files and locks through Warden
+
+`acme.fileProtocols.holds` lists and releases what NFS and SMB clients hold in the tenant's containers, by their names in
+the tenant. It needs Admin on Tenant. `release` is meant for a client that is known to be gone, as
+[above](#open-files-and-locks), and is audited as `fileHoldsReleased`.
+
+```ts
+for await (const hold of acme.fileProtocols.holds.all({ protocol: 'smb' })) console.log(hold.container, hold.path);
+await acme.fileProtocols.holds.release({ clientId, reason: 'laptop lost' });
+```
 
 ### Errors
 

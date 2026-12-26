@@ -122,7 +122,8 @@
     "storageRebalance": "Neuverteilung",
     "fileProtocols": "Dateiprotokolle",
     "jobs": "Aufträge",
-    "shares": "Freigaben"
+    "shares": "Freigaben",
+    "fileHolds": "Offene Dateien und Sperren"
   },
   "auth": {
     "restoring": "Ihre Sitzung wird wiederhergestellt",
@@ -557,7 +558,8 @@
       "kerberosPrincipalUnmapped": "Kerberos-Prinzipal-Zuordnung entfernt",
       "posixIdsChanged": "POSIX-IDs geändert",
       "smbPasswordSet": "SMB-Passwort gesetzt",
-      "smbPasswordRemoved": "SMB-Passwort entfernt"
+      "smbPasswordRemoved": "SMB-Passwort entfernt",
+      "fileHoldsReleased": "Offene Dateien oder Sperren freigegeben"
     },
     "fileAuthMode": {
       "off": "Aus",
@@ -1052,7 +1054,7 @@
     "groups": {
       "start": "Die Startseite fasst den Verkehr und die letzten Ablehnungen zusammen. Der Einrichtungsassistent führt durch einen ersten Mandanten, Benutzer, Zugangsdaten und Container.",
       "data": "Die PepperX-Seiten für den ausgewählten Mandanten, über die Datenebene von Warden. Daten fasst Container, Objekte, Uploads, Suche, Abfragen, das Container-Register, Sicherungen und Snapshots als Registerkarten zusammen; Analytics zeigt den Datenverkehr.",
-      "govern": "Wer existiert und was jeder darf. Mandanten enthält Mandanten und Konten; Zugriff enthält Benutzer, Zugangsdaten, Rollen, Berechtigungen, Zuweisungen und effektive Berechtigungen; Aktivität enthält den Anfrageverlauf, das Audit-Protokoll und die Sitzungen.",
+      "govern": "Wer existiert und was jeder darf. Mandanten enthält Mandanten und Konten; Zugriff enthält Benutzer, Zugangsdaten, Rollen, Berechtigungen, Zuweisungen und effektive Berechtigungen; Aktivität enthält den Anfrageverlauf, das Audit-Protokoll, die Sitzungen sowie offene Dateien und Sperren.",
       "system": "Der Cluster hinter Warden (seine Controller, Speicherknoten und ob die Daten sicher sind), Kapazität, Client-Verbindungen und Einstellungen eines Controllers, Warden selbst und ein Explorer, um die API direkt aufzurufen."
     },
     "finishTitle": "Ende des Rundgangs",
@@ -1726,5 +1728,8 @@
       "listenerOff": "Der Mandant hat {{protocol}} eingeschaltet, aber Wardens {{protocol}}-Listener ist aus. Niemand kann sich verbinden, bis ein Systemadministrator ihn einschaltet.",
       "unknown": "Nur Mandantenadministratoren sehen, ob {{protocol}} eingeschaltet ist. Fragen Sie dort nach, bevor Sie sich verbinden."
     }
+  },
+  "fileHolds": {
+    "noNode": "Kein Controller hat geantwortet. Versuchen Sie es erneut."
   }
 }

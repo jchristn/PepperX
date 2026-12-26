@@ -122,7 +122,8 @@
     "storageRebalance": "Rebalance",
     "fileProtocols": "File protocols",
     "jobs": "Jobs",
-    "shares": "Shares"
+    "shares": "Shares",
+    "fileHolds": "Open files and locks"
   },
   "auth": {
     "restoring": "Restoring your session",
@@ -557,7 +558,8 @@
       "kerberosPrincipalUnmapped": "Kerberos principal unmapped",
       "posixIdsChanged": "POSIX IDs changed",
       "smbPasswordSet": "SMB password set",
-      "smbPasswordRemoved": "SMB password removed"
+      "smbPasswordRemoved": "SMB password removed",
+      "fileHoldsReleased": "Open files or locks released"
     },
     "fileAuthMode": {
       "off": "Off",
@@ -1052,7 +1054,7 @@
     "groups": {
       "start": "Home summarizes traffic and recent denials. The setup wizard walks through a first tenant, user, credential, and container.",
       "data": "The PepperX pages for the selected tenant, through Warden's data plane. Data holds containers, objects, uploads, search, query, the container registry, backups, and snapshots as tabs; Analytics charts the traffic.",
-      "govern": "Who exists and what each may do. Tenants holds tenants and accounts; Access holds users, credentials, roles, permissions, assignments, and effective permissions; Activity holds request history, the audit trail, and sessions.",
+      "govern": "Who exists and what each may do. Tenants holds tenants and accounts; Access holds users, credentials, roles, permissions, assignments, and effective permissions; Activity holds request history, the audit trail, sessions, and open files and locks.",
       "system": "The cluster behind Warden (its controllers, storage nodes, and whether data is safe), one controller's capacity, client connections, and settings, Warden itself, and an explorer to call the API directly."
     },
     "finishTitle": "That's the tour",
@@ -1726,5 +1728,8 @@
       "listenerOff": "The tenant has {{protocol}} on, but Warden's {{protocol}} listener is off, so nobody can connect until a system administrator turns it on.",
       "unknown": "Only tenant administrators may see whether {{protocol}} is on. Ask one before you connect."
     }
+  },
+  "fileHolds": {
+    "noNode": "No controller answered. Try again."
   }
 }

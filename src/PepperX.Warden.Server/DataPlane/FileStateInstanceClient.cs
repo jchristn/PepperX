@@ -48,6 +48,7 @@ namespace PepperX.Warden.Server.DataPlane
 
         private const string _Base = "/v1.0/fs/state/instances/";
         private const int _LostStatus = 412;
+        private const int _NoRouteStatus = 404;
         private const int _TakenStatus = 409;
         private const int _FirstRefusal = 400;
         private const int _FirstFailure = 500;
@@ -56,6 +57,8 @@ namespace PepperX.Warden.Server.DataPlane
         private const int _RenewalsPerLease = 4;
         private const int _DefaultLeaseSeconds = 15;
         private static readonly TimeSpan _Retry = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan _OldNodeRetry = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan _ReleaseTimeout = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan _RemoveTimeout = TimeSpan.FromSeconds(5);
         private static readonly PepperXSerializer _Json = new PepperXSerializer();
         private readonly NfsNodeClient _Node;
@@ -176,6 +179,74 @@ namespace PepperX.Warden.Server.DataPlane
         {
             // A wait is as long as nothing happens.
             return SendAsync<FileSmbStateResult>("smb", request, "state_" + request.Operation.ToString().ToLowerInvariant(), changes, request.Operation != FileSmbStateOperationEnum.Wait, token);
+        }
+
+        /// <summary>
+        /// Carry out what administrators order this instance to release (FILE_PROTOCOLS_PLAN.md FP16.6), until cancelled.
+        /// </summary>
+        /// <param name="release">Releases one open or lock; its answer is null when it is let go of, else why not.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task RunReleasesAsync(Func<FileHoldOrder, Task<string?>> release, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(release);
+            while (!token.IsCancellationRequested)
+            {
+                TimeSpan pause = _Retry;
+                try
+                {
+                    FileStateInstance? held = Volatile.Read(ref _Registration);
+                    if (held != null)
+                    {
+                        string path = _Base + held.InstanceId + "/releases?protocol=" + _Protocol;
+                        NodeAnswer answer = await _Node.StateAsync(HttpMethod.Get, path + "&waitMs=" + MaxWaitMs.ToString(CultureInfo.InvariantCulture), null, held.Token, "state_releases", token, false).ConfigureAwait(false);
+                        if (answer.Status >= 200 && answer.Status < 300 && answer.Bytes != null)
+                        {
+                            pause = TimeSpan.Zero;
+                            foreach (FileHoldOrder order in _Json.DeserializeJson<FileHoldOrderList>(answer.Bytes).Orders)
+                            {
+                                string? failure = await TryReleaseAsync(release, order).ConfigureAwait(false);
+                                _Logging?.Warn(_Header + "administrator's order to release " + order.Kind + " " + order.HoldId + ": " + (failure ?? "released"));
+                                // Without an answer the order comes again, and finds nothing left to release.
+                                await _Node.StateAsync(HttpMethod.Post, path, new FileHoldOrderAnswer { OrderId = order.OrderId, Released = failure == null, Message = failure }, held.Token, "state_release_answer", CancellationToken.None).ConfigureAwait(false);
+                            }
+                        }
+                        else if (answer.Status == _NoRouteStatus)
+                        {
+                            // A node of an earlier version, during an upgrade.
+                            pause = _OldNodeRetry;
+                        }
+                    }
+
+                    if (pause > TimeSpan.Zero) await Task.Delay(pause, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _Logging?.Warn(_Header + "reading the orders to release locks and opens failed: " + ex.GetType().Name + ": " + ex.Message);
+                    await Task.Delay(_Retry, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task<string?> TryReleaseAsync(Func<FileHoldOrder, Task<string?>> release, FileHoldOrder order)
+        {
+            try
+            {
+                // A close waits for the request that runs on the file.
+                return await release(order).WaitAsync(_ReleaseTimeout).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                return "A request of the client still runs on the file. Try again.";
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return ex.GetType().Name + ": " + ex.Message;
+            }
         }
 
         private async Task<T?> SendAsync<T>(string route, object request, string operation, bool changes, bool timed, CancellationToken token) where T : class

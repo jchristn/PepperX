@@ -44,6 +44,7 @@ from .errors import (
     create_error,
     error_type_for_status,
 )
+from .file_holds import AsyncFileHoldMethods, FileHoldMethods
 from .files import AsyncFileMethods, FileMethods, _FileRequest, _FileResponse, rest_read_payload
 from .key_renames import AsyncKeyRenameMethods, KeyRenameMethods
 from .keys import KeyLike, key_query, key_text, key_to_bytes
@@ -719,6 +720,7 @@ class PepperXClient(
     FileMethods,
     SnapshotFileMethods,
     SmbMethods,
+    FileHoldMethods,
 ):
     """Synchronous client for the PepperX native REST API.
 
@@ -1538,6 +1540,7 @@ class AsyncPepperXClient(
     AsyncFileMethods,
     AsyncSnapshotFileMethods,
     AsyncSmbMethods,
+    AsyncFileHoldMethods,
 ):
     """Asynchronous client for the PepperX native REST API.
 

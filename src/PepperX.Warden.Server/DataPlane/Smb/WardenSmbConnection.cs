@@ -622,6 +622,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             _Current.Value = new WardenSmbOperation(session, context.Request);
             // The nodes may refuse the open for one of another protocol; the store then tells it to this request alone.
             CifsStateFlow.Begin();
+            CifsStateFlow.NameClient(session.Display, WardenSmbHostAccess.ClientOf(_Host)?.Address);
             return null;
         }
 

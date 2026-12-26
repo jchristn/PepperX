@@ -63,6 +63,11 @@ import type {
   WardenSmbSettings,
   WardenSmbSettingsUpdate,
   WardenTenant,
+  WardenFileHold,
+  WardenFileHoldListQuery,
+  WardenFileHoldQuery,
+  WardenFileHoldReleaseRequest,
+  WardenFileHoldReleaseResult,
   WardenTenantFileProtocols,
   WardenTenantFileProtocolsRequest,
   WardenTenantNukeResult,
@@ -610,14 +615,41 @@ export class WardenContainerCollection extends WardenReadCollection<WardenContai
 /** The protection policies a tenant may choose (`/v1.0/tenants/{id}/protection-policies`). */
 export class WardenProtectionPolicyCollection extends WardenListCollection<WardenTenantProtectionPolicy> {}
 
+/**
+ * The files that NFS and SMB clients have open in a tenant's containers and the byte ranges they have locked
+ * (`/v1.0/tenants/{tenantId}/file-protocols/holds`), the oldest first, and their release. Container names are the
+ * tenant's; what a client holds elsewhere is neither listed nor released. Needs Admin on Tenant.
+ */
+export class WardenFileHoldCollection extends WardenListCollection<WardenFileHold, WardenFileHoldListQuery, WardenFileHoldQuery> {
+  /**
+   * Release one open file or lock (`id`), or everything a client holds in the tenant's containers (`clientId`)
+   * (`POST .../release`).
+   *
+   * Meant for a client that is known to be gone: nothing checks that it is. A client that is still there loses its lock
+   * or open file without being asked, and another client may change the file. An open takes its locks along. The call
+   * takes up to about 10 seconds; what the server that serves the client has not answered by then is `pending`, and
+   * that server does it when it can. Audited as `fileHoldsReleased`.
+   * @throws {WardenError} The request names neither or both of the two, or the client ID of 32 zeros (400); nothing in
+   * the tenant's containers matches any more (404); or no node answered (503), and the release may have been done.
+   */
+  release(request: WardenFileHoldReleaseRequest): Promise<WardenFileHoldReleaseResult> {
+    return this.transport.json<WardenFileHoldReleaseResult>('POST', this.path + '/release', wardenRequestBody(request));
+  }
+}
+
 /** A tenant's file-protocol settings (`/v1.0/tenants/{tenantId}/file-protocols`). */
 export class WardenFileProtocols {
+  /** Open files and locks of NFS and SMB clients in the tenant's containers. */
+  readonly holds: WardenFileHoldCollection;
+
   /** @internal */
   constructor(
     private readonly transport: WardenTransport,
     /** The settings' path, for example `/v1.0/tenants/ten_1/file-protocols`. */
     readonly path: string,
-  ) {}
+  ) {
+    this.holds = new WardenFileHoldCollection(transport, path + '/holds');
+  }
 
   /** The tenant's NFS and SMB settings and what the system allows (`GET`). */
   get(): Promise<WardenTenantFileProtocols> {

@@ -5,6 +5,7 @@ namespace PepperX.Core.Telemetry
     using System.Diagnostics;
     using System.Diagnostics.Metrics;
     using System.Threading;
+    using PepperX.Core.Enums;
     using PepperX.Core.FileState;
 
     /// <summary>
@@ -61,6 +62,9 @@ namespace PepperX.Core.Telemetry
         private static readonly Counter<long> _Reclaims = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.files.reclaims", null, "Opens and locks NFS clients asked to take back in a grace period.");
 
+        private static readonly Counter<long> _Releases = PepperXTelemetry.Meter.CreateCounter<long>(
+            "pepperx.files.releases", null, "Opens and locks an administrator took away from a client.");
+
         private static FileStateStatistics? _Nfs = null;
         private static FileStateStatistics? _Smb = null;
 
@@ -108,6 +112,22 @@ namespace PepperX.Core.Telemetry
         public static void RecordGracePeriod()
         {
             _GracePeriods.Add(1, new KeyValuePair<string, object?>(_TagProtocol, FileOperationTelemetry.Nfs));
+        }
+
+        /// <summary>
+        /// Record an open or a lock that an administrator took away from a client.
+        /// </summary>
+        /// <param name="protocol">Protocol.</param>
+        /// <param name="kind">Open or lock.</param>
+        /// <param name="outcome">Outcome.</param>
+        public static void RecordRelease(FileStateProtocolEnum protocol, FileHoldKindEnum kind, FileHoldReleaseOutcomeEnum outcome)
+        {
+            _Releases.Add(1, new TagList
+            {
+                { _TagProtocol, protocol == FileStateProtocolEnum.Nfs ? FileOperationTelemetry.Nfs : FileOperationTelemetry.Smb },
+                { _TagKind, kind == FileHoldKindEnum.Open ? "open" : KindLock },
+                { _TagStatus, outcome.ToString().ToLowerInvariant() }
+            });
         }
 
         /// <summary>

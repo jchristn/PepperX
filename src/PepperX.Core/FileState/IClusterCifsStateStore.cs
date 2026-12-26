@@ -1,6 +1,7 @@
 namespace PepperX.Core.FileState
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Server;
@@ -89,5 +90,23 @@ namespace PepperX.Core.FileState
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
         Task ReleaseAsync(string instanceId, CancellationToken token);
+
+        /// <summary>
+        /// Everything clients hold: each open, and the locks of each lock owner on each file.
+        /// </summary>
+        /// <param name="filter">Which ones.</param>
+        /// <param name="now">Current time.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Records, in no order.</returns>
+        Task<List<FileHoldRecord>> ListHoldsAsync(FileHoldFilter filter, DateTimeOffset now, CancellationToken token);
+
+        /// <summary>
+        /// Remove the byte-range locks taken through an open. The server that serves the client keeps none of its own, so this is all.
+        /// </summary>
+        /// <param name="file">File.</param>
+        /// <param name="openId">Open.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when other changes of the file kept coming first.</returns>
+        Task<bool> ReleaseLocksAsync(OpenCifsSharedFileKey file, string openId, CancellationToken token);
     }
 }

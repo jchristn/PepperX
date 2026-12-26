@@ -96,6 +96,11 @@ namespace PepperX.Warden.Server.Routes
         public FileProtocolService? FileProtocols { get; set; } = null;
 
         /// <summary>
+        /// Open files and locks of a tenant's NFS and SMB clients, or null without nodes.
+        /// </summary>
+        public FileHoldService? FileHolds { get; set; } = null;
+
+        /// <summary>
         /// POSIX id allocation (FP9.3), or null before the server builds it.
         /// </summary>
         public PosixIdService? PosixIds { get; set; } = null;

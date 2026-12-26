@@ -134,6 +134,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             ArgumentNullException.ThrowIfNull(expected);
             ArgumentNullException.ThrowIfNull(replacement);
+            // Read in the flow of the CREATE.
+            string? client = CifsStateFlow.ClientName();
             List<OpenCifsSharedOpen> opens = OwnOpens(replacement);
             List<OpenCifsSharedByteRangeLock> locks = OwnLocks(replacement, opens);
             List<OpenCifsSharedOpen> hadOpens = OwnOpens(expected);
@@ -172,6 +174,10 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                     request.Locks = new List<FileSmbLock>();
                     string? instance = _Instance.InstanceId;
                     if (instance != null) Fill(request, instance, opens, locks);
+                    foreach (FileSmbOpen open in request.Opens)
+                    {
+                        if (expected.FindOpen(LocalOpenId(open.OpenId) ?? String.Empty) == null) open.ClientName = client;
+                    }
                     request.DeletePending = replacement.IsDeletePending;
                     bool marks = replacement.IsDeletePending && !expected.IsDeletePending;
                     if (marks) request.DeleteBy = MarkPrefix(instance) + request.Sequence.ToString(CultureInfo.InvariantCulture);
@@ -279,6 +285,53 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             ArgumentNullException.ThrowIfNull(openIds);
             return openIds.Count == 0 ? Task.CompletedTask : LetGoAsync(open => openIds.Contains(open.OpenId));
+        }
+
+        /// <summary>
+        /// Let go of the byte-range locks taken through an open. They are kept nowhere but here and on the nodes.
+        /// </summary>
+        /// <param name="openId">Open, as OpenCIFS names it.</param>
+        /// <returns>Task.</returns>
+        internal async Task ReleaseLocksAsync(string openId)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(openId);
+            foreach (WardenSmbStateEntry entry in Entries(e => Contains(e.Opens, openId)))
+            {
+                lock (_Lock) entry.Users++;
+                try
+                {
+                    await entry.Gate.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        List<OpenCifsSharedByteRangeLock> kept = new List<OpenCifsSharedByteRangeLock>(entry.Locks);
+                        if (kept.RemoveAll(held => String.Equals(held.OwnerOpenId, openId, StringComparison.Ordinal)) == 0) continue;
+                        entry.Locks = kept;
+                        entry.Unsettled = true;
+                    }
+                    finally
+                    {
+                        entry.Gate.Release();
+                    }
+
+                    // When this fails, RunAsync does it later.
+                    await SettleAsync(entry).ConfigureAwait(false);
+                }
+                finally
+                {
+                    Return(entry);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The library's name of an open that the nodes name for this Warden.
+        /// </summary>
+        /// <param name="nodeOpenId">Open ID on the nodes.</param>
+        /// <returns>Open ID, or null when it is not of this Warden's registration.</returns>
+        internal string? LocalOpenId(string? nodeOpenId)
+        {
+            string prefix = _Instance.InstanceId + "|";
+            return nodeOpenId != null && nodeOpenId.StartsWith(prefix, StringComparison.Ordinal) ? nodeOpenId.Substring(prefix.Length) : null;
         }
 
         /// <summary>

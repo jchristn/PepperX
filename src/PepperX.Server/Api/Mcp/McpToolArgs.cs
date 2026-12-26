@@ -291,6 +291,21 @@ namespace PepperX.Server.Api.Mcp
         public bool Reset { get; set; } = false;
 
         /// <summary>
+        /// pepperx_file_hold_list: Nfs or Smb.
+        /// </summary>
+        public string? Protocol { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_hold_list, pepperx_file_hold_release: the client that holds.
+        /// </summary>
+        public string? ClientId { get; set; } = null;
+
+        /// <summary>
+        /// pepperx_file_hold_release: why, for the log.
+        /// </summary>
+        public string? Reason { get; set; } = null;
+
+        /// <summary>
         /// File tools (FP6.5): a path relative to the container root.
         /// </summary>
         public string? Path { get; set; } = null;

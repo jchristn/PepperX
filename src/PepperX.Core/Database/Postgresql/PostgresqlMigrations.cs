@@ -289,6 +289,9 @@ namespace PepperX.Core.Database.Postgresql
                 // FILE_PROTOCOLS_PLAN.md FP25. A new table and an index: the folders of a snapshot, and its entries by the hash of their key.
                 new SchemaMigration(PostgresqlSnapshotTreeSchema.MigrationVersion, "Snapshots as read-only folders for file clients", PostgresqlSnapshotTreeSchema.Migration()),
 
+                // FILE_PROTOCOLS_PLAN.md FP16.6. A nullable column and a table: who opened an SMB file, and orders to release what a client holds.
+                new SchemaMigration(PostgresqlFileHoldSchema.MigrationVersion, "Release of file locks and opens by an administrator", PostgresqlFileHoldSchema.Migration()),
+
                 // FILE_PROTOCOLS_PLAN.md FP26. A column and an index: which snapshots have a manifest that names the pieces of their files.
                 new SchemaMigration(PostgresqlSnapshotManifestSchema.MigrationVersion, "Snapshot manifests with the pieces of files", PostgresqlSnapshotManifestSchema.Migration())
             };

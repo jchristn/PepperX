@@ -92,6 +92,8 @@ export const NAV_GROUPS = [
           tab('requests', 'requests', 'any'),
           tab('audit', 'audit', { resource: 'Audit', operation: 'Read' }),
           tab('sessions', 'sessions', TENANT_ADMIN, { tenantScoped: true }),
+          // FP16.6: what NFS and SMB clients hold in the tenant's containers. A new page, so no old URL.
+          tab('fileHolds', 'open-files', TENANT_ADMIN, { tenantScoped: true, legacy: null }),
         ],
       },
     ],

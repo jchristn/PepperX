@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs inside the privileged harness container. Creates a PepperX container and an NFS export through REST, then:
 #   1. mounts the export with NFS v3, v4.0, v4.1, and v4.2 and runs basic file, folder, and lock checks on each;
-#   2. runs the cross-protocol checks (cross_protocol.py) against the S3 listener on each version;
+#   2. runs the cross-protocol checks (cross_protocol.py) against the S3 listener on each version, and releases what the client
+#      holds as an administrator does (hold_release.py);
 #   3. runs fio on each version: 128 MiB sequential and 2 MiB of 4 KiB random writes, each read back and verified (crc32c);
 #   4. on the v4.2 mount, untars Lua and builds it, and clones zlib with git, checks the clone, builds it, and runs its tests;
 #   5. runs pjdfstest over the PJD_VERSION mount, writing TAP logs and a summary to /results.
@@ -124,6 +125,7 @@ sys.exit(os.waitstatus_to_exitcode(st))
 " 2>/results/lock-${v}.err; then pass "${v} lock-conflict"; else fail "${v} lock-conflict ($(head -c 200 /results/lock-${v}.err))"; fi
   if rm -rf "${sub}" && [ ! -e "${sub}" ]; then pass "${v} rm -rf"; else fail "${v} rm -rf"; fi
   python3 /opt/pxnfs/cross_protocol.py "${S3}" "${NAME}" "${dir}" "${v}" | tee -a /results/checks.txt | grep -q "^FAIL" && fails=$((fails + 1))
+  python3 /opt/pxnfs/hold_release.py "${REST}" "${NAME}" "${dir}" "${v}" 2>&1 | tee -a /results/checks.txt | grep -q "^FAIL\|^Traceback" && fails=$((fails + 1))
 done
 
 FIO_MIB="${FIO_MIB:-128}"

@@ -94,6 +94,8 @@ internal in the same way:
 - **A change carries a sequence number.** One that arrives after a later one changes nothing (`Outcome: Stale`).
 - **When the lease ends,** SMB state is released. NFS state is held for reclaim in a grace period, as for a node that died. A `PUT` with
   the secret does the same at once.
+- **Releases.** Warden asks `GET .../releases` for the opens and locks of its clients that an administrator
+  [released](REST_API.md#open-files-and-locks) (a long poll), lets go of them, and answers with `POST .../releases`.
 
 ## Resolve a path
 
@@ -254,8 +256,9 @@ hole. The body is at most 64 MiB (`413 TooLarge`).
 
 - `stable=true` (the default) commits before answering.
 - `stable=false` buffers the bytes on the controller that took the request until `POST .../commit` on the same
-  controller, buffer pressure, or `Files.WriteBackMaxAgeMs`. Reads on that controller include the buffered bytes; others
-  see them at commit. Behind a balancer that spreads requests across controllers, keep `stable=true`.
+  controller, buffer pressure, or `Files.WriteBackMaxAgeMs`. Reads on that controller include the buffered bytes, and so does
+  `SizeBytes` in every answer about the file (by path, by object ID, and in listings), before, during, and after the commit.
+  Other controllers see both at commit. `ETag`, the change counter, and the times are those of the committed content. Behind a balancer that spreads requests across controllers, keep `stable=true`.
 - `If-Match` refuses the write when the file's ETag differs (`412 PreconditionFailed`).
 
 - While storage refuses commits, buffered writes stay in memory. When they pass `Files.WriteBackMaxBytes` and cannot be

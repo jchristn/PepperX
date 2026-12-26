@@ -623,6 +623,16 @@ namespace PepperX.Server.Api.Websockets
         /// Set or generate an SMB account's password (<c>PUT /v1.0/admin/smb/accounts/{name}/password</c>). Key: the account
         /// name; Body: <c>{ Password }</c> or <c>{ Generate: true }</c>.
         /// </summary>
-        SmbAccountSetPassword
+        SmbAccountSetPassword,
+
+        /// <summary>
+        /// List the open files and locks of NFS and SMB clients (<c>GET /v1.0/admin/files/holds</c>). Body: the query.
+        /// </summary>
+        FileHoldEnumerate,
+
+        /// <summary>
+        /// Release an open file or lock, or everything a client holds (<c>POST /v1.0/admin/files/holds/release</c>). Body: the request.
+        /// </summary>
+        FileHoldRelease
     }
 }

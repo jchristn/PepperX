@@ -447,6 +447,7 @@ same cause.
 | `pepperx_files_grace_active`, `pepperx_files_reclaims_pending` | gauge | `pepperx_protocol`; 1 during an NFS grace period, and opens and locks still to be taken back (in Memory mode, locks only) |
 | `pepperx_files_grace_periods` | counter | `pepperx_protocol`; grace periods this controller began or extended |
 | `pepperx_files_reclaims` | counter | `pepperx_protocol`, `pepperx_status` (`ok`, `refused`); opens and locks NFS 4 clients asked to take back. NFS 3 reclaims are not counted: the lock manager grants them without asking the state store |
+| `pepperx_files_releases` | counter | `pepperx_protocol`, `pepperx_kind` (`open`, `lock`), `pepperx_status` (`released`, `pending`, `failed`); opens and locks an administrator [released](REST_API.md#open-files-and-locks), on the controller that was asked |
 
 The gauges are read every 15 seconds. In Durable mode the state is shared, so every controller reports the cluster's numbers:
 take the highest over controllers, not the sum.

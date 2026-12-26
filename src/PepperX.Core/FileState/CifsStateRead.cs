@@ -31,16 +31,22 @@ namespace PepperX.Core.FileState
         /// </summary>
         internal bool HasForeign { get; }
 
+        /// <summary>
+        /// Since when the opens and locks are held, and by whom.
+        /// </summary>
+        internal CifsHeldRows Held { get; }
+
         #endregion
 
         #region Constructors-and-Factories
 
-        internal CifsStateRead(OpenCifsSharedFileState state, OpenCifsSharedFileState live, string? deleteBy, bool hasForeign)
+        internal CifsStateRead(OpenCifsSharedFileState state, OpenCifsSharedFileState live, string? deleteBy, bool hasForeign, CifsHeldRows held)
         {
             State = state ?? throw new ArgumentNullException(nameof(state));
             Live = live ?? throw new ArgumentNullException(nameof(live));
             DeleteBy = deleteBy;
             HasForeign = hasForeign;
+            Held = held ?? throw new ArgumentNullException(nameof(held));
         }
 
         #endregion

@@ -280,6 +280,8 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `SmbAccountUpdate` | | account name | `{ Uid, Gid, Groups }` | `PUT /v1.0/admin/smb/accounts/{name}` |
 | `SmbAccountDelete` | | account name | | `DELETE /v1.0/admin/smb/accounts/{name}` |
 | `SmbAccountSetPassword` | | account name | `{ Password }` or `{ Generate: true }` | `PUT /v1.0/admin/smb/accounts/{name}/password` |
+| `FileHoldEnumerate` | | | `{ Kind, Protocol, ClientId, NodeId, Containers }` and paging | `POST /v1.0/admin/files/holds/enumerate` |
+| `FileHoldRelease` | | | `{ Id }` or `{ ClientId }`, with `Containers`, `Reason` | `POST /v1.0/admin/files/holds/release` |
 | `Subscribe` | | | event filter | (WebSocket only) |
 | `Unsubscribe` | | | `{ SubscriptionId }` | (WebSocket only) |
 
@@ -765,6 +767,9 @@ controller's SMB listener at once.
 { "RequestId": "s2", "Operation": "SmbShareCreate", "Body": { "Name": "shop", "ContainerName": "shop", "ClientNetworks": ["10.0.4.0/24"], "Accounts": ["alice"] } }
 { "RequestId": "s3", "Operation": "SmbAccountSetPassword", "Key": "alice", "Body": { "Generate": true } }
 ```
+
+`FileHoldEnumerate` and `FileHoldRelease` list and release what NFS and SMB clients have
+[open and locked](REST_API.md#open-files-and-locks). A release answers after up to 10 seconds.
 
 ---
 

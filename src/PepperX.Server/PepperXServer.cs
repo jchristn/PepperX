@@ -1013,6 +1013,7 @@ namespace PepperX.Server
             new KeyRenameRoutes(_Db!).Register(_RestServer);
             if (SmbShares != null && SmbAccounts != null) new SmbRoutes(SmbShares, SmbAccounts, () => Smb).Register(_RestServer);
             if (FileSystem != null) new FileSystemRoutes(FileSystem).Register(_RestServer);
+            if (FileSystem != null) new FileHoldRoutes(FileSystem).Register(_RestServer);
             if (FileSystem != null) new FileStateInstanceRoutes(FileSystem).Register(_RestServer);
             if (NfsExports != null) new NfsExportRoutes(NfsExports).Register(_RestServer);
             if (Analytics != null) new AnalyticsRoutes(Analytics).Register(_RestServer);

@@ -38,6 +38,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private readonly ConcurrentDictionary<string, string> _Containers = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         private readonly Action<string, long>? _OnDropped;
         private readonly object _FolderLock = new object();
+        private readonly object _PutLock = new object();
         private readonly Timer _Timer;
         private HashSet<string> _Folders = new HashSet<string>(StringComparer.Ordinal);
         private HashSet<string> _LastFolders = _None;
@@ -79,7 +80,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         }
 
         /// <summary>
-        /// Keep an object, unless it was dropped since its read began.
+        /// Keep an object a node answered, unless it was dropped since its read began, or something newer was kept since: a read
+        /// that overlaps a write may have the size from before it.
         /// </summary>
         /// <param name="containerId">Frontend container ID.</param>
         /// <param name="objectId">Object ID; 0 for the root folder.</param>
@@ -92,20 +94,52 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             string id = IdKey(containerId, objectId);
             string path = PathKey(containerId, obj.Path);
             if (IsDropped(id, path, startedMs)) return;
-            _Objects[id] = new WardenNfsCachedObject(obj, startedMs);
+            lock (_PutLock)
+            {
+                if (_Objects.TryGetValue(id, out WardenNfsCachedObject? kept) && kept.KeptMs >= startedMs) return;
+                _Objects[id] = new WardenNfsCachedObject(obj, startedMs, Environment.TickCount64);
+            }
+
             _Paths[path] = objectId;
             // An event that came between the check and the insert.
             if (IsDropped(id, path, startedMs)) _Objects.TryRemove(id, out _);
         }
 
         /// <summary>
-        /// Drop an object.
+        /// Keep a file as a write through this Warden left it. The node sends no event for a write it only buffers, so nothing
+        /// else corrects a wrong size here. Writes only make a file larger: of two at once, the larger size counts. When the file
+        /// was dropped since the write began, for a truncation or an event, what is kept now may lack the write, so it goes too.
+        /// </summary>
+        /// <param name="containerId">Frontend container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="obj">The file after the write. Its size grows to the kept one when the two overlapped.</param>
+        /// <param name="startedMs">What <see cref="Begin"/> answered before the write.</param>
+        public void PutWritten(string containerId, long objectId, FileObject obj, long startedMs)
+        {
+            ArgumentNullException.ThrowIfNull(obj);
+            if (_Objects.Count >= _MaxObjects) Clear();
+            string id = IdKey(containerId, objectId);
+            string path = PathKey(containerId, obj.Path);
+            lock (_PutLock)
+            {
+                if (_Objects.TryGetValue(id, out WardenNfsCachedObject? kept) && kept.KeptMs >= startedMs) obj.SizeBytes = Math.Max(obj.SizeBytes, kept.Object.SizeBytes);
+                _Objects[id] = new WardenNfsCachedObject(obj, startedMs, Environment.TickCount64);
+            }
+
+            _Paths[path] = objectId;
+            if (IsDropped(id, path, startedMs)) Forget(containerId, objectId);
+        }
+
+        /// <summary>
+        /// Drop an object, and do not keep what is being read or written of it now.
         /// </summary>
         /// <param name="containerId">Frontend container ID.</param>
         /// <param name="objectId">Object ID; 0 for the root folder.</param>
         public void Forget(string containerId, long objectId)
         {
-            _Objects.TryRemove(IdKey(containerId, objectId), out _);
+            string id = IdKey(containerId, objectId);
+            Drop(id);
+            _Objects.TryRemove(id, out _);
         }
 
         /// <summary>

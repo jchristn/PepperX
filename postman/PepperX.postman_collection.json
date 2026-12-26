@@ -533,6 +533,16 @@
       "key": "fsNodeId",
       "value": "",
       "description": "A NodeId in a snapshot (Files folder)."
+    },
+    {
+      "key": "fileHoldObjectId",
+      "value": "",
+      "description": "Captured automatically by File sharing > Create a file to hold."
+    },
+    {
+      "key": "fileHoldId",
+      "value": "",
+      "description": "Captured automatically by File sharing > List open files and locks."
     }
   ],
   "item": [
@@ -36134,6 +36144,119 @@
               "id": "b3121d5f-6b36-5116-8ba5-8ecc943af37b"
             },
             {
+              "name": "Read the release orders of the server (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"No orders\", function () { pm.expect(pm.response.json().Orders).to.eql([]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs/releases?protocol=Nfs&waitMs=0",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs",
+                    "releases"
+                  ],
+                  "query": [
+                    {
+                      "key": "protocol",
+                      "value": "Nfs",
+                      "description": "Nfs or Smb."
+                    },
+                    {
+                      "key": "waitMs",
+                      "value": "0",
+                      "description": "How long to wait for an order, in milliseconds."
+                    }
+                  ]
+                },
+                "description": "Internal route, for Warden: the opens and locks of this server's clients that an administrator ordered released (POST /v1.0/admin/files/holds/release). Waits up to waitMs for an order. An order comes again until it is answered."
+              },
+              "response": [],
+              "id": "aac722af-8a78-57da-b592-561d59093515"
+            },
+            {
+              "name": "Answer a release order (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs/releases?protocol=Nfs",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs",
+                    "releases"
+                  ],
+                  "query": [
+                    {
+                      "key": "protocol",
+                      "value": "Nfs",
+                      "description": "Nfs or Smb."
+                    }
+                  ]
+                },
+                "description": "Internal route, for Warden: what the server did with an order. OrderId is the ID of the order from the previous request; this one answers an order that is not there, which changes nothing.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"OrderId\": 1,\n  \"Released\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "bd021c56-8e9c-5b8c-998e-ea1e73d6f1a3"
+            },
+            {
               "name": "Release the server (internal)",
               "event": [
                 {
@@ -39572,6 +39695,752 @@
               },
               "response": [],
               "id": "49ef9dd1-f251-5938-bc45-4244aff29c76"
+            },
+            {
+              "name": "Create a file to hold",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.collectionVariables.set(\"fileHoldObjectId\", String(pm.response.json().ObjectId));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-smb/fs/objects/root/entries",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-smb",
+                    "fs",
+                    "objects",
+                    "root",
+                    "entries"
+                  ]
+                },
+                "description": "The file that the next requests open, list as held, and release.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"held.txt\",\n  \"Kind\": \"File\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "ea467e49-3ae1-5ccb-84a4-7806e233c0b7"
+            },
+            {
+              "name": "Register a client to hold the file (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-smb/fs/state/clients",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-smb",
+                    "fs",
+                    "state",
+                    "clients"
+                  ]
+                },
+                "description": "Internal route. It stands in for an NFS or SMB client, so the folder needs neither protocol switched on.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ClientId\": \"{{container}}-hold\",\n  \"Protocol\": \"Postman\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "f263e7d1-c04d-53de-93a6-84c22438aea4"
+            },
+            {
+              "name": "Open the file as the client (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-smb/fs/state/opens",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-smb",
+                    "fs",
+                    "state",
+                    "opens"
+                  ]
+                },
+                "description": "Internal route: opens the file for reading and keeps others from writing it, as an NFS or SMB client would.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ObjectId\": {{fileHoldObjectId}},\n  \"ClientId\": \"{{container}}-hold\",\n  \"Access\": \"Read\",\n  \"Deny\": \"Write\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "74e13aa6-bcda-53e2-be0f-cb73917a0206"
+            },
+            {
+              "name": "List open files and locks",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"Lists the open file\", function () { pm.expect(p.Objects.length).to.eql(1); pm.expect(p.Objects[0]).to.include({ Kind: \"Open\", Path: \"held.txt\", Access: \"Read\", Deny: \"Write\" }); });",
+                      "pm.test(\"Names the server and the node\", function () { pm.expect(p.Objects[0].InstanceId).to.be.a(\"string\").and.not.empty; pm.expect(p.Objects[0].NodeId).to.be.a(\"string\").and.not.empty; });",
+                      "if (p.Objects.length) pm.collectionVariables.set(\"fileHoldId\", p.Objects[0].Id);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/files/holds?container={{container}}-smb&clientId={{container}}-hold",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "files",
+                    "holds"
+                  ],
+                  "query": [
+                    {
+                      "key": "container",
+                      "value": "{{container}}-smb",
+                      "description": "Only files in this container."
+                    },
+                    {
+                      "key": "clientId",
+                      "value": "{{container}}-hold",
+                      "description": "Only what this client holds."
+                    },
+                    {
+                      "key": "kind",
+                      "value": "Lock",
+                      "description": "Only Open or Lock.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "protocol",
+                      "value": "Smb",
+                      "description": "Only Nfs or Smb.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "nodeId",
+                      "value": "",
+                      "description": "Only what this node recorded.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "maxResults",
+                      "value": "100",
+                      "description": "Records on the page, 1 to 1000. Default 100.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "skip",
+                      "value": "0",
+                      "description": "Records to skip.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "continuationToken",
+                      "value": "",
+                      "description": "Token from the previous page.",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "The files that NFS and SMB clients have open and the byte ranges they have locked, on every node and on Warden's file servers, the oldest first. Id releases one of them; ClientId releases everything a client holds. Ranges is empty for an open; for NFS a Length of 0 is to the end of the file."
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/files/holds?container={{container}}-smb&clientId={{container}}-hold",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "files",
+                        "holds"
+                      ],
+                      "query": [
+                        {
+                          "key": "container",
+                          "value": "{{container}}-smb",
+                          "description": "Only files in this container."
+                        },
+                        {
+                          "key": "clientId",
+                          "value": "{{container}}-hold",
+                          "description": "Only what this client holds."
+                        },
+                        {
+                          "key": "kind",
+                          "value": "Lock",
+                          "description": "Only Open or Lock.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "protocol",
+                          "value": "Smb",
+                          "description": "Only Nfs or Smb.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "nodeId",
+                          "value": "",
+                          "description": "Only what this node recorded.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "maxResults",
+                          "value": "100",
+                          "description": "Records on the page, 1 to 1000. Default 100.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "skip",
+                          "value": "0",
+                          "description": "Records to skip.",
+                          "disabled": true
+                        },
+                        {
+                          "key": "continuationToken",
+                          "value": "",
+                          "description": "Token from the previous page.",
+                          "disabled": true
+                        }
+                      ]
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Success\": true,\n  \"StartUtc\": \"2026-12-23T12:22:00Z\",\n  \"EndUtc\": \"2026-12-23T12:22:00.25Z\",\n  \"MaxResults\": 100,\n  \"EndOfResults\": true,\n  \"TotalRecords\": 1,\n  \"RecordsRemaining\": 0,\n  \"Objects\": [\n    {\n      \"Id\": \"5b1f0a9c3d7e4f62a8c1b0d9e2f34756\",\n      \"Kind\": \"Lock\",\n      \"Protocol\": \"Nfs\",\n      \"ClientProtocol\": \"nfs3\",\n      \"ClientId\": \"nlm:build-07\",\n      \"ClientName\": \"build-07\",\n      \"Container\": \"telemetry-smb\",\n      \"ObjectId\": 4182,\n      \"Path\": \"reports/2026/q1.csv\",\n      \"Owner\": \"4711\",\n      \"Access\": \"None\",\n      \"Deny\": \"None\",\n      \"Ranges\": [\n        {\n          \"Offset\": 0,\n          \"Length\": 0,\n          \"Exclusive\": true\n        },\n        {\n          \"Offset\": 18446744073709551614,\n          \"Length\": 1,\n          \"Exclusive\": false\n        }\n      ],\n      \"InstanceId\": \"nod_mz9k3c4d_a1\",\n      \"NodeId\": \"nod_mz9k3c4d_a1\",\n      \"InstanceLive\": true,\n      \"SinceUtc\": \"2026-12-23T10:22:00.123456Z\",\n      \"AgeSeconds\": 7200,\n      \"Detached\": false\n    }\n  ]\n}"
+                }
+              ],
+              "id": "8190326a-8830-5ba9-b55f-0244d8ee9e43"
+            },
+            {
+              "name": "Enumerate open files and locks",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"No locks\", function () { pm.expect(pm.response.json().Objects).to.eql([]); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/files/holds/enumerate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "files",
+                    "holds",
+                    "enumerate"
+                  ]
+                },
+                "description": "The same list with the filters in the body, which takes several containers. This one asks for locks only, and the client holds none.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Kind\": \"Lock\",\n  \"ClientId\": \"{{container}}-hold\",\n  \"Containers\": [\n    \"{{container}}-smb\"\n  ],\n  \"MaxResults\": 100\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "29710d37-0ea1-522b-aec1-c68a07105f32"
+            },
+            {
+              "name": "Release an open file",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const r = pm.response.json();",
+                      "pm.test(\"Released\", function () { pm.expect(r.Released).to.eql(1); pm.expect(r.Items[0].Outcome).to.eql(\"Released\"); pm.expect(r.Items[0].Hold.Id).to.eql(pm.collectionVariables.get(\"fileHoldId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/files/holds/release",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "files",
+                    "holds",
+                    "release"
+                  ]
+                },
+                "description": "Meant for a client that is known to be gone: nothing checks that it is. A client that is still there loses its lock or open file without being asked. An open takes its locks along. The answer has the outcome of each: Released, Pending (the server that serves the client has not answered yet and does it when it can), or Failed. It takes up to about 10 seconds when another node or a Warden serves the client.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Id\": \"{{fileHoldId}}\",\n  \"Reason\": \"Postman example\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/files/holds/release",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "files",
+                        "holds",
+                        "release"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"Id\": \"{{fileHoldId}}\",\n  \"Reason\": \"Postman example\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Released\": 1,\n  \"Pending\": 0,\n  \"Failed\": 0,\n  \"Items\": [\n    {\n      \"Hold\": {\n        \"Id\": \"5b1f0a9c3d7e4f62a8c1b0d9e2f34756\",\n        \"Kind\": \"Lock\",\n        \"Protocol\": \"Nfs\",\n        \"ClientProtocol\": \"nfs3\",\n        \"ClientId\": \"nlm:build-07\",\n        \"ClientName\": \"build-07\",\n        \"Container\": \"shop\",\n        \"ObjectId\": 4182,\n        \"Path\": \"reports/2026/q1.csv\",\n        \"Owner\": \"4711\",\n        \"Access\": \"None\",\n        \"Deny\": \"None\",\n        \"Ranges\": [\n          {\n            \"Offset\": 0,\n            \"Length\": 0,\n            \"Exclusive\": true\n          },\n          {\n            \"Offset\": 18446744073709551614,\n            \"Length\": 1,\n            \"Exclusive\": false\n          }\n        ],\n        \"InstanceId\": \"nod_mz9k3c4d_a1\",\n        \"NodeId\": \"nod_mz9k3c4d_a1\",\n        \"InstanceLive\": true,\n        \"SinceUtc\": \"2026-12-23T10:22:00.123456Z\",\n        \"AgeSeconds\": 7200,\n        \"Detached\": false\n      },\n      \"Outcome\": \"Released\"\n    }\n  ]\n}"
+                }
+              ],
+              "id": "3b9dafdb-801b-5915-84dc-a53dbbacf68e"
+            },
+            {
+              "name": "Release it again (404)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                      "pm.test(\"NotFound\", function () { pm.expect(pm.response.json().Error).to.eql(\"NotFound\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/files/holds/release",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "files",
+                    "holds",
+                    "release"
+                  ]
+                },
+                "description": "Nothing matches any more: the client closed the file, or it was released before.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Id\": \"{{fileHoldId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "e5b2b698-582c-5b56-9658-3827d5892289"
+            },
+            {
+              "name": "Open the file again (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-smb/fs/state/opens",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-smb",
+                    "fs",
+                    "state",
+                    "opens"
+                  ]
+                },
+                "description": "Internal route: the client takes the file again, for the next request.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ObjectId\": {{fileHoldObjectId}},\n  \"ClientId\": \"{{container}}-hold\",\n  \"Access\": \"Read\",\n  \"Deny\": \"Write\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "daedcffd-b46e-5f6f-9d2f-3a28e92aaf39"
+            },
+            {
+              "name": "Release everything a client holds",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Released one\", function () { pm.expect(pm.response.json()).to.include({ Released: 1, Pending: 0, Failed: 0 }); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/files/holds/release",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "files",
+                    "holds",
+                    "release"
+                  ]
+                },
+                "description": "Meant for a client that is known to be gone: nothing checks that it is. A client that is still there loses its lock or open file without being asked. Containers limits it to those containers; without it, the client loses everything it holds in every container.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ClientId\": \"{{container}}-hold\",\n  \"Containers\": [\n    \"{{container}}-smb\"\n  ],\n  \"Reason\": \"Postman example\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK",
+                  "originalRequest": {
+                    "method": "POST",
+                    "header": [
+                      {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                      }
+                    ],
+                    "url": {
+                      "raw": "{{baseUrl}}/v1.0/admin/files/holds/release",
+                      "host": [
+                        "{{baseUrl}}"
+                      ],
+                      "path": [
+                        "v1.0",
+                        "admin",
+                        "files",
+                        "holds",
+                        "release"
+                      ]
+                    },
+                    "body": {
+                      "mode": "raw",
+                      "raw": "{\n  \"ClientId\": \"{{container}}-hold\",\n  \"Containers\": [\n    \"{{container}}-smb\"\n  ],\n  \"Reason\": \"Postman example\"\n}",
+                      "options": {
+                        "raw": {
+                          "language": "json"
+                        }
+                      }
+                    }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "_postman_previewlanguage": "json",
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"Released\": 1,\n  \"Pending\": 1,\n  \"Failed\": 1,\n  \"Items\": [\n    {\n      \"Hold\": {\n        \"Id\": \"c3784ff6389d9880089e75e52f38ff89\",\n        \"Kind\": \"Open\",\n        \"Protocol\": \"Smb\",\n        \"ClientProtocol\": \"smb\",\n        \"ClientId\": \"0f8fad5bd9cb469fa16570867728950e\",\n        \"ClientName\": \"alice at 10.0.4.17\",\n        \"Container\": \"shop\",\n        \"ObjectId\": 4183,\n        \"Path\": \"reports/2026/q2.xlsx\",\n        \"Owner\": \"alice\",\n        \"Access\": \"Both\",\n        \"Deny\": \"Write\",\n        \"Ranges\": [],\n        \"InstanceId\": \"warden-files-1\",\n        \"NodeId\": \"nod_mz9k3c4d_b2\",\n        \"InstanceLive\": false,\n        \"SinceUtc\": \"2026-12-23T11:00:00Z\",\n        \"AgeSeconds\": 4920,\n        \"LastSeenUtc\": \"2026-12-23T11:59:30Z\",\n        \"ExpiresUtc\": \"2026-12-23T12:01:00Z\",\n        \"Detached\": true\n      },\n      \"Outcome\": \"Released\"\n    },\n    {\n      \"Hold\": {\n        \"Id\": \"77aa0c1e5f2b4d3c9e8f7a6b5c4d3e21\",\n        \"Kind\": \"Lock\",\n        \"Protocol\": \"Smb\",\n        \"ClientProtocol\": \"smb\",\n        \"ClientId\": \"0f8fad5bd9cb469fa16570867728950e\",\n        \"ClientName\": \"alice at 10.0.4.17\",\n        \"Container\": \"shop\",\n        \"ObjectId\": 4183,\n        \"Path\": \"reports/2026/q2.xlsx\",\n        \"Owner\": \"alice\",\n        \"Access\": \"None\",\n        \"Deny\": \"None\",\n        \"Ranges\": [\n          {\n            \"Offset\": 4096,\n            \"Length\": 512,\n            \"Exclusive\": true\n          }\n        ],\n        \"InstanceId\": \"nod_mz9k3c4d_a1\",\n        \"NodeId\": \"nod_mz9k3c4d_a1\",\n        \"InstanceLive\": true,\n        \"SinceUtc\": \"2026-12-23T10:22:00.123456Z\",\n        \"AgeSeconds\": 7200,\n        \"Detached\": false\n      },\n      \"Outcome\": \"Pending\",\n      \"Message\": \"The server that serves the client has not answered yet.\"\n    },\n    {\n      \"Hold\": {\n        \"Id\": \"e0b1c2d3f4a5968778695a4b3c2d1e0f\",\n        \"Kind\": \"Open\",\n        \"Protocol\": \"Smb\",\n        \"ClientProtocol\": \"smb\",\n        \"ClientId\": \"0f8fad5bd9cb469fa16570867728950e\",\n        \"ClientName\": \"alice at 10.0.4.17\",\n        \"Container\": \"shop\",\n        \"ObjectId\": 4190,\n        \"Path\": \"notes.docx\",\n        \"Owner\": \"alice\",\n        \"Access\": \"Both\",\n        \"Deny\": \"Write\",\n        \"Ranges\": [],\n        \"InstanceId\": \"warden-files-1\",\n        \"NodeId\": \"nod_mz9k3c4d_b2\",\n        \"InstanceLive\": false,\n        \"SinceUtc\": \"2026-12-23T11:00:00Z\",\n        \"AgeSeconds\": 4920,\n        \"LastSeenUtc\": \"2026-12-23T11:59:30Z\",\n        \"ExpiresUtc\": \"2026-12-23T12:01:00Z\",\n        \"Detached\": false\n      },\n      \"Outcome\": \"Failed\",\n      \"Message\": \"The server that serves the client did not release it.\"\n    }\n  ]\n}"
+                }
+              ],
+              "id": "9d06801c-7fcf-59bb-979f-c6836574d7f2"
+            },
+            {
+              "name": "Release without Id and ClientId (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/files/holds/release",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "files",
+                    "holds",
+                    "release"
+                  ]
+                },
+                "description": "A release names exactly one of Id and ClientId.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Reason\": \"Postman example\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "22aa07ed-43e5-5c70-8718-071c3f04d32c"
+            },
+            {
+              "name": "Release the client ID of 32 zeros (400)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                      "pm.test(\"BadRequest\", function () { pm.expect(pm.response.json().Error).to.eql(\"BadRequest\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/admin/files/holds/release",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "admin",
+                    "files",
+                    "holds",
+                    "release"
+                  ]
+                },
+                "description": "SMB clients before SMB 2.1 send no client ID and all share this one, so it cannot be released by client. Release by Id.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"ClientId\": \"00000000000000000000000000000000\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "cc78a6b5-f297-5987-9ac3-11b5548dfce0"
             },
             {
               "name": "Delete the file sharing container",

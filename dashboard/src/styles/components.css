@@ -975,6 +975,24 @@
   white-space: nowrap;
 }
 
+/* Open files and locks: a long path wraps, so that the columns after it stay near. */
+.data-table .hold-file {
+  display: block;
+  min-width: 28ch;
+  max-width: 40ch;
+  white-space: normal;
+}
+
+/* Its dialog: each file apart from the next, however many lines it takes. */
+.bulk-result-list.is-holds {
+  gap: var(--spacing-md);
+  max-height: 240px;
+}
+
+.bulk-result-list.is-holds li {
+  gap: 2px var(--spacing-sm);
+}
+
 /* Detail lists ----------------------------------------------------------- */
 
 .detail-grid {

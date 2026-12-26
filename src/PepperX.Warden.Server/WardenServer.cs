@@ -648,6 +648,9 @@ namespace PepperX.Warden.Server
                 typeof(ClientCertificateRequest), typeof(KerberosRealmRequest), typeof(KerberosKeytabRequest), typeof(KerberosPrincipalMapRequest), typeof(KerberosKeytabEntry)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);
+            foreach (Type type in new Type[] { typeof(PepperX.Core.Models.FileHold), typeof(PepperX.Core.Models.FileHoldQuery), typeof(PepperX.Core.Models.FileHoldReleaseRequest), typeof(PepperX.Core.Models.FileHoldReleaseResult) })
+                ManagementOpenApi.AddSchema(schemas, type);
+            ManagementOpenApi.AddEnumeration(schemas, nameof(PepperX.Core.Models.FileHold));
             SettingsRoutes.AddSchemas(schemas);
         }
 
@@ -660,6 +663,7 @@ namespace PepperX.Warden.Server
             api.Provisioning = _ContainerProvisioning;
             api.RespIndexes = _ContainerRespIndexes;
             if (_ContainerBackend is IBackendPolicyClient policies) api.Publications = new ProtectionPublicationService(database, policies);
+            if (_ContainerBackend is IBackendFileHoldClient holds) api.FileHolds = new FileHoldService(database, holds);
             api.Reconciler = _ContainerReconciler;
             api.FileProtocols = FileProtocols;
             api.PosixIds = PosixIds;

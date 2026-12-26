@@ -60,7 +60,7 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(409, DataTypeOpenApi.Error("The ID belongs to another server (Conflict)")));
 
             server.Post(_Instance + "/renew", request => RouteHelpers.HandleAsync(request, async () =>
-                (object)await _Files.RenewInstanceAsync(Id(request), Protocol(request), Lease(request), Token(request), request.CancellationToken).ConfigureAwait(false)), openApi => Common(openApi
+                (object)await _Files.RenewInstanceAsync(Id(request), Protocol(request), Number(request, "leaseSeconds"), Token(request), request.CancellationToken).ConfigureAwait(false)), openApi => Common(openApi
                 .WithTag(_Tag).WithDescription("Extend an instance's lease; answers the lease and the grace period. An instance that does not renew in time loses its state: SMB state is released, NFS state is held for reclaim in a grace period." + _StateText))
                 .WithParameter(OpenApiParameterMetadata.Query("leaseSeconds", "Lease, 15 to 600; the default is Files.LockLeaseSeconds", false))
                 .WithResponse(200, DataTypeOpenApi.Json("Renewed", "FileStateInstance")));
@@ -93,6 +93,22 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(200, DataTypeOpenApi.Json("Outcome and state", "FileSmbStateResult"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)"))
                 .WithResponse(412, DataTypeOpenApi.Error(_Fenced)));
+
+            server.Get(_Instance + "/releases", request => RouteHelpers.HandleAsync(request, async () =>
+                (object)await _Files.TakeReleasesAsync(Id(request), Protocol(request), Token(request), Number(request, "waitMs") ?? 0, request.CancellationToken).ConfigureAwait(false)), openApi => Common(openApi
+                .WithTag(_Tag).WithDescription("What an administrator ordered this instance to release: opens and locks of its clients. Waits up to waitMs for an order. An order is repeated until it is answered." + _StateText))
+                .WithParameter(OpenApiParameterMetadata.Query("waitMs", "Longest wait, 0 to 30000; the default is 0", false))
+                .WithResponse(200, DataTypeOpenApi.Json("Orders", "FileHoldOrderList")));
+
+            server.Post<FileHoldOrderAnswer>(_Instance + "/releases", request => RouteHelpers.HandleAsync(request, async () =>
+            {
+                await _Files.AnswerReleaseAsync(Id(request), Protocol(request), Body<FileHoldOrderAnswer>(request), Token(request), request.CancellationToken).ConfigureAwait(false);
+                request.Http.Response.StatusCode = 204;
+                return null!;
+            }), openApi => Common(openApi
+                .WithTag(_Tag).WithDescription("Say that an order was carried out, or why not." + _StateText))
+                .WithRequestBody(AdminOpenApi.Body("FileHoldOrderAnswer", "OrderId, Released, Message", true))
+                .WithResponse(204, OpenApiResponseMetadata.NoContent()));
         }
 
         #endregion
@@ -125,12 +141,12 @@ namespace PepperX.Server.Api.Rest
             return protocol;
         }
 
-        private static int? Lease(ApiRequest request)
+        private static int? Number(ApiRequest request, string name)
         {
-            string? text = RouteHelpers.OptionalQuery(request, "leaseSeconds");
+            string? text = RouteHelpers.OptionalQuery(request, name);
             if (String.IsNullOrEmpty(text)) return null;
-            int seconds;
-            return Int32.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out seconds) ? seconds : throw new ArgumentException("leaseSeconds must be a number.");
+            int value;
+            return Int32.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out value) ? value : throw new ArgumentException(name + " must be a number.");
         }
 
         private static T Body<T>(ApiRequest request) where T : class

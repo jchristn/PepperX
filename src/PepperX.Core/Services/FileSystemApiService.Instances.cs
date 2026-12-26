@@ -54,6 +54,7 @@ namespace PepperX.Core.Services
         private const int _MaxIdentityLength = 2048;
         private const int _MaxDeleteByLength = 1024;
         private const int _MaxStateRanges = 65536;
+        private const int _MaxClientNameLength = 512;
         private const int _TokenBytes = 32;
         private const int _LiveCacheMs = 1000;
         // Reads change nothing, so an instance found live a moment ago may read; every change is checked in its own transaction.
@@ -538,7 +539,13 @@ namespace PepperX.Core.Services
             List<OpenCifsSharedByteRangeLock> locks = new List<OpenCifsSharedByteRangeLock>();
             if (request.Locks != null && request.Locks.Count > _MaxStateRanges) throw new ArgumentException("Locks must hold at most " + _MaxStateRanges + ".");
             foreach (FileSmbLock held in request.Locks ?? new List<FileSmbLock>()) locks.Add(new OpenCifsSharedByteRangeLock(Required(held.OpenId, "OpenId"), held.Offset, held.Length, held.Exclusive));
-            return new CifsOwnState(request.Version, opens, locks, request.DeletePending, request.DeleteBy);
+            CifsOwnState own = new CifsOwnState(request.Version, opens, locks, request.DeletePending, request.DeleteBy);
+            foreach (FileSmbOpen open in request.Opens ?? new List<FileSmbOpen>())
+            {
+                if (String.IsNullOrEmpty(open.ClientName)) continue;
+                own.ClientNames[open.OpenId] = open.ClientName.Length <= _MaxClientNameLength ? open.ClientName : open.ClientName.Substring(0, _MaxClientNameLength);
+            }
+            return own;
         }
 
         private static async Task<FileSmbStateResult> ReadSmbAsync(FileStateService state, OpenCifsSharedFileKey file, CancellationToken token)

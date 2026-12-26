@@ -25,6 +25,10 @@ from .warden_enums import (
     WardenContainerState,
     WardenEnumerationOrder,
     WardenFileAuthMode,
+    WardenFileHoldKind,
+    WardenFileHoldReleaseOutcome,
+    WardenFileShareMode,
+    WardenFileStateProtocol,
     WardenKerberosFlavor,
     WardenNfsAuthMethod,
     WardenOperationType,
@@ -273,7 +277,34 @@ def _params(query: Any, names: tuple[str, ...]) -> dict[str, str]:
     return params
 
 
-Q = TypeVar("Q", WardenEnumerationQuery, WardenAuditQuery, WardenRequestHistoryQuery)
+@dataclass
+class WardenFileHoldQuery(_WireRequest):
+    """Filters and paging for the open files and locks in a tenant's containers, oldest first; every field is optional.
+    ``containers`` holds names in the tenant; the ``GET`` list accepts one, ``enumerate`` more."""
+
+    kind: WardenFileHoldKind | str | None = None
+    protocol: WardenFileStateProtocol | str | None = None
+    client_id: str | None = None
+    node_id: str | None = None
+    containers: list[str] | None = None
+    max_results: int | None = None
+    skip: int | None = None
+    continuation_token: str | None = None
+
+    def to_params(self) -> dict[str, str]:
+        """The query string for a ``GET`` list. Raises :class:`ValueError` unless ``containers`` is None or holds one
+        name."""
+        params = _params(
+            self, ("max_results", "skip", "continuation_token", "kind", "protocol", "client_id", "node_id")
+        )
+        if self.containers is not None:
+            if len(self.containers) != 1:
+                raise ValueError("The GET list accepts one container; use enumerate for more.")
+            params["container"] = self.containers[0]
+        return params
+
+
+Q = TypeVar("Q", WardenEnumerationQuery, WardenAuditQuery, WardenRequestHistoryQuery, WardenFileHoldQuery)
 
 
 @dataclass
@@ -1062,6 +1093,81 @@ class WardenTenantFileProtocols(_WireRecord):
 
 
 @dataclass
+class WardenFileStateRange(_WireRecord):
+    """A byte range of a lock. For NFS, a ``length`` of 0 is to the end of the file and beyond."""
+
+    offset: int = 0
+    length: int = 0
+    exclusive: bool = False
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileHold(_WireRecord):
+    """An open file, or the locks of one lock owner in one file, that an NFS or SMB client holds in a tenant's
+    container. The fields are those of :class:`~pepperx.FileHold`; ``container`` is the name in the tenant."""
+
+    id: str = ""
+    kind: WardenFileHoldKind | str = field(
+        default=WardenFileHoldKind.OPEN, metadata=_parse_with(_enum_or_raw(WardenFileHoldKind))
+    )
+    protocol: WardenFileStateProtocol | str = field(
+        default=WardenFileStateProtocol.NFS, metadata=_parse_with(_enum_or_raw(WardenFileStateProtocol))
+    )
+    client_protocol: str = ""
+    client_id: str = ""
+    client_name: str | None = None
+    container: str | None = None
+    object_id: int | None = None
+    path: str | None = None
+    owner: str | None = None
+    access: WardenFileShareMode | str = field(
+        default=WardenFileShareMode.NONE, metadata=_parse_with(_enum_or_raw(WardenFileShareMode))
+    )
+    deny: WardenFileShareMode | str = field(
+        default=WardenFileShareMode.NONE, metadata=_parse_with(_enum_or_raw(WardenFileShareMode))
+    )
+    ranges: list[WardenFileStateRange] = field(
+        default_factory=list, metadata=_parse_with(_records(WardenFileStateRange.from_wire))
+    )
+    instance_id: str = ""
+    node_id: str = ""
+    instance_live: bool = True
+    since_utc: datetime | None = None
+    age_seconds: int = 0
+    last_seen_utc: datetime | None = None
+    expires_utc: datetime | None = None
+    detached: bool = False
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileHoldReleaseItem(_WireRecord):
+    """What became of one open file or lock; ``message`` says why it is pending or failed."""
+
+    hold: WardenFileHold = field(default_factory=WardenFileHold, metadata=_parse_with(WardenFileHold.from_wire))
+    outcome: WardenFileHoldReleaseOutcome | str = field(
+        default=WardenFileHoldReleaseOutcome.RELEASED,
+        metadata=_parse_with(_enum_or_raw(WardenFileHoldReleaseOutcome)),
+    )
+    message: str | None = None
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileHoldReleaseResult(_WireRecord):
+    """The answer to a release: how many opens and locks were released, are pending, or failed, and each of them."""
+
+    released: int = 0
+    pending: int = 0
+    failed: int = 0
+    items: list[WardenFileHoldReleaseItem] = field(
+        default_factory=list, metadata=_parse_with(_records(WardenFileHoldReleaseItem.from_wire))
+    )
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
 class WardenClientCertificate(_WireRecord):
     """A TLS client certificate registered on a credential, for NFS over mutual TLS. ``thumbprint`` is the
     lowercase SHA-256 hex of the certificate; Warden never holds the private key."""
@@ -1334,6 +1440,19 @@ class WardenSmbTenantSettingsRequest(_WireRequest):
     password: bool | None = None
     kerberos: bool | None = None
     encryption: WardenSmbEncryption | str | None = None
+
+
+@dataclass
+class WardenFileHoldReleaseRequest(_WireRequest):
+    """Release one open file or lock (``id``), or everything a client holds in the tenant's containers (``client_id``).
+    Exactly one of the two. Meant for a client that is known to be gone: nothing checks that it is. A client that is
+    still there loses its lock or open file without being asked. ``containers`` limits it to these containers of the
+    tenant (an empty list is sent as it is), and ``reason``, up to 256 characters, goes to the log."""
+
+    id: str | None = None
+    client_id: str | None = None
+    containers: list[str] | None = None
+    reason: str | None = None
 
 
 @dataclass

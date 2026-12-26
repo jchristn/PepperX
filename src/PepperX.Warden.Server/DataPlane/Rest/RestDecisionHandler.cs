@@ -275,6 +275,14 @@ namespace PepperX.Warden.Server.DataPlane.Rest
                 string? changed = null;
                 parameters?.TryGetValue("id", out changed);
                 state.AcceptedAudit = StorageChanges.NodeRecord(context, scope.RequestType, changed);
+                if (FileHoldAudit.IsRelease(scope.RequestType))
+                {
+                    JsonObject? release;
+                    GatewayDecision? unread = Surface.ReadJson(gateway, state, context, out release);
+                    if (unread != null) return unread;
+                    state.AcceptedAudit = FileHoldAudit.Record(context, release!);
+                }
+
                 return Surface.Forward(state, context, CanonicalPath(route, gateway.Path, null), null, false);
             }
 

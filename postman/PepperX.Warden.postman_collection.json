@@ -3268,6 +3268,362 @@
               }
             }
           ]
+        },
+        {
+          "id": "93072338-0902-5647-8d01-be743a95a2ac",
+          "name": "List open files and locks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols/holds?protocol=smb&kind=open&maxResults=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols",
+                "holds"
+              ],
+              "query": [
+                {
+                  "key": "protocol",
+                  "value": "smb",
+                  "description": "Only nfs or smb."
+                },
+                {
+                  "key": "kind",
+                  "value": "open",
+                  "description": "Only open or lock."
+                },
+                {
+                  "key": "container",
+                  "value": "",
+                  "description": "Only files in this container of the tenant.",
+                  "disabled": true
+                },
+                {
+                  "key": "clientId",
+                  "value": "",
+                  "description": "Only what this client holds.",
+                  "disabled": true
+                },
+                {
+                  "key": "nodeId",
+                  "value": "",
+                  "description": "Only what this node recorded.",
+                  "disabled": true
+                },
+                {
+                  "key": "maxResults",
+                  "value": "100",
+                  "description": "Records on the page, 1 to 1000. Default 100."
+                },
+                {
+                  "key": "skip",
+                  "value": "0",
+                  "description": "Records to skip.",
+                  "disabled": true
+                },
+                {
+                  "key": "continuationToken",
+                  "value": "",
+                  "description": "Token from the previous page.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "The files that NFS and SMB clients have open in the tenant's containers and the byte ranges they have locked, the oldest first. Container names are the tenant's. Needs Admin on Tenant. This tenant's containers have none open."
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols/holds?protocol=smb&kind=open&maxResults=100",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "tenants",
+                    "{{tenantGuid}}",
+                    "file-protocols",
+                    "holds"
+                  ],
+                  "query": [
+                    {
+                      "key": "protocol",
+                      "value": "smb",
+                      "description": "Only nfs or smb."
+                    },
+                    {
+                      "key": "kind",
+                      "value": "open",
+                      "description": "Only open or lock."
+                    },
+                    {
+                      "key": "container",
+                      "value": "",
+                      "description": "Only files in this container of the tenant.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "clientId",
+                      "value": "",
+                      "description": "Only what this client holds.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "nodeId",
+                      "value": "",
+                      "description": "Only what this node recorded.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "maxResults",
+                      "value": "100",
+                      "description": "Records on the page, 1 to 1000. Default 100."
+                    },
+                    {
+                      "key": "skip",
+                      "value": "0",
+                      "description": "Records to skip.",
+                      "disabled": true
+                    },
+                    {
+                      "key": "continuationToken",
+                      "value": "",
+                      "description": "Token from the previous page.",
+                      "disabled": true
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"startUtc\": \"2026-12-23T12:22:00Z\",\n  \"endUtc\": \"2026-12-23T12:22:00.25Z\",\n  \"maxResults\": 100,\n  \"endOfResults\": true,\n  \"totalRecords\": 1,\n  \"recordsRemaining\": 0,\n  \"objects\": [\n    {\n      \"id\": \"c3784ff6389d9880089e75e52f38ff89\",\n      \"kind\": \"open\",\n      \"protocol\": \"smb\",\n      \"clientProtocol\": \"smb\",\n      \"clientId\": \"0f8fad5bd9cb469fa16570867728950e\",\n      \"clientName\": \"alice at 10.0.4.17\",\n      \"container\": \"shop\",\n      \"objectId\": 4183,\n      \"path\": \"reports/2026/q2.xlsx\",\n      \"owner\": \"alice\",\n      \"access\": \"both\",\n      \"deny\": \"write\",\n      \"ranges\": [],\n      \"instanceId\": \"warden-files-1\",\n      \"nodeId\": \"nod_mz9k3c4d_b2\",\n      \"instanceLive\": false,\n      \"sinceUtc\": \"2026-12-23T11:00:00Z\",\n      \"ageSeconds\": 4920,\n      \"lastSeenUtc\": \"2026-12-23T11:59:30Z\",\n      \"expiresUtc\": \"2026-12-23T12:01:00Z\",\n      \"detached\": true\n    }\n  ]\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Is a page\", function () { pm.expect(pm.response.json().objects).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "a668c176-d71e-5ffc-a811-475865ff5c1c",
+          "name": "Enumerate open files and locks",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols/holds/enumerate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols",
+                "holds",
+                "enumerate"
+              ]
+            },
+            "description": "The same list with the filters in the body, which takes several containers of the tenant.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"lock\",\n  \"protocol\": \"nfs\",\n  \"maxResults\": 100\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Is a page\", function () { pm.expect(pm.response.json().objects).to.be.an(\"array\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b5148586-f2ff-58b4-b474-87d7c52107e5",
+          "name": "Release what a client no longer holds (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols/holds/release",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols",
+                "holds",
+                "release"
+              ]
+            },
+            "description": "Releases one open file or lock (id), or everything a client holds in the tenant's containers (clientId). Meant for a client that is known to be gone: nothing checks that it is. A client that is still there loses its lock or open file without being asked. It takes up to about 10 seconds. Nothing matches here, so the answer is 404; the saved example shows a release.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"clientId\": \"postman-no-such-client\",\n  \"reason\": \"Postman example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols/holds/release",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "tenants",
+                    "{{tenantGuid}}",
+                    "file-protocols",
+                    "holds",
+                    "release"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"id\": \"5b1f0a9c3d7e4f62a8c1b0d9e2f34756\",\n  \"reason\": \"build-07 was replaced\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"released\": 1,\n  \"pending\": 0,\n  \"failed\": 0,\n  \"items\": [\n    {\n      \"hold\": {\n        \"id\": \"5b1f0a9c3d7e4f62a8c1b0d9e2f34756\",\n        \"kind\": \"lock\",\n        \"protocol\": \"nfs\",\n        \"clientProtocol\": \"nfs3\",\n        \"clientId\": \"nlm:build-07\",\n        \"clientName\": \"build-07\",\n        \"container\": \"shop\",\n        \"objectId\": 4182,\n        \"path\": \"reports/2026/q1.csv\",\n        \"owner\": \"4711\",\n        \"access\": \"none\",\n        \"deny\": \"none\",\n        \"ranges\": [\n          {\n            \"offset\": 0,\n            \"length\": 0,\n            \"exclusive\": true\n          },\n          {\n            \"offset\": 18446744073709551614,\n            \"length\": 1,\n            \"exclusive\": false\n          }\n        ],\n        \"instanceId\": \"nod_mz9k3c4d_a1\",\n        \"nodeId\": \"nod_mz9k3c4d_a1\",\n        \"instanceLive\": true,\n        \"sinceUtc\": \"2026-12-23T10:22:00.123456Z\",\n        \"ageSeconds\": 7200,\n        \"detached\": false\n      },\n      \"outcome\": \"released\"\n    }\n  ]\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () { pm.expect(pm.response.code).to.eql(404); });",
+                  "pm.test(\"NotFound\", function () { pm.expect(pm.response.json().error).to.eql(\"NotFound\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "02493e62-5be1-53a6-b424-f4a0e6f771a0",
+          "name": "Release without id and clientId (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols/holds/release",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols",
+                "holds",
+                "release"
+              ]
+            },
+            "description": "A release names exactly one of id and clientId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Postman example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
+                  "pm.test(\"BadRequest\", function () { pm.expect(pm.response.json().error).to.eql(\"BadRequest\"); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },

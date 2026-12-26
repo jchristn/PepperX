@@ -16,6 +16,12 @@ namespace PepperX.Core.FileState
     /// </summary>
     internal static class FileStateAcrossProtocols
     {
+        #region Private-Members
+
+        private const int _ReleaseAttempts = 32;
+
+        #endregion
+
         #region Internal-Members
 
         /// <summary>
@@ -273,6 +279,32 @@ namespace PepperX.Core.FileState
             FileStateSql.AddText(cmd, "cid", target.ContainerId);
             FileStateSql.AddLong(cmd, "oid", target.ObjectId);
             FileStateSql.AddTime(cmd, "now", now);
+        }
+
+        /// <summary>
+        /// Remove the locks taken through an SMB open from a store's state of the file.
+        /// </summary>
+        /// <param name="store">Store.</param>
+        /// <param name="file">File.</param>
+        /// <param name="openId">Open.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when other changes of the file kept coming first.</returns>
+        internal static async Task<bool> ReleaseSmbLocksAsync(IOpenCifsSharedStateStore store, OpenCifsSharedFileKey file, string openId, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(file);
+            ArgumentException.ThrowIfNullOrEmpty(openId);
+            for (int attempt = 0; attempt < _ReleaseAttempts; attempt++)
+            {
+                OpenCifsSharedFileState state = await store.GetFileStateAsync(file, token).ConfigureAwait(false);
+                List<OpenCifsSharedByteRangeLock> kept = new List<OpenCifsSharedByteRangeLock>();
+                foreach (OpenCifsSharedByteRangeLock held in state.Locks)
+                {
+                    if (!String.Equals(held.OwnerOpenId, openId, StringComparison.Ordinal)) kept.Add(held);
+                }
+                if (kept.Count == state.Locks.Count) return true;
+                if (await store.TryReplaceFileStateAsync(state, new OpenCifsSharedFileState(state.Key, state.Version, state.Opens, kept, state.IsDeletePending), token).ConfigureAwait(false)) return true;
+            }
+            return false;
         }
 
         #endregion

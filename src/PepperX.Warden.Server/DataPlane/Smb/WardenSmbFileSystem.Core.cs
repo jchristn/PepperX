@@ -101,14 +101,12 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             if (String.Equals(handle.Verifier, verifier, StringComparison.Ordinal)) return;
             handle.Dirty = false;
-            _Frontend.ForgetSize(_Container.Id, handle.ObjectId);
             throw new OpenCifsFileSystemException(NtStatus.InternalError, "The node restarted or changed before it committed the file's writes; they are lost.");
         }
 
         private async Task CommitAsync(WardenSmbFileHandle handle, CancellationToken token)
         {
             FileCommitResponse committed = await _Frontend.Node.CommitAsync(_Container.BackendName, handle.ObjectId, token).ConfigureAwait(false);
-            _Frontend.ForgetSize(_Container.Id, handle.ObjectId);
             if (handle.Dirty) RequireVerifier(handle, committed.WriteVerifier);
             handle.Dirty = false;
         }
@@ -116,7 +114,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private async Task SetSizeAsync(long objectId, long size, CancellationToken token)
         {
             await _Frontend.Node.UpdateAsync(_Container.BackendName, objectId, new FileAttributesUpdate { SizeBytes = size }, token).ConfigureAwait(false);
-            _Frontend.ForgetSize(_Container.Id, objectId);
         }
 
         private async Task<FileObject> ReadObjectAsync(WardenSmbFileHandle handle, CancellationToken token)
@@ -131,17 +128,12 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             return resolved?.Object;
         }
 
-        private long SizeOf(FileObject value)
-        {
-            return _Frontend.PendingSize(_Container.Id, value.ObjectId) ?? value.SizeBytes;
-        }
-
         private OpenCifsFileInformation InformationOf(FileObject value)
         {
             return InformationOf(value.ObjectId, value.Kind, value.SizeBytes, value.FileAttributes);
         }
 
-        private OpenCifsFileInformation InformationOf(long objectId, FileKindEnum kind, long committedSize, PepperX.Core.Models.FileAttributes? attributes)
+        private OpenCifsFileInformation InformationOf(long objectId, FileKindEnum kind, long size, PepperX.Core.Models.FileAttributes? attributes)
         {
             bool directory = kind == FileKindEnum.Directory;
             OpenCifsFileInformation information = new OpenCifsFileInformation
@@ -159,7 +151,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
 
             SmbAttributeMapper.ApplyTimes(attributes, _CreatedUtc, information);
             if (directory) return information;
-            long size = _Frontend.PendingSize(_Container.Id, objectId) ?? committedSize;
             long cluster = _Capabilities.ClusterSize;
             information.EndOfFile = size;
             information.AllocationSize = size == 0 ? 0 : ((size + cluster - 1) / cluster) * cluster;
@@ -282,7 +273,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             {
                 FileAttributesUpdate update = new FileAttributesUpdate { SizeBytes = 0, DosAttributes = SmbAttributeMapper.NamesOf(request.FileAttributes) };
                 existing = await _Frontend.Node.UpdateAsync(_Container.BackendName, existing.ObjectId, update, token).ConfigureAwait(false);
-                _Frontend.ForgetSize(_Container.Id, existing.ObjectId);
             }
 
             return OpenCifsFileSystemCreateResult.Success(new WardenSmbFileHandle(existing.ObjectId, request.IsDirectory), action, InformationOf(existing));
@@ -377,7 +367,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             FileObject? current = await _Frontend.Node.ReadObjectAsync(_Container.BackendName, handle.ObjectId, token).ConfigureAwait(false);
             handle.Dirty = false;
-            _Frontend.ForgetSize(_Container.Id, handle.ObjectId);
             if (current == null) return;
             if (current.Path.Length == 0) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The share root cannot be deleted.");
             await RemoveAsync(current.Path, handle.IsDirectory ? FileKindEnum.Directory : null, token).ConfigureAwait(false);

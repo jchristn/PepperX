@@ -147,6 +147,38 @@ namespace Test.Shared.Suites
 
         private static IEnumerable<TestCaseDescriptor> BufferCases()
         {
+            yield return new TestCaseDescriptor(SuiteId, "BufferedEnd", "FP16.5: the end of the buffered writes can be read while they are replaced and flushed, and is never one of a change half done", async ct =>
+            {
+                FileDirtyRanges ranges = new FileDirtyRanges();
+                byte[] ten = new byte[10];
+                byte[] twenty = new byte[20];
+                using (CancellationTokenSource done = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    Task[] readers = new Task[3];
+                    for (int i = 0; i < readers.Length; i++)
+                    {
+                        readers[i] = Task.Run(() =>
+                        {
+                            while (!done.IsCancellationRequested)
+                            {
+                                long end = ranges.End;
+                                Check.True(end == 0 || end == 20, "the end while the ranges change: " + end);
+                            }
+                        }, CancellationToken.None);
+                    }
+
+                    for (int round = 0; round < 300000 && !Array.Exists(readers, reader => reader.IsCompleted); round++)
+                    {
+                        ranges.Put(0, twenty);
+                        ranges.Put(5, ten);
+                        ranges.Put(10, ten);
+                        ranges.Reset();
+                    }
+
+                    done.Cancel();
+                    await Task.WhenAll(readers).ConfigureAwait(false);
+                }
+            });
             yield return DbTest.StackCase(SuiteId, "UnstableUntilCommit", "FP2.2: an unstable write waits in this controller's buffer, reads back here only, and is committed at COMMIT as one version", async (stack, ct) =>
             {
                 string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);

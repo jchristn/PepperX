@@ -298,7 +298,8 @@ namespace PepperX.Core.FileState
                         await tx.CommitAsync(token).ConfigureAwait(false);
                         return allowed;
                     }
-                    version = await WriteStateAsync(connection, tx, next, match, own.DeleteBy, token).ConfigureAwait(false);
+                    read.Held.NewNames = own.ClientNames;
+                    version = await WriteStateAsync(connection, tx, next, match, own.DeleteBy, read.Held, token).ConfigureAwait(false);
                     await tx.CommitAsync(token).ConfigureAwait(false);
                 }
                 Remember(match, next.WithVersion(version));
@@ -346,7 +347,8 @@ namespace PepperX.Core.FileState
                 await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
                 {
                     HashSet<string> live = new HashSet<string>(StringComparer.Ordinal);
-                    long current = await LockAndReadVersionAsync(connection, tx, expected.Key, FileStateSql.LockName(Resolve(expected.Key), match), next.Opens, now, live, cancellationToken).ConfigureAwait(false);
+                    CifsHeldRows held = new CifsHeldRows();
+                    long current = await LockAndReadVersionAsync(connection, tx, expected.Key, FileStateSql.LockName(Resolve(expected.Key), match), next.Opens, now, live, held, cancellationToken).ConfigureAwait(false);
                     if (current != expected.Version)
                     {
                         await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -368,7 +370,7 @@ namespace PepperX.Core.FileState
                         return false;
                     }
 
-                    version = await WriteStateAsync(connection, tx, next, match, null, cancellationToken).ConfigureAwait(false);
+                    version = await WriteStateAsync(connection, tx, next, match, null, held, cancellationToken).ConfigureAwait(false);
                     await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
                 }
                 Remember(match, next.WithVersion(version));
@@ -607,7 +609,7 @@ namespace PepperX.Core.FileState
                         await FileStateSql.LockFileAsync(connection, tx, FileStateSql.LockName(Resolve(file), match), token).ConfigureAwait(false);
                         CifsStateRead read = await ReadStateAsync(connection, tx, file, match, token).ConfigureAwait(false);
                         OpenCifsSharedFileState released = read.State.WithoutInstance(instanceId);
-                        long version = await WriteStateAsync(connection, tx, released, match, null, token).ConfigureAwait(false);
+                        long version = await WriteStateAsync(connection, tx, released, match, null, read.Held, token).ConfigureAwait(false);
                         await tx.CommitAsync(token).ConfigureAwait(false);
                         Remember(match, released.WithVersion(version));
                     }

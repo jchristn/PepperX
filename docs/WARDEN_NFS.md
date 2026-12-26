@@ -145,6 +145,10 @@ NFSv4 clients have a lease. NFSv3 clients do not, so Warden releases a v3 client
 - it makes no call for `lockClientTimeoutSeconds`, and its host then does not answer three probes of TCP port 111. A refused
   connection is an answer. A host that never answered a probe, such as one whose firewall drops them, keeps its locks.
 
+What stays, a tenant's administrator releases: **Open files and locks** in the dashboard, or
+[the management API](WARDEN_REST_API.md#open-files-and-locks). The Warden that serves the client lets go of the lock too. A client that
+is still there loses it without being asked ([what it sees](REST_API.md#open-files-and-locks)).
+
 ## Snapshots
 
 Every folder has a hidden `.snapshot` with the container's snapshots, as on a node ([NFS.md](NFS.md#snapshots)). Warden checks the
@@ -210,7 +214,7 @@ Warden logs a warning, keeps trying, and a change shows after at most `attribute
 - **NFSv3 clients are not told that Warden restarted** (there is no status monitor, NSM), so a v3 client does not reclaim its
   locks by itself and loses them when the grace period ends. Use NFSv4 where locks must outlive a restart.
 - **A waiting NFSv3 lock is not called back** when it becomes free. The client asks again, after up to 30 seconds on Linux.
-- **NFSv4 locks of a client that lost its access** stay until the client's lease ends or it unlocks.
+- **NFSv4 locks of a client that lost its access** stay until the client's lease ends, it unlocks, or an administrator releases them.
 - **Two NFSv4 clients that give the same name** are one client to OpenNFS 0.3.1, whatever their certificates: the second ends the
   first one's opens and locks. It gets no access to them. Give hosts distinct names.
 - **Kerberos** tickets need OpenNFS 0.4.0.

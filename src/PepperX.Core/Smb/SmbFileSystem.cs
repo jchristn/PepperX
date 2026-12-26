@@ -11,6 +11,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -159,6 +160,7 @@ namespace PepperX.Core.Smb
         public Task<OpenCifsFileInformation?> LookupAsync(OpenCifsServerCallerContext context, string path, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(path);
+            CifsStateFlow.NameClient(context?.Identity?.Principal ?? context?.UserName, context?.ClientEndPoint?.Address);
             return RunAsync<OpenCifsFileInformation?>("QUERY_INFO", 0, async () =>
             {
                 VersionLookup? version = await VersionOfAsync(path, cancellationToken).ConfigureAwait(false);
@@ -176,6 +178,7 @@ namespace PepperX.Core.Smb
         {
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(request);
+            CifsStateFlow.NameClient(context.Identity?.Principal ?? context.UserName, context.ClientEndPoint?.Address);
             return RunAsync("CREATE", 0, () => CreateCoreAsync(context, request, cancellationToken), cancellationToken);
         }
 

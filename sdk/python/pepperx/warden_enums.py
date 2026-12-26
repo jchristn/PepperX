@@ -222,6 +222,7 @@ class WardenAuditEventType(_CaseInsensitiveEnum):
     PROTECTION_POLICY_PUBLISHED = "protectionPolicyPublished"
     STORAGE_NODE_STATE_CHANGED = "storageNodeStateChanged"
     FILE_PROTOCOLS_UPDATED = "fileProtocolsUpdated"
+    FILE_HOLDS_RELEASED = "fileHoldsReleased"
     CLIENT_CERTIFICATE_REGISTERED = "clientCertificateRegistered"
     CLIENT_CERTIFICATE_UPDATED = "clientCertificateUpdated"
     CLIENT_CERTIFICATE_REMOVED = "clientCertificateRemoved"
@@ -290,6 +291,39 @@ class WardenSmbEncryption(_CaseInsensitiveEnum):
     OFF = "off"
     PREFERRED = "preferred"
     REQUIRED = "required"
+
+
+class WardenFileHoldKind(_CaseInsensitiveEnum):
+    """What a client of NFS or SMB holds: a file it has open, or the byte ranges one lock owner has locked in one
+    file."""
+
+    OPEN = "open"
+    LOCK = "lock"
+
+
+class WardenFileHoldReleaseOutcome(_CaseInsensitiveEnum):
+    """What became of an open file or lock an administrator released: gone, still to be done by the server that serves
+    the client (which has the order), or still held."""
+
+    RELEASED = "released"
+    PENDING = "pending"
+    FAILED = "failed"
+
+
+class WardenFileStateProtocol(_CaseInsensitiveEnum):
+    """File protocol that an open file or a lock belongs to."""
+
+    NFS = "nfs"
+    SMB = "smb"
+
+
+class WardenFileShareMode(_CaseInsensitiveEnum):
+    """What an open does with a file, or does not let others do with it."""
+
+    NONE = "none"
+    READ = "read"
+    WRITE = "write"
+    BOTH = "both"
 
 
 class WardenPrincipalMappingRule(_CaseInsensitiveEnum):

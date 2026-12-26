@@ -836,6 +836,7 @@ stopped and started, while the stack scales from 2 to 3 controllers, and during 
 | A storage node exits with code 2 | Its settings or volumes cannot be used | The line after `PepperX storage node cannot start:` says what to do |
 | The storage health stays `Degraded` although all storage nodes are up | Repair cannot place a shard | `Repair.BlockedReason` and `Repair.PausedReason` in the storage health. With too few storage nodes for the policy, add one, or lower the policy with `Reprotect` ([STORAGE.md](STORAGE.md#when-something-fails)) |
 | A controller exits at startup with a settings error | An invalid or contradictory setting | The log line names the field and the fix |
+| A file stays locked or in use and nobody has it open | Its NFSv3 or SMB client vanished | See who holds it and release it: [Open files and locks](REST_API.md#open-files-and-locks) |
 | `502` from Switchboard on every request | No healthy controller | `docker compose ps`, then `docker compose logs node` |
 | `CLIENT LIST` shows one address for every client | PROXY protocol is off | [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol) |
 | Every RESP connection closes at once after turning on PROXY protocol | Switchboard sends the header and the controller does not accept it (PepperX v0.2.0, or `Enabled` false, or Switchboard's address not in `TrustedProxies`) | Turn it on in PepperX first, then in Switchboard |

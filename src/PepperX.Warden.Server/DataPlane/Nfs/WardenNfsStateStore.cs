@@ -16,6 +16,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using PepperX.Core.Enums;
     using PepperX.Core.FileState;
     using PepperX.Core.Models;
+    using PepperX.Core.Nfs;
     using PepperX.Core.Services;
     using PepperX.Warden.Core.Enums;
     using SyslogLogging;
@@ -47,6 +48,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         }
 
         private const string _Header = "[WardenNfsState] ";
+        private const string _Unknown = "This Warden does not hold it, though the nodes say so. If it restarted, the client may still take it back in the grace period.";
         private const string _PendingFile = "pending|";
         private const string _NlmTag = "nlm";
         private const int _NfsV4 = 4;
@@ -151,6 +153,76 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             {
                 Return(entry);
             }
+        }
+
+        /// <summary>
+        /// Take an open or the locks of an owner away from its client, as an administrator ordered.
+        /// </summary>
+        /// <param name="order">Order.</param>
+        /// <param name="revoker">Removes them from the server's memory; null when the library has no way to.</param>
+        /// <returns>Null when nothing is held any more; else why not.</returns>
+        public async Task<string?> ReleaseAsync(FileHoldOrder order, NfsStateRevoker? revoker)
+        {
+            ArgumentNullException.ThrowIfNull(order);
+            const string noWay = "This Warden cannot release what an NFSv4 client holds: its NFS server is starting, or its OpenNFS version has no way to.";
+            if (order.Kind == FileHoldKindEnum.Open)
+            {
+                string? openKey = null;
+                // Read before the open is revoked: the library removes it from this store while that runs.
+                string? client = null;
+                lock (_Lock)
+                {
+                    foreach (KeyValuePair<string, NfsStateOpenEntry> open in _Opens)
+                    {
+                        if (!String.Equals(OpenIdOf(open.Key), order.OpenId, StringComparison.Ordinal)) continue;
+                        openKey = open.Key;
+                        client = open.Value.ClientKey;
+                    }
+                }
+
+                if (openKey == null) return _Unknown;
+                if (revoker == null) return noWay;
+                List<KeyValuePair<string, string>> locksGone = await revoker.RevokeOpenAsync(openKey, CancellationToken.None).ConfigureAwait(false);
+                List<NfsStateLockEntry> owners = new List<NfsStateLockEntry>();
+                lock (_Lock)
+                {
+                    foreach (NfsStateLockEntry entry in _Locks.Values)
+                    {
+                        if (!String.Equals(entry.ClientKey, client, StringComparison.Ordinal) || entry.Ranges.Count == 0) continue;
+                        if (NfsStateRevoker.WentWith(locksGone, entry.Owner.OwnerHandle, entry.Ranges[0].FileKey)) owners.Add(entry);
+                    }
+                }
+
+                foreach (NfsStateLockEntry entry in owners) await ReleaseAsync(entry).ConfigureAwait(false);
+                await ChangeOpenAsync(openKey, open => open.Held = false).ConfigureAwait(false);
+                return null;
+            }
+
+            NfsStateLockEntry? held = null;
+            string? fileKey = null;
+            lock (_Lock)
+            {
+                foreach (NfsStateLockEntry entry in _Locks.Values)
+                {
+                    if (!String.Equals(Own(entry.NodeClient), order.ClientId, StringComparison.Ordinal) || !IsOwner(entry.Owner, order.LockOwner)) continue;
+                    // A file in a snapshot has no object ID; its owner's locks there are told apart by nothing else, and all go.
+                    if (order.ObjectId > 0 && (entry.File.ObjectId != order.ObjectId || !String.Equals(entry.File.BackendName, order.Container, StringComparison.Ordinal))) continue;
+                    if (order.ObjectId <= 0 && entry.File.SnapshotFile == null) continue;
+                    held = entry;
+                    fileKey = entry.Ranges.Count > 0 ? entry.Ranges[0].FileKey : null;
+                    if (fileKey != null) break;
+                }
+            }
+
+            if (held == null) return _Unknown;
+            if (held.PrincipalKey == null && fileKey != null)
+            {
+                if (revoker == null) return noWay;
+                await revoker.RevokeLocksAsync(held.ClientKey, held.Owner.OwnerHandle, fileKey, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await ReleaseAsync(held).ConfigureAwait(false);
+            return null;
         }
 
         /// <summary>
@@ -986,6 +1058,12 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             string containerId = fileKey.Substring(_FilePrefix.Length, slash - _FilePrefix.Length);
             FrontendContainerName? container = _Containers(containerId);
             return container == null ? null : new NfsStateFile(container.TenantId, containerId, container.BackendName, objectId);
+        }
+
+        private static bool IsOwner(NfsLockOwner owner, FileNfsLockOwner? asked)
+        {
+            return asked != null && owner.ProcessId == asked.ProcessId && String.Equals(owner.CallerName, asked.Caller, StringComparison.Ordinal)
+                && String.Equals(Convert.ToHexString(owner.OwnerHandle.Span), asked.Handle, StringComparison.OrdinalIgnoreCase);
         }
 
         private static string Bare(string key)

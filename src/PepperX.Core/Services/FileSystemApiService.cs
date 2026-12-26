@@ -43,6 +43,7 @@ namespace PepperX.Core.Services
         #region Private-Members
 
         private const int _DirectoryPage = 1000;
+        private const int _MaxObjectReads = 4;
         private static readonly Regex _ModePattern = new Regex("^[0-7]{3,4}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private readonly IMetadataDatabaseDriver _Db;
         private readonly FsNamespaceService _Namespace;

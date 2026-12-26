@@ -14,6 +14,7 @@
  */
 
 import { createTransport, fillPath } from './transport.js';
+import { toFileHold, toReleaseResult } from '../../utils/fileHolds.js';
 import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
 
 // ------------------------------------------------------------------------------------------------ shapes
@@ -702,6 +703,10 @@ export const WARDEN_ROUTES = Object.freeze({
   // FP9: NFS through Warden. Tenant file-protocol settings, client certificates on credentials, Kerberos realms.
   fileProtocolsRead: { method: 'GET', path: `${T}/file-protocols`, source: 'FP9', assumed: false, returns: 'TenantFileProtocols' },
   fileProtocolsUpdate: { method: 'PUT', path: `${T}/file-protocols`, source: 'FP9', assumed: false, returns: 'TenantFileProtocols; 400 BadRequest' },
+  // FP16.6: open files and locks. The nodes answer, so 503 means that none did.
+  fileHoldList: { method: 'GET', path: `${T}/file-protocols/holds`, source: 'FP16', assumed: false, returns: 'EnumerationResult<FileHold>; 503 BackendUnavailable' },
+  fileHoldEnumerate: { method: 'POST', path: `${T}/file-protocols/holds/enumerate`, source: 'FP16', assumed: false, returns: 'EnumerationResult<FileHold>; 503 BackendUnavailable' },
+  fileHoldRelease: { method: 'POST', path: `${T}/file-protocols/holds/release`, source: 'FP16', assumed: false, returns: 'FileHoldReleaseResult; 400 BadRequest, 404 NotFound, 503 BackendUnavailable' },
   clientCertificateList: { method: 'GET', path: `${T}/credentials/{credentialGuid}/certificates`, source: 'FP9', assumed: false, returns: 'EnumerationResult<ClientCertificate>' },
   clientCertificateEnumerate: { method: 'POST', path: `${T}/credentials/{credentialGuid}/certificates/enumerate`, source: 'FP9', assumed: false, returns: 'EnumerationResult<ClientCertificate>' },
   clientCertificateCreate: { method: 'PUT', path: `${T}/credentials/{credentialGuid}/certificates`, source: 'FP9', assumed: false, returns: 'ClientCertificate; 400 BadRequest, 409 Conflict' },
@@ -1114,6 +1119,24 @@ export default class WardenApi {
    */
   updateSmbSettings(tenantId, smb) {
     return this.call('fileProtocolsUpdate', { params: { tenantGuid: tenantId }, body: { smb } });
+  }
+
+  /**
+   * One page of what NFS and SMB clients hold in the tenant's containers (FP16.6), in the form of the node's `FileHold`
+   * (`utils/fileHolds.js`).
+   * @param {{kind?: string, protocol?: string, clientId?: string, container?: string, pageSize?: number, skip?: number}} query
+   */
+  async fileHolds(tenantId, { pageSize = 25, skip = 0, ...filters } = {}) {
+    const page = toPage(await this.call('fileHoldList', { params: { tenantGuid: tenantId }, query: { ...filters, maxResults: pageSize, skip: skip || undefined } }));
+    return { items: page.items.map(toFileHold), totalCount: page.totalRecords };
+  }
+
+  /**
+   * Release one open file or lock, or everything a client holds in the tenant's containers. Takes up to about 10 s.
+   * @param {{Id?: string, ClientId?: string, Reason?: string}} request
+   */
+  async releaseFileHolds(tenantId, { Id: id, ClientId: clientId, Reason: reason }) {
+    return toReleaseResult(await this.call('fileHoldRelease', { params: { tenantGuid: tenantId }, body: { id, clientId, reason } }));
   }
 
   /**

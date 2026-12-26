@@ -53,6 +53,8 @@ export const AUDIT_EVENTS = [
   'kerberosPrincipalMapped', 'kerberosPrincipalUnmapped', 'posixIdsChanged',
   // FP10: SMB through Warden.
   'smbPasswordSet', 'smbPasswordRemoved',
+  // FP16.6: open files and locks that an administrator released.
+  'fileHoldsReleased',
 ];
 
 /**

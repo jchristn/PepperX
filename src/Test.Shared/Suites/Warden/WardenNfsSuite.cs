@@ -2,6 +2,7 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Net.Http;
     using System.Security.Cryptography;
     using System.Security.Cryptography.X509Certificates;
@@ -62,6 +63,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "ObjectCache", "The attribute cache drops an object by ID and by path when an event names it, its folders once their times have moved, everything after a folder rename, and does not keep a read that began before the event", ObjectCacheAsync),
                     new TestCaseDescriptor(_SuiteId, "EventFeed", "The node event feed reports changes, says when some may have been missed, and connects again after the node restarts its listener", EventFeedAsync),
                     new TestCaseDescriptor(_SuiteId, "EventFeedAcrossNodes", "The feed of one node reports changes made on another", EventFeedAcrossNodesAsync, null, PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable"),
+                    new TestCaseDescriptor(_SuiteId, "SizesDuringCommit", "A client sees the size its unstable writes gave the file before, during, and after the commit, by handle, by name, and in listings, with and without the attribute cache", SizesDuringCommitAsync, null, tls),
                     new TestCaseDescriptor(_SuiteId, "CacheEvents", "With the longest attribute cache, a change made at the node reaches an NFS client of Warden through the node's events: a file's size and a folder's change time", CacheEventsAsync, null, tls)
                 });
         }
@@ -243,6 +245,21 @@ namespace Test.Shared.Suites.Warden
                 Put(cache, 6, "docs/a.txt");
                 Check.True(cache.Get("ctr_1", 6, age) != null, "a later read is kept");
 
+                // Writes through this Warden: the node sends no event for one it only buffers.
+                long read = cache.Begin("ctr_1", "backend-1");
+                cache.PutWritten("ctr_1", 7, new FileObject { ObjectId = 7, Path = "docs/b.txt", SizeBytes = 100 }, cache.Begin("ctr_1", "backend-1"));
+                cache.Put("ctr_1", 7, new FileObject { ObjectId = 7, Path = "docs/b.txt", SizeBytes = 0 }, read);
+                Check.Equal(100L, cache.Get("ctr_1", 7, age)!.SizeBytes, "a read that began before a write ended does not bring the old size back");
+                long first = cache.Begin("ctr_1", "backend-1");
+                long second = cache.Begin("ctr_1", "backend-1");
+                cache.PutWritten("ctr_1", 7, new FileObject { ObjectId = 7, Path = "docs/b.txt", SizeBytes = 300 }, second);
+                cache.PutWritten("ctr_1", 7, new FileObject { ObjectId = 7, Path = "docs/b.txt", SizeBytes = 200 }, first);
+                Check.Equal(300L, cache.Get("ctr_1", 7, age)!.SizeBytes, "of two writes at once the larger size counts");
+                long writing = cache.Begin("ctr_1", "backend-1");
+                cache.Forget("ctr_1", 7);
+                cache.PutWritten("ctr_1", 7, new FileObject { ObjectId = 7, Path = "docs/b.txt", SizeBytes = 300 }, writing);
+                Check.True(cache.Get("ctr_1", 7, age) == null, "a write that was on its way at a truncation is not kept");
+
                 ObjectEvent created = Event(ObjectEventTypeEnum.Written, "backend-1", "docs/new/c.txt", 8);
                 created.Created = true;
                 cache.Apply(created);
@@ -332,6 +349,70 @@ namespace Test.Shared.Suites.Warden
             {
                 HttpResponseMessage response = await http.PutAsync("/v1.0/containers/" + container + "/object?key=" + Uri.EscapeDataString(key), content, ct).ConfigureAwait(false);
                 Check.True((int)response.StatusCode < 300, "PUT " + key + " at the node answered " + (int)response.StatusCode);
+            }
+        }
+
+        private static async Task SizesDuringCommitAsync(CancellationToken ct)
+        {
+            foreach (int cacheMs in new[] { 0, 1000 })
+            {
+                await using (WardenNfsFixture f = await WardenNfsFixture.StartAsync(nfs => nfs.AttributeCacheMs = cacheMs, ct).ConfigureAwait(false))
+                {
+                    WardenHarness h = f.Harness;
+                    Tenant tenant = await h.TenantAsync("nfs-a", ct).ConfigureAwait(false);
+                    CredentialSecret admin = await h.CredentialAsync(tenant.Id, "admin@nfs-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                    await CreateContainerAsync(h, admin, "shop", ct).ConfigureAwait(false);
+                    await f.NfsAsync(tenant.Id, true, FileAuthModeEnum.Allowed, FileAuthModeEnum.Off, ct).ConfigureAwait(false);
+                    X509Certificate2 cert = (await f.RegisterAsync(admin.Credential, "admin", ct).ConfigureAwait(false)).Key;
+                    byte[] content = Encoding.ASCII.GetBytes("content");
+                    const int files = 16;
+                    List<NfsTestMount> readers = new List<NfsTestMount>();
+                    await using (NfsTestMount writer = await f.MountAsync("/shop", cert, ct).ConfigureAwait(false))
+                    {
+                        try
+                        {
+                            for (int i = 0; i < 4; i++) readers.Add(await f.MountAsync("/shop", cert, ct).ConfigureAwait(false));
+                            for (int round = 0; round < 6; round++)
+                            {
+                                string folder = "round" + round;
+                                Ok(await writer.MakeDirectoryAsync(folder, ct).ConfigureAwait(false), "mkdir");
+                                for (int i = 0; i < files; i++)
+                                {
+                                    Ok(await writer.CreateFileAsync(folder + "/f" + i, ct).ConfigureAwait(false), "create");
+                                    Ok(await writer.WriteAsync(folder + "/f" + i, 0, content, OpenNfsWriteStability.Unstable, ct).ConfigureAwait(false), "write");
+                                }
+
+                                // Older than the cache: the node answers.
+                                if (round == 0) await Task.Delay(cacheMs + 100, ct).ConfigureAwait(false);
+                                int file = 0;
+                                Task committing = Task.Run(async () =>
+                                {
+                                    for (int i = 0; i < files; i++)
+                                    {
+                                        Volatile.Write(ref file, i);
+                                        Ok(await writer.CommitAsync(folder + "/f" + i, ct).ConfigureAwait(false), "commit");
+                                    }
+                                }, ct);
+                                await Task.WhenAll(readers.Select(reader => Task.Run(async () =>
+                                {
+                                    do
+                                    {
+                                        string path = folder + "/f" + Volatile.Read(ref file);
+                                        NfsTestResult asked = await reader.GetAttributesAsync(path, ct).ConfigureAwait(false);
+                                        Ok(asked, "getattr");
+                                        Check.Equal((ulong)content.Length, asked.Attributes!.SizeBytes, "the size of " + path + " with " + cacheMs + " ms of cache");
+                                    }
+                                    while (!committing.IsCompleted);
+                                }, ct))).ConfigureAwait(false);
+                                await committing.ConfigureAwait(false);
+                            }
+                        }
+                        finally
+                        {
+                            foreach (NfsTestMount reader in readers) await reader.DisposeAsync().ConfigureAwait(false);
+                        }
+                    }
+                }
             }
         }
 

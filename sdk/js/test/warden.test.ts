@@ -658,7 +658,7 @@ describe('Warden file protocols (FP9)', () => {
   });
 
   it('types the new audit event, protocol, and auth scheme values', async () => {
-    const events: WardenAuditEventType[] = ['fileProtocolsUpdated', 'clientCertificateRegistered', 'kerberosKeytabUploaded', 'posixIdsChanged'];
+    const events: WardenAuditEventType[] = ['fileProtocolsUpdated', 'fileHoldsReleased', 'clientCertificateRegistered', 'kerberosKeytabUploaded', 'posixIdsChanged'];
     const f = fake(() => json(200, page([{ id: 'aud_1', eventType: 'kerberosPrincipalMapped', protocol: 'nfs', authScheme: 'clientCertificate', principalType: 'credential', createdUtc: '2026-12-01T00:00:00Z' }], null, true)));
     const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
     const records = await client.tenant('ten_1').audit.enumerate({ eventTypes: events, protocol: 'nfs' });

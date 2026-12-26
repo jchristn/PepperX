@@ -268,7 +268,7 @@ describe('helpers', () => {
   });
 
   it('puts NFS exports first under File sharing, before Renamed keys, and names the page', () => {
-    expect(SECTIONS.files.tabs.map((tab) => tab.id)).toEqual(['exports', 'shares', 'accounts', 'key-renames']);
+    expect(SECTIONS.files.tabs.map((tab) => tab.id)).toEqual(['exports', 'shares', 'accounts', 'open-files', 'key-renames']);
     expect(pageLabel(i18n.t.bind(i18n), '/files/exports')).toBe('NFS exports');
   });
 

@@ -25,7 +25,7 @@ namespace PepperX.Warden.Core.Backend
     /// go to one node and move to the next when it cannot be connected to (<see cref="NodeEndpointList"/>). Each call is
     /// counted on <c>warden_backend_calls_total</c> (surface <c>container</c>) and traced. Thread-safe.
     /// </summary>
-    public sealed class RestBackendContainerClient : IBackendContainerClient, IBackendPolicyClient, IBackendOwnershipReader, IDisposable
+    public sealed class RestBackendContainerClient : IBackendContainerClient, IBackendPolicyClient, IBackendOwnershipReader, IBackendFileHoldClient, IDisposable
     {
         /// <summary>
         /// Base URL, without a trailing slash: the node calls go to now.
@@ -284,6 +284,54 @@ namespace PepperX.Warden.Core.Backend
             }
 
             throw new BackendUnavailableException("The list of protection policies did not end after " + _MaxPages + " pages.");
+        }
+
+        /// <inheritdoc />
+        public async Task<PepperX.Core.Enumeration.EnumerationResult<FileHold>> ListHoldsAsync(FileHoldQuery query, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(query);
+            return await PostHoldsAsync<PepperX.Core.Enumeration.EnumerationResult<FileHold>>("/enumerate", query, "file_holds", token).ConfigureAwait(false)
+                ?? throw new BackendUnavailableException("The nodes do not list open files and locks yet. Upgrade them.");
+        }
+
+        /// <inheritdoc />
+        public Task<FileHoldReleaseResult?> ReleaseHoldsAsync(FileHoldReleaseRequest request, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            return PostHoldsAsync<FileHoldReleaseResult>("/release", request, "file_hold_release", token);
+        }
+
+        private async Task<T?> PostHoldsAsync<T>(string route, object body, string operation, CancellationToken token) where T : class
+        {
+            string json = JsonSerializer.Serialize(body, body.GetType(), _Json);
+            BackendResult result = await SendAsync(baseUrl => new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v1.0/admin/files/holds" + route) { Content = new StringContent(json, Encoding.UTF8, "application/json") }, operation, token).ConfigureAwait(false);
+            if (result.Outcome == BackendOutcomeEnum.NotFound) return null;
+            if (result.StatusCode == 400) throw new ArgumentException(MessageOf(result.Body) ?? "The nodes refused the request.");
+            if (!result.IsSuccess || String.IsNullOrEmpty(result.Body)) throw new BackendUnavailableException("The nodes did not answer about open files and locks: " + (result.Message ?? result.ToString()));
+            try
+            {
+                return JsonSerializer.Deserialize<T>(result.Body, _Json);
+            }
+            catch (JsonException ex)
+            {
+                throw new BackendUnavailableException("The nodes' answer about open files and locks was not valid JSON.", ex);
+            }
+        }
+
+        private static string? MessageOf(string? body)
+        {
+            if (String.IsNullOrEmpty(body)) return null;
+            try
+            {
+                using (JsonDocument doc = JsonDocument.Parse(body))
+                {
+                    return TryGet(doc.RootElement, "Message", out JsonElement message) && message.ValueKind == JsonValueKind.String ? message.GetString() : null;
+                }
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
 
         /// <inheritdoc />

@@ -89,7 +89,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
-| L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Not started; OpenNFS 0.5.0 |
+| L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Mostly done in the library (2026-12-26, OpenNFS branch `feat/l12-host-hooks`, not merged or published); PepperX has not adopted it |
 | L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done on branch (OpenCIFS release/0.4.0, 2026-12-25); PepperX restarts its listener meanwhile |
 | L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Done in the library (2026-12-25, OpenCIFS branch `feat/l14-previous-versions`, not merged or published) |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
@@ -300,6 +300,22 @@ either release to NuGet waits for the maintainer's go-ahead.**
   callbacks for blocked locks that do nothing; NSM not served; NLM reclaims accepted without asking the store; a 4.1
   RECLAIM_COMPLETE that can end the grace period before NLM clients reclaim; a race in 4.0 open upgrades. Acceptance: PepperX drops its rpcbind listener, PROXY relay, and
   synthetic root, and pjdfstest over the kernel mount gains the ACCESS and EPERM groups.
+  2026-12-26: Written on the OpenNFS branch `feat/l12-host-hooks` (14 commits on `release/0.4.0`, head `6f04e39`). Done: SM_NOTIFY and NSM,
+  try again later, access checks and EPERM, uid and gid, the v4.0 lease setting, rpcbind, PROXY v1 and v2, space, locking by the
+  state store alone, and revocation of opens, locks, and clients. Run on the final commit, Linux clients included: 1666 cases,
+  1663 passed, 3 failed. The three are not from L12: two release checks want "Windows has not been tested." in the README, and
+  `IdMapSuites.LinuxMountedOwnerMappingRoundTrip` cannot pass on Docker Desktop (it fails the same way on `release/0.4.0`; see the
+  library's `docs/known-limitations.md`).
+  Not started, each needs its own item: the NFSv4 pseudo-filesystem, extended attributes (RFC 8276), NFSv4 identity from TLS
+  certificates, NLM_GRANTED callbacks, NLM SHARE in the store. COPY, CLONE, and SEEK need work in PepperX only.
+  To adopt it in PepperX, once a package exists:
+  - Set `NfsStateSettings.ReportRevokedState = false`. With the flag a Linux client drops every lock it holds when one is revoked.
+  - Implement the six monitored-client methods of `INfsStateStore` in every store and every wrapper (`NfsStateRecorder`,
+    `WardenNfsStateStore`, the cluster stores), with a test for each: the defaults do nothing, so a missing one loses records silently.
+  - Send notifications from a surviving node, after grace has begun.
+  - Replace `NfsStateRevoker`, `NfsProxyRelay`, `NfsRpcBindListener`, `NfsStoreArbitratedLocking`, and the 30 second hold in
+    `NfsWriteWait`. NFSv3 locks keep their own release path: the revocation API does not cover them.
+  - Document the risk of `EnableNsmUdp`: a forged SM_NOTIFY can release a client's NFSv3 locks, as with Linux `rpc.statd`.
 - **L13, OpenCIFS serves again after a lapsed lease.** `FencedToken` stayed canceled after the instance registered again, so
   every later connection was closed at once. Fixed in 0.4.0. With 0.3.1 PepperX starts a new listener when the token is
   canceled (`SmbFrontend.RestartLapsedAsync`), which it may keep: it is harmless with the fix.
@@ -1347,9 +1363,9 @@ Status: Done on branch (merged 2026-12-25; FP16.4 open) · Depends on: FP7 to FP
 - [x] FP16.2 pynfs and `smbtorture` expected-failure lists, each failure explained or fixed.
 - [x] FP16.3 Node failover: client moves to another node, reclaims locks in grace.
 - [ ] FP16.4 [HUMAN] Manual Windows and macOS matrix. The checklist is `tests/files/MANUAL.md`.
-- [ ] FP16.5 Sizes through Warden: look for the race FP16 found on a node (a row read before a commit, the buffer after it), and
+- [x] FP16.5 Sizes through Warden: look for the race FP16 found on a node (a row read before a commit, the buffer after it), and
       test it.
-- [ ] FP16.6 Locks of a client that vanished: NFSv3 locks on a live node are never released, and SMB opens stay behind a proxy
+- [x] FP16.6 Locks of a client that vanished: NFSv3 locks on a live node are never released, and SMB opens stay behind a proxy
       without keepalive. Decide on a release by an administrator or a time limit.
 
 Acceptance: harnesses run green from a clean checkout; the manual matrix is recorded.
@@ -1374,6 +1390,27 @@ Log:
   CLOSE answers attributes from before the close; an all-zero FileBasicInformation is not passed on; MaxTransactSize 64 KiB.
 - 2026-12-25: For FP17: synchronous 4 KiB random writes reached only 26 to 74 a second in Durable mode on a loaded machine. ALLOCATE,
   SEEK, COPY, and CLONE over NFSv4.2 answer NOTSUPP although the storage can do them (FP2.4, FP2.7).
+- 2026-12-25: FP16.5: the race was in the filesystem API (by path, by object ID, listings), and so in Warden's NFS and SMB. Worse,
+  the API never counted uncommitted writes in a size, so a client of Warden could see 0 until the commit (T-FSRULE-17, WardenNfs
+  SizesDuringCommit, WardenSmbState SizesDuringFlush; each failed before). `ObjectOfAsync` now reads as the node's NFS does. Warden's
+  NFS attribute cache no longer replaces a newer size with an older answer, and its SMB no longer keeps sizes of its own. Not affected:
+  data reads and ranges (`GetSizeAsync` already used the mark) and the node's SMB server (it uses the mark wherever it reads a size).
+- 2026-12-26: FP16.5, found by repeating its test: a size read while the file's buffer was changed or flushed could fail (`400 Index was
+  out of range` from the API, an error over NFS; 2 of 6 cold starts) or be too small for a moment. It was there before for the node's NFS
+  too (`GetSizeAsync`). `FileDirtyRanges.End` is now published once per change (FsData BufferedEnd, which fails without it).
+- 2026-12-25: FP16.6: a release by an administrator, not a time limit, so that nobody loses a lock on a guess: list what clients hold
+  on every node and Warden, and release one open or lock, or all of a client's (`docs/REST_API.md`, Open files and locks). The server
+  that serves the client does it, so its own memory lets go too; another server is told through `fs_hold_releases` (migration 45). On
+  Warden: Admin on Tenant for the tenant's own containers, audited as `FileHoldsReleased`. Tests: FsHold, WardenSmbState and
+  WardenNfsState HoldRelease, and `tests/files/linux-nfs/hold_release.py` with Linux clients over v3 to v4.2.
+- 2026-12-25: Linux clients showed two faults the test clients had not: releasing an NFSv4 open left its locks in the state store, and
+  `SEQ4_STATUS_ADMIN_STATE_REVOKED` stayed up, so a v4.1 client recovered its state at every call and lost locks it had just taken.
+- 2026-12-25: For L12: OpenCIFS 0.3.1 and OpenNFS 0.3.1 have neither an option nor a hook for TCP keepalive on accepted sockets, so
+  PepperX cannot turn it on. Behind a proxy that ends TCP it would only test the proxy; `docs/SMB.md` names HAProxy's `clitcpka`. OpenNFS
+  has no public way to revoke state: `NfsStateRevoker` uses its internals by name, and says at the start which one is missing.
+- 2026-12-26: Open, older than this work: while no node answers, an NLM unlock through Warden ends in an RPC error (`SYSTEM_ERR`) once
+  its attribute cache no longer has the file, because `WardenNfsFileSystem.ProcessLockAsync` resolves the file first. WardenNfsState
+  NodesDown passes only inside the cache time. The unlock should go on to the state store, as it does for a snapshot that is gone.
 
 ### FP17. Benchmarks
 

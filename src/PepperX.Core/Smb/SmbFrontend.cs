@@ -28,7 +28,7 @@ namespace PepperX.Core.Smb
     /// the moment it connects: a share created later is visible to new connections (OpenCIFS 0.3.1 registers shares per host),
     /// while a change or delete applies to existing connections at their next request.
     /// </summary>
-    public sealed class SmbFrontend : IAsyncDisposable
+    public sealed class SmbFrontend : IAsyncDisposable, IFileHoldReleaser
     {
         #region Public-Members
 
@@ -183,6 +183,7 @@ namespace PepperX.Core.Smb
         private int _LapsedRestarts = 0;
         private OpenCifsDirectTcpServer? _Server = null;
         private SmbServerInternals? _Internals = null;
+        private OpenCifsServerHost? _Publisher = null;
         private SmbChangeNotifier? _Notifier = null;
         private CancellationTokenSource? _Stop = null;
         private Task? _RunTask = null;
@@ -335,6 +336,21 @@ namespace PepperX.Core.Smb
         public SmbFileSystem? FileSystemOf(string shareId)
         {
             return _FileSystems.TryGetValue(shareId, out SmbFileSystem? fileSystem) ? fileSystem : null;
+        }
+
+        /// <inheritdoc />
+        public async Task<string?> ReleaseAsync(FileHoldRecord hold, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(hold);
+            if (hold.Kind == FileHoldKindEnum.Lock) return await _State.ReleaseInStoreAsync(hold, token).ConfigureAwait(false);
+            OpenCifsServerHost? publisher = _Publisher;
+            if (publisher == null || SmbOpenCloser.Missing != null) return "This node cannot close an SMB client's file: its SMB server is starting, or its OpenCIFS version has no way to.";
+            if (await SmbOpenCloser.CloseAsync(publisher, hold.OpenKey!, token).ConfigureAwait(false)) return null;
+            foreach (FileHoldRecord left in await _State.Smb.ListHoldsAsync(new FileHoldFilter { ClientKey = hold.ClientKey }, DateTimeOffset.UtcNow, token).ConfigureAwait(false))
+            {
+                if (String.Equals(left.Id, hold.Id, StringComparison.Ordinal)) return "The SMB server of this node does not have the file open, but the shared state says so.";
+            }
+            return null;
         }
 
         /// <inheritdoc />
@@ -553,10 +569,13 @@ namespace PepperX.Core.Smb
         {
             OpenCifsServerOptions options = CreateOptions();
             OpenCifsServerSharedState sharedState = new OpenCifsServerSharedState(options);
-            SmbServerInternals internals = new SmbServerInternals(sharedState, new OpenCifsServerHost(options, sharedState));
+            OpenCifsServerHost publisher = new OpenCifsServerHost(options, sharedState);
+            SmbServerInternals internals = new SmbServerInternals(sharedState, publisher);
             string? missing = internals.Probe();
             if (missing != null) _Logging?.Warn(_Header + "this OpenCIFS version cannot report changes made outside SMB to clients that watch folders (CHANGE_NOTIFY): " + missing);
+            if (SmbOpenCloser.Missing != null) _Logging?.Warn(_Header + "this OpenCIFS version does not let an administrator close a client's files: " + SmbOpenCloser.Missing);
             _Internals = internals;
+            _Publisher = publisher;
             _Server = new OpenCifsDirectTcpServer(options, sharedState, CreateHost, ex => _Logging?.Warn(_Header + "connection failed: " + ex.Message));
             _Stop = new CancellationTokenSource();
             _RunTask = _Server.RunAsync(_Stop.Token);
@@ -570,6 +589,7 @@ namespace PepperX.Core.Smb
                 throw new InvalidOperationException("SMB could not listen on " + Settings.Smb.Hostname + ":" + Settings.Smb.Port + ": " + failure.Message, failure);
             }
 
+            _State.AddReleaser(InstanceId, this);
             if (Events != null && internals.Available) _Notifier = new SmbChangeNotifier(this, internals, Events, _Logging, Liveness);
             // OpenCIFS ends every connection when the instance lease lapses, and goes on accepting new ones that it ends at once
             // (L13): only a new server serves clients again.
@@ -582,6 +602,7 @@ namespace PepperX.Core.Smb
             CancellationTokenSource? stop = Interlocked.Exchange(ref _Stop, null);
             Task? run = _RunTask;
             if (stop == null) return;
+            _State.RemoveReleaser(InstanceId);
             stop.Cancel();
             if (run != null)
             {

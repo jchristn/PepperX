@@ -369,6 +369,12 @@ namespace PepperX.Warden.Core.Enums
         FileProtocolsUpdated,
 
         /// <summary>
+        /// An administrator took open files or locks away from an NFS or SMB client. The record's resource is the tenant, or the node
+        /// when a system administrator did it for any tenant; the description names the client and the files.
+        /// </summary>
+        FileHoldsReleased,
+
+        /// <summary>
         /// A TLS client certificate was registered on a credential. The record's resource is the credential; the description
         /// names the certificate's thumbprint and subject.
         /// </summary>

@@ -283,7 +283,7 @@ function segment(id: string): string {
 }
 
 /** Read every page of a listing. The query is not modified. */
-async function* everyPage<Q extends EnumerationQuery, T>(
+export async function* everyPage<Q extends EnumerationQuery, T>(
   enumerate: (query: Q) => Promise<EnumerationResult<T>>,
   query: Q,
 ): AsyncGenerator<T> {

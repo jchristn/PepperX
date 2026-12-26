@@ -2,12 +2,13 @@ namespace PepperX.Core.Services
 {
     using System;
     using System.Collections.Generic;
+    using System.Threading;
 
     /// <summary>
     /// The dirty byte ranges of one object in a write-back buffer (FILE_PROTOCOLS_PLAN.md FP2.2): non-overlapping, sorted by
     /// offset. A later write replaces what it overlaps. The bytes are never changed in place (a write trims or splits the
     /// ranges it covers by slicing), so a slice handed to a reader or a flush stays valid. Not thread safe: the owner
-    /// serializes access.
+    /// serializes access. Only <see cref="End"/> may be read at any time, because the size of a file is asked for while it is flushed.
     /// </summary>
     internal sealed class FileDirtyRanges
     {
@@ -19,14 +20,14 @@ namespace PepperX.Core.Services
         internal long Bytes { get; private set; } = 0;
 
         /// <summary>
-        /// Offset just past the last dirty byte, or 0.
+        /// Offset just past the last dirty byte, or 0. It changes once for each change of the ranges, when that is complete, and may be
+        /// read without serializing.
         /// </summary>
         internal long End
         {
             get
             {
-                int n = _Offsets.Count;
-                return n == 0 ? 0 : _Offsets[n - 1] + _Data[n - 1].Length;
+                return Volatile.Read(ref _End);
             }
         }
 
@@ -47,6 +48,7 @@ namespace PepperX.Core.Services
 
         private readonly List<long> _Offsets = new List<long>();
         private readonly List<ReadOnlyMemory<byte>> _Data = new List<ReadOnlyMemory<byte>>();
+        private long _End = 0;
 
         #endregion
 
@@ -78,6 +80,7 @@ namespace PepperX.Core.Services
             _Offsets.Insert(at, offset);
             _Data.Insert(at, data);
             Bytes += data.Length;
+            PublishEnd();
             return Bytes - before;
         }
 
@@ -90,6 +93,7 @@ namespace PepperX.Core.Services
         {
             long before = Bytes;
             Remove(size, Int64.MaxValue);
+            PublishEnd();
             return Bytes - before;
         }
 
@@ -103,6 +107,7 @@ namespace PepperX.Core.Services
         {
             long before = Bytes;
             Remove(start, end);
+            PublishEnd();
             return Bytes - before;
         }
 
@@ -185,11 +190,18 @@ namespace PepperX.Core.Services
             _Offsets.Clear();
             _Data.Clear();
             Bytes = 0;
+            PublishEnd();
         }
 
         #endregion
 
         #region Private-Methods
+
+        private void PublishEnd()
+        {
+            int n = _Offsets.Count;
+            Volatile.Write(ref _End, n == 0 ? 0 : _Offsets[n - 1] + _Data[n - 1].Length);
+        }
 
         // Remove [start, end), trimming or splitting the ranges across its edges.
         private void Remove(long start, long end)

@@ -110,6 +110,7 @@ from .errors import (
     create_error,
     error_type_for_status,
 )
+from .file_holds import AsyncFileHoldMethods, FileHoldMethods
 from .files import MAX_RANGE_BYTES as FILE_MAX_RANGE_BYTES
 from .files import ROOT as FILE_ROOT
 from .files import AsyncFileMethods, AsyncFileReader, FileMethods, FileReader, ObjectRef
@@ -167,6 +168,13 @@ from .models import (
     FileEntryAttributes,
     FileEntryCreateRequest,
     FileEntryQuery,
+    FileHold,
+    FileHoldKind,
+    FileHoldQuery,
+    FileHoldReleaseItem,
+    FileHoldReleaseOutcome,
+    FileHoldReleaseRequest,
+    FileHoldReleaseResult,
     FileKind,
     FileLinkRequest,
     FileLockHolder,
@@ -175,6 +183,9 @@ from .models import (
     FileRenameRequest,
     FileRenameResult,
     FileResolution,
+    FileShareMode,
+    FileStateProtocol,
+    FileStateRange,
     FileWriteResult,
     FolderSnapshot,
     HealthInfo,
@@ -343,6 +354,7 @@ from .warden import (
     AsyncWardenCollection,
     AsyncWardenContainerCollection,
     AsyncWardenCredentialCollection,
+    AsyncWardenFileHoldCollection,
     AsyncWardenFileProtocols,
     AsyncWardenKerberosPrincipalCollection,
     AsyncWardenKerberosRealmCollection,
@@ -359,6 +371,7 @@ from .warden import (
     WardenCollection,
     WardenContainerCollection,
     WardenCredentialCollection,
+    WardenFileHoldCollection,
     WardenFileProtocols,
     WardenKerberosPrincipalCollection,
     WardenKerberosRealmCollection,
@@ -398,8 +411,18 @@ from .warden_models import (
     WardenEnumerationQuery,
     WardenEnumerationResult,
     WardenFileAuthMode,
+    WardenFileHold,
+    WardenFileHoldKind,
+    WardenFileHoldQuery,
+    WardenFileHoldReleaseItem,
+    WardenFileHoldReleaseOutcome,
+    WardenFileHoldReleaseRequest,
+    WardenFileHoldReleaseResult,
     WardenFileProtocolLimits,
+    WardenFileShareMode,
     WardenFilesSettings,
+    WardenFileStateProtocol,
+    WardenFileStateRange,
     WardenHealth,
     WardenKerberosFlavor,
     WardenKerberosKeytabEntry,
@@ -957,3 +980,31 @@ __all__ += [
 
 # Lua scripts.
 __all__ += ["script_sha1"]
+
+# Open files and locks of NFS and SMB clients (FP16)
+__all__ += [
+    "AsyncFileHoldMethods",
+    "FileHoldMethods",
+    "FileHold",
+    "FileHoldKind",
+    "FileHoldQuery",
+    "FileHoldReleaseItem",
+    "FileHoldReleaseOutcome",
+    "FileHoldReleaseRequest",
+    "FileHoldReleaseResult",
+    "FileShareMode",
+    "FileStateProtocol",
+    "FileStateRange",
+    "AsyncWardenFileHoldCollection",
+    "WardenFileHold",
+    "WardenFileHoldCollection",
+    "WardenFileHoldKind",
+    "WardenFileHoldQuery",
+    "WardenFileHoldReleaseItem",
+    "WardenFileHoldReleaseOutcome",
+    "WardenFileHoldReleaseRequest",
+    "WardenFileHoldReleaseResult",
+    "WardenFileShareMode",
+    "WardenFileStateProtocol",
+    "WardenFileStateRange",
+]

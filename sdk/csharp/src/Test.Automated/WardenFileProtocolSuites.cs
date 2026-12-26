@@ -473,7 +473,7 @@ namespace PepperX.Sdk.Test.Automated
         {
             string[] auditTypes = new string[]
             {
-                "fileProtocolsUpdated", "clientCertificateRegistered", "clientCertificateUpdated", "clientCertificateRemoved",
+                "fileProtocolsUpdated", "fileHoldsReleased", "clientCertificateRegistered", "clientCertificateUpdated", "clientCertificateRemoved",
                 "kerberosRealmCreated", "kerberosRealmUpdated", "kerberosRealmDeleted", "kerberosKeytabUploaded",
                 "kerberosKeytabRemoved", "kerberosPrincipalMapped", "kerberosPrincipalUnmapped", "posixIdsChanged",
                 "smbPasswordSet", "smbPasswordRemoved"

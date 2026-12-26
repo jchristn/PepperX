@@ -135,7 +135,7 @@ import {
   type SnapshotFileList,
   type SnapshotFileRef,
 } from './files.js';
-import { PepperXSmbClient } from './smb.js';
+import { PepperXFileHoldClient } from './file-holds.js';
 import type { StorageRequest } from './storage.js';
 import type {
   Backup,
@@ -373,7 +373,7 @@ export function backupRestoreToWire(request: BackupRestoreRequest): Record<strin
  * Every method returns a typed object. Failures raise {@link PepperXError} (or one of its
  * subclasses); reads of missing resources resolve to `null` instead.
  */
-export class PepperXClient extends PepperXSmbClient {
+export class PepperXClient extends PepperXFileHoldClient {
   /** Base URL of the target node. */
   readonly baseUrl: string;
 

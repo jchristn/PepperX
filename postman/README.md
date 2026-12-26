@@ -1,6 +1,6 @@
 # Postman collection
 
-655 requests covering the PepperX REST API (513, in the **REST** folder) and its S3 surface (142, in
+681 requests covering the PepperX REST API (539, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
@@ -39,6 +39,7 @@ behavior it shows: why object keys are a query parameter, why deletes wait, why 
 | `analyticsCaptureKeys` | *(captured)* | `Analytics.CaptureKeys`, captured by **Analytics > Catalog** for the top-keys check |
 | `smbAccountName` | *(set by File sharing)* | The SMB account **File sharing** creates and deletes: `{{container}}-smb` (its last 32 characters) unless the environment sets it |
 | `smbShareId` | *(captured)* | The SMB share ID (`shr_...`), captured by **File sharing > Create an SMB share** |
+| `fileHoldObjectId`, `fileHoldId` | *(captured)* | The file **File sharing > Create a file to hold** creates, and the ID of the open on it from **List open files and locks** |
 | `analyticsCapacityGauge` | *(set)* | `MemoryUsedBytes` or `DatabaseBytes`, set from `serverMode` by **Analytics > Gauges: capacity** |
 | `nfsExportId` | *(captured)* | The NFS export **File sharing > Create NFS export** creates; the later requests in that folder read, replace, and delete it. In the environment as well as the collection; the create request sets both |
 
@@ -156,7 +157,10 @@ later folders depend on.
   (`409 Conflict`), a short password and an update that carries one (`400 BadRequest`, `Context.Field`), a missing folder
   (`404`), a file as the folder (`409 NotADirectory`), and no client networks (`400`). Shares and accounts work whether or not
   `Smb.Enabled` is set, in either mode; `Warnings` on a created or replaced share says why clients cannot connect yet. No
-  SMB client connects. Captures `smbShareId`.
+  SMB client connects. Captures `smbShareId`. Last, the open files and locks of NFS and SMB clients: opens a file through the
+  internal state routes, lists it, releases it by ID and again (`404`), releases everything a client holds, and the `400`
+  answers for a release without `Id` and `ClientId` and for the client ID of 32 zeros. Captures `fileHoldObjectId` and
+  `fileHoldId`.
 
 The **S3** folder mirrors the S3-compatible surface (`{{s3BaseUrl}}`): Buckets, Objects, Multipart,
 Versioning, then its own Cleanup. Requests are signed with Postman's `awsv4` auth; presigned URLs and POST policies are
@@ -275,7 +279,7 @@ Write query values URL-encoded: the script signs the query exactly as it is writ
 
 ## PepperX.Warden collection
 
-`PepperX.Warden.postman_collection.json` (331 requests in 27 folders) and
+`PepperX.Warden.postman_collection.json` (335 requests in 27 folders) and
 `PepperX.Warden.postman_environment.json` cover the
 Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
 both ports, controller status and drain refusals, and one container create through Warden's REST data

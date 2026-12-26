@@ -59,6 +59,10 @@ from .warden_models import (
     WardenEffectivePermissions,
     WardenEnumerationQuery,
     WardenEnumerationResult,
+    WardenFileHold,
+    WardenFileHoldQuery,
+    WardenFileHoldReleaseRequest,
+    WardenFileHoldReleaseResult,
     WardenFilesSettings,
     WardenHealth,
     WardenKerberosPrincipalMap,
@@ -101,7 +105,7 @@ from .warden_models import (
 
 T = TypeVar("T")
 R = TypeVar("R")
-QT = TypeVar("QT", WardenEnumerationQuery, WardenAuditQuery, WardenRequestHistoryQuery)
+QT = TypeVar("QT", WardenEnumerationQuery, WardenAuditQuery, WardenRequestHistoryQuery, WardenFileHoldQuery)
 
 
 _DEFAULT_TIMEOUT = 100.0
@@ -355,6 +359,17 @@ def _update_file_protocols(
 ) -> _Call[WardenTenantFileProtocols]:
     path = _file_protocols_path(tenant_id)
     return _Call("PUT", path, _record(WardenTenantFileProtocols.from_wire), body=request.to_wire())
+
+
+def _file_hold_ops(tenant_id: str) -> _Ops[WardenFileHold, WardenFileHoldQuery]:
+    return _Ops(_file_protocols_path(tenant_id) + "/holds", WardenFileHold.from_wire, WardenFileHoldQuery)
+
+
+def _release_file_holds(
+    holds: _Ops[WardenFileHold, WardenFileHoldQuery], request: WardenFileHoldReleaseRequest
+) -> _Call[WardenFileHoldReleaseResult]:
+    parse = _record(WardenFileHoldReleaseResult.from_wire)
+    return _Call("POST", holds.path + "/release", parse, body=request.to_wire())
 
 
 class _ApiKeyAuth(httpx.Auth):
@@ -630,6 +645,25 @@ class WardenKerberosRealmCollection(WardenCollection[WardenKerberosRealm, Warden
         return WardenKerberosPrincipalCollection(self._client, _principal_ops(self._ops, realm_id))
 
 
+class WardenFileHoldCollection(WardenListCollection[WardenFileHold, WardenFileHoldQuery]):
+    """The files that NFS and SMB clients have open in a tenant's containers and the byte ranges they have locked
+    (``/v1.0/tenants/{tenant_id}/file-protocols/holds``), the oldest first, and their release. Container names are the
+    tenant's; what a client holds elsewhere is neither listed nor released. Needs Admin on Tenant."""
+
+    def release(self, request: WardenFileHoldReleaseRequest) -> WardenFileHoldReleaseResult:
+        """Release one open file or lock (``id``), or everything a client holds in the tenant's containers
+        (``client_id``).
+
+        Meant for a client that is known to be gone: nothing checks that it is. A client that is still there loses its
+        lock or open file without being asked, and another client may change the file. An open takes its locks along.
+        The call takes up to about 10 seconds; what the server that serves the client has not answered by then is
+        ``PENDING``, and that server does it when it can. Audited as ``FILE_HOLDS_RELEASED``. Raises
+        :class:`~pepperx.WardenError` when the request names neither or both of the two, or the client ID of 32 zeros
+        (400), when nothing in the tenant's containers matches any more (404), and when no node answered (503): then the
+        release may have been done."""
+        return self._client._run(_release_file_holds(self._ops, request))
+
+
 class WardenFileProtocols:
     """A tenant's file-protocol settings (``/v1.0/tenants/{tenant_id}/file-protocols``): whether it offers NFS and
     with which methods."""
@@ -637,6 +671,8 @@ class WardenFileProtocols:
     def __init__(self, client: WardenManagementClient, tenant_id: str) -> None:
         self._client = client
         self._tenant_id = tenant_id
+        self.holds = WardenFileHoldCollection(client, _file_hold_ops(tenant_id))
+        """Open files and locks of NFS and SMB clients in the tenant's containers."""
 
     def get(self) -> WardenTenantFileProtocols:
         """The tenant's settings and what the system allows."""
@@ -1193,12 +1229,24 @@ class AsyncWardenKerberosRealmCollection(AsyncWardenCollection[WardenKerberosRea
         return AsyncWardenKerberosPrincipalCollection(self._client, _principal_ops(self._ops, realm_id))
 
 
+class AsyncWardenFileHoldCollection(AsyncWardenListCollection[WardenFileHold, WardenFileHoldQuery]):
+    """The open files and locks of NFS and SMB clients in a tenant's containers (asynchronous)."""
+
+    async def release(self, request: WardenFileHoldReleaseRequest) -> WardenFileHoldReleaseResult:
+        """Release one open file or lock, or everything a client holds in the tenant's containers. Meant for a client
+        that is known to be gone: nothing checks that it is, and a client that is still there loses its lock or open
+        file without being asked. As :meth:`WardenFileHoldCollection.release`."""
+        return await self._client._run(_release_file_holds(self._ops, request))
+
+
 class AsyncWardenFileProtocols:
     """A tenant's file-protocol settings (asynchronous)."""
 
     def __init__(self, client: AsyncWardenManagementClient, tenant_id: str) -> None:
         self._client = client
         self._tenant_id = tenant_id
+        self.holds = AsyncWardenFileHoldCollection(client, _file_hold_ops(tenant_id))
+        """Open files and locks of NFS and SMB clients in the tenant's containers."""
 
     async def get(self) -> WardenTenantFileProtocols:
         """The tenant's settings and what the system allows."""

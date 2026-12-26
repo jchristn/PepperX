@@ -225,6 +225,17 @@ namespace PepperX.Server.Api.Rest
             Add(s, typeof(SmbAccountQuery), "A query of SMB accounts.", new { Source = "Api", MaxResults = 100 });
             Add(s, typeof(SmbAccountPasswordRequest), "Set an SMB account's password: Password, or Generate true.", new { Generate = true });
             Add(s, typeof(SmbAccountPasswordResult), "When the password was set; Password only when it was generated.", new { Name = "alice", Password = "q7Vt-mN4c-Zr8w-Kd2p", PasswordSetUtc = "2026-12-23T10:23:00.0000000Z" });
+            Add(s, typeof(FileHold), "A file an NFS or SMB client has open, or the byte ranges a lock owner has locked in a file.", new
+            {
+                Id = "5b1f0c7a9d3e42668c0a4f7be2d19c35", Kind = "Lock", Protocol = "Nfs", ClientProtocol = "nfs3", ClientId = "node-1|build07", ClientName = "build07", Container = "shop", ObjectId = 4711, Path = "reports/2026.csv", Owner = "4182",
+                Access = "None", Deny = "None", Ranges = new object[] { new { Offset = 0, Length = 0, Exclusive = true } }, InstanceId = "node-1", NodeId = "node-1", InstanceLive = true, SinceUtc = "2026-12-25T07:02:00.0000000Z", AgeSeconds = 9300, Detached = false
+            });
+            Add(s, typeof(EnumerationResult<FileHold>), "A page of open files and locks, the oldest first.", null, "FileHoldList");
+            Add(s, typeof(FileHoldQuery), "A query of open files and locks.", new { Kind = "Lock", Protocol = "Nfs", Containers = new string[] { "shop" }, MaxResults = 100 });
+            Add(s, typeof(FileHoldReleaseRequest), "Release one open file or lock (Id), or everything a client holds (ClientId).", new { ClientId = "node-1|build07", Reason = "build07 was decommissioned" });
+            Add(s, typeof(FileHoldReleaseResult), "The outcome of each open and lock: Released, Pending, or Failed.", null);
+            Add(s, typeof(FileHoldOrderList), "What an instance is to release (internal).", null);
+            Add(s, typeof(FileHoldOrderAnswer), "The answer to an order to release (internal).", null);
             Add(s, typeof(ProtectionPolicyQuery), "A query of protection policies.", new { Scheme = "ErasureCoding" });
             Add(s, typeof(StorageJobQuery), "A query of storage jobs.", new { Kind = "Repair", State = "Running" });
             Add(s, typeof(RebalancePlanQuery), "A query of rebalance plans.", new { State = "Ready" });

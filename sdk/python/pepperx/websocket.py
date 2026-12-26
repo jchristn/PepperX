@@ -23,6 +23,7 @@ from .analytics import AnalyticsWebsocketMethods
 from .auth import AuthLike, AuthMode, PepperXAuth, build_auth
 from .datatypes import DataTypeCommands
 from .errors import CommandError, PepperXError, classify_error, create_error
+from .file_holds import AsyncFileHoldMethods
 from .files import AsyncFileMethods, _FileRequest, _FileResponse, websocket_data
 from .keys import KeyLike, key_fields, key_text, key_to_bytes
 from .models import (
@@ -144,7 +145,12 @@ async def _connect_with_headers(url: str, headers: dict[str, str]) -> Any:
 
 
 class AsyncPepperXWebsocketClient(
-    DataTypeCommands, AnalyticsWebsocketMethods, AsyncStorageMethods, AsyncFileMethods, AsyncSmbMethods
+    DataTypeCommands,
+    AnalyticsWebsocketMethods,
+    AsyncStorageMethods,
+    AsyncFileMethods,
+    AsyncSmbMethods,
+    AsyncFileHoldMethods,
 ):
     """Asynchronous client for the PepperX WebSocket surface.
 

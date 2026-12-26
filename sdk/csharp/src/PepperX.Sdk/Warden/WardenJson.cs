@@ -69,6 +69,10 @@ namespace PepperX.Sdk.Warden
             options.Converters.Add(new LenientEnumFactory());
             options.Converters.Add(new JsonStringEnumConverter<ProtectionSchemeEnum>(JsonNamingPolicy.CamelCase));
             options.Converters.Add(new JsonStringEnumConverter<FailureDomainLevelEnum>(JsonNamingPolicy.CamelCase));
+            options.Converters.Add(new JsonStringEnumConverter<FileHoldKindEnum>(JsonNamingPolicy.CamelCase));
+            options.Converters.Add(new JsonStringEnumConverter<FileHoldReleaseOutcomeEnum>(JsonNamingPolicy.CamelCase));
+            options.Converters.Add(new JsonStringEnumConverter<FileShareModeEnum>(JsonNamingPolicy.CamelCase));
+            options.Converters.Add(new JsonStringEnumConverter<FileStateProtocolEnum>(JsonNamingPolicy.CamelCase));
             return options;
         }
 

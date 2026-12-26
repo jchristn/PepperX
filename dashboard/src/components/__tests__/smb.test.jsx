@@ -652,7 +652,7 @@ describe('Controller > Connect, SMB card', () => {
 
 describe('navigation, analytics, and translations', () => {
   it('puts SMB shares and SMB accounts after NFS exports and before Renamed keys under File sharing', () => {
-    expect(SECTIONS.files.tabs.map((tab) => tab.id)).toEqual(['exports', 'shares', 'accounts', 'key-renames']);
+    expect(SECTIONS.files.tabs.map((tab) => tab.id)).toEqual(['exports', 'shares', 'accounts', 'open-files', 'key-renames']);
   });
 
   it('charts NFS and SMB as protocols with their own styles', () => {

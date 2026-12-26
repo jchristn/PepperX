@@ -5528,6 +5528,240 @@ class SmbAccountPasswordResult:
         )
 
 
+# ------------------------------------------------------------------- open files and locks (NFS, SMB)
+
+
+class FileHoldKind(str, Enum):
+    """What a client of a file protocol holds."""
+
+    OPEN = "Open"
+    """A file the client has open."""
+    LOCK = "Lock"
+    """The byte ranges one lock owner of the client has locked in one file."""
+
+
+class FileHoldReleaseOutcome(str, Enum):
+    """What became of an open file or lock an administrator released."""
+
+    RELEASED = "Released"
+    """It is gone: another client can open the file or lock the range."""
+    PENDING = "Pending"
+    """The server that serves the client has not answered yet. The order stays, and that server does it when it can."""
+    FAILED = "Failed"
+    """It is still held; ``message`` says why."""
+
+
+class FileStateProtocol(str, Enum):
+    """File protocol that an open file or a lock belongs to."""
+
+    NFS = "Nfs"
+    SMB = "Smb"
+
+
+class FileShareMode(str, Enum):
+    """What an open does with a file, or does not let others do with it."""
+
+    NONE = "None"
+    READ = "Read"
+    WRITE = "Write"
+    BOTH = "Both"
+
+
+@dataclass
+class FileStateRange:
+    """A byte range of a lock.
+
+    - ``offset``: First byte.
+    - ``length``: Bytes; for NFS, 0 is to the end of the file and beyond.
+    - ``exclusive``: No other lock may overlap it.
+    """
+
+    offset: int = 0
+    length: int = 0
+    exclusive: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileStateRange:
+        """Build from the server's JSON representation."""
+        return FileStateRange(
+            offset=data.get("Offset", 0), length=data.get("Length", 0), exclusive=bool(data.get("Exclusive", False))
+        )
+
+
+@dataclass
+class FileHold:
+    """An open file, or the locks of one lock owner in one file, that a client of a file protocol holds. An enum value
+    this SDK does not know stays its string.
+
+    - ``id``: Identifier, to release it with. It stays the same while the client holds the file.
+    - ``kind``: Open or lock.
+    - ``protocol``: NFS or SMB.
+    - ``client_protocol``: ``nfs3``, ``nfs4.0``, ``nfs4.1``, ``smb``, or the name a client of the state routes gave.
+    - ``client_id``: The client, to release everything it holds with. SMB clients before SMB 2.1 send none and share the
+      ID of 32 zeros, which cannot be released by client.
+    - ``client_name``: Host name, address, or account, as far as the server knows it.
+    - ``container``: Container name.
+    - ``object_id``: The file's object ID; None for a file in a snapshot.
+    - ``path``: The file's current path.
+    - ``owner``: The lock owner, or the user who opened the file.
+    - ``access``: What an open may do; ``NONE`` for a lock.
+    - ``deny``: What an open keeps others from doing; ``NONE`` for a lock.
+    - ``ranges``: The locked ranges; empty for an open.
+    - ``instance_id``: The server that serves the client: a node, or a Warden.
+    - ``node_id``: The node that recorded it.
+    - ``instance_live``: Whether that server still reports.
+    - ``since_utc``, ``age_seconds``: When the client took it, and how long ago that was.
+    - ``last_seen_utc``: When the client last renewed, where the protocol does that.
+    - ``expires_utc``: When it goes away unless the client renews.
+    - ``detached``: The client lost its connection and may still come back for the file.
+    """
+
+    id: str = ""
+    kind: FileHoldKind | str = FileHoldKind.OPEN
+    protocol: FileStateProtocol | str = FileStateProtocol.NFS
+    client_protocol: str = ""
+    client_id: str = ""
+    client_name: str | None = None
+    container: str | None = None
+    object_id: int | None = None
+    path: str | None = None
+    owner: str | None = None
+    access: FileShareMode | str = FileShareMode.NONE
+    deny: FileShareMode | str = FileShareMode.NONE
+    ranges: list[FileStateRange] = field(default_factory=list)
+    instance_id: str = ""
+    node_id: str = ""
+    instance_live: bool = True
+    since_utc: datetime = field(default_factory=lambda: datetime.min)
+    age_seconds: int = 0
+    last_seen_utc: datetime | None = None
+    expires_utc: datetime | None = None
+    detached: bool = False
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileHold:
+        """Build from the server's JSON representation."""
+        return FileHold(
+            id=data.get("Id", ""),
+            kind=_parse_lenient(FileHoldKind, data.get("Kind")) or FileHoldKind.OPEN,
+            protocol=_parse_lenient(FileStateProtocol, data.get("Protocol")) or FileStateProtocol.NFS,
+            client_protocol=data.get("ClientProtocol", ""),
+            client_id=data.get("ClientId", ""),
+            client_name=data.get("ClientName"),
+            container=data.get("Container"),
+            object_id=data.get("ObjectId"),
+            path=data.get("Path"),
+            owner=data.get("Owner"),
+            access=_parse_lenient(FileShareMode, data.get("Access")) or FileShareMode.NONE,
+            deny=_parse_lenient(FileShareMode, data.get("Deny")) or FileShareMode.NONE,
+            ranges=[FileStateRange.from_wire(r) for r in data.get("Ranges") or []],
+            instance_id=data.get("InstanceId", ""),
+            node_id=data.get("NodeId", ""),
+            instance_live=bool(data.get("InstanceLive", True)),
+            since_utc=_parse_datetime(data.get("SinceUtc")),
+            age_seconds=data.get("AgeSeconds", 0),
+            last_seen_utc=_parse_optional_datetime(data.get("LastSeenUtc")),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            detached=bool(data.get("Detached", False)),
+        )
+
+
+@dataclass
+class FileHoldQuery(EnumerationQuery):
+    """Which open files and locks of NFS and SMB clients to list, oldest first. ``containers`` filters by container
+    name; ``max_results``, ``skip``, and ``continuation_token`` page. The order cannot be changed. Filters that are None
+    match everything.
+
+    - ``kind``: Only opens, or only locks.
+    - ``protocol``: Only this protocol.
+    - ``client_id``: Only what this client holds.
+    - ``node_id``: Only what this node recorded.
+    """
+
+    kind: FileHoldKind | None = None
+    protocol: FileStateProtocol | None = None
+    client_id: str | None = None
+    node_id: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body = super().to_wire()
+        body.update(
+            _compact(
+                {"Kind": self.kind, "Protocol": self.protocol, "ClientId": self.client_id, "NodeId": self.node_id}
+            )
+        )
+        return body
+
+
+@dataclass
+class FileHoldReleaseRequest:
+    """Release one open file or lock (``id``), or everything a client holds (``client_id``). Exactly one of the two.
+    Meant for a client that is known to be gone: nothing checks that it is. A client that is still there loses its lock
+    or open file without being asked.
+
+    - ``id``: :attr:`FileHold.id` of the open or lock to release.
+    - ``client_id``: :attr:`FileHold.client_id` of the client whose opens and locks to release. The ID of 32 zeros is
+      refused (400).
+    - ``containers``: Only in these containers; None for all. An empty list is sent as it is.
+    - ``reason``: Why, for the log; up to 256 characters.
+    """
+
+    id: str | None = None
+    client_id: str | None = None
+    containers: list[str] | None = None
+    reason: str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        return _compact(
+            {"Id": self.id, "ClientId": self.client_id, "Containers": self.containers, "Reason": self.reason}
+        )
+
+
+@dataclass
+class FileHoldReleaseItem:
+    """What became of one open file or lock.
+
+    - ``hold``: The open or lock, as it was before the release.
+    - ``outcome``: Released, pending, or failed.
+    - ``message``: Why it is pending or failed.
+    """
+
+    hold: FileHold = field(default_factory=FileHold)
+    outcome: FileHoldReleaseOutcome | str = FileHoldReleaseOutcome.RELEASED
+    message: str | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileHoldReleaseItem:
+        """Build from the server's JSON representation."""
+        return FileHoldReleaseItem(
+            hold=FileHold.from_wire(data.get("Hold") or {}),
+            outcome=_parse_lenient(FileHoldReleaseOutcome, data.get("Outcome")) or FileHoldReleaseOutcome.RELEASED,
+            message=data.get("Message"),
+        )
+
+
+@dataclass
+class FileHoldReleaseResult:
+    """The answer to a release: how many opens and locks were released, are pending, or failed, and each of them."""
+
+    released: int = 0
+    pending: int = 0
+    failed: int = 0
+    items: list[FileHoldReleaseItem] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileHoldReleaseResult:
+        """Build from the server's JSON representation."""
+        return FileHoldReleaseResult(
+            released=data.get("Released", 0),
+            pending=data.get("Pending", 0),
+            failed=data.get("Failed", 0),
+            items=[FileHoldReleaseItem.from_wire(item) for item in data.get("Items") or []],
+        )
+
+
 # ------------------------------------------------------------------------------ node filesystem API
 
 

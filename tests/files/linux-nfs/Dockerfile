@@ -28,6 +28,6 @@ ARG ZLIB_COMMIT=51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
 RUN git clone -q --bare https://github.com/madler/zlib.git /opt/zlib.git \
  && git -C /opt/zlib.git update-ref refs/heads/pinned "${ZLIB_COMMIT}"
 
-COPY linux-nfs/run-inside.sh linux-nfs/cross_protocol.py pjdfstest/summarize.py warden-nfs/tls_relay.py /opt/pxnfs/
+COPY linux-nfs/run-inside.sh linux-nfs/cross_protocol.py linux-nfs/hold_release.py pjdfstest/summarize.py warden-nfs/tls_relay.py /opt/pxnfs/
 RUN chmod 0755 /opt/pxnfs/run-inside.sh
 ENTRYPOINT ["/opt/pxnfs/run-inside.sh"]
