@@ -657,18 +657,18 @@ and their next `GET` shows it off.
 
 ### `GET .../file-protocols/connect`
 
-Readable by every principal of the tenant, for the Connect page.
+Readable by every principal of the tenant, for the Connect page. Built with FP29.4, without what no page uses yet: the
+certificate authority, the realms, the mount port, the NFS versions, and `you`.
 
 ```json
 {
-  "nfs": { "enabled": true, "host": "warden.example", "port": 2049, "mountPort": 20048, "versions": ["3", "4.0", "4.1", "4.2"], "mutualTls": "Required", "kerberos": "Krb5i", "caCertificatePem": "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----\n" },
-  "smb": { "enabled": true, "host": "warden.example", "port": 445, "ntlmAccessKey": true, "ntlmSmbPassword": false, "kerberos": false, "encryption": "Preferred", "minDialect": "2.0.2" },
-  "realms": ["CORP.EXAMPLE"],
-  "you": { "principalType": "User", "uid": 20017, "gid": 20000, "smbUserName": "ten_mxgodfhy_CXurpQqrgZ9\\alice@acme.example", "hasSmbPassword": false, "certificateCount": 0 }
+  "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
+  "nfs": { "enabled": true, "listening": true, "tls": "required", "kerberos": "allowed", "kerberosFlavors": ["krb5i", "krb5p"], "hostnames": ["warden.example"], "port": 2049 },
+  "smb": { "enabled": true, "listening": true, "accessKey": true, "password": false, "kerberos": false, "encryption": "preferred", "hostnames": ["warden.example"], "port": 445, "minDialect": "2.0.2" }
 }
 ```
 
-`host` is the first of `files.serviceHostNames`.
+The methods are those in force: the tenant's choices within what the system allows. Empty `hostnames` mean Warden's own.
 
 ### Kerberos realms: `.../kerberos-realms`
 
@@ -781,15 +781,15 @@ connect answer carry it as `smbUserName`.
 (and for existing rows by the migration, FP9.3); a tenant administrator may change them in `PUT .../users/{id}`, unique
 within the tenant (`409 UidTaken`).
 
-### Container file access (Proposed)
+### Container file access
 
-`GET` and `PUT .../containers/{containerId}/file-access`, beside the existing `.../resp-index`:
+`PUT .../containers/{containerId}/file-access`; the registry entry (`GET .../containers/{containerId}`) carries it as `fileAccess`. Beside the existing `.../resp-index`:
 
 ```json
 { "nfs": true, "smb": true, "readOnly": false }
 ```
 
-Defaults are all true except `readOnly`. Audit: `ContainerFileAccessChanged`.
+Fields left out keep their values. Defaults are all true except `readOnly`. Audit: `ContainerFileAccessUpdated`.
 
 ### Warden scope
 
@@ -801,12 +801,12 @@ Defaults are all true except `readOnly`. Audit: `ContainerFileAccessChanged`.
 | Certificates of a credential | `Credential:Update`, or the credential itself, or the user that owns it |
 | `GET .../client-certificates` | `Credential:Read` |
 | `PUT`, `DELETE .../users/{u}/smb-password` | `User:Update`, or the user itself |
-| `.../containers/{id}/file-access` | `Container:Update` to change; `Container:Read` to read |
+| `.../containers/{id}/file-access` | `Container:Update` to change; `Container:Read` to read the entry |
 
 `ProtocolEnum` gains `Nfs` and `Smb`. `AuditEventTypeEnum` gains, at its end: `FileProtocolsChanged`,
 `KerberosRealmCreated`, `KerberosRealmUpdated`, `KerberosRealmDeleted`, `KeytabUploaded`, `PrincipalMapChanged`,
 `ClientCertificateRegistered`, `ClientCertificateRevoked`, `SmbPasswordSet`, `SmbPasswordCleared`,
-`ContainerFileAccessChanged`. A data-plane denial is `AuthorizationDenied` with `protocol` Nfs or Smb, `requestType` the
+`ContainerFileAccessUpdated`. A data-plane denial is `AuthorizationDenied` with `protocol` Nfs or Smb, `requestType` the
 operation (`NFS WRITE`, `SMB SET_INFO`), and the path in the resource field.
 
 ## Warden data plane
@@ -1097,7 +1097,7 @@ Warden (`WardenTenantScope`, Python `WardenTenantScope`, JavaScript `client.tena
 | Realms | `KerberosRealms` collection plus `UploadKeytabAsync(realmId, bytes)`, `DeleteKeytabAsync(realmId)`, `TestPrincipalAsync(realmId, principal)`, `PrincipalMaps(realmId)` collection | `kerberos_realms` with `upload_keytab`, `delete_keytab`, `test_principal`, `principal_maps(realm_id)` | `kerberosRealms` with `uploadKeytab`, `deleteKeytab`, `testPrincipal`, `principalMaps(realmId)` |
 | Certificates | `Credentials.Certificates(credentialId)` collection; `ClientCertificates` list | `credentials.certificates(credential_id)`; `client_certificates` | `credentials.certificates(credentialId)`; `clientCertificates` |
 | SMB password | `Users.SetSmbPasswordAsync(userId, password)`, `Users.GenerateSmbPasswordAsync(userId)`, `Users.ClearSmbPasswordAsync(userId)` | `users.set_smb_password`, `generate_smb_password`, `clear_smb_password` | `users.setSmbPassword`, `generateSmbPassword`, `clearSmbPassword` |
-| File access | `Containers.ReadFileAccessAsync(containerId)`, `SetFileAccessAsync(containerId, request)` | `containers.read_file_access`, `set_file_access` | `containers.readFileAccess`, `setFileAccess` |
+| File access | `Containers.SetFileAccessAsync(containerId, request)`; `FileAccess` of the entry | `containers.set_file_access`; `file_access` | `containers.setFileAccess`; `fileAccess` |
 
 Rules:
 

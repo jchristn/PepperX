@@ -236,7 +236,7 @@ Add to `dashboard/warden/ROUTES.md` under Data and Govern, and to `src/warden/na
 | `access/credentials` (changed) | Access | Register certificates on a credential | Tenant admin; a credential for itself | `.../credentials/{c}/certificates` | Row menu **Client certificates**; detail shows uid and gid |
 | `access/users` (changed) | Access | Set or reset a user's SMB password | Tenant admin | `PUT` and `DELETE .../users/{u}/smb-password` | Row menu **Set SMB password**, **Clear SMB password**; columns SMB password (Set, Not set), uid (hidden) |
 | `data/connect` (changed) | Data | Connect S3, NFS, and SMB clients | Everyone | Existing S3 sources; `GET /v1.0/tenants/{t}/file-protocols/connect`; `PUT .../users/{me}/smb-password` for a user setting its own | Becomes three tabs, `data/connect/s3`, `data/connect/nfs`, `data/connect/smb`; `data/connect` opens S3, so existing links still work |
-| `data/containers` (changed) | Data | Offer a container over NFS and SMB, read-only or not | Tenant admin, container admin | `GET` and `PUT /v1.0/tenants/{t}/containers/{id}/file-access` (**Proposed**) | Detail dialog section **File access** |
+| `data/containers` (changed) | Data | Offer a container over NFS and SMB, read-only or not | Tenant admin, container admin | `GET /v1.0/tenants/{t}/containers/{id}` and `PUT .../file-access` | Detail dialog, section **Files**, under **File access** |
 | `data/containers/:container/files` (new, copied) | Data | The file browser | Operator, viewer (read) | Data plane `/fs/` routes | The node view copied, wrapped by `nodePage`; actions hidden without the permission |
 | `activity/audit` (changed) | Activity | Investigate denials | Tenant admin, auditor | `/v1.0/tenants/{t}/audit` | Protocol filter gains NFS and SMB; request type lists NFS operations and SMB commands; event types gain the ones in DX.md |
 | `system/settings` (changed) | System | Turn on Warden's NFS and SMB listeners; cap tenant methods | Global admin | `GET` and `PUT /v1.0/settings` | Cards NFS, SMB, File protocols (caps) |
@@ -738,9 +738,9 @@ listing that credential's certificates with **+ Register**. Detail shows UID and
 
 The existing page becomes the S3 tab, unchanged. NFS and SMB tabs: [Connect: commands per client](#connect-commands-per-client).
 
-### Data > Containers: File access (changed, **Proposed**)
+### Data > Containers: File access (changed)
 
-The container detail dialog gains:
+The container detail dialog gains, in its Files section (built with FP29.2; the addresses are in its How to connect section):
 
 ```text
 FILE ACCESS
@@ -768,6 +768,9 @@ Why         Role Viewer, assigned at tenant scope, grants Read only.
 Client      10.0.4.17:871     Connection opened 4 minutes ago
 Count       3 identical denials on this connection within 10 seconds
 ```
+
+The count is of the records on the page (FP29.3): identical denials within 10 seconds of the first share its row, a button shows
+each, and paging keeps counting records, since every one is stored.
 
 New event types get labels (DX.md): File protocols changed, Kerberos realm added, changed, or deleted, Keytab
 uploaded, Principal mapping changed, Client certificate registered or revoked, SMB password set or cleared.
@@ -1731,7 +1734,7 @@ i18next; counts use `_one` and `_other` (plus the forms each language needs; see
       "ClientCertificateRevoked": "Client certificate revoked",
       "SmbPasswordSet": "SMB password set",
       "SmbPasswordCleared": "SMB password cleared",
-      "ContainerFileAccessChanged": "Container file access changed"
+      "ContainerFileAccessUpdated": "Container file access changed"
     }
   },
   "errors": {
