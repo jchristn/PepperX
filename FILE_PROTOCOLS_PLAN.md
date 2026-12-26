@@ -119,7 +119,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-26; FP25.4 needs a Windows check) |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Done on branch (2026-12-26), except the FP23 check |
 | FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25) |
-| FP28 | Batch delete and zip download | FP3, FP15 | M | In progress |
+| FP28 | Batch delete and zip download | FP3, FP15 | M | Done on branch (2026-12-26) |
 | FP29 | Warden: sharing per container, and what the review changed | FP9, FP10, FP15 | M | In progress |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
@@ -1769,18 +1769,34 @@ Log:
 
 ### FP28. Batch delete and zip download
 
-Status: In progress · Depends on: FP3, FP15 · Size: M
+Status: Done on branch (fp/fp28) · Depends on: FP3, FP15 · Size: M
 
-- [ ] FP28.1 One call deletes files, links, and folders with everything in them, on the server, on REST, WebSockets, and MCP, through
+- [x] FP28.1 One call deletes files, links, and folders with everything in them, on the server, on REST, WebSockets, and MCP, through
       Warden (with its permission checks and audit), and in the three SDKs, OpenAPI, Postman, and docs. Large folders must not hold
       one long transaction or time out; progress can be read, the work can be cancelled, and it survives a restart.
-- [ ] FP28.2 Both dashboards use it in place of the walk of U12. The count, the typed name above a thousand entries, progress, and Stop stay.
-- [ ] FP28.3 Download several files or a folder as one zip, streamed, from both dashboards, with an API for it.
-- [ ] FP28.4 Tests: versioning, open files and locks, holds, name case, names that are not text, permissions through Warden, restart.
+- [x] FP28.2 Both dashboards use it in place of the walk of U12. The count, the typed name above a thousand entries, progress, and Stop stay.
+- [x] FP28.3 Download several files or a folder as one zip, streamed, from both dashboards, with an API for it.
+- [x] FP28.4 Tests: versioning, open files and locks, holds, name case, names that are not text, permissions through Warden, restart.
 
 Log:
 
 - 2026-12-26: Added by the maintainer ("make a batch backend call"; zip download chosen for 0.7.0).
+- 2026-12-26: Built on `fp/fp28`. `POST /fs/delete` (1 to 1000 entries) is always a `FileDelete` job, started on the controller that takes the
+  call, which waits 2 seconds for it: `200` when it ended, `202` while it goes on, then `GET` and `DELETE /fs/delete/{jobId}`. Names go in
+  small transactions; the cursor says where another controller goes on. What a caller sees when it is partly done, stopped, or meets a name
+  it cannot delete is in `docs/FILESYSTEM_API.md`. `POST /fs/zip` streams one Zip64 archive; what it cannot hold is in its
+  `NOT INCLUDED.txt`, and an error breaks the connection. The zip is REST only, not on WebSockets or MCP. In Warden the delete, its
+  status, and its cancel need `Object:Delete`, the zip `Object:Read`; refusals are audited, accepted deletes are in the request history
+  like single deletes.
+- 2026-12-26: Migration 47. Found while testing: a versioned delete in Durable mode left the name in its folder. It is a delete marker now,
+  and the migration repairs the names that were left.
+- 2026-12-26: Tests. `FsDelete` 34 of 34 in both modes (restart after every step, stop, renamed and replaced entries, open files, versioning, name
+  case, bytes, writers meanwhile), `FsZip`, the `FsApi` suites, `WardenFileBatch`, and `WardenAuthorization` 114 passed and 2 skipped (cases
+  that Memory mode cannot show), external clients 103 of 103, jobs and storage 61 passed and 1 skipped, dashboards 642 and 790, C# SDK 346 of 358
+  (one script case needs RESP on the test node, 11 skipped), JavaScript SDK 563 and Python SDK 592 passed. `qa/files.mjs` 69 of 69 in a browser on a Memory node, the Postman Files
+  folder 100 assertions. 102,001 names went in 251 s on a loaded machine (about 400 a second) with no call over 2 seconds.
+- 2026-12-26: Not tested: Warden's dashboard in a browser (its unit tests and Warden's API are), the file picker of Chrome with a real file, and a delete
+  on several real nodes (the takeover is tested in one process).
 
 ### FP29. Warden: sharing per container, and what the review changed
 

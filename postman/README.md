@@ -1,6 +1,6 @@
 # Postman collection
 
-681 requests covering the PepperX REST API (539, in the **REST** folder) and its S3 surface (142, in
+686 requests covering the PepperX REST API (544, in the **REST** folder) and its S3 surface (142, in
 **S3**), grouped by concern.
 Every request has `pm.test` assertions, so the whole collection runs clean in
 [Newman](https://github.com/postmanlabs/newman), and every request carries a description of the
