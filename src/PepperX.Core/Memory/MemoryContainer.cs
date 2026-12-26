@@ -548,6 +548,11 @@ namespace PepperX.Core.Memory
         #region Internal-Methods
 
         /// <summary>
+        /// Object ID of the container's root folder.
+        /// </summary>
+        internal long RootObjectId => _Model.RootObjectId;
+
+        /// <summary>
         /// A copy of the root folder's attributes that differ from the container's defaults, or null (FP3.12).
         /// </summary>
         /// <returns>The attributes, or null.</returns>

@@ -118,6 +118,12 @@ namespace PepperX.Core.Nfs
         {
             ArgumentNullException.ThrowIfNull(request);
             string source = request.Target.SourcePath;
+            if (NfsSnapshotSourceId.TryParse(source, out NfsSnapshotSourceId snapshotId))
+            {
+                NfsServedExport of = (await SnapshotAsync(request.CancellationToken).ConfigureAwait(false)).ById(snapshotId.ExportId) ?? throw new System.IO.FileNotFoundException("The export no longer exists.", source);
+                NfsSnapshotHandle handle = new NfsSnapshotHandle(of.HandleKey, snapshotId.FolderId, snapshotId.IsList ? 0UL : NfsFileHandleCodec.KeyOf(snapshotId.SnapshotId), snapshotId.NodeId);
+                return new NfsCreateFileHandleResponse(new NfsFileHandle(_Codec.EncodeSnapshot(handle)));
+            }
             if (!NfsSourceId.TryParse(source, out NfsSourceId id)) throw new ArgumentException("Source identifier '" + source + "' was not issued by this controller.");
             if (id.IsPseudo) return new NfsCreateFileHandleResponse(new NfsFileHandle(_Codec.EncodePseudo(NfsFileHandleCodec.KeyOf(source))));
             NfsExportSnapshot snapshot = await SnapshotAsync(request.CancellationToken).ConfigureAwait(false);
@@ -134,6 +140,8 @@ namespace PepperX.Core.Nfs
         public async Task<NfsResolveFileHandleResponse> ResolveAsync(NfsResolveFileHandleRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            NfsSnapshotHandle? snapshotHandle = _Codec.DecodeSnapshot(request.FileHandle.Bytes.Span);
+            if (snapshotHandle != null) return await ResolveSnapshotHandleAsync(snapshotHandle, request.CancellationToken).ConfigureAwait(false);
             if (!_Codec.TryDecode(request.FileHandle.Bytes.Span, out byte kind, out ulong key, out long objectId))
                 return new NfsResolveFileHandleResponse(new NfsFileHandleResolution(false) { IsMalformed = true });
             NfsExportSnapshot snapshot = await SnapshotAsync(request.CancellationToken).ConfigureAwait(false);

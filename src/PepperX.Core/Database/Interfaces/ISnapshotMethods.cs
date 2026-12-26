@@ -12,7 +12,7 @@ namespace PepperX.Core.Database.Interfaces
     /// Container snapshots, their schedules, and clone lineage in the metadata database (archive/SNAPSHOTS_AND_CLONES_PLAN.md SN2).
     /// A snapshot's entries hold its extents by reference, as a backup's do, so the reclaimer keeps them.
     /// </summary>
-    public interface ISnapshotMethods
+    public interface ISnapshotMethods : ISnapshotTreeMethods
     {
         /// <summary>
         /// Insert a snapshot (state <see cref="SnapshotStateEnum.Capturing"/>).

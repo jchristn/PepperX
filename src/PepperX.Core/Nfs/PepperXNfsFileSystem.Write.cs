@@ -136,6 +136,7 @@ namespace PepperX.Core.Nfs
                 RequireSameContainer(source, directory);
                 RequireWritable(directory);
                 Require(directory, NfsPermissions.Write | NfsPermissions.Execute);
+                RequireNameAllowed(request.DestinationEntryName);
                 FileLinkRequest link = new FileLinkRequest { ObjectId = source.ObjectId, TargetParentId = directory.ObjectId, TargetName = request.DestinationEntryName };
                 await _Files.LinkAsync(directory.Served.Container.Name, link, request.CancellationToken).ConfigureAwait(false);
                 NfsPathInfo info = await InfoOfObjectAsync(source.Served, source.ObjectId, request.CancellationToken).ConfigureAwait(false);
@@ -189,6 +190,7 @@ namespace PepperX.Core.Nfs
                 RequireWritable(to);
                 Require(from, NfsPermissions.Write | NfsPermissions.Execute);
                 Require(to, NfsPermissions.Write | NfsPermissions.Execute);
+                RequireNameAllowed(request.DestinationEntryName);
                 NfsObjectRecord moving = await _Files.NfsLookupAsync(from.Served.Container, from.Record.Entry, request.SourceEntryName, request.CancellationToken).ConfigureAwait(false)
                     ?? throw new FileNotFoundException("No such entry.", request.SourceEntryName);
                 RequireSticky(from, moving);
@@ -260,6 +262,7 @@ namespace PepperX.Core.Nfs
         {
             RequireWritable(directory);
             Require(directory, NfsPermissions.Write | NfsPermissions.Execute);
+            RequireNameAllowed(name);
             PosixAttributes parent = PosixOf(directory.Served, directory.Record);
             bool inheritGroup = (parent.Mode & NfsPermissions.SetGid) != 0;
             Container container = directory.Served.Container;

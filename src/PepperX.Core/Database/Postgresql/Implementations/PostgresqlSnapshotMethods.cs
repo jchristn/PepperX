@@ -29,7 +29,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     /// reclaimer keeps every extent of the container (<see cref="ExtentReferenceQueries.Referenced"/>), so nothing the capture's
     /// instant includes is destroyed before its reference exists.
     /// </summary>
-    public sealed class PostgresqlSnapshotMethods : ISnapshotMethods
+    public sealed partial class PostgresqlSnapshotMethods : ISnapshotMethods
     {
         #region Private-Members
 
@@ -582,6 +582,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     for (int j = i; j < Math.Min(entries.Count, i + 500); j++) batch.Add(entries[j]);
                     await InsertEntriesAsync(connection, tx, snapshot.Id, batch, token).ConfigureAwait(false);
                 }
+                await RegisterFoldersAsync(connection, tx, snapshot, entries, token).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
             }
             return inserted;
@@ -1140,6 +1141,8 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         if (page.Count < pageSize) break;
                     }
 
+                    // FP25: the folders as they are at the same instant, for file clients that browse the snapshot.
+                    await CaptureFoldersAsync(connection, tx, entering, snapshot, token).ConfigureAwait(false);
                     await tx.CommitAsync(token).ConfigureAwait(false);
                 }
                 finally
@@ -1333,6 +1336,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         private static async Task<List<string>> DeleteEntriesAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string snapshotId, CancellationToken token)
         {
             HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotTreeQueries.DeleteFolders, connection, tx))
+            {
+                cmd.Parameters.AddWithValue("id", snapshotId);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
             await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.DeleteEntries, connection, tx))
             {
                 cmd.Parameters.AddWithValue("id", snapshotId);

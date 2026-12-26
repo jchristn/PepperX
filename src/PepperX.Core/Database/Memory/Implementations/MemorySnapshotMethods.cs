@@ -28,7 +28,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     /// through disk storage in Durable mode. Copied bytes count against <c>MaxMemoryBytes</c>; a capture that does not fit fails
     /// instead of evicting. Everything here is lost when the process stops.
     /// </summary>
-    public sealed class MemorySnapshotMethods : ISnapshotMethods
+    public sealed partial class MemorySnapshotMethods : ISnapshotMethods
     {
         #region Public-Members
 
@@ -194,6 +194,8 @@ namespace PepperX.Core.Database.Memory.Implementations
             MemoryContainer container = _Store.GetContainer(snapshot.ContainerId) ?? throw new ContainerNotFoundException(snapshot.ContainerName);
             SnapshotCaptureResult result = new SnapshotCaptureResult();
             List<Copied> copies = new List<Copied>();
+            long rootObjectId = 0;
+            FsRootAttributes? root = null;
 
             long started = Stopwatch.GetTimestamp();
             if (!await container.Gate.EnterWriteAsync(TimeSpan.FromMilliseconds(Math.Max(1, maxStallMs)), token).ConfigureAwait(false))
@@ -204,6 +206,8 @@ namespace PepperX.Core.Database.Memory.Implementations
             try
             {
                 result.AsOfUtc = DateTime.UtcNow;
+                rootObjectId = container.RootObjectId;
+                root = container.ReadRootAttributes();
                 long nowMs = MemoryEntry.ToUnixMs(result.AsOfUtc);
                 Dictionary<string, MemoryEntry> live = new Dictionary<string, MemoryEntry>(StringComparer.Ordinal);
                 foreach (MemoryEntry entry in container.SnapshotEntries())
@@ -300,6 +304,8 @@ namespace PepperX.Core.Database.Memory.Implementations
                 if (_Snapshots.TryGetValue(snapshot.Id, out Held? held) && held.Model.State == SnapshotStateEnum.Capturing)
                 {
                     held.SetEntries(entries, locations, bytes);
+                    held.Folders = FoldersOf(rootObjectId, entries);
+                    held.Root = root;
                     kept = true;
                 }
             }
@@ -1121,6 +1127,9 @@ namespace PepperX.Core.Database.Memory.Implementations
             internal List<string> Locations = new List<string>();
             internal long ChargedBytes = 0;
             internal string? SearchCatalog = null;
+            internal Dictionary<long, string> Folders = new Dictionary<long, string>();
+            internal FsRootAttributes? Root = null;
+            private List<KeyValuePair<UInt128, BackupObjectRecord>>? _ByHash = null;
 
             internal Held(Snapshot model)
             {
@@ -1143,6 +1152,13 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Listing = listing;
                 Locations = locations;
                 ChargedBytes = chargedBytes;
+                _ByHash = null;
+            }
+
+            // Built when a file client first needs it; the entries of a snapshot never change once they are set.
+            internal List<KeyValuePair<UInt128, BackupObjectRecord>> ByHash()
+            {
+                return _ByHash ??= HashIndex(Entries);
             }
 
             internal List<string> ClearEntries()
@@ -1152,6 +1168,8 @@ namespace PepperX.Core.Database.Memory.Implementations
                 Listing = Array.Empty<BackupObjectRecord>();
                 Locations = new List<string>();
                 ChargedBytes = 0;
+                Folders = new Dictionary<long, string>();
+                _ByHash = null;
                 return drop;
             }
         }

@@ -106,6 +106,12 @@ namespace PepperX.Core.Settings
         public string? ServerName { get; set; } = null;
 
         /// <summary>
+        /// Whether shares offer the snapshots of their container as previous versions: Windows lists them on the Previous Versions
+        /// tab, and a path may hold the time of one (<c>@GMT-2026.03.07-14.30.05</c>). Live.
+        /// </summary>
+        public bool PreviousVersions { get; set; } = true;
+
+        /// <summary>
         /// Whether guest sessions are accepted at all (F9). A share also needs <c>GuestAccess</c> other than <c>None</c>.
         /// Guest sessions cannot sign or encrypt, so while this is true the controller does not require signing and does not
         /// require encryption of SMB 3 sessions; Windows 11 refuses guest access by default. Default false. Live (new connections).
@@ -366,6 +372,7 @@ namespace PepperX.Core.Settings
                 MaxDialect = MaxDialect,
                 ServerName = ServerName,
                 AllowGuest = AllowGuest,
+                PreviousVersions = PreviousVersions,
                 GuestUid = _GuestUid,
                 GuestGid = _GuestGid,
                 Accounts = accounts,
