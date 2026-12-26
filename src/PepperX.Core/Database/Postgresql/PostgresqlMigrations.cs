@@ -287,7 +287,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlLinkManifestSchema.MigrationVersion, "Hard link names in the object manifests", PostgresqlLinkManifestSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP25. A new table and an index: the folders of a snapshot, and its entries by the hash of their key.
-                new SchemaMigration(PostgresqlSnapshotTreeSchema.MigrationVersion, "Snapshots as read-only folders for file clients", PostgresqlSnapshotTreeSchema.Migration())
+                new SchemaMigration(PostgresqlSnapshotTreeSchema.MigrationVersion, "Snapshots as read-only folders for file clients", PostgresqlSnapshotTreeSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP26. A column and an index: which snapshots have a manifest that names the pieces of their files.
+                new SchemaMigration(PostgresqlSnapshotManifestSchema.MigrationVersion, "Snapshot manifests with the pieces of files", PostgresqlSnapshotManifestSchema.Migration())
             };
         }
 

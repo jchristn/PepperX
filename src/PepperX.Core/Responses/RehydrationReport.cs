@@ -47,6 +47,18 @@ namespace PepperX.Core.Responses
         public long SnapshotsRestored { get; set; } = 0;
 
         /// <summary>
+        /// Objects and versions that snapshots have in their manifests and that could not be given back to them (FILE_PROTOCOLS_PLAN.md
+        /// FP26), of the snapshots this run registered and of those an earlier run did. Each has a line in <see cref="Drift"/> with the
+        /// snapshot, the key, and the reason. A later run adds what storage has by then.
+        /// </summary>
+        public long SnapshotObjectsMissing { get; set; } = 0;
+
+        /// <summary>
+        /// Objects and versions that this run added to snapshots an earlier run had registered without them.
+        /// </summary>
+        public long SnapshotObjectsAdded { get; set; } = 0;
+
+        /// <summary>
         /// Number of database rows added.
         /// </summary>
         public long RowsAdded { get; set; } = 0;

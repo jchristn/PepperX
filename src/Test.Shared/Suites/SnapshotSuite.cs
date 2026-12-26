@@ -287,8 +287,7 @@ namespace Test.Shared.Suites
                 Check.True(stats.ContainerSnapshots.SnapshotCount >= 2, "statistics count");
             });
 
-            // FP26: fails. A snapshot's manifest does not have the pieces of a file, so a rebuild leaves the file out of the snapshot,
-            // with a line in the log and nothing in the report.
+            // FP26: a snapshot's manifest has the pieces of a file. The suite SnapshotManifests has the other forms and old manifests.
             yield return Fresh("T-SNP-14-Pieces", "FP26: a rebuild from storage brings back a snapshot's file that was a piece list", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);

@@ -679,6 +679,10 @@ namespace PepperX.Core.Services
         {
             SnapshotRegistration registration = await SnapshotService.RegisterFromManifestsAsync(_Db, _Storage, _Logging, token).ConfigureAwait(false);
             report.SnapshotsRestored += registration.Snapshots;
+            report.SnapshotObjectsMissing += registration.ObjectsMissing;
+            report.SnapshotObjectsAdded += registration.ObjectsAdded;
+            report.Drift.AddRange(registration.Missing);
+            if (registration.ObjectsMissing > registration.Missing.Count) report.Drift.Add((registration.ObjectsMissing - registration.Missing.Count) + " more object(s) missing from snapshots not listed; see the log.");
             if (registration.Failed > 0) report.Drift.Add(registration.Failed + " snapshot manifest(s) could not be registered; see the log.");
             if (registration.Extents.Count == 0) return;
 
