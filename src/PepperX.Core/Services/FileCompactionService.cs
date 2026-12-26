@@ -168,6 +168,7 @@ namespace PepperX.Core.Services
                 }
 
                 Stopwatch clock = Stopwatch.StartNew();
+                using Activity? activity = PepperXTelemetry.StartActivity("files.compact");
                 RangeChange change = new RangeChange();
                 long batchBytes = 0;
                 foreach (long[] window in windows)
@@ -181,6 +182,8 @@ namespace PepperX.Core.Services
                         batchBytes += bytes.Length;
                     }
                 }
+                activity?.SetTag("pepperx.bytes", batchBytes);
+                activity?.SetTag("pepperx.pieces", pieces.Count);
                 ContentCommitOptions options = new ContentCommitOptions { KeepIdentity = true, FailOnConflict = true, ExpectedRowId = current.Id };
                 ContentCommitResult committed;
                 try
@@ -190,7 +193,7 @@ namespace PepperX.Core.Services
                 catch (Exception ex) when (ex is ConditionalWriteConflictException || ex is ConcurrentModificationException)
                 {
                     result.Status = FileCompactionStatusEnum.Conflict;
-                    FileDataTelemetry.RecordCompaction("Conflict", 0);
+                    FileDataTelemetry.RecordCompaction(StatusLabel(result.Status), 0);
                     return result;
                 }
                 catch (ObjectNotFoundException)
@@ -206,7 +209,10 @@ namespace PepperX.Core.Services
                 int piecesBefore = pieces.Count;
                 result.PiecesAfter = committed.PieceCount;
                 Interlocked.Add(ref _BytesWritten, committed.DataBytesWritten);
-                FileDataTelemetry.RecordCompaction("Compacted", committed.DataBytesWritten);
+                FileDataTelemetry.RecordCompaction(StatusLabel(result.Status), committed.DataBytesWritten);
+                FileDataTelemetry.RecordPieces(committed.PieceCount);
+
+                activity?.Stop();
 
                 // Pace: a batch of N bytes takes at least N / rate seconds.
                 double minimumMs = batchBytes * 1000.0 / rate;
@@ -215,7 +221,7 @@ namespace PepperX.Core.Services
                 // Each pass must merge something; one that did not would only repeat itself.
                 if (committed.PieceCount >= piecesBefore) break;
             }
-            if (result.Status != FileCompactionStatusEnum.Compacted) FileDataTelemetry.RecordCompaction(result.Status.ToString(), 0);
+            if (result.Status != FileCompactionStatusEnum.Compacted) FileDataTelemetry.RecordCompaction(StatusLabel(result.Status), 0);
             else Interlocked.Increment(ref _Compactions);
             return result;
         }
@@ -251,6 +257,7 @@ namespace PepperX.Core.Services
                     }
                     catch (Exception ex)
                     {
+                        FileDataTelemetry.RecordCompaction("error", 0);
                         _Logging?.Warn(_Header + "compaction of object " + entry.Key + " failed: " + ex.Message);
                     }
                 }
@@ -407,6 +414,20 @@ namespace PepperX.Core.Services
                     }
                 }
             });
+        }
+
+        // The label of pepperx.files.compactions.
+        private static string StatusLabel(FileCompactionStatusEnum status)
+        {
+            switch (status)
+            {
+                case FileCompactionStatusEnum.Compacted: return "ok";
+                case FileCompactionStatusEnum.Conflict: return "conflict";
+                case FileCompactionStatusEnum.NotNeeded: return "not_needed";
+                case FileCompactionStatusEnum.Gone: return "gone";
+                case FileCompactionStatusEnum.Disabled: return "disabled";
+                default: return "error";
+            }
         }
 
         #endregion

@@ -303,6 +303,9 @@ namespace PepperX.Core.Services
         private async Task<ContentCommitResult> CommitAsync(Container container, string key, long objectId, ContentCommitOptions options, RangeChange change, CancellationToken token)
         {
             long inlineMax = Math.Min(_FilesSettings.InlineMaxBytes, Settings.FilesSettings.MaxInlineBytes);
+            // Whose bytes these are, for the write amplification metric: the compactor's, the file data path's (which names the
+            // object, not the key), or an object protocol's.
+            string source = options.KeepIdentity ? _SourceCompaction : objectId > 0 ? _SourceFile : _SourceObject;
             WrittenSpans? written = null;
             Dictionary<string, Extent> materialized = new Dictionary<string, Extent>(StringComparer.Ordinal);
             bool committed = false;
@@ -354,10 +357,10 @@ namespace PepperX.Core.Services
                     {
                         // FP2.1: all of a commit's new bytes go to one data extent, cut into pieces of at most the piece size.
                         if (written == null && change.Spans.Count > 0)
-                            written = await WriteSpansAsync(container, key, current?.ObjectId ?? 0, change, container.PieceBytes, token).ConfigureAwait(false);
+                            written = await WriteSpansAsync(container, key, current?.ObjectId ?? 0, change, container.PieceBytes, source, token).ConfigureAwait(false);
                         List<ContentPiece> pieces = change.Replace
                             ? new List<ContentPiece>()
-                            : await BasePiecesAsync(container, current, materialized, token).ConfigureAwait(false);
+                            : await BasePiecesAsync(container, current, materialized, source, token).ConfigureAwait(false);
                         pieces = ApplyChange(pieces, change, newSize, appendBase, written);
                         row.ContentForm = ContentFormEnum.Pieces;
                         row.CommitPieces = pieces;
@@ -698,7 +701,7 @@ namespace PepperX.Core.Services
             }
         }
 
-        private async Task<List<ContentPiece>> BasePiecesAsync(Container container, Extent? current, Dictionary<string, Extent> materialized, CancellationToken token)
+        private async Task<List<ContentPiece>> BasePiecesAsync(Container container, Extent? current, Dictionary<string, Extent> materialized, string source, CancellationToken token)
         {
             List<ContentPiece> pieces = new List<ContentPiece>();
             if (current == null || current.SizeBytes == 0) return pieces;
@@ -712,7 +715,7 @@ namespace PepperX.Core.Services
                     Extent? data;
                     if (!materialized.TryGetValue(current.Id, out data))
                     {
-                        data = await WriteDataExtentAsync(container, current.Key, current.ObjectId, 0, current.InlineContent ?? Array.Empty<byte>(), token).ConfigureAwait(false);
+                        data = await WriteDataExtentAsync(container, current.Key, current.ObjectId, 0, current.InlineContent ?? Array.Empty<byte>(), source, token).ConfigureAwait(false);
                         materialized[current.Id] = data;
                     }
                     pieces.Add(PieceOf(data, 0));
@@ -740,10 +743,10 @@ namespace PepperX.Core.Services
             await AbandonWriteAsync(data.State == ExtentStateEnum.Pending, data.Id, data.StorageLocation).ConfigureAwait(false);
         }
 
-        private Task<Extent> WriteDataExtentAsync(Container container, string key, long objectId, long objectOffset, byte[] bytes, CancellationToken token)
+        private Task<Extent> WriteDataExtentAsync(Container container, string key, long objectId, long objectOffset, byte[] bytes, string source, CancellationToken token)
         {
             uint crc = PepperX.Core.S3.Crc32c.HashToUInt32(bytes);
-            return WriteDataStreamAsync(container, key, objectId, objectOffset, () => new MemoryStream(bytes, false), crc, IdGenerator.GenerateExtentId(), token);
+            return WriteDataStreamAsync(container, key, objectId, objectOffset, () => new MemoryStream(bytes, false), crc, IdGenerator.GenerateExtentId(), source, token);
         }
 
         /// <summary>
@@ -751,7 +754,7 @@ namespace PepperX.Core.Services
         /// on multiples of the piece size in the object (the compactor's windows), except in an append, whose offsets are not
         /// known until the commit.
         /// </summary>
-        private async Task<WrittenSpans> WriteSpansAsync(Container container, string key, long objectId, RangeChange change, int pieceBytes, CancellationToken token)
+        private async Task<WrittenSpans> WriteSpansAsync(Container container, string key, long objectId, RangeChange change, int pieceBytes, string source, CancellationToken token)
         {
             string extentId = IdGenerator.GenerateExtentId();
             List<List<ContentPiece>> perSpan = new List<List<ContentPiece>>(change.Spans.Count);
@@ -788,7 +791,7 @@ namespace PepperX.Core.Services
                 extentOffset += span.Length;
             }
 
-            Extent data = await WriteDataStreamAsync(container, key, objectId, change.Append ? 0 : change.Spans[0].Offset, () => new MemoryPartsStream(parts), null, extentId, token).ConfigureAwait(false);
+            Extent data = await WriteDataStreamAsync(container, key, objectId, change.Append ? 0 : change.Spans[0].Offset, () => new MemoryPartsStream(parts), null, extentId, source, token).ConfigureAwait(false);
             foreach (List<ContentPiece> pieces in perSpan)
             {
                 foreach (ContentPiece piece in pieces)
@@ -800,7 +803,7 @@ namespace PepperX.Core.Services
             return new WrittenSpans(data, perSpan);
         }
 
-        private async Task<Extent> WriteDataStreamAsync(Container container, string key, long objectId, long objectOffset, Func<Stream> open, uint? crc, string extentId, CancellationToken token)
+        private async Task<Extent> WriteDataStreamAsync(Container container, string key, long objectId, long objectOffset, Func<Stream> open, uint? crc, string extentId, string source, CancellationToken token)
         {
             ExtentHeader header = new ExtentHeader
             {
@@ -821,9 +824,9 @@ namespace PepperX.Core.Services
             try
             {
                 ExtentWriteResult result;
-                using (Stream source = open())
+                using (Stream bytes = open())
                 {
-                    result = await _Storage.WriteAsync(header, source, token).ConfigureAwait(false);
+                    result = await _Storage.WriteAsync(header, bytes, token).ConfigureAwait(false);
                 }
                 location = result.Location;
                 Extent data = new Extent
@@ -843,7 +846,7 @@ namespace PepperX.Core.Services
                 };
                 data.CommitCrc32c = crc;
                 data.CommitObjectOffset = objectOffset;
-                FileDataTelemetry.RecordExtentWrite(result.SizeBytes);
+                FileDataTelemetry.RecordExtentWrite(source, result.SizeBytes);
                 return data;
             }
             catch (Exception)

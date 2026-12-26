@@ -95,6 +95,10 @@ namespace PepperX.Warden.Server.Services
                     radiant.Sources.AddActivitySource(WardenTelemetry.SourceName);
                     radiant.Sources.AddMeter("Watson");
                     radiant.Sources.AddActivitySource("Watson");
+                    radiant.Sources.AddMeter(OpenNFS.Telemetry.OpenNfsTelemetryNames.ServerMeterName);
+                    radiant.Sources.AddActivitySource(OpenNFS.Telemetry.OpenNfsTelemetryNames.ServerActivitySourceName);
+                    radiant.Sources.AddMeter(OpenCIFS.Protocol.OpenCifsTelemetryNames.ServerMeterName);
+                    radiant.Sources.AddActivitySource(OpenCIFS.Protocol.OpenCifsTelemetryNames.ServerActivitySourceName);
                     RadiantHost host = RadiantHost.Start(radiant);
 
                     // Attach before the first line below, so the startup line itself is exported.

@@ -42,6 +42,11 @@ namespace PepperX.Server.Analytics
         public McpProtocolHandler? Mcp { get; set; } = null;
 
         /// <summary>
+        /// The NFS listener, or null.
+        /// </summary>
+        public PepperX.Core.Nfs.NfsFrontend? Nfs { get; set; } = null;
+
+        /// <summary>
         /// The SMB listener, or null when SMB is off.
         /// </summary>
         public PepperX.Core.Smb.SmbFrontend? Smb { get; set; } = null;
@@ -279,6 +284,7 @@ namespace PepperX.Server.Analytics
                 result[AnalyticsProtocolEnum.McpHttp] = Mcp.HttpSessionCount;
                 result[AnalyticsProtocolEnum.McpTcp] = Mcp.TcpClientCount;
             }
+            if (Nfs != null) result[AnalyticsProtocolEnum.Nfs] = Nfs.ActiveConnectionCount;
             if (Smb != null) result[AnalyticsProtocolEnum.Smb] = Smb.ActiveConnectionCount;
             return result;
         }

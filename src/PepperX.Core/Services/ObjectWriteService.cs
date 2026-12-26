@@ -56,6 +56,11 @@ namespace PepperX.Core.Services
 
         #region Private-Members
 
+        // Labels of pepperx.files.extent_bytes.
+        private const string _SourceFile = "file";
+        private const string _SourceCompaction = "compaction";
+        private const string _SourceObject = "object";
+
         // Each attempt lost means another write to the same key succeeded.
         private const int _MetadataAttempts = 20;
         private readonly PepperXSerializer _Serializer = new PepperXSerializer();

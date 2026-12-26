@@ -16,6 +16,9 @@ namespace PepperX.Core.Nfs
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
+    using PepperX.Core.FileState;
+    using PepperX.Core.Exceptions;
     using SyslogLogging;
 
     /// <summary>
@@ -117,6 +120,20 @@ namespace PepperX.Core.Nfs
 
         #endregion
 
+        #region Internal-Methods
+
+        // An operation that reaches only the state store (OPEN, LOCK, ...), recorded by NfsStateRecorder. The container is known
+        // when the file key is one of ours and an export serves it.
+        internal void RecordState(string operation, int status, long start, string? fileKey, Activity? span, Exception? error)
+        {
+            string? container = null;
+            FileStateObjectReference? file = fileKey != null ? NfsFrontend.ResolveStateFileKey(fileKey) : null;
+            if (file != null) container = _Snapshot?.ContainerNameOf(file.ContainerId);
+            RecordRequest(operation, status, start, 0, 0, container, null, span, error);
+        }
+
+        #endregion
+
         #region Private-Methods
 
         private bool EnforceModeBits
@@ -133,6 +150,8 @@ namespace PepperX.Core.Nfs
             long start = Stopwatch.GetTimestamp();
             NfsRequestScope scope = new NfsRequestScope();
             int status = _OkStatus;
+            Exception? error = null;
+            Activity? span = caller != null ? FileOperationTelemetry.Start(FileOperationTelemetry.Nfs, operation) : null;
             try
             {
                 return await body(scope).ConfigureAwait(false);
@@ -141,24 +160,30 @@ namespace PepperX.Core.Nfs
             {
                 Exception? translated = NfsErrors.Translate(ex);
                 Exception thrown = translated ?? ex;
-                status = StatusOf(thrown);
+                status = ex is PepperXException px ? px.StatusCode : StatusOf(thrown);
+                error = ex;
                 if (translated != null) throw translated;
                 throw;
             }
             finally
             {
-                NfsRequestRecorder? recorder = Recorder;
-                if (recorder != null && caller != null)
-                {
-                    try
-                    {
-                        recorder(operation, status, start, Stopwatch.GetTimestamp(), scope.BytesIn, scope.BytesOut, scope.Container, ClientOf(caller)?.ToString());
-                    }
-                    catch (Exception ex) when (!(ex is OutOfMemoryException))
-                    {
-                        _Logging?.Debug(_Header + "analytics record failed: " + ex.Message);
-                    }
-                }
+                if (caller != null) RecordRequest(operation, status, start, scope.BytesIn, scope.BytesOut, scope.Container, ClientOf(caller)?.ToString(), span, error);
+            }
+        }
+
+        private void RecordRequest(string operation, int status, long start, long bytesIn, long bytesOut, string? container, string? client, Activity? span, Exception? error)
+        {
+            long end = Stopwatch.GetTimestamp();
+            FileOperationTelemetry.Record(FileOperationTelemetry.Nfs, operation, status, Stopwatch.GetElapsedTime(start, end), span, error);
+            NfsRequestRecorder? recorder = Recorder;
+            if (recorder == null) return;
+            try
+            {
+                recorder(operation, status, start, end, bytesIn, bytesOut, container, client);
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
+            {
+                _Logging?.Debug(_Header + "analytics record failed: " + ex.Message);
             }
         }
 

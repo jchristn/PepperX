@@ -248,9 +248,10 @@ The node refuses to start in these cases:
 ## Analytics and telemetry
 
 - **Analytics:** NFS requests appear in analytics as protocol `Nfs`, with one operation per NFS procedure
-  (`READ`, `WRITE`, `COMMIT`, `LOOKUP`, `READDIR`, `CREATE`, `MKDIR`, `REMOVE`, `RENAME`, `SETATTR`, and so on). Locks are
-  not recorded as operations. Each carries its status, bytes in
-  and out, container, and client address.
+  (`READ`, `WRITE`, `COMMIT`, `LOOKUP`, `READDIR`, `CREATE`, `MKDIR`, `REMOVE`, `RENAME`, `SETATTR`, and so on), and `OPEN`, `CLOSE`,
+  `LOCK`, `LOCKT`, and `LOCKU` for the state operations (the lock manager's for NFSv3). Each carries its status, bytes in
+  and out, and container; all but the state operations also carry the client address. Open connections are in the `Connections`
+  gauge.
 - **OpenTelemetry:** OpenNFS's meter and activity source, `OpenNFS.Server`, are exported with PepperX's own (see
   [TELEMETRY.md](TELEMETRY.md)).
 

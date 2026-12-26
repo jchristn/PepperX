@@ -985,7 +985,7 @@ kept `Audit.RetentionDays` (365). They are read and deleted through `/v1.0/tenan
 system administrators, `/v1.0/audit` ([WARDEN_REST_API.md](WARDEN_REST_API.md#audit)).
 
 **Request history** answers "what traffic came in". Every management request and every proxied HTTP request is
-recorded, with tenant and principal where known. A RESP or MCP over TCP connection is one entry, not one per command,
+recorded, with tenant and principal where known. A RESP, MCP over TCP, NFS, or SMB connection is one entry, not one per command,
 because a row per RESP command would make the history table the bottleneck, and so is an accepted WebSocket upgrade.
 Such a connection entry's duration is how long the connection was open, so the summary counts it but leaves it out of
 the average latency (`totalConnections`, [WARDEN_REST_API.md](WARDEN_REST_API.md#request-history)). Health and readiness probes
@@ -1017,7 +1017,7 @@ only its own tenant, and only system administrators may name another tenant with
 **Metrics and traces** answer "how is it running". Warden emits the five counters `AUTHENTICATION.md` names
 (`auth_requests_total`, `session_events_total`, `rbac_mutations_total`, `authz_requests_total`, `authz_denials_total`)
 and its own `warden_*` instruments (requests, stage durations, rewrite errors, backend and shared-state calls, cache
-events, connections, containers, and reconcile findings), from a meter and an activity source both named
+events, connections, containers, reconcile findings, and NFS and SMB operations), from a meter and an activity source both named
 `PepperX.Warden`. The S3 data plane adds the S3 outcome counters a controller keeps (see S3 outcomes in
 [TELEMETRY.md](TELEMETRY.md)), seen from the proxy: `warden_s3_requests_total` (`operation`, `status_class` with
 `not_modified` for a `304`, `auth`), `warden_s3_conditional_requests_total` (`operation`, `outcome`),
@@ -1027,7 +1027,10 @@ before forwarding, or `node` for an ACL header or `AES256` the controller refuse
 `warden_s3_chunk_signatures_total` (`operation`, `outcome`: `verified` when every chunk and trailer signature of a
 signed streaming upload verified as Warden forwarded it, `failed` when it refused one with `403 SignatureDoesNotMatch`;
 S19.3). The span of a forwarded conditional or checksummed request carries
-`warden.s3.condition`, `warden.s3.checksum.algorithm`, and `warden.s3.checksum.outcome`. Labels never include tenant
+`warden.s3.condition`, `warden.s3.checksum.algorithm`, and `warden.s3.checksum.outcome`. `warden_file_operation_duration_seconds`
+(`protocol`, `operation`, `outcome`) times NFS and SMB operations, and the meters and spans of OpenNFS and OpenCIFS are exported
+with Warden's own ([WARDEN_NFS.md](WARDEN_NFS.md#audit-history-and-telemetry),
+[WARDEN_SMB.md](WARDEN_SMB.md#audit-history-and-telemetry)). Labels never include tenant
 IDs, principal IDs, container names, keys, or addresses. Export is over
 OTLP to `Telemetry.OtlpEndpoint`, with `service=warden` on every signal, and is off until an endpoint is set and
 `EnableMetrics`, `EnableTracing`, or `EnableLogs` is true. With `EnableLogs`, every line Warden logs at or above

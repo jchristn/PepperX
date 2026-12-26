@@ -59,6 +59,12 @@ namespace PepperX.Warden.Core.Telemetry
         public const string RequestDurationSeconds = "warden_request_duration_seconds";
 
         /// <summary>
+        /// Duration in seconds of NFS and SMB operations, from Warden's receipt to its answer. Labels: <c>protocol</c>,
+        /// <c>operation</c> (a fixed set per protocol), <c>outcome</c>.
+        /// </summary>
+        public const string FileOperationDurationSeconds = "warden_file_operation_duration_seconds";
+
+        /// <summary>
         /// Name rewrite failures. Label: <c>protocol</c>.
         /// </summary>
         public const string RewriteErrorsTotal = "warden_rewrite_errors_total";
@@ -94,7 +100,7 @@ namespace PepperX.Warden.Core.Telemetry
         public const string HistoryDroppedTotal = "warden_history_dropped_total";
 
         /// <summary>
-        /// Open long-lived connections (RESP, WebSocket, MCP over TCP). Label: <c>protocol</c>.
+        /// Open long-lived connections (RESP, WebSocket, MCP over TCP, NFS, SMB). Label: <c>protocol</c>.
         /// </summary>
         public const string Connections = "warden_connections";
 
@@ -169,6 +175,15 @@ namespace PepperX.Warden.Core.Telemetry
             RequestDurationSeconds,
             "s",
             "Per-stage request duration.",
+            tags: null,
+            advice: new InstrumentAdvice<double>
+            {
+                HistogramBucketBoundaries = new double[] { 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10, 30, 60, 300 }
+            });
+        private static readonly Histogram<double> _FileDuration = Meter.CreateHistogram<double>(
+            FileOperationDurationSeconds,
+            "s",
+            "NFS and SMB operation duration through Warden.",
             tags: null,
             advice: new InstrumentAdvice<double>
             {
@@ -283,6 +298,27 @@ namespace PepperX.Warden.Core.Telemetry
             try
             {
                 _StageDuration.Record(seconds < 0 ? 0 : seconds, new KeyValuePair<string, object?>("protocol", Label(protocol)), new KeyValuePair<string, object?>("stage", Label(stage)));
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        /// <summary>
+        /// Record a finished NFS or SMB operation.
+        /// </summary>
+        /// <param name="protocol">Protocol.</param>
+        /// <param name="operation">Operation from the protocol's fixed set.</param>
+        /// <param name="outcome">Outcome.</param>
+        /// <param name="seconds">Duration in seconds; negative values are recorded as 0.</param>
+        public static void RecordFileOperation(ProtocolEnum protocol, string operation, RequestOutcomeEnum outcome, double seconds)
+        {
+            try
+            {
+                _FileDuration.Record(seconds < 0 ? 0 : seconds,
+                    new KeyValuePair<string, object?>("protocol", Label(protocol)),
+                    new KeyValuePair<string, object?>("operation", Bounded(operation)),
+                    new KeyValuePair<string, object?>("outcome", Label(outcome)));
             }
             catch (Exception)
             {
@@ -461,6 +497,28 @@ namespace PepperX.Warden.Core.Telemetry
             try
             {
                 return ActivitySource.StartActivity(StageSpanPrefix + stage.ToString(), ActivityKind.Internal);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Start the span of an NFS or SMB operation, named <c>{protocol} {operation}</c>.
+        /// </summary>
+        /// <param name="protocol">Protocol.</param>
+        /// <param name="operation">Operation from the protocol's fixed set.</param>
+        /// <returns>The span, or null when nothing listens. Dispose it to end it.</returns>
+        public static Activity? StartFileOperation(ProtocolEnum protocol, string operation)
+        {
+            if (!ActivitySource.HasListeners()) return null;
+            try
+            {
+                Activity? activity = ActivitySource.StartActivity(Label(protocol) + " " + Bounded(operation), ActivityKind.Internal);
+                activity?.SetTag("warden.protocol", Label(protocol));
+                activity?.SetTag("warden.operation", operation);
+                return activity;
             }
             catch (Exception)
             {
