@@ -122,7 +122,8 @@
     "storageRebalance": "重新平衡",
     "fileProtocols": "文件协议",
     "jobs": "作业",
-    "shares": "共享"
+    "shares": "共享",
+    "fileHolds": "打开的文件和锁"
   },
   "auth": {
     "restoring": "正在恢复你的会话",
@@ -557,7 +558,8 @@
       "kerberosPrincipalUnmapped": "已取消映射 Kerberos 主体",
       "posixIdsChanged": "已更改 POSIX ID",
       "smbPasswordSet": "已设置 SMB 密码",
-      "smbPasswordRemoved": "已移除 SMB 密码"
+      "smbPasswordRemoved": "已移除 SMB 密码",
+      "fileHoldsReleased": "已释放打开的文件或锁"
     },
     "fileAuthMode": {
       "off": "关闭",
@@ -1052,7 +1054,7 @@
     "groups": {
       "start": "首页汇总流量和最近的拒绝记录。设置向导会引导你创建第一个租户、用户、凭据和容器。",
       "data": "所选租户的 PepperX 页面，经由 Warden 的数据平面访问。“数据”以标签页汇集容器、对象、上传、搜索、查询、容器注册表、备份和快照；“分析”以图表展示流量。",
-      "govern": "有哪些主体，以及各自可以做什么。“租户”包含租户和账户；“访问控制”包含用户、凭据、角色、权限、分配和有效权限；“活动”包含请求历史、审计记录和会话。",
+      "govern": "有哪些主体，以及各自可以做什么。“租户”包含租户和账户；“访问控制”包含用户、凭据、角色、权限、分配和有效权限；“活动”包含请求历史、审计记录、会话，以及打开的文件和锁。",
       "system": "Warden 后面的集群（控制器、存储节点以及数据是否安全）、单个控制器的容量、客户端连接和设置、Warden 本身，以及一个可直接调用 API 的浏览器。"
     },
     "finishTitle": "导览结束",
@@ -1726,5 +1728,8 @@
       "listenerOff": "租户已开启 {{protocol}}，但 Warden 的 {{protocol}} 监听器已关闭；在系统管理员开启之前无法连接。",
       "unknown": "只有租户管理员可以查看 {{protocol}} 是否已开启。连接前请先询问管理员。"
     }
+  },
+  "fileHolds": {
+    "noNode": "没有控制器响应。请重试。"
   }
 }

@@ -43,6 +43,10 @@ SMB through Warden (FP10): the same page turns SMB on, with access keys, SMB pas
 for SMB 3. "SMB password" on a user sets or removes the password SMB clients use with the user's ID; it is never shown.
 Data > Connect has an SMB card with commands for Windows, macOS, Linux, and smbclient, for the methods the tenant allows.
 
+Open files and locks (FP16.6): Activity > Open files and locks lists what NFS and SMB clients hold in the active tenant's
+containers, for tenant administrators, and releases what a client that is gone still holds. The list and the dialog are
+the node dashboard's (`src/components/files/FileHolds.jsx`, see `PARITY.md`), over Warden's management API.
+
 Storage (ST18, ST24): system administrators get Cluster (controllers and storage nodes) and Storage (overview, volumes,
 policies, jobs, rebalance), the PepperX pages through Warden's data plane. Storage > Policies also publishes a protection
 policy to no tenant, to all, or to chosen ones. Whoever may update a container chooses its protection on Data > Containers,

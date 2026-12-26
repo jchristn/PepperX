@@ -89,7 +89,7 @@ deleted and why (they stay selected).
 **Related pages are tabs, not sidebar entries.** The sidebar has eight entries: Home, Data, Analytics,
 API Explorer, Cluster, Storage, File sharing, and Controller. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
 Query, Backups, and Snapshots; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; File sharing
-(`/files/<tab>`) holds NFS exports, SMB shares, SMB accounts, and Renamed keys; Controller
+(`/files/<tab>`) holds NFS exports, SMB shares, SMB accounts, Open files and locks, and Renamed keys; Controller
 (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own URL
 (`SectionTabs.jsx`), so back, forward, and bookmarks land on it; the section URL opens the first tab. The
 old top-level URLs (`/containers`, `/containers/:container`, `/capacity`, `/settings#analytics-settings`,
@@ -422,6 +422,17 @@ built and where it differs from the design.
   the listener settings. A block must work when it is pasted as it is; `qa/mount.mjs` pastes them into a real client.
 
 Strings live under `files.*`, `permissions.*`, and `filesSettings.*`.
+
+## Open files and locks
+
+File sharing > Open files and locks (`FileHoldsView`, `/files/open-files`): what NFS and SMB clients have open and the byte
+ranges they lock (`GET /v1.0/admin/files/holds`), filtered by `?kind=`, `?protocol=`, and `?container=`. Release takes one,
+or everything a client holds, away from a client that is gone (`POST .../holds/release`). The dialog says that nothing
+checks that it is gone and what the client notices, and then shows what was released, is pending, or failed. SMB clients
+before 2.1 share an ID of zeros, so theirs are released one by one.
+
+`components/files/FileHolds.jsx`, `ReleaseHoldsDialog.jsx`, and `utils/fileHolds.js` are the same files in Warden's
+dashboard. Strings live under `fileHolds.*`.
 
 ## Snapshots, clones, and lineage
 

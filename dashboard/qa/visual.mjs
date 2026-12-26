@@ -67,6 +67,7 @@ const ROUTES = [
   ['nfs-exports', '/files/exports'],
   ['smb-shares', '/files/shares'],
   ['smb-accounts', '/files/accounts'],
+  ['open-files', '/files/open-files'],
   ['key-renames', '/files/key-renames'],
   ['node', '/node'],
   ['capacity', '/node/capacity'],

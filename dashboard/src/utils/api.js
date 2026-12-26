@@ -7,6 +7,7 @@
  */
 
 import { encodeBase64, keyBody, keyQuery, resolveKey } from './keys.js';
+import { toFileHold, toReleaseResult } from './fileHolds.js';
 import { REST_USER_METADATA_PREFIX } from './objectAttributes.js';
 
 export { keyQuery };
@@ -1461,6 +1462,22 @@ export default class ApiClient {
   setSmbAccountPassword(name, { password, generate = false } = {}) {
     const body = generate ? { Generate: true } : { Password: password };
     return this._request('PUT', `/v1.0/admin/smb/accounts/${encodeURIComponent(name)}/password`, { body });
+  }
+
+  // ----------------------------------------------------- open files and locks
+
+  /**
+   * One page of what NFS and SMB clients hold, the oldest first (FP16.6): `GET /v1.0/admin/files/holds`. `kind` is `Open`
+   * or `Lock`, `protocol` is `Nfs` or `Smb`, and `container` is a container name.
+   */
+  async listFileHolds({ kind, protocol, clientId, container, pageSize = 25, skip = 0 } = {}) {
+    const page = toPage(await this._request('GET', `/v1.0/admin/files/holds${buildQuery({ kind, protocol, clientId, container, maxResults: pageSize, skip: skip || undefined })}`));
+    return { ...page, items: page.items.map(toFileHold) };
+  }
+
+  /** Release one (`{ Id }`) or everything a client holds (`{ ClientId }`), with an optional `Reason`. Takes up to about 10 s. */
+  async releaseFileHolds(request) {
+    return toReleaseResult(await this._request('POST', '/v1.0/admin/files/holds/release', { body: request }));
   }
 
   // ----------------------------------------------------------------- admin

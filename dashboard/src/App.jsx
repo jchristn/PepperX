@@ -24,6 +24,7 @@ import ConnectView from '@views/ConnectView.jsx';
 import ContainerLineageView from '@views/ContainerLineageView.jsx';
 import ContainerSnapshotsView from '@views/ContainerSnapshotsView.jsx';
 import ContainersView from '@views/ContainersView.jsx';
+import FileHoldsView from '@views/FileHoldsView.jsx';
 import FilesView from '@views/FilesView.jsx';
 import HomeView from '@views/HomeView.jsx';
 import JobsView from '@views/JobsView.jsx';
@@ -116,6 +117,7 @@ export default function App() {
             <Route path="exports" element={<NfsExportsView />} />
             <Route path="shares" element={<SmbSharesView />} />
             <Route path="accounts" element={<SmbAccountsView />} />
+            <Route path="open-files" element={<FileHoldsView />} />
             <Route path="key-renames" element={<KeyRenamesView />} />
             <Route path="*" element={<Navigate to={tabPath('files', SECTIONS.files.tabs[0].id)} replace />} />
           </Route>

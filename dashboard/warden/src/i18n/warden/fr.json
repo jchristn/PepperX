@@ -122,7 +122,8 @@
     "storageRebalance": "Rééquilibrage",
     "fileProtocols": "Protocoles de fichiers",
     "jobs": "Tâches",
-    "shares": "Partages"
+    "shares": "Partages",
+    "fileHolds": "Fichiers ouverts et verrous"
   },
   "auth": {
     "restoring": "Restauration de votre session",
@@ -557,7 +558,8 @@
       "kerberosPrincipalUnmapped": "Association de principal Kerberos retirée",
       "posixIdsChanged": "ID POSIX modifiés",
       "smbPasswordSet": "Mot de passe SMB défini",
-      "smbPasswordRemoved": "Mot de passe SMB supprimé"
+      "smbPasswordRemoved": "Mot de passe SMB supprimé",
+      "fileHoldsReleased": "Fichiers ouverts ou verrous libérés"
     },
     "fileAuthMode": {
       "off": "Désactivé",
@@ -1052,7 +1054,7 @@
     "groups": {
       "start": "L'accueil résume le trafic et les refus récents. L'assistant de configuration guide la création d'un premier locataire, utilisateur, identifiant et conteneur.",
       "data": "Les pages PepperX du locataire sélectionné, via le plan de données de Warden. Données regroupe en onglets les conteneurs, les objets, les téléversements, la recherche, les requêtes, le registre des conteneurs, les sauvegardes et les instantanés ; Analytique trace le trafic.",
-      "govern": "Qui existe et ce que chacun peut faire. Locataires regroupe les locataires et les comptes ; Accès regroupe les utilisateurs, les identifiants, les rôles, les permissions, les attributions et les permissions effectives ; Activité regroupe l'historique des requêtes, l'audit et les sessions.",
+      "govern": "Qui existe et ce que chacun peut faire. Locataires regroupe les locataires et les comptes ; Accès regroupe les utilisateurs, les identifiants, les rôles, les permissions, les attributions et les permissions effectives ; Activité regroupe l'historique des requêtes, l'audit, les sessions, et les fichiers ouverts et verrous.",
       "system": "Le cluster derrière Warden (ses contrôleurs, ses nœuds de stockage et si les données sont en sécurité), la capacité, les connexions des clients et les paramètres d'un contrôleur, Warden lui-même et un explorateur pour appeler l'API directement."
     },
     "finishTitle": "Fin de la visite",
@@ -1726,5 +1728,8 @@
       "listenerOff": "Le locataire a activé {{protocol}}, mais l'écouteur {{protocol}} de Warden est désactivé : personne ne peut se connecter tant qu'un administrateur système ne l'a pas activé.",
       "unknown": "Seuls les administrateurs du locataire voient si {{protocol}} est activé. Demandez-leur avant de vous connecter."
     }
+  },
+  "fileHolds": {
+    "noNode": "Aucun contrôleur n'a répondu. Réessayez."
   }
 }
