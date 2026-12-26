@@ -123,9 +123,21 @@ namespace PepperX.Core.Smb
         }
 
         /// <summary>
-        /// The OpenCIFS instance ID of this controller's SMB server in the shared state store.
+        /// The OpenCIFS instance ID of this controller's SMB server in the shared state store. It changes when the listener starts
+        /// again because its instance lease lapsed.
         /// </summary>
-        public string InstanceId { get; }
+        public string InstanceId { get; private set; }
+
+        /// <summary>
+        /// Times the listener started again because its instance lease lapsed while it ran.
+        /// </summary>
+        public int LapsedRestarts
+        {
+            get
+            {
+                return Volatile.Read(ref _LapsedRestarts);
+            }
+        }
 
         /// <summary>
         /// Shares the listener serves now.
@@ -153,6 +165,8 @@ namespace PepperX.Core.Smb
         private const int _InstanceSuffixLength = 8;
         private const int _RefreshesPerLease = 3;
         private static readonly TimeSpan _LostConnectionWait = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan _FirstRestartDelay = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan _LongestRestartDelay = TimeSpan.FromSeconds(15);
 
         private readonly FileStateService _State;
         private readonly LoggingModule? _Logging;
@@ -162,6 +176,11 @@ namespace PepperX.Core.Smb
         private readonly ConcurrentDictionary<long, SmbOpenFile> _OpenFiles = new ConcurrentDictionary<long, SmbOpenFile>();
         private readonly ConcurrentDictionary<string, DateTime> _LastTouch = new ConcurrentDictionary<string, DateTime>(StringComparer.Ordinal);
         private readonly SemaphoreSlim _RefreshGate = new SemaphoreSlim(1, 1);
+        // Held while the listener is replaced or stopped.
+        private readonly SemaphoreSlim _ListenGate = new SemaphoreSlim(1, 1);
+        private readonly CancellationTokenSource _Ending = new CancellationTokenSource();
+        private readonly string _InstanceNode;
+        private int _LapsedRestarts = 0;
         private OpenCifsDirectTcpServer? _Server = null;
         private SmbServerInternals? _Internals = null;
         private SmbChangeNotifier? _Notifier = null;
@@ -200,7 +219,8 @@ namespace PepperX.Core.Smb
             if (String.IsNullOrEmpty(nodeId)) throw new ArgumentNullException(nameof(nodeId));
             _Logging = logging;
             // A restart registers a new instance, so the state of the previous one is released when its lease lapses.
-            InstanceId = _InstancePrefix + nodeId.Replace(':', '-') + "-" + Guid.NewGuid().ToString("N").Substring(0, _InstanceSuffixLength);
+            _InstanceNode = nodeId.Replace(':', '-');
+            InstanceId = NewInstanceId();
             _Resolver = new SmbCredentialResolver(this);
             _Store = new SeverableCifsStateStore(state.Smb) { LockRecorded = RecordLock };
         }
@@ -240,24 +260,7 @@ namespace PepperX.Core.Smb
             if (!smb.Validate(out string? invalid)) throw new InvalidOperationException(invalid);
             await RefreshAsync(token).ConfigureAwait(false);
 
-            OpenCifsServerOptions options = CreateOptions();
-            OpenCifsServerSharedState sharedState = new OpenCifsServerSharedState(options);
-            SmbServerInternals internals = new SmbServerInternals(sharedState, new OpenCifsServerHost(options, sharedState));
-            string? missing = internals.Probe();
-            if (missing != null) _Logging?.Warn(_Header + "this OpenCIFS version cannot report changes made outside SMB to clients that watch folders (CHANGE_NOTIFY): " + missing);
-            _Internals = internals;
-            _Server = new OpenCifsDirectTcpServer(options, sharedState, CreateHost, ex => _Logging?.Warn(_Header + "connection failed: " + ex.Message));
-            _Stop = new CancellationTokenSource();
-            _RunTask = _Server.RunAsync(_Stop.Token);
-            if (_RunTask.IsFaulted)
-            {
-                Exception failure = _RunTask.Exception?.GetBaseException() ?? new InvalidOperationException("The SMB listener did not start.");
-                _Server = null;
-                _RunTask = null;
-                throw new InvalidOperationException("SMB could not listen on " + smb.Hostname + ":" + smb.Port + ": " + failure.Message, failure);
-            }
-
-            if (Events != null && internals.Available) _Notifier = new SmbChangeNotifier(this, internals, Events, _Logging, Liveness);
+            Listen();
 
             TimeSpan interval = TimeSpan.FromTicks(Math.Max(TimeSpan.TicksPerSecond, _State.InstanceLease.Ticks / _RefreshesPerLease));
             _Live = Liveness?.Register("smb.refresh", "Loads the SMB shares and accounts again.", interval);
@@ -472,6 +475,12 @@ namespace PepperX.Core.Smb
 
         #region Private-Methods
 
+        private static NtStatus? BeginCreate(OpenCifsServerCreateContext context)
+        {
+            CifsStateFlow.Begin();
+            return null;
+        }
+
         private OpenCifsServerOptions CreateOptions()
         {
             SmbSettings smb = Settings.Smb;
@@ -496,8 +505,31 @@ namespace PepperX.Core.Smb
                 SharedStateStore = _Store,
                 InstanceId = InstanceId,
                 InstanceLeaseDuration = _State.InstanceLease,
+                // The store refuses opens that conflict with NFS opens in the flow of the CREATE.
+                RequestCallbacks = new OpenCifsServerRequestCallbacks { CreateCallback = BeginCreate, IoctlCallback = OnIoctl },
                 DiagnosticLogger = message => _Logging?.Debug(_Header + message)
             };
+        }
+
+        // FP25: OpenCIFS answers FSCTL_SRV_ENUMERATE_SNAPSHOTS with none, but asks here first. It has checked that the session has
+        // the file open. The callback is not async; the answer is one indexed query, and is kept for a second.
+        private OpenCifsServerIoctlCallbackResult? OnIoctl(OpenCifsServerIoctlContext context)
+        {
+            if (!SmbPreviousVersions.IsEnumeration(context) || !Settings.Smb.PreviousVersions) return null;
+            foreach (SmbFileSystem fileSystem in _FileSystems.Values)
+            {
+                if (!String.Equals(fileSystem.Share.Name, context.ShareName, StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    uint room = context.Request.MaxOutputResponse;
+                    return Task.Run(() => fileSystem.EnumerateVersionsAsync(room, CancellationToken.None)).GetAwaiter().GetResult();
+                }
+                catch (OpenCifsFileSystemException ex)
+                {
+                    return new OpenCifsServerIoctlCallbackResult { Status = ex.Status };
+                }
+            }
+            return null;
         }
 
         // One host per connection, with the shares and live settings of now.
@@ -510,6 +542,108 @@ namespace PepperX.Core.Smb
                 host.RegisterShare(new OpenCifsServerShare(fileSystem.Share.Name, fileSystem, new SmbShareAuthorizer(this, fileSystem)));
             }
             return host;
+        }
+
+        private string NewInstanceId()
+        {
+            return _InstancePrefix + _InstanceNode + "-" + Guid.NewGuid().ToString("N").Substring(0, _InstanceSuffixLength);
+        }
+
+        private void Listen()
+        {
+            OpenCifsServerOptions options = CreateOptions();
+            OpenCifsServerSharedState sharedState = new OpenCifsServerSharedState(options);
+            SmbServerInternals internals = new SmbServerInternals(sharedState, new OpenCifsServerHost(options, sharedState));
+            string? missing = internals.Probe();
+            if (missing != null) _Logging?.Warn(_Header + "this OpenCIFS version cannot report changes made outside SMB to clients that watch folders (CHANGE_NOTIFY): " + missing);
+            _Internals = internals;
+            _Server = new OpenCifsDirectTcpServer(options, sharedState, CreateHost, ex => _Logging?.Warn(_Header + "connection failed: " + ex.Message));
+            _Stop = new CancellationTokenSource();
+            _RunTask = _Server.RunAsync(_Stop.Token);
+            if (_RunTask.IsFaulted)
+            {
+                Exception failure = _RunTask.Exception?.GetBaseException() ?? new InvalidOperationException("The SMB listener did not start.");
+                _Server = null;
+                _RunTask = null;
+                _Stop.Dispose();
+                _Stop = null;
+                throw new InvalidOperationException("SMB could not listen on " + Settings.Smb.Hostname + ":" + Settings.Smb.Port + ": " + failure.Message, failure);
+            }
+
+            if (Events != null && internals.Available) _Notifier = new SmbChangeNotifier(this, internals, Events, _Logging, Liveness);
+            // OpenCIFS ends every connection when the instance lease lapses, and goes on accepting new ones that it ends at once
+            // (L13): only a new server serves clients again.
+            sharedState.FencedToken.Register(() => _ = Task.Run(() => RestartLapsedAsync(sharedState)));
+        }
+
+        private async Task UnlistenAsync(bool crash)
+        {
+            Interlocked.Exchange(ref _Notifier, null)?.Dispose();
+            CancellationTokenSource? stop = Interlocked.Exchange(ref _Stop, null);
+            Task? run = _RunTask;
+            if (stop == null) return;
+            stop.Cancel();
+            if (run != null)
+            {
+                try
+                {
+                    await run.ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is OperationCanceledException || crash)
+                {
+                }
+            }
+            stop.Dispose();
+            _RunTask = null;
+            _Server = null;
+        }
+
+        private async Task RestartLapsedAsync(OpenCifsServerSharedState lapsed)
+        {
+            bool held = false;
+            try
+            {
+                await _ListenGate.WaitAsync(_Ending.Token).ConfigureAwait(false);
+                held = true;
+                if (_Server == null || !ReferenceEquals(_Server.SharedState, lapsed)) return;
+                _Logging?.Warn(_Header + "the lease of SMB instance " + InstanceId + " lapsed, so its opens and locks were released; every SMB connection is closed and the listener starts again");
+                try
+                {
+                    await UnlistenAsync(false).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException)
+                {
+                    _Logging?.Warn(_Header + "stopping the lapsed SMB listener: " + ex.Message);
+                }
+
+                TimeSpan delay = _FirstRestartDelay;
+                while (true)
+                {
+                    _Ending.Token.ThrowIfCancellationRequested();
+                    InstanceId = NewInstanceId();
+                    try
+                    {
+                        Listen();
+                        break;
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        _Logging?.Warn(_Header + ex.Message + "; next try in " + delay.TotalSeconds + " seconds");
+                    }
+                    await Task.Delay(delay, _Ending.Token).ConfigureAwait(false);
+                    delay = delay * 2 < _LongestRestartDelay ? delay * 2 : _LongestRestartDelay;
+                }
+                Interlocked.Increment(ref _LapsedRestarts);
+                _Logging?.Info(_Header + "SMB listening again as instance " + InstanceId);
+            }
+            catch (OperationCanceledException)
+            {
+                // The frontend stops.
+            }
+            finally
+            {
+                if (held) _ListenGate.Release();
+            }
         }
 
         private async Task<int> CountAccountsAsync(CancellationToken token)
@@ -548,26 +682,18 @@ namespace PepperX.Core.Smb
         {
             Timer? timer = Interlocked.Exchange(ref _RefreshTimer, null);
             timer?.Dispose();
-            Interlocked.Exchange(ref _Notifier, null)?.Dispose();
             _Live?.Dispose();
             if (crash) _Store.Sever();
-            CancellationTokenSource? stop = Interlocked.Exchange(ref _Stop, null);
-            Task? run = _RunTask;
-            if (stop == null) return;
-            stop.Cancel();
-            if (run != null)
+            _Ending.Cancel();
+            await _ListenGate.WaitAsync().ConfigureAwait(false);
+            try
             {
-                try
-                {
-                    await run.ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is OperationCanceledException || crash)
-                {
-                }
+                await UnlistenAsync(crash).ConfigureAwait(false);
             }
-            stop.Dispose();
-            _RunTask = null;
-            _Server = null;
+            finally
+            {
+                _ListenGate.Release();
+            }
             foreach (SmbFileSystem fileSystem in _FileSystems.Values) fileSystem.Revoked = true;
             _FileSystems.Clear();
             _Logging?.Info(_Header + (crash ? "SMB listener aborted" : "SMB listener stopped"));

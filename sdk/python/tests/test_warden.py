@@ -952,6 +952,8 @@ NFS_SETTINGS: dict[str, Any] = {
             "attributeCacheMs": 1000,
             "nodeTimeoutMs": 30000,
             "nodeConnections": 64,
+            "lockClientTimeoutSeconds": 600,
+            "snapshotDirectory": False,
             "proxyProtocol": {"enabled": False, "trustedProxies": [], "headerTimeoutMs": 5000},
         }
     },
@@ -986,6 +988,7 @@ def test_files_and_nfs_settings() -> None:
     assert isinstance(nfs, WardenNfsListenerSettings)
     assert nfs.enabled and nfs.server_hostnames == ["nfs.example"] and nfs.port == 2049 and nfs.rpc_bind_port == 111
     assert nfs.enable_v42 and nfs.pem_certificate_file is None and nfs.max_io_bytes == 1048576
+    assert nfs.lock_client_timeout_seconds == 600 and nfs.snapshot_directory is False
     assert isinstance(nfs.proxy_protocol, WardenProxyProtocolSettings) and nfs.proxy_protocol.header_timeout_ms == 5000
     result = client.update_nfs_settings(
         WardenNfsListenerSettings(port=12049, proxy_protocol=WardenProxyProtocolSettings(enabled=True))

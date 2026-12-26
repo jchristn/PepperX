@@ -50,6 +50,11 @@ namespace PepperX.Core.Responses
         public bool AllowGuest { get; set; } = false;
 
         /// <summary>
+        /// <c>Smb.PreviousVersions</c>.
+        /// </summary>
+        public bool PreviousVersions { get; set; } = true;
+
+        /// <summary>
         /// <c>Smb.GuestUid</c>.
         /// </summary>
         public long GuestUid { get; set; } = SmbSettings.DefaultNobodyId;
@@ -109,6 +114,7 @@ namespace PepperX.Core.Responses
                 ServerName = smb.ServerName,
                 EffectiveServerName = smb.EffectiveServerName(),
                 AllowGuest = smb.AllowGuest,
+                PreviousVersions = smb.PreviousVersions,
                 GuestUid = smb.GuestUid,
                 GuestGid = smb.GuestGid,
                 MinAccountPasswordLength = smb.MinAccountPasswordLength,

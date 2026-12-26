@@ -6,13 +6,14 @@
  * tab left shows no strip: the page's own header names it. On a narrow screen the strip scrolls sideways and the
  * active tab is scrolled into view.
  *
- * `tabs` is `[{ key, to, label }]`, already filtered to the tabs the caller may open.
+ * `tabs` is `[{ key, to, label, end }]`, already filtered to the tabs the caller may open; `end` makes a tab active on
+ * its own URL only, not on the pages under it. `className` adds a class to the strip (`is-sub` for a page's own tabs).
  */
 
 import React, { useEffect, useRef } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 
-export default function SectionTabs({ label, tabs }) {
+export default function SectionTabs({ label, tabs, className = '' }) {
   const listRef = useRef(null);
   const location = useLocation();
 
@@ -23,10 +24,10 @@ export default function SectionTabs({ label, tabs }) {
 
   if (tabs.length < 2) return null;
   return (
-    <nav className="section-tabs" aria-label={label}>
+    <nav className={`section-tabs${className ? ` ${className}` : ''}`} aria-label={label}>
       <div className="section-tabs-list" ref={listRef}>
         {tabs.map((tab) => (
-          <NavLink key={tab.key} to={tab.to} className={({ isActive }) => `section-tab${isActive ? ' is-active' : ''}`} data-tab={tab.key}>
+          <NavLink key={tab.key} to={tab.to} end={Boolean(tab.end)} className={({ isActive }) => `section-tab${isActive ? ' is-active' : ''}`} data-tab={tab.key}>
             {tab.label}
           </NavLink>
         ))}

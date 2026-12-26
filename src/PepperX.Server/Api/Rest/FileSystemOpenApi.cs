@@ -51,6 +51,10 @@ namespace PepperX.Server.Api.Rest
             AdminOpenApi.Add(s, typeof(FileLinkRequest), "Give a file another name.", new { ObjectId = 4711, TargetPath = "latest.csv" });
             AdminOpenApi.Add(s, typeof(FileWriteResult), "A write (PUT /fs/objects/{id}/data).", new { ObjectId = 4711, Offset = 0, BytesWritten = 4096, SizeBytes = 1048576, Committed = false, WriteVerifier = "node-a-1765000000", ChangeCounter = 7, VersionId = "null" });
             AdminOpenApi.Add(s, typeof(FileCommitResponse), "A commit (POST /fs/objects/{id}/commit).", new { ObjectId = 4711, Committed = true, WriteVerifier = "node-a-1765000000", ChangeCounter = 8, VersionId = "null", SizeBytes = 1048576 });
+            object old = new { NodeId = "9f2c4be01d7a5566b3a90c1d22e84f170003", Name = "q1.csv", NameBase64 = (string?)null, Path = "reports/2026/q1.csv", Kind = "File", ObjectId = 4711, Attributes = new { SizeBytes = 1048576, SymlinkTarget = (string?)null, ValueType = (string?)null, Mode = "0644", Uid = 1000, Gid = 1000, ModifiedUtc = "2026-12-01T10:05:00Z", LinkCount = 1 } };
+            AdminOpenApi.Add(s, typeof(SnapshotFile), "A file or folder as a snapshot holds it (GET /snapshots/{snapshot}/fs/entry).", old);
+            AdminOpenApi.Add(s, typeof(SnapshotFileList), "A page of a folder of a snapshot (GET /snapshots/{snapshot}/fs/entries).", new { SnapshotId = "snp_mz1m2b3c_Hq7Wn4KxR2d", NodeId = "9f2c4be01d7a5566b3a90c1d22e84f170002", Path = "reports/2026", MaxResults = 100, ContinuationToken = (string?)null, EndOfResults = true, Objects = new object[] { old } });
+            AdminOpenApi.Add(s, typeof(FolderSnapshot), "A snapshot that holds a live folder (GET /fs/objects/{id}/snapshots).", new { SnapshotId = "snp_mz1m2b3c_Hq7Wn4KxR2d", Name = "before-migration", AsOfUtc = "2026-12-20T10:00:00.000000Z", ExpiresUtc = (string?)null, Path = "reports/2026" });
             AdminOpenApi.Add(s, typeof(FileStateClientRequest), "A protocol client record (internal).", null);
             AdminOpenApi.Add(s, typeof(FileStateClient), "A registered protocol client (internal).", null);
             AdminOpenApi.Add(s, typeof(FileLockRequest), "A byte-range lock request; Length 0 locks to the end of the file (internal).", null);
@@ -59,6 +63,17 @@ namespace PepperX.Server.Api.Rest
             AdminOpenApi.Add(s, typeof(FileOpen), "A recorded open (internal).", null);
             AdminOpenApi.Add(s, typeof(FileGrantRequest), "A delegation request (internal).", null);
             AdminOpenApi.Add(s, typeof(FileGrant), "A granted delegation (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileStateInstanceRequest), "Registration of a server outside the cluster (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileStateGrace), "The NFS grace period (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileStateInstance), "A registered server outside the cluster (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileStateRange), "A byte range of a lock (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileNfsLockOwner), "The owner of an NFS or NLM lock (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileNfsStateRequest), "An operation on the NFS state (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileNfsStateResult), "Answer to an operation on the NFS state (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileSmbOpen), "An SMB open (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileSmbLock), "An SMB lock (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileSmbStateRequest), "An operation on the SMB state of a file (internal).", null);
+            AdminOpenApi.Add(s, typeof(FileSmbStateResult), "Answer to an operation on the SMB state of a file (internal).", null);
         }
 
         /// <summary>

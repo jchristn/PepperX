@@ -15,6 +15,7 @@ and each tenant (`nfs.enabled`, the tenant administrator).
 - [Roles](#roles)
 - [Owners and mode bits](#owners-and-mode-bits)
 - [Locks](#locks)
+- [Snapshots](#snapshots)
 - [Audit, history, and telemetry](#audit-history-and-telemetry)
 - [Settings](#settings)
 - [Known gaps](#known-gaps)
@@ -64,6 +65,14 @@ filehandle copied to another connection carries no rights.
 
 The export is the tenant's container name. Mounting `/` over NFSv4 lists the containers the caller may read.
 
+The dashboard's **Data > Connect** page fills these commands in for a container. First make a certificate on the client, and
+register what it prints on a credential (**Access > Credentials**, then Client certificates on its row). The credential needs
+a role that reads the container:
+
+```bash
+sudo mkdir -p /etc/pki/nfs && sudo openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj "/CN=$(hostname)" -addext "extendedKeyUsage=clientAuth" -keyout /etc/pki/nfs/client.key -out /etc/pki/nfs/client.pem && sudo chmod 600 /etc/pki/nfs/client.key && sudo cat /etc/pki/nfs/client.pem
+```
+
 On Linux, RPC-with-TLS needs a kernel with `xprtsec=` (6.5 or later) and `tlshd` from ktls-utils:
 
 ```ini
@@ -95,6 +104,7 @@ Every operation is authorized against the container, and a refusal is audited wi
 | WRITE, COMMIT, SETATTR, RENAME, LOCK | `Object:Update` |
 | REMOVE, RMDIR, a RENAME onto an existing name | `Object:Delete` |
 | LOCKT, LOCKU, NLM TEST, UNLOCK, and CANCEL | `Object:Read` |
+| Anything in `.snapshot` | The above, and `Snapshot:Read` |
 
 An application on a client may see a write succeed and the refusal later: the kernel sends the data on `fsync` or
 `close`, and that call returns the error.
@@ -111,6 +121,37 @@ exclusive, needs `Object:Update`, because it can hold up writers. Testing and re
 
 An NLM caller that may not lock gets `NLM4_FAILED`, which Linux reports as `ENOLCK`.
 
+The nodes hold every lock and open. They hold between any number of Wardens, SMB through Warden, and NFS and SMB on the nodes,
+and all of these share the nodes' lease (`Files.LockLeaseSeconds`) and grace period (`Nfs.GracePeriodSeconds`).
+
+- **A node stops.** Nothing is lost. Warden goes on with another node.
+- **No node answers.** Opens and locks wait or are refused, never granted. Closing and unlocking succeed, and Warden tells the
+  nodes when they are back. A client that waits longer than the lease loses what it held.
+- **Warden restarts.** Clients reclaim their opens and locks in the grace period. During it nobody, on any server of the
+  cluster, gets a new lock. A Warden knows itself by host name and NFS port: keep both across a restart, for example with a
+  fixed container host name.
+- **Warden does not come back.** Its clients' locks are released after the lease, the nodes' next janitor run
+  (`Cluster.JanitorIntervalSeconds`), and a grace period.
+- **Warden starts without a node.** It starts, and NFS starts listening when a node answers.
+
+Every open, lock, unlock, and close costs one request to a node and one database commit, where it was a memory lookup before:
+milliseconds, not fractions of one. NFS reads and writes do not ask, except in a grace period.
+
+NFSv4 clients have a lease. NFSv3 clients do not, so Warden releases a v3 client's locks when:
+
+- its credential or user is disabled, or loses `Object:Update` on the container (within about 10 seconds);
+- it restarts and asks for a lock again;
+- it makes no call for `lockClientTimeoutSeconds`, and its host then does not answer three probes of TCP port 111. A refused
+  connection is an answer. A host that never answered a probe, such as one whose firewall drops them, keeps its locks.
+
+## Snapshots
+
+Every folder has a hidden `.snapshot` with the container's snapshots, as on a node ([NFS.md](NFS.md#snapshots)). Warden checks the
+live folder first, as for any call, and then `Snapshot:Read` on the container. A caller without it is refused, and the refusal
+is audited: NFSv3 clients see `EACCES`, NFSv4 clients `ENOENT`, because OpenNFS answers a refused lookup as a missing name there. Of the built-in roles, `TenantAdmin` and `ContainerAdmin` have it; give others a custom role.
+
+A deleted snapshot answers `ESTALE` within about two seconds. Locking a file in a snapshot needs `Object:Update`, as on a live file.
+
 ## Audit, history, and telemetry
 
 - Refused calls and mounts are audited with `protocol` `Nfs`.
@@ -121,6 +162,8 @@ An NLM caller that may not lock gets `NLM4_FAILED`, which Linux reports as `ENOL
   outcome, `warden_request_duration_seconds` for the stages `authenticate`, `authorize`, and `backend`, and the connection gauge,
   which counts connections that called in the last 5 minutes. Calls to nodes count under the surface `nfs`. A permission answered
   from the cache is not timed as `authorize`.
+- `OPEN`, `CLOSE`, `LOCK`, `LOCKT`, and `LOCKU` are counted once here and once on the node that holds the state. A call that no
+  node answered is a `backend_error`. A lock the role does not allow is `denied` here and does not reach a node.
 - Each operation has a span `nfs <OPERATION>` that holds its node calls. It names no file, tenant, or user.
 - `PepperX.Warden - Protocols` in Grafana shows all of this. [TELEMETRY.md](TELEMETRY.md#nfs-and-smb) has the metrics of the nodes.
 
@@ -146,6 +189,8 @@ Settings are under `dataPlane.nfs` in `warden.json` and take effect at the next 
 | `attributeCacheMs` | | 0 to 10000, 1000 |
 | `nodeTimeoutMs` | | 1000 to 300000, 30000 |
 | `nodeConnections` | | 1 to 1024, 64 |
+| `lockClientTimeoutSeconds` | | 0 (never), or 30 to 86400; 600 |
+| `snapshotDirectory` | | true: a hidden `.snapshot` in every folder |
 | `proxyProtocol` | | off |
 
 `files.allowedNfsMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS`) caps what tenants may enable.
@@ -157,11 +202,12 @@ Warden logs a warning, keeps trying, and a change shows after at most `attribute
 
 ## Known gaps
 
-- **Locks and opens are kept per Warden.** Clients on two Wardens do not see each other's locks, nor those of NFS or SMB
-  clients on a node, and locks are lost when a Warden restarts. Run one Warden for NFS, or send every client of a
-  container to the same one, where locks matter.
-- **NLM locks have no lease.** A v3 client that dies, or loses its access, while it holds a lock keeps it until Warden
-  restarts.
+- **NFSv3 clients are not told that Warden restarted** (there is no status monitor, NSM), so a v3 client does not reclaim its
+  locks by itself and loses them when the grace period ends. Use NFSv4 where locks must outlive a restart.
+- **A waiting NFSv3 lock is not called back** when it becomes free. The client asks again, after up to 30 seconds on Linux.
+- **NFSv4 locks of a client that lost its access** stay until the client's lease ends or it unlocks.
+- **Two NFSv4 clients that give the same name** are one client to OpenNFS 0.3.1, whatever their certificates: the second ends the
+  first one's opens and locks. It gets no access to them. Give hosts distinct names.
 - **Kerberos** tickets need OpenNFS 0.4.0.
 - The OpenNFS 0.3.1 gaps in [NFS.md](NFS.md#known-gaps) (special files, NFSv3 owners, ACCESS, EPERM, space) apply here too.
 

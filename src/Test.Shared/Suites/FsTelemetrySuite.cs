@@ -315,6 +315,11 @@ namespace Test.Shared.Suites
             Check.Equal(1.0, capture.Sum("pepperx.files.conflicts", "pepperx.protocol", "nfs", "pepperx.kind", "share"), "a share conflict");
             Check.Equal(1.0, Count(capture, "nfs", "OPEN", "ok"), "one OPEN");
             Check.Equal(1.0, Count(capture, "nfs", "OPEN", "client_error"), "one refused OPEN");
+            Check.False((await recorder.CheckOpenAsync(new NfsStateOpen("o3", file, "c2", "owner2", "n1", 2, 0), NfsStateConflictScope.AllInstances, now, ct).ConfigureAwait(false)).Succeeded, "a check of a write open is refused");
+            Check.True((await recorder.CheckOpenAsync(new NfsStateOpen("o3", file, "c2", "owner2", "n1", 1, 0), NfsStateConflictScope.AllInstances, now, ct).ConfigureAwait(false)).Succeeded, "one of a read open passes");
+            Check.Equal(2.0, Count(capture, "nfs", "OPEN", "client_error"), "a refused check is a refused OPEN");
+            Check.Equal(1.0, Count(capture, "nfs", "OPEN", "ok"), "one that passes is recorded when the open is added");
+            Check.Equal(2.0, capture.Sum("pepperx.files.conflicts", "pepperx.protocol", "nfs", "pepperx.kind", "share"), "and a conflict");
             await recorder.RemoveOpenAsync("o1", ct).ConfigureAwait(false);
             Check.Equal(1.0, Count(capture, "nfs", "CLOSE", "ok"), "one CLOSE");
 

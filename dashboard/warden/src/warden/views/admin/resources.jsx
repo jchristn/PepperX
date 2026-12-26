@@ -474,6 +474,12 @@ export const credentialsConfig = {
   rowActions: (item, ctx) => [
     effectiveAction(ctx, 'Credential', item),
     {
+      // FP15.3: the SMB commands with this access key filled in.
+      key: 'connectSmb',
+      label: ctx.t('warden.actions.connectSmb'),
+      onClick: () => ctx.navigate(`${pathFor('connect')}?accessKey=${encodeURIComponent(item.accessKey)}`),
+    },
+    {
       // FP9.2: the certificates an NFS client presents over mutual TLS to act as this credential.
       key: 'certificates',
       label: ctx.t('warden.actions.clientCertificates'),

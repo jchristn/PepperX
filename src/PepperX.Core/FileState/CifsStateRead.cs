@@ -21,14 +21,26 @@ namespace PepperX.Core.FileState
         /// </summary>
         internal OpenCifsSharedFileState Live { get; }
 
+        /// <summary>
+        /// Who marked the file for deletion through a server outside the cluster, or null.
+        /// </summary>
+        internal string? DeleteBy { get; }
+
+        /// <summary>
+        /// NFS clients hold locks on the file, or may reclaim some.
+        /// </summary>
+        internal bool HasForeign { get; }
+
         #endregion
 
         #region Constructors-and-Factories
 
-        internal CifsStateRead(OpenCifsSharedFileState state, OpenCifsSharedFileState live)
+        internal CifsStateRead(OpenCifsSharedFileState state, OpenCifsSharedFileState live, string? deleteBy, bool hasForeign)
         {
             State = state ?? throw new ArgumentNullException(nameof(state));
             Live = live ?? throw new ArgumentNullException(nameof(live));
+            DeleteBy = deleteBy;
+            HasForeign = hasForeign;
         }
 
         #endregion

@@ -461,7 +461,7 @@ describe('Warden file protocols (FP9)', () => {
     const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
     expect((await client.getFilesSettings()).allowedSmbMethods).toEqual(['password']);
     expect(await client.getSmbSettings()).toEqual({
-      enabled: true, hostname: '*', serverHostnames: [], port: 1445, minDialect: '3.0', maxDialect: '3.1.1', maxConnections: 1024, nodeTimeoutMs: 30000, nodeConnections: 64,
+      enabled: true, hostname: '*', serverHostnames: [], port: 1445, minDialect: '3.0', maxDialect: '3.1.1', maxConnections: 1024, nodeTimeoutMs: 30000, nodeConnections: 64, previousVersions: true,
     });
     const result = await client.updateSmbSettings({ minDialect: '3.1.1', port: undefined });
     expect(result.restartRequired).toEqual(['DataPlane.Smb.MinDialect']);
@@ -628,7 +628,7 @@ describe('Warden file protocols (FP9)', () => {
       r.method === 'GET'
         ? json(200, {
             files: { allowedNfsMethods: ['kerberos'], enforceModeBits: true, posixIdFirst: 200000, posixIdLast: 300000 },
-            dataPlane: { nfs: { enabled: true, serverHostnames: ['nfs.example'], port: 3049, rpcBindPort: 0, enableV3: false, pemCertificateFile: '/etc/cert.pem', proxyProtocol: { enabled: true, trustedProxies: ['10.0.0.1'] } } },
+            dataPlane: { nfs: { enabled: true, serverHostnames: ['nfs.example'], port: 3049, rpcBindPort: 0, enableV3: false, snapshotDirectory: false, pemCertificateFile: '/etc/cert.pem', proxyProtocol: { enabled: true, trustedProxies: ['10.0.0.1'] } } },
           })
         : json(200, { settings: {}, appliedLive: ['Files.EnforceModeBits'], restartRequired: ['DataPlane.Nfs.Port'], warnings: [], persisted: true }),
     );
@@ -639,6 +639,7 @@ describe('Warden file protocols (FP9)', () => {
     expect(nfs.port).toBe(3049);
     expect(nfs.rpcBindPort).toBe(0);
     expect(nfs.enableV3).toBe(false);
+    expect(nfs.snapshotDirectory).toBe(false);
     expect(nfs.enableV42).toBe(true);
     expect(nfs.mountPort).toBe(20048);
     expect(nfs.pemCertificateFile).toBe('/etc/cert.pem');
@@ -646,8 +647,8 @@ describe('Warden file protocols (FP9)', () => {
     expect(nfs.proxyProtocol).toEqual({ enabled: true, trustedProxies: ['10.0.0.1'], headerTimeoutMs: 5000 });
     expect(toFilesSettings({})).toEqual({ allowedNfsMethods: ['tls', 'kerberos'], allowedSmbMethods: ['accessKey', 'password'], enforceModeBits: false, posixIdFirst: 100000, posixIdLast: 2147483646 });
     const defaults = toNfsSettings({});
-    expect([defaults.enabled, defaults.hostname, defaults.port, defaults.lockManagerPort, defaults.maxConnections, defaults.maxIoBytes, defaults.attributeCacheMs, defaults.nodeTimeoutMs, defaults.nodeConnections]).toEqual([
-      false, '*', 2049, 32803, 1024, 1048576, 1000, 30000, 64,
+    expect([defaults.enabled, defaults.hostname, defaults.port, defaults.lockManagerPort, defaults.maxConnections, defaults.maxIoBytes, defaults.attributeCacheMs, defaults.nodeTimeoutMs, defaults.nodeConnections, defaults.lockClientTimeoutSeconds, defaults.snapshotDirectory]).toEqual([
+      false, '*', 2049, 32803, 1024, 1048576, 1000, 30000, 64, 600, true,
     ]);
     await client.updateFilesSettings({ enforceModeBits: true });
     const result = await client.updateNfsSettings({ port: 3049, serverHostnames: ['nfs.example'], proxyProtocol: { enabled: false } });

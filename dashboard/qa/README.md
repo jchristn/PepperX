@@ -1,6 +1,6 @@
 # Dashboard QA scripts
 
-Four Playwright sweeps that catch regressions unit tests cannot: layout that breaks at a particular
+Playwright scripts that catch regressions unit tests cannot: layout that breaks at a particular
 width, a theme that renders unreadable text, a locale whose longer strings overflow their container,
 and console errors that only appear against a live server.
 
@@ -146,6 +146,45 @@ LAN address in `PEPPERX_DOWNLOAD_BASES` to cover plain http on a non-loopback ho
 ```bash
 node qa/downloads.mjs ./qa-output-dl
 ```
+
+## files.mjs
+
+The Files tab against a running node. It makes two containers of its own and deletes them. It checks that names with
+spaces at the ends, Unicode, quotes, HTML, `%`, `{{ }}`, and backslashes are shown as stored, and that rename and delete
+act on exactly the chosen one, by reading the folder back over REST after each. Also upload with each answer to a taken
+name, folder upload, download (bytes compared), move, a folder that is not empty, a folder of 450 files (page by page),
+permissions, the empty and missing states, and three widths in both themes.
+
+```bash
+PEPPERX_DASHBOARD=http://127.0.0.1:3000 PEPPERX_ENDPOINT=http://127.0.0.1:8000 node qa/files.mjs ./qa-output-files
+```
+
+## mount.mjs
+
+From nothing to a mounted share with the dashboard alone: it creates a container, an NFS export, an SMB account, and a
+share, then pastes the Linux commands of the Connect page into a terminal in a client container, for every NFS version,
+the `/etc/fstab` line, and SMB. It writes and reads a file over each. The head of the script says what the node and the
+client container need. It removes what it made.
+
+```bash
+PEPPERX_DASHBOARD=http://127.0.0.1:3000 PEPPERX_ENDPOINT=http://px-node:8000 \
+  PEPPERX_QA_RESOLVE=px-node:8000=127.0.0.1:8000 PEPPERX_QA_CLIENT=px-client node qa/mount.mjs ./qa-output-mount
+```
+
+## files-pages.mjs
+
+The Files tab, its dialogs, and the pages that share a container: six languages at 1280 and 768 px, accessibility with
+axe-core (WCAG A and AA) in both themes, a journey with the keyboard alone, and the loading and error states. It needs
+`npm install --no-save playwright axe-core`, takes the variables of `files.mjs`, and also runs through Warden.
+
+```bash
+PEPPERX_DASHBOARD=http://127.0.0.1:3000 PEPPERX_ENDPOINT=http://127.0.0.1:8000 node qa/files-pages.mjs ./qa-output-files
+```
+
+## Files through Warden
+
+`files.mjs` and `files-pages.mjs` run the same checks against the Warden dashboard. `warden/qa/tenant.mjs` makes a tenant with an administrator and
+writes the signed-in session, which `PEPPERX_QA_SESSION` names; see `warden/qa/README.md`.
 
 Every script writes screenshots plus a report into the output directory. Review the screenshots
 even when the report is clean: they catch what assertions cannot, like a chart with colliding axis

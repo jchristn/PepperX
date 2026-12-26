@@ -1,8 +1,8 @@
 /**
  * Commands for connecting to an SMB share from Windows, macOS, and Linux (design/files/UX.md U4, U5, "Node: SMB card").
  * Every command is built from the controller's own SMB listener settings, so the port is right, and none ever holds a
- * secret: Windows prompts for the password (`*`), macOS asks for it, and Linux reads it from a credentials file the
- * operator fills in.
+ * secret: Windows prompts for the password (`*`), macOS asks for it, and Linux reads it from a credentials file,
+ * which a command that asks for the password writes.
  *
  * Pure so the exact text is testable; the Connect page fills in the host, port, share, and account.
  */
@@ -43,7 +43,8 @@ export function cifsVersion(maxDialect) {
 /**
  * Every command for one share. `account` is the account name, or null for guest. `encryptionRequired` adds `seal` on
  * Linux. Returns `{ windows, macos, linux }`: Windows `{ command, explorer }` (no command for a guest), macOS
- * `{ finder, terminal }`, Linux `{ mount, credentials, chmod, credentialsPath }` (credentials only for an account).
+ * `{ finder, terminal }`, Linux `{ credentials, mount }`: `credentials` asks for the password and writes the file that
+ * `mount` reads, so it is run first (null for a guest). Nothing here holds the password.
  */
 export function smbCommands({ host = 'localhost', port = DEFAULT_SMB_PORT, share = 'SHARE', account = null, encryptionRequired = false, maxDialect = '3.1.1' } = {}) {
   const customPort = Number(port) !== DEFAULT_SMB_PORT;
@@ -70,14 +71,17 @@ export function smbCommands({ host = 'localhost', port = DEFAULT_SMB_PORT, share
     'uid=$(id -u)',
     'gid=$(id -g)',
     `vers=${cifsVersion(maxDialect)}`,
+    // Without it, a kernel whose default is Latin-1 stores the bytes of an accented name as other characters.
+    'iocharset=utf8',
     ...(encryptionRequired ? ['seal'] : []),
     ...(customPort ? [`port=${port}`] : []),
   ].join(',');
+  // Joined with `&&`, so a password that sudo asks for is not answered with the next line of a pasted block.
   const linux = {
-    mount: [`sudo mkdir -p /mnt/${file}`, `sudo mount -t cifs ${shellQuote(`//${host}/${share}`)} /mnt/${file} -o ${options}`].join('\n'),
-    credentials: account ? `username=${account}\npassword=` : null,
-    chmod: account ? `sudo chmod 600 ${credentialsPath}` : null,
-    credentialsPath: account ? credentialsPath : null,
+    credentials: account
+      ? `sudo sh -c 'umask 077; printf "Password for ${account}: "; stty -echo; IFS= read -r p; stty echo; echo; printf "username=${account}\\npassword=%s\\n" "$p" > ${credentialsPath}'`
+      : null,
+    mount: `sudo mkdir -p /mnt/${file} &&\n  sudo mount -t cifs ${shellQuote(`//${host}/${share}`)} /mnt/${file} -o ${options}`,
   };
 
   return { windows, macos, linux };

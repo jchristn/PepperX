@@ -20,7 +20,7 @@ namespace PepperX.Server.Api.Rest
     /// create, remove, rename, and link names, read and write bytes by range, commit buffered writes, and the internal protocol
     /// state routes Warden uses. Data travels as raw bodies, never base64.
     /// </summary>
-    public sealed class FileSystemRoutes
+    public sealed partial class FileSystemRoutes
     {
         #region Private-Members
 
@@ -193,6 +193,7 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound), or the ID names nothing (StaleObject)"))
                 .WithResponse(409, DataTypeOpenApi.Error("A folder (IsADirectory), or a link or structured value (NotAFile)")));
 
+            RegisterSnapshots(server);
             RegisterState(server);
         }
 

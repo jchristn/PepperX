@@ -164,9 +164,15 @@ namespace PepperX.Core.Nfs
         }
 
         /// <inheritdoc />
-        public Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public async Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            return _Inner.CheckOpenAsync(open, scope, now, cancellationToken);
+            // OpenNFS checks an NFS 4.0 open before it adds it. A refusal ends the OPEN; one that may go on is recorded then.
+            long start = Stopwatch.GetTimestamp();
+            NfsStateOpenResult result = await _Inner.CheckOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
+            if (result.Succeeded) return result;
+            FileStateTelemetry.RecordConflict(FileOperationTelemetry.Nfs, result.ConflictingDelegation != null ? FileStateTelemetry.KindDelegation : FileStateTelemetry.KindShare);
+            _Files.RecordState("OPEN", _Conflict, start, open.FileKey, null, null);
+            return result;
         }
 
         /// <inheritdoc />

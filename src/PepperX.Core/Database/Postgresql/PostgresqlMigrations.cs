@@ -279,9 +279,15 @@ namespace PepperX.Core.Database.Postgresql
                 // FILE_PROTOCOLS_PLAN.md FP6.7. A function: names in any case. Moves no data.
                 new SchemaMigration(PostgresqlDirectorySchema.MigrationVersion, "Case-insensitive names in the filesystem API", PostgresqlDirectorySchema.Migration()),
 
+                // FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6. New tables and nullable columns: file protocol state Warden keeps on the nodes. Moves no data.
+                new SchemaMigration(PostgresqlFileStateOwnerSchema.MigrationVersion, "File protocol state of servers outside the cluster", PostgresqlFileStateOwnerSchema.Migration()),
+
                 // FILE_PROTOCOLS_PLAN.md FP4.10 and FP6.8. Triggers and functions: the names of hard-linked files in the object manifests.
                 // Queues one record for each file that has more than one name.
-                new SchemaMigration(PostgresqlLinkManifestSchema.MigrationVersion, "Hard link names in the object manifests", PostgresqlLinkManifestSchema.Migration())
+                new SchemaMigration(PostgresqlLinkManifestSchema.MigrationVersion, "Hard link names in the object manifests", PostgresqlLinkManifestSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP25. A new table and an index: the folders of a snapshot, and its entries by the hash of their key.
+                new SchemaMigration(PostgresqlSnapshotTreeSchema.MigrationVersion, "Snapshots as read-only folders for file clients", PostgresqlSnapshotTreeSchema.Migration())
             };
         }
 

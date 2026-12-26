@@ -51,7 +51,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
 
             // INfsFileSystem.
             d["GetPathInfoAsync"] = new[] { "GETATTR" };
-            d["LookupPathAsync"] = new[] { "LOOKUP" };
+            d["LookupPathAsync"] = new[] { "LOOKUP", "SNAPSHOT" };
             d["ReadDirectoryAsync"] = new[] { "READDIR" };
             d["ReadFileAsync"] = new[] { "READ" };
             d["ReadSymbolicLinkAsync"] = new[] { "READLINK" };

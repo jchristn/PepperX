@@ -45,7 +45,7 @@ const WIDTHS = (process.env.WARDEN_QA_WIDTHS || '1280,768,390').split(',').map(N
 const THEMES = (process.env.WARDEN_QA_THEMES || 'light,dark').split(',');
 
 const ALL_PAGES = [
-  'home', 'setup', 'data/containers', 'data/objects', 'data/uploads', 'data/search', 'data/query', 'data/registry', 'data/backups', 'data/snapshots', 'data/connect',
+  'home', 'setup', 'data/containers', 'data/objects', 'data/uploads', 'data/search', 'data/query', 'data/registry', 'data/backups', 'data/snapshots', 'data/shares', 'data/connect',
   'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'analytics/connections', 'analytics/capacity',
   'tenancy/tenants', 'tenancy/accounts', 'access/users', 'access/credentials', 'access/roles', 'access/permissions',
   'access/role-permissions', 'access/assignments', 'access/effective-permissions', 'activity/requests', 'activity/audit',
@@ -67,7 +67,7 @@ const PAGES_ONLY = process.env.WARDEN_QA_PAGES_ONLY === '1';
 const TENANT_EMAIL = process.env.WARDEN_TENANT_EMAIL;
 const TENANT_PASSWORD = process.env.WARDEN_TENANT_PASSWORD;
 const TENANT_ID = process.env.WARDEN_TENANT_ID;
-const TENANT_PAGES = ['home', 'data/backups', 'data/snapshots', 'data/connect', 'access/users', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'node/capacity'];
+const TENANT_PAGES = ['home', 'data/backups', 'data/snapshots', 'data/shares', 'data/connect', 'access/users', 'analytics/protocols', 'analytics/latency', 'analytics/errors', 'analytics/hotspots', 'node/capacity'];
 const NODE_ONLY_PAGES = ['cluster', 'storage/overview', 'storage/policies', 'node/clients', 'node/settings', 'tenancy/tenants'];
 
 const DRAIN = process.env.WARDEN_QA_DRAIN === '1';

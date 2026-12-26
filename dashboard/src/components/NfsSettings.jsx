@@ -1,7 +1,7 @@
 /**
  * Settings, NFS section (design/files/UX.md, "Settings"): whether the NFS listener runs, its ports, versions, TLS,
  * grace period, PROXY protocol, and limits, and whether permission bits are enforced for every file protocol
- * (`Files.EnforceModeBits`, here until the Files card is built). Each field says whether it applies at once or at the
+ * (`Files.EnforceModeBits`). Each field says whether it applies at once or at the
  * next start and names its setting; validation matches the server's, which checks again. Other pages link to it at
  * `#nfs-settings`.
  */
@@ -34,6 +34,7 @@ const LABELS = {
   LockManagerPort: 'fileSettings.lockManagerPort',
   RpcBindPort: 'fileSettings.rpcBindPort',
   GracePeriodSeconds: 'fileSettings.gracePeriod',
+  SnapshotDirectory: 'fileSettings.snapshotDirectory',
   TlsPemCertificateFile: 'fileSettings.tlsCertificate',
   TlsPemPrivateKeyFile: 'fileSettings.tlsPrivateKey',
   TlsRequired: 'fileSettings.tlsRequired',
@@ -178,6 +179,7 @@ export default function NfsSettings({ settings, onSaved }) {
           </fieldset>
 
           {numberField('GracePeriodSeconds', t('fileSettings.gracePeriodHint'))}
+          {checkField('SnapshotDirectory', t('fileSettings.snapshotDirectoryHint'))}
 
           <fieldset className="form-field plain-fieldset">
             <legend>{t('fileSettings.tls')}</legend>

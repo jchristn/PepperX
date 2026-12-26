@@ -1,7 +1,8 @@
 /**
  * Saving a stored object as a file. The dashboard and the controller are usually different origins, where browsers
  * ignore a link's `download` name and open text and JSON in a tab. So an object is fetched and saved from the page,
- * under its own name. One too large to hold is left to the browser's plain link.
+ * under its own name. One too large to hold is left to the browser's plain link,
+ * unless the client signs its requests (Warden's), where a plain link would be refused.
  */
 
 import { downloadBlob } from './chartExport.js';
@@ -21,7 +22,7 @@ export function downloadName(key, { isEnvelope = false } = {}) {
 
 /** Fetch `url` and save it as `name`, or open it when it is too large (`sizeBytes`). Rejects with an `ApiError`. */
 export async function saveObject(client, url, name, sizeBytes = 0) {
-  if (sizeBytes > MAX_FETCHED_DOWNLOAD_BYTES) {
+  if (sizeBytes > MAX_FETCHED_DOWNLOAD_BYTES && !client.signsRequests) {
     window.open(url, '_blank', 'noopener');
     return;
   }

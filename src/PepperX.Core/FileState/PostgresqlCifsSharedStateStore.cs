@@ -67,6 +67,7 @@ namespace PepperX.Core.FileState
 
         private readonly string _Header = "[PostgresqlCifsSharedStateStore] ";
         private const int _MaxIdentifierLength = 256;
+        private static readonly TimeSpan _AbandonedDelete = TimeSpan.FromMinutes(1);
         private static readonly TimeSpan _ListenStartTimeout = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan _ListenRetryDelay = TimeSpan.FromSeconds(1);
         private readonly NpgsqlDataSource _DataSource;
@@ -228,29 +229,98 @@ namespace PepperX.Core.FileState
                 }
                 _Handlers.TryRemove(instanceId, out _);
             }
+
+            // A server that died between the last close of a file and its deletion would leave it unopenable for ever.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "DELETE FROM fs_smb_files f WHERE f.is_delete_pending AND f.updated_utc < @old AND NOT EXISTS (SELECT 1 FROM fs_opens o WHERE o.protocol = @p AND o.file_match = f.file_match);"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
+                FileStateSql.AddTime(cmd, "old", now.Subtract(_AbandonedDelete));
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
             return expired;
         }
 
         /// <inheritdoc />
-        public async Task<OpenCifsSharedFileState> GetFileStateAsync(OpenCifsSharedFileKey file, CancellationToken cancellationToken)
+        public Task<OpenCifsSharedFileState> GetFileStateAsync(OpenCifsSharedFileKey file, CancellationToken cancellationToken)
+        {
+            // Not asynchronous itself: the mark of the flow must stay with the caller.
+            ArgumentNullException.ThrowIfNull(file);
+            OpenCifsSharedFileState? refused = CifsStateFlow.Read(file);
+            return refused != null ? Task.FromResult(refused) : ReadCompositeAsync(file, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public async Task<CifsFileView> ReadAsync(OpenCifsSharedFileKey file, CancellationToken token)
         {
             ArgumentNullException.ThrowIfNull(file);
-            cancellationToken.ThrowIfCancellationRequested();
             string match = Match(file);
-            OpenCifsSharedFileState? known;
-            if (_Known.TryGetValue(match, out known) && await IsCurrentAsync(file, match, known.Version, cancellationToken).ConfigureAwait(false)) return known;
-
-            // The gate keeps this read apart from a replace of the same file on this controller, whose lock objects the state
-            // returned here must carry.
             SemaphoreSlim gate = GateOf(match);
-            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            CifsStateRead read;
+            await gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                return await ReadLiveStateAsync(file, match, cancellationToken).ConfigureAwait(false);
+                read = await ReadLiveStateAsync(file, match, token).ConfigureAwait(false);
             }
             finally
             {
                 gate.Release();
+            }
+            return new CifsFileView(await WithForeignAsync(file, read.Live, read.HasForeign, token).ConfigureAwait(false), read.DeleteBy);
+        }
+
+        /// <inheritdoc />
+        public async Task<CifsReplaceOutcomeEnum> ReplaceOwnAsync(OpenCifsSharedFileKey file, CifsOwnState own, FileStateGuard guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(file);
+            ArgumentNullException.ThrowIfNull(own);
+            ArgumentNullException.ThrowIfNull(guard);
+            string match = Match(file);
+            DateTimeOffset now = _Clock.GetUtcNow();
+            SemaphoreSlim gate = GateOf(match);
+            await gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                OpenCifsSharedFileState next;
+                long version;
+                await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+                await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+                {
+                    await PostgresqlFileStateOwnerStore.EnterAsync(connection, tx, FileStateSql.Smb, FileStateSql.LockName(Resolve(file), match), guard, now, token).ConfigureAwait(false);
+                    CifsStateRead read = await ReadStateAsync(connection, tx, file, match, token).ConfigureAwait(false);
+                    next = read.State.Version == own.Version ? own.Over(read.Live, guard.InstanceId) : read.Live;
+                    CifsReplaceOutcomeEnum allowed = read.State.Version != own.Version || CifsOwnState.Overreaches(read.Live, next)
+                        ? CifsReplaceOutcomeEnum.Changed
+                        : await CheckForeignAsync(connection, tx, file, read.Live, next, now, token).ConfigureAwait(false);
+                    if (allowed != CifsReplaceOutcomeEnum.Replaced)
+                    {
+                        // The change keeps its place in the order, so an earlier one that is still on its way is not applied.
+                        await tx.CommitAsync(token).ConfigureAwait(false);
+                        return allowed;
+                    }
+                    version = await WriteStateAsync(connection, tx, next, match, own.DeleteBy, token).ConfigureAwait(false);
+                    await tx.CommitAsync(token).ConfigureAwait(false);
+                }
+                Remember(match, next.WithVersion(version));
+            }
+            finally
+            {
+                gate.Release();
+            }
+            Wake(match);
+            return CifsReplaceOutcomeEnum.Replaced;
+        }
+
+        /// <inheritdoc />
+        public async Task ReleaseAsync(string instanceId, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(instanceId);
+            await ReleaseInstanceAsync(instanceId, token).ConfigureAwait(false);
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("DELETE FROM fs_state_instances WHERE protocol = @p AND instance_id = @i;"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
+                FileStateSql.AddText(cmd, "i", instanceId);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
         }
 
@@ -271,11 +341,12 @@ namespace PepperX.Core.FileState
 
                 DateTimeOffset now = _Clock.GetUtcNow();
                 long version;
+                OpenCifsSharedFileState next = FileStateAcrossProtocols.WithoutForeign(replacement);
                 await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
                 await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
                 {
                     HashSet<string> live = new HashSet<string>(StringComparer.Ordinal);
-                    long current = await LockAndReadVersionAsync(connection, tx, expected.Key, match, replacement.Opens, now, live, cancellationToken).ConfigureAwait(false);
+                    long current = await LockAndReadVersionAsync(connection, tx, expected.Key, FileStateSql.LockName(Resolve(expected.Key), match), next.Opens, now, live, cancellationToken).ConfigureAwait(false);
                     if (current != expected.Version)
                     {
                         await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -283,16 +354,24 @@ namespace PepperX.Core.FileState
                     }
 
                     // Opens of an instance that is not live cannot be added: a fenced instance must register again first.
-                    foreach (OpenCifsSharedOpen open in replacement.Opens)
+                    foreach (OpenCifsSharedOpen open in next.Opens)
                     {
                         if (!live.Contains(open.InstanceId) && expected.FindOpen(open.OpenId) == null)
                             throw new InvalidOperationException("Instance '" + open.InstanceId + "' is not registered with the shared-state store or its lease expired.");
                     }
 
-                    version = await WriteStateAsync(connection, tx, replacement, match, cancellationToken).ConfigureAwait(false);
+                    CifsReplaceOutcomeEnum allowed = await CheckForeignAsync(connection, tx, expected.Key, expected, next, now, cancellationToken).ConfigureAwait(false);
+                    if (allowed != CifsReplaceOutcomeEnum.Replaced)
+                    {
+                        await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                        if (allowed == CifsReplaceOutcomeEnum.ShareConflict) CifsStateFlow.Refuse(expected.Key);
+                        return false;
+                    }
+
+                    version = await WriteStateAsync(connection, tx, next, match, null, cancellationToken).ConfigureAwait(false);
                     await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
                 }
-                Remember(match, replacement.WithVersion(version));
+                Remember(match, next.WithVersion(version));
             }
             finally
             {
@@ -414,6 +493,61 @@ namespace PepperX.Core.FileState
             return new FileStateObjectReference(key.VolumeId, (long)key.FileId);
         }
 
+        private async Task<OpenCifsSharedFileState> ReadCompositeAsync(OpenCifsSharedFileKey file, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            string match = Match(file);
+            OpenCifsSharedFileState? known;
+            if (_Known.TryGetValue(match, out known))
+            {
+                bool? foreign = await IsCurrentAsync(file, match, known.Version, token).ConfigureAwait(false);
+                if (foreign.HasValue) return await WithForeignAsync(file, known, foreign.Value, token).ConfigureAwait(false);
+            }
+
+            // The gate keeps this read apart from a replace of the same file on this controller, whose lock objects the state
+            // returned here must carry.
+            SemaphoreSlim gate = GateOf(match);
+            CifsStateRead read;
+            await gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                read = await ReadLiveStateAsync(file, match, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
+            }
+            return await WithForeignAsync(file, read.Live, read.HasForeign, token).ConfigureAwait(false);
+        }
+
+        private async Task<OpenCifsSharedFileState> WithForeignAsync(OpenCifsSharedFileKey file, OpenCifsSharedFileState state, bool hasForeign, CancellationToken token)
+        {
+            FileStateObjectReference? target = hasForeign ? Resolve(file) : null;
+            if (target == null) return state;
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                return FileStateAcrossProtocols.WithForeign(state, await FileStateAcrossProtocols.ReadNfsLocksAsync(connection, null, target, _Clock.GetUtcNow(), token).ConfigureAwait(false));
+            }
+        }
+
+        // The caller holds the file's lock, so no NFS state of the file changes meanwhile.
+        private async Task<CifsReplaceOutcomeEnum> CheckForeignAsync(NpgsqlConnection connection, NpgsqlTransaction tx, OpenCifsSharedFileKey file, OpenCifsSharedFileState before, OpenCifsSharedFileState after, DateTimeOffset now, CancellationToken token)
+        {
+            FileStateObjectReference? target = Resolve(file);
+            if (target == null) return CifsReplaceOutcomeEnum.Replaced;
+            List<OpenCifsSharedByteRangeLock> locks = new List<OpenCifsSharedByteRangeLock>();
+            List<OpenCifsSharedOpen> opens = new List<OpenCifsSharedOpen>();
+            FileStateAcrossProtocols.Added(before, after, locks, opens);
+            foreach (OpenCifsSharedOpen open in opens)
+            {
+                if (await FileStateAcrossProtocols.FindShareAsync(connection, tx, target, FileStateSql.Nfs, FileStateAcrossProtocols.AccessOf(open), ~open.ShareAccess & 7U, now, token).ConfigureAwait(false) != null)
+                    return CifsReplaceOutcomeEnum.ShareConflict;
+            }
+            if (locks.Count > 0 && FileStateAcrossProtocols.Conflicts(locks, await FileStateAcrossProtocols.ReadNfsLocksAsync(connection, tx, target, now, token).ConfigureAwait(false)))
+                return CifsReplaceOutcomeEnum.Changed;
+            return CifsReplaceOutcomeEnum.Replaced;
+        }
+
         private static void ValidateIdentifier(string value, string name)
         {
             if (String.IsNullOrWhiteSpace(value)) throw new ArgumentNullException(name, name + " cannot be null or whitespace.");
@@ -470,10 +604,10 @@ namespace PepperX.Core.FileState
                     await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
                     await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
                     {
-                        await FileStateSql.LockFileAsync(connection, tx, match, token).ConfigureAwait(false);
+                        await FileStateSql.LockFileAsync(connection, tx, FileStateSql.LockName(Resolve(file), match), token).ConfigureAwait(false);
                         CifsStateRead read = await ReadStateAsync(connection, tx, file, match, token).ConfigureAwait(false);
                         OpenCifsSharedFileState released = read.State.WithoutInstance(instanceId);
-                        long version = await WriteStateAsync(connection, tx, released, match, token).ConfigureAwait(false);
+                        long version = await WriteStateAsync(connection, tx, released, match, null, token).ConfigureAwait(false);
                         await tx.CommitAsync(token).ConfigureAwait(false);
                         Remember(match, released.WithVersion(version));
                     }

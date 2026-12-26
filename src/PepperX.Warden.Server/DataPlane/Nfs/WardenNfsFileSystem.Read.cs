@@ -27,6 +27,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public Task<NfsGetPathInfoResponse> GetPathInfoAsync(NfsGetPathInfoRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (WardenNfsSnapshotSourceId.TryParse(request.SourcePath, out WardenNfsSnapshotSourceId old)) return SnapshotPathInfoAsync(old, request);
 
             // The root that joins containers holds nothing; its attributes answer without an identity, so OpenNFS can check the
             // export list it is in for any caller (MOUNT EXPORT, NFSv4 PUTROOTFH).
@@ -47,6 +48,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public Task<NfsLookupPathResponse> LookupPathAsync(NfsLookupPathRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (WardenNfsSnapshotSourceId.TryParse(request.DirectorySourcePath, out WardenNfsSnapshotSourceId old)) return SnapshotLookupAsync(old, request);
             return RunAsync("LOOKUP", request.Caller, async principal =>
             {
                 if (WardenNfsSourceId.TryParse(request.DirectorySourcePath, out WardenNfsSourceId id) && id.IsPseudo)
@@ -54,7 +56,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 WardenNfsTarget directory = await ResolveDirectoryAsync(request.DirectorySourcePath, principal, request.Caller, "LOOKUP", request.CancellationToken).ConfigureAwait(false);
                 Require(directory, _PermissionExecute);
                 FileObject? child = await LookupAsync(directory, request.EntryName, request.CancellationToken).ConfigureAwait(false);
-                if (child == null) return new NfsLookupPathResponse(Missing(_AbsentId));
+                if (child == null) return new NfsLookupPathResponse(await SnapshotDirectoryAsync(directory, request.EntryName, request.Caller, request.CancellationToken).ConfigureAwait(false) ?? Missing(_AbsentId));
                 return new NfsLookupPathResponse(InfoOf(directory.Container, child));
             });
         }
@@ -67,6 +69,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public Task<NfsReadDirectoryResponse> ReadDirectoryAsync(NfsReadDirectoryRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (WardenNfsSnapshotSourceId.TryParse(request.DirectorySourcePath, out WardenNfsSnapshotSourceId old)) return SnapshotDirectoryEntriesAsync(old, request);
             return RunAsync("READDIR", request.Caller, async principal =>
             {
                 List<NfsDirectoryEntryInfo> entries = new List<NfsDirectoryEntryInfo>();
@@ -113,6 +116,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public Task<NfsReadDirectoryPageResponse> ReadDirectoryPageAsync(NfsReadDirectoryPageRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (WardenNfsSnapshotSourceId.TryParse(request.DirectorySourcePath, out WardenNfsSnapshotSourceId old)) return SnapshotPageAsync(old, request.Cookie, request.MaximumEntryCount, request.Caller, request.CancellationToken);
             return RunAsync("READDIR", request.Caller, async principal =>
             {
                 if (WardenNfsSourceId.TryParse(request.DirectorySourcePath, out WardenNfsSourceId id) && id.IsPseudo)
@@ -165,6 +169,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public Task<NfsReadFileResponse> ReadFileAsync(NfsReadFileRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (WardenNfsSnapshotSourceId.TryParse(request.SourcePath, out WardenNfsSnapshotSourceId old)) return SnapshotReadAsync(old, request);
             return RunAsync("READ", request.Caller, async principal =>
             {
                 WardenNfsTarget? target = await TryResolveAsync(request.SourcePath, principal, request.Caller, "READ", null, request.CancellationToken).ConfigureAwait(false);
@@ -186,6 +191,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public Task<NfsReadSymbolicLinkResponse> ReadSymbolicLinkAsync(NfsReadSymbolicLinkRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (WardenNfsSnapshotSourceId.TryParse(request.SourcePath, out WardenNfsSnapshotSourceId old)) return SnapshotReadLinkAsync(old, request);
             return RunAsync("READLINK", request.Caller, async principal =>
             {
                 WardenNfsTarget? target = await TryResolveAsync(request.SourcePath, principal, request.Caller, "READLINK", null, request.CancellationToken).ConfigureAwait(false);
@@ -207,6 +213,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public Task<NfsGetParentResponse> GetParentAsync(NfsGetParentRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (WardenNfsSnapshotSourceId.TryParse(request.SourcePath, out WardenNfsSnapshotSourceId old)) return SnapshotParentAsync(old, request);
             return RunAsync("LOOKUPP", request.Caller, async principal =>
             {
                 if (!WardenNfsSourceId.TryParse(request.SourcePath, out WardenNfsSourceId id) || id.IsPseudo) return new NfsGetParentResponse(null);
@@ -241,6 +248,12 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public Task<NfsCheckExportMembershipResponse> CheckExportMembershipAsync(NfsCheckExportMembershipRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (WardenNfsSnapshotSourceId.TryParse(request.SourcePath, out WardenNfsSnapshotSourceId old))
+            {
+                bool below = WardenNfsSourceId.TryParse(request.ExportSourcePath, out WardenNfsSourceId of) && (of.IsPseudo || WardenNfsSnapshotSourceId.KeyOf(of.ContainerId) == old.ContainerKey);
+                return Task.FromResult(new NfsCheckExportMembershipResponse(below));
+            }
+
             if (!WardenNfsSourceId.TryParse(request.ExportSourcePath, out WardenNfsSourceId export) || !WardenNfsSourceId.TryParse(request.SourcePath, out WardenNfsSourceId member))
                 return Task.FromResult(new NfsCheckExportMembershipResponse(false));
             if (export.IsPseudo) return Task.FromResult(new NfsCheckExportMembershipResponse(true));
@@ -291,6 +304,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public async Task<NfsGetIdentityResponse> GetIdentityAsync(NfsGetIdentityRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (WardenNfsSnapshotSourceId.TryParse(request.SourcePath, out WardenNfsSnapshotSourceId old)) return await SnapshotIdentityAsync(old, request).ConfigureAwait(false);
             if (WardenNfsSourceId.TryParse(request.SourcePath, out WardenNfsSourceId id) && id.IsPseudo) return new NfsGetIdentityResponse("0", "0");
             if (_Owners.TryGetValue(request.SourcePath, out WardenNfsOwner? cached) && Environment.TickCount64 - cached.ReadMs < _OwnerCacheMs)
                 return new NfsGetIdentityResponse(cached.Uid.ToString(CultureInfo.InvariantCulture), cached.Gid.ToString(CultureInfo.InvariantCulture));

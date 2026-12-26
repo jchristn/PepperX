@@ -523,6 +523,16 @@
     {
       "key": "smbMinPasswordLength",
       "value": ""
+    },
+    {
+      "key": "fsSnapshot",
+      "value": "",
+      "description": "A snapshot name (Files folder)."
+    },
+    {
+      "key": "fsNodeId",
+      "value": "",
+      "description": "A NodeId in a snapshot (Files folder)."
     }
   ],
   "item": [
@@ -34401,7 +34411,7 @@
         },
         {
           "name": "Files",
-          "description": "The node filesystem API (docs/FILESYSTEM_API.md): every container is also a folder tree. Resolve a path, create folders and files, write at an offset and commit, read by offset, set attributes, truncate, list in pages by continuation token, rename a folder, link, remove, and the errors AlreadyExists, NotEmpty, RenameCycle, InvalidKey, and StaleObject provoked on purpose. Works in {{container}}-files and deletes it at the end. Uses fsRootId, fsFolderId, fsObjectId, fsPageFolderId, and fsToken.",
+          "description": "The node filesystem API (docs/FILESYSTEM_API.md): every container is also a folder tree. Resolve a path, create folders and files, write at an offset and commit, read by offset, set attributes, truncate, list in pages by continuation token, snapshot the tree, rename a folder and read it as the snapshot holds it, link, remove, and the errors AlreadyExists, NotEmpty, RenameCycle, InvalidKey, and StaleObject provoked on purpose. Works in {{container}}-files and deletes it at the end. Uses fsRootId, fsFolderId, fsObjectId, fsPageFolderId, fsToken, fsSnapshot, and fsNodeId.",
           "item": [
             {
               "name": "Create the files container",
@@ -35232,6 +35242,54 @@
               "id": "63fcc94e-4287-508c-a008-7901ec7daf19"
             },
             {
+              "name": "Take a snapshot of the tree",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 201\", function () { pm.expect(pm.response.code).to.eql(201); });",
+                      "pm.collectionVariables.set(\"fsSnapshot\", pm.response.json().Name);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "snapshots"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/snapshots"
+                },
+                "description": "Take a snapshot before the folder is renamed. NFS clients see it in the hidden .snapshot of every folder, and SMB clients as a previous version.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Name\": \"pm-tree\",\n  \"RetentionDays\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "b02b0d67-337b-5d11-a327-adf098f970aa"
+            },
+            {
               "name": "Rename a folder",
               "event": [
                 {
@@ -35280,6 +35338,228 @@
               },
               "response": [],
               "id": "a6d9bb12-64b8-5ef7-b510-4ee8d829eabc"
+            },
+            {
+              "name": "List the snapshots of a folder",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const s = pm.response.json();",
+                      "pm.test(\"Found under its old path\", function () { pm.expect(s.length).to.eql(1); pm.expect(s[0].Path).to.match(/^reports/); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "objects",
+                    "{{fsFolderId}}",
+                    "snapshots"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/objects/{{fsFolderId}}/snapshots"
+                },
+                "description": "The snapshots that hold a live folder, newest first, as a JSON array. The folder was renamed since, so Path is the old path. A change shows within a second."
+              },
+              "response": [],
+              "id": "2f7de9ab-5699-5c9d-8c26-065ad224508a"
+            },
+            {
+              "name": "List a folder of the snapshot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const p = pm.response.json();",
+                      "pm.test(\"The first name and a token\", function () { pm.expect(p.Objects.length).to.eql(1); pm.expect(p.EndOfResults).to.eql(false); pm.expect(p.ContinuationToken).to.be.a(\"string\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "snapshots",
+                    "{{fsSnapshot}}",
+                    "fs",
+                    "entries"
+                  ],
+                  "query": [
+                    {
+                      "key": "path",
+                      "value": "",
+                      "description": "Path in the snapshot; empty for the root folder."
+                    },
+                    {
+                      "key": "maxResults",
+                      "value": "1",
+                      "description": "Names per page, 1 to 1000."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/snapshots/{{fsSnapshot}}/fs/entries?path=&maxResults=1"
+                },
+                "description": "One page of a folder as the snapshot holds it, in byte order, with attributes as they were. Name the folder by path or by node (a NodeId). The page does not count the folder."
+              },
+              "response": [],
+              "id": "f7f3f4b4-164a-50f3-870c-3f354c9f08f0"
+            },
+            {
+              "name": "Read a file's attributes in the snapshot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "const f = pm.response.json();",
+                      "pm.test(\"The file under its old path\", function () { pm.expect(f.Kind).to.eql(\"File\"); pm.expect(f.ObjectId).to.eql(Number(pm.collectionVariables.get(\"fsObjectId\"))); pm.expect(f.NodeId).to.have.lengthOf(36); });",
+                      "pm.collectionVariables.set(\"fsNodeId\", f.NodeId);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "snapshots",
+                    "{{fsSnapshot}}",
+                    "fs",
+                    "entry"
+                  ],
+                  "query": [
+                    {
+                      "key": "path",
+                      "value": "reports/2026/q1.csv",
+                      "description": "Path as it was then."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/snapshots/{{fsSnapshot}}/fs/entry?path=reports/2026/q1.csv"
+                },
+                "description": "What the snapshot holds at a path: kind, size, and attributes as they were. NodeId names it in this snapshot for good."
+              },
+              "response": [],
+              "id": "ae7d7731-bd98-5df9-a221-e6df29c2d41d"
+            },
+            {
+              "name": "Read bytes of a file in the snapshot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"The first two bytes\", function () { pm.expect(pm.response.text()).to.eql(\"id\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "snapshots",
+                    "{{fsSnapshot}}",
+                    "fs",
+                    "data"
+                  ],
+                  "query": [
+                    {
+                      "key": "node",
+                      "value": "{{fsNodeId}}",
+                      "description": "NodeId of an entry, in place of path."
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "description": "First byte."
+                    },
+                    {
+                      "key": "count",
+                      "value": "2",
+                      "description": "Most bytes."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/snapshots/{{fsSnapshot}}/fs/data?node={{fsNodeId}}&offset=0&count=2"
+                },
+                "description": "Read by offset as the snapshot holds the file, here by NodeId. x-pepperx-eof is true when the read reached the end."
+              },
+              "response": [],
+              "id": "450cd7f0-73de-54cd-810c-81bcf4a1c5cf"
+            },
+            {
+              "name": "Delete the snapshot of the tree",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "snapshots",
+                    "{{fsSnapshot}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/snapshots/{{fsSnapshot}}"
+                },
+                "description": "NFS clients get a stale file handle for what they had open in it."
+              },
+              "response": [],
+              "id": "bbf93911-f7a4-5a16-899e-f90eace26a50"
             },
             {
               "name": "Link",
@@ -35654,6 +35934,258 @@
               },
               "response": [],
               "id": "302d30ec-a1ef-595b-b714-ebd5bcdd1d49"
+            },
+            {
+              "name": "Register a server outside the cluster (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"A token is issued\", function () { pm.expect(pm.response.json().Token).to.be.a(\"string\").and.not.empty; });",
+                      "pm.collectionVariables.set(\"stateToken\", pm.response.json().Token);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs"
+                },
+                "description": "Internal route: Warden registers its NFS server and gets a token. Warden's secret proves later registrations come from the same server; earlier tokens stop working.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Protocol\": \"Nfs\",\n  \"Secret\": \"postman-only-secret-0123456789abcdef\",\n  \"LeaseSeconds\": 60\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "ad35715b-8d19-5e79-b052-90c05cabbf58"
+            },
+            {
+              "name": "Renew the lease of the server (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"The lease\", function () { pm.expect(pm.response.json().LeaseSeconds).to.be.above(0); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs",
+                    "renew"
+                  ],
+                  "query": [
+                    {
+                      "key": "protocol",
+                      "value": "Nfs",
+                      "description": "Nfs or Smb."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs/renew?protocol=Nfs"
+                },
+                "description": "Internal route: a server that does not renew in time loses its state."
+              },
+              "response": [],
+              "id": "c49d6c73-59ab-5f70-a6ec-a8d414a744aa"
+            },
+            {
+              "name": "Read the NFS grace period (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Done\", function () { pm.expect(pm.response.json().Outcome).to.eql(\"Done\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs",
+                    "nfs"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs/nfs"
+                },
+                "description": "Internal route: one operation on the cluster's NFS state (clients, opens, locks, grace period).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Operation\": \"ReadGrace\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "b3121d5f-6b36-5116-8ba5-8ecc943af37b"
+            },
+            {
+              "name": "Release the server (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs"
+                  ],
+                  "query": [
+                    {
+                      "key": "protocol",
+                      "value": "Nfs",
+                      "description": "Nfs or Smb."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs?protocol=Nfs"
+                },
+                "description": "Internal route: releases everything the server holds and forgets it."
+              },
+              "response": [],
+              "id": "a7282b3e-5cd4-5c74-bc6d-492682d2e8bf"
+            },
+            {
+              "name": "Change SMB state with a token that is not current (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 412\", function () { pm.expect(pm.response.code).to.eql(412); });",
+                      "pm.test(\"PreconditionFailed\", function () { pm.expect(pm.response.json().Error).to.eql(\"PreconditionFailed\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-smb",
+                    "smb"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-smb/smb"
+                },
+                "description": "Internal route: one operation on the cluster's SMB state of a file. This server is not registered, so the token is refused.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Operation\": \"Read\",\n  \"Container\": \"{{container}}-files\",\n  \"ObjectId\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "deb28dff-224c-56ef-bd00-3fc103064e56"
             },
             {
               "name": "Create an existing name (AlreadyExists)",

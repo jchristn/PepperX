@@ -758,6 +758,12 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("POST", fs + "/state/grants", SystemOnly("FileStateGrant", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
             r.Add(new RouteTemplate("GET", fs + "/state/grants", SystemOnly("FileStateGrantList", ResourceTypeEnum.Object, OperationTypeEnum.Read)));
             r.Add(new RouteTemplate("DELETE", fs + "/state/grants/{grantId}", SystemOnly("FileStateGrantReturn", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            string instances = "/v1.0/fs/state/instances/{instanceId}";
+            r.Add(new RouteTemplate("PUT", instances, SystemOnly("FileStateInstanceRegister", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", instances + "/renew", SystemOnly("FileStateInstanceRenew", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("DELETE", instances, SystemOnly("FileStateInstanceRemove", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", instances + "/nfs", SystemOnly("FileStateNfs", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
+            r.Add(new RouteTemplate("POST", instances + "/smb", SystemOnly("FileStateSmb", ResourceTypeEnum.Object, OperationTypeEnum.Write)));
 
             // Payload-classified commands and transactions.
             r.Add(new RouteTemplate("POST", c + "/command", Payload("Command", "container")));
@@ -787,6 +793,11 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("HEAD", c + "/snapshots/{snapshot}/object", Authorized("SnapshotObjectHead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/object/metadata", Authorized("SnapshotObjectReadMetadata", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            // Snapshots as folders and files (FILE_PROTOCOLS_PLAN.md FP25); also what Warden's own NFS and SMB servers read.
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entry", Authorized("SnapshotFileRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/entries", Authorized("SnapshotFileList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/snapshots/{snapshot}/fs/data", Authorized("SnapshotFileDataRead", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
+            r.Add(new RouteTemplate("GET", c + "/fs/objects/{id}/snapshots", Authorized("SnapshotFolderList", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/rollback", Admin("SnapshotRollback", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/rollback/preview", Admin("SnapshotRollbackPreview", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
             r.Add(new RouteTemplate("POST", c + "/snapshots/{snapshot}/restore", Admin("SnapshotRestore", ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "container")));
@@ -1101,6 +1112,8 @@ namespace PepperX.Warden.Core.Security
         {
             Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
             d["MOUNT"] = Authorized("Nfs:MOUNT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            // Everything under .snapshot, on top of the scope of the call itself (FP25).
+            d["SNAPSHOT"] = Authorized("Nfs:SNAPSHOT", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
             foreach (string read in new string[] { "GETATTR", "LOOKUP", "LOOKUPP", "READDIR", "READ", "READLINK", "GETOWNER", "LOCKT", "LOCKU" })
                 d[read] = Authorized("Nfs:" + read, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             foreach (string create in new string[] { "CREATE", "MKDIR", "SYMLINK", "LINK" })
@@ -1116,6 +1129,8 @@ namespace PepperX.Warden.Core.Security
         {
             Dictionary<string, OperationScope> d = new Dictionary<string, OperationScope>(StringComparer.Ordinal);
             d["TREE_CONNECT"] = Authorized("Smb:TREE_CONNECT", ResourceTypeEnum.Container, OperationTypeEnum.Read, "container");
+            // Previous versions, on top of the scope of the call itself (FP25).
+            d["SNAPSHOT"] = Authorized("Smb:SNAPSHOT", ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "container");
             foreach (string read in new string[] { "CREATE:Open", "READ", "QUERY_DIRECTORY", "QUERY_INFO" })
                 d[read] = Authorized("Smb:" + read, ResourceTypeEnum.Object, OperationTypeEnum.Read, "container");
             d["CREATE:New"] = Authorized("Smb:CREATE:New", ResourceTypeEnum.Object, OperationTypeEnum.Create, "container");

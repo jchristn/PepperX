@@ -23,6 +23,7 @@ import StorageSettings from '@components/StorageSettings.jsx';
 import DistributedStorageSettings from '@components/DistributedStorageSettings.jsx';
 import AnalyticsSettings from '@components/AnalyticsSettings.jsx';
 import S3Settings from '@components/S3Settings.jsx';
+import FilesSettings from '@components/FilesSettings.jsx';
 import NfsSettings from '@components/NfsSettings.jsx';
 import SmbSettings from '@components/SmbSettings.jsx';
 import SnapshotSettings from '@components/SnapshotSettings.jsx';
@@ -198,6 +199,13 @@ export default function SettingsView() {
       />
 
       <S3Settings
+        settings={settings}
+        onSaved={(updated) => {
+          if (updated) setSettings(updated);
+        }}
+      />
+
+      <FilesSettings
         settings={settings}
         onSaved={(updated) => {
           if (updated) setSettings(updated);

@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
@@ -24,6 +24,7 @@ import { Field, TagEditor, cleanTags } from '@components/FilterBar.jsx';
 import { PlusIcon } from '@components/Icons.jsx';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import { ContainerVersioningSection, VersioningBadge } from '@components/Versioning.jsx';
+import { ContainerFilesDetails, ContainerFilesFields } from '@components/files/ContainerFiles.jsx';
 import { persistedPageSize } from '@components/TablePagination.jsx';
 import ProtectionFields, {
   ProtectionCell,
@@ -33,7 +34,11 @@ import ProtectionFields, {
   showsProtection,
   useProtectionChoices,
 } from '@components/storage/ContainerProtection.jsx';
+import { filesDraft, filesRequest, isFilesDraftValid } from '@utils/containerFiles.js';
+import { containerPath } from '@utils/containerPaths.js';
+import { filesPath } from '@utils/files.js';
 import { errorText } from '@utils/storage.js';
+import { pathFor } from '../warden/navigation.js';
 import { CloneModal, CreateSnapshotModal } from '../warden/views/dataPlane/SnapshotModals.jsx';
 import {
   MAX_DEFAULT_TTL_SECONDS,
@@ -44,6 +49,9 @@ import {
 
 /** Mirrors the server's container naming rule, so bad names fail before a round trip. */
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+
+/** The Connect page with a container filled in: how to open it over NFS and SMB. */
+const connectPath = (name) => `${pathFor('connect')}?container=${encodeURIComponent(name)}`;
 
 /**
  * The server's own container-cache defaults, mirrored here so the create modal shows exactly what an
@@ -336,6 +344,7 @@ export default function ContainersView() {
   const canDelete = mayDelete ? mayDelete('Container') : true;
   const canCreate = mayDo ? mayDo('Container', 'Create') : true;
   const canUpdate = mayDo ? mayDo('Container', 'Update') : true;
+  const canReadObjects = mayDo ? mayDo('Object', 'Read') : true;
   const canReadSnapshots = mayDo ? mayDo('Snapshot', 'Read') : true;
   const canSnapshot = mayDo ? mayDo('Snapshot', 'Create') : true;
   const formatters = useFormatters();
@@ -359,6 +368,10 @@ export default function ContainersView() {
   const [newMultipartExpiry, setNewMultipartExpiry] = useState('');
   const [newDefaultTtl, setNewDefaultTtl] = useState('');
   const [newProtection, setNewProtection] = useState(NO_PROTECTION);
+  const [newFiles, setNewFiles] = useState(() => filesDraft());
+  const [filesError, setFilesError] = useState(null);
+  const [created, setCreated] = useState(null);
+  const [nodeSettings, setNodeSettings] = useState(null);
   const [policyError, setPolicyError] = useState(null);
   const [nameError, setNameError] = useState(null);
   const [cacheError, setCacheError] = useState(null);
@@ -410,6 +423,13 @@ export default function ContainersView() {
     loadStats();
   }, [loadStats]);
 
+  // The controller's defaults for a new container. Only a system administrator may read them; for anyone else the dialog
+  // says that they are followed.
+  useEffect(() => {
+    setNodeSettings(null);
+    if (client?.systemAdmin) client.serverSettings().then(setNodeSettings).catch(() => {});
+  }, [client]);
+
   const openCreate = () => {
     setNewName('');
     setNewTags({});
@@ -418,6 +438,8 @@ export default function ContainersView() {
     setNewMultipartExpiry('');
     setNewDefaultTtl('');
     setNewProtection(NO_PROTECTION);
+    setNewFiles(filesDraft(nodeSettings));
+    setFilesError(null);
     setPolicyError(null);
     setNameError(null);
     setCacheError(null);
@@ -458,6 +480,9 @@ export default function ContainersView() {
       return;
     }
 
+    // The field that is wrong says so itself.
+    if (!isFilesDraftValid(newFiles)) return;
+
     setSaving(true);
     try {
       await client.createContainer(
@@ -468,9 +493,10 @@ export default function ContainersView() {
         expiryToRequest(newMultipartExpiry),
         defaultTtlToRequest(newDefaultTtl),
         newProtection,
+        filesRequest(newFiles),
       );
       setCreateOpen(false);
-      notify(t('containers.create'), 'success');
+      setCreated(name);
       setPageNumber(1);
       await load(1, pageSize);
       loadStats();
@@ -483,6 +509,8 @@ export default function ContainersView() {
         setRespError(caught.message || t('resp.conflict'));
       } else if (caught.status === 409) {
         setNameError(t('containers.nameTaken'));
+      } else if (caught.status === 400 && /PieceBytes|NameCase|Default(Uid|Gid|FileMode|DirectoryMode)/.test(caught.message)) {
+        setFilesError(caught.message);
       } else if (caught.status === 400) {
         setCacheError(caught.message);
       } else {
@@ -557,6 +585,12 @@ export default function ContainersView() {
       },
     },
     {
+      key: 'NameCase',
+      label: t('containers.nameCaseColumn'),
+      defaultHidden: true,
+      render: (item) => (item.NameCase ? t(`containers.nameCase${item.NameCase}Short`) : <span className="muted">-</span>),
+    },
+    {
       key: 'CreatedUtc',
       label: t('containers.created'),
       render: (item) => <span title={formatters.dateTime(item.CreatedUtc)}>{formatters.relative(item.CreatedUtc)}</span>,
@@ -572,7 +606,9 @@ export default function ContainersView() {
             { key: 'view', label: t('common.view'), onClick: () => openDetail(item, 'view') },
             { key: 'edit', label: t('common.edit'), hidden: !canUpdate, onClick: () => openDetail(item, 'edit') },
             { key: 'json', label: t('common.viewJson'), onClick: () => setJsonTarget(item) },
-            { key: 'browse', label: t('containers.browse'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}`) },
+            { key: 'browse', label: t('containers.browse'), hidden: !canReadObjects, onClick: () => navigate(containerPath(item.Name)) },
+            { key: 'browseFiles', label: t('containers.browseFiles'), hidden: !canReadObjects, onClick: () => navigate(filesPath(item.Name)) },
+            { key: 'connect', label: t('warden.shares.howToConnect'), onClick: () => navigate(connectPath(item.Name)) },
             { key: 'browseUploads', label: t('containers.browseUploads'), onClick: () => navigate(`/data/uploads?container=${encodeURIComponent(item.Name)}`) },
             {
               key: 'snapshots',
@@ -606,6 +642,23 @@ export default function ContainersView() {
       />
 
       <ErrorBanner error={error} onRetry={() => void load()} />
+
+      {created ? (
+        <div className="banner banner-success" role="status">
+          <span>{t('containers.createdWithActions', { name: created })}</span>
+          <Link className="button-secondary" to={connectPath(created)}>
+            {t('warden.shares.howToConnect')}
+          </Link>
+          {canReadObjects ? (
+            <Link className="button-secondary" to={filesPath(created)}>
+              {t('containers.browseFiles')}
+            </Link>
+          ) : null}
+          <button type="button" className="button-secondary" onClick={() => setCreated(null)}>
+            {t('common.close')}
+          </button>
+        </div>
+      ) : null}
 
       <div className="metric-grid">
         <Metric label={t('home.containers')} value={stats ? formatters.number(stats.ContainerCount) : '-'} />
@@ -667,7 +720,7 @@ export default function ContainersView() {
           </>
         }
       >
-        <Field id="container-name" label={t('common.name')} hint={t('containers.nameHelp')} error={nameError}>
+        <Field id="container-name" label={t('common.name')} hint={`${t('containers.nameHelp')} ${t('containers.filesNote')}`} error={nameError}>
           <input
             id="container-name"
             type="text"
@@ -709,6 +762,16 @@ export default function ContainersView() {
             />
           </>
         ) : null}
+
+        <ContainerFilesFields
+          draft={newFiles}
+          settings={nodeSettings}
+          error={filesError}
+          onChange={(next) => {
+            setNewFiles(next);
+            setFilesError(null);
+          }}
+        />
 
         <h3 className="detail-heading">{t('cache.section')}</h3>
         {mode === 'Memory' ? (
@@ -1086,6 +1149,8 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
         <dt>{t('containers.updated')}</dt>
         <dd title={formatters.dateTime(container.LastUpdateUtc)}>{formatters.dateTime(container.LastUpdateUtc)}</dd>
       </dl>
+
+      <ContainerFilesDetails key={container.Id} container={container} />
 
       {choices && protection ? (
         <>

@@ -1833,6 +1833,8 @@ the container had, and `GET /v1.0/snapshots` still lists it.
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | Read an object as the snapshot holds it |
 | `HEAD /v1.0/containers/{container}/snapshots/{snapshot}/object?key={key}` | The headers that GET would send, with no body; an error is its status with no body (`404` for a missing snapshot or key, `409` for a snapshot that is not ready) |
 | `GET /v1.0/containers/{container}/snapshots/{snapshot}/object/metadata?key={key}` | Read the record of an object in the snapshot, without its payload |
+| `GET /v1.0/containers/{container}/snapshots/{snapshot}/fs/entry`, `/fs/entries`, `/fs/data` | Read a file's attributes, a folder by page, or bytes as the snapshot holds them, by `path` or `node`. See [FILESYSTEM_API.md](FILESYSTEM_API.md#snapshots) |
+| `GET /v1.0/containers/{container}/fs/objects/{id}/snapshots` | The snapshots that hold a live folder, newest first, with its path in each |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback` | Make the container match the snapshot |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/rollback/preview` | What a rollback would restore and delete, changing nothing |
 | `POST /v1.0/containers/{container}/snapshots/{snapshot}/restore` | Restore some or all of the snapshot's current objects, into the container or another one |

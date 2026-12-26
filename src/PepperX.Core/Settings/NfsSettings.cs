@@ -7,7 +7,7 @@ namespace PepperX.Core.Settings
     /// <summary>
     /// NFS on a controller (FILE_PROTOCOLS_PLAN.md "Settings", design/files/DX.md "Settings: controller"). One listener serves
     /// NFSv3 and every enabled NFSv4 minor version (F4, F13); MOUNT and NLM listen on their own ports for NFSv3. Every field is
-    /// clamped on assignment. Everything except <see cref="GracePeriodSeconds"/> is read when the controller starts.
+    /// clamped on assignment. Everything except <see cref="GracePeriodSeconds"/> and <see cref="SnapshotDirectory"/> is read when the controller starts.
     /// </summary>
     public class NfsSettings
     {
@@ -160,6 +160,12 @@ namespace PepperX.Core.Settings
         /// Serve NFSv4.2. Default true. Restart.
         /// </summary>
         public bool EnableV42 { get; set; } = true;
+
+        /// <summary>
+        /// Whether every folder has a <c>.snapshot</c> folder with its read-only snapshots. It opens by name and is not listed.
+        /// Live.
+        /// </summary>
+        public bool SnapshotDirectory { get; set; } = true;
 
         /// <summary>
         /// The secret NFS filehandles are authenticated with, base64 of <see cref="FileHandleSecretBytes"/> bytes. Null (the
@@ -396,6 +402,7 @@ namespace PepperX.Core.Settings
                 FileHandleSecret = FileHandleSecret,
                 Tls = _Tls.Clone(),
                 GracePeriodSeconds = _GracePeriodSeconds,
+                SnapshotDirectory = SnapshotDirectory,
                 MaxConnections = _MaxConnections,
                 MaxIoBytes = _MaxIoBytes,
                 ProxyProtocol = new ProxyProtocolSettings

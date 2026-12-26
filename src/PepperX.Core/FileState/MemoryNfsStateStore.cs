@@ -5,6 +5,7 @@ namespace PepperX.Core.FileState
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server.Delegations;
+    using OpenCIFS.Server;
     using OpenNFS.Server.State;
     using PepperX.Core.Enums;
 
@@ -42,9 +43,17 @@ namespace PepperX.Core.FileState
         #region Private-Members
 
         private readonly InMemoryNfsStateStore _Inner;
+        private readonly SemaphoreSlim _Gate = new SemaphoreSlim(1, 1);
+        private readonly Dictionary<string, List<NfsStateLock>> _Held = new Dictionary<string, List<NfsStateLock>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, DateTimeOffset?> _Clients = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
+        private MemoryCifsSharedStateStore? _Smb = null;
+        private MemoryFileStateOwnerStore? _Owners = null;
         private readonly TimeProvider _Clock;
         private const string _NoClient = "pepperx-none";
         private readonly object _Lock = new object();
+        // Locks a grace period holds for their clients, and that period's generation.
+        private readonly List<NfsStateLock> _Reclaimable = new List<NfsStateLock>();
+        private long _ReclaimGeneration = 0;
         private readonly Dictionary<string, FileStateInstanceLease> _Instances = new Dictionary<string, FileStateInstanceLease>(StringComparer.Ordinal);
         private readonly Dictionary<string, NfsStateDelegation> _Delegations = new Dictionary<string, NfsStateDelegation>(StringComparer.Ordinal);
         private readonly HashSet<string> _Recalls = new HashSet<string>(StringComparer.Ordinal);
@@ -108,7 +117,7 @@ namespace PepperX.Core.FileState
             {
                 foreach (FileStateInstanceLease lease in _Instances.Values)
                 {
-                    if (lease.ExpiresUtc <= now) continue;
+                    if (lease.IsRemote || lease.ExpiresUtc <= now) continue;
                     lease.ExpiresUtc = now.Add(lease.Duration);
                     renewed++;
                 }
@@ -117,19 +126,34 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
-        /// <remarks>
-        /// The library store has no per-instance removal; the state it holds goes with the process, and a Memory-mode node has
-        /// one instance.
-        /// </remarks>
-        public Task UnregisterInstanceAsync(string instanceId, CancellationToken token)
+        public Task<bool> HasInstanceStateAsync(string instanceId, CancellationToken token)
         {
             if (String.IsNullOrEmpty(instanceId)) throw new ArgumentNullException(nameof(instanceId));
             lock (_Lock)
             {
+                return Task.FromResult(ClientsOf(instanceId).Count > 0);
+            }
+        }
+
+        /// <inheritdoc />
+        /// <remarks>
+        /// The library store has no per-instance removal, but its clients carry the instance's ID in their key.
+        /// </remarks>
+        public async Task UnregisterInstanceAsync(string instanceId, CancellationToken token)
+        {
+            if (String.IsNullOrEmpty(instanceId)) throw new ArgumentNullException(nameof(instanceId));
+            List<string> clients;
+            lock (_Lock)
+            {
+                clients = ClientsOf(instanceId);
+            }
+            foreach (string client in clients) await RemoveClientAsync(client, token).ConfigureAwait(false);
+            lock (_Lock)
+            {
                 _Instances.Remove(instanceId);
                 PruneDelegations(null, instanceId);
+                PruneLocks(null, instanceId);
             }
-            return Task.CompletedTask;
         }
 
         /// <inheritdoc />
@@ -232,7 +256,18 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public Task UpsertClientAsync(NfsStateClient client, CancellationToken cancellationToken)
         {
+            ArgumentNullException.ThrowIfNull(client);
+            lock (_Lock)
+            {
+                _Clients[client.ClientKey] = client.ExpiresUtc;
+            }
             return _Inner.UpsertClientAsync(client, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public async Task UpsertClientAsync(NfsStateClient client, FileStateGuard guard, CancellationToken token)
+        {
+            await GuardedAsync(guard, () => UpsertClientAsync(client, token), token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -248,7 +283,15 @@ namespace PepperX.Core.FileState
             lock (_Lock)
             {
                 PruneDelegations(clientKey, null);
+                PruneLocks(clientKey, null);
+                _Clients.Remove(clientKey);
             }
+        }
+
+        /// <inheritdoc />
+        public async Task RemoveClientAsync(string clientKey, FileStateGuard guard, CancellationToken token)
+        {
+            await GuardedAsync(guard, () => RemoveClientAsync(clientKey, token), token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -257,21 +300,44 @@ namespace PepperX.Core.FileState
             IReadOnlyList<NfsStateClient> removed = await _Inner.RemoveExpiredClientsAsync(now, cancellationToken).ConfigureAwait(false);
             lock (_Lock)
             {
-                foreach (NfsStateClient client in removed) PruneDelegations(client.ClientKey, null);
+                foreach (NfsStateClient client in removed)
+                {
+                    PruneDelegations(client.ClientKey, null);
+                    PruneLocks(client.ClientKey, null);
+                    _Clients.Remove(client.ClientKey);
+                }
             }
             return removed;
         }
 
         /// <inheritdoc />
-        public Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public async Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            return _Inner.TryAddOpenAsync(open, scope, now, cancellationToken);
+            await _Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await AddOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _Gate.Release();
+            }
         }
 
         /// <inheritdoc />
-        public Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public async Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard guard, CancellationToken token)
         {
-            return _Inner.CheckOpenAsync(open, scope, now, cancellationToken);
+            NfsStateOpenResult result = NfsStateOpenResult.Allowed;
+            await GuardedAsync(guard, async () => result = await AddOpenAsync(open, scope, now, token).ConfigureAwait(false), token).ConfigureAwait(false);
+            return result;
+        }
+
+        /// <inheritdoc />
+        public async Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(open);
+            NfsStateOpenResult result = await _Inner.CheckOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
+            return result.Succeeded ? await CheckSmbShareAsync(open, cancellationToken).ConfigureAwait(false) : result;
         }
 
         /// <inheritdoc />
@@ -281,27 +347,92 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
+        public async Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, FileStateGuard guard, CancellationToken token)
+        {
+            await GuardedAsync(guard, () => _Inner.UpdateOpenAsync(openKey, shareAccess, shareDeny, token), token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
         public Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken)
         {
             return _Inner.RemoveOpenAsync(openKey, cancellationToken);
         }
 
         /// <inheritdoc />
-        public Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public async Task RemoveOpenAsync(string openKey, FileStateGuard guard, CancellationToken token)
         {
-            return _Inner.TryAcquireLockAsync(lockRequest, scope, now, cancellationToken);
+            await GuardedAsync(guard, () => _Inner.RemoveOpenAsync(openKey, token), token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
-        public Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public async Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            return _Inner.TestLockAsync(lockRequest, scope, now, cancellationToken);
+            await _Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await AcquireAsync(lockRequest, scope, now, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _Gate.Release();
+            }
         }
 
         /// <inheritdoc />
-        public Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken)
+        public async Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, string? identity, string? reclaimKey, DateTimeOffset now, FileStateGuard guard, CancellationToken token)
         {
-            return _Inner.ReleaseLockAsync(lockRequest, cancellationToken);
+            NfsStateLockResult result = NfsStateLockResult.GrantedResult;
+            await GuardedAsync(guard, async () =>
+            {
+                result = await AcquireAsync(lockRequest, NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false);
+                if (result.Granted && reclaimKey != null) await _Inner.UpsertLockOwnerAsync(new NfsStateLockOwner(lockRequest.ClientKey, reclaimKey, lockRequest.FileKey, lockRequest.InstanceId), token).ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
+            return result;
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> SetLocksAsync(NfsStateLock owner, string? identity, IReadOnlyList<NfsStateLock> ranges, string? reclaimKey, DateTimeOffset now, FileStateGuard guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(owner);
+            ArgumentNullException.ThrowIfNull(ranges);
+            bool kept = true;
+            await GuardedAsync(guard, async () =>
+            {
+                NfsStateLock everything = owner.WithSpan(0UL, UInt64.MaxValue);
+                await ReleaseAsync(everything, token).ConfigureAwait(false);
+                foreach (NfsStateLock range in ranges)
+                {
+                    if ((await AcquireAsync(range, NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false)).Granted) continue;
+                    kept = false;
+                    await ReleaseAsync(everything, token).ConfigureAwait(false);
+                    break;
+                }
+                if ((!kept || ranges.Count == 0) && reclaimKey != null) await _Inner.RemoveLockOwnerAsync(new NfsStateLockOwner(owner.ClientKey, reclaimKey, owner.FileKey, owner.InstanceId), token).ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
+            return kept;
+        }
+
+        /// <inheritdoc />
+        public async Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(lockRequest);
+            NfsStateLock? smb = await FindSmbLockAsync(lockRequest, cancellationToken).ConfigureAwait(false);
+            return smb != null ? NfsStateLockResult.Denied(smb) : await _Inner.TestLockAsync(lockRequest, scope, now, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task ReleaseLockAsync(NfsStateLock lockRequest, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(lockRequest);
+            await _Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await ReleaseAsync(lockRequest, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _Gate.Release();
+            }
         }
 
         /// <inheritdoc />
@@ -390,9 +521,20 @@ namespace PepperX.Core.FileState
             NfsGracePeriod grace = await _Inner.BeginGraceAsync(request, cancellationToken).ConfigureAwait(false);
             lock (_Lock)
             {
+                if (_ReclaimGeneration != grace.Generation) _Reclaimable.Clear();
+                _ReclaimGeneration = grace.Generation;
                 foreach (string id in request.InstanceIds)
                 {
+                    foreach (List<NfsStateLock> held in _Held.Values)
+                    {
+                        foreach (NfsStateLock range in held)
+                        {
+                            if (String.Equals(range.InstanceId, id, StringComparison.Ordinal)) _Reclaimable.Add(range);
+                        }
+                    }
+                    foreach (string client in ClientsOf(id)) _Clients.Remove(client);
                     PruneDelegations(null, id);
+                    PruneLocks(null, id);
                     FileStateInstanceLease? lease;
                     if (_Instances.TryGetValue(id, out lease) && lease.ExpiresUtc <= request.StartsUtc) _Instances.Remove(id);
                 }
@@ -438,7 +580,207 @@ namespace PepperX.Core.FileState
 
         #endregion
 
+        #region Internal-Methods
+
+        /// <summary>
+        /// The gate state of both protocols changes under, so a check across them and the change after it are one step.
+        /// </summary>
+        internal SemaphoreSlim Gate
+        {
+            get
+            {
+                return _Gate;
+            }
+        }
+
+        /// <summary>
+        /// Name the SMB state of the same files and the instances of servers outside the cluster.
+        /// </summary>
+        /// <param name="smb">SMB state.</param>
+        /// <param name="owners">Instances.</param>
+        internal void Join(MemoryCifsSharedStateStore smb, MemoryFileStateOwnerStore owners)
+        {
+            _Smb = smb;
+            _Owners = owners;
+        }
+
+        /// <summary>
+        /// Set the lease of an instance of a server outside the cluster.
+        /// </summary>
+        /// <param name="instanceId">Instance.</param>
+        /// <param name="lease">Length of the lease.</param>
+        internal void LeaseRemote(string instanceId, TimeSpan lease)
+        {
+            lock (_Lock)
+            {
+                _Instances[instanceId] = new FileStateInstanceLease(lease, _Clock.GetUtcNow().Add(lease)) { IsRemote = true };
+            }
+        }
+
+        /// <summary>
+        /// Generation of the active grace period, or 0.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Generation.</returns>
+        internal async Task<long> GraceGenerationAsync(CancellationToken token)
+        {
+            NfsGracePeriod? grace = await _Inner.GetGracePeriodAsync(token).ConfigureAwait(false);
+            return grace != null && grace.IsActive(_Clock.GetUtcNow()) ? grace.Generation : 0L;
+        }
+
+        /// <summary>
+        /// The locks live clients hold on an object, as SMB sees them.
+        /// </summary>
+        /// <param name="target">The object.</param>
+        /// <returns>Locks.</returns>
+        internal List<OpenCifsSharedByteRangeLock> LocksForSmb(FileStateObjectReference target)
+        {
+            List<OpenCifsSharedByteRangeLock> locks = new List<OpenCifsSharedByteRangeLock>();
+            DateTimeOffset now = _Clock.GetUtcNow();
+            NfsGracePeriod? grace = _Inner.GetGracePeriodAsync(CancellationToken.None).GetAwaiter().GetResult();
+            lock (_Lock)
+            {
+                if (_Reclaimable.Count > 0 && grace != null && grace.IsActive(now) && grace.Generation == _ReclaimGeneration)
+                {
+                    // Bytes a restarted server's clients may take back stay theirs until the grace period ends.
+                    string match = FileStateSql.SmbMatch(target);
+                    foreach (NfsStateLock range in _Reclaimable)
+                    {
+                        FileStateObjectReference? named = FileKeyResolver?.Invoke(range.FileKey);
+                        if (named != null && String.Equals(FileStateSql.SmbMatch(named), match, StringComparison.Ordinal))
+                            locks.Add(FileStateAcrossProtocols.Foreign("reclaim/" + range.ClientKey + "/" + range.OwnerKey, range.FirstByte, range.LastByte, range.Exclusive));
+                    }
+                }
+                List<NfsStateLock>? held;
+                if (!_Held.TryGetValue(FileStateSql.SmbMatch(target), out held)) return locks;
+                foreach (NfsStateLock range in held)
+                {
+                    DateTimeOffset? expires;
+                    if (_Clients.TryGetValue(range.ClientKey, out expires) && expires.HasValue && expires.Value <= now) continue;
+                    locks.Add(FileStateAcrossProtocols.Foreign(range.ClientKey + "/" + range.OwnerKey, range.FirstByte, range.LastByte, range.Exclusive));
+                }
+            }
+            return locks;
+        }
+
+        /// <summary>
+        /// Whether an NFS open does not allow an SMB open of the file, or uses it in a way the SMB open does not share.
+        /// </summary>
+        /// <param name="fileKey">NFS key of the file.</param>
+        /// <param name="access">What the open does: 1 read, 2 write.</param>
+        /// <param name="deny">What it does not let others do.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when one does.</returns>
+        internal async Task<bool> RefusesSmbOpenAsync(string fileKey, uint access, uint deny, CancellationToken token)
+        {
+            uint uses = access & 3U;
+            uint denied = deny & 3U;
+            DateTimeOffset now = _Clock.GetUtcNow();
+            // A probe must name some access; the bits it does not have are checked one at a time.
+            if (uses != 0U) return !(await _Inner.CheckOpenAsync(new NfsStateOpen("smb-probe", fileKey, _NoClient, _NoClient, _NoClient, uses, denied), NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false)).Succeeded;
+            if (denied == 0U) return false;
+            NfsStateOpen? open = (await _Inner.CheckOpenAsync(new NfsStateOpen("smb-probe", fileKey, _NoClient, _NoClient, _NoClient, 3U, denied), NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false)).ConflictingOpen;
+            return open != null && (open.ShareAccess & denied) != 0U;
+        }
+
+        #endregion
+
         #region Private-Methods
+
+        // Client keys are instance|client. The caller holds the lock.
+        private List<string> ClientsOf(string instanceId)
+        {
+            List<string> clients = new List<string>();
+            foreach (string key in _Clients.Keys)
+            {
+                if (key.StartsWith(instanceId + "|", StringComparison.Ordinal)) clients.Add(key);
+            }
+            return clients;
+        }
+
+        private async Task GuardedAsync(FileStateGuard guard, Func<Task> change, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(guard);
+            if (_Owners == null) throw new FileStateRefusedException(FileStateRefusalEnum.Fenced);
+            await _Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                _Owners.Enter(FileStateSql.Nfs, guard, await GraceGenerationAsync(token).ConfigureAwait(false));
+                await change().ConfigureAwait(false);
+            }
+            finally
+            {
+                _Gate.Release();
+            }
+        }
+
+        private async Task<NfsStateOpenResult> AddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(open);
+            NfsStateOpenResult shared = await CheckSmbShareAsync(open, token).ConfigureAwait(false);
+            return shared.Succeeded ? await _Inner.TryAddOpenAsync(open, scope, now, token).ConfigureAwait(false) : shared;
+        }
+
+        private async Task<NfsStateOpenResult> CheckSmbShareAsync(NfsStateOpen open, CancellationToken token)
+        {
+            FileStateObjectReference? target = _Smb == null ? null : FileKeyResolver?.Invoke(open.FileKey);
+            FileShareHolder? holder = target == null ? null : await _Smb!.FindConflictingOpenAsync(target, open.ShareAccess, open.ShareDeny, token).ConfigureAwait(false);
+            return holder == null ? NfsStateOpenResult.Allowed : NfsStateOpenResult.ShareConflict(PostgresqlNfsStateStore.SmbOpen(open.FileKey, holder));
+        }
+
+        private async Task<NfsStateLock?> FindSmbLockAsync(NfsStateLock wanted, CancellationToken token)
+        {
+            FileStateObjectReference? target = _Smb == null ? null : FileKeyResolver?.Invoke(wanted.FileKey);
+            return target == null ? null : await _Smb!.FindConflictingLockAsync(target, wanted, token).ConfigureAwait(false);
+        }
+
+        private async Task<NfsStateLockResult> AcquireAsync(NfsStateLock wanted, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(wanted);
+            NfsStateLock? smb = await FindSmbLockAsync(wanted, token).ConfigureAwait(false);
+            if (smb != null) return NfsStateLockResult.Denied(smb);
+            NfsStateLockResult result = await _Inner.TryAcquireLockAsync(wanted, scope, now, token).ConfigureAwait(false);
+            if (result.Granted) Note(wanted, true);
+            return result;
+        }
+
+        private async Task ReleaseAsync(NfsStateLock released, CancellationToken token)
+        {
+            await _Inner.ReleaseLockAsync(released, token).ConfigureAwait(false);
+            Note(released, false);
+            FileStateObjectReference? target = _Smb == null ? null : FileKeyResolver?.Invoke(released.FileKey);
+            if (target != null) await _Smb!.WakeAsync(target, token).ConfigureAwait(false);
+        }
+
+        // Keep the ranges by object, for SMB; the library's store does not list them.
+        private void Note(NfsStateLock range, bool held)
+        {
+            FileStateObjectReference? target = FileKeyResolver?.Invoke(range.FileKey);
+            if (target == null) return;
+            string match = FileStateSql.SmbMatch(target);
+            lock (_Lock)
+            {
+                List<NfsStateLock>? all;
+                if (!_Held.TryGetValue(match, out all)) all = new List<NfsStateLock>();
+                List<NfsStateLock> own = all.FindAll(l => l.IsSameOwner(range));
+                all.RemoveAll(l => l.IsSameOwner(range));
+                all.AddRange(held ? NfsLockRanges.With(own, range) : NfsLockRanges.Without(own, range));
+                if (all.Count > 0) _Held[match] = all;
+                else _Held.Remove(match);
+            }
+        }
+
+        private void PruneLocks(string? clientKey, string? instanceId)
+        {
+            List<string> empty = new List<string>();
+            foreach (KeyValuePair<string, List<NfsStateLock>> entry in _Held)
+            {
+                entry.Value.RemoveAll(l => (clientKey != null && String.Equals(l.ClientKey, clientKey, StringComparison.Ordinal))
+                    || (instanceId != null && String.Equals(l.InstanceId, instanceId, StringComparison.Ordinal)));
+                if (entry.Value.Count == 0) empty.Add(entry.Key);
+            }
+            foreach (string match in empty) _Held.Remove(match);
+        }
 
         private void PruneDelegations(string? clientKey, string? instanceId)
         {

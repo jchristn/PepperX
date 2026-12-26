@@ -9,6 +9,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using System.Threading.Tasks;
     using OpenCIFS.Protocol;
     using OpenCIFS.Server;
+    using PepperX.Core.FileState;
+    using PepperX.Core.Smb;
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
@@ -46,6 +48,11 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// ID of the connection's opens in the state store.
         /// </summary>
         public string InstanceId { get; } = "warden-" + Guid.NewGuid().ToString("N");
+
+        /// <summary>
+        /// The registration with the nodes the connection was made under (<see cref="WardenSmbStateStore.Generation"/>).
+        /// </summary>
+        public int Generation { get; }
 
         /// <summary>
         /// The tenant the connection is tied to, or null before the first sign-in.
@@ -97,6 +104,18 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             }
         }
 
+        /// <summary>
+        /// The OpenCIFS host, or null before it is built.
+        /// </summary>
+        public OpenCifsServerHost? Host
+        {
+            get
+            {
+                return _Host;
+            }
+        }
+
+        private const long _WatchCacheMs = 5000;
         private const int _MaxUnrecorded = 65536;
         private const int _MaxPermits = 16384;
         private const string _FailureMarker = "session setup failed";
@@ -112,6 +131,9 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private readonly List<NtlmSignIn> _Pending = new List<NtlmSignIn>();
         private readonly Dictionary<string, FrontendContainer> _Containers = new Dictionary<string, FrontendContainer>(StringComparer.Ordinal);
         private readonly Dictionary<string, FrontendContainer> _Shares = new Dictionary<string, FrontendContainer>(StringComparer.OrdinalIgnoreCase);
+        // By the containers' names on the nodes.
+        private readonly ConcurrentDictionary<string, WardenSmbFileSystem> _ByBackend = new ConcurrentDictionary<string, WardenSmbFileSystem>(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, WardenSmbVerdict> _MayWatch = new ConcurrentDictionary<string, WardenSmbVerdict>(StringComparer.Ordinal);
         private OpenCifsServerHost? _Host = null;
         private long _Requests = 0;
         private long _Denials = 0;
@@ -123,6 +145,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         public WardenSmbConnection(WardenSmbFrontend frontend)
         {
             _Frontend = frontend ?? throw new ArgumentNullException(nameof(frontend));
+            Generation = frontend.State.Generation;
         }
 
         /// <summary>
@@ -145,7 +168,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             {
                 AuthenticatedSessionCallback = OnAuthenticated,
                 CreateCallback = OnCreate,
-                SetInfoCallback = OnSetInfo
+                SetInfoCallback = OnSetInfo,
+                IoctlCallback = OnIoctl
             };
             OpenCifsServerHost host = new OpenCifsServerHost(options, new OpenCifsServerSharedState(options));
             // A host without shares would serve a local folder under Options.ShareName. This one is never reachable.
@@ -289,6 +313,39 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             if (session.CheckedEpoch == epoch && session.Permits.TryGetValue(PermitKey(scope, container), out long until) && until > Environment.TickCount64) return true;
             AuthorizationDecision decision = await _Frontend.Authorization.EvaluateAsync(session.TenantId, session.Authentication.PrincipalType ?? PrincipalTypeEnum.Credential, session.Authentication.PrincipalId ?? String.Empty, scope.ResourceType, scope.OperationType, container.Id, scope.IsAdminClass, token).ConfigureAwait(false);
             return decision.IsPermitted;
+        }
+
+        /// <summary>
+        /// The connection's share of a container of its tenant.
+        /// </summary>
+        /// <param name="backendName">The container's name on the nodes.</param>
+        /// <returns>The share, or null when the container is not of the connection's tenant or the client is not signed in.</returns>
+        public WardenSmbFileSystem? ShareOf(string backendName)
+        {
+            return _ByBackend.TryGetValue(backendName, out WardenSmbFileSystem? share) ? share : null;
+        }
+
+        /// <summary>
+        /// Whether a session of the connection may list a container's folders, and so hear of changes in them.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when one may.</returns>
+        public async Task<bool> MayWatchAsync(FrontendContainer container, CancellationToken token)
+        {
+            int epoch = _Frontend.Epoch;
+            if (_MayWatch.TryGetValue(container.Id, out WardenSmbVerdict? known) && known.Epoch == epoch && known.UntilMs > Environment.TickCount64) return known.Permitted;
+            bool may = false;
+            foreach (WardenSmbSession session in _BySession.Values)
+            {
+                await CheckAsync(session, token).ConfigureAwait(false);
+                if (!await MayAsync(session, "QUERY_DIRECTORY", container, token).ConfigureAwait(false)) continue;
+                may = true;
+                break;
+            }
+
+            _MayWatch[container.Id] = new WardenSmbVerdict(may, epoch, Environment.TickCount64 + _WatchCacheMs);
+            return may;
         }
 
         /// <summary>
@@ -526,6 +583,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                         if (!String.Equals(container.TenantId, TenantId, StringComparison.Ordinal) || !_Shares.TryAdd(container.Name, container)) continue;
                         WardenSmbFileSystem fileSystem = new WardenSmbFileSystem(_Frontend, this, container);
                         host.RegisterShare(new OpenCifsServerShare(container.Name, fileSystem, fileSystem));
+                        if (!String.IsNullOrEmpty(container.BackendName)) _ByBackend[container.BackendName] = fileSystem;
                     }
                 }
             }
@@ -562,6 +620,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             context.Request.RequestedOplockLevel = Smb2OplockLevel.None;
             if (!_BySession.TryGetValue(context.SessionId, out WardenSmbSession? session)) return NtStatus.AccessDenied;
             _Current.Value = new WardenSmbOperation(session, context.Request);
+            // The nodes may refuse the open for one of another protocol; the store then tells it to this request alone.
+            CifsStateFlow.Begin();
             return null;
         }
 
@@ -594,6 +654,33 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             await CheckAsync(session, CancellationToken.None).ConfigureAwait(false);
             if (session.Ended != null) throw Denied("The session may not act any more.");
             await AuthorizeAsync(session, "SET_INFO:Delete", container, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        // FP25: OpenCIFS answers FSCTL_SRV_ENUMERATE_SNAPSHOTS with none, but asks here first. It has checked that the session has
+        // the file open. The callback is not async; the answer is one node call at most, and is kept for a second.
+        private OpenCifsServerIoctlCallbackResult? OnIoctl(OpenCifsServerIoctlContext context)
+        {
+            if (!SmbPreviousVersions.IsEnumeration(context) || !_Frontend.Settings.PreviousVersions) return null;
+            if (!_BySession.TryGetValue(context.SessionId, out WardenSmbSession? session)) return new OpenCifsServerIoctlCallbackResult { Status = NtStatus.AccessDenied };
+            FrontendContainer? container;
+            lock (_SignInLock) _Shares.TryGetValue(context.ShareName ?? String.Empty, out container);
+            if (container == null) return new OpenCifsServerIoctlCallbackResult { Status = NtStatus.AccessDenied };
+            uint room = context.Request.MaxOutputResponse;
+            try
+            {
+                return Task.Run(() => EnumerateVersionsAsync(session, container, room)).GetAwaiter().GetResult();
+            }
+            catch (OpenCifsFileSystemException ex)
+            {
+                return new OpenCifsServerIoctlCallbackResult { Status = ex.Status };
+            }
+        }
+
+        private async Task<OpenCifsServerIoctlCallbackResult> EnumerateVersionsAsync(WardenSmbSession session, FrontendContainer container, uint room)
+        {
+            await CheckAsync(session, CancellationToken.None).ConfigureAwait(false);
+            if (session.Ended != null) throw Denied("The session may not act any more.");
+            return await new WardenSmbFileSystem(_Frontend, this, container).EnumerateVersionsAsync(session, room, CancellationToken.None).ConfigureAwait(false);
         }
 
         // A session that signs in again keeps the identity it has, whoever signed in; OpenCIFS calls no callback for it.

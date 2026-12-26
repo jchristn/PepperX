@@ -528,6 +528,12 @@ const page = await client.listSnapshots('app', { maxResults: 100 });
 const objects = await client.listSnapshotObjects('app', 'before-migration', { prefix: 'users/' });
 const old = await client.readSnapshotObject('app', 'before-migration', 'users/42');
 
+// The same as folders and files, as NFS shows them in .snapshot and SMB as previous versions.
+const holding = await client.listFolderSnapshots('app', 'root'); // or a folder's object ID; newest first
+const folder = await client.listSnapshotFiles('app', 'before-migration', 'users', { maxResults: 100 });
+const file = await client.readSnapshotFile('app', 'before-migration', 'users/42'); // by path, or { nodeId }
+const bytes = await client.readSnapshotFileData('app', 'before-migration', 'users/42', 0, 4096);
+
 // See what a rollback would change first. Nothing is written.
 const look = await client.previewSnapshotRollback('app', 'before-migration');
 console.log(look.keysRestored, 'to restore,', look.keysDeleted, 'to delete', look.changes);
@@ -930,11 +936,12 @@ names it), a missing container or folder `NotFound` (404), a taken name or `requ
 `ServerSettings.nfs` is the `Nfs` block of the settings: hostname, ports, versions, `tls`, grace period, limits, and
 `proxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
 (`PEPPERX_NFS_FILE_HANDLE_SECRET`). `protocols` lists `NFS` with scheme `nfs`. `updateSettings` takes the fields below.
-`nfsGracePeriodSeconds` applies at once, the others at the next start; an empty string clears a TLS file.
+`nfsGracePeriodSeconds` and `nfsSnapshotDirectory` apply at once, the others at the next start; an empty string clears a
+TLS file.
 
 `nfsEnabled`, `nfsHostname`, `nfsPort`, `nfsMountPort`, `nfsLockManagerPort`, `nfsRpcBindPort`, `nfsEnableV3`,
 `nfsEnableV40`, `nfsEnableV41`, `nfsEnableV42`, `nfsTlsPemCertificateFile`, `nfsTlsPemPrivateKeyFile`,
-`nfsTlsRequired`, `nfsGracePeriodSeconds`, `nfsProxyProtocolEnabled`, `nfsTrustedProxies`,
+`nfsTlsRequired`, `nfsGracePeriodSeconds`, `nfsSnapshotDirectory`, `nfsProxyProtocolEnabled`, `nfsTrustedProxies`,
 `nfsProxyProtocolHeaderTimeoutMs`, `nfsMaxConnections`, `nfsMaxIoBytes`.
 
 ## File sharing
@@ -982,7 +989,7 @@ with 409 `Conflict`. A `path` that names a file throws `NotADirectoryError`. Ove
 
 `ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme `smb`.
 `updateSettings` takes `smbEnabled`, `smbPort`, `smbMinDialect`, `smbMaxDialect`, `smbServerName`, and `smbMaxConnections` (at
-the next start) and `smbAllowGuest`, `smbGuestUid`, `smbGuestGid`, `smbMaxCredits`, and
+the next start) and `smbAllowGuest`, `smbPreviousVersions`, `smbGuestUid`, `smbGuestGid`, `smbMaxCredits`, and
 `smbMinAccountPasswordLength` (live).
 
 ## WebSockets

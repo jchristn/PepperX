@@ -25,6 +25,16 @@ namespace PepperX.Core.Nfs
         /// </summary>
         internal const byte PseudoKind = 2;
 
+        /// <summary>
+        /// A folder that lists the snapshots of a live folder (FP25).
+        /// </summary>
+        internal const byte SnapshotListKind = 3;
+
+        /// <summary>
+        /// A file or folder of a snapshot (FP25).
+        /// </summary>
+        internal const byte SnapshotNodeKind = 4;
+
         #endregion
 
         #region Private-Members
@@ -36,6 +46,7 @@ namespace PepperX.Core.Nfs
         private const int _KeyBytes = 8;
         private const int _ObjectIdBytes = 8;
         private const int _TagBytes = 16;
+        private const int _NodeIdBytes = 18;
         private readonly byte[] _Secret;
 
         #endregion
@@ -116,12 +127,53 @@ namespace PepperX.Core.Nfs
             int expected = kind == ObjectKind ? _HeaderBytes + _KeyBytes + _ObjectIdBytes + _TagBytes : kind == PseudoKind ? _HeaderBytes + _KeyBytes + _TagBytes : -1;
             if (handle.Length != expected) return false;
             int body = expected - _TagBytes;
-            Span<byte> tag = stackalloc byte[HMACSHA256.HashSizeInBytes];
-            HMACSHA256.HashData(_Secret, handle.Slice(0, body), tag);
-            if (!CryptographicOperations.FixedTimeEquals(tag.Slice(0, _TagBytes), handle.Slice(body, _TagBytes))) return false;
+            if (!IsSigned(handle, body)) return false;
             key = BinaryPrimitives.ReadUInt64BigEndian(handle.Slice(_HeaderBytes));
             if (kind == ObjectKind) objectId = BinaryPrimitives.ReadInt64BigEndian(handle.Slice(_HeaderBytes + _KeyBytes));
             return true;
+        }
+
+        /// <summary>
+        /// Build the handle of something under a <c>.snapshot</c>: 36 bytes for the folder that lists the snapshots, 62 for the rest,
+        /// which is within the 64 of NFSv3.
+        /// </summary>
+        /// <param name="handle">What it names.</param>
+        /// <returns>Handle bytes.</returns>
+        internal byte[] EncodeSnapshot(NfsSnapshotHandle handle)
+        {
+            ArgumentNullException.ThrowIfNull(handle);
+            int body = _HeaderBytes + _KeyBytes + _ObjectIdBytes + (handle.IsList ? 0 : _KeyBytes + _NodeIdBytes);
+            byte[] bytes = new byte[body + _TagBytes];
+            WriteHeader(bytes, handle.IsList ? SnapshotListKind : SnapshotNodeKind);
+            BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(_HeaderBytes), handle.ExportKey);
+            BinaryPrimitives.WriteInt64BigEndian(bytes.AsSpan(_HeaderBytes + _KeyBytes), handle.FolderId);
+            if (!handle.IsList)
+            {
+                int at = _HeaderBytes + _KeyBytes + _ObjectIdBytes;
+                BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(at), handle.SnapshotKey);
+                Convert.FromHexString(handle.NodeId).CopyTo(bytes.AsSpan(at + _KeyBytes));
+            }
+            Sign(bytes);
+            return bytes;
+        }
+
+        /// <summary>
+        /// Read a handle of <see cref="EncodeSnapshot"/>.
+        /// </summary>
+        /// <param name="handle">Handle bytes.</param>
+        /// <returns>What it names, or null when it is not such a handle, or was not made with this secret.</returns>
+        internal NfsSnapshotHandle? DecodeSnapshot(ReadOnlySpan<byte> handle)
+        {
+            if (handle.Length < _HeaderBytes || handle[0] != _Magic0 || handle[1] != _Magic1 || handle[2] != _Version) return null;
+            bool list = handle[3] == SnapshotListKind;
+            if (!list && handle[3] != SnapshotNodeKind) return null;
+            int body = _HeaderBytes + _KeyBytes + _ObjectIdBytes + (list ? 0 : _KeyBytes + _NodeIdBytes);
+            if (handle.Length != body + _TagBytes || !IsSigned(handle, body)) return null;
+            ulong export = BinaryPrimitives.ReadUInt64BigEndian(handle.Slice(_HeaderBytes));
+            long folder = BinaryPrimitives.ReadInt64BigEndian(handle.Slice(_HeaderBytes + _KeyBytes));
+            if (list) return new NfsSnapshotHandle(export, folder, 0, String.Empty);
+            int at = _HeaderBytes + _KeyBytes + _ObjectIdBytes;
+            return new NfsSnapshotHandle(export, folder, BinaryPrimitives.ReadUInt64BigEndian(handle.Slice(at)), Convert.ToHexString(handle.Slice(at + _KeyBytes, _NodeIdBytes)).ToLowerInvariant());
         }
 
         #endregion
@@ -134,6 +186,13 @@ namespace PepperX.Core.Nfs
             handle[1] = _Magic1;
             handle[2] = _Version;
             handle[3] = kind;
+        }
+
+        private bool IsSigned(ReadOnlySpan<byte> handle, int body)
+        {
+            Span<byte> tag = stackalloc byte[HMACSHA256.HashSizeInBytes];
+            HMACSHA256.HashData(_Secret, handle.Slice(0, body), tag);
+            return CryptographicOperations.FixedTimeEquals(tag.Slice(0, _TagBytes), handle.Slice(body, _TagBytes));
         }
 
         private void Sign(byte[] handle)

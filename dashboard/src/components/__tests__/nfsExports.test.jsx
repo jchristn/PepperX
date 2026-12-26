@@ -487,6 +487,8 @@ describe('the folder picker', () => {
       if (!parsed.pathname.startsWith(prefix)) return base(url, init);
       const query = Object.fromEntries(parsed.searchParams);
       const path = parsed.pathname.slice(prefix.length);
+      // The picker asks for the ID of the root first.
+      if (path === 'resolve' && !query.path) return response({ json: { Path: '', Object: { ObjectId: 'root' } } });
       asked.push({ path, query });
       return response(await fs(path, query));
     });
@@ -693,6 +695,8 @@ describe('NFS settings', () => {
     expect(document.getElementById('nfs-settings')).not.toBeNull();
     const grace = screen.getByLabelText(/Grace period/);
     expect(grace.closest('.form-field')).toHaveTextContent('Applies now');
+    expect(screen.getByText('Snapshots in .snapshot').closest('.form-field')).toHaveTextContent('Applies now');
+    expect(nfsUpdate({ Nfs: { SnapshotDirectory: true } }, { ...toNfsDraft({ Nfs: { SnapshotDirectory: true } }), SnapshotDirectory: false })).toEqual({ NfsSnapshotDirectory: false });
     expect(screen.getByLabelText(/^Port/).closest('.form-field')).toHaveTextContent('Needs restart');
     expect(screen.getByText('Enforce permission bits').closest('.form-field')).toHaveTextContent('Applies now');
 

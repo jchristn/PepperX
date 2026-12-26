@@ -19,6 +19,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.DataPlane.Snapshots;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
 
@@ -89,6 +90,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private readonly ConcurrentDictionary<string, string> _Unstable = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<ulong, WardenNfsCookie> _Cookies = new ConcurrentDictionary<ulong, WardenNfsCookie>();
         private readonly ConcurrentQueue<ulong> _CookieOrder = new ConcurrentQueue<ulong>();
+        private readonly ConcurrentDictionary<string, FrontendContainerName> _Names = new ConcurrentDictionary<string, FrontendContainerName>(StringComparer.Ordinal);
         private long _NextCookie = (long)NfsDirectoryPageEntry.MinimumCookie;
         private int _Epoch = 0;
 
@@ -112,6 +114,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             _Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
             _Database = database ?? throw new ArgumentNullException(nameof(database));
             _Node = node ?? throw new ArgumentNullException(nameof(node));
+            _Snapshots = new WardenSnapshotTree(_Node);
             _Codec = codec ?? throw new ArgumentNullException(nameof(codec));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Files = files ?? throw new ArgumentNullException(nameof(files));
@@ -157,6 +160,60 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             _Permits.Clear();
             _Visible.Clear();
             _Containers.Clear();
+            _ContainerKeys.Clear();
+        }
+
+        /// <summary>
+        /// The clients that hold NLM locks, told of every call; null before the listener has started.
+        /// </summary>
+        internal WardenNfsLockWatch? Locks { get; set; } = null;
+
+        /// <summary>
+        /// The tenant and node name of a container some client has reached, or null.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <returns>The names, or null.</returns>
+        internal FrontendContainerName? NameOf(string containerId)
+        {
+            return _Names.TryGetValue(containerId, out FrontendContainerName? name) ? name : null;
+        }
+
+        /// <summary>
+        /// The principal of a caller, or null when it is refused.
+        /// </summary>
+        /// <param name="caller">Caller.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The principal, or null.</returns>
+        internal async Task<WardenNfsPrincipal?> PrincipalAsync(NfsCallerContext caller, CancellationToken token)
+        {
+            try
+            {
+                return await _Auth.AuthenticateAsync(caller, token).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Whether a caller may still take locks in a container. Nothing is audited: the caller asked for nothing.
+        /// </summary>
+        /// <param name="caller">Caller.</param>
+        /// <param name="tenantId">The container's tenant.</param>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when it may.</returns>
+        internal async Task<bool> MayLockAsync(NfsCallerContext caller, string tenantId, string containerId, CancellationToken token)
+        {
+            WardenNfsPrincipal? principal = await PrincipalAsync(caller, token).ConfigureAwait(false);
+            if (principal == null || !String.Equals(principal.TenantId, tenantId, StringComparison.Ordinal)) return false;
+            if (await ContainerAsync(principal, containerId, token).ConfigureAwait(false) == null) return false;
+            RequestContext context = _Auth.ContextFor(principal, caller, "LOCK", null);
+            if (context.IsAdmin || context.IsTenantAdmin) return true;
+            OperationScope scope = OperationScopeMap.ClassifyNfs("LOCK");
+            AuthorizationDecision decision = await _Authorization.EvaluateAsync(principal.TenantId, principal.Authentication.PrincipalType ?? PrincipalTypeEnum.Credential, principal.Authentication.PrincipalId ?? String.Empty, scope.ResourceType, scope.OperationType, containerId, scope.IsAdminClass, token).ConfigureAwait(false);
+            return decision.IsPermitted;
         }
 
         /// <summary>
@@ -167,16 +224,19 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             _Objects.Dispose();
         }
 
-        // Run one call: authenticate, then the body; record its outcome.
-        private async Task<T> RunAsync<T>(string operation, NfsCallerContext? caller, Func<WardenNfsPrincipal, Task<T>> body)
+        // Run one call: authenticate, then the body; record its outcome. A lock call that may go on is recorded by the state
+        // store, which decides it, so only its refusal is recorded here.
+        private async Task<T> RunAsync<T>(string operation, NfsCallerContext? caller, Func<WardenNfsPrincipal, Task<T>> body, bool storeRecords = false)
         {
-            WardenFileCall call = WardenFileCall.Start(ProtocolEnum.Nfs, operation);
+            long started = Stopwatch.GetTimestamp();
+            WardenFileCall call = storeRecords ? default : WardenFileCall.StartedAt(ProtocolEnum.Nfs, operation, started);
             RequestOutcomeEnum outcome = RequestOutcomeEnum.Success;
             Exception? error = null;
             WardenNfsPrincipal? principal = null;
             try
             {
                 principal = await AuthenticateAsync(caller, caller?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
+                Locks?.Seen(principal.Key);
                 return await body(principal).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -189,7 +249,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             finally
             {
                 Connections?.Note(caller, principal, error is UnauthorizedAccessException);
-                call.End(outcome, error);
+                if (!storeRecords) call.End(outcome, error);
+                else if (error != null) WardenFileCall.StartedAt(ProtocolEnum.Nfs, operation, started).End(outcome, error);
             }
         }
 
@@ -234,6 +295,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             if (_Containers.TryGetValue(key, out WardenNfsCachedContainer? cached) && now - cached.ReadMs < _ContainerCacheMs) return cached.Container;
             FrontendContainer? container = await _Database.Containers.ReadAsync(principal.TenantId, containerId, token).ConfigureAwait(false);
             if (container != null && (!container.Active || container.State != ContainerStateEnum.Active)) container = null;
+            if (container != null)
+            {
+                _Names[container.Id] = new FrontendContainerName(container.TenantId, container.BackendName);
+                _IdsByKey[WardenNfsSnapshotSourceId.KeyOf(container.Id)] = container.Id;
+            }
             if (_Containers.Count >= _MaxCachedObjects) _Containers.Clear();
             _Containers[key] = new WardenNfsCachedContainer(container, now);
             return container;
@@ -290,6 +356,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         {
             if (WardenNfsSourceId.TryParse(sourceId, out WardenNfsSourceId id) && id.IsPseudo)
                 throw new UnauthorizedAccessException("The NFS root joins containers; it holds nothing of its own to change.");
+            if (WardenNfsSnapshotSourceId.TryParse(sourceId, out _)) throw new UnauthorizedAccessException(_SnapshotReadOnly);
             return await TryResolveAsync(sourceId, principal, caller, operation, null, token).ConfigureAwait(false)
                 ?? throw new FileNotFoundException("The object no longer exists; look it up again.", sourceId);
         }

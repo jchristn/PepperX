@@ -118,7 +118,23 @@ import {
   toWriteResult,
   updateMetadataToWire,
 } from './mappers.js';
-import { restDataReadResult, type FileRequest, type FileResponse } from './files.js';
+import {
+  fsObjectPath,
+  restDataReadResult,
+  snapshotFsPath,
+  toFileReadResult,
+  toFolderSnapshot,
+  toSnapshotFile,
+  toSnapshotFileList,
+  type FileObjectId,
+  type FileReadResult,
+  type FileRequest,
+  type FileResponse,
+  type FolderSnapshot,
+  type SnapshotFile,
+  type SnapshotFileList,
+  type SnapshotFileRef,
+} from './files.js';
 import { PepperXSmbClient } from './smb.js';
 import type { StorageRequest } from './storage.js';
 import type {
@@ -1091,6 +1107,63 @@ export class PepperXClient extends PepperXSmbClient {
     const path = `${snapshotPath(container, snapshot)}/object/metadata?${keyToQuery(key)}` + versionQuery(versionId);
     const result = await this.snapshotSend('GET', path, undefined, true);
     return result && toSnapshotObjectRecord(result);
+  }
+
+  /**
+   * List the snapshots that hold a live folder, newest first, with the path it had in each
+   * (`GET .../fs/objects/{id}/snapshots`): what NFS shows in `.snapshot` and SMB as previous versions.
+   * @throws {StaleObjectError} When the ID names nothing.
+   * @throws {NotADirectoryError} When it is not a folder.
+   */
+  async listFolderSnapshots(container: string, objectId: FileObjectId): Promise<FolderSnapshot[]> {
+    const result = await this.snapshotSend('GET', `${fsObjectPath(container, objectId)}/snapshots`);
+    return (result as unknown as Record<string, any>[]).map(toFolderSnapshot);
+  }
+
+  /**
+   * Read what a snapshot holds at a path or `nodeId`: kind, size, attributes as they were, and a link's target
+   * (`GET .../snapshots/{snapshot}/fs/entry`). Resolves null when there is no such snapshot or it does not hold it.
+   */
+  async readSnapshotFile(container: string, snapshot: string, at: SnapshotFileRef = ''): Promise<SnapshotFile | null> {
+    const result = await this.snapshotSend('GET', snapshotFsPath(container, snapshot, 'entry', at), undefined, true);
+    return result && toSnapshotFile(result);
+  }
+
+  /**
+   * List a folder of a snapshot by page, in byte order (`GET .../snapshots/{snapshot}/fs/entries`).
+   * @throws {NotADirectoryError} When it is not a folder.
+   */
+  async listSnapshotFiles(
+    container: string,
+    snapshot: string,
+    at: SnapshotFileRef = '',
+    options: { maxResults?: number; continuationToken?: string | null } = {},
+  ): Promise<SnapshotFileList> {
+    let path = snapshotFsPath(container, snapshot, 'entries', at);
+    if (options.maxResults != null) path += `&maxResults=${options.maxResults}`;
+    if (options.continuationToken) path += `&continuationToken=${encodeURIComponent(options.continuationToken)}`;
+    return toSnapshotFileList((await this.snapshotSend('GET', path))!);
+  }
+
+  /**
+   * Read up to `count` bytes of a file as a snapshot holds it (`GET .../snapshots/{snapshot}/fs/data`). A read past the
+   * end resolves zero bytes with `eof` true. Resolves null when there is no such snapshot or it does not hold the file.
+   * The answer has no ETag, object ID, or change counter.
+   * @throws {IsADirectoryError} For a folder.
+   */
+  async readSnapshotFileData(
+    container: string,
+    snapshot: string,
+    at: SnapshotFileRef,
+    offset = 0,
+    count?: number,
+  ): Promise<FileReadResult | null> {
+    const path = `${snapshotFsPath(container, snapshot, 'data', at)}&offset=${offset}` + (count != null ? `&count=${count}` : '');
+    const response = await this.send('GET', path);
+    if (response.status === 404) return null;
+    await this.throwIfError(response);
+    const data = new Uint8Array(await response.arrayBuffer());
+    return toFileReadResult(restDataReadResult(response.headers, data.length), data, offset);
   }
 
   /**

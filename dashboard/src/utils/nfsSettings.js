@@ -4,7 +4,8 @@
  * matches the server's.
  *
  * Everything in `Nfs` but the grace period needs a restart: the listener reads its ports, versions, TLS, and limits
- * when it starts. `Files.EnforceModeBits` and `Nfs.GracePeriodSeconds` are read on every use.
+ * when it starts. `Files.EnforceModeBits`, `Nfs.GracePeriodSeconds`, and
+ * `Nfs.SnapshotDirectory` are read on every use.
  */
 
 import { isValidCidr } from './nfsExports.js';
@@ -26,6 +27,7 @@ export const NFS_FIELDS = [
   { name: 'EnableV41', update: 'NfsEnableV41', setting: 'Nfs.EnableV41', kind: 'bool', live: false, read: (s) => s?.Nfs?.EnableV41 },
   { name: 'EnableV42', update: 'NfsEnableV42', setting: 'Nfs.EnableV42', kind: 'bool', live: false, read: (s) => s?.Nfs?.EnableV42 },
   { name: 'GracePeriodSeconds', update: 'NfsGracePeriodSeconds', setting: 'Nfs.GracePeriodSeconds', kind: 'integer', min: 15, max: 600, live: true, read: (s) => s?.Nfs?.GracePeriodSeconds },
+  { name: 'SnapshotDirectory', update: 'NfsSnapshotDirectory', setting: 'Nfs.SnapshotDirectory', kind: 'bool', live: true, read: (s) => s?.Nfs?.SnapshotDirectory },
   { name: 'TlsPemCertificateFile', update: 'NfsTlsPemCertificateFile', setting: 'Nfs.Tls.PemCertificateFile', kind: 'text', live: false, read: (s) => s?.Nfs?.Tls?.PemCertificateFile },
   { name: 'TlsPemPrivateKeyFile', update: 'NfsTlsPemPrivateKeyFile', setting: 'Nfs.Tls.PemPrivateKeyFile', kind: 'text', live: false, read: (s) => s?.Nfs?.Tls?.PemPrivateKeyFile },
   { name: 'TlsRequired', update: 'NfsTlsRequired', setting: 'Nfs.Tls.Required', kind: 'bool', live: false, read: (s) => s?.Nfs?.Tls?.Required },

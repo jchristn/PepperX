@@ -86,6 +86,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private static WardenSmbFileHandle HandleOf(IOpenCifsFileHandle handle)
         {
             if (handle is WardenSmbFileHandle smb) return smb;
+            if (handle is WardenSmbVersionHandle) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "A previous version is read-only.");
             throw new OpenCifsFileSystemException(NtStatus.InvalidHandle, "The handle does not belong to a Warden share.");
         }
 
@@ -220,6 +221,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
 
         private async Task<OpenCifsFileSystemCreateResult> CreateCoreAsync(WardenSmbSession session, OpenCifsFileSystemCreateRequest request, CancellationToken token)
         {
+            VersionLookup? version = await VersionOfAsync(session, request.Path, token).ConfigureAwait(false);
+            if (version != null) return OpenVersion(version, request);
             string target = await ContainerPathAsync(request.Path, false, token).ConfigureAwait(false);
             FileObject? existing = await TryResolveAsync(target, token).ConfigureAwait(false);
             if (existing == null)
@@ -322,6 +325,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             string source = (await ReadObjectAsync(handle, token).ConfigureAwait(false)).Path;
             if (source.Length == 0) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The share root cannot be renamed.");
+            if (await VersionOfAsync(session, destinationPath, token).ConfigureAwait(false) != null) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "A previous version is read-only.");
             string target = await ContainerPathAsync(destinationPath, true, token).ConfigureAwait(false);
             if (target.Length == 0) throw new OpenCifsFileSystemException(NtStatus.ObjectPathNotFound, "The rename destination is the share root.");
             if (String.Equals(source, target, StringComparison.Ordinal)) return true;

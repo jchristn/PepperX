@@ -251,6 +251,9 @@ namespace PepperX.Sdk.Models
         /// <summary><c>Smb.AllowGuest</c>: accept guest sessions. Live, for new connections.</summary>
         public bool? SmbAllowGuest { get; set; } = null;
 
+        /// <summary><c>Smb.PreviousVersions</c>: offer snapshots as previous versions. Live.</summary>
+        public bool? SmbPreviousVersions { get; set; } = null;
+
         /// <summary><c>Smb.GuestUid</c>, 0 to 4294967294. Live.</summary>
         public long? SmbGuestUid { get; set; } = null;
 
@@ -313,6 +316,9 @@ namespace PepperX.Sdk.Models
 
         /// <summary><c>Nfs.GracePeriodSeconds</c>, 15 to 600. Live, for grace periods begun afterwards.</summary>
         public int? NfsGracePeriodSeconds { get; set; } = null;
+
+        /// <summary><c>Nfs.SnapshotDirectory</c>: a hidden <c>.snapshot</c> in every folder. Live.</summary>
+        public bool? NfsSnapshotDirectory { get; set; } = null;
 
         /// <summary><c>Nfs.ProxyProtocol.Enabled</c>; needs trusted proxies. At the next start.</summary>
         public bool? NfsProxyProtocolEnabled { get; set; } = null;

@@ -3,9 +3,12 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Security.Cryptography;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Server;
+    using PepperX.Core.Enums;
+    using PepperX.Core.Services;
     using PepperX.Core.Smb;
     using PepperX.Warden.Core.Database;
     using PepperX.Warden.Core.Enums;
@@ -14,15 +17,16 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane.Nfs;
+    using PepperX.Warden.Server.DataPlane.Snapshots;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
 
     /// <summary>
     /// Warden's SMB listener (FP10.1): OpenCIFS serving SMB 2.0.2 to 3.1.1 on <c>DataPlane.Smb.Port</c>. A client signs in as a
     /// credential or user of a tenant that turned SMB on and sees that tenant's containers as shares. Signing is always
-    /// required. Share modes and locks are kept in this replica. Thread-safe.
+    /// required. Share modes, locks, and delete marks are kept by the nodes (<see cref="WardenSmbStateStore"/>). Thread-safe.
     /// </summary>
-    public sealed class WardenSmbFrontend : IAsyncDisposable
+    public sealed class WardenSmbFrontend : IAsyncDisposable, IFileStateHost
     {
         /// <summary>
         /// Port.
@@ -49,7 +53,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <summary>
         /// Share modes, locks, and delete marks.
         /// </summary>
-        public WardenSmbStateStore State { get; } = new WardenSmbStateStore();
+        public WardenSmbStateStore State { get; }
 
         /// <summary>
         /// How long after its sign-in a session may be missing from OpenCIFS's list, in milliseconds.
@@ -67,6 +71,14 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             }
         }
 
+        internal ICollection<WardenSmbConnection> Connections
+        {
+            get
+            {
+                return _Connections.Values;
+            }
+        }
+
         internal AuthenticationService Authentication { get; }
 
         internal AuthorizationEvaluator Authorization { get; }
@@ -75,11 +87,25 @@ namespace PepperX.Warden.Server.DataPlane.Smb
 
         internal NfsNodeClient Node { get; }
 
+        /// <summary>
+        /// Snapshots, for previous versions.
+        /// </summary>
+        internal WardenSnapshotTree Snapshots { get; }
+
+        internal SmbListenerSettings Settings
+        {
+            get
+            {
+                return _Settings;
+            }
+        }
+
         internal AuditService? Audit { get; }
 
         private const string _Header = "[WardenSmb] ";
         private const string _AnyAddress = "0.0.0.0";
         private const string _ServerName = "WARDEN";
+        private const int _SecretBytes = 32;
         private const int _PageSize = 1000;
         private const int _MaxCached = 65536;
         private const long _ContainerCacheMs = 5000;
@@ -95,10 +121,15 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private readonly ConcurrentDictionary<string, WardenSmbConnection> _Connections = new ConcurrentDictionary<string, WardenSmbConnection>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, WardenNfsCachedContainer> _Containers = new ConcurrentDictionary<string, WardenNfsCachedContainer>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, long> _Sizes = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
+        private readonly FileStateInstanceClient _Instance;
+        private readonly NodeEventFeed? _Events;
         private OpenCifsDirectTcpServer? _Server = null;
         private CancellationTokenSource? _Stop = null;
+        private CancellationTokenSource? _StopServer = null;
         private Task? _Run = null;
         private Task? _Sweep = null;
+        private Task? _Settle = null;
+        private WardenSmbNotifier? _Notifier = null;
         private int _Epoch = 0;
 
         /// <summary>
@@ -111,12 +142,15 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <param name="protocols">Tenant file-protocol settings.</param>
         /// <param name="posix">POSIX ids, which own new files.</param>
         /// <param name="node">Node filesystem client that keeps node error codes.</param>
+        /// <param name="state">Node client for the calls about share modes and locks, apart from <paramref name="node"/> so that they never
+        /// wait behind file data.</param>
+        /// <param name="events">The nodes' object events, for change notifications, or null for none from outside a connection.</param>
         /// <param name="audit">Audit, or null.</param>
         /// <param name="monitor">Authorization change monitor, or null.</param>
         /// <param name="history">Request history now, or null.</param>
         /// <param name="logging">Logging, or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public WardenSmbFrontend(SmbListenerSettings settings, DatabaseDriverBase database, AuthenticationService authentication, AuthorizationEvaluator authorization, FileProtocolService protocols, PosixIdService posix, NfsNodeClient node, AuditService? audit, AuthzVersionMonitor? monitor, Func<RequestHistoryRecorder?> history, LoggingModule? logging)
+        public WardenSmbFrontend(SmbListenerSettings settings, DatabaseDriverBase database, AuthenticationService authentication, AuthorizationEvaluator authorization, FileProtocolService protocols, PosixIdService posix, NfsNodeClient node, NfsNodeClient state, NodeEventFeed? events, AuditService? audit, AuthzVersionMonitor? monitor, Func<RequestHistoryRecorder?> history, LoggingModule? logging)
         {
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Database = database ?? throw new ArgumentNullException(nameof(database));
@@ -125,10 +159,14 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             Protocols = protocols ?? throw new ArgumentNullException(nameof(protocols));
             _Posix = posix ?? throw new ArgumentNullException(nameof(posix));
             Node = node ?? throw new ArgumentNullException(nameof(node));
+            Snapshots = new WardenSnapshotTree(Node);
             _History = history ?? throw new ArgumentNullException(nameof(history));
             Audit = audit;
             _Monitor = monitor;
             _Logging = logging;
+            _Events = events;
+            _Instance = new FileStateInstanceClient(state, FileStateProtocolEnum.Smb, this, logging);
+            State = new WardenSmbStateStore(_Instance, logging);
             if (_Monitor != null) _Monitor.Changed += OnChanged;
         }
 
@@ -141,49 +179,66 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             if (_Server != null) throw new InvalidOperationException("The SMB listener is already started.");
             if (SmbFrontend.DialectOf(_Settings.MinDialect) > SmbFrontend.DialectOf(_Settings.MaxDialect))
                 throw new InvalidOperationException("DataPlane.Smb.MinDialect is newer than DataPlane.Smb.MaxDialect.");
-            OpenCifsServerOptions options = CreateOptions();
-            _Server = new OpenCifsDirectTcpServer(options, new OpenCifsServerSharedState(options), _ => new WardenSmbConnection(this).CreateHost(CreateOptions()), ex => LogDebug("connection failed: " + ex.Message));
+            Listen();
             _Stop = new CancellationTokenSource();
-            _Run = _Server.RunAsync(_Stop.Token);
-            if (_Run.IsFaulted)
-            {
-                Exception failure = _Run.Exception!.GetBaseException();
-                _Server = null;
-                throw new InvalidOperationException("SMB could not listen on " + _Settings.Hostname + ":" + _Settings.Port + ": " + failure.Message, failure);
-            }
-
             _Sweep = SweepAsync(_Stop.Token);
+            _Settle = State.RunAsync(_Stop.Token);
+            if (_Events != null) _Notifier = new WardenSmbNotifier(this, _Events);
+            _Instance.Start();
             LogInfo("SMB listening on " + _Settings.Hostname + ":" + _Settings.Port + " (dialects " + _Settings.MinDialect + " to " + _Settings.MaxDialect + ", signing required)");
         }
 
         /// <summary>
-        /// Stop listening and close every connection.
+        /// Stop listening, close every connection, and release what they held.
         /// </summary>
         /// <returns>Task.</returns>
-        public async ValueTask DisposeAsync()
+        public ValueTask DisposeAsync()
         {
-            if (_Monitor != null) _Monitor.Changed -= OnChanged;
-            CancellationTokenSource? stop = Interlocked.Exchange(ref _Stop, null);
-            if (stop == null) return;
-            stop.Cancel();
-            foreach (Task? task in new Task?[] { _Run, _Sweep })
+            return new ValueTask(StopAsync(true));
+        }
+
+        /// <summary>
+        /// Stop as if the process had died: what the connections held stays on the nodes until the lease ends.
+        /// </summary>
+        /// <returns>Task.</returns>
+        public Task AbortAsync()
+        {
+            return StopAsync(false);
+        }
+
+        /// <inheritdoc />
+        Task<FileStateIdentity> IFileStateHost.IdentifyAsync(string? refused, CancellationToken token)
+        {
+            // SMB clients cannot reclaim, so nothing is gained by keeping a name.
+            return Task.FromResult(new FileStateIdentity(FileSystemApiService.RemoteInstancePrefix + Guid.NewGuid().ToString("N"), Convert.ToHexString(RandomNumberGenerator.GetBytes(_SecretBytes))));
+        }
+
+        /// <inheritdoc />
+        async Task IFileStateHost.RegisteredAsync(PepperX.Core.Models.FileStateInstance instance, bool again, CancellationToken token)
+        {
+            if (!again) return;
+            // What the clients hold open is no longer held on the nodes. They connect again and open their files anew.
+            LogInfo("closing " + _Connections.Count + " SMB connections: their share modes and locks were released by the nodes");
+            await UnlistenAsync().ConfigureAwait(false);
+            State.Reset();
+        }
+
+        /// <inheritdoc />
+        async Task IFileStateHost.ReadyAsync(bool again, CancellationToken token)
+        {
+            while (again)
             {
-                if (task == null) continue;
                 try
                 {
-                    await task.ConfigureAwait(false);
+                    Listen();
+                    return;
                 }
-                catch (OperationCanceledException)
+                catch (InvalidOperationException ex)
                 {
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    LogInfo("stopping SMB: " + ex.Message);
+                    LogInfo(ex.Message + "; trying again");
+                    await Task.Delay(_SweepInterval, token).ConfigureAwait(false);
                 }
             }
-
-            foreach (WardenSmbConnection connection in _Connections.Values) Closed(connection);
-            stop.Dispose();
         }
 
         /// <summary>
@@ -294,6 +349,66 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             _Logging?.Debug(_Header + message);
         }
 
+        private void Listen()
+        {
+            OpenCifsServerOptions options = CreateOptions();
+            OpenCifsDirectTcpServer server = new OpenCifsDirectTcpServer(options, new OpenCifsServerSharedState(options), _ => new WardenSmbConnection(this).CreateHost(CreateOptions()), ex => LogDebug("connection failed: " + ex.Message));
+            CancellationTokenSource stop = new CancellationTokenSource();
+            Task run = server.RunAsync(stop.Token);
+            if (run.IsFaulted)
+            {
+                Exception failure = run.Exception!.GetBaseException();
+                stop.Dispose();
+                throw new InvalidOperationException("SMB could not listen on " + _Settings.Hostname + ":" + _Settings.Port + ": " + failure.Message, failure);
+            }
+
+            _Server = server;
+            _StopServer = stop;
+            _Run = run;
+        }
+
+        private async Task UnlistenAsync()
+        {
+            CancellationTokenSource? stop = Interlocked.Exchange(ref _StopServer, null);
+            if (stop == null) return;
+            stop.Cancel();
+            await EndAsync(_Run).ConfigureAwait(false);
+            foreach (WardenSmbConnection connection in _Connections.Values) Closed(connection);
+            stop.Dispose();
+        }
+
+        private async Task EndAsync(Task? task)
+        {
+            if (task == null) return;
+            try
+            {
+                await task.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                LogInfo("stopping SMB: " + ex.Message);
+            }
+        }
+
+        private async Task StopAsync(bool release)
+        {
+            if (_Monitor != null) _Monitor.Changed -= OnChanged;
+            CancellationTokenSource? stop = Interlocked.Exchange(ref _Stop, null);
+            if (stop == null) return;
+            // Without its registration, nothing the connections let go of as they end reaches the nodes.
+            if (!release) await _Instance.StopAsync(false).ConfigureAwait(false);
+            stop.Cancel();
+            await EndAsync(_Sweep).ConfigureAwait(false);
+            await EndAsync(_Settle).ConfigureAwait(false);
+            await UnlistenAsync().ConfigureAwait(false);
+            if (_Notifier != null) await _Notifier.DisposeAsync().ConfigureAwait(false);
+            await _Instance.StopAsync(release).ConfigureAwait(false);
+            stop.Dispose();
+        }
+
         private static RequestHistoryEntry NewEntry(WardenSmbConnection connection, int status)
         {
             DateTime now = DateTime.UtcNow;
@@ -339,7 +454,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private void Closed(WardenSmbConnection connection)
         {
             if (!_Connections.TryRemove(connection.InstanceId, out _)) return;
-            State.Release(connection.InstanceId);
+            _ = ReleaseAsync(connection.InstanceId);
             WardenTelemetry.ConnectionClosed(ProtocolEnum.Smb);
             RequestHistoryEntry entry = NewEntry(connection, _Ok);
             WardenSmbSession? session = connection.First;
@@ -354,6 +469,18 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             entry.SessionCommands = connection.Requests;
             entry.SessionDenials = connection.Denials;
             _History()?.Enqueue(entry);
+        }
+
+        private async Task ReleaseAsync(string instanceId)
+        {
+            try
+            {
+                await State.ReleaseAsync(instanceId).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                LogInfo("releasing what a closed SMB connection held failed: " + ex.GetType().Name + ": " + ex.Message);
+            }
         }
 
         // OpenCIFS does not say when a connection ends, so ended ones are found here; and share modes and locks of callers who
@@ -378,7 +505,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                         last = Environment.TickCount64;
                         HashSet<string> relaxed = new HashSet<string>(StringComparer.Ordinal);
                         foreach (WardenSmbConnection connection in _Connections.Values) await connection.CollectRelaxedAsync(relaxed, token).ConfigureAwait(false);
-                        State.Relax(relaxed);
+                        await State.RelaxAsync(relaxed).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
                     {

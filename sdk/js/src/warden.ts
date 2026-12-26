@@ -293,6 +293,8 @@ export function toNfsSettings(data: Record<string, any>): WardenNfsSettings {
     attributeCacheMs: number(data.attributeCacheMs, 1000),
     nodeTimeoutMs: number(data.nodeTimeoutMs, 30000),
     nodeConnections: number(data.nodeConnections, 64),
+    lockClientTimeoutSeconds: number(data.lockClientTimeoutSeconds, 600),
+    snapshotDirectory: data.snapshotDirectory !== false,
     proxyProtocol: {
       enabled: proxy.enabled === true,
       trustedProxies: Array.isArray(proxy.trustedProxies) ? proxy.trustedProxies.map(String) : [],
@@ -315,6 +317,7 @@ export function toWardenSmbSettings(data: Record<string, any>): WardenSmbSetting
     maxConnections: number(data.maxConnections, 1024),
     nodeTimeoutMs: number(data.nodeTimeoutMs, 30000),
     nodeConnections: number(data.nodeConnections, 64),
+    previousVersions: data.previousVersions !== false,
   };
 }
 

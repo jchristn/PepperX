@@ -665,6 +665,7 @@ namespace PepperX.Core.Services
 
             // The file protocol state service reads these on every renewal and janitor pass.
             Add(u.FilesLockLeaseSeconds.HasValue, "Files.LockLeaseSeconds", true, live, restart);
+            Add(u.NfsSnapshotDirectory.HasValue, "Nfs.SnapshotDirectory", true, live, restart);
             Add(u.NfsGracePeriodSeconds.HasValue, "Nfs.GracePeriodSeconds", true, live, restart);
             Add(u.FilesEnforceModeBits.HasValue, "Files.EnforceModeBits", true, live, restart);
             Add(u.NfsEnabled.HasValue, "Nfs.Enabled", false, live, restart);
@@ -715,6 +716,7 @@ namespace PepperX.Core.Services
             Add(u.SmbServerName != null, "Smb.ServerName", false, live, restart);
             Add(u.SmbMaxConnections.HasValue, "Smb.MaxConnections", false, live, restart);
             Add(u.SmbMaxCredits.HasValue, "Smb.MaxCredits", true, live, restart);
+            Add(u.SmbPreviousVersions.HasValue, "Smb.PreviousVersions", true, live, restart);
             Add(u.SmbAllowGuest.HasValue, "Smb.AllowGuest", true, live, restart);
             Add(u.SmbGuestUid.HasValue, "Smb.GuestUid", true, live, restart);
             Add(u.SmbGuestGid.HasValue, "Smb.GuestGid", true, live, restart);

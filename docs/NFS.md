@@ -16,6 +16,7 @@ locks.
 - [Users, squash, and mode bits](#users-squash-and-mode-bits)
 - [Data and COMMIT](#data-and-commit)
 - [Locks, opens, and grace](#locks-opens-and-grace)
+- [Snapshots](#snapshots)
 - [Filehandles](#filehandles)
 - [TLS](#tls)
 - [Behind a load balancer (PROXY protocol)](#behind-a-load-balancer-proxy-protocol)
@@ -29,7 +30,11 @@ locks.
 
 1. Set `Nfs.Enabled` to `true` (or `PEPPERX_NFS_ENABLED=true`) and restart the node.
 2. Create an export: `POST /v1.0/admin/nfs/exports` (below), or use the dashboard's **NFS exports** page.
-3. Mount it from a client: `mount -t nfs -o vers=4.2 node:/name /mnt/name`.
+3. Mount it from a client: `mount -t nfs -o vers=4.2 node:/name /mnt/name`. The dashboard's **Connect** page shows the command for
+   Linux, macOS, and Windows with this node's ports and versions, and the line for `/etc/fstab`.
+
+A new container's top folder belongs to user 0 unless the container was created with another default owner, so other users can read but
+not write. Set the owner under Files when you create the container, or in the folder's details in the container's Files tab.
 
 When it starts, the node logs every port and version it serves, for example:
 `NFS listening on *:2049 (versions 3, 4.0, 4.1, 4.2, TLS off); MOUNT on 20048, NLM on 32803, rpcbind on 111`.
@@ -169,6 +174,10 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
 - **One lock table:** v3 locks (NLM) and v4 opens, share reservations, and byte-range locks are kept in the file state
   service. In Durable mode that is PostgreSQL, so a lock taken through one node conflicts with a lock taken through
   any other node, and with a lock taken over the filesystem API.
+- **With SMB:** NFS and SMB locks on the same bytes conflict, and so do opens: an SMB open that shares nothing refuses an NFSv4
+  open, and an NFSv4 open that denies writes refuses an SMB writer. NFSv3 has no opens, so share modes do not stop it.
+  During a grace period SMB clients cannot lock bytes that an NFS client may still reclaim.
+- **With Warden:** the NFS and SMB servers of [Warden](WARDEN_NFS.md) keep their locks and opens in the same place.
 - **Leases:** each node holds a lease on its NFS state, `Files.LockLeaseSeconds`. The v4 lease clients see is the same
   value, clamped to 10 to 3600 seconds.
 - **Grace:** when a node stops renewing its lease, the others notice within one lease. The cluster then stays in a
@@ -176,6 +185,44 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   `NFS4ERR_GRACE`). The failed node's clients may reclaim exactly the locks they held, through any node. When it ends,
   whatever was not reclaimed is released.
 - **Restarts:** a node that restarts while it still has state begins a grace period for its own clients.
+- **A lapsed lease:** a node that runs but cannot reach the database for as long as its lease loses it too. When it notices, at
+  its next renewal, it logs a warning, closes its NFS connections, and starts its listeners again, so its clients reclaim their
+  locks as after a restart.
+
+## Snapshots
+
+Every folder has a `.snapshot` folder with the container's [snapshots](SNAPSHOTS.md), by name, read-only:
+
+```sh
+ls /mnt/shop/.snapshot                              # nightly-2026-12-23  nightly-2026-12-24
+cp /mnt/shop/reports/.snapshot/nightly-2026-12-23/q1.csv /mnt/shop/reports/
+```
+
+- **Finding it.** `.snapshot` is not in listings, so `ls -a`, `cp -r`, `rm -r`, and backup tools pass it by. Open it by name. A new
+  or deleted snapshot shows within a second, plus the client's own attribute cache.
+- **Renamed folders.** A folder is found by its object ID. One renamed since the snapshot shows its old content, and another folder
+  that had the same name then is not shown. An export of a folder shows only that folder, as it does live.
+- **Folders without their own snapshots.** Some folders have an empty `.snapshot`, though the snapshots of a folder above them hold
+  their files: for snapshots taken before this version or rebuilt from storage, folders that were not made explicitly; in Memory mode,
+  folders that exist only because of the keys under them, until a file client or the filesystem API opens them.
+- **A real `.snapshot`.** One that another protocol made is shown instead of the snapshots, for that folder. NFS clients cannot make,
+  rename to, or link to the name while `Nfs.SnapshotDirectory` is on.
+- **Writes** are refused with `NFS3ERR_ACCES` or `NFS4ERR_ACCESS`. Read-only file systems normally answer "read-only file system";
+  OpenNFS 0.3.1 has no way to say so.
+- **Permission.** A client needs what it needs on the live folder: the export, its networks and squash, and search permission on the
+  folder. Inside, the owner and mode bits of the time of the snapshot apply. A later `chmod` of the live file does not reach into
+  a snapshot.
+- **Handles and file IDs.** Handles work on every node and across restarts. A file in a snapshot has another file ID than the live
+  file and than itself in another snapshot, and names of one hard-linked file share theirs. A symbolic link holds its target as it
+  was, so an absolute one leads to live files.
+- **A snapshot that goes.** When it is deleted or expires, what clients had open in it answers `NFS3ERR_STALE` or `NFS4ERR_STALE`
+  within about a second.
+- **Opens and locks.** A file in a snapshot has its own. They hold between its readers, on every node and through Warden, and never
+  meet those of the live file, of the same file in another snapshot, or of an SMB client that reads the snapshot. A lock
+  held when the snapshot goes ends with its client, as on a removed file.
+- **Clones.** The snapshot a clone keeps for itself is not shown.
+
+`Nfs.SnapshotDirectory` turns this off, live.
 
 ## Filehandles
 
@@ -224,6 +271,7 @@ at the next start. The dashboard's **Settings > NFS** page shows each setting wi
 | `Nfs.RpcBindPort` | `NfsRpcBindPort` | `PEPPERX_NFS_RPCBIND_PORT` | 0 (off) to 65535, 111 | Restart |
 | `Nfs.EnableV3`, `EnableV40`, `EnableV41`, `EnableV42` | `NfsEnableV3`, `NfsEnableV40`, and so on | `PEPPERX_NFS_ENABLE_V3` and so on | true | Restart |
 | `Nfs.GracePeriodSeconds` | `NfsGracePeriodSeconds` | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` | 15 to 600, 90 | Live |
+| `Nfs.SnapshotDirectory` | `NfsSnapshotDirectory` | `PEPPERX_NFS_SNAPSHOT_DIRECTORY` | true: a hidden `.snapshot` in every folder | Live |
 | `Nfs.MaxConnections` | `NfsMaxConnections` | `PEPPERX_NFS_MAX_CONNECTIONS` | 1 to 65536, 1024 | Restart |
 | `Nfs.MaxIoBytes` | `NfsMaxIoBytes` | `PEPPERX_NFS_MAX_IO_BYTES` | 65536 to 4194304, 1048576 (`rsize` and `wsize`) | Restart |
 | `Nfs.FileHandleSecret` | none | `PEPPERX_NFS_FILE_HANDLE_SECRET` | base64 of 32 bytes, generated | Restart |

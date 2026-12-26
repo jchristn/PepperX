@@ -386,6 +386,9 @@ A snapshot is read in place, with no restore, on every protocol. Every read path
 | S3 | The `x-pepperx-snapshot` header, or the `snapshot` query parameter, on `GetObject`, `HeadObject`, `ListObjects`, `ListObjectsV2`, and `HeadBucket`. Any other operation that names a snapshot is `405` | [S3_API.md](S3_API.md#snapshots), [S3_COMPATIBILITY.md](S3_COMPATIBILITY.md#snapshot-reads-x-pepperx-snapshot-snapshot) |
 | RESP | `PEPPERX.SNAPSHOT.SELECT <container> <snapshot>`; then every read command answers from the snapshot, writes answer `READONLY`, and `PEPPERX.SNAPSHOT.SELECT NONE` returns to live data | [RESP_API.md](RESP_API.md#reading-a-snapshot-pepperxsnapshotselect), [RESP_COMPATIBILITY.md](RESP_COMPATIBILITY.md#pepperxsnapshotselect) |
 | WebSockets | `SnapshotRead`, `SnapshotObjectList`, and `SnapshotObjectRead`, with the snapshot in the envelope's `Snapshot` field | [WEBSOCKETS_API.md](WEBSOCKETS_API.md#snapshots) |
+| REST, as folders | `GET .../snapshots/{s}/fs/entry`, `/fs/entries`, and `/fs/data` read files and folders by path, with attributes as they were; `GET .../fs/objects/{id}/snapshots` lists the snapshots that hold a folder | [FILESYSTEM_API.md](FILESYSTEM_API.md#snapshots) |
+| NFS | `.snapshot/{name}/` in every folder | [NFS.md](NFS.md#snapshots) |
+| SMB | Previous versions: `@GMT-YYYY.MM.DD-HH.MM.SS` in a path | [SMB.md](SMB.md#previous-versions) |
 | MCP | `pepperx_snapshot_read`, `pepperx_snapshot_object_list`, and `pepperx_snapshot_object_read` | [MCP_API.md](MCP_API.md#snapshots-1) |
 
 Reads of a string go through the same storage path as a live read, so checksums are verified the same way and the
@@ -698,6 +701,8 @@ names rewritten in both directions.
   `Admin` (rollback, restore, and schedules). A clone also needs `Container:Create`, and a restore into another container
   needs `Snapshot:Admin` there too. `TenantAdmin` and `ContainerAdmin` hold every snapshot operation; `Editor` and
   `Viewer` hold none.
+- **NFS and SMB.** `.snapshot` and previous versions need `Snapshot:Read` beside what the live path needs, so an `Editor` or `Viewer`
+  does not see them. See [WARDEN_NFS.md](WARDEN_NFS.md#snapshots) and [WARDEN_SMB.md](WARDEN_SMB.md#previous-versions).
 - **Tenant scoping.** A tenant sees only its own containers' snapshots; another tenant's container or snapshot is `404`,
   and `GET /v1.0/snapshots` is narrowed to the tenant's containers. Lineage hides clones in other tenants.
 - **Clones are provisioned** like a container create, with a tenant-scoped backend name and quota accounting.
@@ -752,6 +757,9 @@ can no longer give that object back. No check stops it: the one above runs only 
 The check is cached for five seconds. Reading, restoring from, and deleting existing snapshots are not affected.
 Schema migrations 20 (the snapshot tables) and 21 (their search catalogs) are additive, and are applied by the first 0.6.0 controller to start
 ([OPERATIONS.md](OPERATIONS.md#upgrading)). Warden 0.6.0 adds its ownership tables in its own migration 4.
+
+Migration 44 records which folders each snapshot holds, for NFS and SMB. For snapshots taken before it, that is the root folder and
+folders that were made explicitly.
 
 ---
 

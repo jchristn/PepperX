@@ -182,6 +182,7 @@ export default function SmbSettings({ settings, onSaved }) {
           ) : null}
           {number('GuestUid')}
           {number('GuestGid')}
+          {checkbox('PreviousVersions', t('fileSettings.smbHint.PreviousVersions'))}
           {number('MinAccountPasswordLength', t('fileSettings.smbHint.MinAccountPasswordLength'))}
         </div>
 

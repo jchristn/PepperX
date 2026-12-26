@@ -71,6 +71,7 @@ namespace PepperX.Warden.Core.Database.Postgresql
             AuthzVersions = new PostgresqlAuthzVersionMethods(this);
             RequestNonces = new PostgresqlRequestNonceMethods(this);
             Leases = new PostgresqlLeaseMethods(this);
+            FileInstances = new PostgresqlFileInstanceMethods(this);
             McpSessions = new PostgresqlMcpSessionMethods(this);
             AuditRecords = new PostgresqlAuditRecordMethods(this);
             RequestHistory = new PostgresqlRequestHistoryMethods(this);

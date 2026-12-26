@@ -35,7 +35,7 @@ if errorlevel 1 ( echo docker is not available & exit /b 3 )
 if not exist "%RESULTS_DIR%" mkdir "%RESULTS_DIR%"
 docker volume create "%PX_DOCKER_PREFIX%-nuget" >nul
 docker run --rm --name "%PX_DOCKER_PREFIX%-suite-%RANDOM%" --add-host host.docker.internal:host-gateway ^
-  -e PEPPERX_TEST_DB_HOST -e PEPPERX_TEST_DB_PORT -e PEPPERX_TEST_DB_USER -e PEPPERX_TEST_DB_PASSWORD -e PEPPERX_TEST_DB_NAME ^
+  -e PEPPERX_TEST_DB_HOST -e PEPPERX_TEST_DB_PORT -e PEPPERX_TEST_DB_USER -e PEPPERX_TEST_DB_PASSWORD -e PEPPERX_TEST_DB_NAME -e PEPPERX_BENCH -e PEPPERX_BENCH_STATE_CALLS ^
   -v "%ROOT%\src:/repo/src:ro" -v "%ROOT%\sdk\csharp:/repo/sdk/csharp:ro" ^
   -v "%PX_DOCKER_PREFIX%-nuget:/root/.nuget/packages" -v "%RESULTS_DIR%:/results" ^
   -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 "%PX_TEST_IMAGE%" ^

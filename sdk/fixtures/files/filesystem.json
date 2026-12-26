@@ -144,6 +144,72 @@
     "VersionId": "3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY",
     "SizeBytes": 12288
   },
+  "folderSnapshots": [
+    {
+      "SnapshotId": "snp_01kd8t3v5n9q",
+      "Name": "nightly-2026-12-23",
+      "AsOfUtc": "2026-12-23T01:00:00.4210000Z",
+      "ExpiresUtc": "2026-12-30T01:00:00.0000000Z",
+      "Path": "reports/2026"
+    },
+    {
+      "SnapshotId": "snp_01kd5m7c2r4w",
+      "Name": "before-rename",
+      "AsOfUtc": "2026-12-22T09:30:00.0000000Z",
+      "ExpiresUtc": null,
+      "Path": "reports/old"
+    }
+  ],
+  "snapshotFile": {
+    "NodeId": "3f0b6a1c9d2e4f5871a0c4b2d6e8f0911a2b",
+    "Name": "latest",
+    "NameBase64": null,
+    "Path": "reports/2026/latest",
+    "Kind": "Symlink",
+    "ObjectId": 4190,
+    "Attributes": {
+      "ObjectId": 4190,
+      "Kind": "Symlink",
+      "Mode": "0777",
+      "Uid": 1000,
+      "Gid": 1000,
+      "LinkCount": 1,
+      "ModifiedUtc": "2026-12-22T08:00:11.0000000Z",
+      "ChangeCounter": 1,
+      "SizeBytes": 6,
+      "SymlinkTarget": "q1.csv"
+    }
+  },
+  "snapshotFileList": {
+    "SnapshotId": "snp_01kd8t3v5n9q",
+    "NodeId": "00112233445566778899aabbccddeeff0011",
+    "Path": "reports/2026",
+    "MaxResults": 1,
+    "ContinuationToken": "czpxMS5jc3Y",
+    "EndOfResults": false,
+    "Objects": [
+      {
+        "NodeId": "a7c1e2d3b4f5061728394a5b6c7d8e9f0a1b",
+        "Name": "q1.csv",
+        "NameBase64": null,
+        "Path": "reports/2026/q1.csv",
+        "Kind": "File",
+        "ObjectId": 4182,
+        "ExpiresUtc": "2027-01-01T00:00:00.0000000Z",
+        "Attributes": {
+          "ObjectId": 4182,
+          "Kind": "File",
+          "Mode": "0640",
+          "Uid": 1000,
+          "Gid": 1000,
+          "LinkCount": 1,
+          "ModifiedUtc": "2026-12-22T08:00:11.0000000Z",
+          "ChangeCounter": 7,
+          "SizeBytes": 18
+        }
+      }
+    ]
+  },
   "errors": {
     "StaleObject": {
       "Error": "StaleObject",

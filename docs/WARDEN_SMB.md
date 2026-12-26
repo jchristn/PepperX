@@ -17,6 +17,8 @@ and each tenant (`smb.enabled`, the tenant administrator).
 - [Shares and tenants](#shares-and-tenants)
 - [Roles](#roles)
 - [Locks and share modes](#locks-and-share-modes)
+- [Previous versions](#previous-versions)
+- [Change notifications](#change-notifications)
 - [Audit, history, and telemetry](#audit-history-and-telemetry)
 - [Settings](#settings)
 - [Known gaps](#known-gaps)
@@ -83,15 +85,19 @@ Every session is signed. `smb.encryption` sets what SMB 3 sessions must do:
 
 ## Connecting
 
-The share is the container name. The dashboard's **Data > Connect** page fills these in.
+The share is the container name. **Data > Shares** lists them, and **Data > Connect** fills these commands in. A new access key
+can do nothing until it has a role (**Access > Assignments**).
 
 | Client | Command |
 |---|---|
 | Windows | `net use Z: \\warden.example.com\shop /user:ACCESS_KEY *` |
 | macOS | `open 'smb://ACCESS_KEY@warden.example.com/shop'` |
-| Linux | `sudo mount -t cifs -o username=ACCESS_KEY,vers=3.1.1,seal,nosharesock //warden.example.com/shop /mnt/shop` |
+| Linux | `sudo mount -t cifs -o username=ACCESS_KEY,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //warden.example.com/shop /mnt/shop` |
 | smbclient | `smbclient //warden.example.com/shop -U ACCESS_KEY --client-protection=encrypt` |
 
+- `iocharset=utf8` keeps names with accents or other scripts intact. Without it, a Linux kernel whose default character set
+  is Latin-1 stores such names wrongly. If the mount answers `mount error(79)`, the kernel lacks the `nls_utf8` module:
+  install the package that holds it (`linux-modules-extra-$(uname -r)` on Ubuntu).
 - Most Windows versions connect only to port 445. Windows 11 24H2 and later accept `/TCPPORT:`.
 - **One tenant per connection.** The first sign-in ties the connection to its tenant, and a sign-in of another tenant on it is
   refused and audited. The Linux client shares one connection between mounts of the same server, so give each mount
@@ -123,6 +129,7 @@ audited with `protocol` `Smb`.
 | Open to write, write, flush, set attributes, times, or size, rename | `Object:Update` |
 | Byte-range lock, shared or exclusive | `Object:Update` |
 | Delete, delete on close, rename over an existing name | `Object:Delete` |
+| List or open previous versions | The above, and `Snapshot:Read` |
 
 A caller refused a lock sees `STATUS_INVALID_PARAMETER`.
 
@@ -136,6 +143,32 @@ A caller who may only read cannot hold up a writer:
 
 A caller who loses `Object:Update` loses its locks and share modes within a second or so.
 
+The nodes hold opens, share modes, locks, and pending deletes. They hold between any number of Wardens, NFS through Warden, and
+SMB and NFS on the nodes.
+
+- **A node stops.** Nothing is lost. Warden goes on with another node.
+- **No node answers.** Opens, locks, reads, and writes are refused. Closing and unlocking succeed, and Warden tells the nodes when
+  they are back. A file closed meanwhile that was marked for deletion is not deleted.
+- **Warden stops or dies.** Its clients reconnect and open their files again. After a crash, what they held is released when the
+  nodes' lease (`Files.LockLeaseSeconds`) ends.
+
+Every open, lock, read, write, and close asks a node first, which costs one round trip.
+
+## Previous versions
+
+A container's snapshots are previous versions, as on a node, with the same limits ([SMB.md](SMB.md#previous-versions)). Warden checks
+the live path first, as for any request, and then `Snapshot:Read` on the container. A caller without it gets
+`STATUS_ACCESS_DENIED`, and the refusal is audited. Of the built-in roles, `TenantAdmin` and `ContainerAdmin` have it; give
+others a custom role.
+
+## Change notifications
+
+A client that watches a folder hears of changes made over every protocol, through every Warden, and at the nodes, as long as its
+credential may read the container. Warden learns of them from the nodes' object events (`backend.websocketsPort`).
+
+- A client may hear twice of a change made on its own connection.
+- Changes made while the events are not available are not reported. Refresh to see them.
+
 ## Audit, history, and telemetry
 
 - Refused sign-ins, tree connects, and operations are audited with `protocol` `Smb`, as are setting and removing an SMB password
@@ -146,7 +179,11 @@ A caller who loses `Object:Update` loses its locks and share modes within a seco
 - Metrics use `protocol="smb"`: `warden_requests_total` by outcome, `warden_file_operation_duration_seconds` by operation and
   outcome, `warden_request_duration_seconds` for the stages `authorize` and `backend`, and the connection gauge. Calls to nodes
   count under the surface `smb`. A permission answered from the cache is not timed as `authorize`.
-- Each operation has a span `smb <OPERATION>` that holds its node calls. It names no file, tenant, or user.
+- `LOCK` counts locks and unlocks, once here and once on the node that holds the state. A lock that waits or is refused because of
+  another client's lock is not counted: OpenCIFS decides that before Warden is asked. A lock the role does not allow is `denied`
+  here and does not reach a node.
+- Each operation has a span `smb <OPERATION>` that holds its node calls, except `LOCK`, whose node calls stand beside it. It names
+  no file, tenant, or user.
 - `PepperX.Warden - Protocols` in Grafana shows all of this. [TELEMETRY.md](TELEMETRY.md#nfs-and-smb) has the metrics of the nodes.
 
 ## Settings
@@ -164,16 +201,13 @@ Settings are under `dataPlane.smb` in `warden.json` and take effect at the next 
 | `maxConnections` | | 1 to 65536, 1024 |
 | `nodeTimeoutMs` | | 1000 to 300000, 30000 |
 | `nodeConnections` | | 1 to 1024, 64 |
+| `previousVersions` | | true: offer snapshots as previous versions |
 
 `files.allowedSmbMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS`, Live) caps the methods tenants may turn on:
 `accessKey` and `password` by default. Removing one refuses it for every tenant.
 
 ## Known gaps
 
-- **Locks, share modes, and pending deletes are kept per Warden.** Clients on two Wardens do not see each other's, nor those of
-  NFS clients or of SMB clients on a node, and they are lost when a Warden restarts. Where they matter, send every client
-  of a container to the same Warden.
-- **Change notifications** cover only changes made on the same connection. Refresh to see the others.
 - **No durable handles.** A client that loses its connection opens its files again.
 - **Kerberos** needs OpenCIFS 0.4.0.
 - **No PROXY protocol.** Behind a TCP load balancer the audit shows the balancer's address.

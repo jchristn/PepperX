@@ -42,6 +42,17 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             }
         }
 
+        /// <summary>
+        /// The container served.
+        /// </summary>
+        public FrontendContainer Container
+        {
+            get
+            {
+                return _Container;
+            }
+        }
+
         private const int _MaxComponentLength = 255;
         private const int _MaxDirectoryPage = 1000;
         private const int _MaxKeyBytes = 1024;
@@ -68,6 +79,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             _Container = container ?? throw new ArgumentNullException(nameof(container));
             _CreatedUtc = DateTime.SpecifyKind(container.CreatedUtc, DateTimeKind.Utc);
             _VolumeSerial = StableHash(container.Id);
+            frontend.State.NoteContainer(container.Id, container.BackendName);
         }
 
         /// <inheritdoc />
@@ -83,7 +95,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 WardenSmbSession session = await _Connection.SessionAsync(identity.Principal, identity.SessionId, request.Dialect, request.IsEncrypted, cancellationToken).ConfigureAwait(false);
                 await RequireContainerAsync(cancellationToken).ConfigureAwait(false);
                 await _Connection.AuthorizeAsync(session, "TREE_CONNECT", _Container, cancellationToken).ConfigureAwait(false);
-                Container backend = await _Frontend.Node.ReadContainerAsync(_Container.BackendName, cancellationToken).ConfigureAwait(false);
+                PepperX.Core.Models.Container backend = await _Frontend.Node.ReadContainerAsync(_Container.BackendName, cancellationToken).ConfigureAwait(false);
                 _Insensitive = backend.NameCase == NameCaseEnum.Insensitive;
                 _Capabilities = NewCapabilities(_Insensitive);
                 call.End(RequestOutcomeEnum.Success);
@@ -136,6 +148,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 // OpenCIFS looks the name up before it checks share modes for a CREATE, so this is where the open's part in
                 // them is decided.
                 await _Connection.DecideSharingAsync(session, _Container, cancellationToken).ConfigureAwait(false);
+                VersionLookup? version = await VersionOfAsync(session, path, cancellationToken).ConfigureAwait(false);
+                if (version != null) return version.Handle == null ? null : VersionInformationOf(version.Handle.Folder, version.Handle.File);
                 FileObject? found = await TryResolveAsync(await ContainerPathAsync(path, false, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
                 return found == null ? null : InformationOf(found);
             }, cancellationToken);
@@ -151,6 +165,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public async Task CloseAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, CancellationToken cancellationToken)
         {
+            if (handle is WardenSmbVersionHandle) return;
             WardenSmbFileHandle smb = HandleOf(handle);
             if (smb.Closed) return;
             smb.Closed = true;
@@ -176,6 +191,12 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public Task<int> ReadAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, long offset, Memory<byte> buffer, OpenCifsFileTimestampUpdates timestampUpdates, CancellationToken cancellationToken)
         {
+            if (handle is WardenSmbVersionHandle version)
+            {
+                if (offset < 0) throw new OpenCifsFileSystemException(NtStatus.InvalidParameter, "The offset is negative.");
+                return RunAsync("READ", context, session => ReadVersionAsync(session, version, offset, buffer, cancellationToken), cancellationToken);
+            }
+
             WardenSmbFileHandle smb = HandleOf(handle);
             if (offset < 0) throw new OpenCifsFileSystemException(NtStatus.InvalidParameter, "The offset is negative.");
             return RunAsync("READ", context, async session =>
@@ -222,6 +243,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public Task FlushAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, CancellationToken cancellationToken)
         {
+            if (handle is WardenSmbVersionHandle) return Task.CompletedTask;
             WardenSmbFileHandle smb = HandleOf(handle);
             return RunAsync("FLUSH", context, async session =>
             {
@@ -233,6 +255,15 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public Task<OpenCifsFileInformation> GetInformationAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, CancellationToken cancellationToken)
         {
+            if (handle is WardenSmbVersionHandle version)
+            {
+                return RunAsync("QUERY_INFO", context, async session =>
+                {
+                    await RequireVersionAsync(session, version, cancellationToken).ConfigureAwait(false);
+                    return VersionInformationOf(version.Folder, version.File);
+                }, cancellationToken);
+            }
+
             WardenSmbFileHandle smb = HandleOf(handle);
             return RunAsync("QUERY_INFO", context, async session => InformationOf(await ReadObjectAsync(smb, cancellationToken).ConfigureAwait(false)), cancellationToken);
         }
@@ -293,16 +324,21 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public async Task DeleteAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, CancellationToken cancellationToken)
         {
-            // The last handle to close deletes a marked file, whoever holds it. The delete is by whoever marked the file.
+            // The last handle to close deletes a marked file, whoever holds it. The delete is by whoever marked the file. Another
+            // Warden or a node that marked it asked for the right to delete then; its session is not known here.
             WardenSmbFileHandle smb = HandleOf(handle);
             WardenFileCall call = WardenFileCall.Start(ProtocolEnum.Smb, "DELETE");
             try
             {
-                WardenSmbSession session = _Frontend.State.DeleteBy(new OpenCifsSharedFileKey(_Container.Id, smb.FileId))
-                    ?? await SessionOfAsync(context, cancellationToken).ConfigureAwait(false);
-                if (session.Ended != null) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The session that deleted the file may not act any more.");
+                WardenSmbMark? mark = await _Frontend.State.DeleteByAsync(new OpenCifsSharedFileKey(_Container.Id, smb.FileId), cancellationToken).ConfigureAwait(false);
                 await RequireContainerAsync(cancellationToken).ConfigureAwait(false);
-                await _Connection.AuthorizeAsync(session, "SET_INFO:Delete", _Container, cancellationToken).ConfigureAwait(false);
+                if (mark != null)
+                {
+                    WardenSmbSession session = mark.Session ?? await SessionOfAsync(context, cancellationToken).ConfigureAwait(false);
+                    if (session.Ended != null) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The session that deleted the file may not act any more.");
+                    await _Connection.AuthorizeAsync(session, "SET_INFO:Delete", _Container, cancellationToken).ConfigureAwait(false);
+                }
+
                 await DeleteCoreAsync(smb, cancellationToken).ConfigureAwait(false);
                 call.End(RequestOutcomeEnum.Success);
             }
@@ -315,8 +351,9 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public Task<OpenCifsDirectoryPage> EnumerateDirectoryAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, OpenCifsDirectoryEnumerationRequest request, CancellationToken cancellationToken)
         {
-            WardenSmbFileHandle smb = HandleOf(handle);
             ArgumentNullException.ThrowIfNull(request);
+            if (handle is WardenSmbVersionHandle version && version.IsDirectory) return RunAsync("QUERY_DIRECTORY", context, session => ListVersionAsync(session, version, request, cancellationToken), cancellationToken);
+            WardenSmbFileHandle smb = HandleOf(handle);
             if (!smb.IsDirectory) throw new OpenCifsFileSystemException(NtStatus.InvalidParameter, "The handle does not refer to a directory.");
             return RunAsync("QUERY_DIRECTORY", context, async session =>
             {

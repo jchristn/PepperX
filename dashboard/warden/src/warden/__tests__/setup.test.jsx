@@ -23,7 +23,7 @@ function reply(status, json) {
   return { ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => body };
 }
 
-function mockServer(calls, { policies = [], mode = 'Durable' } = {}) {
+function mockServer(calls, { policies = [], mode = 'Durable', roleRefused = false } = {}) {
   return vi.fn(async (url, init = {}) => {
     const { origin, pathname } = new URL(url);
     const method = init.method || 'GET';
@@ -38,6 +38,8 @@ function mockServer(calls, { policies = [], mode = 'Durable' } = {}) {
     if (pathname === '/v1.0/tenants/ten_new/credentials' && method === 'PUT') {
       return reply(201, { credential: { id: 'crd_new', accessKey: 'access_abc', userId: body.userId }, secretKey: 'secret_xyz' });
     }
+    if (pathname === '/v1.0/tenants/ten_new/roles/builtin') return reply(200, { objects: [{ id: 'rol_v', name: 'Viewer' }, { id: 'rol_e', name: 'Editor' }], totalRecords: 2 });
+    if (pathname === '/v1.0/tenants/ten_new/credentialscopeassignments' && method === 'PUT') return roleRefused ? reply(403, { error: 'AuthorizationDenied', message: 'Not yours to give.' }) : reply(201, { id: 'csa_new' });
     if (pathname === '/v1.0/tenants/ten_new/protection-policies') return reply(200, { objects: policies, totalRecords: policies.length, endOfResults: true });
     if (origin === DATA && pathname === '/') return reply(200, { Name: 'PepperX', Version: '0.4.0', Mode: mode });
     if (origin === DATA && pathname === '/v1.0/containers' && method === 'PUT') return reply(201, { Name: body.Name });
@@ -97,6 +99,23 @@ describe('setup wizard', () => {
     const container = calls.find((call) => call.origin === DATA);
     expect(container.headers['x-tenant-guid']).toBe('ten_new');
     expect(container.headers.Authorization).toBe('Bearer tok');
+  });
+
+  it.each([false, true])('gives the credential the role chosen, and shows its secret even when that is refused (%j)', async (roleRefused) => {
+    const calls = [];
+    vi.stubGlobal('fetch', mockServer(calls, { roleRefused }));
+    renderAt('/dashboard/setup');
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'globex' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create tenant' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip' }));
+    fireEvent.change(await screen.findByLabelText('Owner (user ID)'), { target: { value: 'usr_x' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } });
+    fireEvent.change(screen.getByLabelText('Role of the credential'), { target: { value: 'Editor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create credential' }));
+    expect(await screen.findByText('secret_xyz')).toBeInTheDocument();
+    await waitFor(() => expect(calls.find((call) => call.pathname.endsWith('/credentialscopeassignments'))?.body).toEqual({ credentialId: 'crd_new', roleId: 'rol_e', resourceScope: 'Tenant' }));
+    if (roleRefused) expect(await screen.findByText(/its role was not assigned: Not yours to give\./)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Create container', hidden: true })).toBeInTheDocument();
   });
 
   it('offers the policies published to the tenant with the container', async () => {
