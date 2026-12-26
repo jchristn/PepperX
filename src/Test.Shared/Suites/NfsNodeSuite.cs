@@ -14,8 +14,12 @@ namespace Test.Shared.Suites
     using System.Threading.Tasks;
     using OpenNFS.Client;
     using OpenNFS.Rpc.Transport.Tls;
+    using OpenNFS.Server;
+    using OpenNFS.Server.State;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
+    using PepperX.Core.Nfs;
     using PepperX.Core.Requests;
     using PepperX.Core.Settings;
     using Test.Shared.FileProtocols;
@@ -88,6 +92,7 @@ namespace Test.Shared.Suites
                 Case("T-NFS-24", "A node whose instance lease lapsed while it ran registers again: its clients reclaim, and its later locks hold on the other node", LapsedInstanceAsync),
                 Case("T-NFS-27", "A file removed, or replaced by a rename, while an NFSv4 client holds it open works until the last close", UnlinkWhileOpenAsync),
                 Case("T-NFS-28", "Creating a folder or a symbolic link whose name is taken says so, over NFSv3 and NFSv4.0", NameTakenAsync),
+                Case("T-NFS-29", "A refused lock names its holder in at most 20 bytes, besides the client ID of an NFSv4 holder: Linux answers EIO to a longer one", LockHolderAsync),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
                 Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
                 Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),
@@ -761,6 +766,42 @@ namespace Test.Shared.Suites
                 Check.Equal(1, raced.Count(r => r.Status == OpenNfsV3Status.Ok), "one of eight v3 clients makes the folder");
                 Check.Equal(7, raced.Count(r => r.Status == OpenNfsV3Status.AlreadyExists), "and the others are told that it exists");
             }
+        }
+
+        private static async Task LockHolderAsync(NfsNode n, CancellationToken ct)
+        {
+            // The store OpenNFS drives, with holders as it names them for NLM, NFSv4.0, and NFSv4.1.
+            await using MemoryNfsStateStore store = new MemoryNfsStateStore("n1");
+            NfsStateRecorder recorder = new NfsStateRecorder(store, n.Server.Server.Nfs!.FileSystem);
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            await store.RegisterInstanceAsync("n1", TimeSpan.FromMinutes(5), ct);
+            byte[] id = new byte[] { 0xb8, 0xde, 0xb8, 0x50, 0, 0, 0, 2 };
+            byte[] linux = Encoding.ASCII.GetBytes("lock id:012345678901");
+            byte[] nlm = Encoding.ASCII.GetBytes("1@a-host-with-a-really-rather-long-name");
+            NfsStateLock Lock(string file, NfsLockOwner owner) => new NfsStateLock(file, "n1|" + owner.CallerName, "n1", owner, new NfsLockRange(10, 90), true);
+            async Task HeldAsync(string file, NfsLockOwner holder, string caller, byte[] named)
+            {
+                await recorder.UpsertClientAsync(new NfsStateClient("n1|" + holder.CallerName, "id-" + file, "v", "n1", now.AddMinutes(5)), ct);
+                Check.True((await recorder.TryAcquireLockAsync(Lock(file, holder), NfsStateConflictScope.AllInstances, now, ct)).Granted, file + ": the first lock");
+                NfsStateLock wanted = Lock(file, new NfsLockOwner("other", new byte[] { 1 }, 1));
+                NfsStateLockResult refused = await recorder.TryAcquireLockAsync(wanted, NfsStateConflictScope.AllInstances, now, ct);
+                NfsStateLockResult tested = await recorder.TestLockAsync(wanted, NfsStateConflictScope.AllInstances, now, ct);
+                foreach (NfsStateLockResult result in new NfsStateLockResult[] { refused, tested })
+                {
+                    Check.False(result.Granted, file + ": refused");
+                    Check.Equal(caller, result.Conflict!.Owner.CallerName, file + ": the holder's caller");
+                    Check.Equal(Convert.ToHexString(named), Convert.ToHexString(result.Conflict.Owner.OwnerHandle.Span), file + ": the holder's owner");
+                    Check.Equal(10UL, result.Conflict.Range.Offset, file + ": where the held range starts");
+                    Check.Equal(90UL, result.Conflict.Range.Length, file + ": how long it is");
+                }
+            }
+
+            // "nfs4:" makes OpenNFS send the client ID apart from the owner.
+            await HeldAsync("v41", new NfsLockOwner("nfs41:b8deb85000000002", id.Concat(linux).ToArray(), 0), "nfs4:b8deb85000000002", id.Concat(linux).ToArray());
+            await HeldAsync("v41-long", new NfsLockOwner("nfs41:b8deb85000000002", id.Concat(nlm).ToArray(), 0), "nfs4:b8deb85000000002", id.Concat(nlm.Take(20)).ToArray());
+            await HeldAsync("v40", new NfsLockOwner("nfs4:7", id.Concat(linux).ToArray(), 0), "nfs4:7", id.Concat(linux).ToArray());
+            await HeldAsync("nlm", new NfsLockOwner("host", nlm, 4), "host", nlm.Take(20).ToArray());
+            await HeldAsync("nlm-short", new NfsLockOwner("host", new byte[] { 1, 2, 3 }, 4), "host", new byte[] { 1, 2, 3 });
         }
 
         private static async Task LinksAsync(NfsNode n, CancellationToken ct)

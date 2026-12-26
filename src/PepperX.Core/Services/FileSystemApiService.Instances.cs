@@ -16,6 +16,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Exceptions;
     using PepperX.Core.FileState;
     using PepperX.Core.Models;
+    using PepperX.Core.Nfs;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
 
@@ -494,7 +495,7 @@ namespace PepperX.Core.Services
         private static FileNfsStateResult ResultOf(NfsStateLockResult result)
         {
             if (result.LimitExceeded) return new FileNfsStateResult { Outcome = FileNfsStateOutcomeEnum.LimitReached };
-            NfsStateLock? holder = result.Conflict;
+            NfsStateLock? holder = NfsLockHolder.Readable(result).Conflict;
             if (holder == null) return new FileNfsStateResult { Value = true };
             return new FileNfsStateResult
             {

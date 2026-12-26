@@ -494,6 +494,9 @@ All notable changes to PepperX are documented here. The format follows
 - **The locks of an NFSv4 client could be lost with its node** (FP16) when the client's lease ended a little before the dead
   node's: another client could take them before the grace period began. A client that was live at its node's last lease renewal
   now keeps its state until the node renews again or its state goes to a grace period.
+- **A refused lock is a refused lock on Linux NFSv4.1 clients** (FP16), not `EIO`, when an NFSv4.1 client of another node holds it,
+  or an NFSv3 client with a host name longer than about 14 characters. The Linux client takes at most 20 bytes for the name of the
+  holder, so refusals now carry no more.
 - **Creating a folder or a symbolic link whose name is taken, over NFSv4.0,** (FP16) is `NFS4ERR_EXIST`, not `NFS4ERR_IO`, so
   `mkdir` says "File exists" and not "Input/output error". A hard link to a symbolic link is `NFS4ERR_NOTSUPP`, not
   `NFS4ERR_IO`.
