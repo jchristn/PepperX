@@ -129,6 +129,29 @@ namespace Test.Shared.Suites
                     long id = (await CallAsync(ws, "FileEntryCreate", c, "{\"ObjectId\":\"root\",\"Name\":\"b\",\"Kind\":\"File\"}", ct)).GetProperty("Result").GetProperty("ObjectId").GetInt64();
                     ExpectError(await CallAsync(ws, "FileDataWrite", c, "{\"ObjectId\":" + id + ",\"Offset\":0}", ct, "***"), 400, "BadRequest", "bad base64");
                     ExpectError(await CallAsync(ws, "FileDataWrite", c, "{\"ObjectId\":" + id + "}", ct, "AA=="), 400, "BadRequest", "no offset");
+                }),
+
+                Case("T-FSWS-07", "FileDelete deletes a folder with everything in it; FileDeleteRead and FileDeleteCancel answer its status (FP28)", async (ws, c, ct) =>
+                {
+                    foreach (string path in new string[] { "x/a", "x/y/b", "keep" }) Expect(await CallAsync(ws, "FileEntryCreate", c, "{\"ObjectId\":\"root\",\"Path\":\"" + path + "\",\"Kind\":\"File\",\"CreateParents\":true}", ct), 201, "create");
+                    JsonElement deleted = await CallAsync(ws, "FileDelete", c, "{\"Entries\":[{\"Path\":\"x\"},{\"Path\":\"missing\"}]}", ct);
+                    Expect(deleted, 200, "delete");
+                    JsonElement status = deleted.GetProperty("Result");
+                    Check.Equal("Completed", status.GetProperty("State").GetString(), "state");
+                    Check.Equal(4L, status.GetProperty("Deleted").GetInt64(), "two files and two folders");
+                    Check.Equal("NotFound", status.GetProperty("Failures")[0].GetProperty("Error").GetString(), "the one that is not there");
+                    ExpectError(await CallAsync(ws, "FileResolve", c, "{\"Path\":\"x\"}", ct), 404, "NotFound", "gone");
+                    Expect(await CallAsync(ws, "FileResolve", c, "{\"Path\":\"keep\"}", ct), 200, "the rest stays");
+                    string job = "{\"JobId\":\"" + status.GetProperty("JobId").GetString() + "\"}";
+                    foreach (string operation in new string[] { "FileDeleteRead", "FileDeleteCancel" })
+                    {
+                        JsonElement read = await CallAsync(ws, operation, c, job, ct);
+                        Expect(read, 200, operation);
+                        Check.Equal(4L, read.GetProperty("Result").GetProperty("Deleted").GetInt64(), operation);
+                        ExpectError(await CallAsync(ws, operation, c, "{}", ct), 400, "BadRequest", "no JobId");
+                        ExpectError(await CallAsync(ws, operation, c, "{\"JobId\":\"job_none\"}", ct), 404, "NotFound", "no such delete");
+                    }
+                    ExpectError(await CallAsync(ws, "FileDelete", c, "{\"Entries\":[]}", ct), 400, "BadRequest", "nothing to delete");
                 })
             };
 

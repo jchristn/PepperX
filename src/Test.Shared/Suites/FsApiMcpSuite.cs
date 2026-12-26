@@ -2,6 +2,7 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Text;
     using System.Text.Json;
     using System.Threading;
@@ -10,7 +11,7 @@ namespace Test.Shared.Suites
 
     /// <summary>
     /// T-FSMCP-01 to T-FSMCP-05 (FILE_PROTOCOLS_PLAN.md FP6.5): the MCP file tools (pepperx_file_list, pepperx_file_stat,
-    /// pepperx_file_read, pepperx_file_write, pepperx_key_renames) over MCP TCP against the shared server. Durable and Memory.
+    /// pepperx_file_read, pepperx_file_write, pepperx_file_delete and its two others, pepperx_key_renames) over MCP TCP against the shared server. Durable and Memory.
     /// </summary>
     public static class FsApiMcpSuite
     {
@@ -94,6 +95,25 @@ namespace Test.Shared.Suites
                     JsonElement page = await ToolAsync(server, "pepperx_key_renames", "{\"container\":\"" + c + "\",\"maxResults\":10}", ct);
                     Check.Equal(0, page.GetProperty("Objects").GetArrayLength(), "no renames");
                     Check.True(page.GetProperty("EndOfResults").GetBoolean(), "end");
+                }),
+
+                Case("T-FSMCP-06", "pepperx_file_delete deletes files and folders; its status can be read and it can be stopped (FP28)", async (server, c, ct) =>
+                {
+                    foreach (string path in new string[] { "d/a", "d/e/b", "keep" }) await ToolAsync(server, "pepperx_file_write", "{\"container\":\"" + c + "\",\"path\":\"" + path + "\",\"text\":\"x\",\"createParents\":true}", ct);
+                    JsonElement status = await ToolAsync(server, "pepperx_file_delete", "{\"container\":\"" + c + "\",\"paths\":[\"d\",\"missing\"]}", ct);
+                    Check.Equal("Completed", status.GetProperty("State").GetString(), "state");
+                    Check.Equal(4L, status.GetProperty("Deleted").GetInt64(), "two files and two folders");
+                    Check.Equal("missing", status.GetProperty("Failures")[0].GetProperty("Path").GetString(), "the one that is not there");
+                    foreach (string tool in new string[] { "pepperx_file_delete_read", "pepperx_file_delete_cancel" })
+                    {
+                        JsonElement read = await ToolAsync(server, tool, "{\"container\":\"" + c + "\",\"jobId\":\"" + status.GetProperty("JobId").GetString() + "\"}", ct);
+                        Check.Equal(4L, read.GetProperty("Deleted").GetInt64(), tool);
+                        Check.True(IsError(await AnalyticsTestApi.McpTcpAsync(server, tool, "{\"container\":\"" + c + "\",\"jobId\":\"job_none\"}", ct)), "no such delete");
+                    }
+                    JsonElement root = await ToolAsync(server, "pepperx_file_list", "{\"container\":\"" + c + "\"}", ct);
+                    Check.Equal("keep", String.Join(",", root.GetProperty("Objects").EnumerateArray().Select(e => e.GetProperty("Name").GetString())), "the rest stays");
+                    Check.True(IsError(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_file_delete", "{\"container\":\"" + c + "\"}", ct)), "paths are required");
+                    Check.True(IsError(await AnalyticsTestApi.McpTcpAsync(server, "pepperx_file_delete", "{\"container\":\"" + c + "\",\"paths\":[\"\"]}", ct)), "the root folder is refused");
                 })
             };
 

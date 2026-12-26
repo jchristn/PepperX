@@ -48,6 +48,11 @@ namespace PepperX.Server.Api.Rest
             AdminOpenApi.Add(s, typeof(FileAttributesUpdate), "Attributes to change; a property left out keeps its value.", new { Mode = "0600", SizeBytes = 0 });
             AdminOpenApi.Add(s, typeof(FileRenameRequest), "Rename or move a name.", new { SourcePath = "reports/2026/q1.csv", TargetPath = "archive/q1.csv", Replace = false });
             AdminOpenApi.Add(s, typeof(FileRenameResult), "Where a renamed object is now.", new { ObjectId = 4711, ParentId = 4800, Name = "q1.csv", Path = "archive/q1.csv", ReplacedObjectId = (long?)null });
+            AdminOpenApi.Add(s, typeof(FileEntryReference), "A file, link, or folder, by path or by folder and name.", new { Path = "reports/2025", ExpectKind = "Directory" });
+            AdminOpenApi.Add(s, typeof(FileDeleteRequest), "Files and folders to delete with everything in them.", new { Entries = new object[] { new { Path = "reports/2025", ExpectKind = "Directory" }, new { ParentId = 4700, Name = "q1.csv" } } });
+            AdminOpenApi.Add(s, typeof(FileDeleteFailure), "A name a delete left, and why.", new { Path = "reports/2025/open.xlsx", PathBase64 = (string?)null, Error = "ShareModeConflict", Message = "'reports/2025/open.xlsx' is open in another client that does not share deletes." });
+            AdminOpenApi.Add(s, typeof(FileDeleteStatus), "How far a delete is (POST /fs/delete, GET /fs/delete/{jobId}).", new { JobId = "job_mz1m2b3c_Hq7Wn4KxR2d", State = "Running", CancelRequested = false, Deleted = 18500, Failed = 0, Failures = new object[0], Error = (string?)null, CreatedUtc = "2026-12-26T10:00:00.000000Z", CompletedUtc = (string?)null });
+            AdminOpenApi.Add(s, typeof(FileZipRequest), "Files and folders to read as one zip archive.", new { Entries = new object[] { new { Path = "reports/2026" } } });
             AdminOpenApi.Add(s, typeof(FileLinkRequest), "Give a file another name.", new { ObjectId = 4711, TargetPath = "latest.csv" });
             AdminOpenApi.Add(s, typeof(FileWriteResult), "A write (PUT /fs/objects/{id}/data).", new { ObjectId = 4711, Offset = 0, BytesWritten = 4096, SizeBytes = 1048576, Committed = false, WriteVerifier = "node-a-1765000000", ChangeCounter = 7, VersionId = "null" });
             AdminOpenApi.Add(s, typeof(FileCommitResponse), "A commit (POST /fs/objects/{id}/commit).", new { ObjectId = 4711, Committed = true, WriteVerifier = "node-a-1765000000", ChangeCounter = 8, VersionId = "null", SizeBytes = 1048576 });
@@ -90,6 +95,24 @@ namespace PepperX.Server.Api.Rest
             };
             body.Content[Constants.OctetStreamContentType] = new OpenApiMediaTypeMetadata { Schema = Binary() };
             return body;
+        }
+
+        /// <summary>
+        /// The response of the zip route.
+        /// </summary>
+        /// <param name="contentType">Content type.</param>
+        /// <returns>Response.</returns>
+        public static OpenApiResponseMetadata ZipResponse(string contentType)
+        {
+            OpenApiResponseMetadata response = new OpenApiResponseMetadata
+            {
+                Description = "The archive",
+                Content = new Dictionary<string, OpenApiMediaTypeMetadata>(),
+                Headers = new Dictionary<string, OpenApiHeaderMetadata>()
+            };
+            response.Content[contentType] = new OpenApiMediaTypeMetadata { Schema = Binary() };
+            response.Headers["Content-Disposition"] = Header("attachment, with a file name: of the one entry, or of the container");
+            return response;
         }
 
         /// <summary>

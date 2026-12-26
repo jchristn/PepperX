@@ -361,7 +361,7 @@ namespace Test.Shared.Suites
                     "pepperx_analytics", "pepperx_backup_create", "pepperx_backup_delete", "pepperx_backup_list", "pepperx_backup_read", "pepperx_backup_restore",
                     "pepperx_clone_create", "pepperx_clone_read", "pepperx_cluster", "pepperx_command", "pepperx_container_create", "pepperx_container_delete",
                     "pepperx_container_enumerate", "pepperx_container_lineage", "pepperx_container_list", "pepperx_container_read", "pepperx_container_set_default_ttl", "pepperx_container_set_retention",
-                    "pepperx_container_set_versioning", "pepperx_container_update_tags", "pepperx_file_hold_list", "pepperx_file_hold_release", "pepperx_file_list", "pepperx_file_read", "pepperx_file_stat", "pepperx_file_write",
+                    "pepperx_container_set_versioning", "pepperx_container_update_tags", "pepperx_file_delete", "pepperx_file_delete_cancel", "pepperx_file_delete_read", "pepperx_file_hold_list", "pepperx_file_hold_release", "pepperx_file_list", "pepperx_file_read", "pepperx_file_stat", "pepperx_file_write",
                     "pepperx_job_cancel", "pepperx_job_get", "pepperx_job_kinds", "pepperx_job_list", "pepperx_job_retry", "pepperx_job_schedule_list",
                     "pepperx_job_schedule_run", "pepperx_job_schedule_update", "pepperx_job_summary", "pepperx_key_renames", "pepperx_liveness_list", "pepperx_memory_stats",
                     "pepperx_memory_top_keys", "pepperx_memory_update", "pepperx_nodes", "pepperx_object_delete", "pepperx_object_enumerate", "pepperx_object_exists",

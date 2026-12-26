@@ -525,6 +525,21 @@ namespace PepperX.Server.Api.Websockets
         FileRename,
 
         /// <summary>
+        /// Delete files, links, and folders with everything in them (<c>POST .../fs/delete</c>). Body: <c>{ Entries: [{ Path } or { ParentId, Name }] }</c>. 200 when it has ended, 202 while it goes on.
+        /// </summary>
+        FileDelete,
+
+        /// <summary>
+        /// How far a delete is (<c>GET .../fs/delete/{jobId}</c>). Body: <c>{ JobId }</c>.
+        /// </summary>
+        FileDeleteRead,
+
+        /// <summary>
+        /// Stop a delete (<c>DELETE .../fs/delete/{jobId}</c>). Body: <c>{ JobId }</c>.
+        /// </summary>
+        FileDeleteCancel,
+
+        /// <summary>
         /// Give a file another name (<c>POST .../fs/link</c>). Body: the link request. 201.
         /// </summary>
         FileLink,

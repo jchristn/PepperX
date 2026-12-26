@@ -77,6 +77,8 @@ namespace Test.Shared.Suites.Warden
                     WardenScriptDenialSuite.Build(),
                     WardenVersioningSuite.Build(),
                     WardenSnapshotSuite.Build(),
+                    WardenFileBatchSuite.Build(),
+                    TestTarget.Retarget(WardenFileBatchSuite.Build(), TestTargetEnum.Memory),
                     WardenSnapshotFilesSuite.Build(),
                     TestTarget.Retarget(WardenSnapshotFilesSuite.Build(), TestTargetEnum.Memory)
                 };
