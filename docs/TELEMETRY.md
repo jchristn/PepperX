@@ -1,6 +1,6 @@
 # PepperX Telemetry
 
-Every protocol surface in PepperX (REST, S3, RESP, WebSockets, MCP), every application-layer
+Every protocol surface in PepperX (REST, S3, RESP, WebSockets, MCP, NFS, SMB), every application-layer
 service, the extent storage layer, the metadata database, and every background workflow emit
 metrics, traces, and logs through the .NET base class library
 (`System.Diagnostics.Metrics.Meter`, `System.Diagnostics.ActivitySource`, and
@@ -17,6 +17,7 @@ observability stack, at your own collector, or turn it off.
 - [The `pepperx.mode` attribute](#the-pepperxmode-attribute)
 - [What is emitted](#what-is-emitted)
   - [Metrics](#metrics)
+  - [NFS and SMB](#nfs-and-smb)
   - [Data types, Memory mode, snapshots, and backups](#data-types-memory-mode-snapshots-and-backups)
   - [Traces](#traces)
   - [Logs](#logs)
@@ -24,6 +25,7 @@ observability stack, at your own collector, or turn it off.
 - [Built-in analytics and telemetry](#built-in-analytics-and-telemetry)
   - [Analytics recorder](#analytics-recorder)
 - [Grafana dashboards](#grafana-dashboards)
+- [Alerts](#alerts)
 - [Notes for a DevOps / SRE team](#notes-for-a-devops--sre-team)
 - [Troubleshooting](#troubleshooting)
 
@@ -390,12 +392,84 @@ configuration) on the containers that grow.
 | `pepperx_events_dropped` | counter | `pepperx_reason` (`publish_queue_full`, `publish_failed`, `subscriber_overflow`; `change_feed_full`, `folder_times_full`, `folder_times_failed` for the file protocols' use of events) |
 | `pepperx_events_subscriptions` | up-down counter | none; active subscriptions on this controller |
 
-File protocols (NFS and SMB clients that hold a listing):
+#### NFS and SMB
+
+`PepperX - Files` shows all of this. No label holds a path, a file name, an address, a user, or an export or share.
+
+**Operations**
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_files_operation_duration` | histogram (s) | `pepperx_protocol` (`nfs`, `smb`), `pepperx_operation` (`READ`, `WRITE`, `LOOKUP`, `CREATE`, and so on), `pepperx_status` (`ok`, `client_error`, `server_error`); its `_count` is the number of operations |
+
+The time is what PepperX spends, without the protocol library and the network. A `LOOKUP` that finds nothing is `ok`: the
+answer is that there is no such name. A refusal or a conflict is `client_error`.
+
+**Data path**
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_files_client_bytes` | counter (bytes) | none; bytes file clients wrote |
+| `pepperx_files_extent_bytes` | counter (bytes) | `pepperx_source`: `file` (data of file clients), `compaction` (data rewritten to merge pieces), `object` (pieces written by other protocols) |
+| `pepperx_files_pieces` | histogram | none; pieces of an object after a commit or a compaction |
+| `pepperx_files_compactions` | counter | `pepperx_status` (`ok`, `conflict`, `not_needed`, `gone`, `disabled`, `error`) |
+| `pepperx_files_compaction_bytes` | counter (bytes) | none; bytes the compactor rewrote |
+| `pepperx_files_manifest_records` | counter | none; object manifest records written to storage |
+| `pepperx_files_writeback_bytes` / `pepperx_files_writeback_limit` | gauge (bytes) | none; dirty bytes in this controller's write-back buffer, and `Files.WriteBackMaxBytes` |
+| `pepperx_files_writeback_age` | gauge (ms) | none; age of the oldest dirty byte |
+| `pepperx_files_flushes` | counter | `pepperx_trigger` (`commit`, `pressure`, `age`, `close`, `read`) |
+| `pepperx_files_flushed_bytes` | counter (bytes) | none; bytes of the buffer that were committed |
+| `pepperx_files_writes_refused` | counter | none; writes refused because the buffer was full and could not be flushed |
+| `pepperx_files_deferred_deletes`, `pepperx_files_deferred_freed`, `pepperx_files_deferred_freed_bytes`, `pepperx_files_deferred_pending` | counters, gauge | `pepperx_reason` on `deferred_freed`; files removed while a client held them open |
+
+**Write amplification** is the bytes written to storage for each byte clients wrote:
+
+```promql
+sum(rate(pepperx_files_extent_bytes{pepperx_source=~"file|compaction"}[5m])) / sum(rate(pepperx_files_client_bytes[5m]))
+```
+
+Near 1 is ideal. When it is high, the `pepperx_source` label says why: if `compaction` is most of it, rewrites dominate, usually
+because clients commit many small writes. `pepperx_files_pieces` and a high rate of `commit` flushes with few bytes each show the
+same cause.
+
+**Opens, locks, and recovery**
+
+| Metric | Type | Labels |
+|---|---|---|
+| `pepperx_files_opens`, `pepperx_files_locks`, `pepperx_files_caching_grants` | gauge | `pepperx_protocol`; opens, byte-range locks, and delegations, oplocks, and leases |
+| `pepperx_files_clients` | gauge | `pepperx_protocol`; NFS clients, or SMB server instances |
+| `pepperx_files_conflicts` | counter | `pepperx_protocol` (`nfs`, or `rest` for the filesystem API), `pepperx_kind` (`lock`, `share`, `delegation`); requests refused because another client holds the file |
+| `pepperx_files_recalls` | counter | `pepperx_protocol`, `pepperx_kind`; NFS delegations recalled |
+| `pepperx_files_grace_active`, `pepperx_files_reclaims_pending` | gauge | `pepperx_protocol`; 1 during an NFS grace period, and opens and locks still to be taken back |
+| `pepperx_files_grace_periods` | counter | `pepperx_protocol`; grace periods this controller began or extended |
+| `pepperx_files_reclaims` | counter | `pepperx_protocol`, `pepperx_status` (`ok`, `refused`); opens and locks NFS 4 clients asked to take back. NFS 3 reclaims are not counted: the lock manager grants them without asking the state store |
+
+The gauges are read every 15 seconds. In Durable mode the state is shared, so every controller reports the cluster's numbers:
+take the highest over controllers, not the sum.
+
+**Changes passed between protocols**
 
 | Metric | Type | Labels |
 |---|---|---|
 | `pepperx_files_folder_times` | counter | none; folders whose times moved because S3, REST, RESP, WebSockets, or MCP added or removed a name in them |
 | `pepperx_files_smb_notifications` | counter | none; changes made outside SMB, through another share, or on another controller that were reported to SMB clients |
+
+**Protocol libraries.** The meters `OpenNFS.Server` and `OpenCIFS.Server` are exported too. They time whole requests, with the
+protocol state PepperX's own metric leaves out:
+
+- `opennfs_server_compound_operation_duration` (`nfs_operation`, `opennfs_status`): NFS 4 operations.
+- `opennfs_server_rpc_duration` (`rpc_service`, `rpc_method`): NFS 3, MOUNT, and lock manager calls.
+- `opencifs_server_command_duration` (`smb_command`, `smb_status`): SMB commands. SMB conflicts are here, as `SHARING_VIOLATION`,
+  `LOCK_NOT_GRANTED`, and `FILE_LOCK_CONFLICT`. `CHANGE_NOTIFY` with `PENDING` is a client waiting, not a slow request.
+- `opencifs_server_shared_state_breaks`: SMB oplock and lease breaks.
+- `opennfs_server_connections_active`, `opencifs_server_connections_active`, `opencifs_server_sessions_active`.
+
+The libraries' histograms have buckets meant for milliseconds but record seconds, so percentiles of them mean nothing below
+5 seconds. Use the mean (`_sum` over `_count`).
+
+**Request history** has no entries for NFS and SMB on a controller. Through Warden, each connection has one
+(see [WARDEN_NFS.md](WARDEN_NFS.md#audit-history-and-telemetry) and
+[WARDEN_SMB.md](WARDEN_SMB.md#audit-history-and-telemetry)).
 
 #### RESP pub/sub and blocking commands
 | Metric | Type | Labels |
@@ -559,7 +633,8 @@ A server span is opened at the edge of every protocol surface, tagged with `pepp
 `storage.read`, …), and, through Npgsql, the actual SQL commands. The result is an end-to-end trace from
 the protocol request through the service layer, storage, and database.
 
-Span names: `rest <METHOD>`, `s3 <Operation>`, `resp <COMMAND>`, `ws <Operation>`, `mcp <tool>`, and
+Span names: `rest <METHOD>`, `s3 <Operation>`, `resp <COMMAND>`, `ws <Operation>`, `mcp <tool>`, `nfs <OPERATION>`,
+`smb <OPERATION>`, and
 dot-cased internal names (`object.read`, `multipart.complete`, `rehydration.run`, …). W3C trace context
 is propagated; sampling is head-based via `SamplingRatio`.
 
@@ -567,6 +642,12 @@ An `s3 <Operation>` span also carries, when they apply: `pepperx.s3.condition` (
 values of `pepperx_outcome` above), `pepperx.s3.checksum.algorithm` and `pepperx.s3.checksum.outcome`,
 `pepperx.s3.part_number`, and `pepperx.s3.error_code` (the S3 error code the operation ended with). A `304` leaves the
 span status unset; a `412` sets it to error.
+
+An `nfs <OPERATION>` or `smb <OPERATION>` span sits inside the protocol library's span for the request. It holds a span for each
+step: `namespace.create`, `namespace.link`, `namespace.remove`, `namespace.remove_directory`, `namespace.rename`,
+`namespace.set_attributes`, and `namespace.read_directory` (the namespace transaction), `files.commit` and `files.read` (the data),
+and `storage.write` and `storage.read` (chunk I/O). `files.compact` is a compaction. None of them names a file, a user, or a
+password, and a failure records only the type of the error. The libraries' own spans carry the client's address.
 
 Data types add these internal spans:
 
@@ -769,6 +850,7 @@ dashboards are separated by domain through their titles). Switchboard's are in f
 | `PepperX - Cluster` | Is the data safe: storage nodes by state, extents without redundancy or unavailable, repair backlog and speed, jobs, capacity by zone, files that no row names |
 | `PepperX - Storage` | Capacity, extent I/O rate & latency, throughput; a Distributed writes and reads row (where a write spends its time, degraded and refused writes, failovers, decoding) |
 | `PepperX - Storage Nodes` | Which storage node is slow: flush and request p99, errors, throughput, scrubbing, and the fill, shards, and errors of each volume |
+| `PepperX - Files` | NFS and SMB: which operations are slow, whether compaction rewrites dominate, the write-back buffer, locks, opens, and recovery |
 | `PepperX - Services` | Object/container/multipart/search ops, cache hit ratio |
 | `PepperX - Workflows` | Janitor, heartbeat, rehydration, request-history, expiry sweeper, change notifications |
 | `PepperX - Data Types` | Both modes: operations by family and command, error ratio, latency by command, keys by value type, transactions, pub/sub, blocked clients, snapshot lag and writes, backups |
@@ -804,14 +886,18 @@ six dashboards (Overview, Authentication, Authorization, Protocols, Backend, and
 `docker/grafana/dashboards/warden/`. Warden publishes its metrics and spans under `PepperX.Warden`; see
 [WARDEN.md](WARDEN.md). `PepperX.Warden - Protocols` has an **S3 outcomes** row for the `warden_s3_*` counters
 (conditional outcomes, checksums, refused headers, status classes and authentication, and the chunk signatures
-Warden verified, failures in red).
+Warden verified, failures in red), and an **NFS and SMB** row: the slowest and most frequent operations, the time of each
+stage, and failed operations.
+
+The Switchboard TCP dashboards take listeners, endpoints, and origins from the metrics, so NFS and SMB listeners appear there
+once Switchboard has them.
 
 ---
 
 ## Alerts
 
-Grafana provisions these rules from `docker/grafana/provisioning/alerting/pepperx-storage.yaml` and
-`docker/grafana/provisioning/alerting/pepperx-snapshots.yaml`. They appear in Grafana
+Grafana provisions these rules from `pepperx-storage.yaml`, `pepperx-snapshots.yaml`, and `pepperx-files.yaml` in
+`docker/grafana/provisioning/alerting/`. They appear in Grafana
 under **Alerting**. To be notified, add a contact point and a notification policy there; every rule has the labels
 `service=pepperx` and `severity`.
 
@@ -830,6 +916,9 @@ under **Alerting**. To be notified, add a contact point and a notification polic
 | Snapshot fence stall over the limit | A capture's fence was not taken within `Snapshots.MaxCaptureStallMs` in the last 15 minutes | warning | Captures retry up to `Snapshots.CaptureAttempts` times; a container under heavy writes may need a higher limit or a quieter time for its schedule |
 | Clone stuck | A clone copy has run for more than 1 hour | warning | `GET /v1.0/containers/{c}/clone` shows its progress; a copy whose node stopped is marked `Failed` after `Snapshots.StaleJobSeconds` |
 | Clone, rollback, or restore failed | One failed, in whole or for some keys, in the last 15 minutes | warning | The result's `Warnings` name the keys; for a clone, `GET .../clone` shows `Error` |
+| Lock table keeps growing | More than 10,000 opens, locks, and caching grants, up by more than a fifth within 30 minutes, for 5 minutes | warning | Clients may leave locks behind. `PepperX - Files` shows the protocol; restart clients that are gone |
+| Write-back buffer nearly full | A controller's buffer is over 80% full for 2 minutes | warning | Storage does not keep up. Look at `PepperX - Storage` first; raise `Files.WriteBackMaxBytes` only if it has room to spare |
+| NFS grace periods follow one another | NFS was in a grace period for more than 8 of the last 30 minutes | warning | Controllers restart too often. New opens and locks wait during each grace period; look at the controllers' logs |
 
 A storage node whose protocol version a controller cannot speak counts as down, and
 `GET /v1.0/admin/storage/nodes/{storageNodeId}` names both versions.

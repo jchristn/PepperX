@@ -3,8 +3,12 @@ namespace Test.Shared.Suites
     using System;
     using System.Collections.Generic;
     using System.Diagnostics;
+    using System.Diagnostics.Metrics;
+    using System.IO;
     using System.Linq;
+    using System.Runtime.CompilerServices;
     using System.Text;
+    using System.Text.RegularExpressions;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Client;
@@ -54,13 +58,52 @@ namespace Test.Shared.Suites
                     Case("WriteBackGauges", "The write-back gauges show the limit and the age of data that cannot be flushed", WriteBackGaugesAsync),
                     Case("StateMetrics", "Refused opens and locks, recalls, reclaims, and grace periods are counted", StateMetricsAsync),
                     Case("StateGauges", "The state gauges follow the store", StateGaugesAsync),
-                    Case("SlowRequests", "A slow SMB request is captured like any protocol's", SlowRequestsAsync)
+                    Case("SlowRequests", "A slow SMB request is captured like any protocol's", SlowRequestsAsync),
+                    new TestCaseDescriptor(_SuiteId, "DashboardMetrics", "DashboardMetrics The Grafana dashboard and alerts for files name only metrics PepperX emits", _ => DashboardMetricsAsync(), null, DockerDirectory() != null ? null : "The docker folder is not beside the source here")
                 });
         }
 
         private static TestCaseDescriptor Case(string caseId, string displayName, Func<CancellationToken, Task> body)
         {
             return new TestCaseDescriptor(_SuiteId, caseId, caseId + " " + displayName, body);
+        }
+
+        private static string? DockerDirectory()
+        {
+            for (DirectoryInfo? at = new DirectoryInfo(AppContext.BaseDirectory); at != null; at = at.Parent)
+            {
+                string docker = Path.Combine(at.FullName, "docker");
+                if (Directory.Exists(Path.Combine(docker, "grafana", "provisioning"))) return docker;
+            }
+
+            return null;
+        }
+
+        private static async Task DashboardMetricsAsync()
+        {
+            HashSet<string> known = new HashSet<string>(StringComparer.Ordinal);
+            using (MeterListener listener = new MeterListener())
+            {
+                listener.InstrumentPublished = (instrument, _) =>
+                {
+                    if (!instrument.Name.StartsWith("pepperx.files.", StringComparison.Ordinal)) return;
+                    string name = instrument.Name.Replace('.', '_');
+                    known.Add(name);
+                    if (instrument.GetType().Name.StartsWith("Histogram", StringComparison.Ordinal)) foreach (string suffix in new string[] { "_bucket", "_count", "_sum" }) known.Add(name + suffix);
+                };
+                RuntimeHelpers.RunClassConstructor(typeof(FileDataTelemetry).TypeHandle);
+                RuntimeHelpers.RunClassConstructor(typeof(FileStateTelemetry).TypeHandle);
+                RuntimeHelpers.RunClassConstructor(typeof(FileOperationTelemetry).TypeHandle);
+                listener.Start();
+            }
+
+            string docker = DockerDirectory()!;
+            foreach (string file in new string[] { Path.Combine("dashboards", "pepperx", "pepperx-files.json"), Path.Combine("provisioning", "alerting", "pepperx-files.yaml") })
+            {
+                MatchCollection used = Regex.Matches(await File.ReadAllTextAsync(Path.Combine(docker, "grafana", file)).ConfigureAwait(false), "pepperx_files_[a-z_]+");
+                Check.True(used.Count > 0, file + " uses the file metrics");
+                foreach (Match match in used) Check.True(known.Contains(match.Value), file + " names " + match.Value);
+            }
         }
 
         private static byte[] Bytes(string text)
