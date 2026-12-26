@@ -189,6 +189,7 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {boolean} isTenantAdmin Tenant administrator. A system administrator or a tenant administrator of the same tenant sets it.
  * @property {number|null} posixUid The user's POSIX user ID for NFS (FP9.3), allocated on create from `files.posixIdFirst`.
  * @property {number|null} posixGid The user's POSIX group ID (the uid unless changed).
+ * @property {string|null} smbPasswordSetUtc When the user's SMB password was set (FP10.2a); the password is never returned.
  * @property {boolean} isProtected
  * @property {boolean} active
  * @property {string} createdUtc
@@ -463,10 +464,12 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @typedef {object} TenantFileProtocols `GET` and `PUT /v1.0/tenants/{tenantGuid}/file-protocols` (FP9.2b).
  * @property {string} tenantId
  * @property {NfsTenantSettings} nfs
+ * @property {SmbTenantSettings} smb (FP10.2c)
  * @property {FileProtocolLimits} system What the system allows (read-only).
  * @property {string} createdUtc
  * @property {string} lastUpdateUtc
- * `PUT` takes `TenantFileProtocolsRequest`, `{ nfs?: { enabled?, tls?, kerberos?, kerberosMinimumFlavor? } }`; fields left
+ * `PUT` takes `TenantFileProtocolsRequest`, `{ nfs?: { enabled?, tls?, kerberos?, kerberosMinimumFlavor? }, smb?: { enabled?,
+ * accessKey?, password?, kerberos?, encryption? } }`; fields left
  * out keep their values. 400 when `enabled` is true with both methods off (AUTH_SYS alone is never accepted), or a
  * method the system does not allow is turned on.
  *
@@ -477,11 +480,24 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {'krb5'|'krb5i'|'krb5p'} kerberosMinimumFlavor
  * @property {string[]} kerberosFlavors The flavors accepted, from the minimum up (read-only); empty when Kerberos is off.
  *
+ * @typedef {object} SmbTenantSettings
+ * @property {boolean} enabled
+ * @property {boolean} accessKey A credential's access key and secret key sign in.
+ * @property {boolean} password A user's ID and SMB password sign in.
+ * @property {boolean} kerberos Refused while `system.smbKerberosAvailable` is false.
+ * @property {'off'|'preferred'|'required'} encryption For SMB 3; SMB 2 is signed only.
+ *
  * @typedef {object} FileProtocolLimits
  * @property {boolean} nfsListening Warden's NFS listener is on (`dataPlane.nfs.enabled`).
  * @property {('tls'|'kerberos')[]} allowedNfsMethods `files.allowedNfsMethods`.
  * @property {string[]} nfsHostnames The host names clients mount.
  * @property {number} nfsPort
+ * @property {boolean} smbListening Warden's SMB listener is on (`dataPlane.smb.enabled`).
+ * @property {('accessKey'|'password'|'kerberos')[]} allowedSmbMethods `files.allowedSmbMethods`.
+ * @property {boolean} smbKerberosAvailable
+ * @property {string[]} smbHostnames The host names SMB clients connect to.
+ * @property {number} smbPort
+ * @property {string} smbMinDialect The lowest dialect accepted, `2.0.2` by default.
  *
  * @typedef {object} ClientCertificate `/v1.0/tenants/{tenantGuid}/credentials/{credentialGuid}/certificates` (FP9.2).
  * @property {string} id `ccr_...`
@@ -678,6 +694,10 @@ export const WARDEN_ROUTES = Object.freeze({
   containerAdopt: { method: 'POST', path: `${T}/containers/adopt`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry' },
   containerRelease: { method: 'POST', path: `${T}/containers/{containerGuid}/release`, source: 'W15', assumed: false, returns: '204' },
   containerRespIndex: { method: 'PUT', path: `${T}/containers/{containerGuid}/resp-index`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry (body { index })' },
+
+  // FP10.2a: a user's SMB password.
+  smbPasswordSet: { method: 'PUT', path: `${T}/users/{userGuid}/smb-password`, source: 'FP10', assumed: false, returns: 'User (body { password }); 400 BadRequest' },
+  smbPasswordRemove: { method: 'DELETE', path: `${T}/users/{userGuid}/smb-password`, source: 'FP10', assumed: false, returns: '204' },
 
   // FP9: NFS through Warden. Tenant file-protocol settings, client certificates on credentials, Kerberos realms.
   fileProtocolsRead: { method: 'GET', path: `${T}/file-protocols`, source: 'FP9', assumed: false, returns: 'TenantFileProtocols' },
@@ -1085,6 +1105,27 @@ export default class WardenApi {
    */
   updateFileProtocols(tenantId, nfs) {
     return this.call('fileProtocolsUpdate', { params: { tenantGuid: tenantId }, body: { nfs } });
+  }
+
+  /**
+   * Change the tenant's SMB settings (FP10); fields left out keep their values.
+   * @param {{enabled?: boolean, accessKey?: boolean, password?: boolean, kerberos?: boolean, encryption?: string}} smb
+   * @returns {Promise<TenantFileProtocols>}
+   */
+  updateSmbSettings(tenantId, smb) {
+    return this.call('fileProtocolsUpdate', { params: { tenantGuid: tenantId }, body: { smb } });
+  }
+
+  /**
+   * Set or replace a user's SMB password (FP10.2a). SMB sessions made with the one before it end.
+   * @returns {Promise<User>}
+   */
+  setSmbPassword(tenantId, userId, password) {
+    return this.call('smbPasswordSet', { params: { tenantGuid: tenantId, userGuid: userId }, body: { password } });
+  }
+
+  removeSmbPassword(tenantId, userId) {
+    return this.call('smbPasswordRemove', { params: { tenantGuid: tenantId, userGuid: userId } });
   }
 
   /**

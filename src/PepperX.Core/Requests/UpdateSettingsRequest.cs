@@ -677,6 +677,11 @@ namespace PepperX.Core.Requests
         public int? SmbMaxConnections { get; set; } = null;
 
         /// <summary>
+        /// <c>Smb.MaxCredits</c>: 1 to 65535. Live, for new connections.
+        /// </summary>
+        public int? SmbMaxCredits { get; set; } = null;
+
+        /// <summary>
         /// <c>Storage.Distributed.Seeds</c>: host names of the separate storage nodes. Live between two lists that are not empty; otherwise at the next start.
         /// </summary>
         public List<string>? DistributedSeeds { get; set; } = null;
@@ -937,6 +942,7 @@ namespace PepperX.Core.Requests
             if (SmbGuestGid.HasValue) settings.Smb.GuestGid = SmbGuestGid.Value;
             if (SmbMinAccountPasswordLength.HasValue) settings.Smb.MinAccountPasswordLength = SmbMinAccountPasswordLength.Value;
             if (SmbMaxConnections.HasValue) settings.Smb.MaxConnections = SmbMaxConnections.Value;
+            if (SmbMaxCredits.HasValue) settings.Smb.MaxCredits = SmbMaxCredits.Value;
 
             Settings.DistributedStorageSettings distributed = settings.Storage.Distributed;
             if (DistributedSeeds != null) distributed.Seeds = DistributedSeeds.ConvertAll(seed => seed.Trim());

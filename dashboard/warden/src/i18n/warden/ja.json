@@ -224,7 +224,8 @@
     "setRespIndex": "RESP インデックスを設定",
     "reconcile": "今すぐ照合",
     "s3Connect": "S3 接続",
-    "clientCertificates": "クライアント証明書"
+    "clientCertificates": "クライアント証明書",
+    "smbPassword": "SMB パスワード"
   },
   "confirm": {
     "deleteTitle": "{{noun}}を削除しますか?",
@@ -340,7 +341,8 @@
     "statusDescription": "ステータスの説明",
     "details": "詳細",
     "posixUid": "POSIX ユーザー ID",
-    "posixGid": "POSIX グループ ID"
+    "posixGid": "POSIX グループ ID",
+    "smbPassword": "SMB パスワードの設定日時"
   },
   "help": {
     "accountId": "このテナントが属するアカウントです。既定のアカウントを使用する場合は空欄のままにしてください。",
@@ -382,7 +384,9 @@
       "accessKeySignature": "アクセスキー署名",
       "adminApiKey": "管理 API キー",
       "clientCertificate": "クライアント証明書",
-      "kerberos": "Kerberos"
+      "kerberos": "Kerberos",
+      "ntlmAccessKey": "SMB でのアクセスキー (NTLMv2)",
+      "ntlmSmbPassword": "SMB パスワード (NTLMv2)"
     },
     "permissionType": {
       "permit": "許可",
@@ -436,7 +440,8 @@
       "mcpHttp": "HTTP 経由の MCP",
       "mcpTcp": "TCP 経由の MCP",
       "resp": "RESP",
-      "nfs": "NFS"
+      "nfs": "NFS",
+      "smb": "SMB"
     },
     "authenticationResult": {
       "none": "なし",
@@ -548,7 +553,9 @@
       "kerberosKeytabRemoved": "キータブの削除",
       "kerberosPrincipalMapped": "Kerberos プリンシパルのマッピング",
       "kerberosPrincipalUnmapped": "Kerberos プリンシパルのマッピング解除",
-      "posixIdsChanged": "POSIX ID の変更"
+      "posixIdsChanged": "POSIX ID の変更",
+      "smbPasswordSet": "SMB パスワードの設定",
+      "smbPasswordRemoved": "SMB パスワードの削除"
     },
     "fileAuthMode": {
       "off": "オフ",
@@ -568,6 +575,16 @@
     "nfsMethod": {
       "tls": "相互 TLS",
       "kerberos": "Kerberos"
+    },
+    "smbMethod": {
+      "accessKey": "アクセスキー",
+      "password": "SMB パスワード",
+      "kerberos": "Kerberos (SMB)"
+    },
+    "smbEncryption": {
+      "off": "オフ (署名のみ)",
+      "preferred": "クライアントが対応する場合",
+      "required": "必須"
     }
   },
   "pages": {
@@ -775,7 +792,7 @@
       "cardTitle": "テナント {{tenant}} の S3"
     },
     "fileProtocols": {
-      "summary": "テナントの NFS クライアントが Warden 経由で接続する方法: クライアント証明書による相互 TLS、Kerberos、またはその両方。AUTH_SYS のみは受け付けません。"
+      "summary": "テナントの NFS と SMB のクライアントが Warden 経由で接続する方法。NFS は相互 TLS のクライアント証明書、Kerberos、またはその両方を受け付け、AUTH_SYS のみは受け付けません。SMB はアクセスキーまたは SMB パスワードを受け付け、ゲストは受け付けません。"
     },
     "kerberosRealms": {
       "title": "Kerberos レルム",
@@ -902,8 +919,8 @@
     },
     "sectionHelp": {
       "scripting": "RESP 経由の Lua スクリプトと関数、および REST と WebSocket 経由のスクリプトと関数呼び出しです。REST と WebSocket ではコントローラーの設定 Resp.Scripting.AllowOnCommandInterface も必要です。MCP ではスクリプトは実行されません。enabled がオフの間、Warden はすべてのスクリプトコマンドを拒否します。ここの項目はすべてすぐに反映されます。maxConcurrentPerTenant または maxDurationMs の 0 はコントローラー自身の上限を意味します。",
-      "files": "すべてのテナントの NFS です。allowedNfsMethods はテナントがオンにできる方式 (tls、kerberos) の一覧で、含まれない方式はすべてのテナントで拒否されます。enforceModeBits は Warden の権限に加えて POSIX モードビットも検査します。posixIdFirst と posixIdLast は、新しいユーザーと認証情報に POSIX ID を割り当てる範囲です (1000 から 2147483646)。ここのすべての項目はすぐに反映されます。",
-      "dataPlane": "Warden のリスナーです。dataPlane.nfs は NFS リスナーで、ホスト名、ポート、NFS バージョン、証明書ファイル、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。rpcBindPort を 0 にするとポートマッパーがオフになります。"
+      "files": "すべてのテナントの NFS と SMB です。allowedNfsMethods はテナントがオンにできる方式 (tls、kerberos) の一覧で、含まれない方式はすべてのテナントで拒否されます。enforceModeBits は Warden の権限に加えて POSIX モードビットも検査します。posixIdFirst と posixIdLast は、新しいユーザーと認証情報に POSIX ID を割り当てる範囲です (1000 から 2147483646)。ここのすべての項目はすぐに反映されます。allowedSmbMethods はテナントがオンにできる SMB サインイン方式 (accessKey、password) の一覧です。",
+      "dataPlane": "Warden のリスナーです。dataPlane.nfs は NFS リスナーで、ホスト名、ポート、NFS バージョン、証明書ファイル、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。rpcBindPort を 0 にするとポートマッパーがオフになります。dataPlane.smb は SMB リスナーで、ポート、SMB バージョン、上限の変更には再起動が必要です。serverHostnames はすぐに反映されます。"
     },
     "notPersisted": "実行中のサーバーには適用されましたが、設定ファイルを書き込めませんでした。再起動すると変更は失われます。",
     "s3": {
@@ -1591,5 +1608,58 @@
     "kerberosOff": "このテナントの Kerberos はオフです。",
     "mount": "マウント",
     "bothRequired": "テナントは両方の方式を必須にしているため、Kerberos のマウントも相互 TLS の中で行われます。"
+  },
+  "smb": {
+    "title": "SMB",
+    "help": "オンにするまでオフです。Windows、macOS、Linux のクライアントがテナントのコンテナーを共有として開きます。ゲストと匿名のセッションは受け付けず、すべてのセッションに署名します。",
+    "enabled": "このテナントの SMB をオンにする",
+    "discard": "SMB の変更を破棄",
+    "save": "SMB 設定を保存",
+    "listenerOff": "Warden の SMB リスナーがオフのため (dataPlane.smb.enabled)、まだどのクライアントも接続できません。システム管理者が システム > 設定 でオンにします。",
+    "needsMethod": "SMB をオンにするには、アクセスキーまたは SMB パスワードをオンにしてください。",
+    "accessKeyHelp": "アクセスキーがユーザー名、そのシークレットキーがパスワードです。リクエストに署名できる認証情報が必要です。",
+    "accessKeyNotAllowed": "システムは SMB のアクセスキーを許可していません (files.allowedSmbMethods)。システム管理者が システム > 設定 で許可できます。",
+    "passwordNotAllowed": "システムは SMB パスワードを許可していません (files.allowedSmbMethods)。システム管理者が システム > 設定 で許可できます。",
+    "kerberosHelp": "クライアントは、下のレルムのいずれかのチケットを提示します。チケットはテナントのユーザーに対応付けられます。",
+    "kerberosNotAllowed": "このバージョンの Warden は、SMB での Kerberos をまだ受け付けられません。",
+    "encryption": "暗号化 (SMB 3)",
+    "encryptionHelp": "SMB 2 のクライアントは暗号化できません。セッションは署名されますが、ネットワーク上の誰でも読み取れます。",
+    "listener": "SMB リスナー",
+    "allowedMethods": "テナントが使える SMB サインイン方式",
+    "hostnames": "SMB クライアントが接続するホスト名",
+    "port": "SMB ポート",
+    "minDialect": "最低の SMB バージョン",
+    "openSettings": "ファイルプロトコルを開く",
+    "off": "このテナントの SMB はオフです。テナント管理者が アクセス > ファイルプロトコル でオンにします。",
+    "connectHelp": "テナントのコンテナーを共有として開きます。共有名はコンテナー名です。",
+    "notReadable": "テナントの SMB 設定は表示できないため、両方のサインイン方式を表示しています。どちらを使うかはテナント管理者に確認してください。",
+    "container": "共有 (コンテナー)",
+    "containerHelp": "接続後に作成されたコンテナーは、接続し直すと表示されます。",
+    "signIn": "サインイン方式",
+    "host": "SMB ホスト名",
+    "otherPort": "SMB ポートは 445 ではなく {{port}} です。ほとんどの Windows はポート 445 にしか接続しません。",
+    "asksPassword": "どのコマンドもパスワードを尋ねます。",
+    "client": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux (cifs-utils)",
+      "smbclient": "smbclient"
+    },
+    "passwordTitle": "{{name}} の SMB パスワード",
+    "userName": "ユーザー名:",
+    "passwordSetOn": "{{date}} に設定。",
+    "passwordNone": "このユーザーには SMB パスワードがありません。",
+    "newPassword": "新しい SMB パスワード",
+    "passwordLength": "{{min}} から {{max}} 文字で、ログインパスワードとは別のもの。",
+    "repeatPassword": "SMB パスワードをもう一度入力",
+    "passwordMismatch": "2 つのパスワードが一致しません。",
+    "savePassword": "SMB パスワードを設定",
+    "removePassword": "SMB パスワードを削除",
+    "removePasswordTitle": "{{name}} の SMB パスワードを削除しますか?",
+    "removePasswordMessage": "このパスワードでサインインした SMB セッションは終了します。ログインパスワードとアクセスキーは引き続き使えます。",
+    "passwordSaved": "SMB パスワードを設定しました。",
+    "passwordRemoved": "SMB パスワードを削除しました。",
+    "passwordHelp": "ユーザー ID がユーザー名、ユーザーの SMB パスワードがパスワードです。管理者が アクセス > ユーザー で設定します。",
+    "passwordDialogHelp": "SMB クライアントは、ユーザー ID とこのパスワードでサインインします。ログインパスワードとは別のもので、再び表示されることはありません。"
   }
 }

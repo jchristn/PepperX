@@ -17,7 +17,7 @@ import zh from '../../i18n/warden/zh.json';
 import { ROLE_BADGES } from '../auth/access.js';
 import { NAV_GROUPS, NAV_ITEMS } from '../navigation.js';
 import { AUDIT_EVENTS, AUTH_MODES, OPERATION_TYPES, RESOURCE_TYPES } from '../views/admin/resources.jsx';
-import { KERBEROS_FLAVORS, MAPPING_RULES, NFS_METHODS, NFS_MODES } from '../fileProtocols.js';
+import { KERBEROS_FLAVORS, MAPPING_RULES, NFS_METHODS, NFS_MODES, SMB_ENCRYPTION, SMB_METHODS } from '../fileProtocols.js';
 import { PROTOCOLS } from '../views/RequestHistoryView.jsx';
 import { enumKey } from '../format.js';
 import { expand, pseudoCatalog } from '../../i18n/pseudo.js';
@@ -50,6 +50,8 @@ describe('dynamic keys', () => {
     for (const value of KERBEROS_FLAVORS) expect(en.enum.kerberosFlavor[value], value).toBeTruthy();
     for (const value of MAPPING_RULES) expect(en.enum.kerberosMappingRule[value], value).toBeTruthy();
     for (const value of NFS_METHODS) expect(en.enum.nfsMethod[value], value).toBeTruthy();
+    for (const value of SMB_METHODS) expect(en.enum.smbMethod[value], value).toBeTruthy();
+    for (const value of SMB_ENCRYPTION) expect(en.enum.smbEncryption[value], value).toBeTruthy();
   });
 
   it('labels and explains every role badge in every locale', () => {

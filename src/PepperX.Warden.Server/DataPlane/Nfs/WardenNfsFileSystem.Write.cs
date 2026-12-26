@@ -33,9 +33,10 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 RequireData(target, _PermissionWrite);
                 if (request.Offset > long.MaxValue) throw new OverflowException("The offset is past the largest file.");
                 bool stable = request.Stability != NfsWriteStability.Unstable;
+                long started = _Objects.Begin(target.Container.Id, target.Container.BackendName);
                 FileWriteResult written = await _Node.WriteAsync(target.Container.BackendName, target.Object.ObjectId, (long)request.Offset, request.Data, stable, request.CancellationToken).ConfigureAwait(false);
                 if (!written.Committed) _Unstable[target.SourceId] = target.Container.BackendName;
-                FileObject after = Written(target, written.SizeBytes);
+                FileObject after = Written(target, written.SizeBytes, started);
                 NfsWriteStability committed = written.Committed ? NfsWriteStability.FileSync : NfsWriteStability.Unstable;
                 return new NfsWriteFileResponse(InfoOf(target.Container, after), (uint)written.BytesWritten, committed);
             });
@@ -77,9 +78,10 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 WardenNfsTarget directory = await ResolveDirectoryAsync(request.ParentDirectorySourcePath, principal, request.Caller, operation, request.CancellationToken).ConfigureAwait(false);
                 Require(directory, _PermissionWrite | _PermissionExecute);
                 FileEntryCreateRequest create = NewEntry(directory, request.EntryName, folder ? FileKindEnum.Directory : FileKindEnum.File, null, request.FailIfExists);
+                long started = _Objects.Begin(directory.Container.Id, directory.Container.BackendName);
                 NfsNodeCreated created = await _Node.CreateAsync(directory.Container.BackendName, directory.Object.ObjectId, create, request.CancellationToken).ConfigureAwait(false);
                 Forget(directory.Container.Id, directory.ObjectId);
-                FileObject obj = await CreatedObjectAsync(directory, created, request.CancellationToken).ConfigureAwait(false);
+                FileObject obj = await CreatedObjectAsync(directory, created, started, request.CancellationToken).ConfigureAwait(false);
                 return new NfsCreatePathResponse(InfoOf(directory.Container, obj), created.Created);
             });
         }
@@ -98,9 +100,10 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 Require(directory, _PermissionWrite | _PermissionExecute);
                 if (String.IsNullOrEmpty(request.TargetPath)) throw new ArgumentException("A symbolic link needs a target.");
                 FileEntryCreateRequest create = NewEntry(directory, request.EntryName, FileKindEnum.Symlink, request.TargetPath, true);
+                long started = _Objects.Begin(directory.Container.Id, directory.Container.BackendName);
                 NfsNodeCreated created = await _Node.CreateAsync(directory.Container.BackendName, directory.Object.ObjectId, create, request.CancellationToken).ConfigureAwait(false);
                 Forget(directory.Container.Id, directory.ObjectId);
-                FileObject obj = await CreatedObjectAsync(directory, created, request.CancellationToken).ConfigureAwait(false);
+                FileObject obj = await CreatedObjectAsync(directory, created, started, request.CancellationToken).ConfigureAwait(false);
                 return new NfsCreateSymbolicLinkResponse(InfoOf(directory.Container, obj), created.Created);
             });
         }
@@ -193,7 +196,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                     Replace = request.ReplaceExistingDestination || replacing
                 };
                 FileRenameResult result = await _Node.RenameAsync(from.Container.BackendName, rename, request.CancellationToken).ConfigureAwait(false);
-                if (moving.Kind == FileKindEnum.Directory) ForgetContainer(from.Container.Id);
+                if (moving.Kind == FileKindEnum.Directory) _Objects.ForgetContainer(from.Container.Id);
                 Forget(from.Container.Id, from.ObjectId);
                 Forget(to.Container.Id, to.ObjectId);
                 Forget(from.Container.Id, SourceObjectId(moving));
@@ -257,7 +260,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             };
         }
 
-        private async Task<FileObject> CreatedObjectAsync(WardenNfsTarget directory, NfsNodeCreated created, CancellationToken token)
+        private async Task<FileObject> CreatedObjectAsync(WardenNfsTarget directory, NfsNodeCreated created, long started, CancellationToken token)
         {
             FileObject obj = ObjectOf(created.Entry);
             if (obj.FileAttributes == null)
@@ -267,14 +270,14 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             }
             else
             {
-                Remember(directory.Container, obj);
+                Remember(directory.Container, obj, started);
             }
 
             return obj;
         }
 
         // After a write: the cached object with the new size and times, or the object read again.
-        private FileObject Written(WardenNfsTarget target, long sizeBytes)
+        private FileObject Written(WardenNfsTarget target, long sizeBytes, long started)
         {
             FileObject obj = target.Object;
             DateTime now = DateTime.UtcNow;
@@ -304,7 +307,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 ContentType = obj.ContentType,
                 FileAttributes = copy
             };
-            Remember(target.Container, after);
+            Remember(target.Container, after, started);
             return after;
         }
 
@@ -361,9 +364,10 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 await _Node.CommitAsync(backend, target.Object.ObjectId, token).ConfigureAwait(false);
             }
 
+            long started = _Objects.Begin(target.Container.Id, target.Container.BackendName);
             FileObject after = await _Node.UpdateAsync(target.Container.BackendName, target.Object.ObjectId, update, token).ConfigureAwait(false);
             Forget(target.Container.Id, target.ObjectId);
-            Remember(target.Container, after);
+            Remember(target.Container, after, started);
             return after;
         }
 

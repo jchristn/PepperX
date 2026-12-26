@@ -817,6 +817,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
     "ContainerName": "sessions",
     "Key": "user-42",
     "ExtentId": "ext_...",
+    "ObjectId": 4811,
     "SizeBytes": 812,
     "ValueType": "Hash",
     "Command": "hset",
@@ -851,6 +852,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 | `Created` | `true` on the first event of a new key |
 | `Key` | The key's current name. A change made by object ID (a write or truncation through the file data path, an attribute change) under a folder that was just renamed names the object by its new path, even while the folder's rename job is still rewriting stored keys |
 | `PreviousKey`, `PreviousKeyBase64` | Set on `Renamed` only: the key before the rename. For a key that is not valid UTF-8, `PreviousKey` is null and `PreviousKeyBase64` holds its bytes |
+| `ObjectId` | The object's ID, the one the filesystem API uses. It stays the same when the object is renamed. Absent when it is not known (after a restore, for example) |
 | `BackupId` | Set on backup events only |
 | `SnapshotId` | Set on snapshot and clone events only: the snapshot's identifier (the C#, JavaScript, and Python SDKs expose it as `SnapshotId` / `snapshotId` / `snapshot_id`, and an event type an SDK does not know parses as unknown instead of being dropped) |
 | `NodeId` | The controller that made the change |

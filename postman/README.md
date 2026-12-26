@@ -275,7 +275,7 @@ Write query values URL-encoded: the script signs the query exactly as it is writ
 
 ## PepperX.Warden collection
 
-`PepperX.Warden.postman_collection.json` (320 requests in 27 folders) and
+`PepperX.Warden.postman_collection.json` (331 requests in 27 folders) and
 `PepperX.Warden.postman_environment.json` cover the
 Warden management API ([docs/WARDEN_REST_API.md](../docs/WARDEN_REST_API.md)), the token routes on
 both ports, controller status and drain refusals, and one container create through Warden's REST data

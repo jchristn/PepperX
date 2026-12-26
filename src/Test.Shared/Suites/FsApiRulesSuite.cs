@@ -67,7 +67,8 @@ namespace Test.Shared.Suites
                 Case("T-FSRULE-11", "Grants are listed by container and client until returned", GrantsAsync),
                 Case("T-FSRULE-12", "FIFOs, devices, and sockets: create, list, change, link, rename, remove", SpecialKindsAsync),
                 Case("T-FSRULE-13", "A snapshot restore brings back a device with its numbers", SpecialSnapshotAsync),
-                new TestCaseDescriptor(SuiteId, "T-FSRULE-14", "T-FSRULE-14 A write-back buffer that cannot drain answers 503 WriteBufferFull with Retry-After, and drains later", WriteBufferFullAsync)
+                new TestCaseDescriptor(SuiteId, "T-FSRULE-14", "T-FSRULE-14 A write-back buffer that cannot drain answers 503 WriteBufferFull with Retry-After, and drains later", WriteBufferFullAsync),
+                Case("T-FSRULE-15", "A change of names moves a folder's times once, whether the filesystem API or an object write made it", MovesOnceAsync)
             };
             return new TestSuiteDescriptor(SuiteId, "Node filesystem API rules (FP6.7)", cases);
         }
@@ -185,6 +186,32 @@ namespace Test.Shared.Suites
             Check.True(after.GetProperty("ChangedUtc").GetDateTime() > before.GetProperty("ChangedUtc").GetDateTime(), what + " moves ChangedUtc");
             Check.True(after.GetProperty("ChangeCounter").GetInt64() != before.GetProperty("ChangeCounter").GetInt64(), what + " moves ChangeCounter");
             return after;
+        }
+
+        private static async Task MovesOnceAsync(FsApiClient fs, RestTestServer server, CancellationToken ct)
+        {
+            await fs.NewFolderAsync("once", ct).ConfigureAwait(false);
+            await PutAsync(fs, "bare/first", "1", ct).ConfigureAwait(false);
+            // Well past the interval in which object writes move the times of their folders.
+            TimeSpan settle = TimeSpan.FromMilliseconds(600);
+            await Task.Delay(settle, ct).ConfigureAwait(false);
+            foreach (string folder in new string[] { "once", "bare" })
+            {
+                JsonElement before = await AttributesAsync(fs, folder, ct).ConfigureAwait(false);
+                await fs.NewFileAsync(folder + "/api", ct).ConfigureAwait(false);
+                JsonElement moved = await MovedAsync(fs, folder, before, folder + ": create", ct).ConfigureAwait(false);
+                await Task.Delay(settle, ct).ConfigureAwait(false);
+                Check.Equal(moved.GetProperty("ChangeCounter").GetInt64(), (await AttributesAsync(fs, folder, ct).ConfigureAwait(false)).GetProperty("ChangeCounter").GetInt64(), folder + ": a create over the filesystem API moves them before it answers, and not again");
+
+                await PutAsync(fs, folder + "/object", "2", ct).ConfigureAwait(false);
+                await Task.Delay(settle, ct).ConfigureAwait(false);
+                JsonElement written = await MovedAsync(fs, folder, moved, folder + ": object write", ct).ConfigureAwait(false);
+                if (folder == "once" && TestTarget.Current == TestTargetEnum.Durable)
+                {
+                    Check.Equal(before.GetProperty("ChangeCounter").GetInt64() + 1, moved.GetProperty("ChangeCounter").GetInt64(), "one step for the create");
+                    Check.Equal(moved.GetProperty("ChangeCounter").GetInt64() + 1, written.GetProperty("ChangeCounter").GetInt64(), "one step for the object write");
+                }
+            }
         }
 
         private static async Task IgnoreCaseAsync(FsApiClient fs, RestTestServer server, CancellationToken ct)

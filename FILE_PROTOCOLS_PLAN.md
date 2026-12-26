@@ -97,11 +97,11 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
 | FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.7 gaps open) |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25; FP7.7 gaps open) |
-| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 gaps open) |
+| FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 library parts open) |
 | FP9 | NFS through Warden | FP7 | L | Done on branch (2026-12-25; FP9.8 gaps open) |
-| FP10 | SMB through Warden | FP8 | L | Not started |
+| FP10 | SMB through Warden | FP8 | L | Done on branch (2026-12-25; FP10.2b and FP10.6 open) |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
-| FP12 | Change notification and cache coherence | FP7, FP8 | M | Not started |
+| FP12 | Change notification and cache coherence | FP7, FP8 | M | Done on branch (2026-12-25; Windows check with FP16.4) |
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Not started |
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Not started |
@@ -1091,6 +1091,13 @@ Log:
   `tests/files/smb` (smbtorture, `mount.cifs` with pjdfstest, `smbclient`, cross-protocol), expected failures listed with
   causes. After the merge with NFS: 238 server cases passed, 2 skipped. The Docker harness was not run again after the merge.
   Windows and macOS clients are in the manual matrix (FP16.4).
+- 2026-12-25: FP8.6 merged (fp/fp12) except the OpenCIFS parts. Fixed: durable handle reclaim after a disconnect, a failed
+  multi-range LOCK in Durable mode, LastWriteTime on WRITE, requested allocation size (kept in the controller's memory until the
+  last close). `Smb.MaxCredits` (default 8192) is a setting. The lease break finding was a misreading: smbtorture acknowledges a
+  zero key when the server is slow; it passes now, and could fail again on a much slower database. A create, stat, write, and
+  unlink takes 85 to 100 ms in Durable mode (143 ms before), nearly all of it database round trips. Open, in OpenCIFS: replayed
+  requests drop the connection; transactions over 64 KiB; an all-zero `FileBasicInformation`; CLOSE attributes read before the
+  close. Also open: smbtorture `smb2.notify-inotify` fails in Memory mode with a sharing violation on a rename, cause not known.
 
 ### FP9. NFS through Warden
 
@@ -1128,25 +1135,36 @@ Log:
 
 ### FP10. SMB through Warden
 
-Status: Not started · Depends on: FP8 · Size: L
+Status: Done on branch (merged 2026-12-25; FP10.2b and FP10.6 open) · Depends on: FP8 · Size: L
 
-- [ ] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
+- [x] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
       on 3.0 and later.
-- [ ] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
-- [ ] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
+- [x] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
+- [x] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
       NT hash, separate from the login password; migration in all four providers.
-- [ ] FP10.2b Kerberos for SMB (L10) over the tenant realm registration from FP9.2a; tested with Windows joined to Samba
+- [ ] FP10.2b (Waits for OpenCIFS 0.4.0; the setting exists and is refused.) Kerberos for SMB (L10) over the tenant realm registration from FP9.2a; tested with Windows joined to Samba
       AD in Docker and with an MIT KDC.
-- [ ] FP10.2c Tenant file-protocol settings for SMB (F8): enable SMB, allowed methods, encryption policy.
-- [ ] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
-- [ ] FP10.4 Share names as tenant container names; node API client as in FP9.5.
-- [ ] FP10.5 `WardenSmbSuite`; breach-suite rows.
+- [x] FP10.2c Tenant file-protocol settings for SMB (F8): enable SMB, allowed methods, encryption policy.
+- [x] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
+- [x] FP10.4 Share names as tenant container names; node API client as in FP9.5.
+- [x] FP10.5 `WardenSmbSuite`; breach-suite rows.
+- [ ] FP10.6 FP10 gaps: share modes, locks, and pending deletes live in each Warden's memory (F11), as in FP9.8; change
+      notifications reach only the connection that made the change (with FP12); no durable handles; Windows 11 (the acceptance)
+      and macOS clients not run yet (FP16.4). From OpenCIFS: events for failed sign-in and reauthentication (read from
+      diagnostic text today, so recheck on every upgrade), an asynchronous share resolver, share listing, PROXY protocol, and a
+      status for refused locks.
 
 Acceptance: Windows 11 with default policies connects with an access key and secret; operations follow RBAC.
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP10.1 to FP10.5 merged (fp/fp10), except FP10.2b. Warden schema migration 6, checked on SQLite, PostgreSQL,
+  MySQL, and SQL Server. `docs/WARDEN_SMB.md`. A lock needs `Object:Update`, a reader's share modes block nobody, and no oplocks
+  or leases are granted. SMB 2 is signed but never encrypted, also when a tenant requires encryption; `minDialect` 3.0 refuses
+  SMB 2. Harness `tests/files/warden-smb`: 64 of 64 checks with `smbclient` (2.0.2 to 3.1.1) and `mount.cifs` (2.1 to 3.1.1).
+  Newman, Warden collection: 538 of 540 assertions; the two failures expected old behavior and are corrected, not rerun.
+  The review before the merge found two leaks into request history, both fixed with tests: a Kerberos keytab in Warden (FP9.2a)
+  and an SMB account's password on a node (FP8.2).
 
 ### FP11. Object-mode exports of ordinary containers
 
@@ -1161,17 +1179,23 @@ Log:
 
 ### FP12. Change notification and cache coherence
 
-Status: Not started · Depends on: FP7, FP8 · Size: M
+Status: Done on branch (merged 2026-12-25) · Depends on: FP7, FP8 · Size: M
 
-- [ ] FP12.1 SMB `CHANGE_NOTIFY` driven by `ObjectEventBus` for filesystem changes from any protocol and node.
-- [ ] FP12.2 NFS change attribute correctness across protocols; Warden attribute cache invalidation.
-- [ ] FP12.3 Tests across two nodes.
+- [x] FP12.1 SMB `CHANGE_NOTIFY` driven by `ObjectEventBus` for filesystem changes from any protocol and node.
+- [x] FP12.2 NFS change attribute correctness across protocols; Warden attribute cache invalidation.
+- [x] FP12.3 Tests across two nodes.
 
 Acceptance: Windows Explorer refreshes when a file is added over S3.
 
 Log:
 
-- (none yet)
+- 2026-12-25: merged (fp/fp12). SMB clients hear of changes from every protocol, share, and controller; `ObjectChangeFeed` is the
+  feed FP13's recalls can use. Adding or removing a name over S3, REST, RESP, WebSockets, or MCP never moved the folder's times,
+  so NFS clients kept stale listings; it does now (migration 33, also for folders without a key). Warden's NFS attribute cache
+  follows node events (`NodeEventFeed`), with its age as the fallback. Limits: events are delivered at most once; changes from
+  another controller need `Notifications.Enabled` and `Notifications.ClusterFanout`; a crash between a write and its folder
+  update loses that time change. Tested with an SMB client that watches a folder; Windows Explorer not tried (FP16.4). After the
+  merge: 297 server cases passed, 7 skipped, and one stale test corrected.
 
 ### FP13. Delegations, oplocks, and leases, cluster-wide
 

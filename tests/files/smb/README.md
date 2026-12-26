@@ -160,64 +160,50 @@ Every line of `expected-failures.txt` has a reason. The causes:
   case-only rename works).
 * **(d) OpenCIFS.Server 0.3.1 library behavior**, shared with its own sample server: spec-conformant answers that a
   test written against Windows or smbd does not accept (compound error propagation, durable reconnect status order,
-  lease response versions, break queueing, no 8.3 names), the library's 64-credit limit, and its handling of
+  lease response versions, break queueing, no 8.3 names), its 64 KiB MaxTransactSize, and its handling of
   `SMB2_FLAGS_REPLAY_OPERATION` (below).
 
 ## Findings
 
 Behavior that looks like a PepperX (or OpenCIFS library) defect, with the evidence. Each is in the expected list today.
 
-1. **Parent folder times do not change.** Creating, renaming, or removing an entry over SMB leaves the parent folder's
-   last write and change times as they were (Memory and Durable). Over the mount: `mkdir pd; touch pd/f; mkdir pd/sub;
-   mv pd/f pd/g; rm pd/g; rmdir pd/sub` with `actimeo=0` shows the same `mtime` and `ctime` for `pd` throughout, and
-   `GET /v1.0/containers/{c}/fs/resolve?path=pd` shows the folder's `ModifiedUtc` unchanged after the SMB create.
-   Windows (NTFS) updates both. pjdfstest `mkdir/00.t` 33-34, `open/00.t` 33-34, `rmdir/00.t` 8-9, `unlink/00.t` 74-75.
-2. **A WRITE does not update LastWriteTime until FLUSH or CLOSE.** After an SMB2 WRITE on an open handle, a query on
-   that handle or on another handle still returns the old LastWriteTime 3 seconds later; the time changes at FLUSH or
-   CLOSE. smbtorture `smb2.timestamps.delayed-1write`, `delayed-2write` ("Write-time not updated (wrong!)") and
-   `delayed-write-vs-setbasic` ("setinfo basicinfo hasn't updated writetime").
+1. **Fixed: parent folder times.** Creating, renaming, or removing an entry over SMB updates the parent folder's last write
+   and change times, the container's root folder included, and times set on a share's root folder are kept.
+2. **Fixed: a WRITE did not update LastWriteTime until FLUSH or CLOSE.** The first write to a file shows as its write time
+   after about a second, as on Windows; later writes show at FLUSH, a size or attribute change, or CLOSE. Two library
+   limits remain: an all-zero FileBasicInformation does not reach the file system (`delayed-write-vs-setbasic`), and a
+   CLOSE response carries the attributes from before the close (`delayed-2write`).
 3. **Fixed: a path over 1024 bytes was STATUS_DISK_FULL.** A create, lookup, or rename whose path is longer than
    `Storage.MaxKeyBytes` (1024) is now answered `STATUS_OBJECT_NAME_INVALID`. pjdfstest `*/03.t` and `rename/02.t` 2-3
    still fail, because they expect paths up to PATH_MAX (4096) to work.
 4. **Fixed: concurrent create of one new name could give a loser STATUS_ACCESS_DENIED** instead of
    `STATUS_OBJECT_NAME_COLLISION` (about 1 run in 8 of smbtorture `smb2.create.multi` and `smb2.create.mkdir-dup`).
    A create the namespace refuses is now reported as a collision when the name exists afterwards.
-5. **A requested allocation size is not kept.** `AllocationSize` follows the file size rounded to 4096; an
-   `SMB2_CREATE_ALLOCATION_SIZE` context (or the create's allocation size) is not stored, so an empty file created with
-   1 MiB reads back 0. smbtorture `smb2.create.blob`, `smb2.durable-open.alloc-size`.
+5. **Fixed: a requested allocation size was not kept.** It is reported until the last open of the file on that controller
+   closes, as NTFS keeps it. It lives in memory, so another controller does not show it.
 6. **OpenCIFS.Server 0.3.1: a request with SMB2_FLAGS_REPLAY_OPERATION drops the connection** at every dialect,
    including 3.x where the flag is defined for replaying a request after a reconnect. Server log:
    `Warn [SmbFrontend] connection failed: The SMB2 request header contains flags that are not supported in the current
    SMB 2.0.2 slice. (Parameter 'requestHeader')`. smbtorture `smb2.replay.*` (28 of 56 fail, 27 skip). A Windows client
    that replays a CREATE, WRITE, or LOCK after a network blip would be disconnected again. This is in the library;
    the fix is an OpenCIFS update.
-7. **64 credits.** The server grants at most 64 credits (the OpenCIFS.Server 0.3.1 default; PepperX does not set it),
-   which caps a client at 64 outstanding requests and makes smbtorture's `compound_find_close` fail on the client
-   ("Insufficient credits. 64 available, 128 needed"). smbd and Windows grant up to 8192 (`smb2.credits.*`).
+7. **Fixed: 64 credits.** `Smb.MaxCredits` sets the limit (default 8192, as Windows and smbd). `compound_find_close` still
+   fails: it asks for 8 MiB of directory entries, and the library's MaxTransactSize is 64 KiB.
 8. **Fixed: a guest session logged a refusal** (`refused: unknown account 'guest'`) before it was accepted as a guest.
-9. **Durable-mode metadata latency.** Over the mount, 100 empty-file creates take 8.1 s and 100 deletes 6.3 s on the
-   Durable controller (PostgreSQL in Docker Desktop on the same machine), against 0.2 s and 0.3 s in Memory mode, so
-   `smb2.dir.large-files` (over 1000 files) takes 3.5 minutes, `smb2.maxfid` does not finish in 600 s, and a full
-   Durable run takes about 75 minutes.
-10. **Durable mode: a durable handle cannot be reclaimed after a disconnect.** The reconnect CREATE (DHnC or DH2C
-   context) after the TCP connection drops returns `STATUS_OBJECT_NAME_NOT_FOUND`; the same tests pass in Memory mode.
-   Server log (Debug) for `smb2.durable-open.reopen2`, after the first connection's open with `OpenIf` and a batch
-   oplock succeeded: `Create request received for session 2, tree 1, name 'durable_open_reopen2_7xu_BPjx.dat',
-   disposition Supersede, options None, desired access 0x00000000` then
-   `Completed request entry 1/1: command=Create, status=ObjectNameNotFound`. Reproduce:
-   `smbtorture //host/share -p 24213 -A auth smb2.durable-open.reopen2`. smbtorture `smb2.durable-open.reopen2`,
-   `reopen2a`, `delete_on_close2`, `file-position`, `lock-oplock`, `lock-lease`, `read-only`, and
-   `smb2.durable-v2-open.reopen2`. The PostgreSQL state store (`PostgresqlCifsSharedStateStore` behind
-   `SeverableCifsStateStore`) is where the preserved open should be found. A client that loses its connection (Wi-Fi
-   change, sleep) loses its open files and unflushed state in Durable mode.
-11. **Durable mode: a failed multi-range LOCK leaves its first range locked.** `smb2.lock.multiple-unlock` test 3:
-   lock range B; request A and B in one LOCK with FAIL_IMMEDIATELY (correctly `STATUS_LOCK_NOT_GRANTED`); then lock A
-   alone: `STATUS_LOCK_NOT_GRANTED`, expected `STATUS_OK` (lock.c:1968). [MS-SMB2] 3.3.5.14 requires the locks the
-   failed request took to be released. Passes in Memory mode.
-12. **Durable mode: a lease break acknowledgement is refused while a rename waits on it.** `smb2.lease.rename_wait`:
-   the rename (SET_INFO FileRenameInformation) waits for the lease break as it should, but the client's LEASE_BREAK
-   acknowledgement returns `STATUS_OBJECT_NAME_NOT_FOUND` (log: `command=OplockBreak, status=ObjectNameNotFound`); the
-   rename then completes and the test's open of the new name fails (lease.c:3843). Passes in Memory mode.
+9. **Durable-mode metadata latency.** The time goes to round trips to PostgreSQL, about 0.6 ms each from the host to Docker
+   Desktop, not to slow queries. The state store and the attribute reads now send their statements in batches: creating,
+   reading the attributes of, writing, and deleting one file from a Linux mount takes about 600 database transactions, down
+   from 800, and 85 to 100 ms on a quiet host, down from 143 ms (Memory mode: 2 to 3 ms). On a busy host it takes 100 to 480
+   ms. What is left is reading the container by name, resolving entries, and commits.
+10. **Fixed: Durable mode lost durable handles after a disconnect.** The server writes the detached open to the store before
+   it lets a new connection claim it, and a client that reconnected in between was told that the handle did not exist.
+   The detach is now answered at once, and a tree connect waits (up to 5 seconds) for the cleanup of connections that
+   are already lost.
+11. **Fixed: Durable mode kept the first range of a failed multi-range LOCK.** OpenCIFS removes locks by object reference, and
+   the PostgreSQL store built new lock objects on each read, so nothing was removed.
+12. **Explained: `smb2.lease.rename_wait` in Durable mode.** The server accepts the acknowledgement of a break that a rename
+   waits for. The test copies the lease key before the break notification has arrived when the server is slow, and then
+   acknowledges a zero key. With the latency of Finding 9 reduced it passes; on a much slower database it could fail again.
 
 ## Notes
 

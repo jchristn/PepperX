@@ -29,10 +29,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     /// against the container by RBAC before anything reaches the node; refusals are NFS <c>ACCES</c> and are audited. A
     /// file handle or source identifier of another tenant's container names nothing for the caller (<c>STALE</c>). Objects
     /// are read and changed through the node's filesystem API (<see cref="NfsNodeClient"/>); attributes are cached for
-    /// <c>DataPlane.Nfs.AttributeCacheMs</c> and dropped when this replica changes the object. New files are owned by the
+    /// <c>DataPlane.Nfs.AttributeCacheMs</c> and dropped when this replica changes the object and when a node
+    /// reports a change (<see cref="NodeEventFeed"/>). New files are owned by the
     /// caller's POSIX ids (FP9.3); mode bits are enforced only when <c>Files.EnforceModeBits</c> is on (F10). Thread-safe.
     /// </summary>
-    public sealed partial class WardenNfsFileSystem : INfsFileSystem, INfsObjectIdentity, INfsDirectoryPaging, INfsAttributeMutation, INfsIdMapper
+    public sealed partial class WardenNfsFileSystem : INfsFileSystem, INfsObjectIdentity, INfsDirectoryPaging, INfsAttributeMutation, INfsIdMapper, IDisposable
     {
         /// <summary>
         /// Scheme of the stable identities of objects, which key NFS state (opens, locks) to an object across renames.
@@ -75,7 +76,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private readonly Func<FilesSettings> _Files;
         private readonly LoggingModule? _Logging;
         private readonly DateTime _BootUtc = DateTime.UtcNow;
-        private readonly ConcurrentDictionary<string, WardenNfsCachedObject> _Objects = new ConcurrentDictionary<string, WardenNfsCachedObject>(StringComparer.Ordinal);
+        private readonly WardenNfsObjectCache _Objects;
         private readonly ConcurrentDictionary<string, WardenNfsOwner> _Owners = new ConcurrentDictionary<string, WardenNfsOwner>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, WardenNfsVisible> _Visible = new ConcurrentDictionary<string, WardenNfsVisible>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, WardenNfsCachedContainer> _Containers = new ConcurrentDictionary<string, WardenNfsCachedContainer>(StringComparer.Ordinal);
@@ -98,8 +99,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// <param name="files">The file settings now.</param>
         /// <param name="monitor">Authorization change monitor, or null.</param>
         /// <param name="logging">Logging, or null.</param>
+        /// <param name="events">The nodes' object events, which drop cached attributes early, or null to use their age alone.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public WardenNfsFileSystem(WardenNfsAuthenticator auth, AuthorizationEvaluator authorization, DatabaseDriverBase database, NfsNodeClient node, WardenNfsHandleCodec codec, Func<NfsListenerSettings> settings, Func<FilesSettings> files, AuthzVersionMonitor? monitor, LoggingModule? logging)
+        public WardenNfsFileSystem(WardenNfsAuthenticator auth, AuthorizationEvaluator authorization, DatabaseDriverBase database, NfsNodeClient node, WardenNfsHandleCodec codec, Func<NfsListenerSettings> settings, Func<FilesSettings> files, AuthzVersionMonitor? monitor, LoggingModule? logging, NodeEventFeed? events = null)
         {
             _Auth = auth ?? throw new ArgumentNullException(nameof(auth));
             _Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
@@ -109,6 +111,13 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Files = files ?? throw new ArgumentNullException(nameof(files));
             _Logging = logging;
+            _Objects = new WardenNfsObjectCache(ForgetOwner);
+            if (events != null)
+            {
+                events.Changed += (sender, evt) => _Objects.Apply(evt);
+                events.Interrupted += (sender, args) => _Objects.Clear();
+            }
+
             if (monitor != null) monitor.Changed += (sender, args) => Reset();
         }
 
@@ -143,6 +152,14 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             _Permits.Clear();
             _Visible.Clear();
             _Containers.Clear();
+        }
+
+        /// <summary>
+        /// Stop the attribute cache.
+        /// </summary>
+        public void Dispose()
+        {
+            _Objects.Dispose();
         }
 
         // Run one call: authenticate, then the body; record its outcome.
@@ -272,46 +289,40 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         // An object from the cache while it is fresh, else from the node. Null when the ID names nothing.
         private async Task<FileObject?> ObjectAsync(FrontendContainer container, long objectId, bool fresh, CancellationToken token)
         {
-            string key = CacheKey(container.Id, objectId);
             int ttl = _Settings().AttributeCacheMs;
-            if (!fresh && ttl > 0 && _Objects.TryGetValue(key, out WardenNfsCachedObject? cached) && Environment.TickCount64 - cached.ReadMs < ttl) return cached.Object;
+            if (!fresh && ttl > 0)
+            {
+                FileObject? cached = _Objects.Get(container.Id, objectId, ttl);
+                if (cached != null) return cached;
+            }
+
+            long started = _Objects.Begin(container.Id, container.BackendName);
             FileObject? obj = await _Node.ReadObjectAsync(container.BackendName, objectId, token).ConfigureAwait(false);
             if (obj == null)
             {
-                _Objects.TryRemove(key, out _);
+                _Objects.Forget(container.Id, objectId);
                 return null;
             }
 
-            Remember(container, obj);
+            Remember(container, obj, started);
             return obj;
         }
 
-        private void Remember(FrontendContainer container, FileObject obj)
+        // Keep what the node answered to a request that began at started (WardenNfsObjectCache.Begin).
+        private void Remember(FrontendContainer container, FileObject obj, long started)
         {
-            if (_Settings().AttributeCacheMs <= 0) return;
-            if (_Objects.Count >= _MaxCachedObjects) _Objects.Clear();
-            _Objects[CacheKey(container.Id, SourceObjectId(obj))] = new WardenNfsCachedObject(obj, Environment.TickCount64);
+            if (_Settings().AttributeCacheMs > 0) _Objects.Put(container.Id, SourceObjectId(obj), obj, started);
         }
 
         private void Forget(string containerId, long objectId)
         {
-            _Objects.TryRemove(CacheKey(containerId, objectId), out _);
+            _Objects.Forget(containerId, objectId);
+            ForgetOwner(containerId, objectId);
+        }
+
+        private void ForgetOwner(string containerId, long objectId)
+        {
             _Owners.TryRemove(WardenNfsSourceId.ForObject(containerId, objectId), out _);
-        }
-
-        // After a folder moves, the paths of everything below it changed: drop the container's cached objects.
-        private void ForgetContainer(string containerId)
-        {
-            string prefix = containerId + ":";
-            foreach (KeyValuePair<string, WardenNfsCachedObject> pair in _Objects)
-            {
-                if (pair.Key.StartsWith(prefix, StringComparison.Ordinal)) _Objects.TryRemove(pair.Key, out _);
-            }
-        }
-
-        private static string CacheKey(string containerId, long objectId)
-        {
-            return containerId + ":" + Math.Max(0, objectId).ToString(CultureInfo.InvariantCulture);
         }
 
         private NfsPathInfo InfoOf(FrontendContainer container, FileObject obj)

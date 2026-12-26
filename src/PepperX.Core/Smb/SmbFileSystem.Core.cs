@@ -9,6 +9,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Database;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
@@ -19,6 +20,22 @@ namespace PepperX.Core.Smb
     /// </summary>
     public sealed partial class SmbFileSystem
     {
+        #region Internal-Methods
+
+        /// <summary>
+        /// The container path of the shared folder now: empty for a share of the root. Null when the folder is gone.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Path, or null.</returns>
+        internal async Task<string?> FolderPathAsync(CancellationToken token)
+        {
+            long folder = _Share.FolderObjectId;
+            if (folder == 0 || folder == _RootObjectId) return String.Empty;
+            return await Names.PathOfAsync(_ContainerId, folder, token).ConfigureAwait(false);
+        }
+
+        #endregion
+
         #region Private-Methods
 
         private async Task<T> RunAsync<T>(string operation, long bytesIn, Func<Task<T>> body, CancellationToken token, Func<T, long>? bytesOut = null, bool skipRevoked = false)
@@ -28,6 +45,8 @@ namespace PepperX.Core.Smb
             {
                 token.ThrowIfCancellationRequested();
                 if (Revoked && !skipRevoked) throw new OpenCifsFileSystemException(NtStatus.NetworkNameDeleted, "SMB share '" + _Share.Name + "' was deleted, or its container or folder is gone.");
+                // OpenCIFS tells this share's clients about what the body changes (FP12.1).
+                using ChangeOrigin origin = ChangeOrigin.Begin(_Share.Id, false);
                 T result = await body().ConfigureAwait(false);
                 _Frontend.Record(operation, _ContainerId, AnalyticsStatusClassEnum.Success, start, bytesIn, bytesOut != null ? bytesOut(result) : 0);
                 return result;
@@ -78,9 +97,7 @@ namespace PepperX.Core.Smb
         // The container path of the shared folder: empty for a share of the root, else the folder's current path.
         private async Task<string> PrefixAsync(CancellationToken token)
         {
-            long folder = _Share.FolderObjectId;
-            if (folder == 0 || folder == _RootObjectId) return String.Empty;
-            return await Names.PathOfAsync(_ContainerId, folder, token).ConfigureAwait(false)
+            return await FolderPathAsync(token).ConfigureAwait(false)
                 ?? throw new OpenCifsFileSystemException(NtStatus.NetworkNameDeleted, "The folder of SMB share '" + _Share.Name + "' no longer exists.");
         }
 
@@ -204,10 +221,18 @@ namespace PepperX.Core.Smb
             return information;
         }
 
+        // The size, allocation, and write time of a file, with what its opens on this controller have not committed.
         private async Task SizeAsync(OpenCifsFileInformation information, long objectId, long committedSize, CancellationToken token)
         {
             long size = committedSize;
-            if (_Frontend.IsDirty(objectId))
+            SmbOpenFile? open = _Frontend.OpenFileOf(objectId);
+            DateTime? written = open?.ShownWriteTime(DateTime.UtcNow);
+            if (written.HasValue)
+            {
+                information.LastWriteTimeUtc = written.Value;
+                if (information.ChangeTimeUtc < written.Value) information.ChangeTimeUtc = written.Value;
+            }
+            if (open != null && open.Dirty)
             {
                 try
                 {
@@ -220,7 +245,53 @@ namespace PepperX.Core.Smb
             }
             information.EndOfFile = size;
             long cluster = _Capabilities.ClusterSize;
-            information.AllocationSize = size == 0 ? 0 : ((size + cluster - 1) / cluster) * cluster;
+            long allocated = Math.Max(size, open?.AllocationSize ?? 0);
+            information.AllocationSize = allocated == 0 ? 0 : checked((allocated + cluster - 1) / cluster) * cluster;
+        }
+
+        // Commit a file's buffered writes, with the write time SMB clients expect after a flush, a size or attribute change, or a
+        // close.
+        private async Task CommitWritesAsync(long objectId, Func<DateTime?, Task<FileCommitResult>> commit, CancellationToken token)
+        {
+            SmbOpenFile? open = _Frontend.OpenFileOf(objectId);
+            SmbWriteCommit? pending = open?.BeginCommit(DateTime.UtcNow);
+            FileCommitResult result = await commit(pending?.ModifiedUtc).ConfigureAwait(false);
+            if (pending != null && pending.MustSetTime && result.BytesFlushed == 0)
+            {
+                // The bytes were committed in the background since the last write; the time still moves to now.
+                FileAttributesUpdate update = new FileAttributesUpdate { ModifiedUtc = pending.ModifiedUtc };
+                try
+                {
+                    await _Frontend.FileSystem.UpdateAttributesAsync(_ContainerName, objectId, update, null, token).ConfigureAwait(false);
+                }
+                catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.NotFound || ex.ErrorType == ApiErrorEnum.StaleObject)
+                {
+                    // Removed while open: it has no time left to set.
+                }
+            }
+            if (pending != null) open!.EndCommit(pending);
+        }
+
+        // A new size is one commit with the buffered writes; it moves the write time to now unless the open froze it.
+        private async Task ResizeAsync(SmbFileHandle handle, long size, OpenCifsFileTimestampUpdates timestampUpdates, CancellationToken token)
+        {
+            bool movesTime = (timestampUpdates & OpenCifsFileTimestampUpdates.LastWrite) != 0;
+            DateTime? time = movesTime ? null : await FrozenWriteTimeAsync(handle, token).ConfigureAwait(false);
+            SmbOpenFile? open = _Frontend.OpenFileOf(handle.ObjectId);
+            SmbWriteCommit? pending = open?.BeginCommit(DateTime.UtcNow);
+            await _Frontend.Data.SetSizeAsync(handle.ObjectId, size, token, time).ConfigureAwait(false);
+            if (pending != null) open!.EndCommit(pending);
+        }
+
+        // The write time a write or size change gives the file when its open froze the time: the one it has.
+        private async Task<DateTime?> FrozenWriteTimeAsync(SmbFileHandle handle, CancellationToken token)
+        {
+            if (!handle.FrozenWriteTimeUtc.HasValue)
+            {
+                FileObject current = await _Frontend.FileSystem.ReadObjectAsync(_ContainerName, handle.ObjectId, token).ConfigureAwait(false);
+                handle.FrozenWriteTimeUtc = current.FileAttributes?.ModifiedUtc;
+            }
+            return handle.FrozenWriteTimeUtc;
         }
 
         private async Task<OpenCifsFileSystemCreateResult> CreateCoreAsync(OpenCifsServerCallerContext context, OpenCifsFileSystemCreateRequest request, CancellationToken token)
@@ -318,6 +389,7 @@ namespace PepperX.Core.Smb
 
             SmbFileHandle handle = new SmbFileHandle(existing.ObjectId, false);
             _Frontend.Data.Open(existing.ObjectId);
+            _Frontend.OpenFile(existing.ObjectId);
             handle.DataOpened = true;
             return OpenCifsFileSystemCreateResult.Success(handle, action, await InformationOfAsync(existing, token).ConfigureAwait(false));
         }
@@ -422,7 +494,6 @@ namespace PepperX.Core.Smb
             if (handle.IsDirectory) await _Frontend.Namespace.RemoveDirectoryAsync(_ContainerName, path, token).ConfigureAwait(false);
             else await _Frontend.Namespace.RemoveAsync(_ContainerName, path, token).ConfigureAwait(false);
             handle.Deleted = true;
-            _Frontend.ClearDirty(handle.ObjectId);
             return true;
         }
 

@@ -34,6 +34,11 @@ namespace PepperX.Core.Services
         internal long OldestDirtyTimestamp { get; set; } = 0;
 
         /// <summary>
+        /// Modification time the next flush gives the object, or null for the time of the flush.
+        /// </summary>
+        internal DateTime? ModifiedUtc { get; set; } = null;
+
+        /// <summary>
         /// The committed size this controller last saw.
         /// </summary>
         internal long CommittedSize { get; set; } = 0;

@@ -62,6 +62,10 @@ namespace PepperX.Sdk.Models
         /// <summary>Identifier of the extent backing the key after the change. May be null.</summary>
         public string? ExtentId { get; set; } = null;
 
+        /// <summary>The object's ID, which the filesystem API uses and which stays the same when the object is renamed. Null when it is
+        /// not known, and from a server that does not send it.</summary>
+        public long? ObjectId { get; set; } = null;
+
         /// <summary>Payload size in bytes after the change. May be null.</summary>
         public long? SizeBytes { get; set; } = null;
 

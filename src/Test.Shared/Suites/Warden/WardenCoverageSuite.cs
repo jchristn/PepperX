@@ -17,6 +17,7 @@ namespace Test.Shared.Suites.Warden
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Server.DataPlane.Nfs;
+    using PepperX.Warden.Server.DataPlane.Smb;
     using Touchstone.Core;
 
     /// <summary>
@@ -94,6 +95,7 @@ namespace Test.Shared.Suites.Warden
             EvaluateMcp(surface, gaps);
             EvaluateResp(surface, gaps);
             EvaluateNfs(surface, gaps);
+            EvaluateSmb(surface, gaps);
             EvaluatePayloadRows(gaps);
             return gaps;
         }
@@ -129,6 +131,7 @@ namespace Test.Shared.Suites.Warden
             surface.McpTools.Add("pepperx_coverage_probe");
             surface.RespCommands.Add("coverageprobe");
             surface.NfsMethods.Add("CoverageProbeAsync");
+            surface.SmbMethods.Add("SmbProbeAsync");
             List<CoverageGap> gaps = Evaluate(surface);
 
             Check.True(Has(gaps, "REST", "GET /v1.0/coverage-probe/{id}"), "unmapped REST route reported");
@@ -138,6 +141,8 @@ namespace Test.Shared.Suites.Warden
             Check.True(Has(gaps, "RESP", "coverageprobe"), "unmapped RESP command reported");
             Check.True(Has(gaps, "NFS", "CoverageProbeAsync"), "an NFS file system method with no operation row is reported");
             Check.True(Has(gaps, "NFS", "ReadFileAsync"), "an NFS operation row for a method the file system does not implement is reported");
+            Check.True(Has(gaps, "SMB", "SmbProbeAsync"), "an SMB interface method with no operation row is reported");
+            Check.True(Has(gaps, "SMB", "WriteAsync"), "an SMB operation row for a method Warden does not implement is reported");
             Check.True(Has(gaps, "WebSocket", "ObjectRead"), "a map row PepperX does not expose is reported");
             Check.True(Has(gaps, "MCP", "pepperx_object_read"), "an MCP tool row PepperX does not list is reported");
             Check.True(Has(gaps, "REST", "GET /v1.0/containers/{container}/object"), "a REST row PepperX does not serve is reported");
@@ -157,6 +162,7 @@ namespace Test.Shared.Suites.Warden
                 await ReadMcpToolsAsync(server.McpTcpPort, surface, token).ConfigureAwait(false);
                 await ReadRespCommandsAsync(server.RespPort, surface, token).ConfigureAwait(false);
                 ReadNfsMethods(surface);
+                ReadSmbMethods(surface);
 
                 // A surface that reads as empty would pass vacuously.
                 Check.True(surface.RestOperations.Count > 40, "OpenAPI lists the REST routes (" + surface.RestOperations.Count + ")");
@@ -164,6 +170,7 @@ namespace Test.Shared.Suites.Warden
                 Check.True(surface.McpTools.Count > 20, "tools/list lists tools (" + surface.McpTools.Count + ")");
                 Check.True(surface.RespCommands.Count > 200, "the catalog and COMMAND LIST list commands (" + surface.RespCommands.Count + ")");
                 Check.True(surface.NfsMethods.Count > 20, "Warden's NFS file system implements the OpenNFS interfaces (" + surface.NfsMethods.Count + ")");
+                Check.True(surface.SmbMethods.Count > 20, "Warden implements the OpenCIFS interfaces (" + surface.SmbMethods.Count + ")");
                 List<CoverageGap> gaps = Evaluate(surface);
                 Check.True(gaps.Count == 0, Describe(gaps));
             }
@@ -399,6 +406,53 @@ namespace Test.Shared.Suites.Warden
             foreach (string key in OperationScopeMap.RespServerCommands.Keys)
             {
                 if (!exposed.Contains(key)) gaps.Add(new CoverageGap("RESP", key, "map row names a command or subcommand PepperX does not accept (not in the P3 catalog or COMMAND LIST); it is unreachable (stale or misspelled)"));
+            }
+        }
+
+        private static void ReadSmbMethods(PepperXSurface surface)
+        {
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Type type in new[] { typeof(WardenSmbFileSystem), typeof(WardenSmbConnectionStore), typeof(WardenSmbConnection) })
+            {
+                foreach (Type contract in type.GetInterfaces())
+                {
+                    if (contract.Namespace == null || !contract.Namespace.StartsWith("OpenCIFS", StringComparison.Ordinal)) continue;
+                    foreach (MethodInfo method in contract.GetMethods())
+                    {
+                        if (seen.Add(method.Name)) surface.SmbMethods.Add(method.Name);
+                    }
+                }
+            }
+        }
+
+        private static void EvaluateSmb(PepperXSurface surface, List<CoverageGap> gaps)
+        {
+            HashSet<string> implemented = new HashSet<string>(surface.SmbMethods, StringComparer.Ordinal);
+            HashSet<string> used = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string method in surface.SmbMethods)
+            {
+                IReadOnlyList<string>? operations;
+                if (!WardenSmbOperations.ByMethod.TryGetValue(method, out operations))
+                {
+                    gaps.Add(new CoverageGap("SMB", method, "WardenSmbOperations.ByMethod does not say which operations it authorizes"));
+                    continue;
+                }
+
+                foreach (string operation in operations)
+                {
+                    used.Add(operation);
+                    if (!OperationScopeMap.ClassifySmb(operation).IsMapped) gaps.Add(new CoverageGap("SMB", method + " " + operation, "no row in OperationScopeMap.BuildSmb; the operation is denied (D6)"));
+                }
+            }
+
+            foreach (string method in WardenSmbOperations.ByMethod.Keys)
+            {
+                if (!implemented.Contains(method)) gaps.Add(new CoverageGap("SMB", method, "WardenSmbOperations.ByMethod names a method Warden does not implement (stale or misspelled)"));
+            }
+
+            foreach (string operation in OperationScopeMap.SmbOperations.Keys)
+            {
+                if (implemented.Count > 0 && !used.Contains(operation)) gaps.Add(new CoverageGap("SMB", operation, "OperationScopeMap.BuildSmb has a row no method authorizes; it is unreachable"));
             }
         }
 

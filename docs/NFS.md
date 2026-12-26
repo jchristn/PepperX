@@ -158,8 +158,10 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   over every other protocol at once.
 - **Times and size:** a file's mtime, ctime, and size reflect uncommitted writes to NFS clients.
 - **Folder times:** a folder's mtime and ctime change when an entry is created, linked, removed, or renamed in it,
-  the container's root folder included; the root also takes chmod, chown, and times.
-- **Change attribute and fileid:** the v4 change attribute comes from the object's change time. The fileid is the
+  the container's root folder included; the root also takes chmod, chown, and times. When S3, REST, RESP, WebSockets, or MCP
+  adds or removes a name, the folder's times move within about 50 ms, so a client that revalidates its cached listing sees it.
+- **Change attribute and fileid:** the v4 change attribute comes from the object's change time, which always moves
+  forward for a folder, also when controllers' clocks differ a little. The fileid is the
   object ID, so it is stable across nodes and restarts.
 
 ## Locks, opens, and grace
@@ -297,7 +299,7 @@ These come from OpenNFS 0.3.1 or are not built yet.
 - **Kernel client:** `tests/files/linux-nfs` mounts with the Linux kernel client (v3, v4.0, v4.1, v4.2). It runs
   file, lock, and cross-protocol checks, a source build, and pjdfstest over the real mount. See its README for how to
   run it and the current results.
-- **TLS:** `T-NFS-16` checks NFSv3, MOUNT, and NLM over TLS with a certificate the client verifies, that cleartext
+- **TLS:** `T-NFS-18` checks NFSv3, MOUNT, and NLM over TLS with a certificate the client verifies, that cleartext
   cannot mount an export with `RequireTls`, and that a client refuses a certificate it does not trust. It needs Linux:
   `tests/files/warden-nfs/run-suite-in-linux.sh NfsNode NfsNodeMemory`. `tests/files/linux-nfs/run.sh --tls-ca` runs the
   kernel client checks over TLS on v4.0, v4.1, and v4.2.

@@ -87,11 +87,12 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 string? continuation = null;
                 while (true)
                 {
+                    long started = _Objects.Begin(directory.Container.Id, directory.Container.BackendName);
                     EnumerationResult<FileEntry> page = await _Node.ListAsync(directory.Container.BackendName, directory.Object.ObjectId, continuation, _MaxDirectoryBatch, request.CancellationToken).ConfigureAwait(false);
                     foreach (FileEntry entry in page.Objects)
                     {
                         FileObject obj = ObjectOf(entry);
-                        Remember(directory.Container, obj);
+                        Remember(directory.Container, obj, started);
                         entries.Add(new NfsDirectoryEntryInfo(entry.Name, InfoOf(directory.Container, obj)));
                     }
 
@@ -139,13 +140,14 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 }
 
                 int max = Math.Clamp(request.MaximumEntryCount, 1, _MaxDirectoryBatch);
+                long started = _Objects.Begin(directory.Container.Id, backend);
                 EnumerationResult<FileEntry> page = await _Node.ListAsync(backend, folderId, continuation, max, request.CancellationToken).ConfigureAwait(false);
                 List<NfsDirectoryPageEntry> entries = new List<NfsDirectoryPageEntry>();
                 for (int index = 0; index < page.Objects.Count; index++)
                 {
                     FileEntry entry = page.Objects[index];
                     FileObject obj = ObjectOf(entry);
-                    Remember(directory.Container, obj);
+                    Remember(directory.Container, obj, started);
                     bool last = index == page.Objects.Count - 1 && !String.IsNullOrEmpty(page.ContinuationToken);
                     ulong cookie = last ? NewCookie(request.DirectorySourcePath, page.ContinuationToken, 0) : NewCookie(request.DirectorySourcePath, continuation, index + 1);
                     entries.Add(new NfsDirectoryPageEntry(entry.Name, InfoOf(directory.Container, obj), cookie));
@@ -220,9 +222,10 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 }
                 else
                 {
+                    long started = _Objects.Begin(target.Container.Id, target.Container.BackendName);
                     FileResolution? resolved = await _Node.ResolveAsync(target.Container.BackendName, parentPath, request.CancellationToken).ConfigureAwait(false);
                     parent = resolved?.Object;
-                    if (parent != null) Remember(target.Container, parent);
+                    if (parent != null) Remember(target.Container, parent, started);
                 }
 
                 return new NfsGetParentResponse(parent != null ? InfoOf(target.Container, parent) : null);
@@ -348,10 +351,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             FileObject folder = directory.Object;
             for (int attempt = 0; attempt < 2; attempt++)
             {
+                long started = _Objects.Begin(directory.Container.Id, directory.Container.BackendName);
                 FileResolution? resolved = await _Node.ResolveAsync(directory.Container.BackendName, Join(folder.Path, name), token).ConfigureAwait(false);
                 if (resolved != null && resolved.ParentId == folder.ObjectId)
                 {
-                    Remember(directory.Container, resolved.Object);
+                    Remember(directory.Container, resolved.Object, started);
                     return resolved.Object;
                 }
 

@@ -3337,9 +3337,11 @@
       "GuestUid": "ID utilisateur des invités",
       "GuestGid": "ID de groupe des invités",
       "MinAccountPasswordLength": "Mot de passe de compte le plus court",
-      "MaxConnections": "Nombre maximal de connexions"
+      "MaxConnections": "Nombre maximal de connexions",
+      "MaxCredits": "Nombre maximal de crédits par connexion"
     },
     "smbHint": {
+      "MaxCredits": "Smb.MaxCredits : requêtes qu'un client peut avoir en attente en même temps.",
       "Enabled": "Smb.Enabled. Les partages et les comptes peuvent être configurés quand SMB est désactivé.",
       "Port": "Smb.Port. Windows antérieur à 11 24H2 ne se connecte que sur le port 445.",
       "ServerName": "Smb.ServerName : jusqu'à 15 lettres, chiffres et -. Vide utilise le nom d'hôte.",

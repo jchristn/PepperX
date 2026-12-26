@@ -392,6 +392,8 @@ container's snapshots and clones. A few things to know:
   the old one (a folder's keys end in `/`). A previous key that is not valid UTF-8 arrives as `PreviousKey` null with
   `PreviousKeyBase64`; `PreviousKeyBytes` gives the bytes either way. A rename that replaced a target also sends
   `Deleted` for the target.
+- `ObjectId` is the object's ID, the one the filesystem API uses; it stays the same when the object is renamed. It is null
+  when it is not known.
 - `SubscribeAsync` returns before the subscription's first notification arrives.
 - Subscriptions end when the connection closes. A connection holds at most 32 subscriptions by
   default, and `SubscribeAsync` throws a `BadRequest` when notifications are disabled on the controller.
@@ -1084,7 +1086,7 @@ The WebSocket client has the same methods over the `SmbShareList`, `SmbShareCrea
 `ServerSettings.Smb` is the `Smb` block of the settings (listener, dialects, guest IDs, `MinAccountPasswordLength`, the names in
 `Smb.Accounts`; never the account key), and `Protocols` lists `SMB` with scheme `smb`. `SettingsUpdateRequest` takes `SmbEnabled`,
 `SmbPort`, `SmbMinDialect`, `SmbMaxDialect`, `SmbServerName`, and `SmbMaxConnections` (at the next start) and `SmbAllowGuest`,
-`SmbGuestUid`, `SmbGuestGid`, and `SmbMinAccountPasswordLength` (live).
+`SmbGuestUid`, `SmbGuestGid`, `SmbMaxCredits`, and `SmbMinAccountPasswordLength` (live).
 
 ## Server mode and memory
 
@@ -1404,6 +1406,24 @@ await acme.KerberosRealms.Principals(realm.Id).CreateAsync(new WardenKerberosPri
 lists its keytab's entries (`KeytabEntries`) but never the keytab itself. Users and credentials carry `PosixUid` and
 `PosixGid`, the ids NFS clients see as owners; Warden allocates them on create, and `WardenUserRequest` and
 `WardenCredentialRequest` may set them (1000 to 2147483646, not 65534, a uid unique in the tenant).
+
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, or both. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. Kerberos over SMB is not available yet.
+
+```csharp
+await admin.UpdateSmbListenerSettingsAsync(new WardenSmbListenerSettings { Enabled = true, ServerHostnames = new List<string> { "files.example.com" } });   // needs a restart
+await acme.FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest
+{
+    Smb = new WardenSmbTenantSettingsRequest { Enabled = true, AccessKey = true, Password = true, Encryption = WardenSmbEncryptionEnum.Required }
+});
+WardenUser updated = await acme.Users.SetSmbPasswordAsync(user.Id, smbPassword);   // 12 to 256 characters, not the login password
+await acme.Users.RemoveSmbPasswordAsync(user.Id);
+```
+
+The SMB password is never returned; `WardenUser.SmbPasswordSetUtc` says when it was set. Changing or removing it ends the SMB
+sessions made with it. `WardenFilesSettings.AllowedSmbMethods` limits what tenants may turn on.
 
 ### Credentials
 

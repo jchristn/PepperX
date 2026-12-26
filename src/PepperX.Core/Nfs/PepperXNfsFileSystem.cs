@@ -301,7 +301,17 @@ namespace PepperX.Core.Nfs
             DateTime modified = posix.ModifiedUtc ?? fallback;
             DateTime changed = posix.ChangedUtc ?? fallback;
             DateTime accessed = posix.AccessedUtc ?? row?.LastUpdateUtc ?? fallback;
-            if (kind == NfsPathKind.File && _RecentWrites.TryGetValue(objectId, out long writtenTicks))
+            if (kind == NfsPathKind.File && _RecentWrites.TryGetValue(objectId, out long writtenTicks) && !_Data.HasBufferedWrites(objectId))
+            {
+                // Committed in the background: the stored times count again. A later change through a controller whose clock is
+                // behind this one's would otherwise not show in the change attribute (FP12.2).
+                if (_RecentWrites.TryRemove(new KeyValuePair<long, long>(objectId, writtenTicks)))
+                {
+                    NfsObjectRecord? committed = await _Files.NfsLocateAsync(served.Container, objectId, token).ConfigureAwait(false);
+                    if (committed?.Row != null) return await InfoOfAsync(served, committed, token).ConfigureAwait(false);
+                }
+            }
+            if (kind == NfsPathKind.File && _RecentWrites.TryGetValue(objectId, out writtenTicks))
             {
                 // Written UNSTABLE through this controller and maybe not committed yet: the size and times a client sees
                 // include its own writes (read-your-writes), as the write-back buffer serves its reads.

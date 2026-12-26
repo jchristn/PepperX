@@ -263,6 +263,9 @@ namespace PepperX.Sdk.Models
         /// <summary><c>Smb.MaxConnections</c>, 1 to 1000000. At the next start.</summary>
         public int? SmbMaxConnections { get; set; } = null;
 
+        /// <summary><c>Smb.MaxCredits</c>, 1 to 65535. Live, for new connections.</summary>
+        public int? SmbMaxCredits { get; set; } = null;
+
         /// <summary><c>Files.MaxLinkCount</c>: most names a file can have, 2 to 4294967294. Live.</summary>
         public long? FilesMaxLinkCount { get; set; } = null;
 

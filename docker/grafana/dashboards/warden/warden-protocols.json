@@ -2,7 +2,7 @@
   "id": null,
   "uid": "warden-protocols",
   "title": "PepperX.Warden - Protocols",
-  "description": "Per-protocol traffic, outcomes, stage latency, rewrites, and connections. Protocols: management, rest, s3, web_socket, mcp_http, mcp_tcp, resp.",
+  "description": "Per-protocol traffic, outcomes, stage latency, rewrites, and connections. Protocols: management, rest, s3, web_socket, mcp_http, mcp_tcp, resp, nfs, smb.",
   "tags": [
     "pepperx",
     "warden"

@@ -81,7 +81,7 @@ certificate for another name is refused.
 2. Start the node with `PEPPERX_NFS_TLS_PEM_CERTIFICATE_FILE` and `PEPPERX_NFS_TLS_PEM_PRIVATE_KEY_FILE`.
 3. Run `run.sh --network my-net --host my-pepperx --versions "4.0 4.1 4.2" --tls-ca ca.pem`.
 
-NFSv3 over TLS is covered by the `NfsNode` suite (`T-NFS-16`): its lock manager would need a second rpcbind here.
+NFSv3 over TLS is covered by the `NfsNode` suite (`T-NFS-18`): its lock manager would need a second rpcbind here.
 
 ## Results (FP6.7 and FP7.7, 2026-12-25)
 

@@ -45,6 +45,11 @@ namespace PepperX.Core.Settings
         public const int MaxConnectionsCeiling = 1000000;
 
         /// <summary>
+        /// Most credits <see cref="MaxCredits"/> allows.
+        /// </summary>
+        public const int MaxCreditsCeiling = 65535;
+
+        /// <summary>
         /// The dialect names accepted by <see cref="MinDialect"/> and <see cref="MaxDialect"/>, lowest first (F5).
         /// </summary>
         public static readonly IReadOnlyList<string> Dialects = new List<string> { "2.0.2", "2.1", "3.0", "3.0.2", "3.1.1" };
@@ -184,6 +189,22 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// Most SMB credits a connection holds, which is how many requests (of up to 64 KiB each) its client may have waiting at
+        /// once. 1 to 65535, default 8192, as Windows Server and Samba grant. Live, for new connections.
+        /// </summary>
+        public int MaxCredits
+        {
+            get
+            {
+                return _MaxCredits;
+            }
+            set
+            {
+                _MaxCredits = Math.Clamp(value, 1, MaxCreditsCeiling);
+            }
+        }
+
+        /// <summary>
         /// The 32-byte key (base64) that encrypts the NT one-way function values of API accounts at rest (AES-256-GCM, the
         /// format Warden uses for credential secrets). Every controller of a cluster needs the same key. Null (default): a key
         /// is generated once and kept in the database beside the accounts, which protects a database dump only together with
@@ -204,6 +225,7 @@ namespace PepperX.Core.Settings
         private List<SmbAccountSetting> _Accounts = new List<SmbAccountSetting>();
         private int _MinAccountPasswordLength = 12;
         private int _MaxConnections = 1024;
+        private int _MaxCredits = 8192;
 
         #endregion
 
@@ -349,6 +371,7 @@ namespace PepperX.Core.Settings
                 Accounts = accounts,
                 MinAccountPasswordLength = _MinAccountPasswordLength,
                 MaxConnections = _MaxConnections,
+                MaxCredits = _MaxCredits,
                 AccountKey = AccountKey
             };
         }

@@ -15,6 +15,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using PepperX.Core;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Serialization;
     using PepperX.Warden.Core.Backend;
@@ -43,7 +44,6 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             }
         }
 
-        private const string _Surface = "nfs";
         private const string _JsonType = "application/json";
         private const string _OctetType = "application/octet-stream";
         private const string _Root = "root";
@@ -52,9 +52,13 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private const int _BadRequest = 400;
         private const int _Conflict = 409;
         private const int _TooLarge = 413;
+        private const int _ServerError = 500;
+        private const int _Unavailable = 503;
         private static readonly PepperXSerializer _Json = new PepperXSerializer();
         private readonly NodeEndpointList _Nodes;
         private readonly HttpClient _Http;
+        private readonly string _Surface;
+        private readonly bool _KeepErrors;
         private byte[] _WriteVerifier = new byte[_VerifierBytes];
         private string _LastVerifier = String.Empty;
         private bool _Disposed = false;
@@ -65,10 +69,16 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// <param name="nodes">The nodes' REST endpoints.</param>
         /// <param name="maxConnections">Connections kept to a node, 1 or more.</param>
         /// <param name="timeout">Per-call timeout.</param>
+        /// <param name="surface">Name of the calls in telemetry: <c>nfs</c> or <c>smb</c>.</param>
+        /// <param name="keepErrors">Throw a node's refusal as <see cref="PepperXException"/> with the node's error code instead of
+        /// the exceptions OpenNFS maps. No answer is then <c>StorageUnavailable</c>.</param>
         /// <exception cref="ArgumentNullException"><paramref name="nodes"/> is null.</exception>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxConnections"/> is below 1.</exception>
-        public NfsNodeClient(NodeEndpointList nodes, int maxConnections, TimeSpan timeout)
+        public NfsNodeClient(NodeEndpointList nodes, int maxConnections, TimeSpan timeout, string surface = "nfs", bool keepErrors = false)
         {
+            ArgumentException.ThrowIfNullOrEmpty(surface);
+            _Surface = surface;
+            _KeepErrors = keepErrors;
             _Nodes = nodes ?? throw new ArgumentNullException(nameof(nodes));
             if (maxConnections < 1) throw new ArgumentOutOfRangeException(nameof(maxConnections));
             SocketsHttpHandler handler = new SocketsHttpHandler
@@ -81,6 +91,20 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             };
             _Http = new HttpClient(handler, true);
             _Http.Timeout = timeout;
+        }
+
+        /// <summary>
+        /// The container's record (<c>GET /v1.0/containers/{container}</c>), for how it compares names.
+        /// </summary>
+        /// <param name="container">Backend container name.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The container. Never null.</returns>
+        public async Task<Container> ReadContainerAsync(string container, CancellationToken token)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(container);
+            NodeAnswer answer = await SendAsync(HttpMethod.Get, "/v1.0/containers/" + Uri.EscapeDataString(container), null, null, "container_read", token).ConfigureAwait(false);
+            Check(answer);
+            return Parse<Container>(answer);
         }
 
         /// <summary>
@@ -218,6 +242,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             if (update.AccessedUtc.HasValue) body["AccessedUtc"] = update.AccessedUtc.Value;
             if (update.ModifiedUtc.HasValue) body["ModifiedUtc"] = update.ModifiedUtc.Value;
             if (update.ModifiedToServerTime) body["ModifiedToServerTime"] = true;
+            if (update.DosAttributes != null) body["DosAttributes"] = update.DosAttributes;
             NodeAnswer answer = await SendAsync(HttpMethod.Patch, Base(container) + "/objects/" + Ref(objectId), Json(body), _JsonType, "update", token).ConfigureAwait(false);
             Check(answer);
             return Parse<FileObject>(answer);
@@ -333,11 +358,20 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             return String.Equals(answer.Error, ApiErrorEnum.NotFound.ToString(), StringComparison.Ordinal) && !answer.HasContext;
         }
 
-        private static void Check(NodeAnswer answer)
+        private void Check(NodeAnswer answer)
         {
             if (answer.Status >= 200 && answer.Status < 300) return;
             string message = "The node refused the request (" + answer.Status.ToString(CultureInfo.InvariantCulture) + (answer.Error != null ? " " + answer.Error : String.Empty) + ")"
                 + (answer.Message != null ? ": " + answer.Message : ".");
+            if (_KeepErrors)
+            {
+                if (answer.Status == 0) throw new PepperXException(ApiErrorEnum.StorageUnavailable, _Unavailable, message);
+                if (answer.Status == _NotFound && IsContainerMissing(answer)) throw new ContainerNotFoundException(message);
+                ApiErrorEnum code;
+                if (!Enum.TryParse(answer.Error, false, out code)) code = answer.Status >= _ServerError ? ApiErrorEnum.InternalError : ApiErrorEnum.BadRequest;
+                throw new PepperXException(code, answer.Status, message);
+            }
+
             if (answer.Status == 0) throw new IOException(message);
             if (answer.Status == _NotFound) throw new FileNotFoundException(message);
             if (answer.Status == _TooLarge) throw new OverflowException(message);
@@ -356,7 +390,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private async Task<NodeAnswer> SendAsync(HttpMethod method, string pathAndQuery, ReadOnlyMemory<byte>? body, string? contentType, string operation, CancellationToken token, bool rawBody = false)
         {
             ObjectDisposedException.ThrowIf(_Disposed, this);
-            using (Activity? activity = WardenTelemetry.StartBackendCall("pepperx", "nfs." + operation))
+            using (Activity? activity = WardenTelemetry.StartBackendCall("pepperx", _Surface + "." + operation))
             {
                 NodeAnswer result = new NodeAnswer { Status = 0, Message = "no node answered" };
                 List<NodeEndpoint> order = _Nodes.InOrder();

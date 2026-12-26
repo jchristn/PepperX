@@ -233,13 +233,16 @@ namespace PepperX.Core.Services
             return (await Names.CountNamesAsync(container.Id, folder.Path, null, null, token).ConfigureAwait(false)).Total;
         }
 
-        // The attributes kept apart for a folder with no version row: the root's (FP3.12), or the times of a folder that exists
-        // only while names are under it (FP6.7). Null when it has the defaults.
+        // The attributes kept apart for a folder with no version row, over the defaults: the root's (FP3.12), or the times of a
+        // folder that exists only while names are under it (FP12.2). Its change counter is its change time, in microseconds, which
+        // moves forward with every change. Null for a folder with a row, a file, or the defaults.
         private async Task<FsRootAttributes?> FolderAttributesAsync(Container container, FsEntry entry, CancellationToken token)
         {
             if (entry.Path.Length == 0) return await Names.ReadRootAttributesAsync(container.Id, token).ConfigureAwait(false);
             if (entry.Kind != FsEntryKindEnum.Directory || entry.ObjectId <= 0) return null;
-            return await Names.ReadFolderTimesAsync(container.Id, entry.ObjectId, token).ConfigureAwait(false);
+            DateTime? changed = await Names.ReadFolderTimeAsync(container.Id, entry.ObjectId, token).ConfigureAwait(false);
+            if (!changed.HasValue) return null;
+            return new FsRootAttributes { ModifiedUtc = changed, ChangedUtc = changed, ChangeCounter = (changed.Value - DateTime.UnixEpoch).Ticks / TimeSpan.TicksPerMicrosecond };
         }
 
         // The attributes that differ from the defaults over the defaults.

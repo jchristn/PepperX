@@ -3939,7 +3939,8 @@ One record in full, including request and response headers and bodies.
 Bodies are truncated at `RequestHistory.MaxRequestBodyBytes` / `MaxResponseBodyBytes` (64 KiB each by
 default), with `RequestBodyTruncated` / `ResponseBodyTruncated` flagging it. Paths matching
 `RequestHistory.ExcludeBodyPaths` have their bodies dropped entirely. Object payload routes are
-excluded by default, since capturing them would double every write.
+excluded by default, since capturing them would double every write. Bodies of `/v1.0/admin/settings/raw` and
+`/v1.0/admin/smb/accounts` are never stored, because they hold credentials.
 
 A script in a `/command` or `/transaction` body is not stored. Its entry keeps the command, the number of arguments, the
 SHA-1 and size of the source (or the SHA-1 or function name that was sent), and no keys or arguments:

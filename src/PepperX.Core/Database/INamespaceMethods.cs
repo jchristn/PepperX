@@ -128,25 +128,6 @@ namespace PepperX.Core.Database
         Task<string> SpellingOfAsync(string containerId, string path, CancellationToken token = default);
 
         /// <summary>
-        /// Move the times of a folder that has no row of its own, because it exists only while names are under it.
-        /// </summary>
-        /// <param name="containerId">Container ID.</param>
-        /// <param name="path">Folder path; not the root.</param>
-        /// <param name="nowUtc">The time.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>Task.</returns>
-        Task TouchFolderAsync(string containerId, string path, DateTime nowUtc, CancellationToken token = default);
-
-        /// <summary>
-        /// The times of a folder that has no row of its own, or null when nothing changed in it.
-        /// </summary>
-        /// <param name="containerId">Container ID.</param>
-        /// <param name="objectId">The folder's object ID.</param>
-        /// <param name="token">Cancellation token.</param>
-        /// <returns>Modification and change time and change counter; the other attributes are null.</returns>
-        Task<FsRootAttributes?> ReadFolderTimesAsync(string containerId, long objectId, CancellationToken token = default);
-
-        /// <summary>
         /// One page of a folder's names (FP3.7), in an order that is stable while the folder changes: the continuation token is
         /// the cookie of the last name returned, and a name added or removed meanwhile never moves the others.
         /// </summary>
@@ -221,5 +202,39 @@ namespace PepperX.Core.Database
         /// <param name="token">Cancellation token.</param>
         /// <returns>A task.</returns>
         Task TouchRootAsync(string containerId, DateTime nowUtc, CancellationToken token = default);
+
+        /// <summary>
+        /// Record a change of the names in folders (FILE_PROTOCOLS_PLAN.md FP12.2): each folder's modification time becomes
+        /// <paramref name="nowUtc"/>, its change time moves forward, and its change counter goes up by one.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="folders">Folder paths without a trailing '/'; the empty path is the root.</param>
+        /// <param name="chain">For changes that may have made the folders themselves: the folder above one that appeared in the last
+        /// seconds changes too. Either way a folder that is gone (it went with its last name) stands for the nearest one that is
+        /// left above it.</param>
+        /// <param name="nowUtc">The time of the change.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>A task.</returns>
+        Task TouchFoldersAsync(string containerId, IReadOnlyCollection<string> folders, bool chain, DateTime nowUtc, CancellationToken token = default);
+
+        /// <summary>
+        /// When a name last changed in a folder that has no version row of its own (an implicit folder), or when the folder
+        /// appeared. Null when the ID names no folder there.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">The folder's object ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The time, or null.</returns>
+        Task<DateTime?> ReadFolderTimeAsync(string containerId, long objectId, CancellationToken token = default);
+
+        /// <summary>
+        /// How many of the folders above a new name appeared with it, counted from the nearest: 2 for the first key
+        /// <c>a/b/c</c> of a container that has <c>x</c> only.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="path">The new name's path, without a trailing '/'.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Count, 0 or more.</returns>
+        Task<int> CountNewFoldersAsync(string containerId, string path, CancellationToken token = default);
     }
 }

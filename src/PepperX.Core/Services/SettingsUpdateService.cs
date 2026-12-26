@@ -435,6 +435,7 @@ namespace PepperX.Core.Services
             if (u.SmbGuestGid.HasValue) Range("SmbGuestGid", u.SmbGuestGid.Value, 0, Settings.FilesSettings.MaxPosixId);
             if (u.SmbMinAccountPasswordLength.HasValue) Range("SmbMinAccountPasswordLength", u.SmbMinAccountPasswordLength.Value, Settings.SmbSettings.MinPasswordLengthFloor, Settings.SmbSettings.MaxPasswordLength);
             if (u.SmbMaxConnections.HasValue) Range("SmbMaxConnections", u.SmbMaxConnections.Value, 1, Settings.SmbSettings.MaxConnectionsCeiling);
+            if (u.SmbMaxCredits.HasValue) Range("SmbMaxCredits", u.SmbMaxCredits.Value, 1, Settings.SmbSettings.MaxCreditsCeiling);
             if (u.SmbMinDialect != null || u.SmbMaxDialect != null || u.SmbServerName != null)
             {
                 Settings.SmbSettings smb = _Settings.Smb.Clone();
@@ -706,13 +707,14 @@ namespace PepperX.Core.Services
             Add(u.JobsSchedulerIntervalMs.HasValue, "Jobs.SchedulerIntervalMs", true, live, restart);
             Add(u.JobsSummaryIntervalSeconds.HasValue, "Jobs.SummaryIntervalSeconds", true, live, restart);
 
-            // The SMB listener reads these when it starts; guest access and password length apply to the next connection or change.
+            // The SMB listener reads these when it starts; guest access, credits, and password length apply to the next connection or change.
             Add(u.SmbEnabled.HasValue, "Smb.Enabled", false, live, restart);
             Add(u.SmbPort.HasValue, "Smb.Port", false, live, restart);
             Add(u.SmbMinDialect != null, "Smb.MinDialect", false, live, restart);
             Add(u.SmbMaxDialect != null, "Smb.MaxDialect", false, live, restart);
             Add(u.SmbServerName != null, "Smb.ServerName", false, live, restart);
             Add(u.SmbMaxConnections.HasValue, "Smb.MaxConnections", false, live, restart);
+            Add(u.SmbMaxCredits.HasValue, "Smb.MaxCredits", true, live, restart);
             Add(u.SmbAllowGuest.HasValue, "Smb.AllowGuest", true, live, restart);
             Add(u.SmbGuestUid.HasValue, "Smb.GuestUid", true, live, restart);
             Add(u.SmbGuestGid.HasValue, "Smb.GuestGid", true, live, restart);

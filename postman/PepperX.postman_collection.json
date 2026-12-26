@@ -36715,7 +36715,7 @@
                     "exec": [
                       "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                       "const s = pm.response.json();",
-                      "pm.test(\"Smb block\", function () { pm.expect(s.Smb).to.include.keys([\"Enabled\", \"Hostname\", \"Port\", \"MinDialect\", \"MaxDialect\", \"EffectiveServerName\", \"AllowGuest\", \"GuestUid\", \"GuestGid\", \"MinAccountPasswordLength\", \"MaxConnections\", \"AccountKeySet\", \"Accounts\"]); pm.expect(s.Smb).to.not.have.property(\"AccountKey\"); });",
+                      "pm.test(\"Smb block\", function () { pm.expect(s.Smb).to.include.keys([\"Enabled\", \"Hostname\", \"Port\", \"MinDialect\", \"MaxDialect\", \"EffectiveServerName\", \"AllowGuest\", \"GuestUid\", \"GuestGid\", \"MinAccountPasswordLength\", \"MaxConnections\", \"MaxCredits\", \"AccountKeySet\", \"Accounts\"]); pm.expect(s.Smb).to.not.have.property(\"AccountKey\"); });",
                       "pm.test(\"SMB protocol entry agrees\", function () { const p = s.Protocols.find(function (x) { return x.Name === \"SMB\"; }); pm.expect(p.Scheme).to.eql(\"smb\"); pm.expect(p.Enabled).to.eql(s.Smb.Enabled); pm.expect(p.Port).to.eql(s.Smb.Port); });",
                       "pm.collectionVariables.set(\"smbAllowGuest\", String(s.Smb.AllowGuest));",
                       "pm.collectionVariables.set(\"smbMinPasswordLength\", String(s.Smb.MinAccountPasswordLength));"
@@ -36766,7 +36766,7 @@
                       "value": "application/json"
                     }
                   ],
-                  "body": "{\n  \"Protocols\": [\n    {\n      \"Name\": \"REST\",\n      \"Enabled\": true,\n      \"Hostname\": \"*\",\n      \"Port\": 8000,\n      \"Scheme\": \"http\"\n    },\n    {\n      \"Name\": \"SMB\",\n      \"Enabled\": false,\n      \"Hostname\": \"*\",\n      \"Port\": 445,\n      \"Scheme\": \"smb\"\n    }\n  ],\n  \"Smb\": {\n    \"Enabled\": false,\n    \"Hostname\": \"*\",\n    \"Port\": 445,\n    \"MinDialect\": \"2.0.2\",\n    \"MaxDialect\": \"3.1.1\",\n    \"EffectiveServerName\": \"PEPPERX1\",\n    \"AllowGuest\": false,\n    \"GuestUid\": 65534,\n    \"GuestGid\": 65534,\n    \"MinAccountPasswordLength\": 12,\n    \"MaxConnections\": 1024,\n    \"AccountKeySet\": false,\n    \"Accounts\": []\n  }\n}"
+                  "body": "{\n  \"Protocols\": [\n    {\n      \"Name\": \"REST\",\n      \"Enabled\": true,\n      \"Hostname\": \"*\",\n      \"Port\": 8000,\n      \"Scheme\": \"http\"\n    },\n    {\n      \"Name\": \"SMB\",\n      \"Enabled\": false,\n      \"Hostname\": \"*\",\n      \"Port\": 445,\n      \"Scheme\": \"smb\"\n    }\n  ],\n  \"Smb\": {\n    \"Enabled\": false,\n    \"Hostname\": \"*\",\n    \"Port\": 445,\n    \"MinDialect\": \"2.0.2\",\n    \"MaxDialect\": \"3.1.1\",\n    \"EffectiveServerName\": \"PEPPERX1\",\n    \"AllowGuest\": false,\n    \"GuestUid\": 65534,\n    \"GuestGid\": 65534,\n    \"MinAccountPasswordLength\": 12,\n    \"MaxConnections\": 1024,\n    \"MaxCredits\": 8192,\n    \"AccountKeySet\": false,\n    \"Accounts\": []\n  }\n}"
                 }
               ],
               "id": "2b47967b-9fd4-5c6f-ad27-9bd4e56c460e"

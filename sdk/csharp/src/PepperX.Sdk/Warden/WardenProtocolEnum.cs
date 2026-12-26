@@ -43,6 +43,11 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// NFS (v3, v4.0, v4.1, v4.2) terminated by Warden.
         /// </summary>
-        Nfs
+        Nfs,
+
+        /// <summary>
+        /// SMB data plane (FP10).
+        /// </summary>
+        Smb
     }
 }

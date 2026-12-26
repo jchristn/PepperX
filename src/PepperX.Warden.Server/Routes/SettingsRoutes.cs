@@ -37,7 +37,7 @@ namespace PepperX.Warden.Server.Routes
 
         private const string _Tag = "Settings";
         private static readonly WardenSerializer _Serializer = new WardenSerializer();
-        private static readonly string[] _LivePrefixes = new string[] { "Management.CorsOrigins", "RequestHistory.RetentionDays", "Audit.RetentionDays", "Shutdown.", "Scripting.", "Files.", "DataPlane.Nfs.ServerHostnames" };
+        private static readonly string[] _LivePrefixes = new string[] { "Management.CorsOrigins", "RequestHistory.RetentionDays", "Audit.RetentionDays", "Shutdown.", "Scripting.", "Files.", "DataPlane.Nfs.ServerHostnames", "DataPlane.Smb.ServerHostnames" };
         private readonly ManagementApi _Api;
         private readonly System.Threading.SemaphoreSlim _Gate = new System.Threading.SemaphoreSlim(1, 1);
 
@@ -220,6 +220,7 @@ namespace PepperX.Warden.Server.Routes
                 current.Scripting = next.Scripting;
                 current.Files = next.Files;
                 current.DataPlane.Nfs.ServerHostnames = new List<string>(next.DataPlane.Nfs.ServerHostnames);
+                current.DataPlane.Smb.ServerHostnames = new List<string>(next.DataPlane.Smb.ServerHostnames);
 
                 // S21.4: DataPlane.S3Protocol is read by the S3 decision handler on every request, so once the data plane
                 // took the change (dataPlaneLive) the running settings get it too; it is not a listener setting.

@@ -11,6 +11,7 @@ namespace PepperX.Core.Database.Memory
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory;
+    using PepperX.Core.Memory.Engine;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Telemetry;
@@ -36,6 +37,7 @@ namespace PepperX.Core.Database.Memory
         #region Private-Members
 
         private const int _KeyBatch = 1000;
+        private static readonly TimeSpan _NewFolderAge = TimeSpan.FromSeconds(10);
         private readonly MemoryStore _Store;
 
         #endregion
@@ -267,19 +269,6 @@ namespace PepperX.Core.Database.Memory
         }
 
         /// <inheritdoc />
-        /// <remarks>Nothing to do: in Memory mode the file clients give a folder a key of its own the first time they name it.</remarks>
-        public Task TouchFolderAsync(string containerId, string path, DateTime nowUtc, CancellationToken token = default)
-        {
-            return Task.CompletedTask;
-        }
-
-        /// <inheritdoc />
-        public Task<FsRootAttributes?> ReadFolderTimesAsync(string containerId, long objectId, CancellationToken token = default)
-        {
-            return Task.FromResult<FsRootAttributes?>(null);
-        }
-
-        /// <inheritdoc />
         public async Task<List<string>> NamesOfAsync(string containerId, long objectId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
@@ -362,10 +351,57 @@ namespace PepperX.Core.Database.Memory
             MemoryContainer container = RequireContainer(containerId);
             container.ChangeRootAttributes(root =>
             {
-                if (!root.ModifiedUtc.HasValue || root.ModifiedUtc.Value < nowUtc) root.ModifiedUtc = nowUtc;
-                if (!root.ChangedUtc.HasValue || root.ChangedUtc.Value < nowUtc) root.ChangedUtc = nowUtc;
+                root.ModifiedUtc = nowUtc;
+                root.ChangedUtc = Later(root.ChangedUtc, nowUtc);
             });
             return Task.CompletedTask;
+        }
+
+        /// <inheritdoc />
+        public async Task TouchFoldersAsync(string containerId, IReadOnlyCollection<string> folders, bool chain, DateTime nowUtc, CancellationToken token = default)
+        {
+            if (folders == null) throw new ArgumentNullException(nameof(folders));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return;
+            HashSet<string> done = new HashSet<string>(StringComparer.Ordinal);
+            bool root = false;
+            foreach (string folder in folders)
+            {
+                string path = folder;
+                while (path.Length > 0 && done.Add(path))
+                {
+                    DateTime? born = await TouchFolderAsync(container, path + "/", nowUtc, token).ConfigureAwait(false);
+                    // An implicit folder has nothing to touch: no client holds it before it has a row (it gets one when a file protocol
+                    // first shows it), and its folder may have gained it with this change.
+                    if (!chain || (born.HasValue && born.Value < nowUtc - _NewFolderAge)) break;
+                    int slash = path.LastIndexOf('/');
+                    path = slash < 0 ? String.Empty : path.Substring(0, slash);
+                }
+                root |= path.Length == 0;
+            }
+            if (root) await TouchRootAsync(containerId, nowUtc, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public Task<DateTime?> ReadFolderTimeAsync(string containerId, long objectId, CancellationToken token = default)
+        {
+            // A folder with an object ID has a row in Memory mode.
+            return Task.FromResult<DateTime?>(null);
+        }
+
+        /// <inheritdoc />
+        public Task<int> CountNewFoldersAsync(string containerId, string path, CancellationToken token = default)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            int count = 0;
+            // A folder that holds only the new name appeared with it.
+            for (int slash = path.LastIndexOf('/'); container != null && slash > 0; slash = path.LastIndexOf('/', slash - 1))
+            {
+                if (container.KeysUnder(path.Substring(0, slash + 1), null, 2).Count > 1) break;
+                count++;
+            }
+            return Task.FromResult(count);
         }
 
         #endregion
@@ -403,6 +439,28 @@ namespace PepperX.Core.Database.Memory
         #endregion
 
         #region Private-Methods
+
+        private static DateTime Later(DateTime? previous, DateTime nowUtc)
+        {
+            return previous.HasValue && previous.Value >= nowUtc ? previous.Value.AddTicks(1) : nowUtc;
+        }
+
+        // Move the times of a folder's own key; answers when the folder was made, or null when it has no key.
+        private async Task<DateTime?> TouchFolderAsync(MemoryContainer container, string key, DateTime nowUtc, CancellationToken token)
+        {
+            using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
+            {
+                MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
+                if (entry == null || entry.Metadata.ValueType != ValueTypeEnum.String) return null;
+                PosixAttributes posix = (entry.Metadata.Posix ?? PosixAttributes.Defaults).Clone();
+                posix.ModifiedUtc = nowUtc;
+                posix.ChangedUtc = Later(posix.ChangedUtc, nowUtc);
+                if (!posix.BirthUtc.HasValue) posix.BirthUtc = entry.Metadata.CreatedUtc;
+                entry.Metadata.Posix = posix;
+                entry.SetVersion(_Store.NextVersion());
+                return posix.BirthUtc;
+            }
+        }
 
         // One page of a folder's names; the caller holds the container's gate on the read side. The cookie is the last name.
         private EnumerationResult<FsEntry> ReadDirectoryPage(MemoryContainer container, string path, string? continuationToken, int maxResults)

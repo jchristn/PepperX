@@ -30,6 +30,15 @@ namespace PepperX.Warden.Core.Database.Interfaces
         Task<User?> ReadAsync(string tenantId, string id, CancellationToken token = default);
 
         /// <summary>
+        /// Read a user by ID in any tenant, for a sign-in that names only the user (an SMB password). IDs are unique in the
+        /// system.
+        /// </summary>
+        /// <param name="id">User ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The user, or null.</returns>
+        Task<User?> ReadByIdAsync(string id, CancellationToken token = default);
+
+        /// <summary>
         /// Update every column except the ID, tenant, and creation time; sets the last update time. The record is matched by ID within its tenant.
         /// </summary>
         /// <param name="obj">Record.</param>

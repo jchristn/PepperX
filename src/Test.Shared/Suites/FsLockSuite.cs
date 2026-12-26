@@ -78,6 +78,8 @@ namespace Test.Shared.Suites
                     Case("NfsGraceReclaim", "A dead controller's NFS state is reclaimed through another controller in the grace period", NfsGraceReclaimAsync),
                     Case("NfsNodeDeathReleases", "A dead controller's NFS state is released after the lease plus the grace period", NfsNodeDeathReleasesAsync),
                     Case("SmbCompareAndSwap", "SMB file state round-trips between controllers and replaces by version", SmbCompareAndSwapAsync),
+                    Case("SmbLockIdentity", "A failed SMB LOCK can take back the lock objects it added", SmbLockIdentityAsync),
+                    Case("SmbDetachMark", "A lost SMB connection's open is marked detached; a released one does not come back", SmbDetachMarkAsync),
                     Case("SmbShareModeRace", "Concurrent exclusive SMB opens from two controllers: one wins", SmbShareModeRaceAsync),
                     Case("SmbLeaseRoundTrip", "SMB oplocks, file leases, and directory leases round-trip", SmbLeaseRoundTripAsync),
                     Case("SmbNodeDeathReleases", "A dead controller's SMB state is released when its lease lapses", SmbNodeDeathReleasesAsync),
@@ -514,6 +516,64 @@ namespace Test.Shared.Suites
 
             OpenCifsSharedFileState fresh = await nodes.A.Smb.GetFileStateAsync(key, ct);
             await Check.ThrowsAsync<InvalidOperationException>(() => nodes.A.Smb.TryReplaceFileStateAsync(fresh, fresh.WithOpen(SmbOpen("never-registered", _SmbReadData, _SmbShareRead)), ct), "an open of an unregistered instance is refused");
+        }
+
+        private static async Task SmbLockIdentityAsync(FsStateNodes nodes, CancellationToken ct)
+        {
+            // The OpenCIFS server undoes a LOCK of several ranges by removing the objects it added from the state it reads
+            // back, and the library's lock has no value equality.
+            await RegisterSmbAsync(nodes, new FsTestBreakHandler(_InstanceA), new FsTestBreakHandler(_InstanceB), ct);
+            OpenCifsSharedFileKey key = NewSmbFile();
+            OpenCifsSharedOpen open = SmbOpen(_InstanceA, _SmbReadData, 7U);
+            OpenCifsSharedFileState empty = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.True(await nodes.A.Smb.TryReplaceFileStateAsync(empty, empty.WithOpen(open), ct), "A records its open");
+
+            OpenCifsSharedByteRangeLock first = new OpenCifsSharedByteRangeLock(open.OpenId, 0, 10, true);
+            OpenCifsSharedByteRangeLock second = new OpenCifsSharedByteRangeLock(open.OpenId, 10, 10, true);
+            OpenCifsSharedFileState opened = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.True(await nodes.A.Smb.TryReplaceFileStateAsync(opened, opened.WithLocks(new List<OpenCifsSharedByteRangeLock> { first, second }), ct), "A takes two ranges");
+            OpenCifsSharedFileState locked = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.True(ReferenceEquals(first, locked.Locks[0]) && ReferenceEquals(second, locked.Locks[1]), "A reads back the locks it added");
+
+            OpenCifsSharedFileState atB = await nodes.B.Smb.GetFileStateAsync(key, ct);
+            Check.Equal(2, atB.Locks.Count, "B sees both");
+            Check.True(await nodes.B.Smb.TryReplaceFileStateAsync(atB, atB.WithOpen(SmbOpen(_InstanceB, _SmbReadData, 7U)), ct), "B opens the file");
+
+            OpenCifsSharedFileState after = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.Equal(2, after.Opens.Count, "A sees B's open");
+            List<OpenCifsSharedByteRangeLock> left = new List<OpenCifsSharedByteRangeLock>(after.Locks);
+            Check.True(left.Remove(first) && left.Remove(second), "A's locks are the same objects after B changed the file");
+            Check.True(await nodes.A.Smb.TryReplaceFileStateAsync(after, after.WithLocks(left), ct), "A takes them back");
+            Check.Equal(0, (await nodes.B.Smb.GetFileStateAsync(key, ct)).Locks.Count, "B sees no lock");
+        }
+
+        private static async Task SmbDetachMarkAsync(FsStateNodes nodes, CancellationToken ct)
+        {
+            await RegisterSmbAsync(nodes, new FsTestBreakHandler(_InstanceA), new FsTestBreakHandler(_InstanceB), ct);
+            OpenCifsSharedFileKey key = NewSmbFile();
+            OpenCifsSharedOpen open = SmbOpen(_InstanceA, _SmbReadData, 7U);
+            OpenCifsSharedFileState empty = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.True(await nodes.A.Smb.TryReplaceFileStateAsync(empty, empty.WithOpen(open), ct), "A records its open");
+
+            OpenCifsSharedFileState opened = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.True(await nodes.A.Smb.TryReplaceFileStateAsync(opened, opened.WithOpen(opened.Opens[0].WithDetached(true)), ct), "A detaches it");
+            Check.True((await nodes.A.Smb.GetFileStateAsync(key, ct)).Opens[0].IsDetached, "A sees it detached at once");
+            bool seen = await TestWait.UntilAsync(async () => (await nodes.B.Smb.GetFileStateAsync(key, ct)).Opens[0].IsDetached, ct, TimeSpan.FromSeconds(10));
+            Check.True(seen, "B sees it detached soon after");
+
+            OpenCifsSharedFileState detached = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.True(await nodes.A.Smb.TryReplaceFileStateAsync(detached, detached.WithOpen(detached.Opens[0].WithDetached(false)), ct), "A attaches it again");
+            seen = await TestWait.UntilAsync(async () => !(await nodes.B.Smb.GetFileStateAsync(key, ct)).Opens[0].IsDetached, ct, TimeSpan.FromSeconds(10));
+            Check.True(seen, "B sees it attached soon after");
+
+            // B releases the open; an attach from the state A knew must not bring it back.
+            OpenCifsSharedFileState known = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            Check.True(await nodes.A.Smb.TryReplaceFileStateAsync(known, known.WithOpen(known.Opens[0].WithDetached(true)), ct), "A detaches it again");
+            OpenCifsSharedFileState before = await nodes.A.Smb.GetFileStateAsync(key, ct);
+            OpenCifsSharedFileState atB = await nodes.B.Smb.GetFileStateAsync(key, ct);
+            Check.True(await nodes.B.Smb.TryReplaceFileStateAsync(atB, atB.WithoutOpen(open.OpenId), ct), "B releases it");
+            Check.False(await nodes.A.Smb.TryReplaceFileStateAsync(before, before.WithOpen(before.Opens[0].WithDetached(false)), ct), "an attach against the old state fails");
+            Check.True((await nodes.A.Smb.GetFileStateAsync(key, ct)).IsEmpty, "the file has no opens");
         }
 
         private static async Task SmbShareModeRaceAsync(FsStateNodes nodes, CancellationToken ct)

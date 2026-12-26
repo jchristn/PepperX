@@ -3337,9 +3337,11 @@
       "GuestUid": "Benutzer-ID für Gäste",
       "GuestGid": "Gruppen-ID für Gäste",
       "MinAccountPasswordLength": "Kürzestes Kontokennwort",
-      "MaxConnections": "Höchstzahl an Verbindungen"
+      "MaxConnections": "Höchstzahl an Verbindungen",
+      "MaxCredits": "Höchstzahl an Credits pro Verbindung"
     },
     "smbHint": {
+      "MaxCredits": "Smb.MaxCredits: Anfragen, die ein Client gleichzeitig offen haben darf.",
       "Enabled": "Smb.Enabled. Freigaben und Konten lassen sich einrichten, während SMB ausgeschaltet ist.",
       "Port": "Smb.Port. Windows vor 11 24H2 verbindet sich nur über Port 445.",
       "ServerName": "Smb.ServerName: bis zu 15 Buchstaben, Ziffern und -. Leer verwendet den Hostnamen.",

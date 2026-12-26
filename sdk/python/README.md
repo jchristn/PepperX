@@ -289,7 +289,8 @@ and `event.version` set. Snapshots and clones raise `SnapshotCreated`, `Snapshot
 `SnapshotRolledBack`, `CloneCreated`, `CloneReady`, and `CloneFailed` for their container. A rename raises one
 `Renamed` event, also for a folder with everything under it: `event.key` is the new key and `event.previous_key` the old
 one (a folder's keys end in `/`; `event.previous_key_bytes` holds the bytes, also when the old key is not valid UTF-8). A
-rename that replaced a target also raises `Deleted` for the target. Every filter is optional. Delivery is at-most-once with no replay, and
+rename that replaced a target also raises `Deleted` for the target. `event.object_id` is the object's ID, which a rename does not
+change (None when it is not known). Every filter is optional. Delivery is at-most-once with no replay, and
 subscriptions end when the connection closes.
 
 ```python
@@ -1005,8 +1006,8 @@ the share ID or account name in `Key`.
 
 `ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme
 `smb`. `SettingsUpdateRequest` takes `smb_enabled`, `smb_port`, `smb_min_dialect`, `smb_max_dialect`, `smb_server_name`,
-and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_guest_uid`, `smb_guest_gid`, and
-`smb_min_account_password_length` (live).
+and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_guest_uid`, `smb_guest_gid`,
+`smb_max_credits`, and `smb_min_account_password_length` (live).
 
 ## Server mode and memory
 
@@ -1394,6 +1395,25 @@ System administrators read and change the system side with `get_files_settings` 
 `allowed_nfs_methods`, `enforce_mode_bits`, `posix_id_first`, `posix_id_last`; live) and `get_nfs_settings` /
 `update_nfs_settings` (`dataPlane.nfs`, `WardenNfsListenerSettings`; a restart applies every field but
 `server_hostnames`).
+
+### SMB through Warden
+
+A tenant offers SMB when it turns it on with access keys, SMB passwords, or both. A client signs in with an access key and
+its secret key, or with a user's ID and the SMB password an administrator set. Kerberos over SMB is not available yet.
+
+```python
+from pepperx import WardenSmbListenerSettings, WardenSmbTenantSettingsRequest, WardenTenantFileProtocolsRequest
+
+admin.update_smb_settings(WardenSmbListenerSettings(enabled=True, server_hostnames=["files.example.com"]))  # restart
+acme.file_protocols.update(WardenTenantFileProtocolsRequest(
+    smb=WardenSmbTenantSettingsRequest(enabled=True, access_key=True, password=True, encryption="required")
+))
+updated = acme.users.set_smb_password(user.id, smb_password)  # 12 to 256 characters, not the login password
+acme.users.remove_smb_password(user.id)
+```
+
+The SMB password is never returned; `smb_password_set_utc` on the user says when it was set. Changing or removing it ends
+the SMB sessions made with it. `WardenFilesSettings.allowed_smb_methods` limits what tenants may turn on.
 
 The client also covers `audit` (`delete_matching`, `prune`), `request_history` (`summary`,
 `delete_matching`), `container_findings`, `get_settings`, `update_settings`, `restart`, and the

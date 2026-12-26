@@ -287,6 +287,7 @@ describe('Renamed events (events-renamed.json)', () => {
     const event = toObjectEvent(item.Event);
     expect(event.eventType).toBe(item.Event.EventType);
     expect(hex(event.keyBytes)).toBe(item.ExpectedKeyHex);
+    expect(event.objectId).toBe(item.Event.ObjectId ?? null);
     expect(event.previousKey).toBe(item.ExpectedPreviousKey);
     expect(hex(event.previousKeyBytes)).toBe(item.ExpectedPreviousKeyHex);
   });

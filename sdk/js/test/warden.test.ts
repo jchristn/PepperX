@@ -416,7 +416,11 @@ describe('Warden file protocols (FP9)', () => {
     const answer = {
       tenantId: 'ten_1',
       nfs: { enabled: true, tls: 'allowed', kerberos: 'required', kerberosMinimumFlavor: 'krb5i', kerberosFlavors: ['krb5i', 'krb5p'] },
-      system: { nfsListening: true, allowedNfsMethods: ['tls', 'kerberos'], nfsHostnames: ['nfs.example'], nfsPort: 2049 },
+      smb: { enabled: true, accessKey: true, password: false, kerberos: false, encryption: 'required' },
+      system: {
+        nfsListening: true, allowedNfsMethods: ['tls', 'kerberos'], nfsHostnames: ['nfs.example'], nfsPort: 2049,
+        smbListening: true, allowedSmbMethods: ['accessKey', 'password'], smbKerberosAvailable: false, smbHostnames: ['files.example'], smbPort: 445, smbMinDialect: '2.0.2',
+      },
       createdUtc: '2026-12-01T00:00:00Z',
       lastUpdateUtc: '2026-12-02T00:00:00Z',
     };
@@ -434,6 +438,34 @@ describe('Warden file protocols (FP9)', () => {
     expect(f.requests[1].body).toEqual({ nfs: { enabled: true, kerberos: 'required', kerberosMinimumFlavor: 'krb5i' } });
     await scope.fileProtocols.update({});
     expect(f.requests[2].body).toEqual({});
+    expect(read.smb).toEqual({ enabled: true, accessKey: true, password: false, kerberos: false, encryption: 'required' });
+    expect(read.system?.smbMinDialect).toBe('2.0.2');
+    await scope.fileProtocols.update({ smb: { password: true, encryption: 'preferred', kerberos: undefined } });
+    expect(f.requests[3].body).toEqual({ smb: { password: true, encryption: 'preferred' } });
+  });
+
+  it('sets and removes a user\'s SMB password', async () => {
+    const f = fake((r) => (r.method === 'DELETE' ? new Response(null, { status: 204 }) : json(200, { id: 'usr 1', tenantId: 'ten_1', email: 'a@x.test', smbPasswordSetUtc: '2026-12-02T00:00:00Z' })));
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    const user = await client.tenant('ten_1').users.setSmbPassword('usr 1', 'an smb password');
+    expect(user.smbPasswordSetUtc).toBeInstanceOf(Date);
+    await client.tenant('ten_1').users.removeSmbPassword('usr 1');
+    expect(routes(f)).toEqual(['PUT /v1.0/tenants/ten_1/users/usr%201/smb-password', 'DELETE /v1.0/tenants/ten_1/users/usr%201/smb-password']);
+    expect(f.requests[0].body).toEqual({ password: 'an smb password' });
+  });
+
+  it('reads and updates the SMB listener settings', async () => {
+    const f = fake((r) => (r.method === 'GET'
+      ? json(200, { files: { allowedSmbMethods: ['password'] }, dataPlane: { smb: { enabled: true, port: 1445, minDialect: '3.0' } } })
+      : json(200, { settings: {}, appliedLive: [], restartRequired: ['DataPlane.Smb.MinDialect'], persisted: true })));
+    const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
+    expect((await client.getFilesSettings()).allowedSmbMethods).toEqual(['password']);
+    expect(await client.getSmbSettings()).toEqual({
+      enabled: true, hostname: '*', serverHostnames: [], port: 1445, minDialect: '3.0', maxDialect: '3.1.1', maxConnections: 1024, nodeTimeoutMs: 30000, nodeConnections: 64,
+    });
+    const result = await client.updateSmbSettings({ minDialect: '3.1.1', port: undefined });
+    expect(result.restartRequired).toEqual(['DataPlane.Smb.MinDialect']);
+    expect(f.requests[2].body).toEqual({ dataPlane: { smb: { minDialect: '3.1.1' } } });
   });
 
   it('manages the client certificates of a credential', async () => {
@@ -601,7 +633,7 @@ describe('Warden file protocols (FP9)', () => {
         : json(200, { settings: {}, appliedLive: ['Files.EnforceModeBits'], restartRequired: ['DataPlane.Nfs.Port'], warnings: [], persisted: true }),
     );
     const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
-    expect(await client.getFilesSettings()).toEqual({ allowedNfsMethods: ['kerberos'], enforceModeBits: true, posixIdFirst: 200000, posixIdLast: 300000 });
+    expect(await client.getFilesSettings()).toEqual({ allowedNfsMethods: ['kerberos'], allowedSmbMethods: ['accessKey', 'password'], enforceModeBits: true, posixIdFirst: 200000, posixIdLast: 300000 });
     const nfs = await client.getNfsSettings();
     expect(nfs.enabled).toBe(true);
     expect(nfs.port).toBe(3049);
@@ -612,7 +644,7 @@ describe('Warden file protocols (FP9)', () => {
     expect(nfs.pemCertificateFile).toBe('/etc/cert.pem');
     expect(nfs.clientCaPemFile).toBeNull();
     expect(nfs.proxyProtocol).toEqual({ enabled: true, trustedProxies: ['10.0.0.1'], headerTimeoutMs: 5000 });
-    expect(toFilesSettings({})).toEqual({ allowedNfsMethods: ['tls', 'kerberos'], enforceModeBits: false, posixIdFirst: 100000, posixIdLast: 2147483646 });
+    expect(toFilesSettings({})).toEqual({ allowedNfsMethods: ['tls', 'kerberos'], allowedSmbMethods: ['accessKey', 'password'], enforceModeBits: false, posixIdFirst: 100000, posixIdLast: 2147483646 });
     const defaults = toNfsSettings({});
     expect([defaults.enabled, defaults.hostname, defaults.port, defaults.lockManagerPort, defaults.maxConnections, defaults.maxIoBytes, defaults.attributeCacheMs, defaults.nodeTimeoutMs, defaults.nodeConnections]).toEqual([
       false, '*', 2049, 32803, 1024, 1048576, 1000, 30000, 64,
@@ -632,5 +664,8 @@ describe('Warden file protocols (FP9)', () => {
     expect(records.objects[0].protocol).toBe('nfs');
     expect(records.objects[0].authScheme).toBe('clientCertificate');
     expect(f.requests[0].body).toEqual({ eventTypes: events, protocol: 'nfs' });
+    const smb: WardenAuditEventType[] = ['smbPasswordSet', 'smbPasswordRemoved'];
+    await client.tenant('ten_1').audit.enumerate({ eventTypes: smb, protocol: 'smb' });
+    expect(f.requests[1].body).toEqual({ eventTypes: smb, protocol: 'smb' });
   });
 });

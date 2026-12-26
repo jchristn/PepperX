@@ -31,6 +31,7 @@ PepperX controller; IDs and timestamps are from that run, and tokens and secrets
 - [Administrators](#administrators)
 - [Tenants](#tenants)
 - [Users](#users)
+  - [SMB passwords](#smb-passwords)
 - [Credentials](#credentials)
   - [Client certificates](#client-certificates)
 - [File protocols](#file-protocols)
@@ -730,6 +731,19 @@ user may read its own; anyone else needs `Admin:Admin` (a tenant administrator h
 
 For a user with `isAdmin` or `isTenantAdmin`, `bypass` names the flag and `fullAccess` is true.
 
+### SMB passwords
+
+The password a user's SMB clients sign in with, beside the user ID ([WARDEN_SMB.md](WARDEN_SMB.md#signing-in)).
+
+| Route | Needs | Answers |
+|---|---|---|
+| `PUT /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password` | `User:Admin` | User; the body is `{ "password": "..." }` |
+| `DELETE /v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password` | `User:Admin` | `204`, also when there was none |
+
+The password has 12 to 256 characters and must differ from the login password (`400 BadRequest`). It is never returned: the user
+shows `smbPasswordSetUtc`. Changing or removing it ends the SMB sessions that used it. Audited as `SmbPasswordSet` and
+`SmbPasswordRemoved`.
+
 ---
 
 ## Credentials
@@ -820,7 +834,7 @@ refused. The answer adds `thumbprint` (SHA-256), `subject`, `issuer`, `serialNum
 
 ## File protocols
 
-Whether the tenant offers NFS, and how its clients authenticate. Everything is off for a new tenant.
+Whether the tenant offers NFS and SMB, and how their clients authenticate. Everything is off for a new tenant.
 
 | Route | Needs | Answers |
 |---|---|---|
@@ -828,12 +842,18 @@ Whether the tenant offers NFS, and how its clients authenticate. Everything is o
 | `PUT /v1.0/tenants/{tenantGuid}/file-protocols` | `Tenant:Admin` | TenantFileProtocols; fields left out keep their values |
 
 ```json
-{ "nfs": { "enabled": true, "tls": "allowed", "kerberos": "off", "kerberosMinimumFlavor": "krb5i" } }
+{ "nfs": { "enabled": true, "tls": "allowed", "kerberos": "off", "kerberosMinimumFlavor": "krb5i" },
+  "smb": { "enabled": true, "accessKey": true, "password": true, "kerberos": false, "encryption": "required" } }
 ```
 
 `tls` and `kerberos` are `off`, `allowed`, or `required`. `kerberosMinimumFlavor` is `krb5`, `krb5i`, or `krb5p`. The answer's
 `system` object shows the system's side: `nfsListening`, `allowedNfsMethods`, `nfsHostnames`, and `nfsPort`. Enabling NFS
 with no method, or with one the system does not allow, is `400 BadRequest`. Changes are audited as `FileProtocolsUpdated`.
+
+For SMB, `accessKey` and `password` turn the sign-in methods on, and `encryption` is `off`, `preferred`, or `required`, for
+SMB 3 ([WARDEN_SMB.md](WARDEN_SMB.md#signing-and-encryption)). `system` adds `smbListening`, `allowedSmbMethods`,
+`smbKerberosAvailable` (`false`), `smbHostnames`, `smbPort`, and `smbMinDialect`. Enabling SMB with no method, with one the
+system does not allow, or with `kerberos` is `400 BadRequest`.
 
 ### Kerberos realms
 
@@ -1099,7 +1119,7 @@ routes see everything, including system records with no tenant, and are for syst
 
 The `GET` lists take the paging parameters plus `tenantId` (system routes only), `eventType` (comma-separated for
 several), `principalId`, `userId`, `credentialId`, `sessionId`, `resourceId`, `requestId`, `correlationId`,
-`protocol` (`Management`, `Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, or `Resp`), `requestType`, `statusCode`,
+`protocol` (`Management`, `Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`, `Nfs`, or `Smb`), `requestType`, `statusCode`,
 `fromUtc`, and `toUtc`. `AuditQuery` has the same filters as properties, with `eventTypes` as an array, plus the
 `EnumerationQuery` properties. `requestType` matches the record's request type exactly: the logical operation the
 authorization decision named, shared by every protocol, so an S3 `PutObject` or `PostObject` is `ObjectWrite`,
@@ -1206,7 +1226,7 @@ kept `requestHistory.retentionDays`: 30 by default, 60 in the Docker stack (`doc
 | `DELETE /v1.0/api/request-history` | `RequestHistory:Delete` | `{ "deletedCount": n }` for every match of the filter |
 
 Filters: `tenantId`, `userId`, `method`, `statusCode`, `pathContains` (case-insensitive), `protocol` (`Management`,
-`Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`), `fromUtc` (inclusive), `toUtc` (exclusive), plus
+`Rest`, `S3`, `WebSocket`, `McpHttp`, `McpTcp`, `Resp`, `Nfs`, `Smb`), `fromUtc` (inclusive), `toUtc` (exclusive), plus
 `maxResults`, `skip`, `continuationToken`, `search` (path or URL), and `ordering` (`CreatedDescending` or
 `CreatedAscending`; a name ordering is a `400`) on the lists. `POST .../enumerate` takes the same filters and paging
 as properties of its body. The summary needs `fromUtc`, `toUtc`, and `bucketMinutes`, and refuses a range of more

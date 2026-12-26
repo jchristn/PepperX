@@ -97,7 +97,7 @@ namespace PepperX.Core.Services
             {
                 FsEntry identified = await IdentifyAsync(container, entry, token).ConfigureAwait(false);
                 NfsObjectRecord record = await RecordOfAsync(container, identified, token).ConfigureAwait(false);
-                batch.Entries.Add(new NfsObjectRecord(record.Entry, record.Row, CursorOf(entry)));
+                batch.Entries.Add(new NfsObjectRecord(record.Entry, record.Row, CursorOf(entry), record.RootAttributes));
             }
             batch.More = !page.EndOfResults && !String.IsNullOrEmpty(page.ContinuationToken) && page.Objects.Count > 0;
             return batch;

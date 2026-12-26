@@ -422,6 +422,16 @@ namespace PepperX.Warden.Core.Enums
         /// <summary>
         /// The POSIX uid or gid of a user or credential was set (FP9.3). The record's resource is the user or credential.
         /// </summary>
-        PosixIdsChanged
+        PosixIdsChanged,
+
+        /// <summary>
+        /// A user's SMB password was set or replaced.
+        /// </summary>
+        SmbPasswordSet,
+
+        /// <summary>
+        /// A user's SMB password was removed.
+        /// </summary>
+        SmbPasswordRemoved
     }
 }

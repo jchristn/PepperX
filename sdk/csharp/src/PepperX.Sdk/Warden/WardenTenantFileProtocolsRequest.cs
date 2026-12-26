@@ -12,6 +12,11 @@ namespace PepperX.Sdk.Warden
         /// </summary>
         public WardenNfsTenantSettingsRequest? Nfs { get; set; } = null;
 
+        /// <summary>
+        /// SMB settings, or null to keep them.
+        /// </summary>
+        public WardenSmbTenantSettingsRequest? Smb { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

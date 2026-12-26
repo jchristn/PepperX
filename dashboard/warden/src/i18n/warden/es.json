@@ -224,7 +224,8 @@
     "setRespIndex": "Definir índice RESP",
     "reconcile": "Conciliar ahora",
     "s3Connect": "Conexión S3",
-    "clientCertificates": "Certificados de cliente"
+    "clientCertificates": "Certificados de cliente",
+    "smbPassword": "Contraseña SMB"
   },
   "confirm": {
     "deleteTitle": "¿Eliminar {{noun}}?",
@@ -340,7 +341,8 @@
     "statusDescription": "Descripción del estado",
     "details": "Detalles",
     "posixUid": "ID de usuario POSIX",
-    "posixGid": "ID de grupo POSIX"
+    "posixGid": "ID de grupo POSIX",
+    "smbPassword": "Contraseña SMB establecida"
   },
   "help": {
     "accountId": "La cuenta a la que pertenece este inquilino. Déjalo vacío para usar la cuenta predeterminada.",
@@ -382,7 +384,9 @@
       "accessKeySignature": "Firma con clave de acceso",
       "adminApiKey": "Clave de API de administración",
       "clientCertificate": "Certificado de cliente",
-      "kerberos": "Kerberos"
+      "kerberos": "Kerberos",
+      "ntlmAccessKey": "Clave de acceso por SMB (NTLMv2)",
+      "ntlmSmbPassword": "Contraseña SMB (NTLMv2)"
     },
     "permissionType": {
       "permit": "Permitir",
@@ -436,7 +440,8 @@
       "mcpHttp": "MCP sobre HTTP",
       "mcpTcp": "MCP sobre TCP",
       "resp": "RESP",
-      "nfs": "NFS"
+      "nfs": "NFS",
+      "smb": "SMB"
     },
     "authenticationResult": {
       "none": "Ninguno",
@@ -548,7 +553,9 @@
       "kerberosKeytabRemoved": "Keytab quitado",
       "kerberosPrincipalMapped": "Principal de Kerberos asignado",
       "kerberosPrincipalUnmapped": "Asignación de principal de Kerberos quitada",
-      "posixIdsChanged": "IDs POSIX cambiados"
+      "posixIdsChanged": "IDs POSIX cambiados",
+      "smbPasswordSet": "Contraseña SMB establecida",
+      "smbPasswordRemoved": "Contraseña SMB quitada"
     },
     "fileAuthMode": {
       "off": "Desactivado",
@@ -568,6 +575,16 @@
     "nfsMethod": {
       "tls": "TLS mutuo",
       "kerberos": "Kerberos"
+    },
+    "smbMethod": {
+      "accessKey": "Clave de acceso",
+      "password": "Contraseña SMB",
+      "kerberos": "Kerberos (SMB)"
+    },
+    "smbEncryption": {
+      "off": "Desactivado (solo firma)",
+      "preferred": "Cuando el cliente pueda",
+      "required": "Obligatorio"
     }
   },
   "pages": {
@@ -775,7 +792,7 @@
       "cardTitle": "S3 del inquilino {{tenant}}"
     },
     "fileProtocols": {
-      "summary": "Cómo entran los clientes NFS del inquilino a través de Warden: TLS mutuo con un certificado de cliente, Kerberos o ambos. AUTH_SYS por sí solo nunca se acepta."
+      "summary": "Cómo entran los clientes NFS y SMB del inquilino a través de Warden. NFS acepta un certificado de cliente con TLS mutuo, Kerberos o ambos, nunca AUTH_SYS por sí solo; SMB acepta claves de acceso o contraseñas SMB, nunca un invitado."
     },
     "kerberosRealms": {
       "title": "Reinos de Kerberos",
@@ -902,8 +919,8 @@
     },
     "sectionHelp": {
       "scripting": "Scripts Lua y funciones por RESP, y scripts y llamadas a funciones por REST y WebSockets, que además necesitan el ajuste Resp.Scripting.AllowOnCommandInterface del controlador. MCP no ejecuta scripts. Mientras enabled está desactivado, Warden deniega todos los comandos de scripts. Todos los campos se aplican al instante. 0 en maxConcurrentPerTenant o maxDurationMs significa el límite del controlador.",
-      "files": "NFS para todos los inquilinos. allowedNfsMethods enumera los métodos que los inquilinos pueden activar (tls, kerberos); un método que falte se rechaza para todos. enforceModeBits comprueba los bits de modo POSIX además de los permisos de Warden. posixIdFirst y posixIdLast son el rango del que los usuarios y credenciales nuevos reciben sus IDs POSIX (de 1000 a 2147483646). Todos los campos de aquí se aplican al instante.",
-      "dataPlane": "Los listeners de Warden. dataPlane.nfs es el listener NFS: sus nombres de host, puertos, versiones de NFS, archivos de certificado y límites necesitan un reinicio; serverHostnames se aplica al instante. rpcBindPort 0 desactiva el asignador de puertos."
+      "files": "NFS y SMB para todos los inquilinos. allowedNfsMethods enumera los métodos que los inquilinos pueden activar (tls, kerberos); un método que falte se rechaza para todos. enforceModeBits comprueba los bits de modo POSIX además de los permisos de Warden. posixIdFirst y posixIdLast son el rango del que los usuarios y credenciales nuevos reciben sus IDs POSIX (de 1000 a 2147483646). Todos los campos de aquí se aplican al instante. allowedSmbMethods enumera los métodos de inicio de sesión SMB que los inquilinos pueden activar (accessKey, password).",
+      "dataPlane": "Los listeners de Warden. dataPlane.nfs es el listener NFS: sus nombres de host, puertos, versiones de NFS, archivos de certificado y límites necesitan un reinicio; serverHostnames se aplica al instante. rpcBindPort 0 desactiva el asignador de puertos. dataPlane.smb es el listener SMB: su puerto, versiones de SMB y límites necesitan un reinicio; serverHostnames se aplica al instante."
     },
     "notPersisted": "Se aplicó al servidor en ejecución, pero no se pudo escribir el archivo de configuración; el cambio se pierde al reiniciar.",
     "s3": {
@@ -1591,5 +1608,58 @@
     "kerberosOff": "Kerberos está desactivado para este inquilino.",
     "mount": "Montar",
     "bothRequired": "El inquilino exige ambos métodos, así que un montaje Kerberos también va dentro de TLS mutuo."
+  },
+  "smb": {
+    "title": "SMB",
+    "help": "Desactivado hasta que lo active. Los clientes Windows, macOS y Linux abren los contenedores del inquilino como recursos compartidos. Nunca se aceptan sesiones de invitado ni anónimas, y todas las sesiones van firmadas.",
+    "enabled": "SMB activado para este inquilino",
+    "discard": "Descartar cambios de SMB",
+    "save": "Guardar configuración de SMB",
+    "listenerOff": "El listener SMB de Warden está desactivado (dataPlane.smb.enabled), así que ningún cliente puede conectarse todavía. Un administrador del sistema lo activa en Sistema > Configuración.",
+    "needsMethod": "Active las claves de acceso o las contraseñas SMB para activar SMB.",
+    "accessKeyHelp": "La clave de acceso es el nombre de usuario y su clave secreta es la contraseña. La credencial debe poder firmar solicitudes.",
+    "accessKeyNotAllowed": "El sistema no permite claves de acceso para SMB (files.allowedSmbMethods). Un administrador del sistema puede permitirlas en Sistema > Configuración.",
+    "passwordNotAllowed": "El sistema no permite contraseñas SMB (files.allowedSmbMethods). Un administrador del sistema puede permitirlas en Sistema > Configuración.",
+    "kerberosHelp": "El cliente presenta un ticket de uno de los reinos de abajo, asignado a un usuario del inquilino.",
+    "kerberosNotAllowed": "Esta versión de Warden todavía no puede aceptar Kerberos por SMB.",
+    "encryption": "Cifrado (SMB 3)",
+    "encryptionHelp": "Los clientes SMB 2 no pueden cifrar: sus sesiones van firmadas, pero cualquiera en la red puede leerlas.",
+    "listener": "Listener SMB",
+    "allowedMethods": "Métodos de inicio de sesión SMB que pueden usar los inquilinos",
+    "hostnames": "Nombres de host a los que se conectan los clientes SMB",
+    "port": "Puerto SMB",
+    "minDialect": "Versión mínima de SMB",
+    "openSettings": "Abrir Protocolos de archivos",
+    "off": "SMB está desactivado para este inquilino. Un administrador del inquilino lo activa en Acceso > Protocolos de archivos.",
+    "connectHelp": "Abra un contenedor del inquilino como recurso compartido. El nombre del recurso es el nombre del contenedor.",
+    "notReadable": "No puede ver la configuración SMB del inquilino; se muestran los dos métodos de inicio de sesión. Pregunte a un administrador del inquilino cuál se usa.",
+    "container": "Recurso compartido (contenedor)",
+    "containerHelp": "Un contenedor creado después de conectarse aparece al conectarse de nuevo.",
+    "signIn": "Iniciar sesión con",
+    "host": "Nombre de host SMB",
+    "otherPort": "El puerto SMB es {{port}}, no 445. La mayoría de las versiones de Windows solo se conectan al puerto 445.",
+    "asksPassword": "Cada comando pide la contraseña.",
+    "client": {
+      "windows": "Windows",
+      "macos": "macOS",
+      "linux": "Linux (cifs-utils)",
+      "smbclient": "smbclient"
+    },
+    "passwordTitle": "Contraseña SMB de {{name}}",
+    "userName": "Nombre de usuario:",
+    "passwordSetOn": "Establecida el {{date}}.",
+    "passwordNone": "Este usuario no tiene contraseña SMB.",
+    "newPassword": "Nueva contraseña SMB",
+    "passwordLength": "De {{min}} a {{max}} caracteres, y distinta de la contraseña de acceso.",
+    "repeatPassword": "Repita la contraseña SMB",
+    "passwordMismatch": "Las dos contraseñas son distintas.",
+    "savePassword": "Establecer contraseña SMB",
+    "removePassword": "Quitar contraseña SMB",
+    "removePasswordTitle": "¿Quitar la contraseña SMB de {{name}}?",
+    "removePasswordMessage": "Terminan las sesiones SMB iniciadas con ella. La contraseña de acceso y las claves de acceso siguen funcionando.",
+    "passwordSaved": "Contraseña SMB establecida.",
+    "passwordRemoved": "Contraseña SMB quitada.",
+    "passwordHelp": "El ID de usuario es el nombre de usuario y la contraseña SMB del usuario es la contraseña. Un administrador la establece en Acceso > Usuarios.",
+    "passwordDialogHelp": "Los clientes SMB inician sesión con el ID de usuario y esta contraseña. Es distinta de la contraseña de acceso y no se vuelve a mostrar."
   }
 }

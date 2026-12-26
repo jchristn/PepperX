@@ -3,7 +3,7 @@
  * response's `Smb` block and the partial update, whether it applies live, and validation that matches the server's.
  *
  * Live or restart mirrors `SettingsUpdateService.Classify`: the listener reads its port, dialects, server name, and
- * connection limit when it starts; guest access, the guest IDs, and the password length apply to the next connection or
+ * connection limit when it starts; guest access, the guest IDs, credits, and the password length apply to the next connection or
  * change.
  */
 
@@ -11,6 +11,7 @@ import { MAX_POSIX_ID, SMB_DIALECTS } from './smb.js';
 
 export const SMB_PASSWORD_LENGTH = { min: 8, max: 128 };
 export const SMB_MAX_CONNECTIONS = { min: 1, max: 1000000 };
+export const SMB_MAX_CREDITS = { min: 1, max: 65535 };
 
 /** Each editable field: the draft name, the update property, its kind, and whether it applies live. */
 export const SMB_FIELDS = [
@@ -24,6 +25,7 @@ export const SMB_FIELDS = [
   { name: 'GuestGid', update: 'SmbGuestGid', kind: 'integer', min: 0, max: MAX_POSIX_ID, live: true },
   { name: 'MinAccountPasswordLength', update: 'SmbMinAccountPasswordLength', kind: 'integer', ...SMB_PASSWORD_LENGTH, live: true },
   { name: 'MaxConnections', update: 'SmbMaxConnections', kind: 'integer', ...SMB_MAX_CONNECTIONS, live: false },
+  { name: 'MaxCredits', update: 'SmbMaxCredits', kind: 'integer', ...SMB_MAX_CREDITS, live: true },
 ];
 
 const BY_NAME = Object.fromEntries(SMB_FIELDS.map((field) => [field.name, field]));
@@ -44,6 +46,7 @@ export function toSmbDraft(settings) {
     GuestGid: text(smb.GuestGid),
     MinAccountPasswordLength: text(smb.MinAccountPasswordLength),
     MaxConnections: text(smb.MaxConnections),
+    MaxCredits: text(smb.MaxCredits ?? 8192),
   };
 }
 

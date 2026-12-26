@@ -1354,7 +1354,7 @@ namespace PepperX.Core.Memory.Engine
         {
             bool created = TakeNew(entry);
             if (!EventsEnabled) return;
-            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null, created);
+            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null, created, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1369,7 +1369,7 @@ namespace PepperX.Core.Memory.Engine
             MemoryEncodings.Observe(entry.Value, "set");
             bool created = TakeNew(entry);
             if (!EventsEnabled) return;
-            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, null, entry.Version, entry.ExpiresUtc, null, created);
+            Publish(ObjectEventTypeEnum.Written, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, null, entry.Version, entry.ExpiresUtc, null, created, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1395,7 +1395,7 @@ namespace PepperX.Core.Memory.Engine
             ObjectEventTypeEnum type = entry.ValueType == ValueTypeEnum.String ? ObjectEventTypeEnum.Written : ObjectEventTypeEnum.Modified;
             // GEOADD runs ZADD in Redis and is announced as zadd (the geo hint above still marks the key).
             string name = String.Equals(command, "geoadd", StringComparison.Ordinal) ? "zadd" : command;
-            Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, name, entry.Version, entry.ExpiresUtc, null, created);
+            Publish(type, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, name, entry.Version, entry.ExpiresUtc, null, created, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1407,7 +1407,7 @@ namespace PepperX.Core.Memory.Engine
         internal void PublishDeleted(MemoryContainer container, MemoryEntry entry, string command)
         {
             if (!EventsEnabled) return;
-            Publish(ObjectEventTypeEnum.Deleted, container, entry.Key, entry.ExtentId, null, entry.ValueType, command, null, null, null);
+            Publish(ObjectEventTypeEnum.Deleted, container, entry.Key, entry.ExtentId, null, entry.ValueType, command, null, null, null, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1419,7 +1419,7 @@ namespace PepperX.Core.Memory.Engine
         internal void PublishExpiryChanged(MemoryContainer container, MemoryEntry entry, string command)
         {
             if (!EventsEnabled) return;
-            Publish(ObjectEventTypeEnum.ExpiryChanged, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null);
+            Publish(ObjectEventTypeEnum.ExpiryChanged, container, entry.Key, entry.ExtentId, entry.Metadata.SizeBytes, entry.ValueType, command, entry.Version, entry.ExpiresUtc, null, objectId: entry.Metadata.ObjectId);
         }
 
         /// <summary>
@@ -1437,7 +1437,8 @@ namespace PepperX.Core.Memory.Engine
         /// <param name="expiresUtc">Expiry, or null.</param>
         /// <param name="reason">Reason (eviction), or null.</param>
         /// <param name="created">Whether the change created the key.</param>
-        internal void Publish(ObjectEventTypeEnum type, string containerId, string containerName, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false)
+        /// <param name="objectId">Object ID; 0 when unknown.</param>
+        internal void Publish(ObjectEventTypeEnum type, string containerId, string containerName, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false, long objectId = 0)
         {
             if (!EventsEnabled) return;
             Events!.Publish(new ObjectEvent
@@ -1454,6 +1455,7 @@ namespace PepperX.Core.Memory.Engine
                 ExpiresUtc = expiresUtc,
                 Reason = reason,
                 Created = created,
+                ObjectId = objectId > 0 ? objectId : null,
                 TimestampUtc = DateTime.UtcNow
             });
         }
@@ -1462,9 +1464,9 @@ namespace PepperX.Core.Memory.Engine
 
         #region Private-Methods
 
-        private void Publish(ObjectEventTypeEnum type, MemoryContainer container, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false)
+        private void Publish(ObjectEventTypeEnum type, MemoryContainer container, string key, string? extentId, long? sizeBytes, ValueTypeEnum valueType, string? command, long? version, DateTime? expiresUtc, string? reason, bool created = false, long objectId = 0)
         {
-            Publish(type, container.Id, container.GetName(), key, extentId, sizeBytes, valueType, command, version, expiresUtc, reason, created);
+            Publish(type, container.Id, container.GetName(), key, extentId, sizeBytes, valueType, command, version, expiresUtc, reason, created, objectId);
         }
 
         private MemoryEntry? LiveEntry(MemoryContainer container, string key)

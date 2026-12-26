@@ -2230,31 +2230,31 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 if (!byId.TryAdd(extents[i].Id, extents[i])) (again ??= new List<Extent>()).Add(extents[i]);
             }
 
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT extent_id, label FROM extent_labels WHERE extent_id = ANY(@ids);"))
+            // One round trip: file protocols read an object several times for each open, so four of them were most of its cost.
+            await using (NpgsqlBatch batch = _DataSource.CreateBatch())
             {
-                cmd.Parameters.AddWithValue("ids", ids);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                NpgsqlBatchCommand labels = new NpgsqlBatchCommand("SELECT extent_id, label FROM extent_labels WHERE extent_id = ANY(@ids)");
+                labels.Parameters.AddWithValue("ids", ids);
+                batch.BatchCommands.Add(labels);
+                NpgsqlBatchCommand tags = new NpgsqlBatchCommand("SELECT extent_id, tag_key, tag_value FROM extent_tags WHERE extent_id = ANY(@ids)");
+                tags.Parameters.AddWithValue("ids", ids);
+                batch.BatchCommands.Add(tags);
+                PostgresqlObjectAttributes.AddHydrate(batch, byId, includeParts);
+                await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
                         if (byId.TryGetValue(reader.GetString(0), out Extent? extent)) extent.Labels.Add(reader.GetString(1));
                     }
-                }
-            }
-
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT extent_id, tag_key, tag_value FROM extent_tags WHERE extent_id = ANY(@ids);"))
-            {
-                cmd.Parameters.AddWithValue("ids", ids);
-                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
-                {
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
                     while (await reader.ReadAsync(token).ConfigureAwait(false))
                     {
                         if (byId.TryGetValue(reader.GetString(0), out Extent? extent)) extent.Tags[reader.GetString(1)] = reader.GetString(2);
                     }
+                    await reader.NextResultAsync(token).ConfigureAwait(false);
+                    await PostgresqlObjectAttributes.ReadHydratedAsync(reader, byId, token, includeParts).ConfigureAwait(false);
                 }
             }
-
-            await PostgresqlObjectAttributes.HydrateAsync(sql => _DataSource.CreateCommand(sql), byId, includeParts, token).ConfigureAwait(false);
             if (again == null) return;
             foreach (Extent extent in again)
             {

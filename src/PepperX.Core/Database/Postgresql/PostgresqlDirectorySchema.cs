@@ -3,8 +3,8 @@ namespace PepperX.Core.Database.Postgresql
     using System.Collections.Generic;
 
     /// <summary>
-    /// Migration 39 (FILE_PROTOCOLS_PLAN.md FP6.7): names of case-insensitive containers found in any spelling, and the times of
-    /// folders that exist only because names are under them. Adds columns and functions and moves no data.
+    /// Migration 39 (FILE_PROTOCOLS_PLAN.md FP6.7): names of case-insensitive containers found in any spelling. Adds a
+    /// function and moves no data.
     /// </summary>
     internal static class PostgresqlDirectorySchema
     {
@@ -50,18 +50,6 @@ namespace PepperX.Core.Database.Postgresql
             END;
             $$;";
 
-        // The times of a folder with no row of its own live on its entry. The entry's name does not change, so no controller's
-        // cached names go stale: the generation trigger is told to skip it.
-        private const string TouchFunction =
-            @"CREATE OR REPLACE FUNCTION pepperx_fs_touch_folder(cid varchar, k bytea, ts timestamptz) RETURNS void LANGUAGE plpgsql SET enable_seqscan = off AS $$
-            BEGIN
-                PERFORM set_config('pepperx.ns_sweep', 'on', true);
-                UPDATE entries SET touched_utc = GREATEST(touched_utc, ts), touches = touches + 1
-                    WHERE entry_id = pepperx_entry_at(cid, k) AND kind = 2;
-                PERFORM set_config('pepperx.ns_sweep', 'off', true);
-            END;
-            $$;";
-
         #endregion
 
         #region Internal-Methods
@@ -74,10 +62,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             return new List<string>
             {
-                @"ALTER TABLE entries ADD COLUMN IF NOT EXISTS touched_utc timestamptz;",
-                @"ALTER TABLE entries ADD COLUMN IF NOT EXISTS touches bigint NOT NULL DEFAULT 0;",
-                SpellingFunction,
-                TouchFunction
+                SpellingFunction
             };
         }
 
