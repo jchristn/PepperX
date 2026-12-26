@@ -34,7 +34,6 @@ namespace PepperX.Core.FileState
         private readonly OpenCifsInMemorySharedStateStore _Inner;
         private readonly TimeProvider _Clock;
         private readonly object _Lock = new object();
-        private readonly CifsStateFlow _Flow = new CifsStateFlow();
         private readonly Dictionary<string, string> _DeleteBy = new Dictionary<string, string>(StringComparer.Ordinal);
         private MemoryNfsStateStore? _Nfs = null;
         private MemoryFileStateOwnerStore? _Owners = null;
@@ -127,7 +126,7 @@ namespace PepperX.Core.FileState
         {
             // Not asynchronous itself: the mark of the flow must stay with the caller.
             ArgumentNullException.ThrowIfNull(file);
-            OpenCifsSharedFileState? refused = _Flow.Read(file);
+            OpenCifsSharedFileState? refused = CifsStateFlow.Read(file);
             return refused != null ? Task.FromResult(refused) : ReadCompositeAsync(file, cancellationToken);
         }
 
@@ -190,7 +189,7 @@ namespace PepperX.Core.FileState
             try
             {
                 CifsReplaceOutcomeEnum outcome = await ReplaceAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
-                if (outcome == CifsReplaceOutcomeEnum.ShareConflict) _Flow.Refuse(expected.Key);
+                if (outcome == CifsReplaceOutcomeEnum.ShareConflict) CifsStateFlow.Refuse(expected.Key);
                 return outcome == CifsReplaceOutcomeEnum.Replaced;
             }
             finally

@@ -451,6 +451,12 @@ namespace PepperX.Core.Smb
 
         #region Private-Methods
 
+        private static NtStatus? BeginCreate(OpenCifsServerCreateContext context)
+        {
+            CifsStateFlow.Begin();
+            return null;
+        }
+
         private OpenCifsServerOptions CreateOptions()
         {
             SmbSettings smb = Settings.Smb;
@@ -475,6 +481,8 @@ namespace PepperX.Core.Smb
                 SharedStateStore = _Store,
                 InstanceId = InstanceId,
                 InstanceLeaseDuration = _State.InstanceLease,
+                // The store refuses opens that conflict with NFS opens in the flow of the CREATE.
+                RequestCallbacks = new OpenCifsServerRequestCallbacks { CreateCallback = BeginCreate },
                 DiagnosticLogger = message => _Logging?.Debug(_Header + message)
             };
         }

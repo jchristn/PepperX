@@ -73,7 +73,6 @@ namespace PepperX.Core.FileState
         private readonly object _WaitersLock = new object();
         private readonly SemaphoreSlim _ListenGate = new SemaphoreSlim(1, 1);
         private readonly CancellationTokenSource _Stop = new CancellationTokenSource();
-        private readonly CifsStateFlow _Flow = new CifsStateFlow();
         private Task? _ListenTask;
         private int _PollIntervalMs = 250;
         private int _Disposed;
@@ -231,7 +230,7 @@ namespace PepperX.Core.FileState
         {
             // Not asynchronous itself: the mark of the flow must stay with the caller.
             ArgumentNullException.ThrowIfNull(file);
-            OpenCifsSharedFileState? refused = _Flow.Read(file);
+            OpenCifsSharedFileState? refused = CifsStateFlow.Read(file);
             return refused != null ? Task.FromResult(refused) : ReadCompositeAsync(file, cancellationToken);
         }
 
@@ -349,7 +348,7 @@ namespace PepperX.Core.FileState
                     if (allowed != CifsReplaceOutcomeEnum.Replaced)
                     {
                         await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                        if (allowed == CifsReplaceOutcomeEnum.ShareConflict) _Flow.Refuse(expected.Key);
+                        if (allowed == CifsReplaceOutcomeEnum.ShareConflict) CifsStateFlow.Refuse(expected.Key);
                         return false;
                     }
 

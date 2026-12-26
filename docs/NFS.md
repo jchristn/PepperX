@@ -170,7 +170,7 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   service. In Durable mode that is PostgreSQL, so a lock taken through one node conflicts with a lock taken through
   any other node, and with a lock taken over the filesystem API.
 - **With SMB:** NFS and SMB locks on the same bytes conflict, and so do opens: an SMB open that shares nothing refuses an NFSv4
-  open, and an NFSv4 open that denies writes refuses an SMB writer. NFSv3 has no opens, so only its reads and writes are checked.
+  open, and an NFSv4 open that denies writes refuses an SMB writer. NFSv3 has no opens, so share modes do not stop it.
   During a grace period SMB clients cannot lock bytes that an NFS client may still reclaim.
 - **With Warden:** the NFS and SMB servers of [Warden](WARDEN_NFS.md) keep their locks and opens in the same place.
 - **Leases:** each node holds a lease on its NFS state, `Files.LockLeaseSeconds`. The v4 lease clients see is the same
