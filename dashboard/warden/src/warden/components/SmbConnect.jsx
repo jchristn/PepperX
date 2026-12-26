@@ -1,8 +1,8 @@
 /**
  * Connect, SMB (FP10): the commands that open one of the tenant's containers as a share from Windows, macOS, Linux, and
  * `smbclient`, for the sign-in methods the tenant allows only. Each command asks for the password, or uses the Kerberos ticket
- * the person has. A tenant with SMB off
- * is told who turns it on. A caller who may not read the settings gets both methods, with a note.
+ * the person has. The methods in force come from `GET /v1.0/tenants/{tenantGuid}/file-protocols/connect`, which anyone of the
+ * tenant may read. A tenant with SMB off is told who turns it on, and a container withdrawn from SMB gets no commands.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -12,9 +12,11 @@ import { useTranslation } from 'react-i18next';
 import { Command, ConnectFrame, Troubleshooting } from '@components/ConnectParts.jsx';
 import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
-import { DEFAULT_SMB_PORT, SMB_METHODS, publicPort, smbCommands, smbDraft, smbHosts } from '../fileProtocols.js';
+import { useFileAccess, isWithdrawn } from '../fileAccess.js';
+import { DEFAULT_SMB_PORT, SMB_METHODS, connectSystem, publicPort, smbCommands, smbDraft, smbHosts } from '../fileProtocols.js';
 import { enumLabel } from '../format.js';
 import { pathFor } from '../navigation.js';
+import { FileAccessNote } from './FileAccess.jsx';
 
 const CLIENTS = ['windows', 'macos', 'linux', 'smbclient'];
 
@@ -40,6 +42,7 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
   const [accessKey, setAccessKey] = useState(initialAccessKey || whoami?.accessKey || '');
   const [userId, setUserId] = useState(whoami?.userId || '');
   const [host, setHost] = useState('');
+  const access = useFileAccess(api, tenantId, container);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,7 +52,7 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
     }
     setState({ loaded: false, answer: null, error: null });
     api
-      .fileProtocols(tenantId)
+      .fileProtocolsConnect(tenantId)
       .then((answer) => !cancelled && setState({ loaded: true, answer, error: null }))
       .catch((error) => !cancelled && setState({ loaded: true, answer: null, error }));
     return () => {
@@ -66,7 +69,7 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
   }
 
   const { answer, error } = state;
-  const system = answer?.system;
+  const system = connectSystem(answer);
   const settings = answer?.smb ? smbDraft(answer) : { enabled: true, accessKey: true, password: true, encryption: 'preferred' };
   const methods = SMB_METHODS.filter((entry) => settings[entry]);
   const chosen = methods.includes(method) ? method : methods[0];
@@ -83,7 +86,8 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
   return (
     <ConnectFrame embedded={embedded} title={t('warden.smb.title')} help={t('warden.smb.connectHelp')}>
       <div className="stack">
-        {!tenantId || error ? <div className="banner banner-info">{t('warden.smb.notReadable')}</div> : null}
+        {!tenantId ? <div className="banner banner-info">{t('warden.smb.noTenant')}</div> : null}
+        {error ? <div className="banner banner-info">{t('warden.smb.unknown')}</div> : null}
         {!settings.enabled ? (
           <div className="banner banner-info" role="status">
             {t('warden.smb.off')} {settingsLink}
@@ -137,6 +141,11 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
                 </div>
               ) : null}
             </div>
+            <FileAccessNote access={access} protocol="smb" container={container} />
+          </>
+        ) : null}
+        {settings.enabled && chosen && !isWithdrawn(access, 'smb') ? (
+          <>
             {Number(port) !== DEFAULT_SMB_PORT ? <div className="banner banner-info">{t('warden.smb.otherPort', { port })}</div> : null}
             {CLIENTS.map((client) => (
               <Command key={client} label={t(`warden.smb.client.${client}`)} value={commands[client]} />

@@ -286,6 +286,13 @@ export function smbPasswordProblem(password, again) {
   return text === String(again ?? '') ? null : 'passwordMismatch';
 }
 
+/** The hosts, ports, and listeners in the answer of `file-protocols/connect`, in the form of the settings' `system`. */
+export function connectSystem(answer) {
+  if (!answer) return undefined;
+  const { nfs, smb } = answer;
+  return { nfsListening: nfs?.listening, nfsHostnames: nfs?.hostnames, nfsPort: nfs?.port, smbListening: smb?.listening, smbHostnames: smb?.hostnames, smbPort: smb?.port };
+}
+
 /** The host names SMB clients connect to: the system's, else the host of the management URL. */
 export function smbHosts(system, fallbackUrl) {
   return mountHosts({ nfsHostnames: system?.smbHostnames }, fallbackUrl);

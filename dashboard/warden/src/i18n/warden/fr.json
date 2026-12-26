@@ -182,7 +182,10 @@
     "searchPlaceholder": "Rechercher par nom",
     "apply": "Appliquer",
     "noMatches": "Aucun résultat pour cette recherche.",
-    "anyValue": "{{field}} : tous"
+    "anyValue": "{{field}} : tous",
+    "groupShow": "{{count}} identiques, afficher chacun",
+    "groupHide": "{{count}} identiques, afficher une ligne",
+    "groupClosed": "Cette ligne représente plusieurs enregistrements. Affichez-les pour les choisir."
   },
   "form": {
     "required": "Obligatoire",
@@ -560,7 +563,8 @@
       "posixIdsChanged": "ID POSIX modifiés",
       "smbPasswordSet": "Mot de passe SMB défini",
       "smbPasswordRemoved": "Mot de passe SMB supprimé",
-      "fileHoldsReleased": "Fichiers ouverts ou verrous libérés"
+      "fileHoldsReleased": "Fichiers ouverts ou verrous libérés",
+      "containerFileAccessUpdated": "Accès aux fichiers du conteneur modifié"
     },
     "fileAuthMode": {
       "off": "Désactivé",
@@ -698,7 +702,7 @@
     },
     "audit": {
       "title": "Audit",
-      "summary": "Événements de sécurité : connexions, décisions d'accès et chaque modification des utilisateurs, identifiants et rôles.",
+      "summary": "Événements de sécurité : connexions, décisions d'accès et chaque modification des utilisateurs, identifiants et rôles. Les refus identiques en 10 secondes partagent une ligne avec leur nombre ; chaque enregistrement est conservé et les pages comptent les enregistrements.",
       "noun": "enregistrement d'audit",
       "empty": "Aucun enregistrement d'audit sur cette période.",
       "anyEvent": "Tout événement"
@@ -1592,7 +1596,6 @@
     "title": "NFS",
     "summary": "Montez les conteneurs du locataire depuis un client Linux en TLS mutuel ou avec Kerberos. Le chemin d'export est le nom du conteneur ; / liste les conteneurs que vous pouvez lire.",
     "noTenant": "Aucun locataire n'est choisi : les paramètres NFS du locataire ne sont pas affichés. Choisissez un locataire dans la barre du haut.",
-    "notReadable": "Seuls les administrateurs du locataire voient ses paramètres NFS ; les deux méthodes sont affichées. Demandez à un administrateur laquelle le locataire utilise.",
     "unknown": "Les paramètres NFS du locataire n'ont pas pu être lus ; les deux méthodes sont affichées.",
     "off": "NFS est désactivé pour ce locataire. Un administrateur du locataire l'active dans Accès > Protocoles de fichiers.",
     "openSettings": "Ouvrir Protocoles de fichiers",
@@ -1664,7 +1667,6 @@
     "openSettings": "Ouvrir Protocoles de fichiers",
     "off": "SMB est désactivé pour ce locataire. Un administrateur du locataire l'active dans Accès > Protocoles de fichiers.",
     "connectHelp": "Ouvrez un conteneur du locataire comme un partage. Le nom du partage est le nom du conteneur.",
-    "notReadable": "Les paramètres SMB du locataire ne vous sont pas visibles ; les deux méthodes de connexion sont affichées. Demandez à un administrateur du locataire laquelle est utilisée.",
     "container": "Partage (conteneur)",
     "containerHelp": "Un conteneur créé après votre connexion apparaît à la connexion suivante.",
     "signIn": "Se connecter avec",
@@ -1718,10 +1720,12 @@
         "action": "Demandez l'autorisation à un administrateur du locataire."
       }
     },
-    "roleNote": "Une nouvelle clé d'accès ne peut rien faire tant qu'elle n'a pas de rôle : Accès > Attributions."
+    "roleNote": "Une nouvelle clé d'accès ne peut rien faire tant qu'elle n'a pas de rôle : Accès > Attributions.",
+    "noTenant": "Aucun locataire n'est choisi : les paramètres SMB du locataire ne sont pas affichés. Choisissez un locataire dans la barre du haut.",
+    "unknown": "Les paramètres SMB du locataire n'ont pas pu être lus ; les deux méthodes sont affichées."
   },
   "shares": {
-    "summary": "Chaque conteneur du locataire est un export NFS et un partage SMB tant que le protocole est activé pour le locataire. Vous voyez les conteneurs que vous pouvez lire.",
+    "summary": "Chaque conteneur du locataire est un export NFS et un partage SMB tant que le protocole est activé pour le locataire, sauf s'il a été retiré ou mis en lecture seule dans ses détails, sous Fichiers. Vous voyez les conteneurs que vous pouvez lire.",
     "changeSettings": "Paramètres des protocoles de fichiers",
     "container": "Conteneur",
     "nfsExport": "Export NFS",
@@ -1733,10 +1737,22 @@
       "on": "{{protocol}} est activé.",
       "off": "{{protocol}} est désactivé pour ce locataire. Un administrateur du locataire l'active dans Accès > Protocoles de fichiers.",
       "listenerOff": "Le locataire a activé {{protocol}}, mais l'écouteur {{protocol}} de Warden est désactivé : personne ne peut se connecter tant qu'un administrateur système ne l'a pas activé.",
-      "unknown": "Seuls les administrateurs du locataire voient si {{protocol}} est activé. Demandez-leur avant de vous connecter."
-    }
+      "unknown": "Impossible de lire si {{protocol}} est activé."
+    },
+    "withdrawn": "Retiré",
+    "readOnly": "Lecture seule"
   },
   "fileHolds": {
     "noNode": "Aucun contrôleur n'a répondu. Réessayez."
+  },
+  "fileAccess": {
+    "title": "Accès aux fichiers",
+    "nfs": "Proposer via NFS",
+    "smb": "Proposer via SMB",
+    "readOnly": "Lecture seule pour NFS et SMB",
+    "help": "Cela vaut pour tous, administrateurs compris, et pour les clients déjà connectés. Cela n'autorise jamais plus qu'un rôle. REST et S3 ne sont pas concernés.",
+    "unknown": "L'accès aux fichiers de ce conteneur n'a pas pu être lu.",
+    "withdrawnNote": "Le conteneur {{container}} n'est pas proposé via {{protocol}}. Un administrateur peut le proposer à nouveau dans ses détails, sous Fichiers.",
+    "readOnlyNote": "Le conteneur {{container}} est en lecture seule pour NFS et SMB : les clients le lisent et toute modification est refusée, quel que soit le rôle."
   }
 }

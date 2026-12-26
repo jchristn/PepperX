@@ -14,6 +14,7 @@ import i18n from '../../i18n/index.js';
 import App from '../../App.jsx';
 import WardenApi from '../api/wardenApi.js';
 import { SESSION_KEY } from '../auth/AuthContext.jsx';
+import { connectAnswer } from './connectAnswer.js';
 import { nfsAddress, publicPort, smbAddress, smbChanges, smbCommands, smbDraft, smbHosts, smbMethodAllowed, smbPasswordProblem, smbProblem } from '../fileProtocols.js';
 
 const BASE = 'http://127.0.0.1:9000';
@@ -135,6 +136,7 @@ function mockServer({ smb = OFF, allowed = ['accessKey', 'password', 'kerberos']
     if (pathname === '/v1.0/whoami') return reply(200, WHOAMI);
     if (pathname === T && method === 'GET') return reply(200, ACME);
     if (pathname === `${T}/file-protocols` && method === 'GET') return reply(200, current);
+    if (pathname === `${T}/file-protocols/connect`) return reply(200, connectAnswer(current));
     if (pathname === `${T}/file-protocols` && method === 'PUT') {
       current = { ...current, smb: { ...current.smb, ...JSON.parse(init.body).smb } };
       return reply(200, current);

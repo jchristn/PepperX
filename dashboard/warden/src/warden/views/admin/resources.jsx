@@ -11,6 +11,7 @@ import React from 'react';
 import { Badge } from '@components/Badges.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
+import { groupDenials } from '../../auditGroups.js';
 import { enumLabel, enumList, personName } from '../../format.js';
 import SecretDialog from '../../components/SecretDialog.jsx';
 import ClientCertificatesDialog from '../../components/ClientCertificatesDialog.jsx';
@@ -53,6 +54,8 @@ export const AUDIT_EVENTS = [
   'kerberosPrincipalMapped', 'kerberosPrincipalUnmapped', 'posixIdsChanged',
   // FP10: SMB through Warden.
   'smbPasswordSet', 'smbPasswordRemoved',
+  // FP29.2: what NFS and SMB clients are offered of a container.
+  'containerFileAccessUpdated',
   // FP16.6: open files and locks that an administrator released.
   'fileHoldsReleased',
 ];
@@ -863,6 +866,9 @@ export function auditConfig(allTenants) {
     titleOf: (item) => item?.id,
     editable: () => false,
     duplicable: false,
+    // FP29.3: identical denials share a row.
+    groupRows: groupDenials,
+    groupColumn: 'eventType',
     filterFields: [
       { name: 'eventType', labelKey: 'warden.fields.event', options: AUDIT_EVENTS, enumFamily: 'auditEvent', allKey: 'warden.pages.audit.anyEvent' },
       { name: 'principalId', labelKey: 'warden.fields.principal', mono: true },

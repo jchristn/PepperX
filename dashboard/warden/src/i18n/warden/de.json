@@ -182,7 +182,10 @@
     "searchPlaceholder": "Nach Name suchen",
     "apply": "Anwenden",
     "noMatches": "Keine Treffer für diese Suche.",
-    "anyValue": "{{field}}: alle"
+    "anyValue": "{{field}}: alle",
+    "groupShow": "{{count}} gleiche, alle zeigen",
+    "groupHide": "{{count}} gleiche, eine Zeile zeigen",
+    "groupClosed": "Diese Zeile steht für mehrere Datensätze. Zeigen Sie alle, um sie auszuwählen."
   },
   "form": {
     "required": "Erforderlich",
@@ -560,7 +563,8 @@
       "posixIdsChanged": "POSIX-IDs geändert",
       "smbPasswordSet": "SMB-Passwort gesetzt",
       "smbPasswordRemoved": "SMB-Passwort entfernt",
-      "fileHoldsReleased": "Offene Dateien oder Sperren freigegeben"
+      "fileHoldsReleased": "Offene Dateien oder Sperren freigegeben",
+      "containerFileAccessUpdated": "Dateizugriff eines Containers geändert"
     },
     "fileAuthMode": {
       "off": "Aus",
@@ -698,7 +702,7 @@
     },
     "audit": {
       "title": "Audit",
-      "summary": "Sicherheitsereignisse: Anmeldungen, Zugriffsentscheidungen und jede Änderung an Benutzern, Anmeldedaten und Rollen.",
+      "summary": "Sicherheitsereignisse: Anmeldungen, Zugriffsentscheidungen und jede Änderung an Benutzern, Anmeldedaten und Rollen. Gleiche Ablehnungen innerhalb von 10 Sekunden teilen sich eine Zeile mit ihrer Anzahl; jeder Datensatz bleibt erhalten, und die Seiten zählen Datensätze.",
       "noun": "Audit-Datensatz",
       "empty": "Keine Audit-Datensätze in diesem Zeitraum.",
       "anyEvent": "Jedes Ereignis"
@@ -1592,7 +1596,6 @@
     "title": "NFS",
     "summary": "Hängen Sie die Container des Mandanten von einem Linux-Client mit gegenseitigem TLS oder Kerberos ein. Der Exportpfad ist der Containername; / listet die Container, die Sie lesen dürfen.",
     "noTenant": "Kein Mandant gewählt, daher werden die NFS-Einstellungen des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
-    "notReadable": "Die NFS-Einstellungen des Mandanten sehen nur Mandantenadministratoren; beide Methoden werden gezeigt. Fragen Sie einen Administrator, welche der Mandant verwendet.",
     "unknown": "Die NFS-Einstellungen des Mandanten konnten nicht gelesen werden; beide Methoden werden gezeigt.",
     "off": "NFS ist für diesen Mandanten aus. Ein Mandantenadministrator schaltet es unter Zugriff > Dateiprotokolle ein.",
     "openSettings": "Dateiprotokolle öffnen",
@@ -1664,7 +1667,6 @@
     "openSettings": "Dateiprotokolle öffnen",
     "off": "SMB ist für diesen Mandanten aus. Ein Mandantenadministrator schaltet es unter Zugriff > Dateiprotokolle ein.",
     "connectHelp": "Einen Container des Mandanten als Freigabe öffnen. Der Freigabename ist der Containername.",
-    "notReadable": "Die SMB-Einstellungen des Mandanten werden Ihnen nicht angezeigt; beide Anmeldemethoden sind zu sehen. Fragen Sie einen Mandantenadministrator, welche der Mandant nutzt.",
     "container": "Freigabe (Container)",
     "containerHelp": "Ein Container, der nach dem Verbinden angelegt wird, erscheint erst nach einer neuen Verbindung.",
     "signIn": "Anmelden mit",
@@ -1718,10 +1720,12 @@
         "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
       }
     },
-    "roleNote": "Ein neuer Zugriffsschlüssel kann nichts, bis er eine Rolle hat: Zugriff > Zuweisungen."
+    "roleNote": "Ein neuer Zugriffsschlüssel kann nichts, bis er eine Rolle hat: Zugriff > Zuweisungen.",
+    "noTenant": "Kein Mandant gewählt, daher werden die SMB-Einstellungen des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
+    "unknown": "Die SMB-Einstellungen des Mandanten konnten nicht gelesen werden; beide Methoden werden gezeigt."
   },
   "shares": {
-    "summary": "Jeder Container des Mandanten ist ein NFS-Export und eine SMB-Freigabe, solange das Protokoll für den Mandanten eingeschaltet ist. Sie sehen die Container, die Sie lesen dürfen.",
+    "summary": "Jeder Container des Mandanten ist ein NFS-Export und eine SMB-Freigabe, solange das Protokoll für den Mandanten eingeschaltet ist, außer er wurde in seinen Details unter Dateien zurückgezogen oder schreibgeschützt. Sie sehen die Container, die Sie lesen dürfen.",
     "changeSettings": "Dateiprotokoll-Einstellungen",
     "container": "Container",
     "nfsExport": "NFS-Export",
@@ -1733,10 +1737,22 @@
       "on": "{{protocol}} ist eingeschaltet.",
       "off": "{{protocol}} ist für diesen Mandanten ausgeschaltet. Ein Mandantenadministrator schaltet es unter Zugriff > Dateiprotokolle ein.",
       "listenerOff": "Der Mandant hat {{protocol}} eingeschaltet, aber Wardens {{protocol}}-Listener ist aus. Niemand kann sich verbinden, bis ein Systemadministrator ihn einschaltet.",
-      "unknown": "Nur Mandantenadministratoren sehen, ob {{protocol}} eingeschaltet ist. Fragen Sie dort nach, bevor Sie sich verbinden."
-    }
+      "unknown": "Ob {{protocol}} eingeschaltet ist, konnte nicht gelesen werden."
+    },
+    "withdrawn": "Zurückgezogen",
+    "readOnly": "Schreibgeschützt"
   },
   "fileHolds": {
     "noNode": "Kein Controller hat geantwortet. Versuchen Sie es erneut."
+  },
+  "fileAccess": {
+    "title": "Dateizugriff",
+    "nfs": "Über NFS anbieten",
+    "smb": "Über SMB anbieten",
+    "readOnly": "Schreibgeschützt für NFS und SMB",
+    "help": "Das gilt für alle, auch für Administratoren und für bereits verbundene Clients. Es erlaubt nie mehr als eine Rolle. REST und S3 sind nicht betroffen.",
+    "unknown": "Der Dateizugriff dieses Containers konnte nicht gelesen werden.",
+    "withdrawnNote": "Der Container {{container}} wird nicht über {{protocol}} angeboten. Ein Administrator kann ihn in seinen Details unter Dateien wieder anbieten.",
+    "readOnlyNote": "Der Container {{container}} ist für NFS und SMB schreibgeschützt: Clients lesen ihn, und jede Änderung wird abgelehnt, unabhängig von der Rolle."
   }
 }

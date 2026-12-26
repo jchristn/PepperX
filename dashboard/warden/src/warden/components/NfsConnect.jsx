@@ -1,9 +1,9 @@
 /**
  * Data > Connect, NFS (FP9): how a Linux client mounts the tenant's containers through Warden, with mutual TLS (a
  * client certificate registered on a credential) or Kerberos (a realm with a keytab). The commands use the system's
- * NFS host names and port and the tenant's settings from `GET /v1.0/tenants/{tenantGuid}/file-protocols`; a method
- * the tenant has off gets no commands, and a tenant with NFS off is told who turns it on. A caller who may not read
- * the settings still gets both methods, with a note. AUTH_SYS alone is always refused, so no command uses it.
+ * NFS host names and port and the methods in force from `GET /v1.0/tenants/{tenantGuid}/file-protocols/connect`, which
+ * anyone of the tenant may read. A method the tenant has off gets no commands, a tenant with NFS off is told who turns it
+ * on, and a container withdrawn from NFS gets no commands either. AUTH_SYS alone is always refused, so no command uses it.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -13,9 +13,11 @@ import { useTranslation } from 'react-i18next';
 import { Command, ConnectFrame, Troubleshooting } from '@components/ConnectParts.jsx';
 import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
+import { useFileAccess, isWithdrawn } from '../fileAccess.js';
 import { enumLabel } from '../format.js';
-import { KERBEROS_FLAVORS, mountCommand, mountHosts, normalizeMode, publicPort } from '../fileProtocols.js';
+import { KERBEROS_FLAVORS, connectSystem, mountCommand, mountHosts, normalizeMode, publicPort } from '../fileProtocols.js';
 import { pathFor } from '../navigation.js';
+import { FileAccessNote } from './FileAccess.jsx';
 
 /** Makes the client's key and certificate, and prints the certificate to register. The key never leaves the client. */
 export const CERTIFICATE_COMMAND =
@@ -54,6 +56,7 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
   const [version, setVersion] = useState('4.2');
   const [host, setHost] = useState('');
   const [flavor, setFlavor] = useState('krb5p');
+  const access = useFileAccess(api, tenantId, container);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,7 +66,7 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
     }
     setState({ loaded: false, answer: null, error: null });
     api
-      .fileProtocols(tenantId)
+      .fileProtocolsConnect(tenantId)
       .then((answer) => !cancelled && setState({ loaded: true, answer, error: null }))
       .catch((error) => !cancelled && setState({ loaded: true, answer: null, error }));
     return () => {
@@ -81,11 +84,11 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
 
   const { answer, error } = state;
   const nfs = answer?.nfs;
-  const system = answer?.system;
+  const system = connectSystem(answer);
   const hosts = mountHosts(system, api.baseUrl);
   const chosenHost = hosts.includes(host) ? host : hosts[0];
   const port = publicPort('nfs', system);
-  // Without the settings (no tenant, or not readable) both methods are shown.
+  // Without an answer (no tenant, or the read failed) both methods are shown.
   const tls = nfs ? normalizeMode(nfs.tls) : 'allowed';
   const kerberos = nfs ? normalizeMode(nfs.kerberos) : 'allowed';
   const flavors = nfs?.kerberosFlavors?.length ? nfs.kerberosFlavors.map((entry) => String(entry).toLowerCase()) : KERBEROS_FLAVORS;
@@ -97,7 +100,7 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
     <ConnectFrame embedded={embedded} title={t('warden.nfsConnect.title')} help={t('warden.nfsConnect.summary')}>
       <div className="stack">
         {!tenantId ? <div className="banner banner-info">{t('warden.nfsConnect.noTenant')}</div> : null}
-        {error ? <div className="banner banner-info">{error.status === 403 ? t('warden.nfsConnect.notReadable') : t('warden.nfsConnect.unknown')}</div> : null}
+        {error ? <div className="banner banner-info">{t('warden.nfsConnect.unknown')}</div> : null}
         {off ? (
           <div className="banner banner-info" role="status">
             {t('warden.nfsConnect.off')} {settingsLink}
@@ -139,6 +142,11 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
                 </div>
               ) : null}
             </div>
+            <FileAccessNote access={access} protocol="nfs" container={container} />
+          </>
+        ) : null}
+        {!off && !isWithdrawn(access, 'nfs') ? (
+          <>
             <p className="field-hint">
               {t('warden.nfsConnect.server', { host: chosenHost, port })} {t('warden.nfsConnect.authSys')}
             </p>

@@ -182,7 +182,10 @@
     "searchPlaceholder": "按名称搜索",
     "apply": "应用",
     "noMatches": "没有与此搜索匹配的内容。",
-    "anyValue": "任意{{field}}"
+    "anyValue": "任意{{field}}",
+    "groupShow": "{{count}} 条相同，逐条显示",
+    "groupHide": "{{count}} 条相同，合并为一行",
+    "groupClosed": "此行代表多条记录。请逐条显示后再选择。"
   },
   "form": {
     "required": "必填",
@@ -560,7 +563,8 @@
       "posixIdsChanged": "已更改 POSIX ID",
       "smbPasswordSet": "已设置 SMB 密码",
       "smbPasswordRemoved": "已移除 SMB 密码",
-      "fileHoldsReleased": "已释放打开的文件或锁"
+      "fileHoldsReleased": "已释放打开的文件或锁",
+      "containerFileAccessUpdated": "已更改容器的文件访问"
     },
     "fileAuthMode": {
       "off": "关闭",
@@ -698,7 +702,7 @@
     },
     "audit": {
       "title": "审计",
-      "summary": "安全事件：登录、访问决策，以及对用户、凭据和角色的每一次更改。",
+      "summary": "安全事件：登录、访问决策，以及对用户、凭据和角色的每一次更改。10 秒内的相同拒绝合并为一行并显示数量；每条记录都会保留，分页按记录计数。",
       "noun": "审计记录",
       "empty": "此时间范围内没有审计记录。",
       "anyEvent": "任意事件"
@@ -1592,7 +1596,6 @@
     "title": "NFS",
     "summary": "从 Linux 客户端使用双向 TLS 或 Kerberos 挂载租户的容器。导出路径是容器名称；/ 列出你可以读取的容器。",
     "noTenant": "未选择租户，因此不显示租户的 NFS 设置。请在顶部栏选择租户。",
-    "notReadable": "只有租户管理员可以查看租户的 NFS 设置；此处显示两种方式。请询问管理员租户使用哪一种。",
     "unknown": "无法读取租户的 NFS 设置；此处显示两种方式。",
     "off": "此租户的 NFS 已关闭。租户管理员可以在 访问控制 > 文件协议 中开启。",
     "openSettings": "打开文件协议",
@@ -1664,7 +1667,6 @@
     "openSettings": "打开文件协议",
     "off": "此租户的 SMB 已关闭。租户管理员可以在 访问 > 文件协议 中开启。",
     "connectHelp": "将租户的容器作为共享打开。共享名就是容器名。",
-    "notReadable": "您无法查看租户的 SMB 设置，因此显示两种登录方式。请向租户管理员询问租户使用哪一种。",
     "container": "共享（容器）",
     "containerHelp": "连接之后创建的容器会在重新连接后出现。",
     "signIn": "登录方式",
@@ -1718,10 +1720,12 @@
         "action": "请向租户管理员申请权限。"
       }
     },
-    "roleNote": "新的访问密钥在获得角色之前无法执行任何操作：访问控制 > 分配。"
+    "roleNote": "新的访问密钥在获得角色之前无法执行任何操作：访问控制 > 分配。",
+    "noTenant": "未选择租户，因此不显示租户的 SMB 设置。请在顶部栏选择租户。",
+    "unknown": "无法读取租户的 SMB 设置；此处显示两种方式。"
   },
   "shares": {
-    "summary": "只要租户开启了相应协议，租户的每个容器就是一个 NFS 导出和一个 SMB 共享。您看到的是您可以读取的容器。",
+    "summary": "只要租户开启了相应协议，租户的每个容器就是一个 NFS 导出和一个 SMB 共享，除非在容器详情的“文件”中将其撤回或设为只读。您看到的是您可以读取的容器。",
     "changeSettings": "文件协议设置",
     "container": "容器",
     "nfsExport": "NFS 导出",
@@ -1733,10 +1737,22 @@
       "on": "{{protocol}} 已开启。",
       "off": "此租户的 {{protocol}} 已关闭。租户管理员可在“访问控制”>“文件协议”中开启。",
       "listenerOff": "租户已开启 {{protocol}}，但 Warden 的 {{protocol}} 监听器已关闭；在系统管理员开启之前无法连接。",
-      "unknown": "只有租户管理员可以查看 {{protocol}} 是否已开启。连接前请先询问管理员。"
-    }
+      "unknown": "无法读取 {{protocol}} 是否已开启。"
+    },
+    "withdrawn": "已撤回",
+    "readOnly": "只读"
   },
   "fileHolds": {
     "noNode": "没有控制器响应。请重试。"
+  },
+  "fileAccess": {
+    "title": "文件访问",
+    "nfs": "通过 NFS 提供",
+    "smb": "通过 SMB 提供",
+    "readOnly": "对 NFS 和 SMB 只读",
+    "help": "适用于所有人，包括管理员，也适用于已连接的客户端。它绝不会授予超出角色的权限。REST 和 S3 不受影响。",
+    "unknown": "无法读取此容器的文件访问设置。",
+    "withdrawnNote": "容器 {{container}} 未通过 {{protocol}} 提供。管理员可以在其详情的“文件”中重新提供。",
+    "readOnlyNote": "容器 {{container}} 对 NFS 和 SMB 只读：客户端可以读取，但无论何种角色，所有更改都会被拒绝。"
   }
 }
