@@ -40,9 +40,9 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
-        /// The SMB sign-in methods tenant administrators may turn on: <c>AccessKey</c> and <c>Password</c>, both by default, and
-        /// <c>Kerberos</c>, which has no effect until Warden can accept tickets over SMB. Removing one turns it off for every
-        /// tenant at once, as for <see cref="AllowedNfsMethods"/>.
+        /// The SMB sign-in methods tenant administrators may turn on: <c>AccessKey</c>, <c>Password</c>, and
+        /// <c>Kerberos</c>, all by default. Removing one turns it off for every tenant at once, as for
+        /// <see cref="AllowedNfsMethods"/>. Without <c>Kerberos</c> clients are not offered it when they connect.
         /// </summary>
         public List<SmbAuthMethodEnum> AllowedSmbMethods
         {
@@ -100,7 +100,7 @@ namespace PepperX.Warden.Server.Settings
         }
 
         private List<NfsAuthMethodEnum> _AllowedNfsMethods = new List<NfsAuthMethodEnum> { NfsAuthMethodEnum.Tls, NfsAuthMethodEnum.Kerberos };
-        private List<SmbAuthMethodEnum> _AllowedSmbMethods = new List<SmbAuthMethodEnum> { SmbAuthMethodEnum.AccessKey, SmbAuthMethodEnum.Password };
+        private List<SmbAuthMethodEnum> _AllowedSmbMethods = new List<SmbAuthMethodEnum> { SmbAuthMethodEnum.AccessKey, SmbAuthMethodEnum.Password, SmbAuthMethodEnum.Kerberos };
         private long _PosixIdFirst = 100000;
         private long _PosixIdLast = MaxPosixId;
     }

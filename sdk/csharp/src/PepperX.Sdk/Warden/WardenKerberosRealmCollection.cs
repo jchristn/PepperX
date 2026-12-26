@@ -27,7 +27,7 @@ namespace PepperX.Sdk.Warden
         /// Upload a realm's service keytab, replacing any earlier one. The bytes are sent base64 encoded.
         /// </summary>
         /// <param name="id">Realm ID.</param>
-        /// <param name="keytab">The MIT keytab, at most 1 MiB; it must hold an AES key of an <c>nfs/</c> principal of the realm.</param>
+        /// <param name="keytab">The MIT keytab, at most 1 MiB; it must hold an AES key of an <c>nfs/</c> or <c>cifs/</c> principal of the realm.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The realm with its keytab entries.</returns>
         /// <exception cref="ArgumentNullException">An argument is null or empty.</exception>

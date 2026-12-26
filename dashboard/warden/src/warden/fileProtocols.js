@@ -300,17 +300,19 @@ export function smbAddress(host, container) {
 
 /**
  * The commands that connect one share. The Linux one is a single line, because sudo's own prompt would take a line pasted
- * after it. Each asks for the password, so none is ever shown or kept in a shell history.
+ * after it. Each asks for the password, so none is ever shown or kept in a shell history; with Kerberos the ticket the person
+ * has already is used, and there is no user name.
  *
  * @param {object} options
  * @param {string} options.host
  * @param {number} [options.port]
  * @param {string} options.container The share is the tenant's container name.
- * @param {string} options.user The access key, or the user ID.
+ * @param {string} [options.user] The access key, or the user ID. Not with Kerberos.
+ * @param {boolean} [options.kerberos]
  * @param {'off'|'preferred'|'required'} [options.encryption]
  * @returns {{windows: string, macos: string, linux: string, smbclient: string}}
  */
-export function smbCommands({ host, port = DEFAULT_SMB_PORT, container, user, encryption = 'required' }) {
+export function smbCommands({ host, port = DEFAULT_SMB_PORT, container, user, kerberos = false, encryption = 'required' }) {
   const share = String(container || '').trim().replace(/^[\\/]+/, '') || 'CONTAINER';
   const number = Number(port) || DEFAULT_SMB_PORT;
   const other = number !== DEFAULT_SMB_PORT;
@@ -318,11 +320,11 @@ export function smbCommands({ host, port = DEFAULT_SMB_PORT, container, user, en
   const target = `/mnt/${share === 'CONTAINER' ? 'pepperx' : share}`;
   // `uid` and `gid` make the person who mounts it the owner on this client; without them only root could write.
   // iocharset: without it, a kernel whose default is Latin-1 stores the bytes of an accented name as other characters.
-  const mount = [`username=${user}`, 'uid=$(id -u)', 'gid=$(id -g)', 'vers=3.1.1', 'iocharset=utf8', ...(encrypt ? ['seal'] : []), 'nosharesock', ...(other ? [`port=${number}`] : [])];
+  const mount = [...(kerberos ? ['sec=krb5', 'cruid=$(id -u)'] : [`username=${user}`]), 'uid=$(id -u)', 'gid=$(id -g)', 'vers=3.1.1', 'iocharset=utf8', ...(encrypt ? ['seal'] : []), 'nosharesock', ...(other ? [`port=${number}`] : [])];
   return {
-    windows: `net use Z: \\\\${host}\\${share} /user:${user} *${other ? ` /TCPPORT:${number}` : ''}`,
-    macos: `open 'smb://${user}@${hostForMount(host)}${other ? `:${number}` : ''}/${share}'`,
+    windows: `net use Z: \\\\${host}\\${share}${kerberos ? '' : ` /user:${user} *`}${other ? ` /TCPPORT:${number}` : ''}`,
+    macos: `open 'smb://${kerberos ? '' : `${user}@`}${hostForMount(host)}${other ? `:${number}` : ''}/${share}'`,
     linux: `sudo mkdir -p ${target} && sudo mount -t cifs -o ${mount.join(',')} //${host}/${share} ${target}`,
-    smbclient: `smbclient //${host}/${share} -U '${user}'${other ? ` -p ${number}` : ''}${encrypt ? ' --client-protection=encrypt' : ''}`,
+    smbclient: `smbclient //${host}/${share} ${kerberos ? '--use-kerberos=required' : `-U '${user}'`}${other ? ` -p ${number}` : ''}${encrypt ? ' --client-protection=encrypt' : ''}`,
   };
 }

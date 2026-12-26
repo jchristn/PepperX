@@ -556,11 +556,11 @@ the filesystem API.
 ```mermaid
 flowchart TB
     nfsi["NFS: client certificate over RPC-with-TLS"]
-    smbi["SMB: NTLMv2 with an access key and secret,<br/>or a user ID and SMB password"]
+    smbi["SMB: NTLMv2 with an access key and secret,<br/>or a user ID and SMB password;<br/>or a Kerberos ticket of the tenant's realm"]
     sys["AUTH_SYS alone, SMB guests"]
     refuse["Refused"]
     subgraph w["Warden"]
-        id["1. Identity<br/>certificate thumbprint to its credential;<br/>access key or user to its principal;<br/>the tenant has the protocol and method on"]
+        id["1. Identity<br/>certificate thumbprint to its credential;<br/>access key or user to its principal;<br/>Kerberos principal to its user;<br/>the tenant has the protocol and method on"]
         az["2. Authorization<br/>the operation's permission on the container, by role"]
         map["3. Tenant mapping<br/>container name to its wx- backend name;<br/>new files take the caller's uid and gid"]
         deny["Access denied, audited"]

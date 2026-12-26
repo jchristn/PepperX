@@ -212,7 +212,7 @@ namespace Test.Shared.Suites.Warden
                         Check.Equal(445, settings.DataPlane.Smb.Port, "port");
                         Check.Equal("2.0.2", settings.DataPlane.Smb.MinDialect, "lowest dialect");
                         Check.Equal("3.1.1", settings.DataPlane.Smb.MaxDialect, "highest dialect");
-                        Check.Equal("AccessKey,Password", String.Join(",", settings.Files.AllowedSmbMethods), "methods");
+                        Check.Equal("AccessKey,Password,Kerberos", String.Join(",", settings.Files.AllowedSmbMethods), "methods");
                         Dictionary<string, string> environment = new Dictionary<string, string>
                         {
                             { "PEPPERX_WARDEN_SMB_ENABLED", "true" },

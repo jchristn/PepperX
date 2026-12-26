@@ -21,7 +21,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <summary>
         /// The sign-in.
         /// </summary>
-        public NtlmSignIn SignIn { get; }
+        public SmbSignIn SignIn { get; }
 
         /// <summary>
         /// Tenant.
@@ -39,7 +39,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         public SmbEncryptionEnum Encryption { get; set; }
 
         /// <summary>
-        /// Whether the client proved its secret.
+        /// Whether the client proved who it is.
         /// </summary>
         public bool Completed { get; set; } = false;
 
@@ -85,7 +85,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <param name="signIn">Sign-in whose lookup succeeded.</param>
         /// <param name="settings">The tenant's SMB settings in force.</param>
         /// <param name="epoch">Authorization epoch read before the lookup.</param>
-        public WardenSmbSession(NtlmSignIn signIn, SmbTenantSettings settings, int epoch)
+        public WardenSmbSession(SmbSignIn signIn, SmbTenantSettings settings, int epoch)
         {
             SignIn = signIn ?? throw new ArgumentNullException(nameof(signIn));
             ArgumentNullException.ThrowIfNull(settings);

@@ -49,7 +49,7 @@ and the upgrade to 0.7.0 renames the ones it finds ([Key renames](REST_API.md#ke
 |---|---|---|
 | Suits | Linux servers and applications, build machines | People's desktops, Windows, mixed offices |
 | Who the client is, on a controller | Its network address. The user IDs it sends are believed | An account with a password |
-| Who the client is, through Warden | A client certificate registered on a credential | An access key, or a user's SMB password |
+| Who the client is, through Warden | A client certificate registered on a credential | An access key, a user's SMB password, or a [Kerberos ticket](WARDEN_SMB.md#kerberos) |
 | Encryption | Optional (RPC-with-TLS), on Linux clients that support it | On by default from SMB 3.0 |
 | After a controller fails | The client goes on. Locks can be reclaimed, if it moves late enough | The client reconnects and opens its files again |
 
@@ -178,7 +178,7 @@ macOS and Windows.
 | Uncommitted writes on one controller | 256 MiB, then writers wait | `Files.WriteBackMaxBytes` |
 | Connections to one controller | 1024 for each protocol | `Nfs.MaxConnections`, `Smb.MaxConnections` |
 
-Not supported: Kerberos, NFS delegations, extended attributes, Windows named streams and access control lists, and SMB 1. Free space is not
+Not supported: Kerberos (except [SMB through Warden](WARDEN_SMB.md#kerberos)), NFS delegations, extended attributes, Windows named streams and access control lists, and SMB 1. Free space is not
 reported to NFS clients. The references list every gap: [NFS](NFS.md#known-gaps), [SMB](SMB.md#what-is-not-supported).
 
 ## Clients

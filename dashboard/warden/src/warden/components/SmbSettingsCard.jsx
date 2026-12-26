@@ -1,6 +1,6 @@
 /**
  * The tenant's SMB settings on Access > File protocols (FP10.2c): on or off, the sign-in methods, and the encryption
- * policy for SMB 3. A method the system does not allow, or Kerberos while this Warden cannot accept it, is disabled and
+ * policy for SMB 3. A method the system does not allow, or Kerberos with a Warden that cannot accept it, is disabled and
  * says why.
  */
 

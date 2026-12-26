@@ -24,7 +24,7 @@ namespace PepperX.Sdk.Warden
         public bool? Password { get; set; } = null;
 
         /// <summary>
-        /// Accept Kerberos, or null. This version of Warden refuses true.
+        /// Accept Kerberos tickets, or null to leave it as it is.
         /// </summary>
         public bool? Kerberos { get; set; } = null;
 

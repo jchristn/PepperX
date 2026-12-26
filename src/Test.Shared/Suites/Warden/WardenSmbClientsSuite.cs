@@ -37,6 +37,11 @@ namespace Test.Shared.Suites.Warden
         /// </summary>
         public const string DirectoryVariable = "PX_WARDEN_SMB_CLIENTS_DIR";
 
+        /// <summary>
+        /// Environment variable naming the directory with the keytabs of the harness's KDC (<c>start-kdc.sh</c>).
+        /// </summary>
+        public const string KdcVariable = "PX_WARDEN_SMB_CLIENTS_KDC";
+
         #endregion
 
         #region Private-Members
@@ -63,7 +68,7 @@ namespace Test.Shared.Suites.Warden
                 displayName: "Warden SMB with smbclient and mount.cifs (FP10)",
                 cases: new List<TestCaseDescriptor>
                 {
-                    new TestCaseDescriptor(_SuiteId, "Linux", "smbclient and the Linux kernel client open a tenant's container through Warden with SMB 2.0.2 to 3.1.1, by access key and by SMB password, and are refused (and audited) where the role, the tenant, or the encryption policy does not allow", LinuxAsync, null, skip)
+                    new TestCaseDescriptor(_SuiteId, "Linux", "smbclient and the Linux kernel client open a tenant's container through Warden with SMB 2.0.2 to 3.1.1, by access key, by SMB password, and by Kerberos ticket (smbclient), and are refused (and audited) where the role, the tenant, or the encryption policy does not allow", LinuxAsync, null, skip)
                 });
         }
 
@@ -109,6 +114,9 @@ namespace Test.Shared.Suites.Warden
                     await f.SmbAsync(a.Id, true, true, true, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
                     await f.SmbAsync(b.Id, true, true, false, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
                     await f.SmbAsync(plain.Id, true, true, false, SmbEncryptionEnum.Off, ct).ConfigureAwait(false);
+                    string kdc = Environment.GetEnvironmentVariable(KdcVariable) ?? throw new InvalidOperationException(KdcVariable + " is not set");
+                    await RealmAsync(f, a.Id, "A.PX.TEST", Path.Combine(kdc, "a.keytab"), "alice", editor.Credential.UserId, ct).ConfigureAwait(false);
+                    await RealmAsync(f, b.Id, "B.PX.TEST", Path.Combine(kdc, "b.keytab"), "bob", adminB.Credential.UserId, ct).ConfigureAwait(false);
                     string password = Guid.NewGuid().ToString("N");
                     await f.ManageAsync(HttpMethod.Put, "/v1.0/tenants/" + a.Id + "/users/" + editor.Credential.UserId + "/smb-password", JsonSerializer.Serialize(new Dictionary<string, string> { ["password"] = password }), 200, ct).ConfigureAwait(false);
 
@@ -124,6 +132,8 @@ namespace Test.Shared.Suites.Warden
                     int exit = await RunScriptAsync(script, directory, secrets, version, ct).ConfigureAwait(false);
                     Check.Equal(0, exit, "every client check passed (see " + Path.Combine(directory, "checks.txt") + ")");
 
+                    Check.NotNull(await f.AuditedAsync(a.Id, AuditEventTypeEnum.AuthFailure, "maps to no user", ct).ConfigureAwait(false), "the principal without a user is audited");
+                    Check.NotNull(await f.AuditedAsync(a.Id, AuditEventTypeEnum.AuthFailure, "has no key of cifs/other-a.px.test", ct).ConfigureAwait(false), "and the ticket for the other host");
                     await h.ExpectAuditedAsync(viewer.Credential.Id, viewerFailures, "the viewer's write", ct).ConfigureAwait(false);
                     WardenRestReply proof = await f.GetAsync(adminA, "shop", "proof/kernel.txt", ct).ConfigureAwait(false);
                     Check.Equal(200, proof.Status, "REST reads the kernel's write: " + proof);
@@ -134,6 +144,17 @@ namespace Test.Shared.Suites.Warden
             {
                 Directory.Delete(secrets, true);
             }
+        }
+
+        // Register a realm with the KDC's keytab, map one principal, and turn Kerberos on for the tenant.
+        private static async Task RealmAsync(WardenSmbFixture f, string tenantId, string realm, string keytab, string principal, string userId, CancellationToken ct)
+        {
+            string tenant = "/v1.0/tenants/" + tenantId;
+            WardenRestReply created = await f.ManageAsync(HttpMethod.Put, tenant + "/kerberos-realms", JsonSerializer.Serialize(new { realm = realm }), 201, ct).ConfigureAwait(false);
+            string path = tenant + "/kerberos-realms/" + JsonDocument.Parse(created.Body).RootElement.GetProperty("id").GetString();
+            await f.ManageAsync(HttpMethod.Put, path + "/keytab", JsonSerializer.Serialize(new { keytabBase64 = Convert.ToBase64String(await File.ReadAllBytesAsync(keytab, ct).ConfigureAwait(false)) }), 200, ct).ConfigureAwait(false);
+            await f.ManageAsync(HttpMethod.Put, path + "/principals", JsonSerializer.Serialize(new { principal = principal, userId = userId }), 201, ct).ConfigureAwait(false);
+            await f.ManageAsync(HttpMethod.Put, tenant + "/file-protocols", "{\"smb\":{\"kerberos\":true}}", 200, ct).ConfigureAwait(false);
         }
 
         private static async Task WriteIdentityAsync(string directory, string name, string user, string password, CancellationToken ct)

@@ -419,7 +419,7 @@ describe('Warden file protocols (FP9)', () => {
       smb: { enabled: true, accessKey: true, password: false, kerberos: false, encryption: 'required' },
       system: {
         nfsListening: true, allowedNfsMethods: ['tls', 'kerberos'], nfsHostnames: ['nfs.example'], nfsPort: 2049,
-        smbListening: true, allowedSmbMethods: ['accessKey', 'password'], smbKerberosAvailable: false, smbHostnames: ['files.example'], smbPort: 445, smbMinDialect: '2.0.2',
+        smbListening: true, allowedSmbMethods: ['accessKey', 'password', 'kerberos'], smbKerberosAvailable: true, smbHostnames: ['files.example'], smbPort: 445, smbMinDialect: '2.0.2',
       },
       createdUtc: '2026-12-01T00:00:00Z',
       lastUpdateUtc: '2026-12-02T00:00:00Z',
@@ -633,7 +633,7 @@ describe('Warden file protocols (FP9)', () => {
         : json(200, { settings: {}, appliedLive: ['Files.EnforceModeBits'], restartRequired: ['DataPlane.Nfs.Port'], warnings: [], persisted: true }),
     );
     const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
-    expect(await client.getFilesSettings()).toEqual({ allowedNfsMethods: ['kerberos'], allowedSmbMethods: ['accessKey', 'password'], enforceModeBits: true, posixIdFirst: 200000, posixIdLast: 300000 });
+    expect(await client.getFilesSettings()).toEqual({ allowedNfsMethods: ['kerberos'], allowedSmbMethods: ['accessKey', 'password', 'kerberos'], enforceModeBits: true, posixIdFirst: 200000, posixIdLast: 300000 });
     const nfs = await client.getNfsSettings();
     expect(nfs.enabled).toBe(true);
     expect(nfs.port).toBe(3049);
@@ -645,7 +645,7 @@ describe('Warden file protocols (FP9)', () => {
     expect(nfs.pemCertificateFile).toBe('/etc/cert.pem');
     expect(nfs.clientCaPemFile).toBeNull();
     expect(nfs.proxyProtocol).toEqual({ enabled: true, trustedProxies: ['10.0.0.1'], headerTimeoutMs: 5000 });
-    expect(toFilesSettings({})).toEqual({ allowedNfsMethods: ['tls', 'kerberos'], allowedSmbMethods: ['accessKey', 'password'], enforceModeBits: false, posixIdFirst: 100000, posixIdLast: 2147483646 });
+    expect(toFilesSettings({})).toEqual({ allowedNfsMethods: ['tls', 'kerberos'], allowedSmbMethods: ['accessKey', 'password', 'kerberos'], enforceModeBits: false, posixIdFirst: 100000, posixIdLast: 2147483646 });
     const defaults = toNfsSettings({});
     expect([defaults.enabled, defaults.hostname, defaults.port, defaults.lockManagerPort, defaults.maxConnections, defaults.maxIoBytes, defaults.attributeCacheMs, defaults.nodeTimeoutMs, defaults.nodeConnections, defaults.lockClientTimeoutSeconds, defaults.snapshotDirectory]).toEqual([
       false, '*', 2049, 32803, 1024, 1048576, 1000, 30000, 64, 600, true,

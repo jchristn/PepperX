@@ -26,7 +26,8 @@ namespace PepperX.Warden.Core.Models
         public bool Password { get; set; } = false;
 
         /// <summary>
-        /// Whether clients may sign in with Kerberos. Cannot be turned on yet (<see cref="FileProtocolLimits.SmbKerberosAvailable"/>).
+        /// Whether clients may sign in with a Kerberos ticket for a principal that maps to a user in one of the tenant's realms. Needs
+        /// <see cref="FileProtocolLimits.SmbKerberosAvailable"/>.
         /// </summary>
         public bool Kerberos { get; set; } = false;
 

@@ -72,6 +72,8 @@ the build (`winver`) in the table.
 | W15 | `docker restart px-manual` while a large file is copied to P: | Explorer offers to retry, and the retry completes, or the copy goes on. Hashes agree |
 | W16 | Properties of P: | A size and free space are shown, or none: note which |
 | W17 | Optional, Windows Pro or Enterprise with "Client for NFS" (NFSv3 only): needs ports 111, 20048, and 32803 of the node published too. `mount -o anon \\SERVER\manual-nfs N:` | N: opens, and a copied file reads back the same |
+| W18 | Change a file on P:, after `curl -X POST "$PX/v1.0/containers/manual/snapshots" -H 'Content-Type: application/json' -d '{"Name":"before"}'`. In Explorer open Properties, Previous Versions; open the version, then Restore | The version of the snapshot's time is listed and opens with the old content; Restore puts it back |
+| W19 | Optional, on a PC in a domain (Active Directory or Samba AD), with Warden set up as [WARDEN_SMB.md](../../docs/WARDEN_SMB.md#kerberos) says: `net use Z: \\WARDEN\CONTAINER` without a user name | Z: opens without asking for a password; `klist` lists a `cifs/WARDEN` ticket |
 
 ## macOS
 

@@ -628,7 +628,7 @@ class WardenKerberosRealmCollection(WardenCollection[WardenKerberosRealm, Warden
     and principal mappings. The keytab is never returned."""
 
     def upload_keytab(self, realm_id: str, keytab: bytes) -> WardenKerberosRealm:
-        """Upload the realm's service keytab (an MIT keytab of at most 1 MiB holding an AES key of an ``nfs/``
+        """Upload the realm's service keytab (an MIT keytab of at most 1 MiB holding an AES key of an ``nfs/`` or ``cifs/``
         principal of the realm), replacing any earlier one. The bytes are sent base64 encoded."""
         return self.upload_keytab_base64(realm_id, _keytab_base64(keytab))
 

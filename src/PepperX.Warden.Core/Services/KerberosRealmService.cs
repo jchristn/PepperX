@@ -170,10 +170,10 @@ namespace PepperX.Warden.Core.Services
             bool usable = false;
             foreach (KerberosKeytabEntry entry in entries)
             {
-                if (entry.Supported && entry.Principal.StartsWith("nfs/", StringComparison.Ordinal) && entry.Principal.EndsWith("@" + realm.Realm, StringComparison.Ordinal)) usable = true;
+                if (entry.Supported && (entry.Principal.StartsWith("nfs/", StringComparison.OrdinalIgnoreCase) || entry.Principal.StartsWith("cifs/", StringComparison.OrdinalIgnoreCase)) && entry.Principal.EndsWith("@" + realm.Realm, StringComparison.Ordinal)) usable = true;
             }
 
-            if (!usable) throw new IdentityRuleException(IdentityRuleEnum.Invalid, "The keytab holds no AES key of an nfs/ principal of " + realm.Realm + " (aes256-cts-hmac-sha1-96, aes128-cts-hmac-sha1-96, or the SHA-2 variants).");
+            if (!usable) throw new IdentityRuleException(IdentityRuleEnum.Invalid, "The keytab holds no AES key of an nfs/ or cifs/ principal of " + realm.Realm + " (aes256-cts-hmac-sha1-96, aes128-cts-hmac-sha1-96, or the SHA-2 variants).");
             realm.KeytabEncrypted = _Secrets.Protect(Convert.ToBase64String(bytes));
             realm.KeytabEntries = entries;
             realm.KeytabUploadedUtc = DateTime.UtcNow;
@@ -195,6 +195,18 @@ namespace PepperX.Warden.Core.Services
             realm.KeytabEntries = new List<KerberosKeytabEntry>();
             realm.KeytabUploadedUtc = null;
             return await _Database.KerberosRealms.UpdateAsync(realm, token).ConfigureAwait(false) ?? throw new IdentityRuleException(IdentityRuleEnum.NotFound, "Kerberos realm not found.");
+        }
+
+        /// <summary>
+        /// The registration of a realm, whichever tenant has it.
+        /// </summary>
+        /// <param name="realmName">Realm, ignoring case.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The realm, or null when no tenant registered it.</returns>
+        public async Task<KerberosRealm?> FindAsync(string realmName, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(realmName)) return null;
+            return await _Database.KerberosRealms.ReadByRealmAsync(realmName.ToUpperInvariant(), token).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -8,9 +8,10 @@
 #   other   the administrator of tenant B (container vault, encryption required)
 #   plain   the administrator of a tenant without encryption (container open)
 #   wrong   the editor's access key with a wrong secret key
+# PX_WARDEN_SMB_CLIENTS_KDC holds the password of the Kerberos users that start-kdc.sh made. Warden has the keytabs.
 #
 # Checks smbclient with SMB 2.0.2 to 3.1.1 and the kernel client with 2.1 to 3.1.1: files, folders, renames, a large
-# write, a long listing, a lock conflict, roles, tenants, encryption, previous versions, and refused sign-ins. Leaves shop/proof/kernel.txt
+# write, a long listing, a lock conflict, roles, tenants, encryption, previous versions, Kerberos tickets of an MIT KDC, and refused sign-ins. Leaves shop/proof/kernel.txt
 # for the suite to read over REST. Results: PX_DIR/checks.txt. Exit 0 when every check passed.
 set -u
 PX_DIR="${PX_DIR:-/work/clients}"
@@ -62,6 +63,28 @@ client wrong shop SMB3_11 "ls"; check "smbclient: a wrong secret key is refused"
 timeout 60 smbclient "//${HOST}/shop" -p "${PX_SMB_PORT}" -N -U % -c ls > "${WORK}/out" 2>&1 && fail "smbclient: anonymous is refused" || pass "smbclient: anonymous is refused"
 timeout 60 smbclient "//${HOST}/shop" -p "${PX_SMB_PORT}" -A "${PX_SECRETS}/editor" -m NT1 --option="client min protocol=NT1" -c ls > "${WORK}/out" 2>&1 && fail "smbclient: SMB 1 is refused" || pass "smbclient: SMB 1 is refused"
 client plain open SMB3_11 "put ${WORK}/up.bin p.bin; ls"; check "smbclient: a tenant without encryption" says "p.bin"
+
+# ----------------------------------------------------------------------------------------------------------- Kerberos
+ticket() {
+  # $1 host, $2 share, $3 protocol, $4 commands; signs in with the ticket cache KRB5CCNAME alone
+  timeout 60 smbclient "//$1/$2" -p "${PX_SMB_PORT}" --use-kerberos=required -m "$3" -c "$4" > "${WORK}/out" 2>&1
+}
+for user in alice@A.PX.TEST mallory@A.PX.TEST bob@B.PX.TEST; do
+  KRB5CCNAME="FILE:${WORK}/cc-${user%%@*}" kinit "${user}" < "${PX_WARDEN_SMB_CLIENTS_KDC}/password" > "${WORK}/out" 2>&1 && pass "kinit ${user}" || { sed 's/^/    /' "${WORK}/out"; fail "kinit ${user}"; }
+done
+export KRB5CCNAME="FILE:${WORK}/cc-alice"
+for p in SMB2_10 SMB3_00 SMB3_11; do
+  rm -f "${WORK}/down.bin"
+  if ticket warden-a.px.test shop "${p}" "put ${WORK}/up.bin krb.bin; get krb.bin ${WORK}/down.bin; del krb.bin" && cmp -s "${WORK}/up.bin" "${WORK}/down.bin"; then pass "Kerberos ${p}: put, get, del"; else fail "Kerberos ${p}: put, get, del"; sed 's/^/    /' "${WORK}/out"; fi
+done
+ticket warden-a.px.test vault SMB3_11 "ls"; check "Kerberos: another tenant's share does not exist" says NT_STATUS_BAD_NETWORK_NAME
+ticket other-a.px.test shop SMB3_11 "ls" && fail "Kerberos: a ticket for a host without a key is refused" || pass "Kerberos: a ticket for a host without a key is refused"
+export KRB5CCNAME="FILE:${WORK}/cc-mallory"
+ticket warden-a.px.test shop SMB3_11 "ls"; check "Kerberos: a principal without a user is refused" says NT_STATUS_LOGON_FAILURE
+export KRB5CCNAME="FILE:${WORK}/cc-bob"
+ticket warden-b.px.test vault SMB3_11 "ls"; check "Kerberos: tenant B's realm opens its own share" says "v.bin"
+ticket warden-b.px.test shop SMB3_11 "ls"; check "Kerberos: and not tenant A's" says NT_STATUS_BAD_NETWORK_NAME
+unset KRB5CCNAME
 
 # --------------------------------------------------------------------------------------------------------- mount.cifs
 cifs() {

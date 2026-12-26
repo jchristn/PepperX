@@ -101,7 +101,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25) |
 | FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 library parts open) |
 | FP9 | NFS through Warden | FP7 | L | Done on branch (2026-12-25) |
-| FP10 | SMB through Warden | FP8 | L | Done on branch (2026-12-25; FP10.2b and FP10.6 open) |
+| FP10 | SMB through Warden | FP8 | L | Done on branch (2026-12-26; FP10.6 open) |
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Done on branch (2026-12-25; Windows check with FP16.4) |
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
@@ -1223,15 +1223,15 @@ Log:
 
 ### FP10. SMB through Warden
 
-Status: Done on branch (merged 2026-12-25; FP10.2b and FP10.6 open) · Depends on: FP8 · Size: L
+Status: Done on branch (merged 2026-12-25; FP10.6 open) · Depends on: FP8 · Size: L
 
 - [x] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
       on 3.0 and later.
 - [x] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
 - [x] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
       NT hash, separate from the login password; migration in all four providers.
-- [ ] FP10.2b (Waits for OpenCIFS 0.4.0; the setting exists and is refused.) Kerberos for SMB (L10) over the tenant realm registration from FP9.2a; tested with Windows joined to Samba
-      AD in Docker and with an MIT KDC.
+- [x] FP10.2b (Claude, 2026-12-26) Kerberos for SMB (L10) over the tenant realm registration from FP9.2a; tested ~~with Windows joined to Samba
+      AD in Docker and~~ with an MIT KDC. (Windows and Active Directory need people: FP16.4.)
 - [x] FP10.2c Tenant file-protocol settings for SMB (F8): enable SMB, allowed methods, encryption policy.
 - [x] FP10.3 `ClassifySmb`, scope map rows, coverage evaluation.
 - [x] FP10.4 Share names as tenant container names; node API client as in FP9.5.
@@ -1253,6 +1253,12 @@ Log:
   Newman, Warden collection: 538 of 540 assertions; the two failures expected old behavior and are corrected, not rerun.
   The review before the merge found two leaks into request history, both fixed with tests: a Kerberos keytab in Warden (FP9.2a)
   and an SMB account's password on a node (FP8.2).
+- 2026-12-26: FP10.2b. No migration. Decided: the realm of the service ticket names the tenant, and the client's principal must map to a user of that
+  same tenant, because whoever holds a realm's keytab can make a ticket that names anyone. Warden's NFS must do the same when it takes up
+  L11: `WardenNfsAuthenticator` looks at the client's realm only. A new key in the keytab does not end sessions; removing the keytab does.
+  Each Warden remembers replayed sign-ins for itself. `tests/files/warden-smb` starts an MIT KDC with a realm for each of two tenants:
+  92 of 92 checks. The kernel client was not tried with a ticket, because `cifs.upcall` runs outside the container. Open in OpenCIFS: a
+  session does not end with its ticket.
 
 ### FP11. Object-mode exports of ordinary containers
 

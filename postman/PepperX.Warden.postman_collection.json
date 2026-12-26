@@ -2855,7 +2855,7 @@
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                   "const b = pm.response.json();",
                   "pm.test(\"SMB starts off with no method\", function () { pm.expect(b.smb.enabled).to.eql(false); pm.expect(b.smb.accessKey).to.eql(false); pm.expect(b.smb.password).to.eql(false); pm.expect(b.smb.kerberos).to.eql(false); });",
-                  "pm.test(\"System limits are shown\", function () { pm.expect(b.system.allowedSmbMethods).to.be.an(\"array\"); pm.expect(b.system).to.have.property(\"smbListening\"); pm.expect(b.system.smbKerberosAvailable).to.eql(false); });"
+                  "pm.test(\"System limits are shown\", function () { pm.expect(b.system.allowedSmbMethods).to.be.an(\"array\"); pm.expect(b.system).to.have.property(\"smbListening\"); pm.expect(b.system.smbKerberosAvailable).to.eql(true); });"
                 ]
               }
             }
@@ -2910,7 +2910,7 @@
         },
         {
           "id": "a21f80bd-8016-5495-a1fa-735540397bf5",
-          "name": "Refuse Kerberos for SMB",
+          "name": "Accept Kerberos for SMB",
           "request": {
             "method": "PUT",
             "header": [
@@ -2931,7 +2931,7 @@
                 "file-protocols"
               ]
             },
-            "description": "Not available in this version.",
+            "description": "Clients with a ticket of one of the tenant's Kerberos realms may then sign in.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"smb\": {\n    \"kerberos\": true\n  }\n}",
@@ -2949,8 +2949,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });",
-                  "pm.test(\"Says Kerberos\", function () { pm.expect(pm.response.text()).to.include(\"Kerberos\"); });"
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Kerberos is on\", function () { pm.expect(pm.response.json().smb.kerberos).to.eql(true); });"
                 ]
               }
             }
@@ -3942,7 +3942,7 @@
     {
       "id": "7d94cdd9-26f2-51be-bcde-97f8551c4ea2",
       "name": "Kerberos realms",
-      "description": "A tenant's Kerberos realm: KDCs, an encrypted keytab for `nfs/` service principals, and the mapping from principals to users.",
+      "description": "A tenant's Kerberos realm: KDCs, an encrypted keytab for `nfs/` and `cifs/` service principals, and the mapping from principals to users.",
       "item": [
         {
           "id": "039ee4db-1ba7-5cb0-b522-538d6f474260",

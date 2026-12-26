@@ -195,7 +195,12 @@ All notable changes to PepperX are documented here. The format follows
   (methods and encryption policy, capped by `Files.AllowedSmbMethods`), and `PUT` and `DELETE`
   `/v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password`, in the C#, JavaScript, and Python SDKs, Postman, and the dashboard
   (Access > File protocols, a user's SMB password, and an SMB card on Connect).
-- **`WardenSmb` and `WardenSmbClients` suites**; the second runs `smbclient` and `mount.cifs` in a container with
+- **Kerberos for SMB through Warden** (FP10.2b, [docs/WARDEN_SMB.md](docs/WARDEN_SMB.md#kerberos)). A client with a ticket of a realm
+  the tenant registered signs in as the user its principal maps to. The realm of the ticket names the tenant, and a client of another
+  tenant's realm is refused. Keytabs take `cifs/` keys as well as `nfs/`. `smb.kerberos` turns it on for a tenant, and
+  `Files.AllowedSmbMethods` now allows `Kerberos` by default. In the SDKs, Postman, and the dashboard (File protocols, Connect). Tested
+  with an MIT KDC and `smbclient`, not with Windows, macOS, or Active Directory.
+- **`WardenSmb`, `WardenSmbKerberos`, and `WardenSmbClients` suites**; the last runs `smbclient`, an MIT KDC, and `mount.cifs` in a container with
   `tests/files/warden-smb`.
 - **SMB change notification for every protocol** (FP12.1). An SMB client that watches a folder hears of changes made over NFS, S3,
   REST, RESP, WebSockets, and MCP, through another share, and on another controller, so Windows Explorer shows a file added over S3

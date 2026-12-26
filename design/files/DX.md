@@ -848,7 +848,7 @@ operation (`NFS WRITE`, `SMB SET_INFO`), and the path in the resource field.
 | `dataPlane.smbProtocol.minDialect`, `maxDialect` | `PEPPERX_WARDEN_SMB_MIN_DIALECT` | `2.0.2`, `3.1.1` | The system floor; F5 |
 | `dataPlane.smbProtocol.serverName` | | from the first service host name | NetBIOS name |
 | `files.allowedNfsMethods` | `PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS` | `["MutualTls","Krb5","Krb5i","Krb5p"]` | What tenants may choose |
-| `files.allowedSmbMethods` | `PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS` | `["NtlmAccessKey","NtlmSmbPassword","Kerberos"]` | `Kerberos` is refused at start until L10 ships |
+| `files.allowedSmbMethods` | `PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS` | `["NtlmAccessKey","NtlmSmbPassword","Kerberos"]` | Without `Kerberos` the listener does not offer it to any client |
 | `files.enforceModeBits` | | false | F10 |
 | `files.serviceHostNames` | `PEPPERX_WARDEN_FILES_SERVICE_HOST_NAMES` | `[]` | Host names clients use; Kerberos keytabs are checked against them; the first is shown on Connect. Empty with NFS or SMB on is a startup warning |
 | `files.firstUid`, `files.firstGid` | | 20000, 20000 | Start of per-tenant allocation; 1000 to 4294967294 |

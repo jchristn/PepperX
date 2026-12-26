@@ -797,11 +797,11 @@
       "cardTitle": "租户 {{tenant}} 的 S3"
     },
     "fileProtocols": {
-      "summary": "租户的 NFS 和 SMB 客户端如何通过 Warden 接入。NFS 接受双向 TLS 的客户端证书、Kerberos，或两者兼用，从不接受仅使用 AUTH_SYS；SMB 接受访问密钥或 SMB 密码，从不接受来宾。"
+      "summary": "租户的 NFS 和 SMB 客户端如何通过 Warden 接入。NFS 接受双向 TLS 的客户端证书、Kerberos，或两者兼用，从不接受仅使用 AUTH_SYS；SMB 接受访问密钥、SMB 密码或 Kerberos，从不接受来宾。"
     },
     "kerberosRealms": {
       "title": "Kerberos 领域",
-      "summary": "租户的 NFS 客户端出示其票据的领域。每个领域都需要一个密钥表，其中包含客户端挂载的每个主机名的 nfs/ 服务主体。",
+      "summary": "租户的 NFS 和 SMB 客户端出示其票据的领域。每个领域都需要一个密钥表，其中包含客户端连接的每个主机名的 nfs/ 或 cifs/ 服务主体。",
       "noun": "Kerberos 领域",
       "empty": "此租户中还没有 Kerberos 领域。"
     }
@@ -924,7 +924,7 @@
     },
     "sectionHelp": {
       "scripting": "通过 RESP 使用的 Lua 脚本和函数，以及通过 REST 和 WebSocket 的脚本和函数调用；后者还需要控制器的设置 Resp.Scripting.AllowOnCommandInterface。MCP 不运行脚本。enabled 关闭时，Warden 拒绝所有脚本命令。此处所有字段立即生效。maxConcurrentPerTenant 或 maxDurationMs 为 0 表示使用控制器自身的限制。",
-      "files": "适用于所有租户的 NFS 和 SMB。allowedNfsMethods 列出租户可以开启的方式（tls、kerberos）；未列出的方式对所有租户都会被拒绝。enforceModeBits 除检查 Warden 的权限外还检查 POSIX 模式位。posixIdFirst 和 posixIdLast 是新用户和新凭据分配 POSIX ID 的范围（1000 至 2147483646）。此处的每个字段都会立即生效。allowedSmbMethods 列出租户可以开启的 SMB 登录方式（accessKey、password）。",
+      "files": "适用于所有租户的 NFS 和 SMB。allowedNfsMethods 列出租户可以开启的方式（tls、kerberos）；未列出的方式对所有租户都会被拒绝。enforceModeBits 除检查 Warden 的权限外还检查 POSIX 模式位。posixIdFirst 和 posixIdLast 是新用户和新凭据分配 POSIX ID 的范围（1000 至 2147483646）。此处的每个字段都会立即生效。allowedSmbMethods 列出租户可以开启的 SMB 登录方式（accessKey、password、kerberos）。",
       "dataPlane": "Warden 的监听器。dataPlane.nfs 是 NFS 监听器：其主机名、端口、NFS 版本、证书文件和限制需要重启才能生效；serverHostnames 立即生效。rpcBindPort 设为 0 会关闭端口映射器。dataPlane.smb 是 SMB 监听器：其端口、SMB 版本和限制需要重启才能生效；serverHostnames 立即生效。"
     },
     "notPersisted": "已应用到正在运行的服务器，但无法写入设置文件；重启后此更改会丢失。",
@@ -1550,7 +1550,7 @@
     "keytabAction": "密钥表",
     "mapsAction": "主体映射",
     "keytabTitle": "{{realm}} 的密钥表",
-    "keytabHelp": "Warden 用来接受 {{realm}} 票据的服务密钥表。它必须包含客户端挂载的每个主机名的 nfs/ 主体的 AES 密钥。它以加密方式存储，不会再次显示；只列出其条目，从不显示密钥。",
+    "keytabHelp": "Warden 用来接受 {{realm}} 票据的服务密钥表。它必须包含客户端连接的每个主机名的 nfs/ 主体（用于 NFS）或 cifs/ 主体（用于 SMB）的 AES 密钥。它以加密方式存储，不会再次显示；只列出其条目，从不显示密钥。",
     "expected": "客户端将请求的主体：",
     "keytabStored": "密钥表存储于 {{date}}。",
     "noKeytab": "未存储密钥表，因此此领域的票据会被拒绝。",
@@ -1647,12 +1647,13 @@
     "discard": "放弃 SMB 更改",
     "save": "保存 SMB 设置",
     "listenerOff": "Warden 的 SMB 监听器已关闭（dataPlane.smb.enabled），因此还没有客户端可以连接。系统管理员可以在 系统 > 设置 中开启。",
-    "needsMethod": "要开启 SMB，请先开启访问密钥或 SMB 密码。",
+    "needsMethod": "要开启 SMB，请先开启访问密钥、SMB 密码或 Kerberos。",
     "accessKeyHelp": "访问密钥是用户名，其私密密钥是密码。该凭据必须可以对请求签名。",
     "accessKeyNotAllowed": "系统不允许 SMB 使用访问密钥（files.allowedSmbMethods）。系统管理员可以在 系统 > 设置 中允许。",
     "passwordNotAllowed": "系统不允许 SMB 密码（files.allowedSmbMethods）。系统管理员可以在 系统 > 设置 中允许。",
     "kerberosHelp": "客户端出示下方某个领域的票据，该票据映射到租户的一个用户。",
-    "kerberosNotAllowed": "此版本的 Warden 尚不能接受 SMB 上的 Kerberos。",
+    "kerberosNotAllowed": "系统不允许 SMB 使用 Kerberos（files.allowedSmbMethods）。系统管理员可以在 系统 > 设置 中允许。",
+    "kerberosConnectHelp": "请先获取票据：登录到域，或运行 kinit。请使用领域密钥表中有 cifs/ 主体的主机名连接，不要使用 IP 地址。",
     "encryption": "加密（SMB 3）",
     "encryptionHelp": "SMB 2 客户端无法加密：其会话有签名，但网络上的任何人都可以读取。",
     "listener": "SMB 监听器",
@@ -1699,6 +1700,10 @@
       "signIn": {
         "means": "用户名或密码不正确、此登录方式已关闭，或者访问密钥或用户没有可读取此容器的角色。",
         "action": "请使用访问密钥及其私密密钥，或用户 ID 和 SMB 密码，而不是登录密码。"
+      },
+      "ticket": {
+        "means": "客户端没有此主机名的 Kerberos 票据。",
+        "action": "运行 kinit，然后运行 klist。请使用领域密钥表中有 cifs/ 主体的主机名。"
       },
       "dialect": {
         "means": "客户端请求了 Warden 不提供的 SMB 版本，或未加密。",

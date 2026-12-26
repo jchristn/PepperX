@@ -86,6 +86,14 @@ namespace PepperX.Warden.Server.DataPlane.Smb
 
         internal FileProtocolService Protocols { get; }
 
+        internal KerberosRealmService Kerberos { get; }
+
+        /// <summary>
+        /// The Kerberos authenticators accepted in the last minutes, over all connections. Another Warden does not see them: a replay there
+        /// signs in, but every session is signed, so without the ticket's session key it can do nothing.
+        /// </summary>
+        internal IOpenCifsKerberosReplayCache Replays { get; } = new OpenCifsKerberosInMemoryReplayCache();
+
         internal NfsNodeClient Node { get; }
 
         /// <summary>
@@ -140,6 +148,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <param name="authentication">Authentication service.</param>
         /// <param name="authorization">Authorization evaluator; its audit sink records refusals.</param>
         /// <param name="protocols">Tenant file-protocol settings.</param>
+        /// <param name="kerberos">Kerberos realms of the tenants, with their keytabs.</param>
         /// <param name="posix">POSIX ids, which own new files.</param>
         /// <param name="node">Node filesystem client that keeps node error codes.</param>
         /// <param name="state">Node client for the calls about share modes and locks, apart from <paramref name="node"/> so that they never
@@ -150,13 +159,14 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <param name="history">Request history now, or null.</param>
         /// <param name="logging">Logging, or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public WardenSmbFrontend(SmbListenerSettings settings, DatabaseDriverBase database, AuthenticationService authentication, AuthorizationEvaluator authorization, FileProtocolService protocols, PosixIdService posix, NfsNodeClient node, NfsNodeClient state, NodeEventFeed? events, AuditService? audit, AuthzVersionMonitor? monitor, Func<RequestHistoryRecorder?> history, LoggingModule? logging)
+        public WardenSmbFrontend(SmbListenerSettings settings, DatabaseDriverBase database, AuthenticationService authentication, AuthorizationEvaluator authorization, FileProtocolService protocols, KerberosRealmService kerberos, PosixIdService posix, NfsNodeClient node, NfsNodeClient state, NodeEventFeed? events, AuditService? audit, AuthzVersionMonitor? monitor, Func<RequestHistoryRecorder?> history, LoggingModule? logging)
         {
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Database = database ?? throw new ArgumentNullException(nameof(database));
             Authentication = authentication ?? throw new ArgumentNullException(nameof(authentication));
             Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
             Protocols = protocols ?? throw new ArgumentNullException(nameof(protocols));
+            Kerberos = kerberos ?? throw new ArgumentNullException(nameof(kerberos));
             _Posix = posix ?? throw new ArgumentNullException(nameof(posix));
             Node = node ?? throw new ArgumentNullException(nameof(node));
             Snapshots = new WardenSnapshotTree(Node);
@@ -310,7 +320,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <summary>
         /// A sign-in failed: it goes to the request history, as a connection that never signed in has no entry of its own.
         /// </summary>
-        internal void SignInFailed(WardenSmbConnection connection, NtlmSignIn signIn)
+        internal void SignInFailed(WardenSmbConnection connection, SmbSignIn signIn)
         {
             WardenTelemetry.RecordRequest(ProtocolEnum.Smb, WardenTelemetry.OutcomeOf(_Unauthorized));
             if (_Connections.ContainsKey(connection.InstanceId)) return;

@@ -265,7 +265,7 @@ export function toS3ProtocolSettings(data: Record<string, any>): WardenS3Protoco
 export function toFilesSettings(data: Record<string, any>): WardenFilesSettings {
   return {
     allowedNfsMethods: Array.isArray(data.allowedNfsMethods) ? data.allowedNfsMethods.map(String) : ['tls', 'kerberos'],
-    allowedSmbMethods: Array.isArray(data.allowedSmbMethods) ? data.allowedSmbMethods.map(String) : ['accessKey', 'password'],
+    allowedSmbMethods: Array.isArray(data.allowedSmbMethods) ? data.allowedSmbMethods.map(String) : ['accessKey', 'password', 'kerberos'],
     enforceModeBits: data.enforceModeBits === true,
     posixIdFirst: typeof data.posixIdFirst === 'number' ? data.posixIdFirst : 100000,
     posixIdLast: typeof data.posixIdLast === 'number' ? data.posixIdLast : 2147483646,
@@ -692,7 +692,7 @@ export class WardenKerberosPrincipalMapCollection extends WardenReadCollection<W
 export class WardenKerberosRealmCollection extends WardenCollection<WardenKerberosRealm, WardenKerberosRealmRequest> {
   /**
    * Upload the realm's service keytab (`PUT .../keytab`, sent base64-encoded). An MIT keytab of at most 1 MiB that
-   * holds an AES key of an `nfs/` principal of the realm; it replaces any earlier keytab.
+   * holds an AES key of an `nfs/` or `cifs/` principal of the realm; it replaces any earlier keytab.
    */
   uploadKeytab(realmId: string, keytab: Uint8Array | ArrayBuffer): Promise<WardenKerberosRealm> {
     const bytes = keytab instanceof Uint8Array ? keytab : new Uint8Array(keytab);

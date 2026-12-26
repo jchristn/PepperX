@@ -34,9 +34,9 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "TenantSettings", p + ": a tenant starts with NFS off; its administrator enables it with a method the system allows, never without one, and each change is audited; members read but cannot change it", _ => TenantSettingsAsync()),
                     new TestCaseDescriptor(_SuiteId, "PosixIds", p + ": users and credentials get per-tenant POSIX ids on create (a user its own group, a credential its owner's), administrators set them within range and without clashes, older records get them on first use, and concurrent allocation keeps one", _ => PosixIdsAsync()),
                     new TestCaseDescriptor(_SuiteId, "ClientCertificates", p + ": a tenant administrator registers client certificates on credentials (certificate only, pinned by thumbprint, unique in the system, not expired), renames, disables, and removes them, each audited; a system administrator's credential is out of reach; a credential's delete takes its certificates", _ => ClientCertificatesAsync()),
-                    new TestCaseDescriptor(_SuiteId, "KerberosRealms", p + ": a tenant registers a realm no other tenant has, stores a keytab with an AES nfs/ key (encrypted, never returned), maps principals explicitly or by rule, and resolution refuses unknown, disabled, and unmapped principals; each change is audited", _ => KerberosRealmsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "KerberosRealms", p + ": a tenant registers a realm no other tenant has, stores a keytab with an AES nfs/ or cifs/ key (encrypted, never returned), maps principals explicitly or by rule, and resolution refuses unknown, disabled, and unmapped principals; each change is audited", _ => KerberosRealmsAsync()),
                     new TestCaseDescriptor(_SuiteId, "SystemLimits", p + ": a method the system does not allow cannot be turned on, and one it stops allowing stops being in force without losing the tenant's choice", _ => SystemLimitsAsync()),
-                    new TestCaseDescriptor(_SuiteId, "SmbSettings", p + ": SMB starts off with encryption required; it needs a method the system allows, Kerberos is refused while Warden cannot accept it, NFS settings are untouched, and a method the system stops allowing stops being in force", _ => SmbSettingsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "SmbSettings", p + ": SMB starts off with encryption required; it needs a method the system allows, Kerberos is one of them, NFS settings are untouched, and a method the system stops allowing stops being in force", _ => SmbSettingsAsync()),
                     new TestCaseDescriptor(_SuiteId, "SmbPasswords", p + ": administrators set, replace, and remove a user's SMB password (12 to 256 characters, not the login password); it is never returned, is stored encrypted, each change is audited, and other tenants' users are out of reach", _ => SmbPasswordsAsync())
                 });
         }
@@ -239,8 +239,9 @@ namespace Test.Shared.Suites.Warden
                 string keytabPath = realms + "/" + realmId + "/keytab";
                 await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = "bm90IGEga2V5dGFi" }), 400, "garbage is refused").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(TestKeytab.Build(new TestKeytabEntry("ALPHA.TEST", "nfs/warden.alpha.test", 23, 2))) }), 400, "an RC4-only keytab is refused").ConfigureAwait(false);
-                await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(TestKeytab.Build(new TestKeytabEntry("ALPHA.TEST", "host/warden.alpha.test", 18, 2))) }), 400, "a keytab without nfs/ is refused").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(TestKeytab.Build(new TestKeytabEntry("ALPHA.TEST", "host/warden.alpha.test", 18, 2))) }), 400, "a keytab without nfs/ or cifs/ is refused").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(TestKeytab.Build(new TestKeytabEntry("BETA.TEST", "nfs/warden.beta.test", 18, 2))) }), 400, "a keytab of another realm is refused").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(TestKeytab.Build(new TestKeytabEntry("ALPHA.TEST", "cifs/warden.alpha.test", 18, 2))) }), 200, "a cifs/ keytab, for SMB").ConfigureAwait(false);
                 byte[] keytab = TestKeytab.Build(new TestKeytabEntry("ALPHA.TEST", "nfs/warden.alpha.test", 18, 3), new TestKeytabEntry("ALPHA.TEST", "nfs/warden.alpha.test", 17, 3), new TestKeytabEntry("ALPHA.TEST", "nfs/warden.alpha.test", 23, 3));
                 ManagementAnswer stored = await f.ExpectAsync(HttpMethod.Put, keytabPath, admin, Json(new { keytabBase64 = Convert.ToBase64String(keytab) }), 200, "keytab stored").ConfigureAwait(false);
                 Check.True(stored.Json.GetProperty("hasKeytab").GetBoolean(), "has a keytab");
@@ -286,7 +287,7 @@ namespace Test.Shared.Suites.Warden
 
                 Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosRealmCreated, 1).ConfigureAwait(false), "created audited");
                 Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosRealmUpdated, 2).ConfigureAwait(false), "updates audited");
-                Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosKeytabUploaded, 1).ConfigureAwait(false), "keytab upload audited");
+                Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosKeytabUploaded, 2).ConfigureAwait(false), "keytab uploads audited");
                 Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosKeytabRemoved, 1).ConfigureAwait(false), "keytab removal audited");
                 Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosPrincipalMapped, 2).ConfigureAwait(false), "mappings audited");
                 Check.Equal(1, await CountAuditAsync(f, a, AuditEventTypeEnum.KerberosPrincipalUnmapped, 1).ConfigureAwait(false), "unmapping audited");
@@ -316,12 +317,17 @@ namespace Test.Shared.Suites.Warden
                 ManagementAnswer initial = await f.ExpectAsync(HttpMethod.Get, path, admin, null, 200, "read").ConfigureAwait(false);
                 Check.False(initial.Json.GetProperty("smb").GetProperty("enabled").GetBoolean(), "SMB starts off");
                 Check.Equal("required", initial.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption starts required");
-                Check.Equal(2, initial.Json.GetProperty("system").GetProperty("allowedSmbMethods").GetArrayLength(), "access keys and SMB passwords are allowed");
-                Check.False(initial.Json.GetProperty("system").GetProperty("smbKerberosAvailable").GetBoolean(), "Kerberos is not available");
+                Check.Equal(3, initial.Json.GetProperty("system").GetProperty("allowedSmbMethods").GetArrayLength(), "access keys, SMB passwords, and Kerberos are allowed");
+                Check.True(initial.Json.GetProperty("system").GetProperty("smbKerberosAvailable").GetBoolean(), "Kerberos is available");
 
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true}}", 400, "SMB cannot be enabled without a method").ConfigureAwait(false);
-                ManagementAnswer kerberos = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"kerberos\":true}}", 400, "Kerberos cannot be turned on").ConfigureAwait(false);
-                Check.True(kerberos.Text.Contains("Kerberos over SMB", StringComparison.Ordinal), "the refusal says why: " + kerberos.Text);
+                f.Settings.Files.AllowedSmbMethods = new List<SmbAuthMethodEnum> { SmbAuthMethodEnum.AccessKey, SmbAuthMethodEnum.Password };
+                ManagementAnswer kerberos = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"kerberos\":true}}", 400, "Kerberos cannot be turned on when the system does not allow it").ConfigureAwait(false);
+                Check.True(kerberos.Text.Contains("Kerberos", StringComparison.OrdinalIgnoreCase), "the refusal says why: " + kerberos.Text);
+                f.Settings.Files.AllowedSmbMethods = new List<SmbAuthMethodEnum> { SmbAuthMethodEnum.AccessKey, SmbAuthMethodEnum.Password, SmbAuthMethodEnum.Kerberos };
+                ManagementAnswer tickets = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"kerberos\":true}}", 200, "Kerberos alone is enough").ConfigureAwait(false);
+                Check.True(tickets.Json.GetProperty("smb").GetProperty("kerberos").GetBoolean(), "Kerberos is on");
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":false,\"kerberos\":false}}", 200, "and off again").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"encryption\":\"maybe\"}}", 400, "an unknown encryption policy").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"nfs\":{\"enabled\":true,\"tls\":\"allowed\"}}", 200, "NFS").ConfigureAwait(false);
                 ManagementAnswer on = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"accessKey\":true,\"encryption\":\"preferred\"}}", 200, "SMB with access keys").ConfigureAwait(false);
@@ -335,7 +341,7 @@ namespace Test.Shared.Suites.Warden
                 Check.False((await f.Server.FileProtocols.SmbInForceAsync(a).ConfigureAwait(false)).Enabled, "off when the system stops allowing its only method");
                 ManagementAnswer kept = await f.ExpectAsync(HttpMethod.Get, path, admin, null, 200, "read").ConfigureAwait(false);
                 Check.True(kept.Json.GetProperty("smb").GetProperty("accessKey").GetBoolean(), "the tenant's choice is kept");
-                Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.FileProtocolsUpdated, 2).ConfigureAwait(false), "both changes are audited");
+                Check.Equal(4, await CountAuditAsync(f, a, AuditEventTypeEnum.FileProtocolsUpdated, 4).ConfigureAwait(false), "all four changes are audited");
             }
         }
 

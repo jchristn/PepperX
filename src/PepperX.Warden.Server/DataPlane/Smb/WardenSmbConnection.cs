@@ -21,7 +21,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     /// every request on it. The first sign-in ties the connection to its tenant; a sign-in to another tenant on it is refused.
     /// Thread-safe.
     /// </summary>
-    internal sealed class WardenSmbConnection : IOpenCifsCredentialResolver
+    internal sealed partial class WardenSmbConnection : IOpenCifsCredentialResolver, IOpenCifsKerberosAcceptor
     {
         /// <summary>
         /// How long a principal and its permissions are used before they are read again, when no change is announced.
@@ -128,7 +128,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private readonly ConcurrentDictionary<string, WardenSmbOpen> _Opens = new ConcurrentDictionary<string, WardenSmbOpen>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, WardenSmbOpen> _Unrecorded = new ConcurrentDictionary<string, WardenSmbOpen>(StringComparer.Ordinal);
         private readonly object _SignInLock = new object();
-        private readonly List<NtlmSignIn> _Pending = new List<NtlmSignIn>();
+        private readonly List<SmbSignIn> _Pending = new List<SmbSignIn>();
         private readonly Dictionary<string, FrontendContainer> _Containers = new Dictionary<string, FrontendContainer>(StringComparer.Ordinal);
         private readonly Dictionary<string, FrontendContainer> _Shares = new Dictionary<string, FrontendContainer>(StringComparer.OrdinalIgnoreCase);
         // By the containers' names on the nodes.
@@ -158,6 +158,13 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             ArgumentNullException.ThrowIfNull(options);
             options.CredentialResolver = this;
+            // Offered to every client that connects, whose tenant nobody knows yet; a client without a ticket goes on with NTLM.
+            if (_Frontend.Protocols.Limits.AllowedSmbMethods.Contains(SmbAuthMethodEnum.Kerberos))
+            {
+                options.KerberosAcceptor = this;
+                options.KerberosReplayCache = _Frontend.Replays;
+            }
+
             options.InstanceId = InstanceId;
             options.SharedStateStore = new WardenSmbConnectionStore(_Frontend.State, this);
             options.DiagnosticLogger = OnDiagnostic;
@@ -168,7 +175,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             {
                 AuthenticatedSessionCallback = OnAuthenticated,
                 CreateCallback = OnCreate,
-                SetInfoCallback = OnSetInfo,
+                SetInfoCallback = OnSetInfo
             };
             OpenCifsServerHost host = new OpenCifsServerHost(options, new OpenCifsServerSharedState(options));
             // A host without shares would serve a local folder under Options.ShareName. This one is never reachable.
@@ -203,7 +210,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             ArgumentNullException.ThrowIfNull(request);
             RequestContext context = NewContext("SESSION_SETUP", null);
             int epoch = _Frontend.Epoch;
-            NtlmSignIn signIn = await _Frontend.Authentication.BeginNtlmAsync(request.UserName, context, cancellationToken).ConfigureAwait(false);
+            SmbSignIn signIn = await _Frontend.Authentication.BeginNtlmAsync(request.UserName, context, cancellationToken).ConfigureAwait(false);
             lock (_SignInLock) _Pending.Add(signIn);
             if (signIn.Refusal != null || signIn.NtHash == null || context.TenantId == null) return null;
 
@@ -212,8 +219,15 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             if (signIn.Refusal == null && TenantId != null && !String.Equals(TenantId, context.TenantId, StringComparison.Ordinal)) signIn.Refusal = _OtherTenant;
             if (signIn.Refusal != null) return null;
 
+            WardenSmbSession session = await ExpectAsync(signIn, context.TenantId, settings, epoch, cancellationToken).ConfigureAwait(false);
+            return OpenCifsServerCredential.FromNtHash(signIn.NtHash, session.Key);
+        }
+
+        // A session that begins once OpenCIFS has checked the client, with the shares of its tenant.
+        private async Task<WardenSmbSession> ExpectAsync(SmbSignIn signIn, string tenantId, SmbTenantSettings settings, int epoch, CancellationToken token)
+        {
             WardenSmbSession session = new WardenSmbSession(signIn, settings, epoch);
-            List<FrontendContainer> containers = await _Frontend.ContainersAsync(context.TenantId, cancellationToken).ConfigureAwait(false);
+            List<FrontendContainer> containers = await _Frontend.ContainersAsync(tenantId, token).ConfigureAwait(false);
             lock (_SignInLock)
             {
                 if (TenantId == null)
@@ -223,7 +237,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             }
 
             _ByKey[session.Key] = session;
-            return OpenCifsServerCredential.FromNtHash(signIn.NtHash, session.Key);
+            return session;
         }
 
         /// <summary>
@@ -469,7 +483,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private static string? PolicyRefusal(SmbTenantSettings settings, SmbAuthMethodEnum method)
         {
             if (!settings.Enabled) return "the tenant does not offer SMB";
-            if (!settings.Accepts(method)) return "the tenant does not accept " + (method == SmbAuthMethodEnum.Password ? "SMB passwords" : "access keys") + " for SMB";
+            if (!settings.Accepts(method)) return "the tenant does not accept " + (method == SmbAuthMethodEnum.Kerberos ? "Kerberos" : method == SmbAuthMethodEnum.Password ? "SMB passwords" : "access keys") + " for SMB";
             return null;
         }
 
@@ -500,10 +514,13 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             {
                 if (session.Ended != null || IsFresh(session)) return;
                 int epoch = _Frontend.Epoch;
-                AuthenticationContext? now = await _Frontend.Authentication.RecheckNtlmAsync(session.SignIn, token).ConfigureAwait(false);
+                bool kerberos = session.SignIn.Method == SmbAuthMethodEnum.Kerberos;
+                AuthenticationContext? now = kerberos
+                    ? await RecheckKerberosAsync(session.SignIn, token).ConfigureAwait(false)
+                    : await _Frontend.Authentication.RecheckNtlmAsync(session.SignIn, token).ConfigureAwait(false);
                 if (now == null)
                 {
-                    End(session, "its credential, user, or tenant is no longer active, or its secret changed");
+                    End(session, kerberos ? "its realm, user, or tenant is no longer active, or its principal maps to another user" : "its credential, user, or tenant is no longer active, or its secret changed");
                     return;
                 }
 
@@ -553,7 +570,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 _Pending.Remove(session.SignIn);
             }
 
-            _Frontend.Authentication.CompleteNtlm(session.SignIn);
+            _Frontend.Authentication.CompleteSmb(session.SignIn);
             session.Authentication = session.SignIn.Context.Authentication;
         }
 
@@ -659,10 +676,10 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         // A session that signs in again keeps the identity it has, whoever signed in; OpenCIFS calls no callback for it.
         private void OnSignedInAgain(string message)
         {
-            NtlmSignIn? again = null;
+            SmbSignIn? again = null;
             lock (_SignInLock)
             {
-                foreach (NtlmSignIn pending in _Pending)
+                foreach (SmbSignIn pending in _Pending)
                 {
                     if (message.Contains("\\" + pending.UserName + "'; the session keeps", StringComparison.Ordinal)) again = pending;
                 }
@@ -676,21 +693,27 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 if (ReferenceEquals(pair.Value.SignIn, again)) _ByKey.TryRemove(pair.Key, out _);
             }
 
-            _Frontend.Authentication.CompleteNtlm(again);
+            _Frontend.Authentication.CompleteSmb(again);
         }
 
-        // OpenCIFS reports a failed sign-in only as a diagnostic line. The NTLM ones contain the marker; WardenSmbSuite fails when
+        // OpenCIFS reports a failed sign-in only as a diagnostic line. They contain the marker; WardenSmbSuite fails when
         // a new OpenCIFS words them another way.
         private void OnDiagnostic(string message)
         {
             _Frontend.LogDebug(message);
             if (message != null && message.Contains(_AgainMarker, StringComparison.OrdinalIgnoreCase)) OnSignedInAgain(message);
             if (message == null || message.IndexOf(_FailureMarker, StringComparison.OrdinalIgnoreCase) < 0) return;
-            NtlmSignIn? failed = null;
+            if (message.Contains(_KerberosFailure, StringComparison.OrdinalIgnoreCase))
+            {
+                OnKerberosFailed(message);
+                return;
+            }
+
+            SmbSignIn? failed = null;
             lock (_SignInLock)
             {
                 // The line ends with the user name, where it has one; else the newest sign-in is the one that failed.
-                foreach (NtlmSignIn pending in _Pending)
+                foreach (SmbSignIn pending in _Pending)
                 {
                     if (message.EndsWith("\\" + pending.UserName + "'.", StringComparison.Ordinal)) failed = pending;
                 }
@@ -700,15 +723,15 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             }
 
             if (failed != null) _ = FailAsync(failed, null);
-            else _ = FailAsync(new NtlmSignIn(NewContext("SESSION_SETUP", null)) { Refusal = "malformed, anonymous, or incomplete sign-in" }, null);
+            else _ = FailAsync(new SmbSignIn(NewContext("SESSION_SETUP", null)) { Refusal = "malformed, anonymous, or incomplete sign-in" }, null);
         }
 
-        private async Task FailAsync(NtlmSignIn signIn, string? reason)
+        private async Task FailAsync(SmbSignIn signIn, string? reason)
         {
             try
             {
                 Interlocked.Increment(ref _Denials);
-                await _Frontend.Authentication.FailNtlmAsync(signIn, reason, CancellationToken.None).ConfigureAwait(false);
+                await _Frontend.Authentication.FailSmbAsync(signIn, reason, CancellationToken.None).ConfigureAwait(false);
                 _Frontend.SignInFailed(this, signIn);
                 _Frontend.LogInfo("SMB sign-in from " + (signIn.Context.SourceIp ?? "unknown") + " refused: " + (signIn.Refusal ?? reason ?? "wrong password"));
             }

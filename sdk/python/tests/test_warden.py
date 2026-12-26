@@ -685,8 +685,8 @@ SMB_PROTOCOLS: dict[str, Any] = {
     "smb": {"enabled": True, "accessKey": True, "password": False, "kerberos": False, "encryption": "preferred"},
     "system": {
         "smbListening": True,
-        "allowedSmbMethods": ["accessKey", "password"],
-        "smbKerberosAvailable": False,
+        "allowedSmbMethods": ["accessKey", "password", "kerberos"],
+        "smbKerberosAvailable": True,
         "smbHostnames": ["files.example"],
         "smbPort": 445,
         "smbMinDialect": "2.0.2",
@@ -700,7 +700,8 @@ def test_smb_file_protocols() -> None:
     assert settings.smb.enabled and settings.smb.access_key and not settings.smb.password
     assert settings.smb.encryption == WardenSmbEncryption.PREFERRED
     assert settings.system is not None and settings.system.smb_listening and settings.system.smb_port == 445
-    assert settings.system.allowed_smb_methods == [WardenSmbAuthMethod.ACCESS_KEY, WardenSmbAuthMethod.PASSWORD]
+    assert settings.system.allowed_smb_methods == [WardenSmbAuthMethod.ACCESS_KEY, WardenSmbAuthMethod.PASSWORD, WardenSmbAuthMethod.KERBEROS]
+    assert settings.system.smb_kerberos_available
     assert settings.system.smb_min_dialect == "2.0.2" and settings.system.smb_hostnames == ["files.example"]
     change = WardenSmbTenantSettingsRequest(password=True, encryption=WardenSmbEncryption.REQUIRED)
     client.tenant("ten_a").file_protocols.update(WardenTenantFileProtocolsRequest(smb=change))

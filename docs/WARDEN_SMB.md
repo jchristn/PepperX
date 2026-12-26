@@ -12,6 +12,7 @@ and each tenant (`smb.enabled`, the tenant administrator).
 
 - [Turn it on](#turn-it-on)
 - [Signing in](#signing-in)
+- [Kerberos](#kerberos)
 - [Signing and encryption](#signing-and-encryption)
 - [Connecting](#connecting)
 - [Shares and tenants](#shares-and-tenants)
@@ -59,9 +60,9 @@ and each tenant (`smb.enabled`, the tenant administrator).
 |---|---|---|---|
 | Access key | `smb.accessKey` | The access key | The secret key. The credential's mode must be `SignedRequest` or `Hybrid` |
 | SMB password | `smb.password` | The user's ID (`usr_...`) | The user's SMB password |
-| Kerberos | `smb.kerberos` | | Not available: it needs OpenCIFS 0.4.0, and turning it on is refused |
+| Kerberos | `smb.kerberos` | | None: the client presents a ticket ([Kerberos](#kerberos)) |
 
-Both methods use NTLMv2. Guests, anonymous sessions, and SMB 1 are always refused.
+Access keys and SMB passwords use NTLMv2. Guests, anonymous sessions, and SMB 1 are always refused.
 
 An SMB password is separate from the login password and must differ from it, because SMB needs a reusable hash of it.
 Warden keeps the NT hash, encrypted with `auth.secretEncryptionKey`, and never returns it. It has 12 to 256 characters.
@@ -69,6 +70,45 @@ For an access key the hash is computed from the stored secret at each sign-in an
 
 A session ends when its credential or user is disabled, its secret or SMB password changes, or the tenant turns SMB or the
 method off, or changes the encryption policy.
+
+## Kerberos
+
+A user with a ticket of the tenant's realm (Active Directory, Samba, or an MIT KDC) signs in without a password of Warden's.
+
+1. In the realm, make a service principal `cifs/<host>` for every name clients connect to, with an AES key, and export it to a keytab.
+   With an MIT KDC:
+
+   ```bash
+   kadmin.local -q "addprinc -randkey cifs/warden.example.com@CORP.EXAMPLE"
+   kadmin.local -q "ktadd -k warden.keytab cifs/warden.example.com@CORP.EXAMPLE"
+   ```
+
+   In Active Directory, set the name on an account of its own (`setspn -S cifs/warden.example.com svc-warden`), allow it AES
+   encryption, and export the keytab with `ktpass`.
+2. As the tenant administrator, register the realm, upload the keytab, and map principals to users, on **Access > File protocols** or
+   with [the API](WARDEN_REST_API.md#file-protocols). A keytab may hold `nfs/` keys too.
+3. Turn `smb.kerberos` on.
+4. Connect by that host name, not by an address. A Windows PC in the domain needs only `net use Z: \\warden.example.com\shop`. Elsewhere run
+   `kinit alice@CORP.EXAMPLE` first:
+
+   | Client | Command |
+   |---|---|
+   | macOS | `open 'smb://warden.example.com/shop'` |
+   | Linux | `sudo mount -t cifs -o sec=krb5,cruid=$(id -u),uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //warden.example.com/shop /mnt/shop` (needs `cifs.upcall`, from `cifs-utils`, and `keyutils`) |
+   | smbclient | `smbclient //warden.example.com/shop --use-kerberos=required --client-protection=encrypt` |
+
+- **The realm of the ticket names the tenant.** The client's principal must map to a user of that same tenant, also when it comes from
+  another realm the first one trusts. That other realm has to be registered by the tenant too.
+- **Kerberos signs in a user,** with the user's roles, never a credential.
+- Tickets with AES keys are accepted. RC4 and DES are not; such keys in a keytab are ignored.
+- The clocks of the client, the KDC, and Warden must agree within five minutes.
+- A session ends when the user, the mapping, the realm, or its keytab goes or is disabled. Replacing a keytab with a new key does not end
+  sessions, but clients need a new ticket for the next one. A session may outlast its ticket.
+- A ticket Warden has no key for is answered `SEC_E_NO_CREDENTIALS`, any other refused one `STATUS_LOGON_FAILURE`. The reason is in
+  the audit log.
+- A sign-in sent twice to one Warden is refused. Several Wardens do not share what they have seen. A sign-in copied to another one
+  is accepted there, but gives nothing: every session is signed with a key that only the ticket's owner has.
+- Without `kerberos` in `files.allowedSmbMethods` the listener does not offer it to clients.
 
 ## Signing and encryption
 
@@ -177,7 +217,7 @@ credential may read the container. Warden learns of them from the nodes' object 
 
 - Refused sign-ins, tree connects, and operations are audited with `protocol` `Smb`, as are setting and removing an SMB password
   (`SmbPasswordSet`, `SmbPasswordRemoved`).
-- The first use of a credential in each `audit.credentialUsedIntervalSeconds` is audited. A sign-in with an SMB password is
+- The first use of a credential in each `audit.credentialUsedIntervalSeconds` is audited. A sign-in with an SMB password or by Kerberos is
   not audited, but shows in request history.
 - Request history has one entry per connection, with its operations and denials.
 - Metrics use `protocol="smb"`: `warden_requests_total` by outcome, `warden_file_operation_duration_seconds` by operation and
@@ -208,7 +248,7 @@ Settings are under `dataPlane.smb` in `warden.json` and take effect at the next 
 | `previousVersions` | | true: offer snapshots as previous versions |
 
 `files.allowedSmbMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS`, Live) caps the methods tenants may turn on:
-`accessKey` and `password` by default. Removing one refuses it for every tenant.
+`accessKey`, `password`, and `kerberos` by default. Removing one refuses it for every tenant.
 
 Warden sends its SMB calls to one node until that one cannot be reached, because a file's buffered writes and their commit must meet on
 the same node. `backend.nodeHostname` therefore has to resolve to the nodes' own addresses. Where it names a load balancer in
@@ -217,11 +257,12 @@ front of several nodes, list the nodes in `backend.nodes` instead.
 ## Known gaps
 
 - **No durable handles.** A client that loses its connection opens its files again.
-- **Kerberos** needs OpenCIFS 0.4.0.
+- **Kerberos sessions do not end with their ticket.** OpenCIFS has no session expiry.
+- **Kerberos has not been tried with Windows, macOS, or Active Directory,** only with an MIT KDC and `smbclient`.
 - **No PROXY protocol.** Behind a TCP load balancer the audit shows the balancer's address.
 - **Volume size** is a constant, not the space left.
 
 ## Testing
 
-`WardenSmb` runs in process with the OpenCIFS client. [`tests/files/warden-smb`](../tests/files/warden-smb/README.md) runs
-`smbclient` and the Linux kernel client in a container.
+`WardenSmb` and `WardenSmbKerberos` run in process with the OpenCIFS client. [`tests/files/warden-smb`](../tests/files/warden-smb/README.md) runs
+`smbclient` and the Linux kernel client in a container, and `smbclient` with tickets of an MIT KDC.

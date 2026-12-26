@@ -720,7 +720,7 @@ export interface WardenSmbTenantSettings {
   accessKey: boolean;
   /** User ID as the user name, SMB password as the password. */
   password: boolean;
-  /** Refused by Warden while `system.smbKerberosAvailable` is false. */
+  /** A Kerberos ticket. A Warden whose `system.smbKerberosAvailable` is false refuses to turn it on. */
   kerberos: boolean;
   /** Default `required`. */
   encryption: WardenSmbEncryption;

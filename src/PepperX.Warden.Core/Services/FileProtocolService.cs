@@ -223,7 +223,7 @@ namespace PepperX.Warden.Core.Services
 
             if (next.Enabled && next.Methods.Count == 0)
             {
-                throw new IdentityRuleException(IdentityRuleEnum.Invalid, "SMB needs a sign-in method: turn on accessKey or password. Guest and anonymous sessions are never accepted.");
+                throw new IdentityRuleException(IdentityRuleEnum.Invalid, "SMB needs a sign-in method: turn on accessKey, password, or kerberos. Guest and anonymous sessions are never accepted.");
             }
         }
 

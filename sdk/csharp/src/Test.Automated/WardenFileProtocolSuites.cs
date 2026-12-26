@@ -36,7 +36,7 @@ namespace PepperX.Sdk.Test.Automated
         private const int KeyVersion = 3;
         private const int Aes256 = 18;
 
-        private const string FileProtocolsJson = "{\"tenantId\":\"ten_1\",\"nfs\":{\"enabled\":true,\"tls\":\"allowed\",\"kerberos\":\"required\",\"kerberosMinimumFlavor\":\"krb5i\",\"kerberosFlavors\":[\"krb5i\",\"krb5p\"]},\"smb\":{\"enabled\":true,\"accessKey\":true,\"password\":false,\"kerberos\":false,\"encryption\":\"preferred\"},\"system\":{\"smbListening\":true,\"allowedSmbMethods\":[\"accessKey\",\"password\"],\"smbKerberosAvailable\":false,\"smbHostnames\":[\"files.example.com\"],\"smbPort\":445,\"smbMinDialect\":\"2.0.2\",\"nfsListening\":true,\"allowedNfsMethods\":[\"tls\",\"kerberos\"],\"nfsHostnames\":[\"nfs.example.com\"],\"nfsPort\":2049},\"createdUtc\":\"2026-01-02T03:04:05Z\",\"lastUpdateUtc\":\"2026-01-03T03:04:05Z\"}";
+        private const string FileProtocolsJson = "{\"tenantId\":\"ten_1\",\"nfs\":{\"enabled\":true,\"tls\":\"allowed\",\"kerberos\":\"required\",\"kerberosMinimumFlavor\":\"krb5i\",\"kerberosFlavors\":[\"krb5i\",\"krb5p\"]},\"smb\":{\"enabled\":true,\"accessKey\":true,\"password\":false,\"kerberos\":false,\"encryption\":\"preferred\"},\"system\":{\"smbListening\":true,\"allowedSmbMethods\":[\"accessKey\",\"password\",\"kerberos\"],\"smbKerberosAvailable\":true,\"smbHostnames\":[\"files.example.com\"],\"smbPort\":445,\"smbMinDialect\":\"2.0.2\",\"nfsListening\":true,\"allowedNfsMethods\":[\"tls\",\"kerberos\"],\"nfsHostnames\":[\"nfs.example.com\"],\"nfsPort\":2049},\"createdUtc\":\"2026-01-02T03:04:05Z\",\"lastUpdateUtc\":\"2026-01-03T03:04:05Z\"}";
 
         private const string CertificateJson = "{\"id\":\"ccr_1\",\"tenantId\":\"ten_1\",\"credentialId\":\"cred 1\",\"userId\":\"usr_1\",\"name\":\"laptop\",\"thumbprint\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"subject\":\"CN=laptop\",\"issuer\":\"CN=ca\",\"serialNumber\":\"01AF\",\"notBeforeUtc\":\"2026-01-01T00:00:00Z\",\"notAfterUtc\":\"2027-01-01T00:00:00Z\",\"certificatePem\":\"-----BEGIN CERTIFICATE-----\\nMIIB\\n-----END CERTIFICATE-----\\n\",\"active\":true,\"lastUsedUtc\":null,\"createdUtc\":\"2026-01-02T00:00:00Z\",\"lastUpdateUtc\":\"2026-01-02T00:00:00Z\"}";
 
@@ -146,8 +146,8 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.AssertEqual(NfsPort, settings.System.NfsPort, "port");
                 SdkSuites.Assert(settings.Smb.Enabled && settings.Smb.AccessKey && !settings.Smb.Password && !settings.Smb.Kerberos, "smb methods");
                 SdkSuites.AssertEqual(WardenSmbEncryptionEnum.Preferred, settings.Smb.Encryption, "smb encryption");
-                SdkSuites.Assert(settings.System.SmbListening && !settings.System.SmbKerberosAvailable, "smb listening");
-                SdkSuites.AssertEqual("AccessKey,Password", String.Join(",", settings.System.AllowedSmbMethods), "allowed smb methods");
+                SdkSuites.Assert(settings.System.SmbListening && settings.System.SmbKerberosAvailable, "smb listening, with Kerberos");
+                SdkSuites.AssertEqual("AccessKey,Password,Kerberos", String.Join(",", settings.System.AllowedSmbMethods), "allowed smb methods");
                 SdkSuites.AssertEqual("files.example.com", String.Join(",", settings.System.SmbHostnames), "smb host names");
                 SdkSuites.AssertEqual(445, settings.System.SmbPort, "smb port");
                 SdkSuites.AssertEqual("2.0.2", settings.System.SmbMinDialect, "smb lowest dialect");
