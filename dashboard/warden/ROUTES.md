@@ -145,3 +145,27 @@ and the language globe; the server address is what gives way (it ellipsizes, wit
 nothing overlaps at 768 px. The sidebar has four groups (Start, Data, Govern, System) and thirteen entries, and hides what the role
 cannot use (see "Navigation" above): a viewer never sees Tenants, Setup, or Controller, and only global admins see
 Cluster, Storage, the Tenants, Accounts, Administrators, Proxy, Settings, Clients, and Controller settings tabs and the PepperX view of Capacity.
+
+## File protocols: what existed before FP15, and what FP15 builds
+
+Read against `design/files/UX.md`. "Existed" means built by FP6, FP9, FP10, or FP11 and kept as it was.
+
+| UX.md section | Before FP15 | FP15 |
+|---|---|---|
+| Access > File protocols (methods, minimums, owner and group IDs) | Existed | None |
+| Access > Kerberos (realms, keytabs, principals) | Existed, as a part of File protocols | None |
+| Client certificates (register, list, remove) | Existed, in a dialog on Credentials | None |
+| SMB password (set, reset, clear) | Existed, in a dialog on Users and on Connect | None |
+| Data > Connect: NFS (TLS certificate, Kerberos) | Existed; the container was typed; no way to make the certificate | Pick the container; add the `openssl` command and a link to register the certificate |
+| Data > Connect: SMB (each kind of credential) | Existed; the container was typed | Pick the container |
+| Data > Shares: what the tenant offers over NFS and SMB | Missing | Build |
+| Data > Containers: create dialog, Files section | Missing | Build |
+| Data > Containers: one container's Files tab | Missing | Build; each control follows the caller's permissions |
+| Data > Containers: File access per container | Missing; UX.md marks it Proposed and no server route exists | Not built |
+| Activity > Audit: protocol and file events | Existed | None |
+| System > Settings: NFS and SMB sections | Existed | None |
+| System > Settings: a node behind Warden that serves NFS or SMB itself | Missing | Build the warning |
+
+Kerberos and client certificates stay where the product has them, and Connect stays one page with a card per protocol,
+where UX.md draws separate tabs. `GET .../file-protocols/connect`, which UX.md asks for, does not exist: the page reads
+`GET /v1.0/tenants/{t}/file-protocols`, which holds what the commands need.
