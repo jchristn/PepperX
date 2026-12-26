@@ -210,6 +210,36 @@ namespace Test.Shared.Suites
                         }, ct).ConfigureAwait(false);
                     }),
 
+                    // FP26: fails. The replaced file is another object, so nothing keeps it while the record of the new one is queued, and a
+                    // rebuild in that time finds neither.
+                    Case("RebuildBeforeReplaceRecord", "FP26: files saved under another name and renamed over the old ones come back with the content before or after that, and the old ones do not come back later", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            Dictionary<string, string> before = new Dictionary<string, string> { { "whole", "whole before" }, { "edited", "EDITed before" } };
+                            Dictionary<string, string> after = new Dictionary<string, string> { { "whole", "whole after" }, { "edited", "edited after" } };
+                            foreach (string key in before.Keys) await UnifiedStorageSuite.WriteAsync(stack, c, key, key + " before", ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "edited", 0, "EDIT", null, ct).ConfigureAwait(false);
+                            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                            await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+
+                            foreach (string key in before.Keys)
+                            {
+                                await UnifiedStorageSuite.WriteRangeAsync(stack, c, key + ".tmp", 0, after[key], null, ct).ConfigureAwait(false);
+                                await stack.Namespace.RenameAsync(c, key + ".tmp", key, true, ct).ConfigureAwait(false);
+                            }
+                            for (int i = 0; i < 2; i++) await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                            await ExpectAfterLossAsync(root, cid, before, new string[] { "whole.tmp", "edited.tmp" }, "while the records are queued", ct).ConfigureAwait(false);
+
+                            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                            await ExpectAfterLossAsync(root, cid, after, new string[] { "whole.tmp", "edited.tmp" }, "once the records are written", ct).ConfigureAwait(false);
+                            for (int i = 0; i < 2; i++) await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                            Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM extents e WHERE state IN ('Retained', 'Piece', 'Deleting') AND NOT EXISTS (SELECT 1 FROM content_pieces p WHERE p.extent_id = e.id);", ct).ConfigureAwait(false)), "the replaced files are destroyed then");
+                        }, ct).ConfigureAwait(false);
+                    }),
+
                     Case("MarkFollowsRecord", "FP26: the file under a piece list is marked as replaced once the record that replaces it is in storage", async ct =>
                     {
                         await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
