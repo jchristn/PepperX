@@ -16,8 +16,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
 
     /// <summary>
     /// Authenticates NFS calls through Warden (FP9.1, FP9.2, FP9.2a; F7). A call is from the credential its TLS client
-    /// certificate is registered on, or, over RPCSEC_GSS, from the user its Kerberos principal maps to in a realm a tenant
-    /// registered. AUTH_SYS ids are never an identity. The tenant's file-protocol settings then decide: NFS must be on, the
+    /// certificate is registered on, or, over RPCSEC_GSS, from the user its Kerberos principal maps to in the tenant that
+    /// registered the realm of its ticket. AUTH_SYS ids are never an identity. The tenant's file-protocol settings then decide: NFS must be on, the
     /// method allowed, a required method used (both required: Kerberos inside a TLS connection whose certificate is
     /// registered in the same tenant), and the Kerberos flavor at least the tenant's minimum. Results are cached per presented
     /// identity until <see cref="CacheTtl"/> passes or any authorization change is seen, so one refusal is audited once per
@@ -39,11 +39,6 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// Message of the refusal of a call that presents no identity Warden accepts.
         /// </summary>
         public const string NoIdentityMessage = "AUTH_SYS alone is not accepted through Warden; mount over RPC-with-TLS with a client certificate registered on a credential, or with Kerberos (sec=krb5, krb5i, or krb5p).";
-
-        /// <summary>
-        /// Resolves the client's address behind a PROXY-protocol relay, or null to use the connection's.
-        /// </summary>
-        public Func<IPEndPoint?, IPAddress?>? ClientAddressResolver { get; set; } = null;
 
         private const string _Header = "[WardenNfs] ";
         private readonly DatabaseDriverBase _Database;
@@ -94,9 +89,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             if (caller == null) throw new UnauthorizedAccessException(NoIdentityMessage);
             string? thumbprint = caller.ClientCertificate != null ? ClientCertificateService.Thumbprint(caller.ClientCertificate) : null;
             bool gss = caller.AuthFlavor == NfsAuthFlavor.RpcSecGss && !String.IsNullOrEmpty(caller.GssPrincipal);
-            string key = gss
-                ? "k:" + caller.GssPrincipal + "|" + (caller.GssService?.ToString() ?? "none") + "|" + (thumbprint ?? "-")
-                : thumbprint != null ? "c:" + thumbprint : "a:" + (ClientOf(caller)?.ToString() ?? "unknown");
+            string key = gss ? KerberosKey(caller, thumbprint) : thumbprint != null ? "c:" + thumbprint : "a:" + (ClientOf(caller)?.ToString() ?? "unknown");
             long now = Environment.TickCount64;
             WardenNfsPrincipalEntry? cached;
             if (!_Cache.TryGetValue(key, out cached) || cached.ExpiresMs <= now)
@@ -154,12 +147,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 method = NfsAuthMethodEnum.Kerberos;
                 flavor = FlavorOf(caller.GssService);
                 if (_Kerberos == null) return Refuse(context, key, "Kerberos is not served by this Warden", expires, true);
-                string presented = caller.GssPrincipal!;
-                int at = presented.LastIndexOf('@');
-                string name = at > 0 ? presented.Substring(0, at) : presented;
-                string realm = at > 0 ? presented.Substring(at + 1) : String.Empty;
-                KerberosResolution resolution = await _Kerberos.ResolveAsync(realm, name, token).ConfigureAwait(false);
-                outcome = await _Authentication.AuthenticateKerberosAsync(presented, resolution, context, token).ConfigureAwait(false);
+                string service = caller.GssServicePrincipal ?? String.Empty;
+                KerberosResolution resolution = await _Kerberos.ResolveTicketAsync(caller.GssRealm ?? String.Empty, caller.GssPrincipalName ?? String.Empty, service.Substring(service.LastIndexOf('@') + 1), token).ConfigureAwait(false);
+                outcome = await _Authentication.AuthenticateKerberosAsync(caller.GssPrincipal, resolution, context, token).ConfigureAwait(false);
             }
             else
             {
@@ -196,6 +186,15 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             WardenNfsPrincipal principal = new WardenNfsPrincipal(key, tenantId, auth, method, ids.Uid, ids.Gid);
             _Logging?.Debug(_Header + "authenticated " + principal.Display + " of tenant " + tenantId + " by " + method + " from " + (context.SourceIp ?? "unknown"));
             return new WardenNfsPrincipalEntry(principal, null, expires);
+        }
+
+        // A cached identity is one client of one realm's ticket. The realm's owner chooses the names, so their lengths are in the key: no
+        // name can be made to look like another one.
+        private static string KerberosKey(NfsCallerContext caller, string? thumbprint)
+        {
+            string service = caller.GssServicePrincipal ?? String.Empty;
+            string realm = caller.GssRealm ?? String.Empty;
+            return "k:" + (caller.GssService?.ToString() ?? "none") + "|" + (thumbprint ?? "-") + "|" + service.Length + ":" + service + "|" + realm.Length + ":" + realm + "|" + (caller.GssPrincipalName ?? String.Empty);
         }
 
         // Why the tenant refuses a method, or null when it accepts it.

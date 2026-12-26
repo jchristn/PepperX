@@ -40,7 +40,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             ArgumentNullException.ThrowIfNull(context);
             RequestContext request = NewContext("SESSION_SETUP", null);
             int epoch = _Frontend.Epoch;
-            KerberosResolution resolution = await ResolveAsync(context.ClientRealm, context.ClientName.ToString(), context.ServiceRealm, cancellationToken).ConfigureAwait(false);
+            KerberosResolution resolution = await _Frontend.Kerberos.ResolveTicketAsync(context.ClientRealm, context.ClientName.ToString(), context.ServiceRealm, cancellationToken).ConfigureAwait(false);
             SmbSignIn signIn = await _Frontend.Authentication.BeginKerberosAsync(context.ClientPrincipal, context.ServiceRealm, resolution, request, cancellationToken).ConfigureAwait(false);
             Expect(signIn);
             if (signIn.Refusal != null || request.TenantId == null) return null;
@@ -91,23 +91,10 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             return keys;
         }
 
-        // The user of a principal, in the tenant of the realm that issued the ticket.
-        private async Task<KerberosResolution> ResolveAsync(string clientRealm, string clientName, string serviceRealm, CancellationToken token)
-        {
-            KerberosRealm? issuer = await _Frontend.Kerberos.FindAsync(serviceRealm, token).ConfigureAwait(false);
-            if (issuer == null || !issuer.Active) return KerberosResolution.Refuse(issuer, "realm " + serviceRealm + (issuer == null ? " is not registered" : " is disabled"));
-            if (issuer.KeytabEncrypted == null) return KerberosResolution.Refuse(issuer, "realm " + serviceRealm + " has no keytab");
-            KerberosResolution resolution = await _Frontend.Kerberos.ResolveAsync(clientRealm, clientName, token).ConfigureAwait(false);
-            if (resolution.Realm == null) return KerberosResolution.Refuse(issuer, resolution.Refusal ?? "realm " + clientRealm + " is not registered");
-            if (!String.Equals(resolution.Realm.TenantId, issuer.TenantId, StringComparison.Ordinal))
-                return KerberosResolution.Refuse(issuer, "a ticket of realm " + issuer.Realm + " names a client of realm " + clientRealm + ", which its tenant has not registered");
-            return resolution;
-        }
-
         private async Task<AuthenticationContext?> RecheckKerberosAsync(SmbSignIn signIn, CancellationToken token)
         {
             int at = signIn.UserName.LastIndexOf('@');
-            KerberosResolution resolution = await ResolveAsync(signIn.UserName.Substring(at + 1), signIn.UserName.Substring(0, Math.Max(at, 0)), signIn.ServiceRealm, token).ConfigureAwait(false);
+            KerberosResolution resolution = await _Frontend.Kerberos.ResolveTicketAsync(signIn.UserName.Substring(at + 1), signIn.UserName.Substring(0, Math.Max(at, 0)), signIn.ServiceRealm, token).ConfigureAwait(false);
             return await _Frontend.Authentication.RecheckKerberosAsync(signIn, resolution, token).ConfigureAwait(false);
         }
 

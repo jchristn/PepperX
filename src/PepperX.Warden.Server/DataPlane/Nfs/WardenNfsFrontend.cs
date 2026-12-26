@@ -9,6 +9,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using System.Security.Cryptography.X509Certificates;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server;
     using OpenNFS.Server.State;
@@ -24,6 +25,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     /// listener when a certificate is configured and required with <c>DataPlane.Nfs.RequireTls</c>; whether a tenant's
     /// clients must use it is the tenant's setting (F7). Client certificates are accepted at the handshake (chained to
     /// <c>DataPlane.Nfs.ClientCaPemFile</c> when it is set) and identify the caller only when registered on a credential.
+    /// Kerberos tickets are accepted as <see cref="WardenNfsKerberosAcceptor"/> says (FP9.2a).
     /// With <c>DataPlane.Nfs.ProxyProtocol</c> on, the listeners take PROXY protocol headers from trusted balancers. The nodes
     /// hold opens and locks (<see cref="WardenNfsStateStore"/>) under a name this server keeps across restarts, so its clients can
     /// reclaim them; the listeners start when the nodes know it. Sessions are kept in this replica.
@@ -107,6 +109,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private static readonly TimeSpan _RestartRetry = TimeSpan.FromSeconds(1);
         private static readonly TimeSpan _NotifyInterval = TimeSpan.FromSeconds(5);
         private readonly NfsListenerSettings _Settings;
+        private readonly WardenNfsKerberosAcceptor _Kerberos;
         private readonly LoggingModule? _Logging;
         private readonly FileStateInstanceClient _Instance;
         private readonly WardenNfsIdentity _Identity;
@@ -116,10 +119,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private OpenNfsServerApplication? _App;
         private X509Certificate2Collection? _ClientCas;
 
-        private WardenNfsFrontend(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging)
+        private WardenNfsFrontend(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, WardenNfsKerberosAcceptor kerberos, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging)
         {
             FileSystem = fileSystem;
             Authenticator = auth;
+            _Kerberos = kerberos;
             _Settings = settings;
             _Identity = identity;
             _Logging = logging;
@@ -135,6 +139,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// </summary>
         /// <param name="fileSystem">File system.</param>
         /// <param name="auth">Authenticator.</param>
+        /// <param name="kerberos">Decides which Kerberos tickets are accepted.</param>
         /// <param name="settings">Listener settings, read once.</param>
         /// <param name="state">Node client for the calls about opens and locks.</param>
         /// <param name="identity">The server's name on the nodes.</param>
@@ -142,13 +147,14 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// <param name="token">Cancellation token.</param>
         /// <returns>The frontend.</returns>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        internal static async Task<WardenNfsFrontend> StartAsync(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging, CancellationToken token = default)
+        internal static async Task<WardenNfsFrontend> StartAsync(WardenNfsFileSystem fileSystem, WardenNfsAuthenticator auth, WardenNfsKerberosAcceptor kerberos, NfsListenerSettings settings, NfsNodeClient state, WardenNfsIdentity identity, LoggingModule? logging, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(fileSystem);
             ArgumentNullException.ThrowIfNull(auth);
+            ArgumentNullException.ThrowIfNull(kerberos);
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentNullException.ThrowIfNull(identity);
-            WardenNfsFrontend frontend = new WardenNfsFrontend(fileSystem, auth, settings, state, identity, logging);
+            WardenNfsFrontend frontend = new WardenNfsFrontend(fileSystem, auth, kerberos, settings, state, identity, logging);
             try
             {
                 frontend.Port = settings.Port;
@@ -325,6 +331,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                         // Told of it in SEQUENCE, a Linux client gives up every lock it holds, not only the released one.
                         ReportRevokedState = false
                     })
+                    // Each Warden has a replay cache of its own: a ticket copied to another Warden starts a context there, but every
+                    // call in it is signed with a key that only the ticket's owner and the server know.
+                    .UseManagedKerberos(new OpenNfsManagedKerberosMechanismOptions(_Kerberos) { DiagnosticLogger = _Kerberos.OnRefused })
                     .WithServerIdentity(new OpenNfsServerIdentity(_ServerName + "-" + Environment.MachineName, _ServerMinorId, _ServerScope));
                 if (nfs.ProxyProtocol.Enabled) builder.UseProxyProtocol(NfsListeners.ProxyProtocolOf(nfs.ProxyProtocol));
                 if (nfs.TlsConfigured)

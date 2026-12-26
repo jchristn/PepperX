@@ -326,6 +326,28 @@ namespace PepperX.Warden.Core.Services
             return new KerberosResolution { Realm = realm, User = user };
         }
 
+        /// <summary>
+        /// Who a verified ticket's client is. A realm is registered by one tenant, so the realm that issued the ticket names the
+        /// tenant; the client's principal must map to a user of that same tenant, because whoever holds a realm's keytab can make
+        /// tickets that name anyone.
+        /// </summary>
+        /// <param name="clientRealm">The ticket's client realm.</param>
+        /// <param name="clientName">The client principal name without the realm.</param>
+        /// <param name="serviceRealm">The realm whose key the ticket was checked with.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The resolution. Never null.</returns>
+        public async Task<KerberosResolution> ResolveTicketAsync(string clientRealm, string clientName, string serviceRealm, CancellationToken token = default)
+        {
+            KerberosRealm? issuer = await FindAsync(serviceRealm, token).ConfigureAwait(false);
+            if (issuer == null || !issuer.Active) return KerberosResolution.Refuse(issuer, "realm " + serviceRealm + (issuer == null ? " is not registered" : " is disabled"));
+            if (issuer.KeytabEncrypted == null) return KerberosResolution.Refuse(issuer, "realm " + serviceRealm + " has no keytab");
+            KerberosResolution resolution = await ResolveAsync(clientRealm, clientName, token).ConfigureAwait(false);
+            if (resolution.Realm == null) return KerberosResolution.Refuse(issuer, resolution.Refusal ?? "realm " + clientRealm + " is not registered");
+            if (!String.Equals(resolution.Realm.TenantId, issuer.TenantId, StringComparison.Ordinal))
+                return KerberosResolution.Refuse(issuer, "a ticket of realm " + issuer.Realm + " names a client of realm " + clientRealm + ", which its tenant has not registered");
+            return resolution;
+        }
+
         private static void Apply(KerberosRealm realm, KerberosRealmRequest request)
         {
             if (request.Kdcs != null)

@@ -11,9 +11,12 @@
 # relaying to Warden at 10.99.0.1 over RPC-with-TLS with that identity's certificate and answering rpcbind for NLM. The
 # kernel mounts the relay's address in cleartext; everything from the relay to Warden is TLS 1.3.
 #
+# PX_WARDEN_NFS_KERNEL_KDC holds the password of the Kerberos users that start-kdc.sh made. Warden has the keytabs. The Kerberos mounts go
+# straight to Warden: warden-a.px.test is 10.99.0.1 and warden-b.px.test is 10.99.0.9, and tenant B takes krb5p only.
+#
 # Checks: NFSv3 (MOUNT, NLM), v4.0, v4.1, v4.2 file operations and a lock conflict as the editor; the pseudo root lists
 # exactly tenant A's containers; the viewer reads and cannot write; tenant B cannot mount A's container and sees only its
-# own; AUTH_SYS in cleartext straight to Warden mounts nothing; .snapshot for the keeper and not for the viewer. Leaves shop/proof/kernel.txt for the suite to read over
+# own; AUTH_SYS in cleartext straight to Warden mounts nothing; Kerberos tickets of an MIT KDC with krb5, krb5i, and krb5p; .snapshot for the keeper and not for the viewer. Leaves shop/proof/kernel.txt for the suite to read over
 # REST. Results: PX_DIR/checks.txt. Exit 0 when every check passed.
 set -u
 PX_DIR="${PX_DIR:-/work/kernel}"
@@ -23,6 +26,7 @@ PX_NLM_PORT="${PX_NLM_PORT:-32803}"
 NFS_VERSIONS="${NFS_VERSIONS:-3 4.0 4.1 4.2}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WARDEN=10.99.0.1
+WARDEN_B=10.99.0.9
 EDITOR=10.99.0.2
 VIEWER=10.99.0.3
 OTHER=10.99.0.4
@@ -36,6 +40,7 @@ fail() { echo "FAIL $*"; echo "FAIL $*" >> "${RESULTS}"; fails=$((fails + 1)); }
 
 cleanup() {
   for m in $(mount -t nfs,nfs4 | awk '{print $3}'); do umount -f -l "$m" 2>/dev/null; done
+  pkill rpc.gssd 2>/dev/null
   for p in $(cat "${PX_DIR}"/relay-*.pid 2>/dev/null); do kill "$p" 2>/dev/null; done
   ip netns del "${NS}" 2>/dev/null
   ip link del pxw-host 2>/dev/null
@@ -51,6 +56,7 @@ ip netns add "${NS}" || { echo "cannot create a network namespace (run privilege
 ip link add pxw-host type veth peer name pxw-relay
 ip link set pxw-relay netns "${NS}"
 ip addr add "${WARDEN}/24" dev pxw-host
+ip addr add "${WARDEN_B}/24" dev pxw-host
 ip link set pxw-host up
 ip netns exec "${NS}" ip link set lo up
 for a in "${EDITOR}" "${VIEWER}" "${OTHER}" "${KEEPER}"; do ip netns exec "${NS}" ip addr add "${a}/24" dev pxw-relay; done
@@ -194,6 +200,75 @@ fi
 # AUTH_SYS in cleartext, straight to Warden, is not an identity.
 if try_mount "${WARDEN}:/shop" /mnt/authsys "$(options 4.2)"; then fail "AUTH_SYS mounted shop"; umount -f -l /mnt/authsys; else pass "AUTH_SYS without TLS mounts nothing (v4.2)"; fi
 if try_mount "${WARDEN}:/shop" /mnt/authsys3 "$(options 3)"; then fail "AUTH_SYS mounted shop over v3"; umount -f -l /mnt/authsys3; else pass "AUTH_SYS without TLS mounts nothing (v3)"; fi
+
+# Kerberos (FP9.2a). With -n rpc.gssd takes root's own ticket for the mount and the NFSv4 state, so root is whoever kinit says.
+echo "${WARDEN} warden-a.px.test other-a.px.test" >> /etc/hosts
+echo "${WARDEN_B} warden-b.px.test" >> /etc/hosts
+A=warden-a.px.test
+B=warden-b.px.test
+mkdir -p /run/rpc_pipefs /mnt/krb
+mountpoint -q /run/rpc_pipefs || mount -t rpc_pipefs sunrpc /run/rpc_pipefs
+rpc.gssd -n -vvv -f > "${PX_DIR}/gssd.log" 2>&1 &
+sleep 1
+sign_in() { kdestroy -q 2>/dev/null; kinit "$1" < "${PX_WARDEN_NFS_KERNEL_KDC}/password" > /dev/null; }
+sec() { echo "$(options "$1"),sec=$2"; }
+mounted_as() { grep ' /mnt/krb ' /proc/mounts | grep -Eq "vers=$1[,.0-9]*,.*sec=$2(,| )"; }
+
+sign_in alice@A.PX.TEST
+for v in ${NFS_VERSIONS}; do
+  if [ "${v}" = "3" ]; then
+    # The kernel's MOUNT call is always AUTH_SYS, whatever sec= says, and that is no identity.
+    if try_mount "${A}:/shop" /mnt/krb "$(sec 3 krb5p)"; then fail "3: a mount that names no user"; umount -f -l /mnt/krb; else pass "3: sec=krb5p is refused, because Linux asks for the mount without the ticket"; fi
+    continue
+  fi
+  for flavor in krb5 krb5i krb5p; do
+    if ! timeout 90 mount -t nfs -o "$(sec "${v}" "${flavor}")" "${A}:/shop" /mnt/krb 2>"${PX_DIR}/mount-krb-${v}-${flavor}.err"; then cat "${PX_DIR}/mount-krb-${v}-${flavor}.err"; fail "${v} ${flavor} mount"; continue; fi
+    f="/mnt/krb/${flavor}-${v}.bin"
+    if mounted_as "${v}" "${flavor}" && [ "$(cat /mnt/krb/readme.txt)" = "read me" ] && head -c 1000000 /dev/urandom > /tmp/krb.bin && cp /tmp/krb.bin "${f}" && sync && umount /mnt/krb \
+      && timeout 90 mount -t nfs -o "$(sec "${v}" "${flavor}")" "${A}:/shop" /mnt/krb && cmp -s /tmp/krb.bin "${f}" && rm "${f}"; then pass "${v} ${flavor}: mount, read, write, remount, compare, remove"; else fail "${v} ${flavor}: mount, read, write, remount, compare, remove"; fi
+    umount /mnt/krb || umount -f -l /mnt/krb
+  done
+done
+
+# Two users of one machine share a mount, each with its own ticket. Without one a user gets nothing.
+if timeout 90 mount -t nfs -o "$(sec 4.2 krb5p)" "${A}:/shop" /mnt/krb; then
+  mkdir -p /mnt/krb/both && chmod 0777 /mnt/krb/both && echo "by alice" > /mnt/krb/both/alice.txt
+  vera="setpriv --reuid 1500 --regid 1500 --clear-groups env KRB5CCNAME=FILE:/tmp/krb5cc_1500"
+  if ${vera} cat /mnt/krb/both/alice.txt >/dev/null 2>&1; then fail "a user without a ticket reads"; else pass "a user without a ticket reads nothing"; fi
+  ${vera} kinit vera@A.PX.TEST < "${PX_WARDEN_NFS_KERNEL_KDC}/password" > /dev/null
+  got=""; i=0
+  while [ $i -lt 20 ]; do got="$(${vera} cat /mnt/krb/both/alice.txt 2>"${PX_DIR}/vera.err")"; [ "${got}" = "by alice" ] && break; sleep 1; i=$((i + 1)); done
+  if [ "${got}" = "by alice" ]; then pass "the viewer reads with a ticket of its own"; else fail "the viewer reads with a ticket of its own ($(head -1 "${PX_DIR}/vera.err"))"; fi
+  if ${vera} touch /mnt/krb/both/vera.txt 2>"${PX_DIR}/vera.err"; then fail "the viewer created a file on the editor's mount"; else pass "and creates nothing on the editor's mount ($(head -1 "${PX_DIR}/vera.err" | sed 's/.*: //'))"; fi
+  if [ "$(locks /mnt/krb/both/alice.txt /mnt/krb/readme.txt 2>"${PX_DIR}/krb-lock.err")" = "refused granted " ]; then pass "v4.2 krb5p: a lock conflict"; else fail "v4.2 krb5p: a lock conflict ($(head -c 200 "${PX_DIR}/krb-lock.err"))"; fi
+  rm -rf /mnt/krb/both
+  umount /mnt/krb || umount -f -l /mnt/krb
+else
+  fail "the shared krb5p mount"
+fi
+
+refused() {
+  # $1 what, $2 server:/path, $3 options
+  if try_mount "$2" /mnt/krb "$3"; then
+    if ls /mnt/krb >/dev/null 2>&1; then fail "$1"; else pass "$1"; fi
+    umount /mnt/krb || umount -f -l /mnt/krb
+  else pass "$1"; fi
+}
+for v in 4.0 4.2; do
+  refused "${v}: a ticket for tenant A does not open tenant B's container" "${A}:/vault" "$(sec "${v}" krb5p)"
+  refused "${v}: tenant A's user gets no ticket that opens tenant B's host" "${B}:/vault" "$(sec "${v}" krb5p)"
+  refused "${v}: a ticket for a host without a key is refused" "other-a.px.test:/shop" "$(sec "${v}" krb5p)"
+done
+sign_in mallory@A.PX.TEST
+refused "a principal without a user is refused" "${A}:/shop" "$(sec 4.2 krb5p)"
+sign_in bob@B.PX.TEST
+for v in 4.0 4.2; do
+  refused "${v}: krb5 where the tenant takes only krb5p" "${B}:/vault" "$(sec "${v}" krb5)"
+  refused "${v}: krb5i where the tenant takes only krb5p" "${B}:/vault" "$(sec "${v}" krb5i)"
+  refused "${v}: tenant B's ticket does not open tenant A's container" "${B}:/shop" "$(sec "${v}" krb5p)"
+  if timeout 90 mount -t nfs -o "$(sec "${v}" krb5p)" "${B}:/vault" /mnt/krb && [ "$(ls /mnt/krb)" = "v.txt" ]; then pass "${v}: krb5p opens tenant B's own container"; else fail "${v}: krb5p opens tenant B's own container"; fi
+  umount /mnt/krb 2>/dev/null || umount -f -l /mnt/krb 2>/dev/null
+done
 
 echo "relayed connections: $(grep -c 'over TLS 1.3' "${PX_DIR}"/relay-*.log | tr '\n' ' ')"
 echo "checks: $(grep -c '^PASS' "${RESULTS}") passed, $(grep -c '^FAIL' "${RESULTS}") failed"

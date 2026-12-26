@@ -980,7 +980,7 @@ namespace PepperX.Warden.Server
             _NfsFileSystem = fileSystem;
             _NfsState = NewStateClient(nfs.NodeTimeoutMs, "nfs");
             WardenNfsIdentity identity = new WardenNfsIdentity(Database, new SecretProtector(secretKey), Environment.MachineName + ":" + nfs.Port, _Logging);
-            Nfs = await WardenNfsFrontend.StartAsync(fileSystem, auth, nfs, _NfsState, identity, _Logging, token).ConfigureAwait(false);
+            Nfs = await WardenNfsFrontend.StartAsync(fileSystem, auth, new WardenNfsKerberosAcceptor(kerberos, FileProtocols, Audit, _Logging), nfs, _NfsState, identity, _Logging, token).ConfigureAwait(false);
         }
 
         private async ValueTask StopNfsAsync()
