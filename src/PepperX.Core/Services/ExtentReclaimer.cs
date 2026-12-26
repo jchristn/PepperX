@@ -52,6 +52,7 @@ namespace PepperX.Core.Services
         // row delete checks every table that references extents, and one transaction takes the locks for that once.
         private const int _MaxBatch = 64;
         private const int _MaxRunners = 2;
+        private const int _MarkBatch = 100;
         private readonly Queue<KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>>> _Waiting = new Queue<KeyValuePair<string, TaskCompletionSource<ExtentReclaimResult>>>();
         private int _Runners = 0;
 
@@ -216,7 +217,9 @@ namespace PepperX.Core.Services
                 _Logging?.Debug(_Header + "could not list the retained extents of " + objectIds.Count + " object(s): " + ex.Message);
                 return;
             }
-            await MarkAsync(retained, true, token).ConfigureAwait(false);
+            // The rows are locked while their files are marked, so a few at a time.
+            for (int at = 0; at < retained.Count; at += _MarkBatch)
+                await MarkAsync(retained.GetRange(at, Math.Min(_MarkBatch, retained.Count - at)), true, token).ConfigureAwait(false);
         }
 
         /// <summary>

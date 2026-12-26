@@ -310,10 +310,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         while (await reader.ReadAsync(token).ConfigureAwait(false)) shared.Add(reader.GetString(0));
                     }
                 }
-                foreach (Extent row in rows)
-                {
-                    if (!shared.Contains(row.Id)) await markFile(row, token).ConfigureAwait(false);
-                }
+                rows.RemoveAll(row => shared.Contains(row.Id));
+                ParallelOptions options = new ParallelOptions { MaxDegreeOfParallelism = _FileParallelism, CancellationToken = token };
+                await Parallel.ForEachAsync(rows, options, async (row, ct) => await markFile(row, ct).ConfigureAwait(false)).ConfigureAwait(false);
                 await tx.CommitAsync(token).ConfigureAwait(false);
             }
         }
