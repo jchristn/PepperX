@@ -13,7 +13,7 @@ tests\files\run.bat pynfs --mode Durable
 
 | Harness | Command | What it runs | About |
 |---|---|---|---|
-| [linux-nfs](linux-nfs/README.md) | `run.sh linux-nfs` | Linux kernel client on NFS 3, 4.0, 4.1, 4.2: files, locks, S3 against NFS, `fio`, a git clone and builds, pjdfstest over the mount | 10 min a mode |
+| [linux-nfs](linux-nfs/README.md) | `run.sh linux-nfs` | Linux kernel client on NFS 3, 4.0, 4.1, 4.2: files, locks, S3 against NFS, `fio`, a git clone and builds, pjdfstest over the mount | 5 min a mode |
 | [pjdfstest](pjdfstest/README.md) | `run.sh pjdfstest` | pjdfstest over the filesystem REST API | 10 min a mode |
 | [pynfs](pynfs/README.md) | `run.sh pynfs` | The NFSv4.0, 4.1, and 4.2 server conformance suites | 75 min a mode |
 | [smb](smb/README.md) | `run.sh smb` | smbtorture, `mount.cifs`, `smbclient`, Python `smbprotocol`, pjdfstest over the mount, REST against SMB | 60 min a mode |

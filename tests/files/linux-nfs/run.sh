@@ -19,13 +19,14 @@
 #   --rest-port N   REST port. Default: 8000
 #   --s3-port N     S3 port (anonymous access on). Default: 8001
 #   --mode MODE     Durable or Memory. Default: Durable
-#                   Default: Durable
 #   --versions LIST NFS versions to mount. Default: "3 4.0 4.1 4.2"
 #   --pjd-version V The mount pjdfstest runs over, or none. Default: 4.2
 #   --dirs LIST     pjdfstest directories. Default: all of them
 #   --jobs N        pjdfstest files run at once. Default: 4
 #   --timeout S     Seconds per pjdfstest file. Default: 900
-#   --skip-build    Skip the untar-and-build check.
+#   --skip-build    Skip the builds and the git clone.
+#   --fio-mib N     Sequential size for fio; 0 skips fio. Default: 128
+#   --keep          Leave the PepperX container and export of the run.
 #   --results DIR   Where checks.txt, TAP logs, and the summary go.
 #                   Default: ./linux-nfs-results
 #   --label TEXT    Label for the pjdfstest summary. Default: nfs
@@ -38,7 +39,7 @@
 # The node needs Nfs.Enabled with the standard ports (NFS 2049, MOUNT 20048,
 # NLM 32803, rpcbind 111), REST without credentials, and S3 with
 # S3.AllowAnonymous. Each run creates a container and an export open to
-# 0.0.0.0/0 with Squash None, and leaves them for inspection.
+# 0.0.0.0/0 with Squash None, and removes them at the end.
 # Exits 0 when every check passed (pjdfstest failures do not count; compare
 # with ../pjdfstest/expected-failures.txt), 1 when a check failed, 2 on bad
 # arguments, 3 when docker or the server is unavailable.
@@ -59,10 +60,12 @@ SKIP_BUILD=0
 TLS_CA=""
 RESULTS="$(pwd)/linux-nfs-results"
 LABEL="nfs"
+FIO_MIB=128
+KEEP=0
 IMAGE="px-linux-nfs:local"
 NAME="px-linux-nfs-$$"
 
-usage() { sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '3,45p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --host)        HOST="$2"; shift 2 ;;
@@ -76,6 +79,8 @@ while [ $# -gt 0 ]; do
     --jobs)        JOBS="$2"; shift 2 ;;
     --timeout)     TIMEOUT="$2"; shift 2 ;;
     --skip-build)  SKIP_BUILD=1; shift ;;
+    --fio-mib)     FIO_MIB="$2"; shift 2 ;;
+    --keep)        KEEP=1; shift ;;
     --results)     RESULTS="$2"; shift 2 ;;
     --label)       LABEL="$2"; shift 2 ;;
     --image)       IMAGE="$2"; shift 2 ;;
@@ -106,10 +111,11 @@ fi
 
 # --privileged lets the container mount NFS; the container is removed when it exits.
 # shellcheck disable=SC2086
-docker run --rm --privileged --name "${NAME}" ${NET_ARGS} \
+docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 --privileged --name "${NAME}" ${NET_ARGS} \
   -e PX_HOST="${HOST}" -e PX_REST_PORT="${REST_PORT}" -e PX_S3_PORT="${S3_PORT}" \
   -e PX_MODE="${MODE}" -e NFS_VERSIONS="${VERSIONS}" -e PJD_VERSION="${PJD_VERSION}" \
   -e PJD_JOBS="${JOBS}" -e PJD_TIMEOUT="${TIMEOUT}" -e PJD_LABEL="${LABEL}" -e SKIP_BUILD="${SKIP_BUILD}" \
+  -e FIO_MIB="${FIO_MIB}" -e KEEP="${KEEP}" \
   ${DIR_ARGS[@]+"${DIR_ARGS[@]}"} \
   -v "${RESULTS}:/results" \
   "${IMAGE}"

@@ -2,11 +2,13 @@
 # Runs inside the privileged harness container. Creates a PepperX container and an NFS export through REST, then:
 #   1. mounts the export with NFS v3, v4.0, v4.1, and v4.2 and runs basic file, folder, and lock checks on each;
 #   2. runs the cross-protocol checks (cross_protocol.py) against the S3 listener on each version;
-#   3. untars Lua and builds it on the v4.2 mount;
-#   4. runs pjdfstest over the PJD_VERSION mount, writing TAP logs and a summary to /results.
+#   3. runs fio on each version: 128 MiB sequential and 2 MiB of 4 KiB random writes, each read back and verified (crc32c);
+#   4. on the v4.2 mount, untars Lua and builds it, and clones zlib with git, checks the clone, builds it, and runs its tests;
+#   5. runs pjdfstest over the PJD_VERSION mount, writing TAP logs and a summary to /results.
 #
 # Environment: PX_HOST (server host name), PX_REST_PORT, PX_S3_PORT, NFS_VERSIONS (default "3 4.0 4.1 4.2"),
-# PJD_VERSION (default 4.2; "none" skips pjdfstest), PJD_DIRS, PJD_JOBS, PJD_TIMEOUT, PJD_LABEL, SKIP_BUILD (1 skips 3),
+# PJD_VERSION (default 4.2; "none" skips pjdfstest), PJD_DIRS, PJD_JOBS, PJD_TIMEOUT, PJD_LABEL, SKIP_BUILD (1 skips 4), FIO_MIB (the
+# sequential size, default 128; 0 skips 3), KEEP (1 leaves the container and the export),
 # PX_MODE (Durable or Memory; the checks are the same in both), PX_TLS_CA (a CA certificate: the mounts go through
 # tls_relay.py, which speaks RPC-with-TLS to the node and verifies its certificate, and the export has RequireTls).
 set -u
@@ -29,6 +31,7 @@ S3="http://${PX_HOST}:${PX_S3_PORT}"
 NAME="nfs$(date +%s)$$"
 mkdir -p /results/tap
 fails=0
+skip() { echo "SKIP $*"; echo "SKIP $*" >> /results/checks.txt; }
 pass() { echo "PASS $*"; echo "PASS $*" >> /results/checks.txt; }
 fail() { echo "FAIL $*"; echo "FAIL $*" >> /results/checks.txt; fails=$((fails + 1)); }
 : > /results/checks.txt
@@ -43,6 +46,17 @@ code=$(curl -s -o /results/export.json -w '%{http_code}' -X POST "${REST}/v1.0/a
   -d "{\"Name\":\"${NAME}\",\"ContainerName\":\"${NAME}\",\"ClientNetworks\":[\"0.0.0.0/0\"],\"Squash\":\"None\",\"RequireTls\":${REQUIRE_TLS}}")
 case "${code}" in 201) ;; *) echo "cannot create export ${NAME} (HTTP ${code})"; cat /results/export.json; exit 3 ;; esac
 echo "container and export ${NAME} on ${PX_HOST}"
+cleanup() {
+  cd /
+  umount -a -f -t nfs,nfs4 2>/dev/null; umount -a -l -t nfs,nfs4 2>/dev/null
+  if [ "${KEEP:-0}" = "1" ]; then echo "kept: container and export ${NAME}"; return; fi
+  id=$(python3 -c 'import json; print(json.load(open("/results/export.json"))["Id"])')
+  curl -s -o /dev/null -X DELETE "${REST}/v1.0/admin/nfs/exports/${id}"
+  code=$(curl -s -m 900 -o /dev/null -w '%{http_code}' -X DELETE "${REST}/v1.0/containers/${NAME}?force=true")
+  case "${code}" in 2??|404) echo "removed container and export ${NAME}" ;; *) echo "WARNING: container ${NAME} was not removed (HTTP ${code})" ;; esac
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM      # docker stop, Ctrl-C: unmount before the node goes
 
 NFS_SERVER="${PX_HOST}"
 if [ -n "${PX_TLS_CA}" ]; then
@@ -112,7 +126,36 @@ sys.exit(os.waitstatus_to_exitcode(st))
   python3 /opt/pxnfs/cross_protocol.py "${S3}" "${NAME}" "${dir}" "${v}" | tee -a /results/checks.txt | grep -q "^FAIL" && fails=$((fails + 1))
 done
 
-if [ "${SKIP_BUILD}" != "1" ] && [ -d /mnt/v4.2 ] && mountpoint -q /mnt/v4.2; then
+FIO_MIB="${FIO_MIB:-128}"
+: > /results/fio.txt
+for v in ${NFS_VERSIONS}; do
+  if [ "${FIO_MIB}" = "0" ]; then skip "${v} fio (--fio-mib 0)"; continue; fi
+  mountpoint -q "/mnt/v${v}" || { skip "${v} fio (the mount failed)"; continue; }
+  d="/mnt/v${v}/fio"; mkdir -p "${d}"
+  # Direct I/O, so that what is verified came back from the node and not from the client's page cache.
+  for job in "seq write 1M ${FIO_MIB}" "rand randwrite 4k 2"; do
+    set -- ${job}
+    if fio --name="$1" --directory="${d}" --rw="$2" --bs="$3" --size="${4}M" --direct=1 --ioengine=libaio --iodepth=8 --end_fsync=1 \
+        --verify=crc32c --verify_fatal=1 --do_verify=1 --output-format=json --output="/results/fio-${v}-$1.json" >/dev/null 2>"/results/fio-${v}-$1.err"; then
+      line=$(python3 - "/results/fio-${v}-$1.json" <<'PY'
+import json, sys
+text = open(sys.argv[1]).read()
+job = json.loads(text[text.index("{"):])["jobs"][0]
+print("write %.0f MiB/s %.0f IOPS, read back %.0f MiB/s %.0f IOPS" % (job["write"]["bw"] / 1024, job["write"]["iops"], job["read"]["bw"] / 1024, job["read"]["iops"]))
+PY
+)
+      echo "${v} $1: ${line}" >> /results/fio.txt
+      pass "${v} fio $1 ${4} MiB in $3 blocks, verified (${line})"
+    else
+      fail "${v} fio $1 ($(head -c 300 "/results/fio-${v}-$1.err" | tr '\n' ' '))"
+    fi
+  done
+  rm -rf "${d}"
+done
+
+if [ "${SKIP_BUILD}" = "1" ]; then skip "4.2 build and git (--skip-build)"
+elif ! mountpoint -q /mnt/v4.2; then skip "4.2 build and git (4.2 is not mounted: not in --versions, or its mount failed)"
+else
   b=/mnt/v4.2/build
   mkdir -p "${b}"
   start=$(date +%s)
@@ -121,11 +164,24 @@ if [ "${SKIP_BUILD}" != "1" ] && [ -d /mnt/v4.2 ] && mountpoint -q /mnt/v4.2; th
   else
     fail "4.2 untar-and-build lua (see build.log)"
   fi
+  start=$(date +%s)
+  if git clone -q --no-hardlinks -b pinned /opt/zlib.git "${b}/zlib" >/results/git.log 2>&1 && git -C "${b}/zlib" fsck --full --strict >>/results/git.log 2>&1 \
+      && [ -z "$(git -C "${b}/zlib" status --porcelain)" ]; then
+    pass "4.2 git clone and fsck zlib ($(( $(date +%s) - start )) s)"
+    start=$(date +%s)
+    if (cd "${b}/zlib" && ./configure && make -j4 && make test) >>/results/git.log 2>&1 && git -C "${b}/zlib" checkout -q -f v1.2.13 >>/results/git.log 2>&1; then
+      pass "4.2 build, test, and checkout zlib ($(( $(date +%s) - start )) s)"
+    else
+      fail "4.2 build, test, and checkout zlib (see git.log)"
+    fi
+  else
+    fail "4.2 git clone and fsck zlib (see git.log)"
+  fi
 fi
 
 for v in ${NFS_VERSIONS}; do mountpoint -q "/mnt/v${v}" && umount "/mnt/v${v}"; done
 
-if [ "${PJD_VERSION}" != "none" ]; then
+if [ "${PJD_VERSION}" = "none" ]; then skip "pjdfstest (--pjd-version none)"; else
   dir=/mnt/pjd
   if mount_one "${PJD_VERSION}" "${dir}" ""; then
     mkdir -p "${dir}/pjd" && cd "${dir}/pjd" || exit 3
@@ -146,5 +202,5 @@ if [ "${PJD_VERSION}" != "none" ]; then
   fi
 fi
 
-echo "checks: $(grep -c '^PASS' /results/checks.txt) passed, $(grep -c '^FAIL' /results/checks.txt) failed"
+echo "checks: $(grep -c '^PASS' /results/checks.txt) passed, $(grep -c '^FAIL' /results/checks.txt) failed, $(grep -c '^SKIP' /results/checks.txt) skipped"
 [ "${fails}" -eq 0 ] && exit 0 || exit 1
