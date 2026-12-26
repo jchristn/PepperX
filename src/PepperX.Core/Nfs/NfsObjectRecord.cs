@@ -32,6 +32,11 @@ namespace PepperX.Core.Nfs
         /// </summary>
         internal FsRootAttributes? RootAttributes { get; }
 
+        /// <summary>
+        /// True for a file whose last name is gone and which a client still holds open.
+        /// </summary>
+        internal bool Unlinked { get; private init; } = false;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -49,6 +54,15 @@ namespace PepperX.Core.Nfs
             Row = row;
             Cursor = cursor ?? String.Empty;
             RootAttributes = rootAttributes;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        internal NfsObjectRecord AsUnlinked()
+        {
+            return new NfsObjectRecord(Entry, Row, Cursor, RootAttributes) { Unlinked = true };
         }
 
         #endregion

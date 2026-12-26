@@ -257,7 +257,11 @@ namespace PepperX.Core.Nfs
         public Task<NfsObjectReferenceResponse> RetainObjectAsync(NfsObjectReferenceRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
-            if (NfsSourceId.TryParse(request.SourcePath, out NfsSourceId id) && !id.IsPseudo) _Data.Open(id.ObjectId);
+            if (NfsSourceId.TryParse(request.SourcePath, out NfsSourceId id) && !id.IsPseudo)
+            {
+                _Data.Open(id.ObjectId);
+                Retain(id.ObjectId);
+            }
             return Task.FromResult(NfsObjectReferenceResponse.Acknowledged);
         }
 
@@ -280,6 +284,7 @@ namespace PepperX.Core.Nfs
                 {
                     _Logging?.Debug(_Header + "closing object " + id.ObjectId + " after its last NFS open: " + ex.Message);
                 }
+                await ReleaseAsync(id.ObjectId, request.CancellationToken).ConfigureAwait(false);
             }
             return NfsObjectReferenceResponse.Acknowledged;
         }

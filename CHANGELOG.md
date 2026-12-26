@@ -487,6 +487,13 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **NFS grace starts when a node's lease lapses** (FP16), within a third of the lease, not at the next pass of the janitor, which
+  could take a minute more. Clients that move to another node find the grace period begun.
+- **NFSv3 locks of a dead node were released early** (FP16) when every NFSv4.1 client had finished reclaiming: the grace period
+  ended although lock manager clients still had locks to reclaim.
+- **A file removed or replaced by a rename while an NFSv4 client holds it open** (FP16) stays readable and writable by its handle
+  until the last close, when a client of the same node removes it. Until now every request, `CLOSE` included, got
+  `NFS4ERR_STALE`.
 - **NFS locks after a lapsed lease**: a controller that could not renew its NFS lease in time never registered again. After the
   grace period another controller could grant a lock that a client of the first one still held. The controller now starts its NFS
   listeners again and registers, so its clients reclaim their locks in the grace period, as after a restart.

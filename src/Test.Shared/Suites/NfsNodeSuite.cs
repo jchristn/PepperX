@@ -86,6 +86,7 @@ namespace Test.Shared.Suites
                 Case("T-NFS-12", "NLM locks conflict across two nodes on one database", LocksTwoNodesAsync),
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
                 Case("T-NFS-24", "A node whose instance lease lapsed while it ran registers again: its clients reclaim, and its later locks hold on the other node", LapsedInstanceAsync),
+                Case("T-NFS-27", "A file removed, or replaced by a rename, while an NFSv4 client holds it open works until the last close", UnlinkWhileOpenAsync),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
                 Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
                 Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),
@@ -484,6 +485,53 @@ namespace Test.Shared.Suites
                 Check.True(await RefusedAsync(m, truncated, ct), "a truncated handle is refused");
                 Ok(await m.RemoveAsync("h.txt", ct), "remove");
                 Check.True(await RefusedAsync(m, handle, ct), "a removed object's handle is stale");
+            }
+        }
+
+        private static async Task UnlinkWhileOpenAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                NfsV40TestClient four = await NfsV40TestClient.StartAsync(m.Client, "unlinker", n.ExportName, ct);
+                NfsV40TestClient second = await NfsV40TestClient.StartAsync(m.Client, "second", n.ExportName, ct);
+                foreach (bool rename in new bool[] { false, true })
+                {
+                    string how = rename ? "replaced" : "removed";
+                    string name = how + ".txt";
+                    byte[] text = Encoding.ASCII.GetBytes("still here");
+                    byte[] handle = (await m.CreateFileAsync(name, ct)).Handle!;
+                    Ok(await m.WriteAsync(name, 0, text, OpenNfsWriteStability.FileSync, ct), "write");
+                    (OpenNfsV40Status status, OpenNfsV40StateId? open) = await four.OpenAsync(name, OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct);
+                    Check.Equal(OpenNfsV40Status.Ok, status, "open");
+                    (OpenNfsV40Status again, OpenNfsV40StateId? other) = await second.OpenAsync(name, OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct);
+                    Check.Equal(OpenNfsV40Status.Ok, again, "another client opens it too");
+
+                    if (rename)
+                    {
+                        Ok(await m.CreateFileAsync("other.txt", ct), "create another");
+                        Ok(await m.WriteAsync("other.txt", 0, Encoding.ASCII.GetBytes("new"), OpenNfsWriteStability.FileSync, ct), "write another");
+                        Ok(await m.RenameAsync("other.txt", name, ct), "rename over the open file");
+                        Check.Equal("new", Encoding.ASCII.GetString((await m.ReadAllAsync(name, ct)).Data!), "the name leads to the new file");
+                    }
+                    else
+                    {
+                        Ok(await m.RemoveAsync(name, ct), "remove the open file");
+                        Check.True((await m.GetAttributesAsync(name, ct)).Status != OpenNfsV3Status.Ok, "the name is gone");
+                    }
+
+                    OpenNfsV3GetAttributesResult held = await m.Client.Files.GetAttributesV3Async(handle, ct);
+                    Check.True(held.IsSuccess, "the handle of a file " + how + " while open is not stale");
+                    Check.Equal(0U, held.Attributes!.LinkCount, "it has no names");
+                    Check.True((await m.Client.Files.WriteV3Async(handle, 10, OpenNfsWriteStability.FileSync, Encoding.ASCII.GetBytes("!"), ct)).IsSuccess, "it can be written");
+                    OpenNfsV3ReadResult read = await m.Client.Files.ReadV3Async(handle, 0, 100, ct);
+                    Check.Equal("still here!", Encoding.ASCII.GetString(read.Data.ToArray()), "and read");
+
+                    Check.Equal(OpenNfsV40Status.Ok, await four.CloseAsync(handle, open!, ct), "CLOSE of a file " + how + " while open");
+                    Check.True((await m.Client.Files.GetAttributesV3Async(handle, ct)).IsSuccess, "the other client still holds it");
+                    Check.Equal(OpenNfsV40Status.Ok, await second.CloseAsync(handle, other!, ct), "the last CLOSE");
+                    bool stale = await TestWait.UntilAsync(async () => !(await m.Client.Files.GetAttributesV3Async(handle, ct)).IsSuccess, ct, TimeSpan.FromSeconds(10));
+                    Check.True(stale, "after the last close the handle is stale");
+                }
             }
         }
 

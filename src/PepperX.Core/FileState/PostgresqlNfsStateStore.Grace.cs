@@ -203,12 +203,12 @@ namespace PepperX.Core.FileState
                     FileStateSql.AddText(cmd, "id", identity);
                     await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
+                // NLM clients count too: they have only lock ranges, and nothing tells the server that one has finished, so grace runs
+                // its full length for them. OpenNFS ends grace when this reaches 0.
                 int remaining;
-                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT count(DISTINCT identity) FROM fs_reclaims WHERE protocol = @p AND kind IN (@ko, @kl);", connection, tx))
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT count(DISTINCT identity) FROM fs_reclaims WHERE protocol = @p;", connection, tx))
                 {
                     FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
-                    FileStateSql.AddText(cmd, "ko", _KindOpen);
-                    FileStateSql.AddText(cmd, "kl", _KindLockOwner);
                     remaining = Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
                 }
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);

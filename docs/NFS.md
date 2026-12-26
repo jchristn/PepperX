@@ -177,12 +177,13 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   open, and an NFSv4 open that denies writes refuses an SMB writer. NFSv3 has no opens, so share modes do not stop it.
   During a grace period SMB clients cannot lock bytes that an NFS client may still reclaim.
 - **With Warden:** the NFS and SMB servers of [Warden](WARDEN_NFS.md) keep their locks and opens in the same place.
-- **Leases:** each node holds a lease on its NFS state, `Files.LockLeaseSeconds`. The v4 lease clients see is the same
-  value, clamped to 10 to 3600 seconds.
-- **Grace:** when a node stops renewing its lease, the others notice within one lease. The cluster then stays in a
-  grace period for `Nfs.GracePeriodSeconds` (default 90). During it, new locks are refused (`NLM4_DENIED_GRACE_PERIOD`,
+- **Leases:** each node holds a lease on its NFS state, `Files.LockLeaseSeconds`. The v4.1 and v4.2 lease clients see is the
+  same value, clamped to 10 to 3600 seconds. The v4.0 lease is always 300 seconds (OpenNFS 0.3.1).
+- **Grace:** a node that stops renewing loses its lease `Files.LockLeaseSeconds` after its last renewal, and within a third of
+  the lease after that another node notices. The cluster then stays in a grace period for `Nfs.GracePeriodSeconds` (default 90). During it, new locks are refused (`NLM4_DENIED_GRACE_PERIOD`,
   `NFS4ERR_GRACE`). The failed node's clients may reclaim exactly the locks they held, through any node. When it ends,
-  whatever was not reclaimed is released.
+  whatever was not reclaimed is released. It ends early once every client has said it is done, which only v4.1 and v4.2
+  clients do: a v3 or v4.0 client with something to reclaim keeps it going to the end.
 - **Restarts:** a node that restarts while it still has state begins a grace period for its own clients.
 - **A lapsed lease:** a node that runs but cannot reach the database for as long as its lease loses it too. When it notices, at
   its next renewal, it logs a warning, closes its NFS connections, and starts its listeners again, so its clients reclaim their
@@ -195,6 +196,9 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
 - **Where handles work:** a handle works on every node of a cluster and keeps working across restarts, renames of the
   object, and renames of the export.
 - **Stale handles:** a handle for a removed object answers `NFS3ERR_STALE` or `NFS4ERR_STALE`.
+- **Removed while open:** a file that an NFSv4 client holds open keeps working by its handle after an NFS client of the same
+  node removes it or renames another file over it. It can be read, written, and closed, and goes at the last close. When
+  another node or another protocol removes the name, the handle is stale at once.
 - **The secret:** the HMAC secret is generated on first start and kept in the metadata database (`nfs_server`), so
   every node shares it. You can supply your own with `PEPPERX_NFS_FILE_HANDLE_SECRET`: base64 of 32 bytes, set only
   from the environment. Changing the secret makes every handle stale.
@@ -278,7 +282,8 @@ NFS works in Memory mode with these differences:
 
 These come from OpenNFS 0.3.1 or are not built yet.
 
-- **Special files.** FIFOs, device nodes, and sockets cannot be created (`NFS3ERR_NOTSUPP`, `NFS4ERR_NOTSUPP`).
+- **Special files.** FIFOs, device nodes, and sockets cannot be created (`NFS3ERR_NOTSUPP`, `NFS4ERR_BADTYPE`): OpenNFS
+  0.3.1 has no v3 MKNOD, and for v4 it does not tell the node who asks, so the node could not check permissions.
   Those made through the [filesystem API](FILESYSTEM_API.md) show as empty files.
 - **A full write-back buffer.** A WRITE the node refuses because storage does not take its buffered writes
   (`Files.WriteBackMaxBytes`) is `NFS3ERR_IO` or `NFS4ERR_IO`; OpenNFS offers the host no "try again later".

@@ -162,7 +162,11 @@ namespace PepperX.Core.Nfs
                 NfsObjectRecord child = await _Files.NfsLookupAsync(directory.Served.Container, directory.Record.Entry, request.EntryName, request.CancellationToken).ConfigureAwait(false)
                     ?? throw new FileNotFoundException("No such entry.", request.EntryName);
                 RequireSticky(directory, child);
-                await _Files.RemoveEntryAsync(directory.Served.Container.Name, directory.ObjectId, request.EntryName, null, request.CancellationToken).ConfigureAwait(false);
+                await UnlinkAsync(child, async () =>
+                {
+                    await _Files.RemoveEntryAsync(directory.Served.Container.Name, directory.ObjectId, request.EntryName, null, request.CancellationToken).ConfigureAwait(false);
+                    return true;
+                }, request.CancellationToken).ConfigureAwait(false);
                 string removed = NfsSourceId.ForObject(directory.Served.Export.Id, child.Entry.ObjectId > 0 ? child.Entry.ObjectId : 0);
                 Forget(removed);
                 _RecentWrites.TryRemove(child.Entry.ObjectId, out _);
@@ -204,7 +208,8 @@ namespace PepperX.Core.Nfs
                     TargetName = request.DestinationEntryName,
                     Replace = request.ReplaceExistingDestination
                 };
-                FileRenameResult result = await _Files.RenameAsync(from.Served.Container.Name, rename, request.CancellationToken).ConfigureAwait(false);
+                NfsObjectRecord? unlinked = replaced != null && replaced.Entry.ObjectId != moving.Entry.ObjectId ? replaced : null;
+                FileRenameResult result = await UnlinkAsync(unlinked, () => _Files.RenameAsync(from.Served.Container.Name, rename, request.CancellationToken), request.CancellationToken).ConfigureAwait(false);
                 if (replaced != null) Forget(NfsSourceId.ForObject(to.Served.Export.Id, replaced.Entry.ObjectId));
                 NfsPathInfo moved = await InfoOfObjectAsync(to.Served, result.ObjectId, request.CancellationToken).ConfigureAwait(false);
                 return new NfsRenamePathResponse(Missing(_AbsentId), moved, result.ReplacedObjectId.HasValue);

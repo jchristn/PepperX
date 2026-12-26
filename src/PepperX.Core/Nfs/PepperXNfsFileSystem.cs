@@ -67,6 +67,7 @@ namespace PepperX.Core.Nfs
         private readonly FileSystemApiService _Files;
         private readonly FileDataService _Data;
         private readonly NfsExportService _Exports;
+        private readonly FsHandleService? _Handles;
         private readonly PepperXSettings _Settings;
         private readonly LoggingModule? _Logging;
         private readonly NfsFileHandleCodec _Codec;
@@ -91,7 +92,8 @@ namespace PepperX.Core.Nfs
         /// <param name="settings">Settings.</param>
         /// <param name="fileHandleSecret">The cluster's filehandle secret.</param>
         /// <param name="logging">Logging, or null.</param>
-        public PepperXNfsFileSystem(FileSystemApiService files, FileDataService data, NfsExportService exports, PepperXSettings settings, byte[] fileHandleSecret, LoggingModule? logging)
+        /// <param name="handles">Open handles, which keep a file removed while open; null makes its handle stale at once.</param>
+        public PepperXNfsFileSystem(FileSystemApiService files, FileDataService data, NfsExportService exports, PepperXSettings settings, byte[] fileHandleSecret, LoggingModule? logging, FsHandleService? handles = null)
         {
             _Files = files ?? throw new ArgumentNullException(nameof(files));
             _Data = data ?? throw new ArgumentNullException(nameof(data));
@@ -99,6 +101,7 @@ namespace PepperX.Core.Nfs
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Codec = new NfsFileHandleCodec(fileHandleSecret ?? throw new ArgumentNullException(nameof(fileHandleSecret)));
             _Logging = logging;
+            _Handles = handles;
             _NumericCursors = settings.GetMode() == ServerModeEnum.Durable;
             _Exports.Changed += (sender, args) => _Snapshot = null;
         }
@@ -232,7 +235,7 @@ namespace PepperX.Core.Nfs
             NfsServedExport? served = snapshot.ById(id.ExportId);
             if (served == null) return null;
             if (!rootWithoutAdmission || id.ObjectId != served.RootObjectId) Admit(served, caller);
-            NfsObjectRecord? record = await _Files.NfsLocateAsync(served.Container, id.ObjectId, token).ConfigureAwait(false);
+            NfsObjectRecord? record = await _Files.NfsLocateAsync(served.Container, id.ObjectId, token).ConfigureAwait(false) ?? UnlinkedRecord(served.Container.Id, id.ObjectId);
             if (record == null) return null;
             return new NfsTarget(served, record, NfsCallerIdentity.Of(caller, served.Export));
         }
@@ -345,8 +348,9 @@ namespace PepperX.Core.Nfs
                 if (written > modified) modified = written;
                 if (written > changed) changed = written;
             }
+            if (record.Unlinked) length = (ulong)Math.Max(0, await _Data.GetSizeAsync(objectId, token).ConfigureAwait(false));
             _Owners[sourceId] = new NfsOwnerCacheEntry(posix.Uid, posix.Gid, Environment.TickCount64);
-            uint links = (uint)Math.Max(kind == NfsPathKind.Directory ? _DirectoryLinks : 1, posix.LinkCount);
+            uint links = record.Unlinked ? 0U : (uint)Math.Max(kind == NfsPathKind.Directory ? _DirectoryLinks : 1, posix.LinkCount);
             return new NfsPathInfo(
                 sourceId,
                 kind,

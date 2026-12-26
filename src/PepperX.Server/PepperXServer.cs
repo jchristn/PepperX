@@ -601,7 +601,7 @@ namespace PepperX.Server
             {
                 NfsRequestRecorder recorder = (operation, status, start, end, bytesIn, bytesOut, container, client) =>
                     analyticsHost.RecordRequest(AnalyticsProtocolEnum.Nfs, operation, status, start, end, end, bytesIn, bytesOut, container, null, client);
-                Nfs = await NfsFrontend.StartAsync(_Settings, _Db, FileSystem, _FileData, NfsExports, FileState, _NodeId, recorder, _Logging, token).ConfigureAwait(false);
+                Nfs = await NfsFrontend.StartAsync(_Settings, _Db, FileSystem, _FileData, NfsExports, FileState, _NodeId, recorder, _Logging, FileHandles, token).ConfigureAwait(false);
                 _AnalyticsGauges.Nfs = Nfs;
             }
             if (_Db.Smb != null)

@@ -50,6 +50,7 @@ namespace Test.Shared.Suites
         public static IReadOnlyDictionary<string, string> MemorySkips { get; } = new Dictionary<string, string>
         {
             { "ReservationColumns", "Memory mode keeps the library's own records; there are no reservation rows" },
+            { "NfsGraceCountsNlm", "Memory mode has one controller, and its state ends with it: there is nothing to reclaim" },
             { "ServerWiring", "Two controllers sharing state exist only in Durable mode" }
         };
 
@@ -77,6 +78,7 @@ namespace Test.Shared.Suites
                     Case("NfsInstanceLease", "Instance leases renew, lapse, and refuse renewal once lapsed", NfsInstanceLeaseAsync),
                     Case("NfsGraceReclaim", "A dead controller's NFS state is reclaimed through another controller in the grace period", NfsGraceReclaimAsync),
                     Case("NfsNodeDeathReleases", "A dead controller's NFS state is released after the lease plus the grace period", NfsNodeDeathReleasesAsync),
+                    Case("NfsGraceCountsNlm", "Grace starts without the janitor, and an NFSv4.1 client that finishes reclaiming does not end it for an NLM client", NfsGraceCountsNlmAsync),
                     Case("SmbCompareAndSwap", "SMB file state round-trips between controllers and replaces by version", SmbCompareAndSwapAsync),
                     Case("SmbLockIdentity", "A failed SMB LOCK can take back the lock objects it added", SmbLockIdentityAsync),
                     Case("SmbDetachMark", "A lost SMB connection's open is marked detached; a released one does not come back", SmbDetachMarkAsync),
@@ -460,6 +462,27 @@ namespace Test.Shared.Suites
             Check.Equal(1L, stats.Instances, "A's instance record is gone");
             Check.Equal(1L, stats.Clients, "A's client is gone");
             Check.Equal(0L, stats.Reclaims, "no reclaim records remain");
+        }
+
+        private static async Task NfsGraceCountsNlmAsync(FsStateNodes nodes, CancellationToken ct)
+        {
+            await RegisterNfsAsync(nodes, ct);
+            string file = NewFile();
+            const string identity = "v41";
+            string ca = await ClientAsync(nodes.A.Nfs, identity, _InstanceA, In(nodes, 600), ct);
+            NfsStateOpen open = new NfsStateOpen("open-a-" + Guid.NewGuid().ToString("N"), NewFile(), ca, "oa", _InstanceA, _AccessBoth, _DenyNone);
+            Check.True((await nodes.A.Nfs.TryAddOpenAsync(open, NfsStateConflictScope.AllInstances, nodes.Clock.GetUtcNow(), ct)).Succeeded, "an NFSv4.1 client opens a file on A");
+            Check.True((await nodes.A.Nfs.TryAcquireLockAsync(Lock(file, "nlm-client", _InstanceA, "nlm", 0, 0, true), NfsStateConflictScope.AllInstances, nodes.Clock.GetUtcNow(), ct)).Granted, "an NLM client, which has no client record, locks another");
+
+            Check.Equal(0, await nodes.B.FailLapsedNfsInstancesAsync(ct), "within the lease nothing lapsed");
+            await nodes.AdvanceAsync(TimeSpan.FromSeconds(FsStateNodes.LeaseSeconds + 5), _OnlyB, _None, ct);
+            Check.Equal(1, await nodes.B.FailLapsedNfsInstancesAsync(ct), "B notices A's lapse at its own lease renewal");
+            Check.NotNull(await nodes.B.Nfs.GetGracePeriodAsync(ct), "and the grace period begins");
+            Check.Equal(0, await nodes.B.FailLapsedNfsInstancesAsync(ct), "once");
+
+            // OpenNFS ends the grace period when RECLAIM_COMPLETE leaves nobody with anything to reclaim.
+            Check.Equal(1, await nodes.B.Nfs.CompleteReclaimAsync(identity, ct), "the NLM client is still to reclaim after the NFSv4.1 client has finished");
+            Check.True(await nodes.B.Nfs.HasReclaimableConflictAsync(file, "bystander", NfsStateIoKind.Write, 0, 1, nodes.Clock.GetUtcNow(), ct), "and its lock is protected");
         }
 
         private static OpenCifsSharedOpen SmbOpen(string instanceId, uint access, uint share)
