@@ -16,7 +16,7 @@
 
 | Image | What it is | Ports |
 |---|---|---|
-| [`jchristn77/pepperx-server`](https://hub.docker.com/r/jchristn77/pepperx-server) | A PepperX server, called a controller | REST 8000, S3 8001, WebSockets 8002, MCP 8003 (HTTP) and 8004 (TCP), RESP 6379 |
+| [`jchristn77/pepperx-server`](https://hub.docker.com/r/jchristn77/pepperx-server) | A PepperX server, called a controller | REST 8000, S3 8001, WebSockets 8002, MCP 8003 (HTTP) and 8004 (TCP), RESP 6379; from v0.7.0, when turned on, NFS 2049 (with 20048, 32803, and 111 for NFSv3) and SMB 445 |
 | [`jchristn77/pepperx-storage`](https://hub.docker.com/r/jchristn77/pepperx-storage) | A storage node, which keeps objects on its own disks for several controllers | 8010, internal |
 | [`jchristn77/pepperx-dashboard`](https://hub.docker.com/r/jchristn77/pepperx-dashboard) | The PepperX admin dashboard (React, served by nginx) | 80 |
 
@@ -65,6 +65,7 @@ t-digest, time series, and vector sets, with `FT.*` search over hashes and JSON 
 | **Redis RESP** | 6379 | Code that already speaks Redis: every core and Redis 8 type, transactions, pub/sub, blocking commands |
 | **WebSockets** | 8002 | REST-equivalent operations over one connection, plus change notifications |
 | **MCP** | 8003 (HTTP), 8004 (TCP) | Tool access for LLM agents, each tool with a full JSON Schema |
+| **NFS** and **SMB** | 2049, 445 | From v0.7.0, off by default: containers as network drives for Linux, macOS, and Windows ([Files](https://github.com/jchristn/PepperX/blob/main/docs/FILES.md)) |
 
 ---
 
@@ -275,6 +276,8 @@ The most common ones. Each overrides the matching value in the settings file.
 | `PEPPERX_MEMORY_MAX_BYTES`, `PEPPERX_MEMORY_EVICTION_POLICY` | Memory mode's limit and eviction policy |
 | `PEPPERX_VERSION_RETENTION_SWEEP_INTERVAL_SECONDS` | How often version retention runs, in seconds (default 300) |
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports inside the container |
+| `PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED` | From v0.7.0: `true` turns NFS or SMB on (default `false`). Publish the ports too |
+| `PEPPERX_SMB_ACCOUNT_KEY` | From v0.7.0: encrypts the stored SMB passwords, 32 bytes in base64, the same on every controller |
 | `PEPPERX_S3_ALLOW_ANONYMOUS`, `PEPPERX_S3_STATIC_ACCESS_KEY`, `PEPPERX_S3_STATIC_SECRET_KEY` | `false` requires every S3 request to be signed with this key pair (default `true`, `pepperx`, `pepperx`). |
 | `PEPPERX_S3_BEHIND_WARDEN` | `true` on a controller whose S3 port only Warden reaches (default `false`). |
 | `PEPPERX_S3_BASE_DOMAINS` | Host names under which S3 requests name the bucket in the host (virtual-hosted style), comma-separated; empty by default, which leaves path-style only |
