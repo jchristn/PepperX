@@ -45,6 +45,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
 
         private const string _Header = "[WardenNfsState] ";
         private const string _NlmTag = "nlm";
+        private const int _NfsV4 = 4;
         private const int _ReclaimKeySkip = 8;
         private const int _ShareBits = 3;
         private const int _SettleAttempts = 3;
@@ -771,10 +772,13 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             if (file == null) return null;
             string? reclaimKey = null;
             string? principalKey = null;
-            NfsCallerContext? caller = null;
+            // An NLM caller can also name itself like the key of an NFSv4 client. Only the call says which of the two it is.
+            NfsCallerContext? caller = WardenNfsCallerAccess.Current;
             string identity;
-            if (_Clients.TryGetValue(held.ClientKey, out NfsStateClientEntry? client))
+            if (caller == null || caller.ProtocolVersion == _NfsV4)
             {
+                caller = null;
+                if (!_Clients.TryGetValue(held.ClientKey, out NfsStateClientEntry? client)) return null;
                 ReadOnlySpan<byte> handle = held.Owner.OwnerHandle.Span;
                 reclaimKey = Convert.ToHexString(handle.Length > _ReclaimKeySkip ? handle.Slice(_ReclaimKeySkip) : handle);
                 identity = IdentityOf(file.TenantId, client.Client.Identity);
@@ -782,8 +786,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             else
             {
                 // An NLM caller names itself as it likes. Two callers with one name are the same only as the same principal.
-                caller = WardenNfsCallerAccess.Current;
-                WardenNfsPrincipal? principal = caller == null ? null : await _Principals(caller, token).ConfigureAwait(false);
+                WardenNfsPrincipal? principal = await _Principals(caller, token).ConfigureAwait(false);
                 if (principal == null || !String.Equals(principal.TenantId, file.TenantId, StringComparison.Ordinal)) return null;
                 principalKey = principal.Key;
                 identity = NlmIdentityOf(file.TenantId, principalKey, held.Owner.CallerName);
