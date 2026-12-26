@@ -19,6 +19,9 @@ function containersClient(containers) {
   return {
     enumerateContainers: vi.fn(async () => ({ items: list, totalCount: list.length })),
     statistics: vi.fn(async () => ({ ContainerCount: list.length, ObjectCount: 0, TotalBytes: 0, Containers: [] })),
+    serverSettings: vi.fn(async () => ({})),
+    listNfsExports: vi.fn(async () => ({ items: [], totalCount: 0 })),
+    listSmbShares: vi.fn(async () => ({ items: [], totalCount: 0 })),
     deleteContainer: vi.fn(async (name) => {
       if (name === 'locked') throw new Error('Container is in use.');
       list = list.filter((entry) => entry.Name !== name);

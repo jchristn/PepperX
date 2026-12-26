@@ -26,12 +26,12 @@ The old top-level paths (`/containers`, `/objects`, `/settings`, ...) redirect t
 | UX.md section | Before FP15 | FP15 |
 |---|---|---|
 | Containers: create dialog, Files section | Missing | Build: chunk size, name case, default owner, group, and permissions |
-| Containers: Shared and Name case columns | Missing | Build name case; Shared is a link to the lists, see "Differs" |
+| Containers: Shared and Name case columns | Missing | Build. Shared reads one page of a thousand exports and one of shares |
 | Containers: row menu (Browse files, Export over NFS, Share over SMB) | Missing | Build |
 | Container detail: Files section | Missing | Build |
 | Files tab | Missing | Build: browse, filter, upload files and folders, download, new folder, rename, move, delete, details, permissions |
 | Objects: Open in Files, Show as objects | Missing | Build |
-| File sharing: NFS exports | Existed, with a folder picker | Add `?add=<container>` |
+| File sharing: NFS exports | Existed, with a folder picker | Add `?add=<container>` and How to connect after a save |
 | File sharing: SMB shares | Existed; the folder is typed | Add the folder picker |
 | File sharing: SMB accounts | Existed | None |
 | File sharing: Renamed keys, the container's tab, the Home line | Existed | Add Open in Files |
@@ -51,7 +51,10 @@ The product is followed where the two disagree.
 - A container's chunk size, name case, and file defaults are set at creation. No route changes them, so the detail dialog
   has no Edit for them.
 - A folder with things in it is deleted entry by entry from the browser, because the server removes only empty folders.
-- The list keeps the server's order (by name, folders and files together). Grouping folders first within each page would
-  put later pages' folders below earlier pages' files.
-- The containers list has no Shared column: it would need two more list calls for every page of containers. The container's
-  details name its exports and shares.
+- Folders are listed first among the rows that are loaded. The server lists folders and files together by name, so "Load
+  more" can add a folder above files that were there.
+- Moving uses the folder picker of the NFS export dialog, one level at a time, not a tree.
+- Upload progress counts files, and bytes of the files that are done. It is not a bar per file.
+- Upload files and Upload folder are two buttons, not one with a menu. On a phone every action stays a button.
+- The list names no count of items after a folder rename: the server renames a folder in one step and does not report it.
+- `Files.EnforceModeBits`, `MaxLinkCount`, and `MaxSymlinkDepth` stay in the NFS card of Settings, where they were built.

@@ -1,6 +1,9 @@
 /**
- * Choose a folder of a container (design/files/UX.md, "NFS export: add, edit, duplicate"): walk down from the path the
- * field holds, or from the root when that is not a folder, one level at a time.
+ * Choose a folder of a container (design/files/UX.md, "NFS export: add, edit, duplicate" and "Rename, Move"): walk down
+ * from the path the field holds, or from the root when that is not a folder, one level at a time.
+ *
+ * `onChoose` gets the folder's label (`/films`) and `{ id, path }`. `refuse(folder)` answers why a folder cannot be
+ * opened or chosen, or null. `title`, `chooseLabel`, `isBusy`, and `children` (above the list) fit it to its caller.
  *
  * The server lists files and folders together, so a folder with many files may have pages without any folder. The
  * picker reads on until it has folders to show, up to `PAGES_AT_ONCE` pages; then it offers to go on.
@@ -12,19 +15,24 @@ import { useTranslation } from 'react-i18next';
 import { useApp } from '@context/AppContext.jsx';
 import { FolderIcon } from '@components/Icons.jsx';
 import Modal from '@components/Modal.jsx';
+import FileName from '@components/files/FileName.jsx';
+import { entryId, joinPath, nameRef, shownPath, splitPath } from '@utils/files.js';
 import { folderLabel } from '@utils/nfsExports.js';
 import { errorText } from '@utils/storage.js';
 
 /** Pages read for one click while none of them has a folder. */
 export const PAGES_AT_ONCE = 5;
 
-const EMPTY = { folders: [], token: null, error: null };
+const EMPTY = { folders: [], token: null, error: null, id: null };
 
-export default function FolderPicker({ container, path = '', onClose, onChoose }) {
+/** The path of a way down, as text or bytes. */
+const pathOf = (trail) => trail.reduce((path, { name }) => joinPath(path, name), '');
+
+export default function FolderPicker({ container, path = '', onClose, onChoose, title = null, chooseLabel = null, refuse = null, isBusy = false, children = null }) {
   const { t } = useTranslation();
   const { client } = useApp();
   // The way down from the root: `{ name, id }` of each folder. An ID is null until it is needed (a typed path).
-  const [trail, setTrail] = useState(() => path.split('/').filter(Boolean).map((name) => ({ name, id: null })));
+  const [trail, setTrail] = useState(() => splitPath(path).map((part) => ({ name: part, id: null })));
   const [listing, setListing] = useState(EMPTY);
   const [loading, setLoading] = useState(true);
   const request = useRef(0);
@@ -37,7 +45,7 @@ export default function FolderPicker({ container, path = '', onClose, onChoose }
       const isCurrent = () => request.current === current;
       setLoading(true);
       try {
-        const folder = at.length === 0 ? 'root' : id ?? at[at.length - 1].id ?? (await client.resolveFilePath(container, at.map(({ name }) => name).join('/'))).Object.ObjectId;
+        const folder = id ?? at[at.length - 1]?.id ?? (await client.resolveFilePath(container, pathOf(at))).Object.ObjectId;
         let folders = before;
         let next = token;
         for (let pages = 0; pages < PAGES_AT_ONCE; pages += 1) {
@@ -48,7 +56,7 @@ export default function FolderPicker({ container, path = '', onClose, onChoose }
           if (!next || folders.length > before.length) break;
         }
         start.current = false;
-        setListing({ folders, token: next, error: null });
+        setListing({ folders, token: next, error: null, id: folder });
       } catch (caught) {
         if (!isCurrent()) return;
         // The path typed in the field may not be a folder (yet): begin at the root instead.
@@ -58,7 +66,7 @@ export default function FolderPicker({ container, path = '', onClose, onChoose }
           return;
         }
         start.current = false;
-        setListing({ folders: before, token, error: caught });
+        setListing({ folders: before, token, error: caught, id });
       }
       if (isCurrent()) setLoading(false);
     },
@@ -74,26 +82,28 @@ export default function FolderPicker({ container, path = '', onClose, onChoose }
   useEffect(() => () => { request.current += 1; }, []);
 
   const { folders, token, error } = listing;
-  const chosen = trail.map(({ name }) => name).join('/');
+  const chosen = pathOf(trail);
 
   return (
     <Modal
       open
       onClose={onClose}
-      title={t('exports.chooseFolderTitle', { container })}
+      isBusy={isBusy}
+      title={title ?? t('exports.chooseFolderTitle', { container })}
       footer={
         <>
-          <button type="button" className="button-secondary" onClick={onClose}>
+          <button type="button" className="button-secondary" onClick={onClose} disabled={isBusy}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="button-primary" onClick={() => onChoose(folderLabel(chosen))} disabled={loading || Boolean(error)}>
-            {t('exports.useFolder')}
+          <button type="button" className="button-primary" onClick={() => onChoose(folderLabel(shownPath(chosen)), { id: listing.id, path: chosen })} disabled={loading || isBusy || Boolean(error)}>
+            {chooseLabel ?? t('exports.useFolder')}
           </button>
         </>
       }
     >
+      {children}
       <nav className="folder-trail" aria-label={t('exports.folderPath')} dir="ltr">
-        {[container, ...trail.map(({ name }) => name)].map((name, index, names) => (
+        {[container, ...trail.map(({ name }) => shownPath(name))].map((name, index, names) => (
           <React.Fragment key={names.slice(0, index + 1).join('/')}>
             {index > 0 ? <span aria-hidden="true">/</span> : null}
             <button type="button" className="link-button mono" aria-current={index === trail.length ? 'location' : undefined} onClick={() => setTrail(trail.slice(0, index))}>
@@ -113,16 +123,25 @@ export default function FolderPicker({ container, path = '', onClose, onChoose }
       ) : null}
 
       <ul className="folder-list" aria-busy={loading}>
-        {folders.map((folder) => (
-          <li key={folder.ObjectId}>
-            <button type="button" aria-label={t('exports.openFolder', { name: folder.Name })} onClick={() => setTrail([...trail, { name: folder.Name, id: folder.ObjectId }])}>
-              <FolderIcon size={16} />
-              <span className="mono break-all" dir="ltr">
-                {folder.Name}
-              </span>
-            </button>
-          </li>
-        ))}
+        {folders.map((folder) => {
+          const reason = refuse?.(folder) ?? null;
+          return (
+            <li key={entryId(folder)}>
+              <button
+                type="button"
+                aria-label={reason ? `${folder.Name}. ${reason}` : t('exports.openFolder', { name: folder.Name })}
+                title={reason ?? undefined}
+                disabled={Boolean(reason)}
+                onClick={() => setTrail([...trail, { name: nameRef(folder), id: folder.ObjectId }])}
+              >
+                <FolderIcon size={16} />
+                <span className="mono break-all" dir="ltr">
+                  <FileName name={nameRef(folder)} />
+                </span>
+              </button>
+            </li>
+          );
+        })}
       </ul>
       <p className="muted" role="status">
         {loading ? t('common.loading') : folders.length === 0 && !token && !error ? t('exports.noFolders') : null}

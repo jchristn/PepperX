@@ -11,10 +11,12 @@ import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@context/AppContext.jsx';
 import ContainerNameInput from '@components/ContainerNameInput.jsx';
+import FolderPicker from '@components/files/FolderPicker.jsx';
 import { Field } from '@components/FilterBar.jsx';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
 import { DialogBanner } from '@components/storage/StorageActionDialog.jsx';
+import { folderPath } from '@utils/nfsExports.js';
 import {
   SMB_ENCRYPTION,
   SMB_GUEST_ACCESS,
@@ -61,12 +63,14 @@ export default function ShareDialog({ mode, share = null, container = '', settin
   const [refusal, setRefusal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [accounts, setAccounts] = useState([]);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setDraft(mode === 'add' ? shareDraft(null, { container }) : shareDraft(share, { duplicate: mode === 'duplicate' }));
     setErrors({});
     setRefusal(null);
+    setPicking(false);
   }, [open, mode, share, container]);
 
   useEffect(() => {
@@ -124,6 +128,7 @@ export default function ShareDialog({ mode, share = null, container = '', settin
   };
 
   const { host } = smbListener(settings, endpoint);
+  const chosenContainer = String(draft.ContainerName ?? '').trim();
   const guestOff = guestAllowed(settings) === false;
   const savedGuest = mode === 'edit' ? share?.GuestAccess : null;
   const nameError = errors.Name ?? (draft.Name && draft.nameTouched ? (shareNameError(draft.Name) ? t(...shareNameError(draft.Name)) : null) : null);
@@ -157,7 +162,28 @@ export default function ShareDialog({ mode, share = null, container = '', settin
           <ContainerNameInput id="share-container" value={draft.ContainerName} onChange={(value) => set('ContainerName', value)} />
         </Field>
         <Field id="share-path" label={t('shares.folder')} hint={t('shares.folderHint')} error={errors.Path}>
-          <input id="share-path" type="text" dir="ltr" spellCheck={false} placeholder="/" value={draft.Path} onChange={(event) => set('Path', event.target.value)} />
+          <div className="input-prefix">
+            <input
+              id="share-path"
+              type="text"
+              dir="ltr"
+              spellCheck={false}
+              placeholder="/"
+              value={draft.Path}
+              onChange={(event) => set('Path', event.target.value)}
+              aria-invalid={errors.Path ? true : undefined}
+              aria-describedby={errors.Path ? 'share-path-error' : undefined}
+            />
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => setPicking(true)}
+              disabled={busy || !client || !chosenContainer}
+              title={chosenContainer ? undefined : t('shares.containerRequired')}
+            >
+              {t('exports.chooseFolder')}
+            </button>
+          </div>
         </Field>
       </div>
 
@@ -261,6 +287,17 @@ export default function ShareDialog({ mode, share = null, container = '', settin
         </p>
       </fieldset>
 
+      {picking ? (
+        <FolderPicker
+          container={chosenContainer}
+          path={folderPath(draft.Path)}
+          onClose={() => setPicking(false)}
+          onChoose={(folder) => {
+            set('Path', folder);
+            setPicking(false);
+          }}
+        />
+      ) : null}
     </Modal>
   );
 }

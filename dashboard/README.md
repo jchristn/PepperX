@@ -89,7 +89,7 @@ deleted and why (they stay selected).
 **Related pages are tabs, not sidebar entries.** The sidebar has eight entries: Home, Data, Analytics,
 API Explorer, Cluster, Storage, File sharing, and Controller. Data (`/data/<tab>`) holds Containers, Objects, Uploads, Search,
 Query, Backups, and Snapshots; Storage (`/storage/<tab>`) holds Overview, Volumes, Policies, Jobs, and Rebalance; File sharing
-(`/files/<tab>`) holds Renamed keys (NFS exports, SMB shares, and SMB accounts join it when they are built); Controller
+(`/files/<tab>`) holds NFS exports, SMB shares, SMB accounts, and Renamed keys; Controller
 (`/node/<tab>`) holds Capacity, Connect, and Settings. Each tab is a link with its own URL
 (`SectionTabs.jsx`), so back, forward, and bookmarks land on it; the section URL opens the first tab. The
 old top-level URLs (`/containers`, `/containers/:container`, `/capacity`, `/settings#analytics-settings`,
@@ -402,6 +402,26 @@ The keys the 0.7.0 upgrade renamed so every key is also a valid file path (F20, 
   dismissal is kept per controller in local storage, with the count it was dismissed at, so more renames bring it back.
 
 Strings live under `keyRenames.*`.
+
+## Files
+
+A container as folders and files, the way NFS and SMB clients see it (`design/files/UX.md`). `ROUTES.md` lists what is
+built and where it differs from the design.
+
+- **The Files tab** (`FilesView`, `/data/containers/:c/files?path=`): one folder at a time, 200 entries a page, with a
+  filter on the start of the name. Upload files and folders (also by drop), download, new folder, rename, move, delete,
+  and details with owner and permissions. `pathBase64=` names a path that is not text.
+- **Names are used exactly as stored.** Nothing trims them; a space at either end is drawn as a box. Every change names
+  its entry by the folder's object ID and the listed name, and a delete says which kind it expects, so it never follows a
+  path that changed hands. `utils/files.js` holds these rules.
+- **Deleting a folder** counts what is in it first and says so. Above 1,000 entries it asks for the name. The server
+  removes only empty folders, so the browser goes through them and can be stopped.
+- **New container** has a Files section (`utils/containerFiles.js`): chunk size, whether names differ by case, and the
+  owner and permissions of new files. They cannot be changed later.
+- **Connect** has an NFS card and an SMB card. `utils/nfsSnippets.js` and `utils/smbSnippets.js` build the commands from
+  the listener settings. A block must work when it is pasted as it is; `qa/mount.mjs` pastes them into a real client.
+
+Strings live under `files.*`, `permissions.*`, and `filesSettings.*`.
 
 ## Snapshots, clones, and lineage
 
