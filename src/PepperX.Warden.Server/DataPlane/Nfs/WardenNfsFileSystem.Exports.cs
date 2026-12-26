@@ -125,6 +125,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         {
             ArgumentNullException.ThrowIfNull(request);
             string source = request.Target.SourcePath;
+            if (WardenNfsSnapshotSourceId.TryParse(source, out WardenNfsSnapshotSourceId old)) return Task.FromResult(new NfsCreateFileHandleResponse(new NfsFileHandle(_Codec.EncodeSnapshot(old))));
             if (!WardenNfsSourceId.TryParse(source, out WardenNfsSourceId id)) throw new ArgumentException("Source identifier '" + source + "' was not issued by Warden.");
             byte[] handle = id.IsPseudo ? _Codec.EncodePseudo() : _Codec.EncodeObject(id.ContainerId, id.ObjectId);
             return Task.FromResult(new NfsCreateFileHandleResponse(new NfsFileHandle(handle)));
@@ -139,6 +140,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public Task<NfsResolveFileHandleResponse> ResolveAsync(NfsResolveFileHandleRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            WardenNfsSnapshotSourceId? old = _Codec.DecodeSnapshot(request.FileHandle.Bytes.Span);
+            if (old != null) return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(true, new NfsFileHandleTarget(PseudoRootExportPath, old.ToString(), IdentityOf(old)))));
             if (!_Codec.TryDecode(request.FileHandle.Bytes.Span, out byte kind, out string containerId, out long objectId))
                 return Task.FromResult(new NfsResolveFileHandleResponse(new NfsFileHandleResolution(false) { IsMalformed = true }));
             NfsFileHandleTarget target = kind == WardenNfsHandleCodec.PseudoKind

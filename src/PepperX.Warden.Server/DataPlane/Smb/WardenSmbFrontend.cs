@@ -14,6 +14,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane.Nfs;
+    using PepperX.Warden.Server.DataPlane.Snapshots;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
 
@@ -75,6 +76,19 @@ namespace PepperX.Warden.Server.DataPlane.Smb
 
         internal NfsNodeClient Node { get; }
 
+        /// <summary>
+        /// Snapshots, for previous versions.
+        /// </summary>
+        internal WardenSnapshotTree Snapshots { get; }
+
+        internal SmbListenerSettings Settings
+        {
+            get
+            {
+                return _Settings;
+            }
+        }
+
         internal AuditService? Audit { get; }
 
         private const string _Header = "[WardenSmb] ";
@@ -125,6 +139,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             Protocols = protocols ?? throw new ArgumentNullException(nameof(protocols));
             _Posix = posix ?? throw new ArgumentNullException(nameof(posix));
             Node = node ?? throw new ArgumentNullException(nameof(node));
+            Snapshots = new WardenSnapshotTree(Node);
             _History = history ?? throw new ArgumentNullException(nameof(history));
             Audit = audit;
             _Monitor = monitor;

@@ -19,6 +19,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
+    using PepperX.Warden.Server.DataPlane.Snapshots;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
 
@@ -112,6 +113,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             _Authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
             _Database = database ?? throw new ArgumentNullException(nameof(database));
             _Node = node ?? throw new ArgumentNullException(nameof(node));
+            _Snapshots = new WardenSnapshotTree(_Node);
             _Codec = codec ?? throw new ArgumentNullException(nameof(codec));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Files = files ?? throw new ArgumentNullException(nameof(files));
@@ -157,6 +159,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             _Permits.Clear();
             _Visible.Clear();
             _Containers.Clear();
+            _ContainerKeys.Clear();
         }
 
         /// <summary>
@@ -290,6 +293,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         {
             if (WardenNfsSourceId.TryParse(sourceId, out WardenNfsSourceId id) && id.IsPseudo)
                 throw new UnauthorizedAccessException("The NFS root joins containers; it holds nothing of its own to change.");
+            if (WardenNfsSnapshotSourceId.TryParse(sourceId, out _)) throw new UnauthorizedAccessException(_SnapshotReadOnly);
             return await TryResolveAsync(sourceId, principal, caller, operation, null, token).ConfigureAwait(false)
                 ?? throw new FileNotFoundException("The object no longer exists; look it up again.", sourceId);
         }

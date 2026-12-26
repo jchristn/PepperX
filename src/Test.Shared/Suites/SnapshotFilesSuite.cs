@@ -432,7 +432,7 @@ namespace Test.Shared.Suites
                     await node.Server.Server.SmbAccounts!.CreateAsync(new SmbAccountRequest { Name = _User, Uid = _Owner, Gid = _Owner, Password = _Password }, ct).ConfigureAwait(false);
                     await body(node, ct).ConfigureAwait(false);
                 }
-            });
+            }, skipReason: PostgresTestFixture.IsAvailable() ? null : "PostgreSQL test database unavailable");
         }
 
         private static async Task<Snapshot> SnapshotAsync(NfsNode n, string name, CancellationToken ct)

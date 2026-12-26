@@ -48,11 +48,13 @@ namespace Test.Shared.Suites.Warden
         /// </summary>
         /// <param name="configure">Further settings, or null.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="nodeTarget">Mode of the node.</param>
         /// <returns>The fixture.</returns>
-        public static async Task<WardenSmbFixture> StartAsync(Action<WardenSettings>? configure, CancellationToken token)
+        public static async Task<WardenSmbFixture> StartAsync(Action<WardenSettings>? configure, CancellationToken token, TestTargetEnum nodeTarget = TestTargetEnum.Memory)
         {
             WardenHarnessOptions options = new WardenHarnessOptions();
             options.NodeCount = 1;
+            options.NodeTarget = nodeTarget;
             options.S3 = false;
             options.Websockets = false;
             options.McpHttp = false;

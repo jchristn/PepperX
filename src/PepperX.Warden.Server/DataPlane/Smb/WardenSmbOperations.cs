@@ -29,8 +29,9 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             // IOpenCifsFileSystem.
             d["get_Capabilities"] = none;
             d["GetVolumeInformationAsync"] = new[] { "QUERY_INFO" };
-            d["LookupAsync"] = new[] { "QUERY_INFO", "CREATE:Share" };
-            d["CreateAsync"] = new[] { "CREATE:Open", "CREATE:New", "CREATE:Write", "SET_INFO:Delete" };
+            // A path with a time in it also needs SNAPSHOT.
+            d["LookupAsync"] = new[] { "QUERY_INFO", "CREATE:Share", "SNAPSHOT" };
+            d["CreateAsync"] = new[] { "CREATE:Open", "CREATE:New", "CREATE:Write", "SET_INFO:Delete", "SNAPSHOT" };
             d["CloseAsync"] = none;
             d["ReadAsync"] = new[] { "READ" };
             d["WriteAsync"] = new[] { "WRITE" };

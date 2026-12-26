@@ -51,6 +51,7 @@ namespace PepperX.Core.Services
         private const int _CookieShift = 2;
         private const ulong _CookieMark = 1UL << 62;
         private const int _FolderLinks = 2;
+        private const string _CookiePrefix = "c";
         private const string _AfterKey = "\0";
         // The character after '/': the first key after every key under a folder starts with the folder's path and this.
         private const string _AfterFolder = "0";
@@ -80,6 +81,19 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// A snapshot of a container that is ready to be read.
+        /// </summary>
+        /// <param name="containerName">Container name.</param>
+        /// <param name="nameOrId">Snapshot name or identifier.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Snapshot.</returns>
+        /// <exception cref="SnapshotNotFoundException">There is no such snapshot.</exception>
+        public Task<Snapshot> ReadyAsync(string containerName, string nameOrId, CancellationToken token = default)
+        {
+            return _Snapshots.ReadReadyAsync(containerName, nameOrId, token);
+        }
 
         /// <summary>
         /// The snapshots that hold a live folder, newest first, with the path it had in each. Snapshots being taken, failed, expired,
@@ -221,6 +235,11 @@ namespace PepperX.Core.Services
             ArgumentNullException.ThrowIfNull(folder);
             if (folder.Kind != FsEntryKindEnum.Directory) throw new ArgumentException("Only a folder is listed.", nameof(folder));
             if (String.IsNullOrEmpty(afterNodeId)) return await PageAsync(snapshot, folder.Path, null, maxResults, token).ConfigureAwait(false);
+            if (afterNodeId.StartsWith(_CookiePrefix, StringComparison.Ordinal))
+            {
+                if (!UInt64.TryParse(afterNodeId.AsSpan(_CookiePrefix.Length), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong cookie) || cookie == 0) return null;
+                return await ListAfterCookieAsync(snapshot, folder, cookie, maxResults, token).ConfigureAwait(false);
+            }
             if (!SnapshotTreeNode.IsNodeId(afterNodeId)) return null;
             byte[] hash = Convert.FromHexString(afterNodeId).AsSpan(0, _HashBytes).ToArray();
             return await PageAfterAsync(snapshot, folder.Path, hash, hash, maxResults, token).ConfigureAwait(false);
@@ -260,6 +279,16 @@ namespace PepperX.Core.Services
         {
             ArgumentNullException.ThrowIfNull(nodeId);
             return (UInt64.Parse(nodeId.AsSpan(0, 16), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture) >> _CookieShift) | _CookieMark;
+        }
+
+        /// <summary>
+        /// The continuation token that goes on after a cookie: what a Warden asks a node with, which keeps no cookies either.
+        /// </summary>
+        /// <param name="cookie">Cookie (<see cref="CookieOf"/>), or 0 for the start.</param>
+        /// <returns>Token, or null for the start.</returns>
+        public static string? TokenOf(ulong cookie)
+        {
+            return cookie == 0 ? null : _CookiePrefix + cookie.ToString("x16", CultureInfo.InvariantCulture);
         }
 
         /// <summary>
