@@ -487,6 +487,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **NFS locks after a lapsed lease**: a controller that could not renew its NFS lease in time never registered again. After the
+  grace period another controller could grant a lock that a client of the first one still held. The controller now starts its NFS
+  listeners again and registers, so its clients reclaim their locks in the grace period, as after a restart.
 - **SMB stayed down after a lapsed lease**: a controller that could not renew its SMB lease in time, for example under heavy load,
   accepted connections and closed them at once until it was restarted. It now starts its listener again by itself.
 - **Accented names over SMB from Linux**: the mount commands of both dashboards now have `iocharset=utf8`. Without it, a kernel whose

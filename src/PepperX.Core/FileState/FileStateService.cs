@@ -41,6 +41,12 @@ namespace PepperX.Core.FileState
         public LivenessRegistry? Liveness { get; set; } = null;
 
         /// <summary>
+        /// Called when a renewal finds that the lease of this controller's NFS instance lapsed while the controller ran, at every
+        /// renewal until the instance is registered again. Null when no NFS server runs here.
+        /// </summary>
+        public Action? NfsInstanceLapsed { get; set; } = null;
+
+        /// <summary>
         /// The NFS state store.
         /// </summary>
         public IClusterNfsStateStore Nfs { get; }
@@ -102,6 +108,7 @@ namespace PepperX.Core.FileState
         private const int _BreakRequestRetentionLeases = 2;
         private Timer? _RenewalTimer;
         private int _Renewing;
+        private volatile bool _NfsRegistered = false;
         private int _Disposed;
 
         #endregion
@@ -183,9 +190,10 @@ namespace PepperX.Core.FileState
         /// <param name="instanceId">Instance ID, normally the node ID.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        public Task RegisterNfsInstanceAsync(string instanceId, CancellationToken token = default)
+        public async Task RegisterNfsInstanceAsync(string instanceId, CancellationToken token = default)
         {
-            return Nfs.RegisterInstanceAsync(instanceId, InstanceLease, token);
+            await Nfs.RegisterInstanceAsync(instanceId, InstanceLease, token).ConfigureAwait(false);
+            _NfsRegistered = true;
         }
 
         /// <summary>
@@ -212,6 +220,7 @@ namespace PepperX.Core.FileState
         public async Task<int> RenewAsync(CancellationToken token = default)
         {
             int nfs = await Nfs.RenewNodeAsync(token).ConfigureAwait(false);
+            if (nfs == 0 && _NfsRegistered) NfsInstanceLapsed?.Invoke();
             int smb = await Smb.RenewNodeAsync(token).ConfigureAwait(false);
             return nfs + smb;
         }

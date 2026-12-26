@@ -65,10 +65,28 @@ namespace PepperX.Core.Nfs
             }
         }
 
+        /// <summary>
+        /// Times the listeners started again because this node's NFS instance lease lapsed while it ran.
+        /// </summary>
+        public int LapsedRestarts
+        {
+            get
+            {
+                return Volatile.Read(ref _LapsedRestarts);
+            }
+        }
+
         #endregion
 
         #region Private-Members
 
+        private static readonly TimeSpan _FirstRestartDelay = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan _LongestRestartDelay = TimeSpan.FromSeconds(15);
+        // Held while the listeners are replaced or stopped.
+        private readonly SemaphoreSlim _ListenGate = new SemaphoreSlim(1, 1);
+        private readonly CancellationTokenSource _Ending = new CancellationTokenSource();
+        private int _LapsedRestarts = 0;
+        private int _Restarting = 0;
         private const string _Header = "[NfsFrontend] ";
         private const string _AnyAddress = "0.0.0.0";
         private const string _LoopbackAddress = "127.0.0.1";
@@ -147,6 +165,7 @@ namespace PepperX.Core.Nfs
             try
             {
                 await frontend.StartListenersAsync(token).ConfigureAwait(false);
+                fileState.NfsInstanceLapsed = frontend.OnInstanceLapsed;
             }
             catch
             {
@@ -183,6 +202,72 @@ namespace PepperX.Core.Nfs
         /// <returns>Task.</returns>
         public async ValueTask DisposeAsync()
         {
+            _FileState.NfsInstanceLapsed = null;
+            _Ending.Cancel();
+            await _ListenGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await StopListenersAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _ListenGate.Release();
+            }
+            _Connections.Dispose();
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private void OnInstanceLapsed()
+        {
+            if (Interlocked.Exchange(ref _Restarting, 1) != 0) return;
+            _ = Task.Run(RestartLapsedAsync);
+        }
+
+        // What the clients of this node hold is, or is about to be, in reclaim records. A new server makes them find out and reclaim
+        // it, exactly as after a restart of the node; the old one would go on granting under a lease that nobody honors.
+        private async Task RestartLapsedAsync()
+        {
+            bool held = false;
+            try
+            {
+                await _ListenGate.WaitAsync(_Ending.Token).ConfigureAwait(false);
+                held = true;
+                _Logging?.Warn(_Header + "the lease of this node's NFS instance lapsed; every NFS connection is closed and the listeners start again, so clients reclaim their locks in the grace period");
+                TimeSpan delay = _FirstRestartDelay;
+                while (true)
+                {
+                    await StopListenersAsync().ConfigureAwait(false);
+                    _Ending.Token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await StartListenersAsync(_Ending.Token).ConfigureAwait(false);
+                        break;
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException)
+                    {
+                        _Logging?.Warn(_Header + "NFS could not start again: " + ex.Message + "; next try in " + delay.TotalSeconds + " seconds");
+                    }
+                    await Task.Delay(delay, _Ending.Token).ConfigureAwait(false);
+                    delay = delay * 2 < _LongestRestartDelay ? delay * 2 : _LongestRestartDelay;
+                }
+                Interlocked.Increment(ref _LapsedRestarts);
+            }
+            catch (OperationCanceledException)
+            {
+                // The frontend stops.
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _Restarting, 0);
+                if (held) _ListenGate.Release();
+            }
+        }
+
+        private async Task StopListenersAsync()
+        {
             if (_Relay != null)
             {
                 await _Relay.DisposeAsync().ConfigureAwait(false);
@@ -206,12 +291,7 @@ namespace PepperX.Core.Nfs
                 await _App.DisposeAsync().ConfigureAwait(false);
                 _App = null;
             }
-            _Connections.Dispose();
         }
-
-        #endregion
-
-        #region Private-Methods
 
         private static readonly string _StateKeyPrefix = StateKeyPrefix();
 

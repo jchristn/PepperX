@@ -184,6 +184,9 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   `NFS4ERR_GRACE`). The failed node's clients may reclaim exactly the locks they held, through any node. When it ends,
   whatever was not reclaimed is released.
 - **Restarts:** a node that restarts while it still has state begins a grace period for its own clients.
+- **A lapsed lease:** a node that runs but cannot reach the database for as long as its lease loses it too. When it notices, at
+  its next renewal, it logs a warning, closes its NFS connections, and starts its listeners again, so its clients reclaim their
+  locks as after a restart.
 
 ## Filehandles
 

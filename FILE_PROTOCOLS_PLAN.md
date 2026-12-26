@@ -1146,6 +1146,9 @@ operation its role does not allow.
 
 Log:
 
+- 2026-12-25: Found and fixed in FP7: a node whose NFS instance lease lapsed while it ran never registered again, so after the
+  grace period another node granted a lock its client still held (shown by T-NFS-24 without the fix). The node now starts its
+  NFS listeners again (`NfsFrontend.RestartLapsedAsync`), like SMB (L13).
 - 2026-12-25: FP9.8 and the shared state of FP10.6 merged (fp/fpstate). Each Warden file server registers with the nodes as an
   instance with its own secret, a rotating token, and a lease, and can change only what it holds. The nodes decide every NFSv4
   open and lock, NLM lock, and SMB open, share mode, lock, and delete mark, checked in the change's own transaction; these now
