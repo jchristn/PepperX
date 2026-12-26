@@ -226,7 +226,8 @@ A client that watches a folder (CHANGE_NOTIFY, as Windows Explorer does) hears o
 made: over SMB, NFS, S3, REST, RESP, WebSockets, or MCP, through another share, or on another controller. Explorer shows a
 file added over S3 without a refresh.
 
-- A new key also reports the folders that appeared with it, and a deleted key those that went with it.
+- A new key also reports the folders that appeared with it, and a deleted key those that went with it (an object delete takes a folder
+  that only its files made; a file client's delete leaves it).
 - A share of a folder reports paths from that folder. A name that moves in or out is reported as added or removed.
 - Changes from other protocols arrive a moment after the change, usually within a few milliseconds.
 - Notification is a hint, as on Windows. A change made on another controller is not reported when `Notifications.Enabled` or

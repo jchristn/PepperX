@@ -63,7 +63,6 @@ namespace PepperX.Core.Services
             string path = await SpellAsync(container, Join(folder.Path, name), token).ConfigureAwait(false);
             FsEntry? entry = await LookupAsync(container, path, token).ConfigureAwait(false);
             if (entry == null) return null;
-            entry = await IdentifyAsync(container, entry, token).ConfigureAwait(false);
             return await RecordOfAsync(container, entry, token).ConfigureAwait(false);
         }
 
@@ -95,8 +94,7 @@ namespace PepperX.Core.Services
             EnumerationResult<FsEntry> page = await _Namespace.ReadDirectoryAsync(container.Name, folder.Path, cursor, Math.Clamp(maxResults, 1, _DirectoryPage), token).ConfigureAwait(false);
             foreach (FsEntry entry in page.Objects)
             {
-                FsEntry identified = await IdentifyAsync(container, entry, token).ConfigureAwait(false);
-                NfsObjectRecord record = await RecordOfAsync(container, identified, token).ConfigureAwait(false);
+                NfsObjectRecord record = await RecordOfAsync(container, entry, token).ConfigureAwait(false);
                 batch.Entries.Add(new NfsObjectRecord(record.Entry, record.Row, CursorOf(entry), record.RootAttributes));
             }
             batch.More = !page.EndOfResults && !String.IsNullOrEmpty(page.ContinuationToken) && page.Objects.Count > 0;

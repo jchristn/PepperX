@@ -103,7 +103,7 @@ namespace PepperX.Core.Smb
 
         private static bool IsCreated(ObjectEvent evt)
         {
-            return evt.Created && (evt.EventType == ObjectEventTypeEnum.Written || evt.EventType == ObjectEventTypeEnum.Modified);
+            return evt.Created && evt.Reason != ObjectEvent.FolderKept && (evt.EventType == ObjectEventTypeEnum.Written || evt.EventType == ObjectEventTypeEnum.Modified);
         }
 
         private async Task NotifyAsync(ObjectChange change, CancellationToken token)
@@ -169,6 +169,12 @@ namespace PepperX.Core.Smb
 
                     default:
                         if (path == null)
+                        {
+                            told = false;
+                            break;
+                        }
+                        // A folder its clients see already got a key: nothing appeared.
+                        if (evt.Reason == ObjectEvent.FolderKept)
                         {
                             told = false;
                             break;

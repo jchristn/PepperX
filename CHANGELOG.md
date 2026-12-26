@@ -487,6 +487,16 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **A folder keeps its place the same way in Durable and Memory mode** (FP19). A folder that exists only through its files stays, as
+  the same object and with a key `path/`, when a file protocol removes its last file; before, a Durable node dropped it. An object delete
+  that empties it takes it along; before, a Memory node kept a folder a file client had seen. A Memory node no longer writes the key
+  `path/` just because a file client looked at the folder. The `Written` event of such a key has `Reason` `FolderKept`.
+- **Memory mode: a name never vanishes for an instant while its content is replaced** (FP19), so a concurrent `LOOKUP`, `READDIR`, or
+  listing always sees it, and a hard link's count survives an overwrite of the file.
+- **Memory mode counts what files really hold** (FP19): a piece that keeps a larger payload alive counts that payload, content shared by
+  hard links, snapshots, and pieces counts once, and the content of an unlinked open file counts until it is freed.
+- **Memory mode: the SMB gauges for opens, locks, and oplocks read their real values** (FP19), and delete marks an SMB server left behind
+  when it stopped in the middle of a delete are removed after a minute, as in Durable mode.
 - **NFS locks after a lapsed lease**: a controller that could not renew its NFS lease in time never registered again. After the
   grace period another controller could grant a lock that a client of the first one still held. The controller now starts its NFS
   listeners again and registers, so its clients reclaim their locks in the grace period, as after a restart.

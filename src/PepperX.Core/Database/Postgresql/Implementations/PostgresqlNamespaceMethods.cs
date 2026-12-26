@@ -120,7 +120,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (path == null) throw new ArgumentNullException(nameof(path));
-            return (bool)(await ScalarAsync("SELECT pepperx_fs_unlink_name(@cid, @key);", cmd =>
+            return (bool)(await ScalarAsync(NamespaceSql.Call("pepperx_fs_unlink_name(@cid, @key)"), cmd =>
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
@@ -153,7 +153,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
             try
             {
-                await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT pepperx_fs_rename(@cid, @src, @dst, false);"))
+                await using (NpgsqlCommand cmd = _DataSource.CreateCommand(NamespaceSql.Call("pepperx_fs_rename(@cid, @src, @dst, false)")))
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
@@ -504,6 +504,22 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 cmd.Parameters.AddWithValue("oid", objectId);
                 object? found = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 return found is DateTime time ? DateTime.SpecifyKind(time, DateTimeKind.Utc) : null;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> IsEmptyImplicitFolderAsync(string containerId, string path, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (String.IsNullOrEmpty(path)) return false;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT EXISTS (SELECT 1 FROM entries e WHERE e.entry_id = pepperx_entry_at(@cid, @key) AND e.kind = 2 AND NOT e.is_marker " +
+                "AND NOT EXISTS (SELECT 1 FROM extents x WHERE x.object_id = e.object_id AND x.state = 'Active') " +
+                "AND NOT EXISTS (SELECT 1 FROM entries c WHERE c.container_id = @cid AND c.parent_id = e.object_id AND NOT c.is_marker));"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.Add(PostgresqlKeys.Param("key", path + "/"));
+                return (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
             }
         }
 

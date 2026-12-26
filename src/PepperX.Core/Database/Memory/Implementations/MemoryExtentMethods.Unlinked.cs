@@ -34,9 +34,16 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (newExtent.ContentForm == ContentFormEnum.Pieces && !newExtent.ExplicitEtag) newExtent.Etag = Helpers.ContentEtag.For(newExtent.ObjectId, newExtent.Version);
             Extent stored = MemoryStore.CopyExtent(newExtent);
             stored.State = ExtentStateEnum.Unlinked;
-            Extent? replaced = _Store.Unlinked.Replace(stored, currentId);
+            // The new content is admitted against the memory limit and charged until the object is freed, as a named file's is.
+            MemoryEntry entry = Prepare(newExtent);
+            entry.MarkRemoved();
+            _Store.Attribute(entry, null, MemoryHolderStateEnum.Pinned);
+            Extent? replaced = _Store.Unlinked.Replace(stored, currentId, entry);
             if (replaced == null)
+            {
+                _Store.Unlinked.Freed?.Invoke(entry);
                 throw new ConcurrentModificationException("Object " + newExtent.ObjectId + " changed or was freed while it was written; retry the operation.");
+            }
             ReleaseDataRecords(newExtent);
             _Store.TombstoneUnlinked(replaced);
 

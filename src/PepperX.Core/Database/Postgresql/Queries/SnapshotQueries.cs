@@ -27,14 +27,25 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// A writer's share of the capture fence and then its key lock, in one statement. Parameters <c>@fence</c> (the container
         /// id) and <c>@id</c> (the key lock).
         /// </summary>
-        internal const string FenceAndKeyLock = "SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@fence)), pg_advisory_xact_lock(@id);";
+        internal static string FenceAndKeyLock
+        {
+            get
+            {
+                return "SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@fence)), pg_advisory_xact_lock(@id)" + NamespaceSql.OriginColumn + ";";
+            }
+        }
 
         /// <summary>
         /// <see cref="FenceAndKeyLock"/>, and a share lock on each folder of the key <c>@key</c> until the transaction ends, so a
         /// folder rename cannot move the key while a write to it is in progress (FILE_PROTOCOLS_PLAN.md FP3.6).
         /// </summary>
-        internal const string FenceKeyAndFolderLock =
-            "SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@fence)), pg_advisory_xact_lock(@id), pepperx_resolve(@fence, @key, 2::smallint, true);";
+        internal static string FenceKeyAndFolderLock
+        {
+            get
+            {
+                return "SELECT pg_advisory_xact_lock_shared(1349084998, hashtext(@fence)), pg_advisory_xact_lock(@id), pepperx_resolve(@fence, @key, 2::smallint, true)" + NamespaceSql.OriginColumn + ";";
+            }
+        }
 
         /// <summary>
         /// A capture's exclusive hold on the fence (session level, released as soon as its snapshot is fixed). Parameter <c>@cid</c>.

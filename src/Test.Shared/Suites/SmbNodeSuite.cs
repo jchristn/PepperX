@@ -1349,11 +1349,28 @@ namespace Test.Shared.Suites
                 await client.Share.Files.DeleteAsync("mine.txt", ct).ConfigureAwait(false);
                 await PutObjectAsync(server.Client, container, "last.txt", Bytes("1"), ct).ConfigureAwait(false);
             }, ct, "Added last.txt").ConfigureAwait(false);
-            if (TestTarget.Current == TestTargetEnum.Durable)
+            // OQ10: a folder an object write made stays when a file client removes its last file, and goes with an object delete. The
+            // client of another share, which hears of everything from the notifier, is told of the folder once, too.
+            await NewShareAsync(server.Server, container, ct, request => request.Name = container + "-2").ConfigureAwait(false);
+            await using (SmbWatcher second = await WatchAsync(Port(server), container + "-2", String.Empty, ct).ConfigureAwait(false))
             {
-                // In Durable mode a folder without a key of its own goes with its last name (a Memory-mode folder a client has seen stays).
-                await PutObjectAsync(server.Client, container, "brief/a.txt", Bytes("1"), ct).ConfigureAwait(false);
-                await watcher.ExpectAsync("a client's delete of a folder's last file", () => client.Share.Files.DeleteAsync("brief\\a.txt", ct), ct, "Removed brief\\a.txt", "Removed brief").ConfigureAwait(false);
+                await second.ExpectAsync("an object write in a new folder", () => PutObjectAsync(server.Client, container, "brief/a.txt", Bytes("1"), ct), ct, "Added brief", "Added brief\\a.txt").ConfigureAwait(false);
+                List<string> told = await watcher.ExpectAsync("a client's delete of a folder's last file", async () =>
+                {
+                    await client.Share.Files.DeleteAsync("brief\\a.txt", ct).ConfigureAwait(false);
+                    await PutObjectAsync(server.Client, container, "after.txt", Bytes("1"), ct).ConfigureAwait(false);
+                }, ct, "Removed brief\\a.txt", "Added after.txt").ConfigureAwait(false);
+                Check.False(told.Contains("Removed brief"), "the folder stays: " + String.Join(", ", told));
+                bool heard = await TestWait.UntilAsync(() => Task.FromResult(second.Snapshot().Contains("Added after.txt")), ct, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                List<string> other = second.Snapshot();
+                Check.True(heard && other.Contains("Removed brief\\a.txt"), "the other share hears of the delete: " + String.Join(", ", other));
+                Check.Equal(1, other.Count(line => line == "Added brief"), "the folder appeared once, with the write: " + String.Join(", ", other));
+                Check.False(other.Contains("Removed brief"), "and never went: " + String.Join(", ", other));
+                await second.ExpectAsync("an object delete of a folder's last key", async () =>
+                {
+                    await PutObjectAsync(server.Client, container, "short/b.txt", Bytes("1"), ct).ConfigureAwait(false);
+                    await DeleteObjectAsync(server.Client, container, "short/b.txt", ct).ConfigureAwait(false);
+                }, ct, "Removed short\\b.txt", "Removed short").ConfigureAwait(false);
             }
 
             Check.Equal(1, seen.Count(line => line == "Added mine.txt"), "one Added: " + String.Join(", ", seen));

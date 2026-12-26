@@ -17,7 +17,7 @@ namespace PepperX.Core.Memory
     /// counters. Point reads are lock-free; structural changes (insert, remove, index maintenance) happen under
     /// <see cref="SyncRoot"/>, which is never held across an await, and only through <see cref="MemoryStore"/>.
     /// </summary>
-    public sealed class MemoryContainer
+    public sealed partial class MemoryContainer
     {
         #region Public-Members
 
@@ -84,6 +84,17 @@ namespace PepperX.Core.Memory
             get
             {
                 return Interlocked.Read(ref _AccountedBytes);
+            }
+        }
+
+        /// <summary>
+        /// Object ID of the root folder.
+        /// </summary>
+        public long RootObjectId
+        {
+            get
+            {
+                return Interlocked.Read(ref _RootObjectId);
             }
         }
 
@@ -193,6 +204,7 @@ namespace PepperX.Core.Memory
         private long _TotalBytes = 0;
         private long _AccountedBytes = 0;
         private bool _Removed = false;
+        private long _RootObjectId = 0;
         private readonly long[] _KeysByType = new long[32];
         // Object versioning (V2): the noncurrent versions and delete markers of each key, oldest first, and the keys
         // that have any, in key order. Guarded by _Sync.
@@ -224,6 +236,7 @@ namespace PepperX.Core.Memory
             _Id = model.Id;
             _ObjectCount = model.ObjectCount;
             _TotalBytes = model.TotalBytes;
+            _RootObjectId = model.RootObjectId;
         }
 
         #endregion
@@ -302,9 +315,21 @@ namespace PepperX.Core.Memory
         public bool TryGetEntry(string key, out MemoryEntry entry)
         {
             MemoryEntry? found;
-            bool ok = _Entries.TryGetValue(key, out found);
+            bool ok = _Entries.TryGetValue(key, out found) && !found.Superseded;
             entry = found!;
             return ok;
+        }
+
+        /// <summary>
+        /// The entry that gives a key its name: as <see cref="TryGetEntry"/>, or the one a write is replacing at this moment, so a
+        /// reader that does not hold the key's lock never misses a name that is being overwritten.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        /// <returns>The entry, or null.</returns>
+        internal MemoryEntry? NameEntry(string key)
+        {
+            MemoryEntry? found;
+            return _Entries.TryGetValue(key, out found) ? found : null;
         }
 
         /// <summary>
@@ -638,9 +663,23 @@ namespace PepperX.Core.Memory
 
         internal bool AddEntryLocked(MemoryEntry entry)
         {
-            if (!_Entries.TryAdd(entry.Key, entry)) return false;
-            _KeyIndex.Add(entry.Key);
-            TrackFoldedLocked(entry.Key, 1);
+            if (_Entries.TryGetValue(entry.Key, out MemoryEntry? replaced))
+            {
+                if (!replaced.Superseded) return false;
+                _Entries[entry.Key] = entry;
+            }
+            else
+            {
+                _Entries[entry.Key] = entry;
+                _KeyIndex.Add(entry.Key);
+                TrackFoldedLocked(entry.Key, 1);
+                if (KeyRules.IsFolderKey(entry.Key))
+                {
+                    // An implicit folder a file protocol has seen keeps its object ID when it gets a key.
+                    long folder = RemoveFolderLocked(entry.Key.Substring(0, entry.Key.Length - 1));
+                    if (folder > 0) entry.Metadata.ObjectId = folder;
+                }
+            }
             List<string>? labels = entry.Metadata.LabelsIfAny;
             Dictionary<string, string>? tags = entry.Metadata.TagsIfAny;
             if (labels != null) foreach (string label in labels) AddToIndex(_LabelIndex, label, entry);
@@ -649,17 +688,37 @@ namespace PepperX.Core.Memory
             return true;
         }
 
-        internal bool RemoveEntryLocked(MemoryEntry entry)
+        internal bool RemoveEntryLocked(MemoryEntry entry, MemoryNameEnum name)
         {
-            if (!((ICollection<KeyValuePair<string, MemoryEntry>>)_Entries).Remove(new KeyValuePair<string, MemoryEntry>(entry.Key, entry))) return false;
-            _KeyIndex.Remove(entry.Key);
-            TrackFoldedLocked(entry.Key, -1);
+            if (!_Entries.TryGetValue(entry.Key, out MemoryEntry? held) || !ReferenceEquals(held, entry) || entry.Superseded) return false;
+            if (name == MemoryNameEnum.Replaced) entry.Superseded = true;
+            else DropNameLocked(entry, name);
             List<string>? labels = entry.Metadata.LabelsIfAny;
             Dictionary<string, string>? tags = entry.Metadata.TagsIfAny;
             if (labels != null) foreach (string label in labels) RemoveFromIndex(_LabelIndex, label, entry);
             if (tags != null) foreach (string tagKey in tags.Keys) RemoveFromIndex(_TagIndex, tagKey, entry);
             AdjustTypeCount(entry.ValueType, -1);
             return true;
+        }
+
+        /// <summary>
+        /// A write that was replacing an entry did not commit: its key leaves the index.
+        /// </summary>
+        /// <param name="key">Key.</param>
+        internal void DropSupersededLocked(string key)
+        {
+            if (_Entries.TryGetValue(key, out MemoryEntry? held) && held.Superseded) DropNameLocked(held, MemoryNameEnum.Removed);
+        }
+
+        private void DropNameLocked(MemoryEntry entry, MemoryNameEnum name)
+        {
+            _Entries.TryRemove(entry.Key, out _);
+            _KeyIndex.Remove(entry.Key);
+            TrackFoldedLocked(entry.Key, -1);
+            // A folder whose key goes while names are under it is an implicit folder again, the same object.
+            if (entry.Metadata.ObjectId > 0 && KeyRules.IsFolderKey(entry.Key) && HasKeysUnderLocked(entry.Key))
+                AddFolderLocked(entry.Key.Substring(0, entry.Key.Length - 1), entry.Metadata.ObjectId, entry.Metadata.CreatedUtc);
+            LeaveFoldersLocked(entry.Key, name == MemoryNameEnum.RemovedByFileProtocol);
         }
 
         private void TrackFoldedLocked(string key, int delta)
@@ -796,7 +855,7 @@ namespace PepperX.Core.Memory
             List<string> names = _Links[objectId];
             for (int i = names.Count - 1; i >= 0; i--)
             {
-                if (_Entries.TryGetValue(names[i], out MemoryEntry? entry) && !entry.Removed && entry.Metadata.ObjectId == objectId) continue;
+                if (_Entries.TryGetValue(names[i], out MemoryEntry? entry) && (!entry.Removed || entry.Superseded) && entry.Metadata.ObjectId == objectId) continue;
                 _LinkedKeys.Remove(names[i]);
                 names.RemoveAt(i);
             }
@@ -809,6 +868,23 @@ namespace PepperX.Core.Memory
             }
             _LinkedKeyCount = _LinkedKeys.Count;
             return _LinkedKeys.ContainsKey(key) ? new List<string>(names) : null;
+        }
+
+        /// <summary>
+        /// Another live name of an object. The caller holds <see cref="SyncRoot"/>.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="key">The name to pass over.</param>
+        /// <returns>A name, or null.</returns>
+        internal string? OtherNameLocked(long objectId, string key)
+        {
+            if (!_Links.TryGetValue(objectId, out List<string>? names)) return null;
+            foreach (string name in names)
+            {
+                if (String.Equals(name, key, StringComparison.Ordinal)) continue;
+                if (_Entries.TryGetValue(name, out MemoryEntry? entry) && entry.Metadata.ObjectId == objectId) return name;
+            }
+            return null;
         }
 
         /// <summary>

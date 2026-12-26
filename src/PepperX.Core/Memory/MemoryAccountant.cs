@@ -149,6 +149,7 @@ namespace PepperX.Core.Memory
         private static readonly long _LabelOverheadBytes = 24;
         private static readonly long _TagOverheadBytes = 48;
         private static readonly long _HashFieldOverheadBytes = 64;
+        private static readonly long _PieceOverheadBytes = 160;
         private static readonly long _HashFieldExpiryBytes = 32;
         private static readonly long _ListElementOverheadBytes = 32;
         private static readonly long _SetMemberOverheadBytes = 48;
@@ -338,6 +339,17 @@ namespace PepperX.Core.Memory
             long total = 0;
             foreach (KeyValuePair<string, string> tag in tags) total += ((tag.Key.Length + (tag.Value == null ? 0 : tag.Value.Length)) * 2L) + _TagOverheadBytes;
             return total;
+        }
+
+        /// <summary>
+        /// Bytes that describe the pieces of a file: 160 per piece (the piece, its identifiers, and its place in the list). The
+        /// payloads the pieces read are charged apart, each once and in full.
+        /// </summary>
+        /// <param name="pieces">Pieces.</param>
+        /// <returns>Accounted bytes.</returns>
+        public static long PieceBytes(int pieces)
+        {
+            return _PieceOverheadBytes * pieces;
         }
 
         /// <summary>

@@ -271,7 +271,7 @@ namespace PepperX.Core.Memory.Engine
 
                 MemoryEntry entry = _Core.Store.PrepareEntry(metadata, value, 0, 0, _Core.Scope);
                 entry.PendingNew = old == null || old.Removed;
-                if (old != null && !old.Removed) _Core.Store.SupersedeEntry(target, old);
+                if (old != null && !old.Removed) _Core.Store.SupersedeEntry(target, old, true);
                 _Core.Store.CommitEntry(target, entry);
                 _Core.Touched(entry);
                 _Core.PublishStructuredWrite(target, entry);

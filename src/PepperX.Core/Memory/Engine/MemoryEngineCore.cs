@@ -1079,7 +1079,7 @@ namespace PepperX.Core.Memory.Engine
             if (value.ValueType != ValueTypeEnum.String) entry.Metadata.MemberBytes = value.ValueBytes;
             entry.PendingNew = old == null || old.Removed;
             // In a versioned container the old string stays as a noncurrent version (V2).
-            if (replaces) Store.SupersedeEntry(container, old!);
+            if (replaces) Store.SupersedeEntry(container, old!, true);
             Store.CommitEntry(container, entry);
             if (names != null && same) Store.MirrorLinks(container, entry);
             else if (names != null) Store.RecountLinks(container, names, key);
@@ -1115,7 +1115,7 @@ namespace PepperX.Core.Memory.Engine
 
             MemoryEntry entry = Store.PrepareEntry(metadata, value, old.MetadataObjectBytes, 0, Scope);
             entry.MetadataObject = metadataObject;
-            Store.SupersedeEntry(container, old);
+            Store.SupersedeEntry(container, old, true);
             Store.CommitEntry(container, entry);
             if (container.HasLinks) Store.MirrorLinks(container, entry);
             return entry;
@@ -1137,7 +1137,11 @@ namespace PepperX.Core.Memory.Engine
             long reserved = growth > 0 ? Store.ReserveBytes(growth, Scope) : 0;
             long oldSize = entry.Metadata.SizeBytes;
             ValueTypeEnum oldType = entry.ValueType;
+            MemoryStringValue? before = entry.Value as MemoryStringValue;
+            Store.AddNative((value as MemoryStringValue)?.NativePayload);
             entry.SetValue(value);
+            Store.RemoveNative(before?.NativePayload);
+            Store.Unshare(entry, before?.SharedPayloads);
             // S06: the bytes changed in place, so a stored checksum, part layout, and multipart ETag no longer describe
             // them; the user metadata and content headers stay, as labels and tags do. (The entry's base bytes keep the
             // dropped fields' small charge until the entry is replaced.)

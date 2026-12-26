@@ -85,6 +85,7 @@ namespace PepperX.Core.Memory
             long baseDelta = 0;
             lock (container.SyncRoot)
             {
+                if (folder) container.MoveFoldersLocked(sourcePath, targetPath);
                 foreach (MemoryEntry entry in moved)
                 {
                     string newKey = targetPath + entry.Key.Substring(sourcePath.Length);
@@ -92,6 +93,8 @@ namespace PepperX.Core.Memory
                     if (delta != 0) _Accountant.AddEntryBytes(entry.ValueType, delta);
                     baseDelta += delta;
                 }
+
+                container.LeaveFoldersLocked(folder ? sourcePath + "/" : sourcePath, Events.ChangeOrigin.MovesFolderTimes);
 
                 List<string> versionKeys = folder ? container.VersionKeysUnderLocked(sourcePath + "/") : new List<string> { sourcePath };
                 foreach (string key in versionKeys)
@@ -186,6 +189,8 @@ namespace PepperX.Core.Memory
             }
             DeleteEntry(container, entry, MemoryRemovalReasonEnum.Deleted);
             names.Remove(key);
+            // The links are gone when one name is left, so its place is noted here.
+            _ObjectLocations[entry.Metadata.ObjectId] = new MemoryObjectLocation(container.Id, names[0]);
             SetLinkCount(container, names, DateTime.UtcNow);
             return true;
         }
@@ -212,7 +217,7 @@ namespace PepperX.Core.Memory
                 if (String.Equals(name, written.Key, StringComparison.Ordinal)) continue;
                 MemoryEntry? old = GetEntryIncludingExpired(container, name);
                 MemoryEntry copy = SharedCopy(container, written, name);
-                if (old != null) SupersedeEntry(container, old);
+                if (old != null) SupersedeEntry(container, old, true);
                 CommitEntry(container, copy);
             }
             SetLinkCount(container, names, null);
@@ -270,7 +275,27 @@ namespace PepperX.Core.Memory
             List<string> others = before.FindAll(name => !String.Equals(name, key, StringComparison.Ordinal));
             if (others.Count == 0) return;
             lock (container.SyncRoot) container.RemoveLinkLocked(key);
+            MemoryEntry? left = GetEntryIncludingExpired(container, others[0]);
+            if (left != null) _ObjectLocations[left.Metadata.ObjectId] = new MemoryObjectLocation(container.Id, left.Key);
             SetLinkCount(container, others, DateTime.UtcNow);
+        }
+
+        /// <summary>
+        /// Eviction took one name of an object: the names that are left count themselves again.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="lost">The removed entry.</param>
+        private void LoseLinkedName(MemoryContainer container, MemoryEntry lost)
+        {
+            List<string> left = new List<string>();
+            lock (container.SyncRoot)
+            {
+                string? other = container.OtherNameLocked(lost.Metadata.ObjectId, lost.Key);
+                if (other == null) return;
+                container.RemoveLinkLocked(lost.Key);
+                left.AddRange(container.LinkedNamesLocked(other) ?? new List<string> { other });
+            }
+            SetLinkCount(container, left, DateTime.UtcNow);
         }
 
         /// <summary>

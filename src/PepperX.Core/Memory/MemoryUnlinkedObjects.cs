@@ -35,6 +35,11 @@ namespace PepperX.Core.Memory
         /// </summary>
         public event Action<Extent>? Taken;
 
+        /// <summary>
+        /// Called with the entry of an object that was freed, or whose content was replaced; it releases what the entry was charged.
+        /// </summary>
+        internal Action<MemoryEntry>? Freed { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories
@@ -198,21 +203,26 @@ namespace PepperX.Core.Memory
         /// </summary>
         /// <param name="newRow">New row, state <c>Unlinked</c> (owned by the store afterwards).</param>
         /// <param name="currentId">Expected current row ID.</param>
+        /// <param name="entry">Entry that holds the new content, its bytes pinned, or null.</param>
         /// <returns>The replaced row, or null when the object is gone or its row changed.</returns>
-        public Extent? Replace(Extent newRow, string currentId)
+        public Extent? Replace(Extent newRow, string currentId, MemoryEntry? entry = null)
         {
             ArgumentNullException.ThrowIfNull(newRow);
+            Extent old;
+            MemoryEntry? freed;
             lock (_Lock)
             {
                 MemoryUnlinkedObject? item;
                 if (!_Objects.TryGetValue(newRow.ObjectId, out item) || !String.Equals(item.Row.Id, currentId, StringComparison.Ordinal)) return null;
-                Extent old = item.Row;
+                old = item.Row;
+                freed = item.Entry;
                 _ByRowId.Remove(old.Id);
                 item.Row = newRow;
-                item.Entry = null;
+                item.Entry = entry;
                 _ByRowId[newRow.Id] = newRow.ObjectId;
-                return old;
             }
+            if (freed != null) Freed?.Invoke(freed);
+            return old;
         }
 
         /// <summary>
@@ -249,6 +259,7 @@ namespace PepperX.Core.Memory
         public List<Extent> Take(DateTimeOffset now, int limit, string? containerId, long? objectId, bool force, out int handlesExpired)
         {
             List<Extent> taken = new List<Extent>();
+            List<MemoryEntry> freed = new List<MemoryEntry>();
             lock (_Lock)
             {
                 List<string> lapsed = new List<string>();
@@ -278,8 +289,10 @@ namespace PepperX.Core.Memory
                     _Objects.Remove(item.Row.ObjectId);
                     _ByRowId.Remove(item.Row.Id);
                     taken.Add(item.Row);
+                    if (item.Entry != null) freed.Add(item.Entry);
                 }
             }
+            foreach (MemoryEntry entry in freed) Freed?.Invoke(entry);
             Action<Extent>? handler = Taken;
             if (handler != null)
             {

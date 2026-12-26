@@ -64,7 +64,7 @@ namespace PepperX.Core.Database.Memory
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return Task.FromResult<FsEntry?>(null);
             // Under the gate's read side, so a rename (which holds the write side) is seen before or after, never halfway.
-            return UnderGateAsync(container, () => LookupLocked(container, path), token);
+            return UnderGateAsync(container, () => LookupLocked(container, path, false), token);
         }
 
         /// <inheritdoc />
@@ -90,7 +90,7 @@ namespace PepperX.Core.Database.Memory
                 MemoryEntry source = _Store.GetEntryForWrite(container, sourcePath) ?? throw FsNamespaceService.NotFound(sourcePath);
                 if (KindOf(source) != FsEntryKindEnum.File && !SpecialFiles.IsSpecial(KindOf(source)))
                     throw new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' is not a file, so it cannot have another name.");
-                if (LookupLocked(container, targetPath) != null) throw FsNamespaceService.AlreadyExists(targetPath);
+                if (LookupLocked(container, targetPath, true) != null) throw FsNamespaceService.AlreadyExists(targetPath);
                 _Store.CheckName(container, targetPath, true, null);
                 return _Store.AddName(container, source, targetPath).Metadata.ObjectId;
             }
@@ -159,7 +159,7 @@ namespace PepperX.Core.Database.Memory
             try
             {
                 RequirePresent(container);
-                FsEntry source = LookupLocked(container, sourcePath) ?? throw FsNamespaceService.NotFound(sourcePath);
+                FsEntry source = LookupLocked(container, sourcePath, true) ?? throw FsNamespaceService.NotFound(sourcePath);
                 if (String.Equals(sourcePath, targetPath, StringComparison.Ordinal)) return true;
                 bool folder = source.Kind == FsEntryKindEnum.Directory;
                 if (folder && targetPath.StartsWith(sourcePath + "/", StringComparison.Ordinal)) throw FsNamespaceService.RenameCycle(sourcePath, targetPath);
@@ -168,7 +168,7 @@ namespace PepperX.Core.Database.Memory
                     if (entry.Value is MemoryTimeSeriesValue) return false;
                 }
 
-                FsEntry? target = LookupLocked(container, targetPath);
+                FsEntry? target = LookupLocked(container, targetPath, true);
                 if (target != null)
                 {
                     if (!replace) throw FsNamespaceService.AlreadyExists(targetPath);
@@ -306,20 +306,15 @@ namespace PepperX.Core.Database.Memory
             if (objectId <= 0) return Task.FromResult<string?>(null);
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return Task.FromResult<string?>(null);
-            if (container.ToContainer().RootObjectId == objectId) return Task.FromResult<string?>(String.Empty);
-            MemoryObjectLocation? hint = _Store.LocateObject(objectId);
-            if (hint != null && String.Equals(hint.ContainerId, containerId, StringComparison.Ordinal))
+            if (container.RootObjectId == objectId) return Task.FromResult<string?>(String.Empty);
+            // Under the gate's read side, so a rename is seen before or after. An object with no place has no name.
+            return UnderGateAsync(container, () =>
             {
-                MemoryEntry? hinted = _Store.GetEntryForWrite(container, hint.Key);
-                if (hinted != null && hinted.Metadata.ObjectId == objectId) return Task.FromResult<string?>(Trim(hint.Key));
-            }
-            // The hint is stale (a rename moved the object without a commit under its ID): look through the container.
-            foreach (MemoryEntry entry in container.SnapshotEntries())
-            {
-                if (entry.Removed || entry.Metadata.ObjectId != objectId) continue;
-                return Task.FromResult<string?>(Trim(entry.Key));
-            }
-            return Task.FromResult<string?>(null);
+                MemoryObjectLocation? place = _Store.LocateObject(objectId);
+                if (place == null || !String.Equals(place.ContainerId, containerId, StringComparison.Ordinal)) return container.FolderPathOf(objectId);
+                MemoryEntry? entry = _Store.GetName(container, place.Key);
+                return entry != null && entry.Metadata.ObjectId == objectId ? Trim(place.Key) : null;
+            }, token);
         }
 
         /// <inheritdoc />
@@ -371,8 +366,7 @@ namespace PepperX.Core.Database.Memory
                 while (path.Length > 0 && done.Add(path))
                 {
                     DateTime? born = await TouchFolderAsync(container, path + "/", nowUtc, token).ConfigureAwait(false);
-                    // An implicit folder has nothing to touch: no client holds it before it has a row (it gets one when a file protocol
-                    // first shows it), and its folder may have gained it with this change.
+                    // A folder nobody has looked at has nothing to touch, and its folder may have gained it with this change.
                     if (!chain || (born.HasValue && born.Value < nowUtc - _NewFolderAge)) break;
                     int slash = path.LastIndexOf('/');
                     path = slash < 0 ? String.Empty : path.Substring(0, slash);
@@ -385,8 +379,14 @@ namespace PepperX.Core.Database.Memory
         /// <inheritdoc />
         public Task<DateTime?> ReadFolderTimeAsync(string containerId, long objectId, CancellationToken token = default)
         {
-            // A folder with an object ID has a row in Memory mode.
-            return Task.FromResult<DateTime?>(null);
+            return Task.FromResult(_Store.GetContainer(containerId)?.FolderTimeOf(objectId));
+        }
+
+        /// <inheritdoc />
+        public Task<bool> IsEmptyImplicitFolderAsync(string containerId, string path, CancellationToken token = default)
+        {
+            MemoryContainer? container = String.IsNullOrEmpty(path) ? null : _Store.GetContainer(containerId);
+            return Task.FromResult(container != null && container.EmptyFolderId(path) > 0);
         }
 
         /// <inheritdoc />
@@ -407,6 +407,19 @@ namespace PepperX.Core.Database.Memory
         #endregion
 
         #region Internal-Methods
+
+        /// <summary>
+        /// After a rename that went key by key: the implicit folders at and under the old path keep their object IDs at the new one.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="sourcePath">Old path.</param>
+        /// <param name="targetPath">New path.</param>
+        internal void MoveFolders(string containerId, string sourcePath, string targetPath)
+        {
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return;
+            lock (container.SyncRoot) container.MoveFoldersLocked(sourcePath, targetPath);
+        }
 
         /// <summary>
         /// The kind of a Memory entry.
@@ -451,7 +464,8 @@ namespace PepperX.Core.Database.Memory
             using (MemoryKeyLock held = await _Store.LockKeyAsync(container, key, token).ConfigureAwait(false))
             {
                 MemoryEntry? entry = _Store.GetEntryForWrite(container, key);
-                if (entry == null || entry.Metadata.ValueType != ValueTypeEnum.String) return null;
+                if (entry == null) return container.TouchFolder(key.Substring(0, key.Length - 1), nowUtc);
+                if (entry.Metadata.ValueType != ValueTypeEnum.String) return null;
                 PosixAttributes posix = (entry.Metadata.Posix ?? PosixAttributes.Defaults).Clone();
                 posix.ModifiedUtc = nowUtc;
                 posix.ChangedUtc = Later(posix.ChangedUtc, nowUtc);
@@ -491,12 +505,12 @@ namespace PepperX.Core.Database.Memory
                     continue;
                 }
                 string childPath = under + found.Key;
-                MemoryEntry? entry = _Store.GetEntryForWrite(container, found.Value ? childPath + "/" : childPath);
+                MemoryEntry? entry = _Store.GetName(container, found.Value ? childPath + "/" : childPath);
                 // An expired value waiting for its removal is not a name.
                 if (entry == null && !found.Value) continue;
                 names.Add(new FsEntry
                 {
-                    ObjectId = entry?.Metadata.ObjectId ?? 0,
+                    ObjectId = entry?.Metadata.ObjectId ?? container.IdentifyFolder(childPath)?.ObjectId ?? 0,
                     Name = found.Key,
                     Path = childPath,
                     Kind = found.Value ? FsEntryKindEnum.Directory : KindOf(entry!)
@@ -579,17 +593,18 @@ namespace PepperX.Core.Database.Memory
             }
         }
 
-        // The live name at a path, read from the key index (the caller may hold the container's gate).
-        private FsEntry? LookupLocked(MemoryContainer container, string path)
+        // The live name at a path, read from the key index. The caller holds the container's gate: on the write side it may remove an
+        // expired value, which a reader leaves alone.
+        private FsEntry? LookupLocked(MemoryContainer container, string path, bool expire)
         {
             if (path.Length == 0) return new FsEntry { Kind = FsEntryKindEnum.Directory };
             string name = NameOf(path);
-            MemoryEntry? file = _Store.GetEntryForWrite(container, path);
+            MemoryEntry? file = expire ? _Store.GetEntryForWrite(container, path) : _Store.GetName(container, path);
             if (file != null) return new FsEntry { ObjectId = file.Metadata.ObjectId, Name = name, Path = path, Kind = KindOf(file) };
-            MemoryEntry? folder = _Store.GetEntryForWrite(container, path + "/");
-            if (folder != null || container.KeysUnder(path + "/", null, 1).Count > 0)
-                return new FsEntry { ObjectId = folder?.Metadata.ObjectId ?? 0, Name = name, Path = path, Kind = FsEntryKindEnum.Directory };
-            return null;
+            MemoryEntry? folder = expire ? _Store.GetEntryForWrite(container, path + "/") : _Store.GetName(container, path + "/");
+            // A folder that is only the names under it has an object ID from the first time it is looked at, and no key.
+            long? objectId = folder?.Metadata.ObjectId ?? container.IdentifyFolder(path)?.ObjectId;
+            return objectId.HasValue ? new FsEntry { ObjectId = objectId.Value, Name = name, Path = path, Kind = FsEntryKindEnum.Directory } : null;
         }
 
         private MemoryContainer RequireContainer(string containerId)

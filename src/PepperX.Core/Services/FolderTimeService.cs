@@ -113,7 +113,7 @@ namespace PepperX.Core.Services
             {
                 case ObjectEventTypeEnum.Written:
                 case ObjectEventTypeEnum.Modified:
-                    return evt.Created;
+                    return evt.Created && evt.Reason != ObjectEvent.FolderKept;
                 case ObjectEventTypeEnum.Deleted:
                 case ObjectEventTypeEnum.Expired:
                 case ObjectEventTypeEnum.Renamed:

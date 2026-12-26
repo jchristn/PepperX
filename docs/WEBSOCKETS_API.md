@@ -847,7 +847,7 @@ Matching events arrive as messages with `Type` `Notification` and no `RequestId`
 |---|---|
 | `ValueType` | The key's data type after the change (before it, for `Deleted` and `Expired`) |
 | `Command` | The keyspace event name of the change (for example `hset`, `lpush`, `json.set`), or null |
-| `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key. On snapshot and clone events, the snapshot's name |
+| `Reason` | Why the key changed or went away when it was not the caller's own operation: `Evicted` for a Memory-mode eviction; `overwritten` or `type_changed` on a `RESTORE` over an existing key; `FolderKept` on the `Written` event of a key `path/` given to a folder that existed only through its files, because a file protocol removed its last file or changed its attributes. On snapshot and clone events, the snapshot's name |
 | `Version` | The key's version after the change, when known |
 | `Created` | `true` on the first event of a new key |
 | `Key` | The key's current name. A change made by object ID (a write or truncation through the file data path, an attribute change) under a folder that was just renamed names the object by its new path, even while the folder's rename job is still rewriting stored keys |
