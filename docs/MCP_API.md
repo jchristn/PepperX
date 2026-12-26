@@ -644,7 +644,7 @@ On a Durable controller the two reports return `Applicable: false` and `pepperx_
 | `range` | windowed views | `hour`, `day` (default), `week`, `month` |
 | `fromUtc`, `toUtc` | windowed views | A custom window instead of `range` |
 | `bucketMinutes` | windowed views | 1, 15, 60, or 360 |
-| `protocol` | windowed views | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, comma-separated |
+| `protocol` | windowed views | `Rest`, `S3`, `Resp`, `Websocket`, `McpHttp`, `McpTcp`, `Nfs`, `Smb`, comma-separated |
 | `operation`, `container`, `node`, `statusClass` | windowed views | Filters |
 | `excludeStatus` | windowed views | Status codes to leave out, comma-separated (`404`) |
 | `containers` | every view | Only these containers: an array of at most 1000 names (more is a `BadRequest` tool error); names that match no container are skipped, so a list of unknown names answers empty. `live` narrows its upload list and `catalog` its container list. Some groupings and filters cannot be combined with it; see [`ANALYTICS.md`](ANALYTICS.md#restricting-to-a-set-of-containers) |

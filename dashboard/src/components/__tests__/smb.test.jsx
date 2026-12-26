@@ -651,10 +651,14 @@ describe('navigation, analytics, and translations', () => {
     expect(SECTIONS.files.tabs.map((tab) => tab.id)).toEqual(['exports', 'shares', 'accounts', 'key-renames']);
   });
 
-  it('charts SMB as a protocol with its own style', () => {
-    expect(PROTOCOLS).toContain('Smb');
+  it('charts NFS and SMB as protocols with their own styles', () => {
+    expect(PROTOCOLS.slice(-2)).toEqual(['Nfs', 'Smb']);
     expect(PROTOCOL_STYLE.Smb.color).toBeTruthy();
-    for (const { translation } of Object.values(resources)) expect(translation.analytics.protocols.Smb).toBe('SMB');
+    expect(PROTOCOL_STYLE.Nfs.color).not.toBe(PROTOCOL_STYLE.Smb.color);
+    for (const { translation } of Object.values(resources)) {
+      expect(translation.analytics.protocols.Nfs).toBe('NFS');
+      expect(translation.analytics.protocols.Smb).toBe('SMB');
+    }
   });
 
   it('has every SMB string in all six languages, with the same placeholders and no em dash', () => {

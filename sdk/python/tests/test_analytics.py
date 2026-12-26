@@ -340,6 +340,10 @@ def test_s3_operations_status_codes_and_error_kinds() -> None:
     """S24.5: the catalog lists the S3 operations, the status breakdown 412 and 304, and the error-kind breakdown
     (whose rows also carry SuccessCount and ContainerId, and the window BucketSeconds) parses."""
     catalog = AnalyticsCatalog.from_wire(fixture("catalog.json"))
+    # FP14: NFS and SMB are protocols of their own.
+    assert catalog.protocols[-2:] == [AnalyticsProtocol.NFS, AnalyticsProtocol.SMB]
+    files = [o.operation for o in catalog.operations if o.protocol in (AnalyticsProtocol.NFS, AnalyticsProtocol.SMB)]
+    assert files == ["READ", "CREATE"]
     s3 = {o.operation for o in catalog.operations if o.protocol == AnalyticsProtocol.S3}
     assert s3 >= {
         "ObjectRead",
@@ -372,7 +376,7 @@ def test_s3_operations_status_codes_and_error_kinds() -> None:
 def test_catalog_and_settings() -> None:
     """The catalog, the settings block, and the flat settings update parse and serialize."""
     catalog = AnalyticsCatalog.from_wire(fixture("catalog.json"))
-    assert catalog.mode == "Memory" and catalog.enabled and len(catalog.protocols) == 6
+    assert catalog.mode == "Memory" and catalog.enabled and len(catalog.protocols) == 8
     assert catalog.operations[0].protocol == AnalyticsProtocol.RESP and catalog.operations[0].operation == "GET"
     assert catalog.containers == ["cache", "media"]
     assert [t.bucket_minutes for t in catalog.tiers] == [1, 15, 60, 360]

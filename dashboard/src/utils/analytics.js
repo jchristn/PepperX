@@ -35,11 +35,11 @@ export const ANALYTICS_VIEW_GROUPS = [
 export const DEFAULT_TAB = 'protocols';
 
 /** `AnalyticsProtocolEnum`, in the order every chart and table lists them. */
-export const PROTOCOLS = ['Rest', 'S3', 'Resp', 'Websocket', 'McpHttp', 'McpTcp', 'Smb'];
+export const PROTOCOLS = ['Rest', 'S3', 'Resp', 'Websocket', 'McpHttp', 'McpTcp', 'Nfs', 'Smb'];
 
 /**
- * A fixed protocol-to-color map, so REST, S3, RESP, WebSocket, MCP HTTP, MCP TCP, and SMB keep their color
- * on every tab. Lines also differ by dash pattern, so color never carries meaning alone.
+ * A fixed protocol-to-color map, so REST, S3, RESP, WebSocket, MCP HTTP, MCP TCP, NFS, and SMB keep
+ * their color on every tab. Lines also differ by dash pattern, so color never carries meaning alone.
  */
 export const PROTOCOL_STYLE = {
   Rest: { color: 'var(--color-chart-1)', dash: '' },
@@ -48,6 +48,8 @@ export const PROTOCOL_STYLE = {
   Websocket: { color: 'var(--color-chart-4)', dash: '8,3,2,3' },
   McpHttp: { color: 'var(--color-chart-5)', dash: '12,4' },
   McpTcp: { color: 'var(--color-chart-6)', dash: '3,6' },
+  // NFS file operations (READ, WRITE, LOOKUP, GETATTR, OPEN, LOCK, ...).
+  Nfs: { color: 'var(--color-chart-7)', dash: '1,4' },
   // SMB file operations, named by SMB command (CREATE, READ, WRITE, FLUSH, CLOSE, QUERY_INFO, ...).
   Smb: { color: 'var(--color-chart-8)', dash: '10,2' },
 };

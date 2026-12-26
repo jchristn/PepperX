@@ -305,7 +305,9 @@ namespace PepperX.Sdk.Test.Automated
                 {
                     AnalyticsCatalog catalog = Fixture<AnalyticsCatalog>("catalog.json");
                     SdkSuites.AssertEqual("Memory", catalog.Mode, "mode");
-                    SdkSuites.AssertEqual(6, catalog.Protocols.Count, "protocols");
+                    SdkSuites.AssertEqual(8, catalog.Protocols.Count, "protocols");
+                    SdkSuites.Assert(catalog.Protocols.Contains("Nfs") && catalog.Protocols.Contains("Smb"), "NFS and SMB (FP14)");
+                    SdkSuites.Assert(catalog.Operations.Exists(o => o.Protocol == AnalyticsProtocolEnum.Smb && o.Operation == "CREATE"), "an SMB operation");
                     SdkSuites.AssertEqual("GET", catalog.Operations[0].Operation, "operation");
                     SdkSuites.AssertEqual(AnalyticsProtocolEnum.Resp, catalog.Operations[0].Protocol, "operation protocol");
                     foreach (string s3Operation in new[] { "ObjectRead", "ObjectReadPart", "ObjectExists", "ObjectExistsPart", "ObjectWrite", "PostObject", "CreateMultipartUpload", "UploadPart", "GetBucketAcl", "GetObjectAcl", "GetBucketOwnershipControls" })

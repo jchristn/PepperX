@@ -12,7 +12,13 @@ import '@testing-library/jest-dom/vitest';
 import i18n from '../../i18n/index.js';
 import AppContext from '../../context/AppContext.jsx';
 import AnalyticsViewSelect from '../../components/analytics/AnalyticsViewSelect.jsx';
-import { ANALYTICS_TABS } from '../../utils/analytics.js';
+import de from '../../i18n/de.json';
+import en from '../../i18n/en.json';
+import es from '../../i18n/es.json';
+import fr from '../../i18n/fr.json';
+import ja from '../../i18n/ja.json';
+import zh from '../../i18n/zh.json';
+import { ANALYTICS_TABS, PROTOCOLS, PROTOCOL_STYLE } from '../../utils/analytics.js';
 import AuthContext from '../auth/AuthContext.jsx';
 import { TENANT_ANALYTICS_TABS, WardenAnalyticsView, analyticsTabsFor } from '../views/dataPlane/AnalyticsPage.jsx';
 
@@ -64,6 +70,17 @@ function renderAt(path, whoami, client = stubClient()) {
     </MemoryRouter>,
   );
 }
+
+describe('File protocols', () => {
+  it('offers NFS and SMB as protocols, each with its own style and name in every language', () => {
+    expect(PROTOCOLS.slice(-2)).toEqual(['Nfs', 'Smb']);
+    expect(PROTOCOL_STYLE.Nfs.color).not.toBe(PROTOCOL_STYLE.Smb.color);
+    for (const catalog of [de, en, es, fr, ja, zh]) {
+      expect(catalog.analytics.protocols.Nfs).toBe('NFS');
+      expect(catalog.analytics.protocols.Smb).toBe('SMB');
+    }
+  });
+});
 
 describe('Analytics views by role', () => {
   it('gives tenants only the views built from per-container rollups', () => {
