@@ -190,22 +190,21 @@ namespace PepperX.Core.Services
         /// <param name="extentIds">Extent identifiers.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        internal async Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, CancellationToken token)
+        internal Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, CancellationToken token)
         {
-            if (extentIds.Count == 0 || _Db.Backups == null) return;
-            try
-            {
-                await _Db.Backups.MarkForBackupsOnlyAsync(extentIds, async (row, ct) =>
-                {
-                    if (!OwnsFile(row)) return;
-                    ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = row.Id, ExpiresUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow };
-                    await _Storage.For(row).WriteExpiryRecordAsync(row.StorageLocation, record, ct).ConfigureAwait(false);
-                }, token).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (!(ex is OperationCanceledException))
-            {
-                _Logging?.Debug(_Header + "could not mark " + extentIds.Count + " retained extent(s): " + ex.Message);
-            }
+            return MarkAsync(extentIds, false, token);
+        }
+
+        /// <summary>
+        /// Mark the retained files that manifest records just written name as pieces, unless they have the mark. While the record of a
+        /// piece list is queued, <see cref="MarkForBackupsOnlyAsync"/> leaves the file under it without one.
+        /// </summary>
+        /// <param name="extentIds">Extent identifiers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal Task MarkReplacedAsync(IReadOnlyCollection<string> extentIds, CancellationToken token)
+        {
+            return MarkAsync(extentIds, true, token);
         }
 
         /// <summary>
@@ -229,6 +228,29 @@ namespace PepperX.Core.Services
         #endregion
 
         #region Private-Methods
+
+        private async Task MarkAsync(IReadOnlyCollection<string> extentIds, bool unlessMarked, CancellationToken token)
+        {
+            if (extentIds.Count == 0 || _Db.Backups == null) return;
+            try
+            {
+                await _Db.Backups.MarkForBackupsOnlyAsync(extentIds, async (row, ct) =>
+                {
+                    if (!OwnsFile(row)) return;
+                    if (unlessMarked)
+                    {
+                        ExtentExpiryRecord? had = await _Storage.For(row).ReadExpiryRecordAsync(row.StorageLocation, ct).ConfigureAwait(false);
+                        if (had != null && had.ExpiresUtc <= DateTime.UtcNow) return;
+                    }
+                    ExtentExpiryRecord record = new ExtentExpiryRecord { ExtentId = row.Id, ExpiresUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow };
+                    await _Storage.For(row).WriteExpiryRecordAsync(row.StorageLocation, record, ct).ConfigureAwait(false);
+                }, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                _Logging?.Debug(_Header + "could not mark " + extentIds.Count + " retained extent(s): " + ex.Message);
+            }
+        }
 
         private Task<ExtentReclaimResult> ReclaimTogetherAsync(IBackupMethods backups, string id)
         {

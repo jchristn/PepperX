@@ -91,23 +91,63 @@ namespace PepperX.Core.Models
         /// <summary>
         /// Last access, or null for the modification time.
         /// </summary>
-        public DateTime? AccessedUtc { get; set; } = null;
+        public DateTime? AccessedUtc
+        {
+            get
+            {
+                return _AccessedUtc;
+            }
+            set
+            {
+                _AccessedUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
 
         /// <summary>
         /// Last content change, or null for the version's creation time.
         /// </summary>
-        public DateTime? ModifiedUtc { get; set; } = null;
+        public DateTime? ModifiedUtc
+        {
+            get
+            {
+                return _ModifiedUtc;
+            }
+            set
+            {
+                _ModifiedUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
 
         /// <summary>
         /// Last attribute or content change, or null for the modification time.
         /// </summary>
-        public DateTime? ChangedUtc { get; set; } = null;
+        public DateTime? ChangedUtc
+        {
+            get
+            {
+                return _ChangedUtc;
+            }
+            set
+            {
+                _ChangedUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
 
         /// <summary>
         /// When the object (not this version) was created, or null for the version's creation time (objects written before
         /// 0.7.0).
         /// </summary>
-        public DateTime? BirthUtc { get; set; } = null;
+        public DateTime? BirthUtc
+        {
+            get
+            {
+                return _BirthUtc;
+            }
+            set
+            {
+                _BirthUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
 
         /// <summary>
         /// DOS attributes for SMB (<c>FILE_ATTRIBUTE_*</c> bits). Default <see cref="DosArchive"/>.
@@ -129,6 +169,11 @@ namespace PepperX.Core.Models
 
         #region Private-Members
 
+        // JSON is read with local times. They are kept as UTC, or writing them again would move them by the offset of the zone.
+        private DateTime? _AccessedUtc = null;
+        private DateTime? _ModifiedUtc = null;
+        private DateTime? _ChangedUtc = null;
+        private DateTime? _BirthUtc = null;
         private int _Mode = 420;
         private long _Uid = 0;
         private long _Gid = 0;

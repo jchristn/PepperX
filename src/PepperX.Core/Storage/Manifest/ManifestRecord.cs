@@ -154,13 +154,41 @@ namespace PepperX.Core.Storage.Manifest
         /// <summary>
         /// When the version was created.
         /// </summary>
-        public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
+        public DateTime CreatedUtc
+        {
+            get
+            {
+                return _CreatedUtc;
+            }
+            set
+            {
+                _CreatedUtc = ObjectExpiry.ToUtc(value);
+            }
+        }
 
         /// <summary>
         /// Expiry, or null.
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public DateTime? ExpiresUtc { get; set; } = null;
+        public DateTime? ExpiresUtc
+        {
+            get
+            {
+                return _ExpiresUtc;
+            }
+            set
+            {
+                _ExpiresUtc = value.HasValue ? ObjectExpiry.ToUtc(value.Value) : null;
+            }
+        }
+
+        #endregion
+
+        #region Private-Members
+
+        // JSON is read with local times. They are kept as UTC, or writing them again would move them by the offset of the zone.
+        private DateTime _CreatedUtc = DateTime.UtcNow;
+        private DateTime? _ExpiresUtc = null;
 
         #endregion
 

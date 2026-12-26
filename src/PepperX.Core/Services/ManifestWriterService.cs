@@ -30,6 +30,7 @@ namespace PepperX.Core.Services
         private readonly IExtentStorageDriver _Storage;
         private readonly PepperXSettings _Settings;
         private readonly LoggingModule? _Logging;
+        private readonly ExtentReclaimer? _Reclaimer;
         private readonly SemaphoreSlim _Pass = new SemaphoreSlim(1, 1);
         private bool _Disposed;
 
@@ -44,13 +45,15 @@ namespace PepperX.Core.Services
         /// <param name="storage">Extent storage.</param>
         /// <param name="settings">Settings.</param>
         /// <param name="logging">Logging, or null.</param>
+        /// <param name="reclaimer">Marks the files that written records replace, or null.</param>
         /// <exception cref="ArgumentNullException">A required argument is null.</exception>
-        public ManifestWriterService(IManifestMethods manifests, IExtentStorageDriver storage, PepperXSettings settings, LoggingModule? logging = null)
+        public ManifestWriterService(IManifestMethods manifests, IExtentStorageDriver storage, PepperXSettings settings, LoggingModule? logging = null, ExtentReclaimer? reclaimer = null)
         {
             _Manifests = manifests ?? throw new ArgumentNullException(nameof(manifests));
             _Storage = storage ?? throw new ArgumentNullException(nameof(storage));
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Logging = logging;
+            _Reclaimer = reclaimer;
         }
 
         /// <summary>
@@ -64,7 +67,7 @@ namespace PepperX.Core.Services
         public static ManifestWriterService? For(IMetadataDatabaseDriver db, IExtentStorageDriver storage, PepperXSettings settings, LoggingModule? logging = null)
         {
             if (db == null) throw new ArgumentNullException(nameof(db));
-            return db.Manifests == null ? null : new ManifestWriterService(db.Manifests, storage, settings, logging);
+            return db.Manifests == null ? null : new ManifestWriterService(db.Manifests, storage, settings, logging, new ExtentReclaimer(db, storage, logging));
         }
 
         #endregion
@@ -189,12 +192,23 @@ namespace PepperX.Core.Services
         private async Task<int> DrainContainerAsync(string containerId, CancellationToken token)
         {
             int written = 0;
+            HashSet<string> named = new HashSet<string>(StringComparer.Ordinal);
             while (true)
             {
-                int n = await _Manifests.DrainAsync(containerId, FilesSettings.ManifestSegmentRecords, WriteAsync, token).ConfigureAwait(false);
+                int n = await _Manifests.DrainAsync(containerId, FilesSettings.ManifestSegmentRecords, async (segment, ct) =>
+                {
+                    await WriteAsync(segment, ct).ConfigureAwait(false);
+                    foreach (ManifestRecord record in segment.Records)
+                    {
+                        if (record.Pieces == null) continue;
+                        foreach (ManifestPiece piece in record.Pieces) named.Add(piece.ExtentId);
+                    }
+                }, token).ConfigureAwait(false);
                 written += n;
                 if (n < FilesSettings.ManifestSegmentRecords) break;
             }
+            // The record now says what the object is, so the header of the file under a piece list no longer has to.
+            if (_Reclaimer != null) await _Reclaimer.MarkReplacedAsync(named, token).ConfigureAwait(false);
             if (written > 0 && await _Manifests.SegmentsSinceCheckpointAsync(containerId, token).ConfigureAwait(false) >= _Settings.Files.ManifestCheckpointEvery)
             {
                 await CheckpointAsync(containerId, token).ConfigureAwait(false);

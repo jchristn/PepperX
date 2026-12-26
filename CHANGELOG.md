@@ -516,6 +516,12 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **A database rebuild kept too little of a file changed in the last seconds before the loss** (FP26). Three faults:
+  a file whose first partial write was committed but whose manifest record was still queued came back missing instead of with its
+  content before that write, because the file under the new piece list was marked as replaced at once (it is marked now when the
+  record is in storage); the `extent-cleanup` schedule could destroy extents that the newest record in storage still named (it now
+  waits for the queued records of a piece list); and on a controller whose time zone is not UTC, the times in a manifest record moved
+  by the offset of the zone each time the record was read and written.
 - **A snapshot rollback raises a `Deleted` event for a hard link name it removes** (FP4.10). Before, the name went without one, so
   subscribers and SMB folder watches did not hear of it.
 - **A rebuild from storage alone restores every name of a hard-linked file** (FP4.10). It restored one. Manifests carry the names of

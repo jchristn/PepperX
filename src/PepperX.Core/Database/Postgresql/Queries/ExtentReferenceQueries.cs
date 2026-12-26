@@ -200,9 +200,15 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string LockRetainedWhere = " FROM extents WHERE id = ANY(@ids) AND state = 'Retained' ORDER BY id FOR UPDATE;";
 
         /// <summary>
-        /// Those of <c>@ids</c> whose files rows share.
+        /// Those of <c>@ids</c> whose files a rebuild from storage alone may still need: files that rows share, and the file under the
+        /// piece list of the same object while the manifest record of that piece list is queued. Until the record is in storage, the
+        /// file's own header is all that brings the object back.
         /// </summary>
-        internal const string SharedAmong = "SELECT DISTINCT file_extent_id FROM extents WHERE file_extent_id = ANY(@ids);";
+        internal const string SharedAmong =
+            "SELECT file_extent_id FROM extents WHERE file_extent_id = ANY(@ids) UNION " +
+            "SELECT p.extent_id FROM content_pieces p JOIN extents v ON v.id = p.version_row_id JOIN extents f ON f.id = p.extent_id " +
+            "WHERE p.extent_id = ANY(@ids) AND v.container_id = f.container_id AND v.object_id = f.object_id " +
+            "AND EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = v.object_id AND q.container_id = v.container_id);";
 
         /// <summary>
         /// Whether a restored object may share the file of an extent. A rebuild orders the versions of a key by the identifiers of
@@ -221,10 +227,13 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "UPDATE extents SET state = 'Deleting', last_update_utc = now() WHERE id = @id AND state IN ('Retained', 'Piece') AND NOT " + Referenced("@id") + " RETURNING ";
 
         /// <summary>
-        /// Retained extents and data extents (state Piece) no longer referenced, up to <c>@limit</c>.
+        /// Retained extents and data extents (state Piece) no longer referenced, up to <c>@limit</c>. Those of a piece list
+        /// with queued manifest records wait: the newest record in storage may still name them, and a rebuild would need them.
         /// </summary>
         internal static readonly string ListUnreferencedRetained =
-            "SELECT e.id FROM extents e WHERE e.state IN ('Retained', 'Piece') AND NOT " + Referenced("e.id") + " ORDER BY e.id LIMIT @limit;";
+            "SELECT e.id FROM extents e WHERE e.state IN ('Retained', 'Piece') AND NOT " + Referenced("e.id") +
+            " AND NOT EXISTS (SELECT 1 FROM manifest_queue q JOIN extents v ON v.object_id = q.object_id AND v.container_id = q.container_id" +
+            " WHERE q.object_id = e.object_id AND q.container_id = e.container_id AND v.content_form = 2 AND v.state IN ('Active', 'Noncurrent')) ORDER BY e.id LIMIT @limit;";
 
         /// <summary>
         /// Counts for statistics and telemetry: retained extents and bytes, intent rows, snapshot extents.

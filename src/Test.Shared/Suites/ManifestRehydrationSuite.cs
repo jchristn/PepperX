@@ -139,6 +139,73 @@ namespace Test.Shared.Suites
                         }, ct).ConfigureAwait(false);
                     }),
 
+                    Case("RebuildBeforeRecord", "FP26: a file whose last change has no manifest record in storage yet comes back with the content before that change", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "first-change", "abcdefghij", ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "later-change", "abcdefghij", ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "copied", "abcdefghij", ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "later-change", 3, "XYZ", null, ct).ConfigureAwait(false);
+                            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+
+                            // Committed, and still queued when the database is lost. The cleanup runs in between.
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "first-change", 3, "XYZ", null, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "later-change", 3, "UVW", null, ct).ConfigureAwait(false);
+                            await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                            Check.True(Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM manifest_queue;", ct).ConfigureAwait(false)) >= 2, "the records are still queued");
+
+                            await DurableTestHelper.WithFreshDriverAsync(async target =>
+                            {
+                                TestStorage.Close(root);
+                                await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(target, root, "rebuild", null, ct).ConfigureAwait(false);
+                                RehydrationReport report = await new RehydrationService(target, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct).ConfigureAwait(false);
+                                foreach (KeyValuePair<string, string> pair in new Dictionary<string, string> { { "first-change", "abcdefghij" }, { "later-change", "abcXYZghij" }, { "copied", "abcdefghij" } })
+                                {
+                                    Check.NotNull(await target.Extents.ReadActiveAsync(cid, pair.Key, ct).ConfigureAwait(false), pair.Key + " is restored: " + String.Join("; ", report.Drift));
+                                    await using (PepperX.Core.Storage.ExtentPayloadStream s = await OpenAsync(target, storage, cid, pair.Key, ct).ConfigureAwait(false))
+                                        Check.Equal(pair.Value, await UnifiedStorageSuite.DrainAsync(s, ct).ConfigureAwait(false), pair.Key + " has its last recorded content");
+                                }
+                            }, ct).ConfigureAwait(false);
+                        }, ct).ConfigureAwait(false);
+                    }),
+
+                    Case("MarkFollowsRecord", "FP26: the file under a piece list is marked as replaced once the record that replaces it is in storage", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            await UnifiedStorageSuite.WriteAsync(stack, c, "k", "abcdefghij", ct).ConfigureAwait(false);
+                            Extent file = (await stack.Db.Extents.ReadActiveAsync(cid, "k", ct).ConfigureAwait(false))!;
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "k", 3, "XYZ", null, ct).ConfigureAwait(false);
+                            await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                            Check.True(await stack.Storage.ReadExpiryRecordAsync(file.StorageLocation, ct).ConfigureAwait(false) == null, "no mark while the record is queued");
+                            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                            Check.NotNull(await stack.Storage.ReadExpiryRecordAsync(file.StorageLocation, ct).ConfigureAwait(false), "marked once the record is written");
+                        }, ct).ConfigureAwait(false);
+                    }),
+
+                    Case("RecordTimesAreUtc", "FP26: times in a manifest record keep their value when a record is read and written again, in every time zone", ct =>
+                    {
+                        // The JSON reader returns local times. Written again as they are, they would move by the offset of the zone.
+                        DateTime utc = new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Utc);
+                        ManifestRecord record = new ManifestRecord
+                        {
+                            CreatedUtc = utc.ToLocalTime(),
+                            ExpiresUtc = utc.ToLocalTime(),
+                            Posix = new PosixAttributes { AccessedUtc = utc.ToLocalTime(), ModifiedUtc = utc.ToLocalTime(), ChangedUtc = utc.ToLocalTime(), BirthUtc = utc.ToLocalTime() }
+                        };
+                        foreach (DateTime? value in new DateTime?[] { record.CreatedUtc, record.ExpiresUtc, record.Posix.AccessedUtc, record.Posix.ModifiedUtc, record.Posix.ChangedUtc, record.Posix.BirthUtc })
+                        {
+                            Check.Equal(DateTimeKind.Utc, value!.Value.Kind, "kind");
+                            Check.Equal(utc, value!.Value, "value");
+                        }
+                        return Task.CompletedTask;
+                    }),
+
                     Case("CheckpointRetires","A checkpoint retires earlier segments and a rebuild still restores the object", async ct =>
                     {
                         await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
