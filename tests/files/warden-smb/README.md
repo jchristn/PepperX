@@ -19,7 +19,8 @@ conflict between two connections, and `rm -rf`. Then:
   nobody and a ticket for a host whose key Warden lacks are refused. The kernel client is not tried with a ticket: it asks a helper
   (`cifs.upcall`) that the kernel starts outside the container
 - another tenant's share answers the same as one that does not exist
-- a tenant that requires encryption and one that turned it off
+- a tenant that requires encryption, one with the default (preferred: a client set not to ask for encryption connects, and the kernel
+  client encrypts without `seal`), and one that turned it off
 
 Credentials are made for the run, stay inside the container, and are deleted with it.
 

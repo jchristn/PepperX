@@ -2518,6 +2518,43 @@
           ]
         },
         {
+          "id": "5abc860d-e5c9-52a6-a1a6-69bd14ec5712",
+          "name": "Read how to connect",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/file-protocols/connect",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "file-protocols",
+                "connect"
+              ]
+            },
+            "description": "What a client needs to connect over NFS and SMB: the methods in force, host names, ports, and SMB encryption. Any signed-in principal of the tenant may read it, whatever its roles."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "const b = pm.response.json();",
+                  "pm.test(\"Says whether each protocol is on\", function () { pm.expect(b.nfs).to.have.property(\"enabled\"); pm.expect(b.smb).to.have.property(\"listening\"); });",
+                  "pm.test(\"Nothing administrative\", function () { pm.expect(b).to.not.have.property(\"system\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "id": "da84845d-dd23-5d1c-a271-1e955263d12b",
           "name": "Enable NFS without a method",
           "request": {
@@ -2979,10 +3016,10 @@
                 "file-protocols"
               ]
             },
-            "description": "`encryption` is `off`, `preferred`, or `required`, for SMB 3. SMB 2 sessions are signed and never encrypted. Fields left out keep their values. Audited as `fileProtocolsUpdated`.",
+            "description": "`encryption` is `off`, `preferred` (the default), or `required`, for SMB 3. SMB 2 sessions are signed and never encrypted. Fields left out keep their values. Audited as `fileProtocolsUpdated`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"smb\": {\n    \"enabled\": true,\n    \"accessKey\": true,\n    \"password\": true,\n    \"encryption\": \"required\"\n  }\n}",
+              "raw": "{\n  \"smb\": {\n    \"enabled\": true,\n    \"accessKey\": true,\n    \"password\": true,\n    \"encryption\": \"preferred\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2999,7 +3036,7 @@
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                   "const b = pm.response.json();",
-                  "pm.test(\"Settings saved\", function () { pm.expect(b.smb.enabled).to.eql(true); pm.expect(b.smb.accessKey).to.eql(true); pm.expect(b.smb.password).to.eql(true); pm.expect(b.smb.encryption).to.eql(\"required\"); });",
+                  "pm.test(\"Settings saved\", function () { pm.expect(b.smb.enabled).to.eql(true); pm.expect(b.smb.accessKey).to.eql(true); pm.expect(b.smb.password).to.eql(true); pm.expect(b.smb.encryption).to.eql(\"preferred\"); });",
                   "pm.test(\"NFS settings kept\", function () { pm.expect(b.nfs.enabled).to.eql(true); });"
                 ]
               }
@@ -7073,6 +7110,155 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b29aae29-8545-5a46-9d99-a784695385ee",
+          "name": "Withdraw a container from SMB, read-only for NFS",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/containers/{{containerGuid}}/file-access",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "containers",
+                "{{containerGuid}}",
+                "file-access"
+              ]
+            },
+            "description": "How NFS and SMB clients may use the container. Fields left out keep their values. It never grants anything, and REST and S3 are not affected. Needs `Container:Update`. Audited as `ContainerFileAccessUpdated`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"smb\": false,\n  \"readOnly\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Changed\", function () { pm.expect(pm.response.json().fileAccess).to.eql({ nfs: true, smb: false, readOnly: true }); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "f4d27e85-ad4c-571a-85d4-c8da96c969cc",
+          "name": "Offer a container over NFS and SMB",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/containers/{{containerGuid}}/file-access",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "containers",
+                "{{containerGuid}}",
+                "file-access"
+              ]
+            },
+            "description": "What a new container starts with.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nfs\": true,\n  \"smb\": true,\n  \"readOnly\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                  "pm.test(\"Offered over both\", function () { pm.expect(pm.response.json().fileAccess).to.eql({ nfs: true, smb: true, readOnly: false }); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "3b54dad8-403a-53dd-8485-9930b8fe9830",
+          "name": "File access without a field",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1.0/tenants/{{tenantGuid}}/containers/{{containerGuid}}/file-access",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1.0",
+                "tenants",
+                "{{tenantGuid}}",
+                "containers",
+                "{{containerGuid}}",
+                "file-access"
+              ]
+            },
+            "description": "At least one of `nfs`, `smb`, and `readOnly` is needed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
                 ]
               }
             }

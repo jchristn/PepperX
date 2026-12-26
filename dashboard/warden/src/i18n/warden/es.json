@@ -182,7 +182,10 @@
     "searchPlaceholder": "Buscar por nombre",
     "apply": "Aplicar",
     "noMatches": "Nada coincide con esta búsqueda.",
-    "anyValue": "Cualquier {{field}}"
+    "anyValue": "Cualquier {{field}}",
+    "groupShow": "{{count}} idénticos, mostrar cada uno",
+    "groupHide": "{{count}} idénticos, mostrar una fila",
+    "groupClosed": "Esta fila representa varios registros. Muéstrelos para elegirlos."
   },
   "form": {
     "required": "Obligatorio",
@@ -560,7 +563,8 @@
       "posixIdsChanged": "IDs POSIX cambiados",
       "smbPasswordSet": "Contraseña SMB establecida",
       "smbPasswordRemoved": "Contraseña SMB quitada",
-      "fileHoldsReleased": "Archivos abiertos o bloqueos liberados"
+      "fileHoldsReleased": "Archivos abiertos o bloqueos liberados",
+      "containerFileAccessUpdated": "Acceso a archivos del contenedor cambiado"
     },
     "fileAuthMode": {
       "off": "Desactivado",
@@ -698,7 +702,7 @@
     },
     "audit": {
       "title": "Auditoría",
-      "summary": "Eventos de seguridad: inicios de sesión, decisiones de acceso y cada cambio en usuarios, credenciales y roles.",
+      "summary": "Eventos de seguridad: inicios de sesión, decisiones de acceso y cada cambio en usuarios, credenciales y roles. Las denegaciones idénticas en 10 segundos comparten una fila con su número; se conservan todos los registros y las páginas cuentan registros.",
       "noun": "registro de auditoría",
       "empty": "No hay registros de auditoría en este intervalo.",
       "anyEvent": "Cualquier evento"
@@ -1592,7 +1596,6 @@
     "title": "NFS",
     "summary": "Monta los contenedores del inquilino desde un cliente Linux con TLS mutuo o Kerberos. La ruta de exportación es el nombre del contenedor; / lista los contenedores que puedes leer.",
     "noTenant": "No hay inquilino elegido, así que no se muestra la configuración NFS del inquilino. Elija un inquilino en la barra superior.",
-    "notReadable": "Solo los administradores del inquilino ven su configuración NFS; se muestran ambos métodos. Pregunta a un administrador cuál usa el inquilino.",
     "unknown": "No se pudo leer la configuración NFS del inquilino; se muestran ambos métodos.",
     "off": "NFS está desactivado para este inquilino. Un administrador del inquilino lo activa en Acceso > Protocolos de archivos.",
     "openSettings": "Abrir Protocolos de archivos",
@@ -1664,7 +1667,6 @@
     "openSettings": "Abrir Protocolos de archivos",
     "off": "SMB está desactivado para este inquilino. Un administrador del inquilino lo activa en Acceso > Protocolos de archivos.",
     "connectHelp": "Abra un contenedor del inquilino como recurso compartido. El nombre del recurso es el nombre del contenedor.",
-    "notReadable": "No puede ver la configuración SMB del inquilino; se muestran los dos métodos de inicio de sesión. Pregunte a un administrador del inquilino cuál se usa.",
     "container": "Recurso compartido (contenedor)",
     "containerHelp": "Un contenedor creado después de conectarse aparece al conectarse de nuevo.",
     "signIn": "Iniciar sesión con",
@@ -1706,8 +1708,8 @@
         "action": "Ejecute kinit y luego klist. Use un nombre de host para el que el keytab del reino tenga un principal cifs/."
       },
       "dialect": {
-        "means": "El cliente pidió una versión de SMB que Warden no ofrece, o no cifró.",
-        "action": "Usa vers=3.1.1 y seal, como en el comando de arriba."
+        "means": "El cliente pidió una versión de SMB que Warden no ofrece, o no cifró aunque el inquilino lo exige.",
+        "action": "Usa el comando de arriba: pide vers=3.1.1, y seal si el inquilino exige cifrado."
       },
       "share": {
         "means": "El contenedor no existe o no puedes leerlo.",
@@ -1718,10 +1720,12 @@
         "action": "Pide el permiso a un administrador del inquilino."
       }
     },
-    "roleNote": "Una clave de acceso nueva no puede hacer nada hasta que tenga un rol: Acceso > Asignaciones."
+    "roleNote": "Una clave de acceso nueva no puede hacer nada hasta que tenga un rol: Acceso > Asignaciones.",
+    "noTenant": "No hay inquilino elegido, así que no se muestra la configuración SMB del inquilino. Elija un inquilino en la barra superior.",
+    "unknown": "No se pudo leer la configuración SMB del inquilino; se muestran ambos métodos."
   },
   "shares": {
-    "summary": "Cada contenedor del inquilino es una exportación NFS y un recurso compartido SMB mientras el inquilino tenga activado el protocolo. Ves los contenedores que puedes leer.",
+    "summary": "Cada contenedor del inquilino es una exportación NFS y un recurso compartido SMB mientras el inquilino tenga activado el protocolo, salvo que se haya retirado o puesto en solo lectura en sus detalles, en Archivos. Ves los contenedores que puedes leer.",
     "changeSettings": "Ajustes de protocolos de archivos",
     "container": "Contenedor",
     "nfsExport": "Exportación NFS",
@@ -1733,10 +1737,22 @@
       "on": "{{protocol}} está activado.",
       "off": "{{protocol}} está desactivado para este inquilino. Un administrador del inquilino lo activa en Acceso > Protocolos de archivos.",
       "listenerOff": "El inquilino tiene {{protocol}} activado, pero el servicio de {{protocol}} de Warden está desactivado: nadie puede conectarse hasta que un administrador del sistema lo active.",
-      "unknown": "Solo los administradores del inquilino pueden ver si {{protocol}} está activado. Pregunta a uno antes de conectarte."
-    }
+      "unknown": "No se pudo leer si {{protocol}} está activado."
+    },
+    "withdrawn": "Retirado",
+    "readOnly": "Solo lectura"
   },
   "fileHolds": {
     "noNode": "No respondió ningún controlador. Inténtalo de nuevo."
+  },
+  "fileAccess": {
+    "title": "Acceso a archivos",
+    "nfs": "Ofrecer por NFS",
+    "smb": "Ofrecer por SMB",
+    "readOnly": "Solo lectura para NFS y SMB",
+    "help": "Se aplica a todos, también a los administradores y a los clientes ya conectados. Nunca permite más que un rol. REST y S3 no se ven afectados.",
+    "unknown": "No se pudo leer el acceso a archivos de este contenedor.",
+    "withdrawnNote": "El contenedor {{container}} no se ofrece por {{protocol}}. Un administrador puede volver a ofrecerlo en sus detalles, en Archivos.",
+    "readOnlyNote": "El contenedor {{container}} es de solo lectura para NFS y SMB: los clientes lo leen y se rechaza cualquier cambio, sea cual sea el rol."
   }
 }

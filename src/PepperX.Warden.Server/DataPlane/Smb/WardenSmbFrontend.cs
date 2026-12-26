@@ -271,7 +271,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         }
 
         /// <summary>
-        /// The active containers of a tenant, up to <see cref="WardenSmbConnection.MaxShares"/>.
+        /// The active containers of a tenant, up to <see cref="WardenSmbConnection.MaxShares"/>. One that is not offered over SMB
+        /// is among them, so that a client that is connected already can use it when it is offered; until then it is refused.
         /// </summary>
         internal async Task<List<FrontendContainer>> ContainersAsync(string tenantId, CancellationToken token)
         {
@@ -333,6 +334,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         internal void Opened(WardenSmbConnection connection)
         {
             _Connections[connection.InstanceId] = connection;
+            _Monitor?.Watch(connection.TenantId);
             WardenTelemetry.ConnectionOpened(ProtocolEnum.Smb);
         }
 

@@ -238,6 +238,7 @@ class WardenAuditEventType(_CaseInsensitiveEnum):
     POSIX_IDS_CHANGED = "posixIdsChanged"
     SMB_PASSWORD_SET = "smbPasswordSet"
     SMB_PASSWORD_REMOVED = "smbPasswordRemoved"
+    CONTAINER_FILE_ACCESS_UPDATED = "containerFileAccessUpdated"
 
 
 class WardenAuthScheme(_CaseInsensitiveEnum):

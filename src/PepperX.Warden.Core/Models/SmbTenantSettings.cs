@@ -32,9 +32,10 @@ namespace PepperX.Warden.Core.Models
         public bool Kerberos { get; set; } = false;
 
         /// <summary>
-        /// Encryption policy for SMB 3.0 and later.
+        /// Encryption policy for SMB 3.0 and later. Default <see cref="SmbEncryptionEnum.Preferred"/>: a client that can encrypts,
+        /// and one that cannot is served signed (FP29.1).
         /// </summary>
-        public SmbEncryptionEnum Encryption { get; set; } = SmbEncryptionEnum.Required;
+        public SmbEncryptionEnum Encryption { get; set; } = SmbEncryptionEnum.Preferred;
 
         /// <summary>
         /// The methods that are on. Read-only.

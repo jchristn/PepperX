@@ -345,6 +345,7 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * @property {string} [createdBy]
  * @property {string} state `provisioning`, `active`, or `deleting`.
  * @property {number} [respIndex] The tenant's RESP database index, when one is mapped (absent otherwise).
+ * @property {{nfs: boolean, smb: boolean, readOnly: boolean}} fileAccess What NFS and SMB clients are offered (FP29.2).
  * @property {boolean} active
  * @property {string} createdUtc
  *
@@ -473,6 +474,12 @@ import { listAll, toEnumerationQuery, toPage } from './enumeration.js';
  * accessKey?, password?, kerberos?, encryption? } }`; fields left
  * out keep their values. 400 when `enabled` is true with both methods off (AUTH_SYS alone is never accepted), or a
  * method the system does not allow is turned on.
+ *
+ * @typedef {object} FileProtocolsConnect `GET /v1.0/tenants/{tenantGuid}/file-protocols/connect` (FP29.4): what anyone of the
+ *   tenant needs to connect. The settings are those in force, the tenant's within what the system allows.
+ * @property {string} tenantId
+ * @property {{enabled: boolean, listening: boolean, tls: string, kerberos: string, kerberosFlavors: string[], hostnames: string[], port: number}} nfs
+ * @property {{enabled: boolean, listening: boolean, accessKey: boolean, password: boolean, kerberos: boolean, encryption: string, hostnames: string[], port: number, minDialect: string}} smb
  *
  * @typedef {object} NfsTenantSettings
  * @property {boolean} enabled
@@ -694,6 +701,7 @@ export const WARDEN_ROUTES = Object.freeze({
   registryRead: { method: 'GET', path: `${T}/containers/{containerGuid}`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry' },
   containerAdopt: { method: 'POST', path: `${T}/containers/adopt`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry' },
   containerRelease: { method: 'POST', path: `${T}/containers/{containerGuid}/release`, source: 'W15', assumed: false, returns: '204' },
+  containerFileAccess: { method: 'PUT', path: `${T}/containers/{containerGuid}/file-access`, source: 'FP29', assumed: false, returns: 'ContainerRegistryEntry (body { nfs?, smb?, readOnly? })' },
   containerRespIndex: { method: 'PUT', path: `${T}/containers/{containerGuid}/resp-index`, source: 'W15', assumed: false, returns: 'ContainerRegistryEntry (body { index })' },
 
   // FP10.2a: a user's SMB password.
@@ -702,6 +710,7 @@ export const WARDEN_ROUTES = Object.freeze({
 
   // FP9: NFS through Warden. Tenant file-protocol settings, client certificates on credentials, Kerberos realms.
   fileProtocolsRead: { method: 'GET', path: `${T}/file-protocols`, source: 'FP9', assumed: false, returns: 'TenantFileProtocols' },
+  fileProtocolsConnect: { method: 'GET', path: `${T}/file-protocols/connect`, source: 'FP29', assumed: false, returns: 'FileProtocolsConnect' },
   fileProtocolsUpdate: { method: 'PUT', path: `${T}/file-protocols`, source: 'FP9', assumed: false, returns: 'TenantFileProtocols; 400 BadRequest' },
   // FP16.6: open files and locks. The nodes answer, so 503 means that none did.
   fileHoldList: { method: 'GET', path: `${T}/file-protocols/holds`, source: 'FP16', assumed: false, returns: 'EnumerationResult<FileHold>; 503 BackendUnavailable' },
@@ -992,6 +1001,15 @@ export default class WardenApi {
   }
 
   /**
+   * Offer a container over NFS and SMB, or not, or for reading only; fields left out keep their values.
+   * @param {{nfs?: boolean, smb?: boolean, readOnly?: boolean}} change
+   * @returns {Promise<ContainerRegistryEntry>}
+   */
+  setFileAccess(tenantId, containerId, change) {
+    return this.call('containerFileAccess', { params: { tenantGuid: tenantId, containerGuid: containerId }, body: change });
+  }
+
+  /**
    * Map a container to one of the tenant's RESP database indexes.
    * @returns {Promise<ContainerRegistryEntry>}
    */
@@ -1101,6 +1119,11 @@ export default class WardenApi {
   /** @returns {Promise<TenantFileProtocols>} */
   fileProtocols(tenantId) {
     return this.call('fileProtocolsRead', { params: { tenantGuid: tenantId } });
+  }
+
+  /** How to connect over NFS and SMB, for anyone of the tenant. @returns {Promise<FileProtocolsConnect>} */
+  fileProtocolsConnect(tenantId) {
+    return this.call('fileProtocolsConnect', { params: { tenantGuid: tenantId } });
   }
 
   /**

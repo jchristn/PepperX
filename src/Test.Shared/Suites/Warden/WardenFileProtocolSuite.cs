@@ -32,11 +32,13 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "TenantSettings", p + ": a tenant starts with NFS off; its administrator enables it with a method the system allows, never without one, and each change is audited; members read but cannot change it", _ => TenantSettingsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "ContainerAccess", p + ": administrators of the tenant or of a container offer it over NFS and SMB, withdraw it, or make it read-only, each change audited; viewers, editors, principals without a role, and other tenants cannot (FP29.2)", _ => ContainerAccessAsync()),
+                    new TestCaseDescriptor(_SuiteId, "Connect", p + ": anyone signed in to the tenant, also without a role, reads what connecting needs, as it is in force, and nothing administrative; other tenants and strangers do not (FP29.4)", _ => ConnectAsync()),
                     new TestCaseDescriptor(_SuiteId, "PosixIds", p + ": users and credentials get per-tenant POSIX ids on create (a user its own group, a credential its owner's), administrators set them within range and without clashes, older records get them on first use, and concurrent allocation keeps one", _ => PosixIdsAsync()),
                     new TestCaseDescriptor(_SuiteId, "ClientCertificates", p + ": a tenant administrator registers client certificates on credentials (certificate only, pinned by thumbprint, unique in the system, not expired), renames, disables, and removes them, each audited; a system administrator's credential is out of reach; a credential's delete takes its certificates", _ => ClientCertificatesAsync()),
                     new TestCaseDescriptor(_SuiteId, "KerberosRealms", p + ": a tenant registers a realm no other tenant has, stores a keytab with an AES nfs/ or cifs/ key (encrypted, never returned), maps principals explicitly or by rule, and resolution refuses unknown, disabled, and unmapped principals; each change is audited", _ => KerberosRealmsAsync()),
                     new TestCaseDescriptor(_SuiteId, "SystemLimits", p + ": a method the system does not allow cannot be turned on, and one it stops allowing stops being in force without losing the tenant's choice", _ => SystemLimitsAsync()),
-                    new TestCaseDescriptor(_SuiteId, "SmbSettings", p + ": SMB starts off with encryption required; it needs a method the system allows, Kerberos is one of them, NFS settings are untouched, and a method the system stops allowing stops being in force", _ => SmbSettingsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "SmbSettings", p + ": SMB starts off with encryption preferred, and a choice of required stays; it needs a method the system allows, Kerberos is one of them, NFS settings are untouched, and a method the system stops allowing stops being in force", _ => SmbSettingsAsync()),
                     new TestCaseDescriptor(_SuiteId, "SmbPasswords", p + ": administrators set, replace, and remove a user's SMB password (12 to 256 characters, not the login password); it is never returned, is stored encrypted, each change is audited, and other tenants' users are out of reach", _ => SmbPasswordsAsync())
                 });
         }
@@ -86,6 +88,106 @@ namespace Test.Shared.Suites.Warden
                 NfsTenantSettings inForce = await f.Server.FileProtocols!.NfsInForceAsync(a).ConfigureAwait(false);
                 Check.False(inForce.Enabled, "the data plane sees the last change");
             }
+        }
+
+        private static async Task ContainerAccessAsync()
+        {
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+            {
+                string a = await f.CreateTenantAsync("access-a").ConfigureAwait(false);
+                string b = await f.CreateTenantAsync("access-b").ConfigureAwait(false);
+                FrontendContainer media = await f.CreateContainerAsync(a, "media").ConfigureAwait(false);
+                FrontendContainer other = await f.CreateContainerAsync(a, "other").ConfigureAwait(false);
+                FrontendContainer foreign = await f.CreateContainerAsync(b, "foreign").ConfigureAwait(false);
+                await f.CreateUserAsync(a, "admin@access.test", false, true).ConfigureAwait(false);
+                await f.CreateUserAsync(b, "admin@other.test", false, true).ConfigureAwait(false);
+                Dictionary<string, string> admin = await f.LoginAsync(a, "admin@access.test").ConfigureAwait(false);
+                Dictionary<string, string> outsider = await f.LoginAsync(b, "admin@other.test").ConfigureAwait(false);
+                string containers = "/v1.0/tenants/" + a + "/containers/";
+                string path = containers + media.Id + "/file-access";
+
+                await f.CreateUserAsync(a, "nobody@access.test").ConfigureAwait(false);
+                foreach (string role in new string[] { "Viewer", "Editor", "Auditor", "SecurityAdmin", "TenantMember" })
+                {
+                    string id = await f.CreateUserAsync(a, role + "@access.test").ConfigureAwait(false);
+                    await f.AssignAsync(a, id, role).ConfigureAwait(false);
+                    await f.ExpectAsync(HttpMethod.Put, path, await f.LoginAsync(a, role + "@access.test").ConfigureAwait(false), "{\"readOnly\":true}", 403, role + " cannot change it").ConfigureAwait(false);
+                }
+
+                await f.ExpectAsync(HttpMethod.Put, path, await f.LoginAsync(a, "nobody@access.test").ConfigureAwait(false), "{\"readOnly\":true}", 403, "a user without a role cannot").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, null, "{\"readOnly\":true}", 401, "nor anyone who is not signed in").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, outsider, "{\"readOnly\":true}", 404, "nor another tenant's administrator").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + b + "/containers/" + media.Id + "/file-access", outsider, "{\"readOnly\":true}", 404, "who does not reach the container through its own tenant either").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, containers + foreign.Id + "/file-access", admin, "{\"readOnly\":true}", 404, "and the other way").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, admin, "{}", 400, "a change has to say something").ConfigureAwait(false);
+                ManagementAnswer before = await f.ExpectAsync(HttpMethod.Get, containers + media.Id, admin, null, 200, "read").ConfigureAwait(false);
+                Check.Equal("{\"nfs\":true,\"smb\":true,\"readOnly\":false}", before.Json.GetProperty("fileAccess").GetRawText().Replace(" ", String.Empty, StringComparison.Ordinal).Replace("\n", String.Empty, StringComparison.Ordinal), "none of that changed anything, and a container starts offered over both");
+
+                ManagementAnswer changed = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":false,\"readOnly\":true}", 200, "the tenant administrator changes it").ConfigureAwait(false);
+                Check.Equal("media", changed.Get("name"), "the answer is the container");
+                Check.True(changed.Json.GetProperty("fileAccess").GetProperty("nfs").GetBoolean(), "what is left out stays");
+                Check.False(changed.Json.GetProperty("fileAccess").GetProperty("smb").GetBoolean(), "SMB is withdrawn");
+                Check.True(changed.Json.GetProperty("fileAccess").GetProperty("readOnly").GetBoolean(), "and it is read-only");
+                ManagementAnswer listed = await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/" + a + "/containers", await f.LoginAsync(a, "Viewer@access.test").ConfigureAwait(false), null, 200, "a viewer lists").ConfigureAwait(false);
+                foreach (System.Text.Json.JsonElement entry in listed.Json.GetProperty("objects").EnumerateArray())
+                    Check.Equal(entry.GetProperty("name").GetString() != "media", entry.GetProperty("fileAccess").GetProperty("smb").GetBoolean(), "the list says which are offered");
+
+                string keeper = await f.CreateUserAsync(a, "keeper@access.test").ConfigureAwait(false);
+                await f.AssignAsync(a, keeper, "ContainerAdmin", media.Id).ConfigureAwait(false);
+                Dictionary<string, string> keeperHeaders = await f.LoginAsync(a, "keeper@access.test").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, path, keeperHeaders, "{\"smb\":true}", 200, "an administrator of the container changes it").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Put, containers + other.Id + "/file-access", keeperHeaders, "{\"smb\":false}", 403, "and no other").ConfigureAwait(false);
+
+                Check.Equal(2, await CountAuditAsync(f, a, AuditEventTypeEnum.ContainerFileAccessUpdated, 2).ConfigureAwait(false), "both changes are audited");
+                EnumerationResult<AuditRecord> page = await f.Server.Database!.AuditRecords.EnumerateAsync(new AuditFilter { TenantId = a, EventTypes = new List<AuditEventTypeEnum> { AuditEventTypeEnum.ContainerFileAccessUpdated } }, new EnumerationQuery()).ConfigureAwait(false);
+                Check.True(page.Objects.TrueForAll(r => r.ResourceId == media.Id && String.Equals(r.ResourceType, "Container", StringComparison.OrdinalIgnoreCase)), "against the container");
+                Check.True(page.Objects.Exists(r => r.StatusDescription == "file access of media: NFS on, SMB off, read-only"), "with what it is now");
+            }
+        }
+
+        private static async Task ConnectAsync()
+        {
+            await using (WardenManagementFixture f = await WardenManagementFixture.StartAsync().ConfigureAwait(false))
+            {
+                string a = await f.CreateTenantAsync("connect-a").ConfigureAwait(false);
+                string b = await f.CreateTenantAsync("connect-b").ConfigureAwait(false);
+                await f.CreateUserAsync(a, "nobody@connect.test").ConfigureAwait(false);
+                string viewer = await f.CreateUserAsync(a, "viewer@connect.test").ConfigureAwait(false);
+                await f.AssignAsync(a, viewer, "Viewer").ConfigureAwait(false);
+                await f.CreateUserAsync(b, "admin@other.test", false, true).ConfigureAwait(false);
+                Dictionary<string, string> viewerHeaders = await f.LoginAsync(a, "viewer@connect.test").ConfigureAwait(false);
+                string settings = "/v1.0/tenants/" + a + "/file-protocols";
+                string path = settings + "/connect";
+
+                await f.ExpectAsync(HttpMethod.Get, path, null, null, 401, "a stranger").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Get, path, await f.LoginAsync(b, "admin@other.test").ConfigureAwait(false), null, 404, "another tenant's administrator").ConfigureAwait(false);
+                await f.ExpectAsync(HttpMethod.Get, settings, viewerHeaders, null, 403, "a viewer does not read the settings").ConfigureAwait(false);
+                ManagementAnswer off = await f.ExpectAsync(HttpMethod.Get, path, viewerHeaders, null, 200, "but what connecting needs").ConfigureAwait(false);
+                Check.False(off.Json.GetProperty("nfs").GetProperty("enabled").GetBoolean() || off.Json.GetProperty("smb").GetProperty("enabled").GetBoolean(), "both are off for a new tenant");
+
+                await f.ExpectAsync(HttpMethod.Put, settings, f.AdminKeyHeaders, "{\"nfs\":{\"enabled\":true,\"tls\":\"required\",\"kerberos\":\"allowed\",\"kerberosMinimumFlavor\":\"krb5i\"},\"smb\":{\"enabled\":true,\"accessKey\":true,\"password\":true}}", 200, "settings").ConfigureAwait(false);
+                f.Settings.Files.AllowedSmbMethods = new List<SmbAuthMethodEnum> { SmbAuthMethodEnum.Password };
+                ManagementAnswer on = await f.ExpectAsync(HttpMethod.Get, path, await f.LoginAsync(a, "nobody@connect.test").ConfigureAwait(false), null, 200, "a user without a role").ConfigureAwait(false);
+                System.Text.Json.JsonElement nfs = on.Json.GetProperty("nfs");
+                System.Text.Json.JsonElement smb = on.Json.GetProperty("smb");
+                Check.True(nfs.GetProperty("enabled").GetBoolean() && smb.GetProperty("enabled").GetBoolean(), "both are on");
+                Check.Equal("required allowed 2", nfs.GetProperty("tls").GetString() + " " + nfs.GetProperty("kerberos").GetString() + " " + nfs.GetProperty("kerberosFlavors").GetArrayLength(), "the NFS methods");
+                Check.True(smb.GetProperty("password").GetBoolean() && !smb.GetProperty("accessKey").GetBoolean(), "a method the system no longer allows is not offered");
+                Check.Equal("preferred", smb.GetProperty("encryption").GetString(), "encryption");
+                Check.True(nfs.GetProperty("port").GetInt32() > 0 && smb.GetProperty("port").GetInt32() > 0, "ports");
+
+                // Everything the answer may hold. A new field is a decision: anyone of the tenant reads it.
+                Check.Equal("tenantId,nfs,smb", Names(on.Json), "nothing else");
+                Check.Equal("enabled,listening,tls,kerberos,kerberosFlavors,hostnames,port", Names(nfs), "nothing else about NFS");
+                Check.Equal("enabled,listening,accessKey,password,kerberos,encryption,hostnames,port,minDialect", Names(smb), "nothing else about SMB");
+            }
+        }
+
+        private static string Names(System.Text.Json.JsonElement value)
+        {
+            List<string> names = new List<string>();
+            foreach (System.Text.Json.JsonProperty property in value.EnumerateObject()) names.Add(property.Name);
+            return String.Join(",", names);
         }
 
         private static async Task PosixIdsAsync()
@@ -316,7 +418,7 @@ namespace Test.Shared.Suites.Warden
                 string path = "/v1.0/tenants/" + a + "/file-protocols";
                 ManagementAnswer initial = await f.ExpectAsync(HttpMethod.Get, path, admin, null, 200, "read").ConfigureAwait(false);
                 Check.False(initial.Json.GetProperty("smb").GetProperty("enabled").GetBoolean(), "SMB starts off");
-                Check.Equal("required", initial.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption starts required");
+                Check.Equal("preferred", initial.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption starts preferred");
                 Check.Equal(3, initial.Json.GetProperty("system").GetProperty("allowedSmbMethods").GetArrayLength(), "access keys, SMB passwords, and Kerberos are allowed");
                 Check.True(initial.Json.GetProperty("system").GetProperty("smbKerberosAvailable").GetBoolean(), "Kerberos is available");
 
@@ -330,10 +432,10 @@ namespace Test.Shared.Suites.Warden
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":false,\"kerberos\":false}}", 200, "and off again").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"encryption\":\"maybe\"}}", 400, "an unknown encryption policy").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"nfs\":{\"enabled\":true,\"tls\":\"allowed\"}}", 200, "NFS").ConfigureAwait(false);
-                ManagementAnswer on = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"accessKey\":true,\"encryption\":\"preferred\"}}", 200, "SMB with access keys").ConfigureAwait(false);
+                ManagementAnswer on = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"accessKey\":true,\"encryption\":\"required\"}}", 200, "SMB with access keys").ConfigureAwait(false);
                 Check.True(on.Json.GetProperty("nfs").GetProperty("enabled").GetBoolean(), "NFS stays as it was");
                 Check.True(on.Json.GetProperty("smb").GetProperty("accessKey").GetBoolean(), "access keys");
-                Check.Equal("preferred", on.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption");
+                Check.Equal("required", on.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption");
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"accessKey\":false}}", 400, "the last method cannot be turned off alone").ConfigureAwait(false);
                 Check.True((await f.Server.FileProtocols!.SmbInForceAsync(a).ConfigureAwait(false)).Enabled, "in force");
 
@@ -341,6 +443,7 @@ namespace Test.Shared.Suites.Warden
                 Check.False((await f.Server.FileProtocols.SmbInForceAsync(a).ConfigureAwait(false)).Enabled, "off when the system stops allowing its only method");
                 ManagementAnswer kept = await f.ExpectAsync(HttpMethod.Get, path, admin, null, 200, "read").ConfigureAwait(false);
                 Check.True(kept.Json.GetProperty("smb").GetProperty("accessKey").GetBoolean(), "the tenant's choice is kept");
+                Check.Equal("required", kept.Json.GetProperty("smb").GetProperty("encryption").GetString(), "so is required encryption");
                 Check.Equal(4, await CountAuditAsync(f, a, AuditEventTypeEnum.FileProtocolsUpdated, 4).ConfigureAwait(false), "all four changes are audited");
             }
         }

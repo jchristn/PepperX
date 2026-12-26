@@ -225,7 +225,7 @@ export function mountCommand({ method, host, port = DEFAULT_NFS_PORT, container 
 export const SMB_METHODS = ['accessKey', 'password', 'kerberos'];
 
 /** `SmbEncryptionEnum`, for SMB 3. SMB 2 sessions are signed and never encrypted. */
-export const SMB_ENCRYPTION = ['required', 'preferred', 'off'];
+export const SMB_ENCRYPTION = ['preferred', 'required', 'off'];
 
 /** The SMB port, the only one most Windows versions connect to. */
 export const DEFAULT_SMB_PORT = 445;
@@ -234,10 +234,10 @@ export const DEFAULT_SMB_PORT = 445;
 export const SMB_PASSWORD_MIN = 12;
 export const SMB_PASSWORD_MAX = 256;
 
-/** A wire policy as the form's value; anything unknown reads as the strictest. */
+/** A wire policy as the form's value; without one it is the server's default (FP29.1). */
 export function normalizeEncryption(value) {
   const policy = lower(value);
-  return SMB_ENCRYPTION.includes(policy) ? policy : 'required';
+  return SMB_ENCRYPTION.includes(policy) ? policy : 'preferred';
 }
 
 /** Whether a tenant may turn an SMB method on. Kerberos also needs a Warden that can accept it. */
@@ -286,6 +286,13 @@ export function smbPasswordProblem(password, again) {
   return text === String(again ?? '') ? null : 'passwordMismatch';
 }
 
+/** The hosts, ports, and listeners in the answer of `file-protocols/connect`, in the form of the settings' `system`. */
+export function connectSystem(answer) {
+  if (!answer) return undefined;
+  const { nfs, smb } = answer;
+  return { nfsListening: nfs?.listening, nfsHostnames: nfs?.hostnames, nfsPort: nfs?.port, smbListening: smb?.listening, smbHostnames: smb?.hostnames, smbPort: smb?.port };
+}
+
 /** The host names SMB clients connect to: the system's, else the host of the management URL. */
 export function smbHosts(system, fallbackUrl) {
   return mountHosts({ nfsHostnames: system?.smbHostnames }, fallbackUrl);
@@ -325,11 +332,12 @@ export function smbAddress(host, container, port = DEFAULT_SMB_PORT) {
  * @param {'off'|'preferred'|'required'} [options.encryption]
  * @returns {{windows: string, macos: string, linux: string, smbclient: string}}
  */
-export function smbCommands({ host, port = DEFAULT_SMB_PORT, container, user, kerberos = false, encryption = 'required' }) {
+export function smbCommands({ host, port = DEFAULT_SMB_PORT, container, user, kerberos = false, encryption = 'preferred' }) {
   const share = String(container || '').trim().replace(/^[\\/]+/, '') || 'CONTAINER';
   const number = Number(port) || DEFAULT_SMB_PORT;
   const other = number !== DEFAULT_SMB_PORT;
-  const encrypt = normalizeEncryption(encryption) !== 'off';
+  // Where encryption is preferred, Warden turns it on for a client that can, and a client that cannot still connects.
+  const encrypt = normalizeEncryption(encryption) === 'required';
   const target = `/mnt/${share === 'CONTAINER' ? 'pepperx' : share}`;
   // `uid` and `gid` make the person who mounts it the owner on this client; without them only root could write.
   // iocharset: without it, a kernel whose default is Latin-1 stores the bytes of an accented name as other characters.

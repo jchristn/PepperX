@@ -639,12 +639,12 @@ namespace PepperX.Warden.Server
             {
                 typeof(EnumerationQuery), typeof(AuditQuery), typeof(AccountRequest), typeof(AdministratorRequest), typeof(TenantRequest), typeof(UserRequest),
                 typeof(CredentialRequest), typeof(RoleRequest), typeof(PermissionRequest), typeof(RolePermissionMapRequest), typeof(UserRoleAssignmentRequest),
-                typeof(UserRoleMapRequest), typeof(CredentialScopeAssignmentRequest), typeof(ContainerAdoptRequest), typeof(RespIndexRequest),
+                typeof(UserRoleMapRequest), typeof(CredentialScopeAssignmentRequest), typeof(ContainerAdoptRequest), typeof(RespIndexRequest), typeof(ContainerFileAccess), typeof(ContainerFileAccessRequest),
                 typeof(AuditPruneRequest), typeof(TenantNukeRequest), typeof(CredentialSecret), typeof(EffectivePermissionsResponse), typeof(TenantNukeResult),
                 typeof(UserNukeResult), typeof(DeleteCountResponse), typeof(SettingsUpdateResult), typeof(ProxyNodeSurface),
                 typeof(ProtectionPolicyPublicationRequest), typeof(ProtectionPolicyPublicationResponse),
                 typeof(TenantFileProtocols), typeof(NfsTenantSettings), typeof(FileProtocolLimits), typeof(TenantFileProtocolsRequest), typeof(NfsTenantSettingsRequest),
-                typeof(SmbTenantSettings), typeof(SmbTenantSettingsRequest), typeof(SmbPasswordRequest),
+                typeof(SmbTenantSettings), typeof(SmbTenantSettingsRequest), typeof(SmbPasswordRequest), typeof(FileProtocolsConnect), typeof(NfsConnect), typeof(SmbConnect),
                 typeof(ClientCertificateRequest), typeof(KerberosRealmRequest), typeof(KerberosKeytabRequest), typeof(KerberosPrincipalMapRequest), typeof(KerberosKeytabEntry)
             };
             foreach (Type type in others) ManagementOpenApi.AddSchema(schemas, type);

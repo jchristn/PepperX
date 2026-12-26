@@ -18,6 +18,10 @@
  * answers why a row cannot be deleted (protected, built-in, the caller itself), which disables its checkbox and hides
  * its Delete action; without it, `deletable` or `isProtected` decide. `bulkLabelKey`, `bulkConfirmKey`, and
  * `bulkDoneKey` rename the action (Sessions revoke); `typedConfirm` makes the bulk confirmation ask for the count.
+ *
+ * Grouped rows: `groupRows(items)` answers the page's items as arrays, and a group of several shows its first item with a
+ * button in the `groupColumn` cell that says how many there are and shows each. Paging counts items, not rows. A closed
+ * group cannot be deleted, since only one of its items is on screen.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -80,6 +84,7 @@ export default function ResourcePage({ config, embedded = false, notice = null }
   const [extraDialog, setExtraDialog] = useState(null);
   const [filterDraft, setFilterDraft] = useState({});
   const [filters, setFilters] = useState({});
+  const [openGroups, setOpenGroups] = useState(() => new Set());
 
   const needsTenant = config.tenantScoped && !tenantId;
   const collection = useMemo(() => (needsTenant ? null : api.collection(config.collection, tenantId)), [api, config.collection, tenantId, needsTenant]);
@@ -113,12 +118,45 @@ export default function ResourcePage({ config, embedded = false, notice = null }
 
   const allColumns = useMemo(() => config.columns(ctx), [config, t, formatters, tenantId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const groups = useMemo(() => (config.groupRows ? config.groupRows(result.items) : result.items.map((item) => [item])), [config, result.items]);
+  const rows = useMemo(() => groups.flatMap((group) => (openGroups.has(group[0].id) ? group : [group[0]])), [groups, openGroups]);
+  const groupSizes = new Map(groups.filter((group) => group.length > 1).map((group) => [group[0].id, group.length]));
+  const toggleGroup = (itemId) =>
+    setOpenGroups((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(itemId)) next.add(itemId);
+      return next;
+    });
+  /** The button on a group's first row, after the content of its cell. */
+  function groupCell(item, content) {
+    const count = groupSizes.get(item.id);
+    if (!count) return content;
+    const isOpen = openGroups.has(item.id);
+    return (
+      <span className="row">
+        {content}
+        <button
+          type="button"
+          className="link-button"
+          aria-expanded={isOpen}
+          onClick={(event) => {
+            event.stopPropagation();
+            toggleGroup(item.id);
+          }}
+        >
+          {t(isOpen ? 'warden.table.groupHide' : 'warden.table.groupShow', { count })}
+        </button>
+      </span>
+    );
+  }
+
   const sortable = { name: ['NameAscending', 'NameDescending'], createdUtc: ['CreatedAscending', 'CreatedDescending'] };
   // The table's Columns control (`useColumnVisibility`) decides which are shown: a pinned column cannot be hidden, a
   // `defaultHidden` one starts hidden. A sortable header is a control, so the column keeps its text as `columnLabel`.
   const columns = [
     ...allColumns
       .map((column) => ({ ...column, required: Boolean(column.pinned), columnLabel: typeof column.label === 'string' ? column.label : undefined }))
+      .map((column) => (column.key === config.groupColumn ? { ...column, render: (item) => groupCell(item, column.render(item)) } : column))
       .map((column) =>
         sortable[column.key]
           ? {
@@ -151,6 +189,7 @@ export default function ResourcePage({ config, embedded = false, notice = null }
   const canEdit = (item) => mayUpdate && (config.editable ? config.editable(item, ctx) : !item.isProtected);
   /** Why a row cannot be deleted by anyone who may delete on this page, or null. */
   const deleteBlocked = (item) => {
+    if (groupSizes.has(item.id) && !openGroups.has(item.id)) return t('warden.table.groupClosed');
     if (config.deleteBlocked) return config.deleteBlocked(item, ctx);
     if (config.deletable) return config.deletable(item, ctx) ? null : t('warden.bulk.notDeletable');
     return item.isProtected ? t('warden.bulk.protected') : null;
@@ -267,7 +306,7 @@ export default function ResourcePage({ config, embedded = false, notice = null }
           {error ? <FailureState error={error} onRetry={() => void load()} /> : null}
           <TableFrame
             columns={columns}
-            items={result.items}
+            items={rows}
             totalRecords={result.totalRecords}
             pageNumber={page}
             pageSize={pageSize}

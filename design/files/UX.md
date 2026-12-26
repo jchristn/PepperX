@@ -236,7 +236,7 @@ Add to `dashboard/warden/ROUTES.md` under Data and Govern, and to `src/warden/na
 | `access/credentials` (changed) | Access | Register certificates on a credential | Tenant admin; a credential for itself | `.../credentials/{c}/certificates` | Row menu **Client certificates**; detail shows uid and gid |
 | `access/users` (changed) | Access | Set or reset a user's SMB password | Tenant admin | `PUT` and `DELETE .../users/{u}/smb-password` | Row menu **Set SMB password**, **Clear SMB password**; columns SMB password (Set, Not set), uid (hidden) |
 | `data/connect` (changed) | Data | Connect S3, NFS, and SMB clients | Everyone | Existing S3 sources; `GET /v1.0/tenants/{t}/file-protocols/connect`; `PUT .../users/{me}/smb-password` for a user setting its own | Becomes three tabs, `data/connect/s3`, `data/connect/nfs`, `data/connect/smb`; `data/connect` opens S3, so existing links still work |
-| `data/containers` (changed) | Data | Offer a container over NFS and SMB, read-only or not | Tenant admin, container admin | `GET` and `PUT /v1.0/tenants/{t}/containers/{id}/file-access` (**Proposed**) | Detail dialog section **File access** |
+| `data/containers` (changed) | Data | Offer a container over NFS and SMB, read-only or not | Tenant admin, container admin | `GET /v1.0/tenants/{t}/containers/{id}` and `PUT .../file-access` | Detail dialog, section **Files**, under **File access** |
 | `data/containers/:container/files` (new, copied) | Data | The file browser | Operator, viewer (read) | Data plane `/fs/` routes | The node view copied, wrapped by `nodePage`; actions hidden without the permission |
 | `activity/audit` (changed) | Activity | Investigate denials | Tenant admin, auditor | `/v1.0/tenants/{t}/audit` | Protocol filter gains NFS and SMB; request type lists NFS operations and SMB commands; event types gain the ones in DX.md |
 | `system/settings` (changed) | System | Turn on Warden's NFS and SMB listeners; cap tenant methods | Global admin | `GET` and `PUT /v1.0/settings` | Cards NFS, SMB, File protocols (caps) |
@@ -666,9 +666,9 @@ and how they prove who they are. Roles still decide what each person may do.
 | Sign in with   [x] Access key and secret                                |
 |                [ ] SMB password (set per user, separate from sign-in)   |
 |                [ ] Kerberos   (not offered by this Warden)              |
-| Encryption     (o) Required  ( ) Preferred  ( ) Off                     |
-|                Required: SMB 3 clients must encrypt; SMB 2 clients,     |
-|                which cannot, are refused.                               |
+| Encryption     (o) Preferred  ( ) Required  ( ) Off                     |
+|                Preferred: SMB 3 clients encrypt when they can; the      |
+|                others connect, signed.                                  |
 | Signing        Always required. Warden does not offer unsigned SMB.     |
 +-------------------------------------------------------------------------+
 Last changed 2 hours ago by admin@acme.example. Every change is audited.
@@ -738,9 +738,9 @@ listing that credential's certificates with **+ Register**. Detail shows UID and
 
 The existing page becomes the S3 tab, unchanged. NFS and SMB tabs: [Connect: commands per client](#connect-commands-per-client).
 
-### Data > Containers: File access (changed, **Proposed**)
+### Data > Containers: File access (changed)
 
-The container detail dialog gains:
+The container detail dialog gains, in its Files section (built with FP29.2; the addresses are in its How to connect section):
 
 ```text
 FILE ACCESS
@@ -768,6 +768,9 @@ Why         Role Viewer, assigned at tenant scope, grants Read only.
 Client      10.0.4.17:871     Connection opened 4 minutes ago
 Count       3 identical denials on this connection within 10 seconds
 ```
+
+The count is of the records on the page (FP29.3): identical denials within 10 seconds of the first share its row, a button shows
+each, and paging keeps counting records, since every one is stored.
 
 New event types get labels (DX.md): File protocols changed, Kerberos realm added, changed, or deleted, Keytab
 uploaded, Principal mapping changed, Client certificate registered or revoked, SMB password set or cleared.
@@ -968,7 +971,7 @@ Access > File protocols." with a link only for those who can open that page.
 
 ```text
 Connect > SMB                          Container [v shop ]
-Share \\warden.example\shop. Encryption is required; SMB 2 clients are refused.
+Share \\warden.example\shop. SMB 3 clients encrypt when they can; others are signed.
 
 1  ACCESS KEY AND SECRET
    User name   access_IixG8h23M36ZoY58pVW3TdsCUMBmutxV      [copy]
@@ -1007,7 +1010,7 @@ any that differ with what was seen.
 | Windows `System error 1272` | Windows blocks guest access. | Use an account (node) or an access key or SMB password (Warden). |
 | Windows `System error 53` or `67` | Windows cannot reach the server or the share does not exist. | Check the share name; test with `Test-NetConnection host -Port 445`. |
 | Windows `System error 86` or `1326`; Linux `mount error(13)`; macOS "The user name or password is not correct" | Wrong user name or password. | Type the user name exactly as shown above, with the domain part for an SMB password. |
-| Linux `mount error(95)` or `mount error(112)` | The SMB version asked for is not offered, or encryption is required and the client did not encrypt. | Use `vers=3.1.1` and, through Warden, `seal`. |
+| Linux `mount error(95)` or `mount error(112)` | The SMB version asked for is not offered, or encryption is required and the client did not encrypt. | Use `vers=3.1.1`, and `seal` where the Warden tenant requires encryption. |
 | macOS "There was a problem connecting to the server" | Any of the above; macOS does not say which. | Try `smbutil view //user@host` in Terminal, which prints the reason. |
 
 ## States
@@ -1731,7 +1734,7 @@ i18next; counts use `_one` and `_other` (plus the forms each language needs; see
       "ClientCertificateRevoked": "Client certificate revoked",
       "SmbPasswordSet": "SMB password set",
       "SmbPasswordCleared": "SMB password cleared",
-      "ContainerFileAccessChanged": "Container file access changed"
+      "ContainerFileAccessUpdated": "Container file access changed"
     }
   },
   "errors": {
@@ -1881,10 +1884,10 @@ Each is to be folded into `FILE_PROTOCOLS_PLAN.md` in FP20.4, striking out what 
    create and detail; the Home line for renamed keys; Settings cards. **FP15.3** gains: Access > File protocols,
    Kerberos, Client certificates; SMB password actions; Connect tabs; container File access; Audit changes; the
    behind-Warden danger banner.
-2. **SMB encryption through Warden conflicts.** F5 says encryption is required on SMB 3.0 and later, and FP10.1 repeats
+2. **SMB encryption through Warden conflicts.** **Answered 2026-12-26: a tenant chooses, and the default is Preferred (FP29.1).** ~~F5 says encryption is required on SMB 3.0 and later, and FP10.1 repeats
    it; the method table says the tenant chooses off, preferred, or required. The design follows the table with Required
    as the default and the F5 wording for what Required means. The maintainer should say which holds; if F5 holds, the
-   tenant setting goes and the page shows one line.
+   tenant setting goes and the page shows one line.~~
 3. **Kerberos flavors.** "Off or allowed, each flavor separately, with a minimum flavor" is two controls for one
    choice. The design has one: a minimum flavor (Off, krb5, krb5i, krb5p).
 4. **Node accounts.** F9's `Smb.Accounts` with secrets from the environment cannot be managed from a dashboard.

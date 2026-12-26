@@ -107,7 +107,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             try
             {
                 WardenNfsPrincipal principal = await _Auth.AuthenticateAsync(request.Caller, request.CancellationToken).ConfigureAwait(false);
-                return await ContainerAsync(principal, id.ContainerId, request.CancellationToken).ConfigureAwait(false) != null;
+                FrontendContainer? container = await ContainerAsync(principal, id.ContainerId, request.CancellationToken).ConfigureAwait(false);
+                return container != null && container.FileAccess.Nfs;
             }
             catch (UnauthorizedAccessException)
             {

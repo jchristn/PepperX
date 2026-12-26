@@ -840,20 +840,35 @@ Whether the tenant offers NFS and SMB, and how their clients authenticate. Every
 |---|---|---|
 | `GET /v1.0/tenants/{tenantGuid}/file-protocols` | `Tenant:Read` | TenantFileProtocols |
 | `PUT /v1.0/tenants/{tenantGuid}/file-protocols` | `Tenant:Admin` | TenantFileProtocols; fields left out keep their values |
+| `GET /v1.0/tenants/{tenantGuid}/file-protocols/connect` | Any signed-in principal of the tenant | FileProtocolsConnect |
 
 ```json
 { "nfs": { "enabled": true, "tls": "allowed", "kerberos": "off", "kerberosMinimumFlavor": "krb5i" },
-  "smb": { "enabled": true, "accessKey": true, "password": true, "kerberos": false, "encryption": "required" } }
+  "smb": { "enabled": true, "accessKey": true, "password": true, "kerberos": false, "encryption": "preferred" } }
 ```
 
 `tls` and `kerberos` are `off`, `allowed`, or `required`. `kerberosMinimumFlavor` is `krb5`, `krb5i`, or `krb5p`. The answer's
 `system` object shows the system's side: `nfsListening`, `allowedNfsMethods`, `nfsHostnames`, and `nfsPort`. Enabling NFS
 with no method, or with one the system does not allow, is `400 BadRequest`. Changes are audited as `FileProtocolsUpdated`.
 
-For SMB, `accessKey`, `password`, and `kerberos` turn the sign-in methods on, and `encryption` is `off`, `preferred`, or `required`, for
+For SMB, `accessKey`, `password`, and `kerberos` turn the sign-in methods on, and `encryption` is `off`, `preferred` (the default), or `required`, for
 SMB 3 ([WARDEN_SMB.md](WARDEN_SMB.md#signing-and-encryption)). `system` adds `smbListening`, `allowedSmbMethods`,
 `smbKerberosAvailable` (`true`), `smbHostnames`, `smbPort`, and `smbMinDialect`. Enabling SMB with no method, or with one the
 system does not allow, is `400 BadRequest`.
+
+`GET .../file-protocols/connect` tells anyone of the tenant, also without a role, what a client needs, and nothing else. The values
+are those in force: a method the tenant turned on and the system no longer allows is off.
+
+```json
+{ "tenantId": "ten_...",
+  "nfs": { "enabled": true, "listening": true, "tls": "allowed", "kerberos": "off", "kerberosFlavors": [],
+           "hostnames": [ "nfs.example.com" ], "port": 2049 },
+  "smb": { "enabled": true, "listening": true, "accessKey": true, "password": false, "kerberos": false, "encryption": "preferred",
+           "hostnames": [ "files.example.com" ], "port": 445, "minDialect": "2.0.2" } }
+```
+
+A client can connect when both `enabled` (the tenant offers it) and `listening` (Warden serves it) are true. Without `hostnames`
+use Warden's own. Whether one container is offered is in its [registry entry](#file-access).
 
 ### Open files and locks
 
@@ -1354,6 +1369,7 @@ or a RESP `SELECT` of an index or name the tenant has not used); these routes re
 | `POST /v1.0/tenants/{tenantGuid}/containers/enumerate` | Same | Same |
 | `GET /v1.0/tenants/{tenantGuid}/containers/{containerGuid}` | `Container:Read` on it | ContainerRegistryEntry |
 | `PUT /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/resp-index` | `Container:Update` on it | ContainerRegistryEntry |
+| `PUT /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/file-access` | `Container:Update` on it | ContainerRegistryEntry |
 | `POST /v1.0/tenants/{tenantGuid}/containers/adopt` | System administrators | `201` ContainerRegistryEntry |
 | `POST /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/release` | System administrators | `204` |
 | `GET /v1.0/containers/findings` | System administrators | `EnumerationResult<ReconcileFinding>` |
@@ -1367,6 +1383,7 @@ or a RESP `SELECT` of an index or name the tenant has not used); these routes re
   "createdBy": "usr_mxgodfiq_0RBmoxlnfur",
   "state": "active",
   "respIndex": 3,
+  "fileAccess": { "nfs": true, "smb": true, "readOnly": false },
   "active": true,
   "createdUtc": "2026-12-09T22:04:25.111138Z",
   "lastUpdateUtc": "2026-12-09T22:04:25.112113Z"
@@ -1383,6 +1400,24 @@ tenant's containers, not only those you can read; page by `continuationToken` an
 reaches it; `{ "index": null }` clears the mapping. It changes only the tenant's mapping and never reaches a controller.
 An index outside 0 to `namespace.respDatabasesPerTenant - 1` is `400 IndexOutOfRange`; an index another container
 holds is `409 IndexInUse`. The REST data port's `PUT /v1.0/containers/{name}/resp-index` does the same by name.
+
+### File access
+
+`PUT .../file-access` says how NFS and SMB clients may use the container. The body has at least one of `nfs`, `smb`, and
+`readOnly`; fields left out keep their values. A new container is offered over both, to read and write by role.
+
+```json
+{ "smb": false, "readOnly": true }
+```
+
+With `nfs` or `smb` false the container is not offered over that protocol. With `readOnly` true every NFS and SMB client may only
+read it, administrators included. Neither ever grants anything: the tenant's settings and the caller's role still decide. REST,
+S3, and the other surfaces are not affected. Clients that are connected, on every Warden, follow within seconds
+([NFS](WARDEN_NFS.md#containers), [SMB](WARDEN_SMB.md#shares-and-tenants)).
+
+`TenantAdmin` can change it, and `ContainerAdmin` for its container; viewers and editors get `403`. A principal without
+any role cannot, also when `rbac` lets such principals through elsewhere. Audited as `ContainerFileAccessUpdated`.
+A clone or a restored backup is a new container and starts offered over both.
 
 ### Adopt and release
 

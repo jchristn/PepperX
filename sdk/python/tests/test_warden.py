@@ -658,6 +658,43 @@ def test_file_protocols_read_and_update() -> None:
     assert WardenNfsTenantSettingsRequest(tls="required").to_wire() == {"tls": "required"}
 
 
+def connect_routes(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/connect"):
+        nfs = {"enabled": True, "listening": True, "tls": "required", "kerberosFlavors": ["krb5p"], "port": 2049}
+        smb = {"enabled": True, "accessKey": True, "encryption": "required", "hostnames": ["f.example"], "port": 445}
+        return httpx.Response(200, json={"tenantId": "ten_a", "nfs": nfs, "smb": {**smb, "minDialect": "3.0"}})
+    access = {"nfs": True, "smb": False, "readOnly": True}
+    return httpx.Response(200, json={"id": "con_1", "name": "media", "fileAccess": access})
+
+
+def test_connect_and_container_file_access() -> None:
+    client, recorder = sync_client(connect_routes, api_key="k")
+    connect = client.tenant("ten_a").file_protocols.get_connect()
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/file-protocols/connect"
+    assert connect.nfs.enabled and connect.nfs.listening and connect.nfs.tls == WardenFileAuthMode.REQUIRED
+    assert connect.nfs.kerberos == WardenFileAuthMode.OFF
+    assert connect.nfs.kerberos_flavors == [WardenKerberosFlavor.KRB5P]
+    assert connect.smb.access_key and not connect.smb.password and connect.smb.encryption == "required"
+    assert (connect.smb.hostnames, connect.smb.port, connect.smb.min_dialect) == (["f.example"], 445, "3.0")
+
+    changed = client.tenant("ten_a").containers.set_file_access("con_1", smb=False, read_only=True)
+    assert (recorder.requests[-1].method, recorder.body()) == ("PUT", {"smb": False, "readOnly": True})
+    assert recorder.requests[-1].url.path == "/v1.0/tenants/ten_a/containers/con_1/file-access"
+    access = changed.file_access
+    assert access is not None and access.nfs and not access.smb and access.read_only
+
+
+async def test_async_connect_and_container_file_access() -> None:
+    recorder = Recorder(connect_routes)
+    client = AsyncWardenManagementClient("http://127.0.0.1:9000", api_key="k")
+    await client._http.aclose()
+    client._http = httpx.AsyncClient(base_url=client.base_url, transport=httpx.MockTransport(recorder))
+    assert (await client.tenant("ten_a").file_protocols.get_connect()).smb.port == 445
+    await client.tenant("ten_a").containers.set_file_access("con_1", nfs=False)
+    assert recorder.body() == {"nfs": False}
+    await client.close()
+
+
 def test_file_protocols_defaults_and_unknown_values() -> None:
     empty = WardenTenantFileProtocols.from_wire({"tenantId": "ten_b"})
     assert empty.nfs.enabled is False and empty.nfs.tls == WardenFileAuthMode.OFF and empty.system is None
@@ -708,7 +745,7 @@ def test_smb_file_protocols() -> None:
     client.tenant("ten_a").file_protocols.update(WardenTenantFileProtocolsRequest(smb=change))
     assert recorder.body() == {"smb": {"password": True, "encryption": "required"}}
     empty = WardenTenantFileProtocols.from_wire({"tenantId": "ten_b"})
-    assert not empty.smb.enabled and empty.smb.encryption == WardenSmbEncryption.REQUIRED
+    assert not empty.smb.enabled and empty.smb.encryption == WardenSmbEncryption.PREFERRED
 
 
 def test_smb_password() -> None:
@@ -917,6 +954,7 @@ def test_fp9_enum_members() -> None:
         "kerberosPrincipalMapped",
         "kerberosPrincipalUnmapped",
         "posixIdsChanged",
+        "containerFileAccessUpdated",
     ]
     assert [WardenAuditEventType(n).value for n in names] == names
     record = WardenAuditRecord.from_wire(

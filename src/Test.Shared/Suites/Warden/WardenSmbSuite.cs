@@ -51,6 +51,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "Locks", "Editors on two connections see each other's share modes and byte-range locks; closing or disconnecting releases them", LocksAsync),
                     new TestCaseDescriptor(_SuiteId, "Deletes", "Deleting needs Object:Delete, however it is asked for, and runs when the last handle closes even when a reader holds it", DeletesAsync),
                     new TestCaseDescriptor(_SuiteId, "TenantPolicy", "A tenant without SMB, or without the method, refuses the sign-in; required encryption refuses an SMB 3 client that does not encrypt and serves SMB 2.1 signed; turning SMB off ends sessions", TenantPolicyAsync),
+                    new TestCaseDescriptor(_SuiteId, "Encryption", "A tenant that never chose a policy serves an SMB 3 client that cannot encrypt, signed, also when it signs in again, and encrypts one that can; choosing required ends the first and keeps the second", EncryptionAsync),
                     new TestCaseDescriptor(_SuiteId, "CrossTenant", "Another tenant's container answers exactly as a missing one, by name, backend name, and ID; a connection serves one tenant", CrossTenantAsync),
                     new TestCaseDescriptor(_SuiteId, "Revoked", "Disabling a credential, removing an SMB password, removing a role, and deleting a container reach open sessions, and drop their locks", RevokedAsync),
                     new TestCaseDescriptor(_SuiteId, "Dialects", "DataPlane.Smb.MinDialect 3.0 refuses SMB 2 clients", DialectsAsync),
@@ -357,6 +358,50 @@ namespace Test.Shared.Suites.Warden
                     Check.Equal("v", await TextAsync(c, "k", ct).ConfigureAwait(false), "reads");
                     await f.SmbAsync(a.Id, false, true, false, SmbEncryptionEnum.Preferred, ct).ConfigureAwait(false);
                     await WardenSmbFixture.BecomesRefusedAsync(() => TextAsync(c, "k", ct), NtStatus.AccessDenied, "turning SMB off ends open sessions", ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task EncryptionAsync(CancellationToken ct)
+        {
+            await using (WardenSmbFixture f = await WardenSmbFixture.StartAsync(null, ct).ConfigureAwait(false))
+            {
+                WardenHarness h = f.Harness;
+                Tenant a = await h.TenantAsync("smb-a", ct).ConfigureAwait(false);
+                CredentialSecret admin = await h.CredentialAsync(a.Id, "admin@smb-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+                OpenCifsClientCredential key = new OpenCifsClientCredential { UserName = admin.Credential.AccessKey, Password = admin.SecretKey };
+                await f.ContainerAsync(admin, "open", ct).ConfigureAwait(false);
+                await f.PutAsync(admin, "open", "k", "v", ct).ConfigureAwait(false);
+                string settings = "/v1.0/tenants/" + a.Id + "/file-protocols";
+                await f.ManageAsync(HttpMethod.Put, settings, "{\"smb\":{\"enabled\":true,\"accessKey\":true}}", 200, ct).ConfigureAwait(false);
+
+                // Signs in again before it connects a share, as a client does that opens a second session.
+                await using (OpenCifsClient twice = new OpenCifsClientBuilder().WithServer("127.0.0.1", f.Port).WithDialectRange(SmbDialect.Smb30, SmbDialect.Smb302).WithSigningRequired(true).WithPreferredEncryption(false).Build())
+                {
+                    await twice.ConnectAsync(key, ct).ConfigureAwait(false);
+                    await twice.AdvancedConnection.ReauthenticateAsync(key, ct).ConfigureAwait(false);
+                    OpenCifsShareSession share = await twice.OpenShareAsync("open", ct).ConfigureAwait(false);
+                    Check.Equal("v", Encoding.UTF8.GetString(await share.Files.ReadAllBytesAsync("k", ct).ConfigureAwait(false)), "a second sign-in of a client that cannot encrypt");
+                }
+
+                await using (SmbTestClient plain = await f.ConnectAsync(admin, "open", ct, SmbDialect.Smb302, false).ConfigureAwait(false))
+                await using (SmbTestClient sealing = await f.ConnectAsync(admin, "open", ct).ConfigureAwait(false))
+                {
+                    Check.False(plain.Connection.Session.IsSessionEncryptionRequired, "a client that cannot encrypt is not told to");
+                    Check.True(sealing.Connection.Session.IsSessionEncryptionRequired, "one that can encrypts");
+                    await plain.Share.Files.WriteAllBytesAsync("plain.txt", Encoding.UTF8.GetBytes("signed"), ct).ConfigureAwait(false);
+                    Check.Equal("signed", await TextAsync(sealing, "plain.txt", ct).ConfigureAwait(false), "it writes");
+
+                    // Longer than Warden's caches live, and past a settings change, which checks every session again.
+                    await f.ManageAsync(HttpMethod.Put, settings, "{\"smb\":{\"password\":true}}", 200, ct).ConfigureAwait(false);
+                    await Task.Delay(TimeSpan.FromSeconds(7), ct).ConfigureAwait(false);
+                    Check.Equal("signed", await TextAsync(plain, "plain.txt", ct).ConfigureAwait(false), "and stays connected");
+                    Check.Equal("v", await TextAsync(sealing, "k", ct).ConfigureAwait(false), "as does the other");
+
+                    await f.ManageAsync(HttpMethod.Put, settings, "{\"smb\":{\"encryption\":\"required\"}}", 200, ct).ConfigureAwait(false);
+                    await WardenSmbFixture.BecomesRefusedAsync(() => TextAsync(plain, "k", ct), NtStatus.AccessDenied, "required encryption ends the session that does not encrypt", ct).ConfigureAwait(false);
+                    await WardenSmbFixture.RefusedAsync(() => f.ConnectAsync(admin, "open", ct, SmbDialect.Smb302, false), NtStatus.AccessDenied, "and refuses a new one").ConfigureAwait(false);
+                    Check.Equal("v", await TextAsync(sealing, "k", ct).ConfigureAwait(false), "an encrypted session goes on");
                 }
             }
         }

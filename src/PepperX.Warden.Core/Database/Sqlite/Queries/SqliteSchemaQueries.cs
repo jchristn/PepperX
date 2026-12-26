@@ -27,7 +27,18 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
                 new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
                 new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5()),
                 new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6()),
-                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7())
+                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7()),
+                new SchemaMigration(8, "Whether NFS and SMB clients may use a container (FP29.2)", Version8())
+            };
+        }
+
+        private static List<string> Version8()
+        {
+            return new List<string>
+            {
+                "ALTER TABLE containers ADD COLUMN filenfs INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE containers ADD COLUMN filesmb INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE containers ADD COLUMN filereadonly INTEGER NOT NULL DEFAULT 0"
             };
         }
 
@@ -48,7 +59,7 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
                 "ALTER TABLE tenantfileprotocols ADD COLUMN smbaccesskey INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN smbpassword INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN smbkerberos INTEGER NOT NULL DEFAULT 0",
-                "ALTER TABLE tenantfileprotocols ADD COLUMN smbencryption TEXT NOT NULL DEFAULT 'Required'",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbencryption TEXT NOT NULL DEFAULT 'Preferred'",
                 "ALTER TABLE users ADD COLUMN smbpasswordencrypted TEXT NULL",
                 "ALTER TABLE users ADD COLUMN smbpasswordsetutc TEXT NULL"
             };

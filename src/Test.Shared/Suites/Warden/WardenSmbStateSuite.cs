@@ -56,6 +56,7 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "TwoWardens", "Share modes, byte-range locks, waiting locks, and delete-on-close hold between clients of two Wardens in front of two nodes", TwoWardensAsync, null, durable),
+                    new TestCaseDescriptor(_SuiteId, "ContainerAccess", "Withdrawing a container over SMB or making it read-only reaches connected clients of both Wardens, administrators too, drops what they hold up writers with, and leaves REST alone; offering it again needs no new connection (FP29.2)", ContainerAccessAsync, null, durable),
                     new TestCaseDescriptor(_SuiteId, "NodeClients", "They hold between clients of Warden and a node's own SMB and NFS clients, in both directions", NodeClientsAsync, null, durable),
                     new TestCaseDescriptor(_SuiteId, "KilledWarden", "What clients of a killed Warden held is released after its lease and not before; the other Warden stays usable", KilledWardenAsync, null, durable),
                     new TestCaseDescriptor(_SuiteId, "KilledNode", "A killed node loses no lock or share mode of a Warden client, which goes on over the other node", KilledNodeAsync, null, durable),
@@ -271,6 +272,74 @@ namespace Test.Shared.Suites.Warden
                 {
                     foreach (SmbTestClient reader in readers) await reader.DisposeAsync().ConfigureAwait(false);
                 }
+            }
+        }
+
+        private static async Task ContainerAccessAsync(CancellationToken ct)
+        {
+            await using (WardenSmbStateSetup s = await SetupAsync(ct).ConfigureAwait(false))
+            {
+                WardenHarness h = s.Fixture.Harness;
+                await s.Fixture.ContainerAsync(s.Admin, "side", ct).ConfigureAwait(false);
+                string id = (await h.Server.Database!.Containers.ReadByNameAsync(s.Tenant.Id, "open", ct).ConfigureAwait(false))!.Id;
+                string path = "/v1.0/tenants/" + s.Tenant.Id + "/containers/" + id + "/file-access";
+                CredentialSecret viewer = await h.CredentialAsync(s.Tenant.Id, "viewer@access.example", BuiltInRoles.Viewer, null, ct).ConfigureAwait(false);
+                await using SmbTestClient a = await s.FirstAsync(s.Admin, ct).ConfigureAwait(false);
+                await using SmbTestClient b = await s.SecondAsync(s.Admin, ct).ConfigureAwait(false);
+                await using SmbTestClient reader = await s.SecondAsync(viewer, ct).ConfigureAwait(false);
+                byte[] text = Encoding.UTF8.GetBytes("changed");
+
+                OpenCifsClientOpenHandle held = await OpenAsync(b, SmbTestClient.ShareNone, ct).ConfigureAwait(false);
+                await s.Fixture.ManageAsync(HttpMethod.Put, path, "{\"readOnly\":true}", 200, ct).ConfigureAwait(false);
+                await WardenSmbFixture.BecomesRefusedAsync(() => b.Connection.WriteAsync(held, text, 0, ct), NtStatus.AccessDenied, "an administrator's open file at Warden B can no longer be written", ct).ConfigureAwait(false);
+                await WardenSmbFixture.BecomesRefusedAsync(() => OpenAsync(a, SmbTestClient.ShareAll, ct), NtStatus.AccessDenied, "nor opened to write through Warden A", ct).ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => a.Share.Files.DeleteAsync("k", ct), NtStatus.AccessDenied, "nor deleted").ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => a.Share.Directories.CreateAsync("dir", ct), NtStatus.AccessDenied, "nor a folder made").ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => a.Share.Files.RenameAsync("k", "k2", false, ct), NtStatus.AccessDenied, "nor anything renamed").ConfigureAwait(false);
+                Check.NotNull(await s.Fixture.AuditedAsync(s.Tenant.Id, AuditEventTypeEnum.AuthorizationDenied, "read-only for NFS and SMB", ct).ConfigureAwait(false), "the refusals say why in the audit log");
+                Check.True(await TestWait.UntilAsync(async () => await ReadsAsync(a, ct).ConfigureAwait(false), ct, TimeSpan.FromSeconds(15)).ConfigureAwait(false), "an exclusive open of someone who may only read holds up nobody");
+                await b.Connection.CloseAsync(held, false, ct).ConfigureAwait(false);
+                Check.True(await ReadsAsync(reader, ct).ConfigureAwait(false), "a viewer reads as before");
+                await s.Fixture.PutAsync(s.Admin, "open", "k", "0123456789", ct).ConfigureAwait(false);
+
+                // Read-only takes away and never gives: a viewer still may not write when it ends.
+                await s.Fixture.ManageAsync(HttpMethod.Put, path, "{\"readOnly\":false}", 200, ct).ConfigureAwait(false);
+                Check.True(await TestWait.UntilAsync(async () => await SucceedsAsync(() => a.Share.Files.WriteAllBytesAsync("k", text, ct)).ConfigureAwait(false), ct, TimeSpan.FromSeconds(15)).ConfigureAwait(false), "written again");
+                await WardenSmbFixture.RefusedAsync(() => reader.Share.Files.WriteAllBytesAsync("k", text, ct), NtStatus.AccessDenied, "a viewer writes").ConfigureAwait(false);
+
+                await s.Fixture.ManageAsync(HttpMethod.Put, path, "{\"smb\":false}", 200, ct).ConfigureAwait(false);
+                await WardenSmbFixture.BecomesRefusedAsync(() => a.Share.Files.ReadAllBytesAsync("k", ct), NtStatus.AccessDenied, "a withdrawn container is not read through Warden A", ct).ConfigureAwait(false);
+                await WardenSmbFixture.BecomesRefusedAsync(() => b.Share.Files.ReadAllBytesAsync("k", ct), NtStatus.AccessDenied, "nor through Warden B", ct).ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => a.Share.Directories.EnumerateAsync(String.Empty, "*", ct), NtStatus.AccessDenied, "nor listed").ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => s.FirstAsync(s.Admin, ct), NtStatus.AccessDenied, "nor connected through Warden A").ConfigureAwait(false);
+                await WardenSmbFixture.RefusedAsync(() => s.SecondAsync(s.Admin, ct), NtStatus.AccessDenied, "nor through Warden B").ConfigureAwait(false);
+                Check.NotNull(await s.Fixture.AuditedAsync(s.Tenant.Id, AuditEventTypeEnum.AuthorizationDenied, "not offered over SMB", ct).ConfigureAwait(false), "audited with the reason");
+                Check.Equal(200, (await s.Fixture.GetAsync(s.Admin, "open", "k", ct).ConfigureAwait(false)).Status, "REST reads it");
+                await s.Fixture.PutAsync(s.Admin, "open", "k", "over REST", ct).ConfigureAwait(false);
+
+                await using SmbTestClient beside = await s.Fixture.ConnectAsync(s.Admin, "side", ct).ConfigureAwait(false);
+                await s.Fixture.ManageAsync(HttpMethod.Put, path, "{\"smb\":true}", 200, ct).ConfigureAwait(false);
+                Check.True(await TestWait.UntilAsync(async () => await ReadsAsync(a, ct).ConfigureAwait(false) && await ReadsAsync(b, ct).ConfigureAwait(false), ct, TimeSpan.FromSeconds(15)).ConfigureAwait(false), "offered again, the connected clients go on");
+                OpenCifsShareSession late = await beside.Client.OpenShareAsync("open", ct).ConfigureAwait(false);
+                Check.Equal("over REST", Encoding.UTF8.GetString(await late.Files.ReadAllBytesAsync("k", ct).ConfigureAwait(false)), "as does one that signed in while it was withdrawn");
+            }
+        }
+
+        private static Task<bool> ReadsAsync(SmbTestClient client, CancellationToken ct)
+        {
+            return SucceedsAsync(() => client.Share.Files.ReadAllBytesAsync("k", ct));
+        }
+
+        private static async Task<bool> SucceedsAsync(Func<Task> action)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+                return true;
+            }
+            catch (OpenCifsClientException)
+            {
+                return false;
             }
         }
 

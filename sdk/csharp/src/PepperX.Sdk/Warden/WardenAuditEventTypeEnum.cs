@@ -391,6 +391,11 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// A user's SMB password was removed. The record's resource is the user.
         /// </summary>
-        SmbPasswordRemoved
+        SmbPasswordRemoved,
+
+        /// <summary>
+        /// Whether NFS or SMB clients may use a container, or only read it, changed. The record's resource is the container.
+        /// </summary>
+        ContainerFileAccessUpdated
     }
 }

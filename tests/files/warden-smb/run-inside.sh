@@ -5,7 +5,7 @@
 #   person  the same user, by user ID and SMB password
 #   viewer  a Viewer of tenant A
 #   keeper  the administrator of tenant A, who may read snapshots; PX_VERSION is the time of shop's one snapshot
-#   other   the administrator of tenant B (container vault, encryption required)
+#   other   the administrator of tenant B (container vault, encryption preferred, the default)
 #   plain   the administrator of a tenant without encryption (container open)
 #   wrong   the editor's access key with a wrong secret key
 # PX_WARDEN_SMB_CLIENTS_KDC holds the password of the Kerberos users that start-kdc.sh made. Warden has the keytabs.
@@ -62,6 +62,9 @@ client other vault SMB3_11 "put ${WORK}/up.bin v.bin; ls"; check "smbclient: ten
 client wrong shop SMB3_11 "ls"; check "smbclient: a wrong secret key is refused" says NT_STATUS_LOGON_FAILURE
 timeout 60 smbclient "//${HOST}/shop" -p "${PX_SMB_PORT}" -N -U % -c ls > "${WORK}/out" 2>&1 && fail "smbclient: anonymous is refused" || pass "smbclient: anonymous is refused"
 timeout 60 smbclient "//${HOST}/shop" -p "${PX_SMB_PORT}" -A "${PX_SECRETS}/editor" -m NT1 --option="client min protocol=NT1" -c ls > "${WORK}/out" 2>&1 && fail "smbclient: SMB 1 is refused" || pass "smbclient: SMB 1 is refused"
+# The default policy asks nothing of a client. (Samba has no way to be a client that cannot encrypt; WardenSmbSuite has one.)
+timeout 60 smbclient "//${HOST}/vault" -p "${PX_SMB_PORT}" -A "${PX_SECRETS}/other" -m SMB3_11 --option="client smb encrypt=off" -c "put ${WORK}/up.bin u.bin; ls" > "${WORK}/out" 2>&1
+check "smbclient: preferred encryption serves a client set not to ask for it" says "u.bin"
 client plain open SMB3_11 "put ${WORK}/up.bin p.bin; ls"; check "smbclient: a tenant without encryption" says "p.bin"
 
 # ----------------------------------------------------------------------------------------------------------- Kerberos
@@ -90,7 +93,7 @@ unset KRB5CCNAME
 cifs() {
   # $1 identity, $2 share, $3 directory, $4 version, $5 more options
   mkdir -p "$3"
-  seal=""; case "$4" in 3*) [ "$1" = plain ] || seal=",seal" ;; esac
+  seal=""; case "$4" in 3*) [ "$1" = plain ] || [ "$1" = other ] || seal=",seal" ;; esac
   timeout 60 mount -t cifs -o "credentials=${PX_SECRETS}/$1,vers=$4,port=${PX_SMB_PORT},nosharesock${seal}${5:-}" "//${HOST}/$2" "$3" 2>"${WORK}/mount.err"
 }
 
@@ -163,7 +166,9 @@ for v in 2.1 3.0 3.0.2 3.1.1; do
 done
 
 if cifs other shop /mnt/other 3.1.1; then fail "tenant B cannot mount tenant A's share"; else pass "tenant B cannot mount tenant A's share"; fi
-check "tenant B mounts its own" cifs other vault /mnt/vault 3.1.1
+check "tenant B mounts its own, without seal" cifs other vault /mnt/vault 3.1.1
+# Warden turns encryption on for a client that can: the kernel lists the session as encrypted.
+if grep -q "encrypted" /proc/fs/cifs/DebugData; then pass "preferred encryption encrypts a kernel mount without seal"; else sed 's/^/    /' /proc/fs/cifs/DebugData; fail "preferred encryption encrypts a kernel mount without seal"; fi
 if cifs wrong shop /mnt/wrong 3.1.1; then fail "a wrong secret key does not mount"; else pass "a wrong secret key does not mount"; fi
 if cifs plain open /mnt/plain 3.1.1 && echo open > /mnt/plain/o.txt && [ "$(cat /mnt/plain/o.txt)" = open ]; then pass "a tenant without encryption mounts without seal"; else fail "a tenant without encryption mounts without seal"; fi
 

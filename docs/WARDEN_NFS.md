@@ -14,6 +14,7 @@ and each tenant (`nfs.enabled`, the tenant administrator).
 - [Authentication](#authentication)
 - [Mounting](#mounting)
 - [Roles](#roles)
+- [Containers](#containers)
 - [Owners and mode bits](#owners-and-mode-bits)
 - [Locks](#locks)
 - [Snapshots](#snapshots)
@@ -109,6 +110,19 @@ Every operation is authorized against the container, and a refusal is audited wi
 
 An application on a client may see a write succeed and the refusal later: the kernel sends the data on `fsync` or
 `close`, and that call returns the error.
+
+## Containers
+
+Every container is offered while the tenant offers NFS. An administrator of the tenant or of the container can withdraw one, or let
+NFS and SMB clients only read it: in the container's details in the dashboard, or with
+[`PUT .../file-access`](WARDEN_REST_API.md#file-access). It never grants anything.
+
+| Setting | A new client | A client that has it mounted |
+|---|---|---|
+| `nfs` false | The container is on no export list, and cannot be mounted or found under `/` | Every call is refused with `EACCES`. When it is offered again the mount goes on |
+| `readOnly` true | Mounts it and reads | Reads. Whatever changes anything, and every lock, is refused with `EACCES`, administrators included; NLM locks it holds are released |
+
+Changes reach clients of every Warden within seconds. An NFSv4 client can still unlock. Refusals are audited with the reason.
 
 ## Owners and mode bits
 
@@ -214,10 +228,12 @@ Warden logs a warning, keeps trying, and a change shows after at most `attribute
 - **NFSv3 clients are not told that Warden restarted** (there is no status monitor, NSM), so a v3 client does not reclaim its
   locks by itself and loses them when the grace period ends. Use NFSv4 where locks must outlive a restart.
 - **A waiting NFSv3 lock is not called back** when it becomes free. The client asks again, after up to 30 seconds on Linux.
-- **NFSv4 locks of a client that lost its access** stay until the client's lease ends, it unlocks, or an administrator releases them.
+- **NFSv4 locks of a client that lost its access**, or whose container was withdrawn or made read-only, stay until the client's lease ends, it unlocks, or an administrator releases them.
 - **Two NFSv4 clients that give the same name** are one client to OpenNFS 0.3.1, whatever their certificates: the second ends the
   first one's opens and locks. It gets no access to them. Give hosts distinct names.
 - **Kerberos** tickets need OpenNFS 0.4.0.
+- An NFSv4.0 client that opens a file in a container it may not use any more gets an RPC error (an I/O error), not "Permission denied":
+  OpenNFS lets that one refusal out as `SYSTEM_ERR`. The open is refused all the same.
 - The OpenNFS 0.3.1 gaps in [NFS.md](NFS.md#known-gaps) (special files, NFSv3 owners, ACCESS, EPERM, space) apply here too.
 
 ## Testing

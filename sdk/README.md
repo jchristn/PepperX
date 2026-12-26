@@ -114,7 +114,8 @@ For NFS through Warden, the management clients also read and update a tenant's f
 their keytabs (given as bytes, sent base64) and principal mappings, carry `posixUid` and `posixGid` on users and
 credentials, and type the `files` and `dataPlane.nfs` settings sections. For SMB through Warden they set the tenant's SMB
 settings, set and remove users' SMB passwords, and type `dataPlane.smb`. For both they list and release the open files and
-locks of a tenant (see [Open files and locks](#open-files-and-locks)).
+locks of a tenant (see [Open files and locks](#open-files-and-locks)), withdraw a container from NFS or SMB or make it
+read-only for them, and read what a client needs to connect, which any principal of the tenant may.
 
 ## Analytics
 

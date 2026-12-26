@@ -208,10 +208,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         {
             WardenNfsPrincipal? principal = await PrincipalAsync(caller, token).ConfigureAwait(false);
             if (principal == null || !String.Equals(principal.TenantId, tenantId, StringComparison.Ordinal)) return false;
-            if (await ContainerAsync(principal, containerId, token).ConfigureAwait(false) == null) return false;
+            FrontendContainer? container = await ContainerAsync(principal, containerId, token).ConfigureAwait(false);
+            OperationScope scope = OperationScopeMap.ClassifyNfs("LOCK");
+            if (container == null || container.FileAccess.Refusal(ProtocolEnum.Nfs, scope.OperationType) != null) return false;
             RequestContext context = _Auth.ContextFor(principal, caller, "LOCK", null);
             if (context.IsAdmin || context.IsTenantAdmin) return true;
-            OperationScope scope = OperationScopeMap.ClassifyNfs("LOCK");
             AuthorizationDecision decision = await _Authorization.EvaluateAsync(principal.TenantId, principal.Authentication.PrincipalType ?? PrincipalTypeEnum.Credential, principal.Authentication.PrincipalId ?? String.Empty, scope.ResourceType, scope.OperationType, containerId, scope.IsAdminClass, token).ConfigureAwait(false);
             return decision.IsPermitted;
         }
@@ -267,21 +268,23 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             }
         }
 
-        // Authorize an operation of a principal on a container: RBAC through the evaluator, which audits a refusal.
+        // Authorize an operation of a principal on a container: RBAC through the evaluator, which audits a refusal, and the
+        // container's own file access. A client may still let go of a lock in a container that was withdrawn.
         private async Task AuthorizeAsync(WardenNfsPrincipal principal, NfsCallerContext? caller, string operation, FrontendContainer container, OperationScope? scope, CancellationToken token)
         {
             OperationScope classified = scope ?? OperationScopeMap.ClassifyNfs(operation);
+            string? refusal = operation == _Unlock ? null : container.FileAccess.Refusal(ProtocolEnum.Nfs, classified.OperationType);
             int epoch = Volatile.Read(ref _Epoch);
             string key = principal.Key + "|" + classified.RequestType + "|" + classified.ResourceType + ":" + classified.OperationType + "|" + container.Id;
             long now = Environment.TickCount64;
-            if (_Permits.TryGetValue(key, out long until) && until > now) return;
+            if (refusal == null && _Permits.TryGetValue(key, out long until) && until > now) return;
             RequestContext context = _Auth.ContextFor(principal, caller, operation, container.Name);
             long started = Stopwatch.GetTimestamp();
-            AuthorizationDecision decision = await _Authorization.AuthorizeAsync(context, classified, container.Id, token).ConfigureAwait(false);
+            AuthorizationDecision decision = await _Authorization.AuthorizeAsync(context, classified, container.Id, token, refusal).ConfigureAwait(false);
             WardenFileCall.Stage(ProtocolEnum.Nfs, RequestStageEnum.Authorize, started);
             if (!decision.IsPermitted)
             {
-                throw new UnauthorizedAccessException(principal.Display + " may not " + operation + " in container '" + container.Name + "'" + (decision.IsThrottled ? " (too many refused requests)" : String.Empty) + ".");
+                throw new UnauthorizedAccessException(principal.Display + " may not " + operation + " in container '" + container.Name + "'" + (decision.IsThrottled ? " (too many refused requests)" : refusal != null ? ": " + refusal : String.Empty) + ".");
             }
 
             if (epoch == Volatile.Read(ref _Epoch)) _Permits[key] = now + (long)WardenNfsAuthenticator.CacheTtl.TotalMilliseconds;
@@ -293,6 +296,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             string key = principal.TenantId + "/" + containerId;
             long now = Environment.TickCount64;
             if (_Containers.TryGetValue(key, out WardenNfsCachedContainer? cached) && now - cached.ReadMs < _ContainerCacheMs) return cached.Container;
+            int epoch = Volatile.Read(ref _Epoch);
             FrontendContainer? container = await _Database.Containers.ReadAsync(principal.TenantId, containerId, token).ConfigureAwait(false);
             if (container != null && (!container.Active || container.State != ContainerStateEnum.Active)) container = null;
             if (container != null)
@@ -301,15 +305,17 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 _IdsByKey[WardenNfsSnapshotSourceId.KeyOf(container.Id)] = container.Id;
             }
             if (_Containers.Count >= _MaxCachedObjects) _Containers.Clear();
-            _Containers[key] = new WardenNfsCachedContainer(container, now);
+            if (epoch == Volatile.Read(ref _Epoch)) _Containers[key] = new WardenNfsCachedContainer(container, now);
             return container;
         }
 
-        // The containers a principal may mount, by name: its tenant's active containers on which it holds Container:Read.
+        // The containers a principal may mount, by name: its tenant's active containers that are offered over NFS and on
+        // which it holds Container:Read.
         private async Task<SortedDictionary<string, FrontendContainer>> VisibleAsync(WardenNfsPrincipal principal, NfsCallerContext? caller, CancellationToken token)
         {
             long now = Environment.TickCount64;
             if (_Visible.TryGetValue(principal.Key, out WardenNfsVisible? cached) && now - cached.ReadMs < _VisibleCacheMs) return cached.Containers;
+            int epoch = Volatile.Read(ref _Epoch);
             SortedDictionary<string, FrontendContainer> visible = new SortedDictionary<string, FrontendContainer>(StringComparer.Ordinal);
             RequestContext context = _Auth.ContextFor(principal, caller, "MOUNT", null);
             bool all = context.IsAdmin || context.IsTenantAdmin;
@@ -321,7 +327,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 PepperX.Warden.Core.Responses.EnumerationResult<FrontendContainer> page = await _Database.Containers.EnumerateAsync(principal.TenantId, query, token).ConfigureAwait(false);
                 foreach (FrontendContainer container in page.Objects)
                 {
-                    if (!container.Active || container.State != ContainerStateEnum.Active) continue;
+                    if (!container.Active || container.State != ContainerStateEnum.Active || !container.FileAccess.Nfs) continue;
                     if (!all)
                     {
                         AuthorizationDecision decision = await _Authorization.EvaluateAsync(principal.TenantId, principal.Authentication.PrincipalType ?? PrincipalTypeEnum.Credential, principal.Authentication.PrincipalId ?? String.Empty, mount.ResourceType, mount.OperationType, container.Id, mount.IsAdminClass, token).ConfigureAwait(false);
@@ -336,7 +342,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 continuation = page.ContinuationToken;
             }
 
-            _Visible[principal.Key] = new WardenNfsVisible(visible, now);
+            if (epoch == Volatile.Read(ref _Epoch)) _Visible[principal.Key] = new WardenNfsVisible(visible, now);
             return visible;
         }
 

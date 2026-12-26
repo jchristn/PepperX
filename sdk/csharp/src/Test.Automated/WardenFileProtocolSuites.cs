@@ -61,6 +61,8 @@ namespace PepperX.Sdk.Test.Automated
             {
                 Unit("FileProtocolsRead", "FileProtocols.ReadAsync GETs the tenant's settings and maps NFS, flavors, and system limits", FileProtocolsReadAsync),
                 Unit("FileProtocolsUpdate", "FileProtocols.UpdateAsync PUTs only the fields set, enums camelCase", FileProtocolsUpdateAsync),
+                Unit("FileProtocolsConnect", "FileProtocols.ReadConnectAsync GETs what connecting needs", FileProtocolsConnectAsync),
+                Unit("ContainerFileAccess", "Containers.SetFileAccessAsync PUTs only the fields set and maps the container's file access", ContainerFileAccessAsync),
                 Unit("Certificates", "Client certificates: list, enumerate, register, read, read missing, update, delete under an escaped credential", CertificatesAsync),
                 Unit("CertificatesAll", "Certificates AllAsync follows continuation tokens", CertificatesAllAsync),
                 Unit("CertificateConflict", "A duplicate thumbprint is a WardenException with 409 Conflict", CertificateConflictAsync),
@@ -175,6 +177,38 @@ namespace PepperX.Sdk.Test.Automated
                 await client.Tenant(TenantId).FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest { Smb = new WardenSmbTenantSettingsRequest { Enabled = true, AccessKey = true, Encryption = WardenSmbEncryptionEnum.Required } }).ConfigureAwait(false);
                 CheckBody("{\"smb\":{\"enabled\":true,\"accessKey\":true,\"encryption\":\"required\"}}", handler.Bodies[2], "smb body");
                 await ExpectAsync<ArgumentNullException>(() => client.Tenant(TenantId).FileProtocols.UpdateAsync(null!), "null request").ConfigureAwait(false);
+            }
+        }
+
+        private static async Task FileProtocolsConnectAsync()
+        {
+            RecordingHandler handler = new RecordingHandler(_ => Ok, _ => "{\"tenantId\":\"ten_1\",\"nfs\":{\"enabled\":true,\"listening\":true,\"tls\":\"required\",\"kerberos\":\"allowed\",\"kerberosFlavors\":[\"krb5p\"],\"hostnames\":[\"nfs.example.com\"],\"port\":2049},\"smb\":{\"enabled\":true,\"listening\":true,\"accessKey\":true,\"password\":false,\"kerberos\":false,\"encryption\":\"required\",\"hostnames\":[\"files.example.com\"],\"port\":445,\"minDialect\":\"3.0\"}}");
+            using (WardenManagementClient client = Client(handler))
+            {
+                WardenFileProtocolsConnect connect = await client.Tenant(TenantId).FileProtocols.ReadConnectAsync().ConfigureAwait(false);
+                SdkSuites.AssertEqual("GET " + TenantPath + "/file-protocols/connect", handler.Lines[0], "request line");
+                SdkSuites.AssertEqual(TenantId, connect.TenantId, "tenant");
+                SdkSuites.Assert(connect.Nfs.Enabled && connect.Nfs.Listening, "nfs on");
+                SdkSuites.AssertEqual(WardenFileAuthModeEnum.Required, connect.Nfs.Tls, "tls");
+                SdkSuites.AssertEqual(WardenFileAuthModeEnum.Allowed, connect.Nfs.Kerberos, "kerberos");
+                SdkSuites.AssertEqual("Krb5p", String.Join(",", connect.Nfs.KerberosFlavors), "flavors");
+                SdkSuites.AssertEqual("nfs.example.com:2049", connect.Nfs.Hostnames[0] + ":" + connect.Nfs.Port, "nfs address");
+                SdkSuites.Assert(connect.Smb.Enabled && connect.Smb.Listening && connect.Smb.AccessKey && !connect.Smb.Password && !connect.Smb.Kerberos, "smb methods");
+                SdkSuites.AssertEqual(WardenSmbEncryptionEnum.Required, connect.Smb.Encryption, "smb encryption");
+                SdkSuites.AssertEqual("files.example.com:445 3.0", connect.Smb.Hostnames[0] + ":" + connect.Smb.Port + " " + connect.Smb.MinDialect, "smb address");
+            }
+        }
+
+        private static async Task ContainerFileAccessAsync()
+        {
+            RecordingHandler handler = new RecordingHandler(_ => Ok, _ => "{\"id\":\"ctr_1\",\"name\":\"media\",\"fileAccess\":{\"nfs\":true,\"smb\":false,\"readOnly\":true}}");
+            using (WardenManagementClient client = Client(handler))
+            {
+                WardenContainer changed = await client.Tenant(TenantId).Containers.SetFileAccessAsync("ctr_1", new WardenContainerFileAccessRequest { Smb = false, ReadOnly = true }).ConfigureAwait(false);
+                SdkSuites.AssertEqual("PUT " + TenantPath + "/containers/ctr_1/file-access", handler.Lines[0], "request line");
+                CheckBody("{\"smb\":false,\"readOnly\":true}", handler.Bodies[0], "body");
+                SdkSuites.Assert(changed.FileAccess!.Nfs && !changed.FileAccess.Smb && changed.FileAccess.ReadOnly, "answer mapped");
+                await ExpectAsync<ArgumentNullException>(() => client.Tenant(TenantId).Containers.SetFileAccessAsync("ctr_1", null!), "null request").ConfigureAwait(false);
             }
         }
 
@@ -477,7 +511,7 @@ namespace PepperX.Sdk.Test.Automated
                 "fileProtocolsUpdated", "fileHoldsReleased", "clientCertificateRegistered", "clientCertificateUpdated", "clientCertificateRemoved",
                 "kerberosRealmCreated", "kerberosRealmUpdated", "kerberosRealmDeleted", "kerberosKeytabUploaded",
                 "kerberosKeytabRemoved", "kerberosPrincipalMapped", "kerberosPrincipalUnmapped", "posixIdsChanged",
-                "smbPasswordSet", "smbPasswordRemoved"
+                "smbPasswordSet", "smbPasswordRemoved", "containerFileAccessUpdated"
             };
             foreach (string text in auditTypes)
             {

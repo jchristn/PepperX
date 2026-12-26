@@ -15,6 +15,7 @@ import App from '../../App.jsx';
 import AppContext from '../../context/AppContext.jsx';
 import { saveObject } from '../../utils/download.js';
 import { SESSION_KEY } from '../auth/AuthContext.jsx';
+import { connectAnswer } from './connectAnswer.js';
 import { WardenNodeSettingsView } from '../views/dataPlane/NodeSettingsPage.jsx';
 import { protocolState } from '../views/dataPlane/SharesPage.jsx';
 
@@ -23,7 +24,7 @@ const DATA = 'http://127.0.0.1:8000';
 const T = '/v1.0/tenants/ten_acme';
 const ON = {
   nfs: { enabled: true, tls: 'required', kerberos: 'off', kerberosMinimumFlavor: 'krb5', kerberosFlavors: [] },
-  smb: { enabled: true, accessKey: true, password: true, kerberos: false, encryption: 'required' },
+  smb: { enabled: true, accessKey: true, password: true, kerberos: false, encryption: 'preferred' },
   system: { nfsListening: true, allowedNfsMethods: ['tls'], nfsHostnames: ['nfs.acme.test'], nfsPort: 2049, smbListening: true, allowedSmbMethods: ['accessKey', 'password'], smbHostnames: ['files.acme.test'], smbPort: 445 },
 };
 const ADMIN = { principalType: 'User', principalId: 'usr_a', userId: 'usr_a', email: 'a@acme.test', tenantId: 'ten_acme', tenantName: 'acme', isAdmin: false, isTenantAdmin: true, fullAccess: true, roles: [], permissions: [], expiresUtc: '2030-01-01T00:00:00Z' };
@@ -36,14 +37,27 @@ function reply(status, json) {
   return { ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => text };
 }
 
-function mockServer({ whoami = ADMIN, protocols = ON, containers = ['media', 'shop'] } = {}) {
+const OFFERED = { nfs: true, smb: true, readOnly: false };
+
+/** `access` is the file access of `shop`; `listed` whether the caller may list the tenant's registry. */
+function mockServer({ whoami = ADMIN, protocols = ON, containers = ['media', 'shop'], access = OFFERED, listed = true } = {}) {
+  let shop = { id: 'wct_shop', tenantId: 'ten_acme', name: 'shop', fileAccess: access };
+  const media = { id: 'wct_media', tenantId: 'ten_acme', name: 'media', fileAccess: OFFERED };
   return vi.fn(async (url, init = {}) => {
     const { origin, pathname } = new URL(url);
     const method = init.method || 'GET';
     if (pathname === '/config.json') return reply(404);
     if (pathname === '/v1.0/whoami') return reply(200, whoami);
     if (pathname === '/v1.0/api/health') return reply(200, { status: 'Healthy', product: 'Warden', version: '0.7.0', uptimeMs: 1 });
-    if (pathname === `${T}/file-protocols`) return protocols ? reply(200, protocols) : reply(403, { error: 'AuthorizationDenied', message: 'Tenant administrators only.' });
+    if (pathname === `${T}/file-protocols/connect`) return protocols ? reply(200, connectAnswer(protocols)) : reply(500, { error: 'InternalError', message: 'No.' });
+    if (pathname === `${T}/containers` && method === 'GET') return listed ? reply(200, { objects: [media, shop], totalRecords: 2, endOfResults: true }) : reply(403, { error: 'AuthorizationDenied', message: 'No.' });
+    if (pathname === `${T}/containers/wct_media`) return reply(200, media);
+    if (pathname === `${T}/containers/wct_shop`) return reply(200, shop);
+    if (pathname === `${T}/containers/wct_shop/file-access` && method === 'PUT') {
+      shop = { ...shop, fileAccess: { ...shop.fileAccess, ...JSON.parse(init.body) } };
+      return reply(200, shop);
+    }
+    if (pathname.startsWith('/v1.0/containers/shop/') && method === 'PUT') return reply(200, { Id: 'wct_shop', Name: 'shop' });
     if (pathname === T) return reply(200, { id: 'ten_acme', name: 'acme' });
     if (origin === DATA && pathname === '/') return reply(200, { Name: 'PepperX', Version: '0.7.0', Mode: 'Durable' });
     if (pathname === '/v1.0/containers/enumerate') return reply(200, { Objects: containers.map((name) => ({ Id: `wct_${name}`, Name: name, NameCase: 'Sensitive', PieceBytes: 8388608 })), TotalRecords: 60, RecordsRemaining: 0, EndOfResults: true });
@@ -80,10 +94,11 @@ afterEach(() => {
 
 describe('Data > Shares', () => {
   it('tells off, on, listener off, and not readable apart', () => {
+    const answer = connectAnswer(ON);
     expect(protocolState(null, 'nfs')).toBe('unknown');
-    expect(protocolState(ON, 'nfs')).toBe('on');
-    expect(protocolState({ ...ON, smb: { enabled: false } }, 'smb')).toBe('off');
-    expect(protocolState({ ...ON, system: { ...ON.system, smbListening: false } }, 'smb')).toBe('listenerOff');
+    expect(protocolState(answer, 'nfs')).toBe('on');
+    expect(protocolState({ ...answer, smb: { enabled: false } }, 'smb')).toBe('off');
+    expect(protocolState({ ...answer, smb: { ...answer.smb, listening: false } }, 'smb')).toBe('listenerOff');
   });
 
   it('lists each container with its export and share, a page at a time', async () => {
@@ -104,9 +119,24 @@ describe('Data > Shares', () => {
     expect(screen.getByRole('link', { name: 'File protocol settings' })).toHaveAttribute('href', '/dashboard/access/file-protocols');
   });
 
-  it('tells a user who may not read the settings to ask, and offers no link to them', async () => {
-    renderAt('/dashboard/data/shares', { whoami: withRights(['Container', 'Read']), protocols: null });
-    expect(await screen.findByText(/^Only tenant administrators may see whether NFS is on/)).toBeInTheDocument();
+  it('says when what is offered could not be read', async () => {
+    renderAt('/dashboard/data/shares', { protocols: null });
+    expect(await screen.findByText('Whether NFS is on could not be read.')).toBeInTheDocument();
+  });
+
+  it.each([true, false])('shows a withdrawn and a read-only container, also to someone who may read single containers only (%s)', async (listed) => {
+    renderAt('/dashboard/data/shares', { access: { nfs: false, smb: true, readOnly: true }, listed });
+    const row = within((await screen.findByRole('link', { name: 'shop' })).closest('tr'));
+    expect(row.getByText('Withdrawn')).toBeInTheDocument();
+    expect(row.getByText('\\\\files.acme.test\\shop')).toBeInTheDocument();
+    expect(row.getByText('Read-only')).toBeInTheDocument();
+    expect(screen.getByText('nfs.acme.test:/media')).toBeInTheDocument();
+    expect(screen.getAllByText('Read-only')).toHaveLength(1);
+  });
+
+  it('tells a viewer what is on, and offers no link to the settings', async () => {
+    renderAt('/dashboard/data/shares', { whoami: withRights(['Container', 'Read']) });
+    expect(await screen.findByText('NFS is on.')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'File protocol settings' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for container media' }));
     expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['How to connect']);
@@ -127,7 +157,7 @@ describe('How to connect to one container', () => {
   });
 
   it('opens from the Objects page, for a reader too', async () => {
-    renderAt('/dashboard/data/containers/shop', { whoami: withRights(['Container', 'Read'], ['Object', 'Read']), protocols: null });
+    renderAt('/dashboard/data/containers/shop', { whoami: withRights(['Container', 'Read'], ['Object', 'Read']) });
     fireEvent.click(await screen.findByRole('button', { name: 'How to connect' }));
     const dialog = within(await screen.findByRole('dialog'));
     expect(await dialog.findByText(/^net use .*\\shop/)).toBeInTheDocument();
@@ -139,6 +169,56 @@ describe('How to connect to one container', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveClass('modal-full');
     expect(await within(dialog).findByText(/^net use .*files\.acme\.test\\shop/)).toBeInTheDocument();
+  });
+
+  it('gives a viewer the methods that are on, and no others', async () => {
+    const protocols = { ...ON, smb: { ...ON.smb, accessKey: false } };
+    renderAt('/dashboard/data/connect?container=shop', { whoami: withRights(['Container', 'Read']), protocols });
+    const method = await screen.findByLabelText('Sign in with');
+    expect(within(method).getAllByRole('option').map((option) => option.textContent)).toEqual(['SMB password']);
+    expect(await screen.findByText('Kerberos is off for this tenant.')).toBeInTheDocument();
+  });
+
+  it('gives no commands for a protocol the container is withdrawn from, and says so', async () => {
+    renderAt('/dashboard/data/connect?container=shop', { access: { nfs: true, smb: false, readOnly: true } });
+    expect(await screen.findByText(/^The container shop is not offered over SMB/)).toBeInTheDocument();
+    expect(screen.queryByText(/net use/)).toBeNull();
+    expect(await screen.findByText(/^The container shop is read-only for NFS and SMB/)).toBeInTheDocument();
+    expect(screen.getByText(/xprtsec=mtls nfs\.acme\.test:\/shop/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Share (container)'), { target: { value: 'other' } });
+    expect(await screen.findByText(/^net use .*\\other/)).toBeInTheDocument();
+  });
+});
+
+describe('File access in the container details', () => {
+  const files = async (dialog) => {
+    fireEvent.click(dialog.getByRole('tab', { name: 'Files' }));
+    return within(await dialog.findByRole('tabpanel', { name: 'Files' }));
+  };
+
+  it('is edited by who may change the container, and only what changed is sent', async () => {
+    const fetchMock = renderAt('/dashboard/data/containers');
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for container shop' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const panel = await files(dialog);
+    expect(await panel.findByLabelText('Offer over SMB')).toBeChecked();
+    expect(panel.getByLabelText('Read-only for NFS and SMB')).not.toBeChecked();
+    fireEvent.click(panel.getByLabelText('Offer over NFS'));
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      const puts = fetchMock.mock.calls.filter(([url]) => url.endsWith('/containers/wct_shop/file-access'));
+      expect(puts.map(([, init]) => [init.method, JSON.parse(init.body)])).toEqual([['PUT', { nfs: false }]]);
+    });
+  });
+
+  it('is shown to a viewer without a way to change it', async () => {
+    renderAt('/dashboard/data/containers', { whoami: withRights(['Container', 'Read']), access: { nfs: true, smb: false, readOnly: false } });
+    fireEvent.click(await screen.findByText('shop'));
+    const panel = await files(within(await screen.findByRole('dialog')));
+    expect((await panel.findByText('Offer over SMB')).nextSibling).toHaveTextContent('No');
+    expect(panel.getByText('Offer over NFS').nextSibling).toHaveTextContent('Yes');
+    expect(panel.queryAllByRole('checkbox')).toEqual([]);
   });
 });
 

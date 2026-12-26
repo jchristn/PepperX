@@ -970,6 +970,17 @@ class WardenCredentialScopeAssignment(_WireRecord):
 
 
 @dataclass
+class WardenContainerFileAccess(_WireRecord):
+    """How NFS and SMB clients may use a container. It only takes away: tenant settings and roles still decide.
+    ``read_only`` holds for every NFS and SMB client, administrators included."""
+
+    nfs: bool = True
+    smb: bool = True
+    read_only: bool = False
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
 class WardenContainer(_WireRecord):
     """A container in Warden's registry."""
 
@@ -980,6 +991,9 @@ class WardenContainer(_WireRecord):
     created_by: str | None = None
     state: WardenContainerState | str = field(default="", metadata=_parse_with(_enum_or_raw(WardenContainerState)))
     resp_index: int | None = None
+    file_access: WardenContainerFileAccess | None = field(
+        default=None, metadata=_parse_with(WardenContainerFileAccess.from_wire)
+    )
     active: bool = True
     created_utc: datetime | None = None
     last_update_utc: datetime | None = None
@@ -1044,14 +1058,15 @@ class WardenNfsTenantSettings(_WireRecord):
 @dataclass
 class WardenSmbTenantSettings(_WireRecord):
     """A tenant's SMB settings. ``access_key`` accepts a credential's access key and secret key, ``password`` a user's
-    ID and SMB password. Guest and anonymous sessions are never accepted. ``encryption`` applies to SMB 3."""
+    ID and SMB password. Guest and anonymous sessions are never accepted. ``encryption`` applies to SMB 3 and
+    is ``preferred`` unless the tenant changes it."""
 
     enabled: bool = False
     access_key: bool = False
     password: bool = False
     kerberos: bool = False
     encryption: WardenSmbEncryption | str = field(
-        default=WardenSmbEncryption.REQUIRED, metadata=_parse_with(_enum_or_raw(WardenSmbEncryption))
+        default=WardenSmbEncryption.PREFERRED, metadata=_parse_with(_enum_or_raw(WardenSmbEncryption))
     )
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
@@ -1075,6 +1090,55 @@ class WardenFileProtocolLimits(_WireRecord):
     smb_hostnames: list[str] = field(default_factory=list)
     smb_port: int = 0
     smb_min_dialect: str = ""
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenNfsConnect(_WireRecord):
+    """How a tenant's clients connect over NFS: the settings in force. Nobody can connect unless both ``enabled`` (the
+    tenant offers it) and ``listening`` (Warden serves it). Without ``hostnames``, use Warden's own."""
+
+    enabled: bool = False
+    listening: bool = False
+    tls: WardenFileAuthMode | str = field(
+        default=WardenFileAuthMode.OFF, metadata=_parse_with(_enum_or_raw(WardenFileAuthMode))
+    )
+    kerberos: WardenFileAuthMode | str = field(
+        default=WardenFileAuthMode.OFF, metadata=_parse_with(_enum_or_raw(WardenFileAuthMode))
+    )
+    kerberos_flavors: list[WardenKerberosFlavor | str] = field(
+        default_factory=list, metadata=_parse_with(_enum_list(WardenKerberosFlavor))
+    )
+    hostnames: list[str] = field(default_factory=list)
+    port: int = 0
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenSmbConnect(_WireRecord):
+    """How a tenant's clients connect over SMB: the settings in force."""
+
+    enabled: bool = False
+    listening: bool = False
+    access_key: bool = False
+    password: bool = False
+    kerberos: bool = False
+    encryption: WardenSmbEncryption | str = field(
+        default=WardenSmbEncryption.PREFERRED, metadata=_parse_with(_enum_or_raw(WardenSmbEncryption))
+    )
+    hostnames: list[str] = field(default_factory=list)
+    port: int = 0
+    min_dialect: str = ""
+    raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass
+class WardenFileProtocolsConnect(_WireRecord):
+    """What anyone of a tenant needs to connect (``/v1.0/tenants/{tenant_id}/file-protocols/connect``)."""
+
+    tenant_id: str = ""
+    nfs: WardenNfsConnect = field(default_factory=WardenNfsConnect, metadata=_parse_with(WardenNfsConnect.from_wire))
+    smb: WardenSmbConnect = field(default_factory=WardenSmbConnect, metadata=_parse_with(WardenSmbConnect.from_wire))
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 

@@ -8,6 +8,7 @@ namespace PepperX.Warden.Core.Services
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Requests;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
 
     /// <summary>
@@ -65,6 +66,48 @@ namespace PepperX.Warden.Core.Services
             TenantFileProtocols settings = await _Database.TenantFileProtocols.ReadAsync(tenantId, token).ConfigureAwait(false) ?? TenantFileProtocols.Defaults(tenantId);
             settings.System = _Limits();
             return settings;
+        }
+
+        /// <summary>
+        /// What anyone of the tenant needs to connect: the settings in force, and where clients connect to (FP29.4).
+        /// </summary>
+        /// <param name="tenantId">Tenant.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The answer. Never null.</returns>
+        /// <exception cref="IdentityRuleException">The tenant does not exist.</exception>
+        public async Task<FileProtocolsConnect> ConnectAsync(string tenantId, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            await RequireTenantAsync(tenantId, token).ConfigureAwait(false);
+            FileProtocolLimits limits = _Limits();
+            NfsTenantSettings nfs = await NfsInForceAsync(tenantId, token).ConfigureAwait(false);
+            SmbTenantSettings smb = await SmbInForceAsync(tenantId, token).ConfigureAwait(false);
+            return new FileProtocolsConnect
+            {
+                TenantId = tenantId,
+                Nfs = new NfsConnect
+                {
+                    Enabled = nfs.Enabled,
+                    Listening = limits.NfsListening,
+                    Tls = nfs.Tls,
+                    Kerberos = nfs.Kerberos,
+                    KerberosFlavors = nfs.KerberosFlavors,
+                    Hostnames = limits.NfsHostnames,
+                    Port = limits.NfsPort
+                },
+                Smb = new SmbConnect
+                {
+                    Enabled = smb.Enabled,
+                    Listening = limits.SmbListening,
+                    AccessKey = smb.AccessKey,
+                    Password = smb.Password,
+                    Kerberos = smb.Kerberos,
+                    Encryption = smb.Encryption,
+                    Hostnames = limits.SmbHostnames,
+                    Port = limits.SmbPort,
+                    MinDialect = limits.SmbMinDialect
+                }
+            };
         }
 
         /// <summary>

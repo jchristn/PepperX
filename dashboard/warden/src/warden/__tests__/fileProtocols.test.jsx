@@ -14,6 +14,7 @@ import i18n from '../../i18n/index.js';
 import App from '../../App.jsx';
 import WardenApi from '../api/wardenApi.js';
 import { SESSION_KEY } from '../auth/AuthContext.jsx';
+import { connectAnswer } from './connectAnswer.js';
 import { initialValues, toBody, validate } from '../components/RecordModal.jsx';
 import { certificateExpired } from '../components/ClientCertificatesDialog.jsx';
 import {
@@ -255,6 +256,7 @@ function mockServer({ protocols = fileProtocols(), certificates = [] } = {}) {
     if (pathname === '/v1.0/whoami') return reply(200, TENANT_ADMIN);
     if (pathname === T && method === 'GET') return reply(200, ACME);
     if (pathname === `${T}/file-protocols` && method === 'GET') return reply(200, current);
+    if (pathname === `${T}/file-protocols/connect`) return reply(200, connectAnswer(current));
     if (pathname === `${T}/file-protocols` && method === 'PUT') {
       const { nfs } = JSON.parse(init.body);
       current = { ...current, nfs: { ...current.nfs, ...nfs } };
@@ -384,7 +386,8 @@ describe('Connect, NFS', () => {
     vi.stubGlobal('fetch', mockServer());
     renderAt('/dashboard/data/connect');
     expect(await screen.findByText(/NFS is off for this tenant/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open File protocols' })).toHaveAttribute('href', '/dashboard/access/file-protocols');
+    // The NFS and the SMB card each have one.
+    expect(screen.getAllByRole('link', { name: 'Open File protocols' })[0]).toHaveAttribute('href', '/dashboard/access/file-protocols');
     expect(screen.queryByText(/xprtsec=mtls/)).not.toBeInTheDocument();
   });
 

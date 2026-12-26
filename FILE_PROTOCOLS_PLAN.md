@@ -1230,8 +1230,8 @@ Log:
 
 Status: Done on branch (merged 2026-12-25; FP10.6 open) · Depends on: FP8 · Size: L
 
-- [x] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
-      on 3.0 and later.
+- [x] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, ~~encryption required
+      on 3.0 and later~~ (**changed 2026-12-26**, FP29.1: a tenant chooses, and the default is Preferred).
 - [x] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
 - [x] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
       NT hash, separate from the login password; migration in all four providers.
@@ -1784,18 +1784,40 @@ Log:
 
 ### FP29. Warden: sharing per container, and what the review changed
 
-Status: In progress · Depends on: FP9, FP10, FP15 · Size: M
+Status: Done on branch · Depends on: FP9, FP10, FP15 · Size: M
 
-- [ ] FP29.1 SMB encryption is not required by default: a tenant's default is Preferred; Off and Required stay choices. A client that
+- [x] FP29.1 (Claude, 2026-12-26) SMB encryption is not required by default: a tenant's default is Preferred; Off and Required stay choices. A client that
       cannot encrypt connects, signed.
-- [ ] FP29.2 A tenant administrator offers or withdraws one container over NFS and SMB, or makes it read-only there (UX.md, "File
+- [x] FP29.2 (Claude, 2026-12-26) A tenant administrator offers or withdraws one container over NFS and SMB, or makes it read-only there (UX.md, "File
       access"): enforced for new and existing sessions, on the API, SDKs, dashboard, docs, and audit.
-- [ ] FP29.3 The Audit page shows identical denials within 10 seconds as one row with a count; each stays recorded.
-- [ ] FP29.4 How to connect and the Connect page show a Viewer only the methods the tenant allows, without `Tenant:Read`.
+- [x] FP29.3 (Claude, 2026-12-26) The Audit page shows identical denials within 10 seconds as one row with a count; each stays recorded.
+- [x] FP29.4 (Claude, 2026-12-26) How to connect and the Connect page show a Viewer only the methods the tenant allows, without `Tenant:Read`.
 
 Log:
 
 - 2026-12-26: Added by the maintainer's answers of the same day.
+- 2026-12-26 (Claude), FP29.1: Preferred is the default everywhere a tenant's settings are made or read without a choice; a stored
+  Required stays. Signing is still always required.
+- 2026-12-26 (Claude), FP29.2: a container's registry entry has `fileAccess { nfs, smb, readOnly }` (Warden migration 8, four databases), changed
+  with `PUT .../containers/{id}/file-access` (`Container:Update`, so Viewers, Editors, and other tenants cannot) and audited as
+  `ContainerFileAccessUpdated`. A change raises the tenant's authorization version in the same statement batch, so every Warden drops its
+  caches as for a role change. Choices: a withdrawn container leaves the export lists and refuses new mounts and tree connects, and a
+  client that is connected is refused each operation, so that offering it again needs no new mount. Read-only binds administrators too.
+  Unlocking stays allowed. NLM locks and SMB opens that lost their right are released; NFSv4 ones stay until the client's lease ends.
+  A clone or a restored container starts offered. The dashboard has it in the Files section of the container's details, on Shares, and in
+  How to connect.
+- 2026-12-26 (Claude), FP29.3: grouping is a view choice in the dashboard, within the loaded page. The API and the paging keep counting records, so
+  a group that crosses a page boundary shows on both pages. A denial joins a group when everything but its time and request is the same
+  and it is within 10 seconds of the group's first record. A closed group cannot be selected or deleted, since only one of its records is
+  on screen.
+- 2026-12-26 (Claude), FP29.4: `GET .../file-protocols/connect` answers any principal of the tenant with the methods in force, the listener state, host
+  names, ports, and the encryption, and nothing else. `GET .../file-protocols` still needs `Tenant:Read`.
+- 2026-12-26 (Claude), tests: ten Warden suites on macOS 96 passed, 1 skipped (the NFS part of WardenBreach needs TLS 1.3); WardenNfs, WardenNfsState, and
+  WardenBreach in Linux 36 of 36; WardenDatabase and WardenFileProtocols 23 of 23 on PostgreSQL, MySQL, and SQL Server each; Warden's
+  dashboard 803 of 803; SDKs: JavaScript 29, Python 40, C# 274 with 84 live cases skipped. Not tested: per-container sharing with the
+  Linux, macOS, and Windows kernel clients (the suites use the OpenNFS and OpenCIFS clients), and the pages in a browser.
+- 2026-12-26 (Claude), found: OpenNFS 0.4.0 answers an NFSv4.0 OPEN with an RPC `SYSTEM_ERR` when the host refuses its look at the folder, where
+  `NFS4ERR_ACCESS` belongs. The open is refused either way (WARDEN_NFS.md, Known gaps).
 
 ## Rollout
 

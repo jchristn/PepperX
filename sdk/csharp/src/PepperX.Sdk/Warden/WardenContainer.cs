@@ -45,6 +45,11 @@ namespace PepperX.Sdk.Warden
         public int? RespIndex { get; set; } = null;
 
         /// <summary>
+        /// How NFS and SMB clients may use the container, or null from a Warden that does not know the setting.
+        /// </summary>
+        public WardenContainerFileAccess? FileAccess { get; set; } = null;
+
+        /// <summary>
         /// Whether the record is active.
         /// </summary>
         public bool Active { get; set; } = false;

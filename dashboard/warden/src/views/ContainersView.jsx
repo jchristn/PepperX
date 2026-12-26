@@ -5,7 +5,7 @@
  * container name: the one place in the console where a confirm button alone is not enough.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -38,7 +38,10 @@ import { filesDraft, filesRequest, isFilesDraftValid } from '@utils/containerFil
 import { containerPath } from '@utils/containerPaths.js';
 import { filesPath } from '@utils/files.js';
 import { errorText } from '@utils/storage.js';
+import AuthContext from '../warden/auth/AuthContext.jsx';
 import ContainerConnect, { ContainerConnectModal } from '../warden/components/ContainerConnect.jsx';
+import FileAccess from '../warden/components/FileAccess.jsx';
+import { fileAccessChanges } from '../warden/fileAccess.js';
 import { pathFor } from '../warden/navigation.js';
 import { CloneModal, CreateSnapshotModal } from '../warden/views/dataPlane/SnapshotModals.jsx';
 import {
@@ -881,7 +884,8 @@ export default function ContainersView() {
  */
 function ContainerDetailModal({ container, mode, initialSection = 'connect', choices, onClose, onSaved, onChanged = null }) {
   const { t } = useTranslation();
-  const { client, notify, mode: serverMode, mayDelete } = useApp();
+  const { client, notify, mode: serverMode, mayDelete, mayDo } = useApp();
+  const { api, tenantId } = useContext(AuthContext) ?? {};
   const formatters = useFormatters();
 
   const editable = mode === 'edit';
@@ -933,6 +937,28 @@ function ContainerDetailModal({ container, mode, initialSection = 'connect', cho
       active = false;
     };
   }, [container, client, hasChoices]);
+
+  // What NFS and SMB clients are offered of the container, from its registry entry, and the edited copy.
+  const [fileAccess, setFileAccess] = useState(null);
+  const [fileAccessDraft, setFileAccessDraft] = useState(null);
+
+  useEffect(() => {
+    setFileAccess(null);
+    setFileAccessDraft(null);
+    if (!container || !api || !tenantId) return undefined;
+    let active = true;
+    api.collection('registry', tenantId).read(container.Id).then(
+      (entry) => {
+        if (!active) return;
+        setFileAccess(entry.fileAccess ?? null);
+        setFileAccessDraft(entry.fileAccess ?? null);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [container, api, tenantId]);
 
   // The container's in-progress multipart uploads, read-only. `abortTarget` drives the confirm modal.
   const [uploads, setUploads] = useState([]);
@@ -1039,6 +1065,13 @@ function ContainerDetailModal({ container, mode, initialSection = 'connect', cho
         setProtection(saved);
         if (policyChanged) notify(t(reprotects ? 'containers.policyChangedReprotecting' : 'containers.policyChanged', { container: container.Name, policy: saved.PolicyName }), 'success');
       }
+      stage = 'fileAccess';
+      const accessChange = fileAccess ? fileAccessChanges(fileAccess, fileAccessDraft) : {};
+      if (Object.keys(accessChange).length) {
+        const entry = await api.setFileAccess(tenantId, container.Id, accessChange);
+        setFileAccess(entry.fileAccess);
+        setFileAccessDraft(entry.fileAccess);
+      }
       stage = 'other';
       await client.updateContainerTags(container.Name, cleanTags(tags));
       // A Memory-mode node has no extent cache (M16-07), so its settings are left alone there.
@@ -1066,6 +1099,11 @@ function ContainerDetailModal({ container, mode, initialSection = 'connect', cho
       notify(t('cache.saved'), 'success');
       await onSaved();
     } catch (caught) {
+      if (stage === 'fileAccess') {
+        setSection('files');
+        notify(caught.message, 'danger');
+        return;
+      }
       const isCacheError = stage === 'other' && caught.status === 400;
       if (stage === 'policy' || caught.status === 409 || caught.status === 400) setSection(isCacheError ? 'cache' : 'settings');
       if (stage === 'policy') setPolicyError(errorText(t, caught, { conflict: t('storage.reason.conflict') }));
@@ -1321,6 +1359,7 @@ function ContainerDetailModal({ container, mode, initialSection = 'connect', cho
           </section>
           <section role="tabpanel" id="container-section-files" aria-labelledby="container-tab-files" hidden={section !== 'files'}>
             <ContainerFilesDetails key={container.Id} container={container} />
+            {api ? <FileAccess access={fileAccessDraft} onChange={editable && mayDo('Container', 'Update') ? setFileAccessDraft : null} /> : null}
           </section>
           <section role="tabpanel" id="container-section-cache" aria-labelledby="container-tab-cache" hidden={section !== 'cache'}>
             <h3 className="detail-heading">{t('cache.settings')}</h3>

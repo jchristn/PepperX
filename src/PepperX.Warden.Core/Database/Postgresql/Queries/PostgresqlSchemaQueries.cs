@@ -27,7 +27,18 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
                 new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
                 new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5()),
                 new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6()),
-                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7())
+                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7()),
+                new SchemaMigration(8, "Whether NFS and SMB clients may use a container (FP29.2)", Version8())
+            };
+        }
+
+        private static List<string> Version8()
+        {
+            return new List<string>
+            {
+                "ALTER TABLE containers ADD COLUMN IF NOT EXISTS filenfs BOOLEAN NOT NULL DEFAULT TRUE",
+                "ALTER TABLE containers ADD COLUMN IF NOT EXISTS filesmb BOOLEAN NOT NULL DEFAULT TRUE",
+                "ALTER TABLE containers ADD COLUMN IF NOT EXISTS filereadonly BOOLEAN NOT NULL DEFAULT FALSE"
             };
         }
 
@@ -48,7 +59,7 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
                 "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbaccesskey BOOLEAN NOT NULL DEFAULT FALSE",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbpassword BOOLEAN NOT NULL DEFAULT FALSE",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbkerberos BOOLEAN NOT NULL DEFAULT FALSE",
-                "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbencryption VARCHAR(16) NOT NULL DEFAULT 'Required'",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbencryption VARCHAR(16) NOT NULL DEFAULT 'Preferred'",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS smbpasswordencrypted VARCHAR(512) NULL",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS smbpasswordsetutc TIMESTAMP NULL"
             };

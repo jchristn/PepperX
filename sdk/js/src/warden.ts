@@ -22,6 +22,8 @@ import type {
   WardenClientCertificate,
   WardenClientCertificateRequest,
   WardenContainer,
+  WardenContainerFileAccess,
+  WardenFileProtocolsConnect,
   WardenCredential,
   WardenCredentialRequest,
   WardenCredentialScopeAssignment,
@@ -600,7 +602,7 @@ export class WardenAuditCollection extends WardenReadCollection<WardenAuditRecor
   }
 }
 
-/** A tenant's containers in Warden's registry, with adopt, release, and the RESP index. */
+/** A tenant's containers in Warden's registry, with adopt, release, the RESP index, and file access. */
 export class WardenContainerCollection extends WardenReadCollection<WardenContainer> {
   /** Register an existing node container with this tenant (`POST containers/adopt`). */
   adopt(backendName: string, name: string): Promise<WardenContainer> {
@@ -615,6 +617,14 @@ export class WardenContainerCollection extends WardenReadCollection<WardenContai
   /** Set the container's RESP database index (`PUT containers/{id}/resp-index`). */
   setRespIndex(containerId: string, index: number): Promise<WardenContainer> {
     return this.transport.json<WardenContainer>('PUT', `${this.path}/${enc(containerId)}/resp-index`, { index });
+  }
+
+  /**
+   * Offer the container to NFS and SMB clients, withdraw it, or let them only read (`PUT containers/{id}/file-access`).
+   * Fields left unset keep their values; at least one is needed. Connected clients follow. Needs Update on the container.
+   */
+  setFileAccess(containerId: string, access: Partial<WardenContainerFileAccess>): Promise<WardenContainer> {
+    return this.transport.json<WardenContainer>('PUT', `${this.path}/${enc(containerId)}/file-access`, wardenRequestBody(access));
   }
 }
 
@@ -660,6 +670,11 @@ export class WardenFileProtocols {
   /** The tenant's NFS and SMB settings and what the system allows (`GET`). */
   get(): Promise<WardenTenantFileProtocols> {
     return this.transport.json<WardenTenantFileProtocols>('GET', this.path);
+  }
+
+  /** What connecting needs (`GET .../connect`): the methods in force, hosts, ports. Any principal of the tenant may read it. */
+  getConnect(): Promise<WardenFileProtocolsConnect> {
+    return this.transport.json<WardenFileProtocolsConnect>('GET', this.path + '/connect');
   }
 
   /**

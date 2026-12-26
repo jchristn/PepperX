@@ -94,8 +94,8 @@ A user with a ticket of the tenant's realm (Active Directory, Samba, or an MIT K
    | Client | Command |
    |---|---|
    | macOS | `open 'smb://warden.example.com/shop'` |
-   | Linux | `sudo mount -t cifs -o sec=krb5,cruid=$(id -u),uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //warden.example.com/shop /mnt/shop` (needs `cifs.upcall`, from `cifs-utils`, and `keyutils`) |
-   | smbclient | `smbclient //warden.example.com/shop --use-kerberos=required --client-protection=encrypt` |
+   | Linux | `sudo mount -t cifs -o sec=krb5,cruid=$(id -u),uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,nosharesock //warden.example.com/shop /mnt/shop` (needs `cifs.upcall`, from `cifs-utils`, and `keyutils`) |
+   | smbclient | `smbclient //warden.example.com/shop --use-kerberos=required` |
 
 - **The realm of the ticket names the tenant.** The client's principal must map to a user of that same tenant, also when it comes from
   another realm the first one trusts. That other realm has to be registered by the tenant too.
@@ -116,9 +116,12 @@ Every session is signed. `smb.encryption` sets what SMB 3 sessions must do:
 
 | Policy | SMB 3.0, 3.0.2, 3.1.1 | SMB 2.0.2, 2.1 |
 |---|---|---|
-| `required` (default) | Encrypted; a client that cannot is refused | Signed, not encrypted |
-| `preferred` | Encrypted when the client can | Signed, not encrypted |
+| `preferred` (default) | Encrypted when the client can, else signed | Signed, not encrypted |
+| `required` | Encrypted; a client that cannot is refused | Signed, not encrypted |
 | `off` | Signed | Signed, not encrypted |
+
+With `preferred` a client needs no option: Warden turns encryption on for every SMB 3 client that can encrypt. With `required`, add `seal`
+to the options of `mount -t cifs` and `--client-protection=encrypt` to `smbclient`, as the dashboard does.
 
 **SMB 2 sessions are never encrypted, even with `required`.** Anyone on the network path can read them. Set
 `dataPlane.smb.minDialect` to `3.0` to refuse them for every tenant.
@@ -132,8 +135,8 @@ can do nothing until it has a role (**Access > Assignments**).
 |---|---|
 | Windows | `net use Z: \\warden.example.com\shop /user:ACCESS_KEY *` |
 | macOS | `open 'smb://ACCESS_KEY@warden.example.com/shop'` |
-| Linux | `sudo mount -t cifs -o username=ACCESS_KEY,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //warden.example.com/shop /mnt/shop` |
-| smbclient | `smbclient //warden.example.com/shop -U ACCESS_KEY --client-protection=encrypt` |
+| Linux | `sudo mount -t cifs -o username=ACCESS_KEY,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,nosharesock //warden.example.com/shop /mnt/shop` |
+| smbclient | `smbclient //warden.example.com/shop -U ACCESS_KEY` |
 
 - `iocharset=utf8` keeps names with accents or other scripts intact. Without it, a Linux kernel whose default character set
   is Latin-1 stores such names wrongly. If the mount answers `mount error(79)`, the kernel lacks the `nls_utf8` module:
@@ -152,9 +155,17 @@ connection. At most 16384 are offered.
 |---|---|
 | A container the caller may read | Connected |
 | A container of the tenant the caller may not read | `STATUS_ACCESS_DENIED`, audited |
+| A container that is not offered over SMB | `STATUS_ACCESS_DENIED`, audited with the reason |
 | Another tenant's container, or none at all | `STATUS_BAD_NETWORK_NAME`, the same for both |
 
 Shares cannot be listed by a client (`net view`, `smbclient -L`); type the name.
+
+Every container is offered while the tenant offers SMB. An administrator of the tenant or of the container can withdraw one, or let
+NFS and SMB clients only read it: in the container's details in the dashboard, or with
+[`PUT .../file-access`](WARDEN_REST_API.md#file-access). It never grants anything. Connected clients of every Warden follow within
+seconds: every request to a withdrawn share is refused with `STATUS_ACCESS_DENIED`, and one to a read-only share when it would change
+something, administrators included. Open files of such a client no longer keep others from the file, and their locks are released.
+When the container is offered again the connection goes on.
 
 ## Roles
 

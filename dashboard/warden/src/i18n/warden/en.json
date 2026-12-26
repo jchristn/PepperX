@@ -182,7 +182,10 @@
     "searchPlaceholder": "Search by name",
     "apply": "Apply",
     "noMatches": "Nothing matches this search.",
-    "anyValue": "Any {{field}}"
+    "anyValue": "Any {{field}}",
+    "groupShow": "{{count}} identical, show each",
+    "groupHide": "{{count}} identical, show one row",
+    "groupClosed": "This row stands for several records. Show each to choose them."
   },
   "form": {
     "required": "Required",
@@ -560,7 +563,8 @@
       "posixIdsChanged": "POSIX IDs changed",
       "smbPasswordSet": "SMB password set",
       "smbPasswordRemoved": "SMB password removed",
-      "fileHoldsReleased": "Open files or locks released"
+      "fileHoldsReleased": "Open files or locks released",
+      "containerFileAccessUpdated": "Container file access changed"
     },
     "fileAuthMode": {
       "off": "Off",
@@ -698,7 +702,7 @@
     },
     "audit": {
       "title": "Audit",
-      "summary": "Security events: sign-ins, access decisions, and every change to users, credentials, and roles.",
+      "summary": "Security events: sign-ins, access decisions, and every change to users, credentials, and roles. Identical denials within 10 seconds share a row with their count; every record is kept, and pages count records.",
       "noun": "audit record",
       "empty": "No audit records in this range.",
       "anyEvent": "Any event"
@@ -1592,7 +1596,6 @@
     "title": "NFS",
     "summary": "Mount the tenant's containers from a Linux client with mutual TLS or Kerberos. The export path is the container name; / lists the containers you may read.",
     "noTenant": "No tenant is chosen, so the tenant's NFS settings are not shown. Choose a tenant in the top bar.",
-    "notReadable": "The tenant's NFS settings are visible to tenant administrators only; both methods are shown. Ask an administrator which one the tenant uses.",
     "unknown": "The tenant's NFS settings could not be read; both methods are shown.",
     "off": "NFS is off for this tenant. A tenant administrator turns it on in Access > File protocols.",
     "openSettings": "Open File protocols",
@@ -1664,7 +1667,6 @@
     "openSettings": "Open File protocols",
     "off": "SMB is off for this tenant. A tenant administrator turns it on in Access > File protocols.",
     "connectHelp": "Open one of the tenant's containers as a share. The share name is the container name.",
-    "notReadable": "The tenant's SMB settings are not shown to you; both sign-in methods are shown. Ask a tenant administrator which one the tenant uses.",
     "container": "Share (container)",
     "containerHelp": "A container made after you connect appears when you connect again.",
     "signIn": "Sign in with",
@@ -1706,8 +1708,8 @@
         "action": "Run kinit, then klist. Use a host name the realm's keytab has a cifs/ principal for."
       },
       "dialect": {
-        "means": "The client asked for an SMB version Warden does not offer, or did not encrypt.",
-        "action": "Use vers=3.1.1 and seal, as in the command above."
+        "means": "The client asked for an SMB version Warden does not offer, or did not encrypt where the tenant requires it.",
+        "action": "Use the command above: it asks for vers=3.1.1, and for seal where the tenant requires encryption."
       },
       "share": {
         "means": "The container does not exist, or you may not read it.",
@@ -1718,10 +1720,12 @@
         "action": "Ask a tenant administrator for the permission."
       }
     },
-    "roleNote": "A new access key can do nothing until it has a role: Access > Assignments."
+    "roleNote": "A new access key can do nothing until it has a role: Access > Assignments.",
+    "noTenant": "No tenant is chosen, so the tenant's SMB settings are not shown. Choose a tenant in the top bar.",
+    "unknown": "The tenant's SMB settings could not be read; both methods are shown."
   },
   "shares": {
-    "summary": "Every container of the tenant is an NFS export and an SMB share while the tenant has the protocol on. You see the containers you may read.",
+    "summary": "Every container of the tenant is an NFS export and an SMB share while the tenant has the protocol on, unless it was withdrawn or made read-only in its details, under Files. You see the containers you may read.",
     "changeSettings": "File protocol settings",
     "container": "Container",
     "nfsExport": "NFS export",
@@ -1733,10 +1737,22 @@
       "on": "{{protocol}} is on.",
       "off": "{{protocol}} is off for this tenant. A tenant administrator turns it on in Access > File protocols.",
       "listenerOff": "The tenant has {{protocol}} on, but Warden's {{protocol}} listener is off, so nobody can connect until a system administrator turns it on.",
-      "unknown": "Only tenant administrators may see whether {{protocol}} is on. Ask one before you connect."
-    }
+      "unknown": "Whether {{protocol}} is on could not be read."
+    },
+    "withdrawn": "Withdrawn",
+    "readOnly": "Read-only"
   },
   "fileHolds": {
     "noNode": "No controller answered. Try again."
+  },
+  "fileAccess": {
+    "title": "File access",
+    "nfs": "Offer over NFS",
+    "smb": "Offer over SMB",
+    "readOnly": "Read-only for NFS and SMB",
+    "help": "This holds for everyone, administrators too, and for clients that are already connected. It never allows more than a role does. REST and S3 are not affected.",
+    "unknown": "The file access of this container could not be read.",
+    "withdrawnNote": "The container {{container}} is not offered over {{protocol}}. An administrator can offer it again in its details, under Files.",
+    "readOnlyNote": "The container {{container}} is read-only for NFS and SMB: clients read it, and every change is refused, whatever the role."
   }
 }
