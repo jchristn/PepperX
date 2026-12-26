@@ -274,7 +274,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlMetadataObjectSchema.MigrationVersion, "Metadata object of inline and multi-piece versions", PostgresqlMetadataObjectSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP6.7. A function: names in any case. Moves no data.
-                new SchemaMigration(PostgresqlDirectorySchema.MigrationVersion, "Case-insensitive names in the filesystem API", PostgresqlDirectorySchema.Migration())
+                new SchemaMigration(PostgresqlDirectorySchema.MigrationVersion, "Case-insensitive names in the filesystem API", PostgresqlDirectorySchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP9.8, FP10.6. New tables and nullable columns: file protocol state Warden keeps on the nodes. Moves no data.
+                new SchemaMigration(PostgresqlFileStateOwnerSchema.MigrationVersion, "File protocol state of servers outside the cluster", PostgresqlFileStateOwnerSchema.Migration())
             };
         }
 

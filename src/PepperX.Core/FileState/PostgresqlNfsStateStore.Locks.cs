@@ -5,6 +5,7 @@ namespace PepperX.Core.FileState
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using NpgsqlTypes;
     using OpenNFS.Server;
     using OpenNFS.Server.State;
 
@@ -18,38 +19,49 @@ namespace PepperX.Core.FileState
         #region Public-Methods
 
         /// <inheritdoc />
-        public async Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(lockRequest);
-            string match = FileStateSql.Match(lockRequest.FileKey);
-            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
-            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
+            return AcquireAsync(lockRequest, null, null, scope, now, null, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, string? identity, string? reclaimKey, DateTimeOffset now, FileStateGuard guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(guard);
+            return AcquireAsync(lockRequest, identity, reclaimKey, NfsStateConflictScope.AllInstances, now, guard, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> SetLocksAsync(NfsStateLock owner, string? identity, IReadOnlyList<NfsStateLock> ranges, string? reclaimKey, DateTimeOffset now, FileStateGuard guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(owner);
+            ArgumentNullException.ThrowIfNull(ranges);
+            ArgumentNullException.ThrowIfNull(guard);
+            string match = FileStateSql.Match(owner.FileKey);
+            FileStateObjectReference? target = Resolve(owner.FileKey);
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                await FileStateSql.LockFileAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
-                List<NfsStateLock> locks = await ReadLocksAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
-                NfsStateLock? conflict = await FindConflictAsync(connection, tx, locks, lockRequest, scope, now, cancellationToken).ConfigureAwait(false);
-                if (conflict != null)
+                await PostgresqlFileStateOwnerStore.EnterAsync(connection, tx, FileStateSql.Nfs, FileStateSql.LockName(target, match), guard, now, token).ConfigureAwait(false);
+                List<NfsStateLock> kept = new List<NfsStateLock>(ranges);
+                if (kept.Count > 0)
                 {
-                    await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                    return NfsStateLockResult.Denied(conflict);
+                    List<NfsStateLock> locks = await ReadLocksAsync(connection, tx, match, token).ConfigureAwait(false);
+                    foreach (NfsStateLock range in ranges)
+                    {
+                        if (await FindConflictAsync(connection, tx, locks, range, NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false) == null
+                            && (target == null || await FileStateAcrossProtocols.FindSmbLockAsync(connection, tx, target, range, now, token).ConfigureAwait(false) == null))
+                        {
+                            continue;
+                        }
+                        // The owner lost these bytes to another; it keeps none.
+                        kept.Clear();
+                        break;
+                    }
                 }
-
-                List<NfsStateLock> ownerRanges = new List<NfsStateLock>();
-                foreach (NfsStateLock held in locks)
-                {
-                    if (held.IsSameOwner(lockRequest)) ownerRanges.Add(held);
-                }
-                Subtract(ownerRanges, lockRequest);
-                Merge(ownerRanges, lockRequest);
-                if (ownerRanges.Count > _MaximumLockRangesPerOwner)
-                {
-                    await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                    return NfsStateLockResult.LimitExceededResult;
-                }
-
-                await ReplaceOwnerRangesAsync(connection, tx, lockRequest, match, ownerRanges, cancellationToken).ConfigureAwait(false);
-                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
-                return NfsStateLockResult.GrantedResult;
+                await ReplaceOwnerRangesAsync(connection, tx, owner, match, target, kept, identity, reclaimKey, token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return kept.Count == ranges.Count;
             }
         }
 
@@ -58,10 +70,12 @@ namespace PepperX.Core.FileState
         {
             ArgumentNullException.ThrowIfNull(lockRequest);
             string match = FileStateSql.Match(lockRequest.FileKey);
+            FileStateObjectReference? target = Resolve(lockRequest.FileKey);
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
             {
                 List<NfsStateLock> locks = await ReadLocksAsync(connection, null, match, cancellationToken).ConfigureAwait(false);
                 NfsStateLock? conflict = await FindConflictAsync(connection, null, locks, lockRequest, scope, now, cancellationToken).ConfigureAwait(false);
+                if (conflict == null && target != null) conflict = await FileStateAcrossProtocols.FindSmbLockAsync(connection, null, target, lockRequest, now, cancellationToken).ConfigureAwait(false);
                 return conflict == null ? NfsStateLockResult.GrantedResult : NfsStateLockResult.Denied(conflict);
             }
         }
@@ -71,21 +85,14 @@ namespace PepperX.Core.FileState
         {
             ArgumentNullException.ThrowIfNull(lockRequest);
             string match = FileStateSql.Match(lockRequest.FileKey);
+            FileStateObjectReference? target = Resolve(lockRequest.FileKey);
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
             {
-                await FileStateSql.LockFileAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
-                List<NfsStateLock> locks = await ReadLocksAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
-                List<NfsStateLock> ownerRanges = new List<NfsStateLock>();
-                foreach (NfsStateLock held in locks)
-                {
-                    if (held.IsSameOwner(lockRequest)) ownerRanges.Add(held);
-                }
+                await FileStateSql.LockFileAsync(connection, tx, FileStateSql.LockName(target, match), cancellationToken).ConfigureAwait(false);
+                List<NfsStateLock> ownerRanges = RangesOf(await ReadLocksAsync(connection, tx, match, cancellationToken).ConfigureAwait(false), lockRequest);
                 if (ownerRanges.Count > 0)
-                {
-                    Subtract(ownerRanges, lockRequest);
-                    await ReplaceOwnerRangesAsync(connection, tx, lockRequest, match, ownerRanges, cancellationToken).ConfigureAwait(false);
-                }
+                    await ReplaceOwnerRangesAsync(connection, tx, lockRequest, match, target, NfsLockRanges.Without(ownerRanges, lockRequest), null, null, cancellationToken).ConfigureAwait(false);
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -146,50 +153,123 @@ namespace PepperX.Core.FileState
             return null;
         }
 
-        private async Task ReplaceOwnerRangesAsync(NpgsqlConnection connection, NpgsqlTransaction tx, NfsStateLock owner, string match, List<NfsStateLock> ranges, CancellationToken token)
+        private async Task<NfsStateLockResult> AcquireAsync(NfsStateLock wanted, string? identity, string? reclaimKey, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard? guard, CancellationToken token)
         {
-            await using (NpgsqlCommand cmd = new NpgsqlCommand("DELETE FROM fs_locks WHERE protocol = @p AND file_match = @m AND client_key = @c AND owner_key = @o;", connection, tx))
+            ArgumentNullException.ThrowIfNull(wanted);
+            string match = FileStateSql.Match(wanted.FileKey);
+            FileStateObjectReference? target = Resolve(wanted.FileKey);
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
-                FileStateSql.AddText(cmd, "m", match);
-                FileStateSql.AddText(cmd, "c", owner.ClientKey);
-                FileStateSql.AddText(cmd, "o", owner.OwnerKey);
-                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-            }
-
-            if (ranges.Count == 0) return;
-            FileStateObjectReference? target = Resolve(owner.FileKey);
-            DateTimeOffset now = _Clock.GetUtcNow();
-            int ordinal = 0;
-            foreach (NfsStateLock range in ranges)
-            {
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                    "INSERT INTO fs_locks (protocol, file_key, file_match, container_id, object_id, client_key, owner_key, owner_caller, owner_pid, owner_handle, " +
-                    "instance_id, node_id, first_byte, last_byte, range_offset, range_length, exclusive, ordinal, created_utc) " +
-                    "VALUES (@p, @f, @m, @cid, @oid, @c, @o, @oc, @opid, @oh, @i, @n, @fb, @lb, @ro, @rl, @x, @ord, @now);", connection, tx))
+                await PostgresqlFileStateOwnerStore.EnterAsync(connection, tx, FileStateSql.Nfs, FileStateSql.LockName(target, match), guard, now, token).ConfigureAwait(false);
+                List<NfsStateLock> locks = await ReadLocksAsync(connection, tx, match, token).ConfigureAwait(false);
+                NfsStateLock? conflict = await FindConflictAsync(connection, tx, locks, wanted, scope, now, token).ConfigureAwait(false);
+                if (conflict == null && target != null) conflict = await FileStateAcrossProtocols.FindSmbLockAsync(connection, tx, target, wanted, now, token).ConfigureAwait(false);
+                List<NfsStateLock> ownerRanges = conflict != null ? new List<NfsStateLock>() : NfsLockRanges.With(RangesOf(locks, wanted), wanted);
+                if (conflict != null || ownerRanges.Count > _MaximumLockRangesPerOwner)
                 {
-                    FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
-                    FileStateSql.AddText(cmd, "f", range.FileKey);
-                    FileStateSql.AddText(cmd, "m", match);
-                    FileStateSql.AddText(cmd, "cid", target?.ContainerId);
-                    FileStateSql.AddLong(cmd, "oid", target?.ObjectId);
-                    FileStateSql.AddText(cmd, "c", range.ClientKey);
-                    FileStateSql.AddText(cmd, "o", range.OwnerKey);
-                    FileStateSql.AddText(cmd, "oc", range.Owner.CallerName);
-                    cmd.Parameters.AddWithValue("opid", range.Owner.ProcessId);
-                    cmd.Parameters.AddWithValue("oh", range.Owner.ToArray());
-                    FileStateSql.AddText(cmd, "i", range.InstanceId);
-                    FileStateSql.AddText(cmd, "n", NodeId);
-                    FileStateSql.AddUnsigned(cmd, "fb", range.FirstByte);
-                    FileStateSql.AddUnsigned(cmd, "lb", range.LastByte);
-                    FileStateSql.AddUnsigned(cmd, "ro", range.Range.Offset);
-                    FileStateSql.AddUnsigned(cmd, "rl", range.Range.Length);
-                    cmd.Parameters.AddWithValue("x", range.Exclusive);
-                    cmd.Parameters.AddWithValue("ord", ordinal++);
-                    FileStateSql.AddTime(cmd, "now", now);
-                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                    // A guarded change keeps its place in the order even when it is refused.
+                    if (guard != null) await tx.CommitAsync(token).ConfigureAwait(false);
+                    else await tx.RollbackAsync(token).ConfigureAwait(false);
+                    return conflict != null ? NfsStateLockResult.Denied(conflict) : NfsStateLockResult.LimitExceededResult;
                 }
+
+                await ReplaceOwnerRangesAsync(connection, tx, wanted, match, target, ownerRanges, identity, reclaimKey, token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return NfsStateLockResult.GrantedResult;
             }
+        }
+
+        private static List<NfsStateLock> RangesOf(List<NfsStateLock> locks, NfsStateLock owner)
+        {
+            List<NfsStateLock> ranges = new List<NfsStateLock>();
+            foreach (NfsStateLock held in locks)
+            {
+                if (held.IsSameOwner(owner)) ranges.Add(held);
+            }
+            return ranges;
+        }
+
+        private async Task ReplaceOwnerRangesAsync(NpgsqlConnection connection, NpgsqlTransaction tx, NfsStateLock owner, string match, FileStateObjectReference? target, List<NfsStateLock> ranges, string? identity, string? reclaimKey, CancellationToken token)
+        {
+            DateTimeOffset now = _Clock.GetUtcNow();
+            await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
+            {
+                NpgsqlParameterCollection gone = AddTo(batch, "DELETE FROM fs_locks WHERE protocol = @p AND file_match = @m AND client_key = @c AND owner_key = @o");
+                AddOwnerOf(gone, owner, match);
+                gone.AddWithValue("p", FileStateSql.Nfs);
+
+                int ordinal = 0;
+                foreach (NfsStateLock range in ranges)
+                {
+                    NpgsqlParameterCollection row = AddTo(batch,
+                        "INSERT INTO fs_locks (protocol, file_key, file_match, container_id, object_id, client_key, owner_key, owner_caller, owner_pid, owner_handle, " +
+                        "instance_id, node_id, first_byte, last_byte, range_offset, range_length, exclusive, ordinal, created_utc, identity) " +
+                        "VALUES (@p, @f, @m, @cid, @oid, @c, @o, @oc, @opid, @oh, @i, @n, @fb, @lb, @ro, @rl, @x, @ord, @now, @who)");
+                    AddOwnerOf(row, owner, match);
+                    row.AddWithValue("p", FileStateSql.Nfs);
+                    row.Add(TextOf("f", range.FileKey));
+                    row.Add(TextOf("cid", target?.ContainerId));
+                    row.Add(new NpgsqlParameter("oid", NpgsqlDbType.Bigint) { Value = target == null ? DBNull.Value : target.ObjectId });
+                    row.Add(TextOf("oc", range.Owner.CallerName));
+                    row.AddWithValue("opid", range.Owner.ProcessId);
+                    row.AddWithValue("oh", range.Owner.ToArray());
+                    row.Add(TextOf("i", range.InstanceId));
+                    row.Add(TextOf("n", NodeId));
+                    row.Add(new NpgsqlParameter("fb", NpgsqlDbType.Numeric) { Value = (decimal)range.FirstByte });
+                    row.Add(new NpgsqlParameter("lb", NpgsqlDbType.Numeric) { Value = (decimal)range.LastByte });
+                    row.Add(new NpgsqlParameter("ro", NpgsqlDbType.Numeric) { Value = (decimal)range.Range.Offset });
+                    row.Add(new NpgsqlParameter("rl", NpgsqlDbType.Numeric) { Value = (decimal)range.Range.Length });
+                    row.AddWithValue("x", range.Exclusive);
+                    row.AddWithValue("ord", ordinal++);
+                    row.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = now.ToUniversalTime() });
+                    row.Add(TextOf("who", identity));
+                }
+
+                if (reclaimKey != null)
+                {
+                    // An owner outside the cluster is recorded with its locks, so it can reclaim them, and forgotten with the last one.
+                    NpgsqlParameterCollection record = AddTo(batch, ranges.Count > 0
+                        ? "INSERT INTO fs_lock_owners (client_key, owner_key, file_match, file_key, instance_id, node_id) VALUES (@c, @o, @m, @f, @i, @n) ON CONFLICT (client_key, owner_key, file_match) DO NOTHING"
+                        : "DELETE FROM fs_lock_owners WHERE client_key = @c AND owner_key = @o AND file_match = @m");
+                    AddOwnerOf(record, owner, match, reclaimKey);
+                    if (ranges.Count > 0)
+                    {
+                        record.Add(TextOf("f", owner.FileKey));
+                        record.Add(TextOf("i", owner.InstanceId));
+                        record.Add(TextOf("n", NodeId));
+                    }
+                }
+
+                if (target != null)
+                {
+                    // An SMB client may wait for these bytes.
+                    NpgsqlParameterCollection wake = AddTo(batch, "SELECT pg_notify(@ch, 'f|' || file_match) FROM fs_smb_files WHERE volume_id = @cid AND file_id = @oid");
+                    wake.Add(TextOf("ch", FileStateSql.Channel));
+                    wake.Add(TextOf("cid", target.ContainerId));
+                    wake.AddWithValue("oid", target.ObjectId);
+                }
+                await batch.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private static NpgsqlParameterCollection AddTo(NpgsqlBatch batch, string sql)
+        {
+            NpgsqlBatchCommand cmd = new NpgsqlBatchCommand(sql);
+            batch.BatchCommands.Add(cmd);
+            return cmd.Parameters;
+        }
+
+        private static void AddOwnerOf(NpgsqlParameterCollection parameters, NfsStateLock owner, string match, string? ownerKey = null)
+        {
+            parameters.Add(TextOf("m", match));
+            parameters.Add(TextOf("c", owner.ClientKey));
+            parameters.Add(TextOf("o", ownerKey ?? owner.OwnerKey));
+        }
+
+        private static NpgsqlParameter TextOf(string name, string? value)
+        {
+            return new NpgsqlParameter(name, NpgsqlDbType.Text) { Value = (object?)value ?? DBNull.Value };
         }
 
         private static async Task<List<NfsStateLock>> ReadLocksAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, string match, CancellationToken token)
@@ -213,40 +293,6 @@ namespace PepperX.Core.FileState
             NfsLockOwner owner = new NfsLockOwner(reader.GetString(3), (byte[])reader.GetValue(4), reader.GetInt32(5));
             NfsLockRange range = new NfsLockRange(FileStateSql.ReadUnsigned(reader, 6), FileStateSql.ReadUnsigned(reader, 7));
             return new NfsStateLock(reader.GetString(0), reader.GetString(1), reader.GetString(2), owner, range, reader.GetBoolean(8));
-        }
-
-        private static void Subtract(List<NfsStateLock> locks, NfsStateLock range)
-        {
-            for (int index = locks.Count - 1; index >= 0; index--)
-            {
-                NfsStateLock held = locks[index];
-                if (!held.IsSameOwner(range) || !held.Overlaps(range)) continue;
-                locks.RemoveAt(index);
-                if (held.FirstByte < range.FirstByte) locks.Add(held.WithSpan(held.FirstByte, range.FirstByte - 1UL));
-                if (held.LastByte > range.LastByte) locks.Add(held.WithSpan(range.LastByte + 1UL, held.LastByte));
-            }
-        }
-
-        private static void Merge(List<NfsStateLock> ownerRanges, NfsStateLock range)
-        {
-            // The owner's ranges no longer overlap the request; absorb the touching ranges of the same type, so a run of adjacent
-            // locks counts as one range.
-            ulong first = range.FirstByte;
-            ulong last = range.LastByte;
-            bool merged = false;
-            for (int index = ownerRanges.Count - 1; index >= 0; index--)
-            {
-                NfsStateLock held = ownerRanges[index];
-                if (held.Exclusive != range.Exclusive) continue;
-                bool touchesBelow = held.LastByte != UInt64.MaxValue && held.LastByte + 1UL == first;
-                bool touchesAbove = last != UInt64.MaxValue && last + 1UL == held.FirstByte;
-                if (!touchesBelow && !touchesAbove) continue;
-                first = Math.Min(first, held.FirstByte);
-                last = Math.Max(last, held.LastByte);
-                ownerRanges.RemoveAt(index);
-                merged = true;
-            }
-            ownerRanges.Add(merged ? range.WithSpan(first, last) : range);
         }
 
         #endregion

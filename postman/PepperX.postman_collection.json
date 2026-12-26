@@ -35537,6 +35537,258 @@
               "id": "302d30ec-a1ef-595b-b714-ebd5bcdd1d49"
             },
             {
+              "name": "Register a server outside the cluster (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"A token is issued\", function () { pm.expect(pm.response.json().Token).to.be.a(\"string\").and.not.empty; });",
+                      "pm.collectionVariables.set(\"stateToken\", pm.response.json().Token);"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs"
+                },
+                "description": "Internal route: Warden registers its NFS server and gets a token. Warden's secret proves later registrations come from the same server; earlier tokens stop working.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Protocol\": \"Nfs\",\n  \"Secret\": \"postman-only-secret-0123456789abcdef\",\n  \"LeaseSeconds\": 60\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "ad35715b-8d19-5e79-b052-90c05cabbf58"
+            },
+            {
+              "name": "Renew the lease of the server (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"The lease\", function () { pm.expect(pm.response.json().LeaseSeconds).to.be.above(0); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs",
+                    "renew"
+                  ],
+                  "query": [
+                    {
+                      "key": "protocol",
+                      "value": "Nfs",
+                      "description": "Nfs or Smb."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs/renew?protocol=Nfs"
+                },
+                "description": "Internal route: a server that does not renew in time loses its state."
+              },
+              "response": [],
+              "id": "c49d6c73-59ab-5f70-a6ec-a8d414a744aa"
+            },
+            {
+              "name": "Read the NFS grace period (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"Done\", function () { pm.expect(pm.response.json().Outcome).to.eql(\"Done\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs",
+                    "nfs"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs/nfs"
+                },
+                "description": "Internal route: one operation on the cluster's NFS state (clients, opens, locks, grace period).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Operation\": \"ReadGrace\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "b3121d5f-6b36-5116-8ba5-8ecc943af37b"
+            },
+            {
+              "name": "Release the server (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () { pm.expect(pm.response.code).to.eql(204); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-nfs"
+                  ],
+                  "query": [
+                    {
+                      "key": "protocol",
+                      "value": "Nfs",
+                      "description": "Nfs or Smb."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-nfs?protocol=Nfs"
+                },
+                "description": "Internal route: releases everything the server holds and forgets it."
+              },
+              "response": [],
+              "id": "a7282b3e-5cd4-5c74-bc6d-492682d2e8bf"
+            },
+            {
+              "name": "Change SMB state with a token that is not current (internal)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 412\", function () { pm.expect(pm.response.code).to.eql(412); });",
+                      "pm.test(\"PreconditionFailed\", function () { pm.expect(pm.response.json().Error).to.eql(\"PreconditionFailed\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "x-pepperx-state-token",
+                    "value": "{{stateToken}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "fs",
+                    "state",
+                    "instances",
+                    "warden-postman-smb",
+                    "smb"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/fs/state/instances/warden-postman-smb/smb"
+                },
+                "description": "Internal route: one operation on the cluster's SMB state of a file. This server is not registered, so the token is refused.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Operation\": \"Read\",\n  \"Container\": \"{{container}}-files\",\n  \"ObjectId\": 1\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "deb28dff-224c-56ef-bd00-3fc103064e56"
+            },
+            {
               "name": "Create an existing name (AlreadyExists)",
               "event": [
                 {

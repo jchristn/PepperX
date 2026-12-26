@@ -15,6 +15,10 @@ All notable changes to PepperX are documented here. The format follows
 - **Migration 25 (file protocol state) adds tables and moves no data**: `fs_state_instances`, `fs_clients`, `fs_opens`,
   `fs_share_reservations`, `fs_locks`, `fs_lock_owners`, `fs_caching_grants`, `fs_smb_files`, `fs_break_requests`, `fs_grace`,
   `fs_reclaims`, and two sequences.
+- **Migration 40 (file protocol state of other servers) adds tables and moves no data**: `fs_state_owners`, `fs_state_sequences`, and
+  a column each on `fs_locks` and `fs_smb_files`.
+- **Upgrade every controller before relying on locks between NFS and SMB.** A controller of an earlier version does not check the
+  other protocol's locks.
 - **Inline and multi-piece content waits for the whole cluster.** Until every live controller reports the `content-forms-1` capability in
   its heartbeat and every storage node runs this version or later, a write that would store inline or multi-piece content is refused with
   `409 ClusterUpgradeRequired` naming the older node (whole-object writes are unaffected). Once they all do, the cluster records the
@@ -84,6 +88,12 @@ All notable changes to PepperX are documented here. The format follows
 - **`NfsHostname` and `NfsProxyProtocolHeaderTimeoutMs` in `PUT /v1.0/admin/settings`** (FP7.7): the address the NFS listeners bind and
   the time a PROXY header may take to arrive, 100 to 60000 ms. Both apply at the next start. The NFS filehandle secret stays off the
   API and is set only with `PEPPERX_NFS_FILE_HANDLE_SECRET`.
+- **NFS and SMB locks and share modes hold against each other** (FP9.8, FP10.6). An NFS or NLM lock and an SMB lock on the same
+  bytes conflict, on any controller, and so do NFSv4 share reservations and SMB share modes.
+- **File protocol state of servers outside the cluster** (FP9.8): the internal routes `/v1.0/fs/state/instances/{instanceId}`
+  (`PUT`, `DELETE`, `POST .../renew`, `.../nfs`, `.../smb`) let Warden keep its NFS and SMB state in the cluster's. Each server has a
+  secret, a token, and a lease, and can change only what it holds. Warden refuses the routes to every tenant principal, and the SDKs
+  do not offer them. New suite `FsStateInstances` (Durable and Memory).
 - **SMB through Warden** (FP10, [docs/WARDEN_SMB.md](docs/WARDEN_SMB.md)). `DataPlane.Smb` serves a tenant's containers as shares
   over SMB 2.0.2 to 3.1.1 (OpenCIFS) in front of the nodes' filesystem API. A caller signs in with an access key and its secret
   key, or a user ID and an SMB password; guests, anonymous sessions, and SMB 1 are refused. Every session is signed, and SMB 3

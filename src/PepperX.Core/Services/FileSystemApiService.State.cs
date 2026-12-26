@@ -70,6 +70,7 @@ namespace PepperX.Core.Services
             if (request == null) throw new ArgumentNullException(nameof(request));
             await ContainerAsync(containerName, token).ConfigureAwait(false);
             RequireClientId(request.ClientId);
+            if (request.Owner != null && request.Owner.StartsWith(RemoteIdentityPrefix, StringComparison.Ordinal)) throw new ArgumentException("Owner cannot start with '" + RemoteIdentityPrefix + "'.");
             if (String.IsNullOrWhiteSpace(request.Protocol)) throw new ArgumentException("Protocol is required, for example Nfs or Smb.");
             int seconds = request.LeaseSeconds ?? _Settings.Files.LockLeaseSeconds;
             if (seconds < Settings.FilesSettings.MinLockLeaseSeconds || seconds > Settings.FilesSettings.MaxLockLeaseSeconds)
@@ -167,6 +168,7 @@ namespace PepperX.Core.Services
         {
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             string[] parts = DecodeId(lockId, 6, "lock");
+            RequireClientId(parts[1]);
             long objectId = ParseLong(parts[0], "lock");
             FsEntry entry = await LocateAsync(container, objectId, token).ConfigureAwait(false);
             FileLockTypeEnum type;
@@ -227,7 +229,7 @@ namespace PepperX.Core.Services
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             string[] parts = DecodeId(openId, 2, "open");
             await LocateAsync(container, ParseLong(parts[0], "open"), token).ConfigureAwait(false);
-            await StateStore.RemoveOpenAsync(parts[1], token).ConfigureAwait(false);
+            await StateStore.RemoveOpenAsync(RequireIssued(parts[1], "open"), token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -302,7 +304,7 @@ namespace PepperX.Core.Services
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             string[] parts = DecodeId(grantId, 2, "grant");
             await LocateAsync(container, ParseLong(parts[0], "grant"), token).ConfigureAwait(false);
-            await StateStore.RemoveDelegationAsync(parts[1], token).ConfigureAwait(false);
+            await StateStore.RemoveDelegationAsync(RequireIssued(parts[1], "grant"), token).ConfigureAwait(false);
         }
 
         #endregion
@@ -375,6 +377,14 @@ namespace PepperX.Core.Services
             if (String.IsNullOrWhiteSpace(clientId) || clientId.Length > _MaxClientIdLength)
                 throw new ArgumentException("ClientId is required, 1 to " + _MaxClientIdLength + " characters.");
             if (clientId.IndexOf(_IdSeparator) >= 0) throw new ArgumentException("ClientId cannot hold control characters.");
+            // Clients of the NFS servers are named instance|client; these routes never speak for one.
+            if (clientId.Contains('|')) throw new ArgumentException("ClientId cannot hold '|'.");
+        }
+
+        // Opens and grants made here have a key of their own; the NFS servers' keys look different and are not theirs to end.
+        private static string RequireIssued(string key, string what)
+        {
+            return Guid.TryParseExact(key, "N", out _) ? key : throw new ArgumentException("The " + what + " ID is not one this node issued.");
         }
 
         private static string EncodeId(params string[] parts)
