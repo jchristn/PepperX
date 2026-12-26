@@ -854,6 +854,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | [Caching](docs/CACHING.md) | The per-container object cache: settings, coherence across controllers, tuning |
 | [Architecture](docs/ARCHITECTURE.md) | The processes, where data lives, and the deployment shapes in diagrams |
 | [Storage](docs/STORAGE.md) | Storage nodes, protection policies, failures and repair, drains, sizing, threat model, key rotation |
+| [Multiprotocol storage layout](docs/MULTIPROTOCOL_STORAGE_LAYOUT.md) | How the data of every protocol is stored, read back, and protected, with the rows and files of each kind of write |
 | [High availability](docs/HIGH_AVAILABILITY.md) | Running controllers behind Switchboard or Warden: balancing, failover, PROXY protocol, single points of failure |
 | [Operations](docs/OPERATIONS.md) | Configuration, scaling, rolling restarts, upgrades, backups, monitoring, troubleshooting, security |
 | [Warden](docs/WARDEN.md), [Warden management API](docs/WARDEN_REST_API.md) | Authentication, tenants, and access control in front of PepperX |

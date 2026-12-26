@@ -6,7 +6,7 @@ namespace PepperX.Core.Helpers
     /// <summary>
     /// The entity tag of content that has no whole-object digest (a piece list): the object ID and the change counter, each
     /// as 16 hexadecimal digits, and <c>-0</c>, so that S3 clients do not take it for an MD5 (design/files/
-    /// MULTIPROTOCOL_STORAGE_LAYOUT.md, "Entity tags"). Thread safe (stateless).
+    /// docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.3, "Entity tag"). Thread safe (stateless).
     /// </summary>
     public static class ContentEtag
     {

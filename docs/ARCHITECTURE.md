@@ -118,6 +118,8 @@ cannot describe (piece lists, inline content, attribute changes, object IDs), so
 The reverse does not work: what is on no storage node any more is lost. How many may fail before that, and what PepperX repairs, is in
 [STORAGE.md](STORAGE.md).
 
+[MULTIPROTOCOL_STORAGE_LAYOUT.md](MULTIPROTOCOL_STORAGE_LAYOUT.md) follows single writes and reads of every protocol down to their rows and files.
+
 ## Deployment modes
 
 Four compose files are deployments, and a fifth (`compose.test.yaml`) only runs databases for the test suites. In the

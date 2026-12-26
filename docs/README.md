@@ -5,6 +5,7 @@
 | **Running PepperX** | |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The processes, where data lives, the deployment shapes in diagrams, and what happens on a write and a read |
 | [STORAGE.md](STORAGE.md) | How objects are stored and protected: storage nodes, protection policies, failures, drains, repair, sizing, threat model, key rotation |
+| [MULTIPROTOCOL_STORAGE_LAYOUT.md](MULTIPROTOCOL_STORAGE_LAYOUT.md) | How the data of every protocol is stored, read back, and protected: walkthroughs with the rows and files of each kind of write, and a worked example |
 | [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md) | Controllers behind Switchboard: topology, how each protocol is balanced, failover, PROXY protocol, single points of failure, validation |
 | [OPERATIONS.md](OPERATIONS.md) | Deployment shapes, configuration and environment variables, health, scaling, rolling restarts, upgrades, converting the storage of earlier versions, backups, monitoring, troubleshooting, security |
 | [CACHING.md](CACHING.md) | The per-container object cache: what is cached, settings, coherence across controllers, tuning |

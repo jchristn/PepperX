@@ -1005,6 +1005,7 @@ stopped, and the old files stay until you delete them. [OPERATIONS.md](OPERATION
 ## See also
 
 - [REST_API.md](REST_API.md#storage): every storage route of a controller
+- [MULTIPROTOCOL_STORAGE_LAYOUT.md](MULTIPROTOCOL_STORAGE_LAYOUT.md): what each protocol's writes and reads do to rows and files, step by step
 - [STORAGE_NODE_API.md](STORAGE_NODE_API.md): the internal API of a storage node
 - [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md): controllers behind a load balancer
 - [TELEMETRY.md](TELEMETRY.md): metrics, dashboards, and alerts

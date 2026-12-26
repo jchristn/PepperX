@@ -92,6 +92,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **How every protocol's data is stored, read back, and protected** (FP26): `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` follows each kind of
+  write to its rows, pieces, manifest records, and shard files, with a worked example and what happens in each failure. The walkthroughs
+  can be repeated against a running node with `tests/files/storage-layout/run.sh`, which checks every fact.
 - **Snapshots over NFS and SMB** (FP25), on a node and through Warden, in Durable and Memory mode:
   - NFS: every folder has a hidden, read-only `.snapshot/{name}/` ([docs/NFS.md](docs/NFS.md#snapshots)).
   - SMB: snapshots are previous versions, listed on request and opened with `@GMT-YYYY.MM.DD-HH.MM.SS` in the path. Opening one from
@@ -738,7 +741,7 @@ All notable changes to PepperX are documented here. The format follows
   and caching-grant state across controllers in PostgreSQL with a recall, and the Warden NFS and SMB path (identity, authorization,
   tenant mapping) with one write end to end.
 - **Folder renames** (FP3.10): `docs/STORAGE.md` (rename jobs, settings, metrics, catch-up and its cost, manifest rename records),
-  `docs/ARCHITECTURE.md` (the rename job design and its sequence), `design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md` (stored keys under a
+  `docs/ARCHITECTURE.md` (the rename job design and its sequence), `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` (stored keys under a
   moved folder), `docs/REST_API.md`, `docs/WEBSOCKETS_API.md`, `docs/MCP_API.md`, `docs/RESP_API.md`, and `docs/TELEMETRY.md`.
 - **Background jobs** (F27): a new `docs/JOBS.md` (the job model, how jobs run, recover, retry, and are fenced, the kinds, schedules and
   cron expressions, liveness loops, settings, metrics, and the work not yet moved onto the framework), and the job framework in

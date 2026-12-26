@@ -1,7 +1,7 @@
 # File protocols: target architecture
 
 Target block diagrams for every deployment mode the file protocols plan changes ([FILE_PROTOCOLS_PLAN.md](../../FILE_PROTOCOLS_PLAN.md),
-FP24.2), and diagrams of the storage model, the partial write, lock state, and the Warden path (FP24.3), drawn from the plan as merged (decisions F1 to F23), [MULTIPROTOCOL_STORAGE_LAYOUT.md](MULTIPROTOCOL_STORAGE_LAYOUT.md),
+FP24.2), and diagrams of the storage model, the partial write, lock state, and the Warden path (FP24.3), drawn from the plan as merged (decisions F1 to F23), [MULTIPROTOCOL_STORAGE_LAYOUT.md](../../docs/MULTIPROTOCOL_STORAGE_LAYOUT.md),
 [UX.md](UX.md), and [DX.md](DX.md).
 
 **Nothing in this file is built yet unless it says so.** The diagrams of what runs today are in
@@ -409,7 +409,7 @@ is acknowledged only after its manifest record is on the storage nodes (F21).
 
 ## A partial write through the write-back buffer
 
-Built by FP2 (MULTIPROTOCOL_STORAGE_LAYOUT.md 4.13 and 6.5). An NFS client on controller A appends to `build/out.log` (object 3002, one
+Built by FP2 (docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.13 and 6.5). An NFS client on controller A appends to `build/out.log` (object 3002, one
 extent `ext_o`) in three `UNSTABLE` writes and commits. Nothing reaches PostgreSQL or the storage nodes until the commit.
 
 ```mermaid

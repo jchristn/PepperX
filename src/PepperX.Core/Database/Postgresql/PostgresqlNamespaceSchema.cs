@@ -79,7 +79,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             List<string> statements = new List<string>
             {
-                // design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.7. A marker is a flag rather than a kind, because the keys 'a' and
+                // docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.7. A marker is a flag rather than a kind, because the keys 'a' and
                 // 'a/' are different S3 keys and each can have a version history under the same name.
                 @"CREATE SEQUENCE IF NOT EXISTS entry_id_seq;",
                 @"CREATE TABLE IF NOT EXISTS entries (

@@ -568,7 +568,7 @@ namespace PepperX.Core.Database.Postgresql
             };
         }
 
-        // FILE_PROTOCOLS_PLAN.md FP1.1 and design/files/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.2 to 4.15. Every statement is idempotent.
+        // FILE_PROTOCOLS_PLAN.md FP1.1 and docs/MULTIPROTOCOL_STORAGE_LAYOUT.md 4.2 to 4.15. Every statement is idempotent.
         private static List<string> UnifiedStorageModel()
         {
             return new List<string>
