@@ -95,7 +95,7 @@ namespace PepperX.Core.Services
             foreach (FsEntry entry in page.Objects)
             {
                 NfsObjectRecord record = await RecordOfAsync(container, entry, token).ConfigureAwait(false);
-                batch.Entries.Add(new NfsObjectRecord(record.Entry, record.Row, CursorOf(entry), record.RootAttributes));
+                batch.Entries.Add(new NfsObjectRecord(record.Entry, record.Row, CursorOf(entry), record.RootAttributes, record.Mark));
             }
             batch.More = !page.EndOfResults && !String.IsNullOrEmpty(page.ContinuationToken) && page.Objects.Count > 0;
             return batch;
@@ -138,6 +138,7 @@ namespace PepperX.Core.Services
 
         private async Task<NfsObjectRecord> RecordOfAsync(Container container, FsEntry entry, CancellationToken token)
         {
+            long mark = _Data.CommitMark();
             Extent? row = null;
             if (entry.ObjectId > 0 && entry.Path.Length > 0)
             {
@@ -146,7 +147,7 @@ namespace PepperX.Core.Services
             }
             // The container's root has no row, nor has a folder that exists only while names are under it: theirs are kept apart.
             FsRootAttributes? root = row == null ? await FolderAttributesAsync(container, entry, token).ConfigureAwait(false) : null;
-            return new NfsObjectRecord(entry, row, CursorOf(entry), root);
+            return new NfsObjectRecord(entry, row, CursorOf(entry), root, mark);
         }
 
         #endregion

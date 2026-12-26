@@ -16,6 +16,8 @@ filesystem API, `/v1.0/containers/{container}/fs`. No kernel mount is involved: 
 
 ## How to run
 
+`tests/files/run.sh pjdfstest` starts a node for each mode, runs the suite, and removes the node. For a node of your own:
+
 1. Start a PepperX node with the REST API reachable from containers and no authentication (the default), in Memory
    or Durable mode. For example, from an empty working directory:
    `PEPPERX_MODE=Memory PEPPERX_REST_PORT=8000 dotnet PepperX.Server.dll`.
@@ -31,7 +33,7 @@ tests\files\pjdfstest\run.bat --url http://host.docker.internal:8000 --label Mem
 
 Options: `--dirs "mkdir rename"` limits the directories, `--jobs N` runs N test files at once (default 4; 6 was used
 for the numbers below), `--timeout S` bounds each file, `--image` and `--name` set the image tag and container name,
-and `--special-as-file` makes regular files instead of special files, for an older node. A full run takes about 2.5 minutes. Each run creates
+`--network NET` joins a Docker network, and `--special-as-file` makes regular files instead of special files, for an older node. A full run takes about 2.5 minutes. Each run creates
 a new PepperX container named `pjdfs-<time>-<pid>` and leaves it in place for inspection.
 
 The results directory gets `summary.txt` (the table below), `results.tsv`, `failures.tsv`, and `tap/<dir>_<file>.tap`.

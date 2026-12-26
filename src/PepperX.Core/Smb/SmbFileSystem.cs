@@ -73,6 +73,8 @@ namespace PepperX.Core.Smb
         // A component of 255 UTF-16 units, as NTFS allows; PepperX keys are longer, so this is the tighter limit.
         private const int _MaxComponentLength = 255;
         private const int _MaxDirectoryPage = 1000;
+        // How often a row is read again because its file was committed meanwhile.
+        private const int _MaxReadsAgain = 4;
         private const string _FileSystemName = "NTFS";
         private const long _MaxReportedAllocation = 1L << 62;
         private const string _InterimSuffix = ".smbcase";
@@ -162,9 +164,10 @@ namespace PepperX.Core.Smb
                 VersionLookup? version = await VersionOfAsync(path, cancellationToken).ConfigureAwait(false);
                 if (version != null) return version.Handle == null ? null : InformationOf(version.Handle.Folder.Snapshot, version.Handle.Node);
                 string target = await ContainerPathAsync(path, false, cancellationToken).ConfigureAwait(false);
+                long mark = _Frontend.Data.CommitMark();
                 FileObject? found = await TryResolveAsync(target, cancellationToken).ConfigureAwait(false);
                 if (found == null) return null;
-                return await InformationOfAsync(found, cancellationToken).ConfigureAwait(false);
+                return await InformationOfAsync(found, mark, cancellationToken).ConfigureAwait(false);
             }, cancellationToken);
         }
 
@@ -270,8 +273,9 @@ namespace PepperX.Core.Smb
             SmbFileHandle smb = HandleOf(handle);
             return RunAsync("QUERY_INFO", 0, async () =>
             {
+                long mark = _Frontend.Data.CommitMark();
                 FileObject current = await _Frontend.FileSystem.ReadObjectAsync(_ContainerName, smb.ObjectId, cancellationToken).ConfigureAwait(false);
-                return await InformationOfAsync(current, cancellationToken).ConfigureAwait(false);
+                return await InformationOfAsync(current, mark, cancellationToken).ConfigureAwait(false);
             }, cancellationToken);
         }
 
@@ -361,13 +365,14 @@ namespace PepperX.Core.Smb
                     MaxResults = Math.Clamp(request.MaximumEntries, 1, _MaxDirectoryPage),
                     ContinuationToken = request.ResumeToken
                 };
+                long mark = _Frontend.Data.CommitMark();
                 EnumerationResult<FileEntry> page = await _Frontend.FileSystem.ListEntriesAsync(_ContainerName, smb.ObjectId, query, cancellationToken).ConfigureAwait(false);
                 List<OpenCifsDirectoryEntry> entries = new List<OpenCifsDirectoryEntry>(page.Objects.Count);
                 foreach (FileEntry entry in page.Objects)
                 {
                     // A name that is not text (its bytes are not UTF-8) has no SMB spelling.
                     if (entry.NameBase64 != null || entry.Name.Length == 0) continue;
-                    entries.Add(new OpenCifsDirectoryEntry(entry.Name, await InformationOfAsync(entry, cancellationToken).ConfigureAwait(false)));
+                    entries.Add(new OpenCifsDirectoryEntry(entry.Name, await InformationOfAsync(entry, mark, cancellationToken).ConfigureAwait(false)));
                 }
                 return new OpenCifsDirectoryPage(entries, page.EndOfResults ? null : page.ContinuationToken);
             }, cancellationToken);

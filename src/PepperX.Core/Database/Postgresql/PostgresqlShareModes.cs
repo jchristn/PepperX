@@ -47,7 +47,7 @@ namespace PepperX.Core.Database.Postgresql
             "LEFT JOIN fs_state_instances i ON i.protocol = s.protocol AND i.instance_id = s.instance_id " +
             "LEFT JOIN fs_clients c ON s.protocol = 'Nfs' AND c.client_key = o.client_key " +
             "WHERE s.container_id = @scid AND s.object_id = {0} AND (s.deny_read OR s.deny_write OR s.deny_delete) AND {1} AND COALESCE(o.client_key, '') <> @sclient " +
-            "AND CASE WHEN s.protocol = 'Nfs' THEN c.expires_utc IS NULL OR c.expires_utc > now() OR (i.expires_utc <= now() AND c.expires_utc > i.expires_utc) " +
+            "AND CASE WHEN s.protocol = 'Nfs' THEN c.expires_utc IS NULL OR c.expires_utc > now() OR " + FileStateSql.HeldByInstance + " " +
             "ELSE i.expires_utc > now() AND (s.access_read OR s.access_write OR s.access_delete) END LIMIT 1";
 
         private static readonly string[] _DenyColumns = new string[] { "s.deny_read", "s.deny_write", "s.deny_delete" };

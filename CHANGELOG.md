@@ -568,6 +568,29 @@ All notable changes to PepperX are documented here. The format follows
 - **Memory mode: `pepperx.files.reclaims_pending` reports the locks held for reclaim** (FP19).
 - **Memory mode: the SMB gauges for opens, locks, and oplocks read their real values** (FP19), and delete marks an SMB server left behind
   when it stopped in the middle of a delete are removed after a minute, as in Durable mode.
+- **NFS grace starts when a node's lease lapses** (FP16), within a third of the lease, not at the next pass of the janitor, which
+  could take a minute more. Clients that move to another node find the grace period begun.
+- **NFSv3 locks of a dead node were released early** (FP16) when every NFSv4.1 client had finished reclaiming: the grace period
+  ended although lock manager clients still had locks to reclaim.
+- **The locks of an NFSv4 client could be lost with its node** (FP16) when the client's lease ended a little before the dead
+  node's: another client could take them before the grace period began. A client that was live at its node's last lease renewal
+  now keeps its state until the node renews again or its state goes to a grace period.
+- **A refused lock is a refused lock on Linux NFSv4.1 clients** (FP16), not `EIO`, when an NFSv4.1 client of another node holds it,
+  or an NFSv3 client with a host name longer than about 14 characters. The Linux client takes at most 20 bytes for the name of the
+  holder, so refusals now carry no more.
+- **Creating a folder or a symbolic link whose name is taken, over NFSv4.0,** (FP16) is `NFS4ERR_EXIST`, not `NFS4ERR_IO`, so
+  `mkdir` says "File exists" and not "Input/output error". A hard link to a symbolic link is `NFS4ERR_NOTSUPP`, not
+  `NFS4ERR_IO`.
+- **A Linux SMB client could read zeros from a small file it had just written** (FP16), in Durable mode, until its cache went: the
+  stored bytes were right. A folder listing, an open, or a query that ran while a CLOSE committed the file gave the size from before
+  the writes (0 for a new file). They now give the size with the writes.
+- **An NFS client could be told the size from before its writes** (FP16, 0 for a new file) when two requests asked for a file at the
+  moment it was committed. Both now answer with the writes.
+- **The last write time SMB shows before a commit is the one it shows after it** (FP16). It had 100 nanosecond digits that PostgreSQL
+  does not keep, so on Linux nodes it changed at the commit and clients dropped what they had cached.
+- **A file removed or replaced by a rename while an NFSv4 client holds it open** (FP16) stays readable and writable by its handle
+  until the last close, when a client of the same node removes it. Until now every request, `CLOSE` included, got
+  `NFS4ERR_STALE`.
 - **NFS locks after a lapsed lease**: a controller that could not renew its NFS lease in time never registered again. After the
   grace period another controller could grant a lock that a client of the first one still held. The controller now starts its NFS
   listeners again and registers, so its clients reclaim their locks in the grace period, as after a restart.
@@ -683,6 +706,13 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Documentation
 
+- **One command runs any file protocol harness** (FP16): `tests/files/run.sh HARNESS` builds the images, starts the nodes in
+  Durable and Memory mode, runs, and removes everything. New are pynfs for NFSv4.0, 4.1, and 4.2 (`tests/files/pynfs`) and node
+  failover with real NFS and SMB clients (`tests/files/failover`); `linux-nfs` also runs `fio` and builds from a git clone, and
+  `smb` adds Python `smbprotocol`. Lists in the repository give a reason for every expected failure, and a listed test that
+  passes fails the run. `tests/files/MANUAL.md` is the checklist for Windows and macOS.
+- **What to do when a node dies** (FP16): `docs/NFS.md` and `docs/SMB.md` say when to move clients to another node, which locks
+  survive, and that NFSv3 locks do not.
 - **`docs/TELEMETRY.md`** has a section on NFS and SMB (metrics, spans, write amplification, and which numbers of the protocol
   libraries to trust), and `docs/WARDEN_NFS.md` one on audit, history, and telemetry (FP14).
 - **`docs/NFS.md`**: enabling NFS, exports, mounting v3 and v4 (with and without rpcbind), squash and mode bits, COMMIT, locks and

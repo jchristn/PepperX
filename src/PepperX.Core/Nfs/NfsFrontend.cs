@@ -143,6 +143,7 @@ namespace PepperX.Core.Nfs
         /// <param name="nodeId">This node's ID, the NFS state instance ID.</param>
         /// <param name="recorder">Analytics recorder, or null.</param>
         /// <param name="logging">Logging, or null.</param>
+        /// <param name="handles">Open handles, which keep a file removed while open, or null.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The running frontend.</returns>
         public static async Task<NfsFrontend> StartAsync(
@@ -155,12 +156,13 @@ namespace PepperX.Core.Nfs
             string nodeId,
             NfsRequestRecorder? recorder,
             LoggingModule? logging,
+            FsHandleService? handles = null,
             CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentNullException.ThrowIfNull(fileState);
             byte[] secret = await FileHandleSecretAsync(settings, db, token).ConfigureAwait(false);
-            PepperXNfsFileSystem fileSystem = new PepperXNfsFileSystem(files, data, exports, settings, secret, logging) { Recorder = recorder };
+            PepperXNfsFileSystem fileSystem = new PepperXNfsFileSystem(files, data, exports, settings, secret, logging, handles) { Recorder = recorder };
             NfsFrontend frontend = new NfsFrontend(fileSystem, settings, fileState, data, nodeId, logging);
             try
             {

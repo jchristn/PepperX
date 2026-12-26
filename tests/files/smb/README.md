@@ -10,6 +10,9 @@ This directory checks the PepperX SMB listener (FILE_PROTOCOLS_PLAN.md FP8.5; Op
 * **smbclient**: `ls`, `put`, `get`, `mkdir`, `rename` (also case-only), `rm`, `rmdir`, a refused named stream, with the
   default dialect, `-m SMB2_02`, `-m SMB2` (2.1), and `-m SMB3` (3.1.1); then guest access to a `GuestAccess ReadOnly`
   share (listing and reading work, writing is refused, the user share and anonymous sessions are refused).
+* **python**: [smbprotocol](https://github.com/jborean93/smbprotocol) 1.18.0, a client that shares no code with Samba or the
+  kernel, at 2.0.2, 2.1 (signed), 3.0, 3.0.2, and 3.1.1 (encrypted): files, a listing, rename, share modes, byte-range locks
+  between two connections, delete on close.
 * **pjdfstest**: the classic pjdfstest suite (the commit `tests/files/pjdfstest` uses) as root in a folder of the
   kernel mount, for the directories that apply to SMB.
 * **cross**: one container through two protocols: what is written over the mount is what `GET
@@ -18,16 +21,19 @@ This directory checks the PepperX SMB listener (FILE_PROTOCOLS_PLAN.md FP8.5; Op
 
 | File | What it is |
 |---|---|
-| `Dockerfile` | Debian bookworm-slim with samba-testsuite (smbtorture), smbclient, cifs-utils, and pjdfstest built from the pinned, checksum-verified source |
+| `Dockerfile` | Debian bookworm-slim with samba-testsuite (smbtorture), smbclient, cifs-utils, smbprotocol, and pjdfstest built from the pinned, checksum-verified source |
 | `inside/run-inside.sh` | Container entry point: creates the PepperX containers, account, and shares over REST, runs the parts, removes what it created, summarizes |
 | `inside/torture.py` | Runs smbtorture suites under a timeout; a hung suite is resumed one subtest at a time |
 | `inside/mount.sh`, `inside/smbclient.sh`, `inside/cross.sh`, `inside/pjdfstest.sh` | The other parts |
+| `inside/pyclient.py` | The python part |
 | `inside/common.sh` | Shared helpers (result rows, checks, REST calls) |
 | `inside/summarize.py` | Compares every result with `expected-failures.txt`; writes `summary.txt`, `results.tsv`, `unexpected.tsv` |
 | `run.sh`, `run.bat` | Build the image and run it (`docker run --rm --privileged`, so the container is removed when it exits) |
 | `expected-failures.txt` | Every expected failure with a one-line reason |
 
 ## How to run
+
+`tests/files/run.sh smb` starts a node for each mode, runs everything, and removes the node. For a node of your own:
 
 1. Start PepperX with SMB on and reachable from containers (`Smb.Enabled` true, `Smb.Hostname` `*`, a free
    `Smb.Port`), and the REST API without authentication. For example, from an empty working directory:
@@ -43,11 +49,11 @@ tests/files/smb/run.sh --url http://host.docker.internal:8000 --smb-port 4450 --
 tests\files\smb\run.bat --url http://host.docker.internal:8000 --smb-port 4450 --label Memory --results %TEMP%\smb-memory
 ```
 
-`--parts torture,mount,smbclient,pjdfstest,cross` picks parts (default all), `--suites "smb2.lock smb2.lease"` picks
+`--network NET` joins a Docker network, for a node in a container there. `--parts torture,mount,smbclient,python,pjdfstest,cross` picks parts (default all), `--suites "smb2.lock smb2.lease"` picks
 smbtorture suites, `--torture-dialect SMB2_10` pins smbtorture to one dialect (`--torture-options` adds raw arguments),
 `--mount-versions "3.0 3.1.1"` and `--mount-options seal` change the mounts, `--pjd-dirs` and `--jobs` control pjdfstest,
 `--torture-timeout S` bounds each smbtorture suite (default 600 seconds; on a Durable controller with PostgreSQL in Docker
-Desktop `smb2.dir` takes about 570 seconds and `smb2.maxfid` needs more than 600, so use 1800 there), `--keep` leaves the PepperX objects in place, and `--image`
+Desktop `smb2.dir` takes about 570 seconds, so use 1800 there; `smb2.maxfid` always gets 3600), `--keep` leaves the PepperX objects in place, and `--image`
 and `--name` set the image tag and container name. Give the run label `Memory`, `Durable`, or `Encrypted` (a server
 with `Smb.AllowGuest` false, so signing and SMB 3 encryption are required): expected failures can be specific to one
 label. A full run takes about 15 minutes against Memory mode and about 50 against Durable mode.
@@ -62,26 +68,25 @@ deletes the shares, the account, and the containers (`force=true`), whether the 
 The results directory gets `summary.txt` (pass, skip, expected, and unexpected counts per part and per group),
 `results.tsv` (every result with its outcome and whether it was expected), `unexpected.tsv`, `torture/<suite>.log`
 (raw smbtorture output), and `pjdfstest/tap/<dir>_<file>.tap`. The exit status is 0 when every failure is expected,
-1 when one is not, 2 on bad arguments, and 3 when docker or the server cannot be used. A listed failure that now
-passes is shown under "Listed as expected failures but passed" (not an error; remove the line).
+1 when one is not or a listed one passes (remove its line then), 2 on bad arguments, and 3 when docker or the server cannot
+be used. A line whose pattern has a `*`, or whose reason says "intermittent", may pass.
 
 ## Results
 
-Measured on 2026-12-25 against PepperX 0.7.0 development (branch `fp/fp8`, OpenCIFS.Server 0.3.1), Docker Desktop on
+Measured on 2026-12-26 against PepperX 0.7.0 development (OpenCIFS.Server 0.3.1), Docker Desktop on
 macOS (linuxkit kernel 7.0.14), Memory mode and Durable mode (PostgreSQL 17 in Docker, one in-process storage node),
 `Smb.AllowGuest` true. Counts are results: smbtorture subtests, mount and smbclient checks, pjdfstest test points.
 
 | Part | Memory: pass / skip / expected / unexpected | Durable: pass / skip / expected / unexpected |
 |---|---|---|
-| smbtorture (27 suites) | 236 / 90 / 159 / 0 | 224 / 90 / 172 / 0 |
+| smbtorture (28 suites) | 242 / 90 / 154 / 0 | 241 / 90 / 155 / 0 |
 | mount.cifs (2.1, 3.0, 3.0.2, 3.1.1, case checks) | 126 / 0 / 5 / 0 | 126 / 0 / 5 / 0 |
 | smbclient (2.0.2, 2.1, 3.1.1, guest) | 80 / 0 / 0 / 0 | 80 / 0 / 0 / 0 |
-| pjdfstest over the mount (8 directories) | 2257 / 0 / 3935 / 0 | 2257 / 0 / 3935 / 0 |
+| Python smbprotocol (2.0.2, 2.1, 3.0, 3.0.2, 3.1.1) | 50 / 0 / 0 / 0 | 50 / 0 / 0 / 0 |
+| pjdfstest over the mount (8 directories) | 2267 / 0 / 3925 / 0 | 2267 / 0 / 3925 / 0 |
 | cross-protocol (mount and REST) | 27 / 0 / 0 / 0 | 27 / 0 / 0 / 0 |
 
-The Memory row is one full run that exited 0. The Durable smbtorture and pjdfstest counts come from one full run
-(about 75 minutes) summarized against this list; mount, smbclient, and cross were run again with the final scripts
-(exit 0). Almost all pjdfstest failures are the absence of POSIX modes, owners, links, and special files over SMB
+Each column is one full run that exited 0. Almost all pjdfstest failures are the absence of POSIX modes, owners, links, and special files over SMB
 without POSIX extensions; the pjdfstest lines in `expected-failures.txt` name the cause for each range.
 
 smbtorture per suite (Memory; Durable matches unless noted), pass / fail (all expected) / skip:
@@ -92,19 +97,20 @@ smbtorture per suite (Memory; Durable matches unless noted), pass / fail (all ex
 | `smb2.compound_async` | 2 | 0 | 0 |  |
 | `smb2.compound_find` | 2 | 1 | 0 |  |
 | `smb2.connect` | 1 | 0 | 0 |  |
-| `smb2.create` | 8 | 8 | 0 | 7 / 9 / 0 |
-| `smb2.credits` | 0 | 3 | 0 |  |
+| `smb2.create` | 9 | 7 | 0 |  |
+| `smb2.credits` | 3 | 0 | 0 |  |
 | `smb2.delete-on-close-perms` | 2 | 7 | 0 |  |
 | `smb2.dir` | 5 | 2 | 1 |  |
 | `smb2.dosmode` | 0 | 1 | 0 |  |
-| `smb2.durable-open` | 20 | 3 | 0 | 13 / 10 / 0 |
-| `smb2.durable-v2-open` | 12 | 3 | 0 | 11 / 4 / 0 |
+| `smb2.durable-open` | 21 | 2 | 0 |  |
+| `smb2.durable-v2-open` | 12 | 3 | 0 |  |
 | `smb2.getinfo` | 1 | 7 | 0 |  |
 | `smb2.ioctl` | 23 | 6 | 44 |  |
 | `smb2.lease` | 31 | 5 | 3 | 30 / 6 / 3 |
-| `smb2.lock` | 21 | 1 | 3 | 20 / 2 / 3 |
-| `smb2.maxfid` | 1 | 0 | 0 | 0 / 2 / 0 |
+| `smb2.lock` | 21 | 1 | 3 |  |
+| `smb2.maxfid` | 1 | 0 | 0 |  |
 | `smb2.notify` | 20 | 3 | 0 |  |
+| `smb2.notify-inotify` | 0 | 1 | 0 |  |
 | `smb2.oplock` | 38 | 4 | 0 |  |
 | `smb2.read` | 3 | 1 | 1 |  |
 | `smb2.rename` | 11 | 0 | 0 |  |
@@ -114,10 +120,10 @@ smbtorture per suite (Memory; Durable matches unless noted), pass / fail (all ex
 | `smb2.setinfo` | 0 | 1 | 0 |  |
 | `smb2.sharemode` | 3 | 0 | 0 |  |
 | `smb2.streams` | 0 | 13 | 1 |  |
-| `smb2.timestamps` | 3 | 12 | 0 |  |
+| `smb2.timestamps` | 4 | 11 | 0 |  |
 
 The Durable-only failures are listed under "Durable runs only" in `expected-failures.txt` and in Findings 10-12
-(`smb2.create.mkdir-dup` is the intermittent race of Finding 4; `smb2.maxfid` ran out of time).
+(`smb2.maxfid` passes there in about 22 minutes).
 
 An `Encrypted` run (Memory, `Smb.AllowGuest` false: signing required, SMB 3 sessions encrypted) of the mount,
 smbclient, and cross parts and seven smbtorture suites (connect, read, rw, lock, durable-open, session, compound)
@@ -203,7 +209,15 @@ Behavior that looks like a PepperX (or OpenCIFS library) defect, with the eviden
    the PostgreSQL store built new lock objects on each read, so nothing was removed.
 12. **Explained: `smb2.lease.rename_wait` in Durable mode.** The server accepts the acknowledgement of a break that a rename
    waits for. The test copies the lease key before the break notification has arrived when the server is slow, and then
-   acknowledges a zero key. With the latency of Finding 9 reduced it passes; on a much slower database it could fail again.
+   acknowledges a zero key. A capture of FP16 shows the break 1 ms after the answer the test waited for, and the zero key. With a faster
+   database it passes, so it is listed as intermittent.
+13. **Explained: `smb2.notify-inotify`** fails in both modes. It renames a folder while its own handle on the parent folder has
+   DELETE access and expects that to work, as smbd lets it. Windows answers STATUS_SHARING_VIOLATION, which
+   `smb2.rename.share_delete_and_delete_access` expects and PepperX passes. The notification itself is not reached.
+14. **Fixed: zeros in a file just written, in Durable mode.** The mount part's compare before a remount read small files as zeros,
+   in about 4 of 10 copies of a folder. The Linux client had sent the right bytes, and no READ: a folder listing had given size 0
+   for a file whose CLOSE was committing, and the client believed it. After the fix 65 copies had none (`SizeDuringClose` in
+   `SmbNodeSuite`).
 
 ## Notes
 

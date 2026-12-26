@@ -5,12 +5,15 @@
 # shim in this directory, inside a Linux container.
 #
 # Usage:
-#   run.sh [--url URL] [--dirs "chmod chown ..."] [--jobs N] [--timeout S]
+#   run.sh [--url URL] [--network NET] [--dirs "chmod chown ..."] [--jobs N]
+#          [--timeout S]
 #          [--results DIR] [--label TEXT] [--image TAG] [--name NAME]
 #
 # Arguments (all optional):
 #   --url URL       PepperX REST base URL as the container sees it.
 #                   Default: http://host.docker.internal:8000
+#   --network NET   Docker network to join (for a node running in a container
+#                   there; --url then names that container).
 #   --dirs LIST     pjdfstest test directories. Default: chmod chown ftruncate
 #                   granular link mkdir mkfifo mknod open rename rmdir symlink
 #                   truncate unlink utimensat
@@ -35,6 +38,7 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 URL="http://host.docker.internal:8000"
+NETWORK=""
 DIRS="chmod chown ftruncate granular link mkdir mkfifo mknod open rename rmdir symlink truncate unlink utimensat"
 JOBS=4
 TIMEOUT=900
@@ -44,10 +48,11 @@ IMAGE="px-pjdfstest:local"
 NAME="px-pjdfstest-$$"
 SPECIAL=0
 
-usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --url)     URL="${2%/}"; shift 2 ;;
+    --network) NETWORK="$2"; shift 2 ;;
     --dirs)    DIRS="$2"; shift 2 ;;
     --jobs)    JOBS="$2"; shift 2 ;;
     --timeout) TIMEOUT="$2"; shift 2 ;;
@@ -67,10 +72,13 @@ RESULTS="$(cd "${RESULTS}" && pwd)"
 
 docker build -q -t "${IMAGE}" "${HERE}" >/dev/null || { echo "image build failed"; exit 3; }
 
+NET_ARGS="--add-host host.docker.internal:host-gateway"
+[ -n "${NETWORK}" ] && NET_ARGS="--network ${NETWORK}"
+
 # --tmpfs gives the mount a known filesystem type (pjdfstest's conf reads it
 # with df); the directory holds only the shim's local mirror of folders.
-docker run --rm --name "${NAME}" \
-  --add-host host.docker.internal:host-gateway \
+# shellcheck disable=SC2086
+docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 --name "${NAME}" ${NET_ARGS} \
   --tmpfs /mnt/px:rw,exec,mode=0755 \
   -e PX_URL="${URL}" -e PJD_DIRS="${DIRS}" -e PJD_JOBS="${JOBS}" \
   -e PJD_TIMEOUT="${TIMEOUT}" -e PJD_LABEL="${LABEL}" \

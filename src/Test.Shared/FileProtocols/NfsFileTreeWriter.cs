@@ -209,7 +209,7 @@ namespace Test.Shared.FileProtocols
                     _Settings.Nfs.LockManagerPort = FreePort();
                     _Settings.Nfs.RpcBindPort = 0;
                     _Frontend = await NfsFrontend.StartAsync(_Settings, null, server.FileSystem!, server.FileData!, server.NfsExports!, server.FileState!,
-                        "nfs-writer-" + Guid.NewGuid().ToString("N"), null, null, token).ConfigureAwait(false);
+                        "nfs-writer-" + Guid.NewGuid().ToString("N"), null, null, server.FileHandles, token).ConfigureAwait(false);
                 }
                 string name = "w" + Guid.NewGuid().ToString("N").Substring(0, 12);
                 NfsExport export = await server.NfsExports!.CreateAsync(new NfsExportRequest

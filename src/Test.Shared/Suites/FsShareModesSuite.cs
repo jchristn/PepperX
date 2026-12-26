@@ -13,6 +13,7 @@ namespace Test.Shared.Suites
     using Amazon.Runtime;
     using Amazon.S3;
     using Amazon.S3.Model;
+    using Npgsql;
     using OpenCIFS.Protocol;
     using OpenCIFS.Server;
     using PepperX.Core;
@@ -40,7 +41,8 @@ namespace Test.Shared.Suites
         /// </summary>
         public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            { "T-FSSHARE-08", "Memory mode has no database to make round trips to" }
+            { "T-FSSHARE-08", "Memory mode has no database to make round trips to" },
+            { "T-FSSHARE-09", "Memory mode has one controller, and its state ends with it: no open is held for a dead one" }
         };
 
         #endregion
@@ -74,7 +76,8 @@ namespace Test.Shared.Suites
                 Case("T-FSSHARE-05", "Opens held for a Warden server's NFS and SMB clients refuse, and their own client is let through", WardenAsync),
                 Case("T-FSSHARE-06", "An open behind another client's delegation refuses", BehindDelegationAsync),
                 Case("T-FSSHARE-07", "An open refuses until it is closed, on its own object only", ClosedAsync),
-                DurableNodePair.Case(SuiteId, "T-FSSHARE-08", "T-FSSHARE-08 Checking share modes adds no round trip", RoundTripsAsync)
+                DurableNodePair.Case(SuiteId, "T-FSSHARE-08", "T-FSSHARE-08 Checking share modes adds no round trip", RoundTripsAsync),
+                Case("T-FSSHARE-09", "An open refuses while its client may only have lost its controller, and no longer", ClientLapsesBeforeNodeAsync)
             });
         }
 
@@ -330,6 +333,37 @@ namespace Test.Shared.Suites
             (await ObjectAsync(fs, HttpMethod.Put, "new", "4", null, ct).ConfigureAwait(false)).Expect(201, "a new file");
             (await CloseAsync(fs, open, ct).ConfigureAwait(false)).Expect(204, "close");
             (await ObjectAsync(fs, HttpMethod.Put, "a2", "x", null, ct).ConfigureAwait(false)).Expect(201, "write after the close");
+        }
+
+        private static async Task ClientLapsesBeforeNodeAsync(FsApiClient fs, RestTestServer server, CancellationToken ct)
+        {
+            // The client renewed last a little before the controller did, and the controller died: as for its locks (FP16), its opens count
+            // until the grace period begins.
+            long id = await NewFileAsync(fs, "f", "1", ct).ConfigureAwait(false);
+            string holder = await ClientAsync(fs, ct).ConfigureAwait(false);
+            await OpenAsync(fs, id, holder, "Read", "Write", ct).ConfigureAwait(false);
+            const string lapse = "WITH c AS (UPDATE fs_clients SET expires_utc = now() - make_interval(secs => @p1) WHERE client_key IN " +
+                "(SELECT o.client_key FROM fs_opens o JOIN fs_share_reservations s ON s.open_id = o.id WHERE s.object_id = @p0) RETURNING instance_id), " +
+                "i AS (UPDATE fs_state_instances i SET expires_utc = now() + make_interval(secs => i.lease_ms / 2000.0) FROM c WHERE i.protocol = 'Nfs' AND i.instance_id = c.instance_id RETURNING 1) " +
+                "SELECT count(*) FROM i;";
+            Check.Equal(1L, await LapseAsync(server, lapse, id, 1.0, ct).ConfigureAwait(false), "the client's lease ends a second ago, the controller's later");
+            (await ObjectAsync(fs, HttpMethod.Put, "f", "x", null, ct).ConfigureAwait(false)).ExpectError(409, _Conflict, "while the controller may be the one that died");
+            await LapseAsync(server, lapse, id, 3600.0, ct).ConfigureAwait(false);
+            (await ObjectAsync(fs, HttpMethod.Put, "f", "x", null, ct).ConfigureAwait(false)).Expect(201, "a client that went silent long before its controller renewed is gone");
+        }
+
+        private static async Task<long> LapseAsync(RestTestServer server, string sql, long objectId, double secondsAgo, CancellationToken ct)
+        {
+            await using (NpgsqlConnection connection = new NpgsqlConnection(server.Settings!.Database.BuildConnectionString()))
+            {
+                await connection.OpenAsync(ct).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(sql, connection))
+                {
+                    cmd.Parameters.AddWithValue("p0", objectId);
+                    cmd.Parameters.AddWithValue("p1", secondsAgo);
+                    return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+                }
+            }
         }
 
         // The same operations with and without the checks, first with nothing open and then with an open of another file in the container.

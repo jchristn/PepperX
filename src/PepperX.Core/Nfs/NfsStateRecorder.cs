@@ -11,7 +11,7 @@ namespace PepperX.Core.Nfs
     /// <summary>
     /// The NFS state store as OpenNFS sees it, recording what never reaches the file system: OPEN, CLOSE, LOCK, LOCKT, and
     /// LOCKU as operations (analytics, metrics, and spans), refused locks and opens, delegation recalls, and reclaims (FP14).
-    /// Every call goes to the store unchanged.
+    /// Every call goes to the store unchanged; only the holder named in a refused lock is shortened (<see cref="NfsLockHolder"/>).
     /// </summary>
     public sealed class NfsStateRecorder : INfsStateStore
     {
@@ -69,7 +69,7 @@ namespace PepperX.Core.Nfs
         /// <inheritdoc />
         public Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            return RunAsync("LOCK", lockRequest?.FileKey, () => _Inner.TryAcquireLockAsync(lockRequest!, scope, now, cancellationToken), result =>
+            return RunAsync("LOCK", lockRequest?.FileKey, async () => NfsLockHolder.Readable(await _Inner.TryAcquireLockAsync(lockRequest!, scope, now, cancellationToken).ConfigureAwait(false)), result =>
             {
                 if (result.Granted) return _Ok;
                 if (result.LimitExceeded) return _TooMany;
@@ -82,7 +82,7 @@ namespace PepperX.Core.Nfs
         public Task<NfsStateLockResult> TestLockAsync(NfsStateLock lockRequest, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
             // A question, not a refusal: a held range is an answer, so it is no conflict.
-            return RunAsync("LOCKT", lockRequest?.FileKey, () => _Inner.TestLockAsync(lockRequest!, scope, now, cancellationToken), _ => _Ok);
+            return RunAsync("LOCKT", lockRequest?.FileKey, async () => NfsLockHolder.Readable(await _Inner.TestLockAsync(lockRequest!, scope, now, cancellationToken).ConfigureAwait(false)), _ => _Ok);
         }
 
         /// <inheritdoc />

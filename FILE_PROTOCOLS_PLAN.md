@@ -95,9 +95,9 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Done on branch (2026-12-25) |
-| FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25; FP4.10 gaps open) |
+| FP4 | Every object protocol on the model: S3, REST, WebSockets, MCP, RESP | FP2, FP3 | L | Done on branch (2026-12-25) |
 | FP5 | Locks, opens, and share modes in PostgreSQL | FP1 | L | Done on branch (2026-12-23) |
-| FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25; FP6.8 gaps open) |
+| FP6 | Node filesystem REST API, OpenAPI, Postman, SDKs | FP2, FP3, FP5, FP21 | L | Done on branch (2026-12-25) |
 | FP7 | NFS on a node | L1, L2, L3, FP6, FP21 | L | Done on branch (2026-12-25) |
 | FP8 | SMB on a node | L4 to L7, FP6, FP21 | L | Done on branch (2026-12-25; FP8.6 library parts open) |
 | FP9 | NFS through Warden | FP7 | L | Done on branch (2026-12-25) |
@@ -107,7 +107,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Done on branch (2026-12-25; FP14.4 durable overhead open) |
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Done on branch (2026-12-25; FP15.5 open) |
-| FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
+| FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Done on branch (2026-12-25; FP16.4 needs people) |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
@@ -118,7 +118,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP24 | Architecture document and block diagrams | FP0 | M | In progress (FP24.1 to FP24.3 and FP24.5 done 2026-12-23; FP24.4 and FP24.6 follow the milestones) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-25; Windows restore needs L14) |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (draft merged 2026-12-23) |
-| FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25; FP27.8 gap open) |
+| FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25) |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
 node). M3: L10, L11, FP9, FP10 (Warden). M4: FP15 to FP18. Each milestone ships alone behind its own enable flag,
@@ -978,7 +978,7 @@ Log:
 
 ### FP4. Every object protocol on the model
 
-Status: Done on branch (merged 2026-12-25; FP4.10 open) · Depends on: FP2, FP3 · Size: L
+Status: Done on branch (merged 2026-12-25) · Depends on: FP2, FP3 · Size: L
 
 - [x] FP4.1 S3, REST, WebSocket, and MCP reads and writes through the content abstraction, with attributes exposed.
 - [x] FP4.2 S3 and REST listings over the entry tree (FP3.7) with the contract unchanged; S3 `InvalidObjectName` for
@@ -999,7 +999,7 @@ Status: Done on branch (merged 2026-12-25; FP4.10 open) · Depends on: FP2, FP3 
       snapshot restores, rollbacks, and clones carry every name of a hard-linked object; write responses carry
       `FileAttributes`; the Warden dashboard object view shows attributes; events carry the current name during an
       asynchronous rename (with FP3.10).
-- [ ] FP4.10 FP4 gaps: a rebuild from storage restores every name of a hard-linked file (today only one, so the other names
+- [x] FP4.10 FP4 gaps: a rebuild from storage restores every name of a hard-linked file (today only one, so the other names
       are lost after losing the database); a snapshot rollback publishes a Deleted event for a hard link name it removes.
 
 Acceptance: the S3 client matrix passes unchanged; a file written over NFS (after FP7) is listed and read over S3 at
@@ -1015,6 +1015,12 @@ Log:
   passed, 66 skipped, 3 failed (two fixed, `T-CDEL-11` fails on the base too).
 - 2026-12-25: FP4.9 merged (fp/fpgaps), migration 38. After the merge with FP12: 599 server cases passed and 25 skipped on macOS,
   45 passed and 4 skipped in Linux; the SDK tests pass.
+- 2026-12-25: FP4.10 merged (fp/fpgaps2), migration 43. A new `Links` manifest record holds every name of a hard-linked file, and the
+  migration queues one for each that exists; manifests from before it restore one name. Found and fixed on the way: a checkpoint
+  dropped the rename of a file stored whole, swapped names were rebuilt wrongly, segment numbers restarted at 1 after a rebuild,
+  and a value restored from a backup and then renamed could be lost in a rebuild. Checkpoints grow after large folder renames,
+  since every renamed object stored whole is in them.
+- 2026-12-25: `BackupRebuild` T-BKR-04 failed on `feature/v0.7.0` from the FP19 merge until this one: the merge did not run that suite.
 
 ### FP5. Locks, opens, and share modes in PostgreSQL
 
@@ -1034,7 +1040,7 @@ Log:
 
 ### FP6. Node filesystem REST API, OpenAPI, Postman, SDKs
 
-Status: Done on branch (merged 2026-12-25; FP6.8 open) · Depends on: FP2, FP3, FP5, FP21 · Size: L
+Status: Done on branch (merged 2026-12-25) · Depends on: FP2, FP3, FP5, FP21 · Size: L
 
 - [x] FP6.1 Routes in [Node filesystem API](#node-filesystem-api) in a route registrar class, typed models.
 - [x] FP6.2 Enumeration tests for the listing route (clamp at 1000, three pages by skip and token, `GET` equals
@@ -1050,7 +1056,7 @@ Status: Done on branch (merged 2026-12-25; FP6.8 open) · Depends on: FP2, FP3, 
       Memory-mode sparse writes past 2 GiB; symlink target length limit; `WriteBufferFull`, `ShareModeConflict`, and
       `TooManyLinks` raised by the routes; a `GET` for grants; every ordering honored or refused; FIFO, device, and socket
       kinds (pjdfstest's largest failure group).
-- [ ] FP6.8 FP6 gaps: S3, RESP, and object routes check share modes (Memory mode can also miss an open behind another client's
+- [x] FP6.8 (done, except that NFS cannot answer a delay: the write is held up to 30 seconds, see L12) FP6 gaps: S3, RESP, and object routes check share modes (Memory mode can also miss an open behind another client's
       delegation); `MaxLinkCount` holds for links made at the same moment; an open file without names answers over REST, not 404;
       `EntryCount` in the namespace transaction, or DX.md changed; a full write-back buffer over NFS answered as a delay, not an I/O
       error; `FilesEnforceModeBits` in the SDKs; a folder picker for SMB shares.
@@ -1068,6 +1074,12 @@ Log:
 - 2026-12-25: FP6.7 merged (fp/fpgaps), migration 39. pjdfstest over REST: 89.5% of 8,731 points in both modes (53.9% and 53.3%
   before), much of it from special files. Also fixed in Memory mode: a folder could vanish from a paged listing beside a file whose
   name starts with it. FP12.2 is the one mechanism that moves folder times.
+- 2026-12-25: FP6.8 merged (fp/fpgaps2). S3, REST, RESP, `/command`, WebSockets, and MCP refuse what an open does not share
+  (`409 ShareModeConflict`; S3 `409 OperationAborted`; RESP `ERR`), without another round trip. Many SMB opens do not share deletes,
+  so deleting such a file over S3, REST, or RESP is refused until it is closed. Metadata, tags, expiry, versions by ID, flush,
+  container delete, and rollback do not check. `EntryCount` stays as it is; `design/files/DX.md` says so.
+- 2026-12-25: Found while merging: the check had its own copy of the rule for a client that may only have lost its controller, without
+  FP16's fix; it uses the shared rule now (T-FSSHARE-09). Open: 18 other `Files*` settings are missing from the SDKs (FP23).
 
 ### FP7. NFS on a node
 
@@ -1329,18 +1341,39 @@ Log:
 
 ### FP16. Conformance and interoperability testing
 
-Status: Not started · Depends on: FP7 to FP10 · Size: L
+Status: Done on branch (merged 2026-12-25; FP16.4 open) · Depends on: FP7 to FP10 · Size: L
 
-- [ ] FP16.1 `tests/files/` harnesses in [Tests](#tests) with `.sh` and `.bat` pairs.
-- [ ] FP16.2 pynfs and `smbtorture` expected-failure lists, each failure explained or fixed.
-- [ ] FP16.3 Node failover: client moves to another node, reclaims locks in grace.
-- [ ] FP16.4 [HUMAN] Manual Windows and macOS matrix.
+- [x] FP16.1 `tests/files/` harnesses in [Tests](#tests) with `.sh` and `.bat` pairs. (The `.bat` files have not run: no Windows here.)
+- [x] FP16.2 pynfs and `smbtorture` expected-failure lists, each failure explained or fixed.
+- [x] FP16.3 Node failover: client moves to another node, reclaims locks in grace.
+- [ ] FP16.4 [HUMAN] Manual Windows and macOS matrix. The checklist is `tests/files/MANUAL.md`.
+- [ ] FP16.5 Sizes through Warden: look for the race FP16 found on a node (a row read before a commit, the buffer after it), and
+      test it.
+- [ ] FP16.6 Locks of a client that vanished: NFSv3 locks on a live node are never released, and SMB opens stay behind a proxy
+      without keepalive. Decide on a release by an administrator or a time limit.
 
 Acceptance: harnesses run green from a clean checkout; the manual matrix is recorded.
 
 Log:
 
-- (none yet)
+- 2026-12-25: Merged (fp/fp16). `tests/files/run.sh HARNESS` runs pynfs, smbtorture with the other SMB clients, pjdfstest, the
+  Linux NFS client, failover, and the two Warden harnesses from a clean checkout; each has a list of expected failures with reasons.
+- 2026-12-25: Fixed: grace began up to a minute late and ended early for NLM clients; a client's locks could be lost with its dead
+  node; a file unlinked while open answered STALE; a taken name was EIO over v4.0 and a refused lock EIO over v4.1; a Linux SMB
+  client could read zeros from a file it had just written (18 of 40 folder copies); SMB write times moved at the commit.
+- 2026-12-25: Found while merging: the same size race over NFS. Two GETATTRs around a commit could answer the old size (3 of 4 runs
+  of the new T-NFS-31 without the fix, 0 of 6 with it).
+- 2026-12-25: **Failover** (lease 90 s, grace 90 s): committed data stayed whole in every case. v4.0 and v4.1 clients kept their locks and
+  went on 147 to 153 s after a kill; an SMB holder gets an error and its lock is free after about 80 s. **With NFSv3 two clients can hold
+  one lock** after a kill, a lapsed lease, or a long pause, with no limit in time, because OpenNFS sends no SM_NOTIFY (L12).
+  `docs/NFS.md` says to use v4.1 or v4.2 where locks matter.
+- 2026-12-25: NFS and SMB do not see each other's locks from a Linux SMB client with a lease, which keeps them local (`docs/SMB.md`).
+- 2026-12-25: Library gaps for L12: SM_NOTIFY first; a way for the host to answer `NFS3ERR_JUKEBOX` and `NFS4ERR_DELAY` (FP6.8); the v4.0 lease fixed at 300 s; OPEN without a permission check (OPEN20);
+  DELAY for a blocking v4.0 lock (LOCK20); the caller missing when a special file is made; a 4.1 LOCK4denied owner too long for
+  Linux; extended attributes (RFC 8276). For OpenCIFS: a request with the REPLAY flag drops the connection; no persistent handles;
+  CLOSE answers attributes from before the close; an all-zero FileBasicInformation is not passed on; MaxTransactSize 64 KiB.
+- 2026-12-25: For FP17: synchronous 4 KiB random writes reached only 26 to 74 a second in Durable mode on a loaded machine. ALLOCATE,
+  SEEK, COPY, and CLONE over NFSv4.2 answer NOTSUPP although the storage can do them (FP2.4, FP2.7).
 
 ### FP17. Benchmarks
 
@@ -1568,7 +1601,7 @@ Log:
 
 ### FP27. All background work on the unified job architecture
 
-Status: Done on branch (merged 2026-12-25; FP27.8 open) · Depends on: FP3.10 · Size: L
+Status: Done on branch (merged 2026-12-25) · Depends on: FP3.10 · Size: L
 
 F27 sets one architecture for all background work. FP3.10 builds it (with storage jobs, folder renames, and deferred
 deletes as its first kinds); this item moves everything else in PepperX onto it, so that every backend operation that
@@ -1603,7 +1636,7 @@ Inventory (from the code at `feature/v0.7.0`, 2026-12-25), by how each moves:
       languages, SDKs, OpenAPI, Postman, and MCP tools show every kind in the one jobs view.
 - [x] FP27.7 `JobKindsSuite`: each kind and each schedule survives a process kill mid-run and completes with exactly the
       intended effect, in Durable and Memory mode; existing suites for every moved feature still pass.
-- [ ] FP27.8 Rollback and snapshot restore run as jobs, or the documentation says what a stopped controller leaves and that
+- [x] FP27.8 Rollback and snapshot restore run as jobs, or the documentation says what a stopped controller leaves and that
       repeating the request completes it, with a kill test either way.
 
 Acceptance: no background work in PepperX keeps its own status table, claim logic, or retry loop; the jobs view answers
@@ -1623,6 +1656,9 @@ Log:
   and no record. Not tried with several controllers. Seen on a busy machine, not benchmarked: a container of about 19,600
   objects deleted in 118 s, 20,000 objects cloned in 331 s (FP17 measures both).
 - 2026-12-25: Warden has no liveness registry, so its loops (FP10) are not listed anywhere.
+- 2026-12-25: FP27.8 merged (fp/fpgaps2). Rollback and in-place restore run as the jobs `SnapshotRollback` and `SnapshotRestore`
+  behind the same routes; another controller goes on after a stop, with kill tests. Asking for the same rollback while it runs joins
+  it. A restore can be cancelled, a rollback cannot. In Memory mode a rollback is lost with the process.
 
 ## Rollout
 

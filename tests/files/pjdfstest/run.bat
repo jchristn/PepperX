@@ -6,13 +6,16 @@ setlocal enabledelayedexpansion
 :: shim in this directory, inside a Linux container. Matches run.sh.
 ::
 :: Usage:
-::   run.bat [--url URL] [--dirs "chmod chown ..."] [--jobs N] [--timeout S]
+::   run.bat [--url URL] [--network NET] [--dirs "chmod chown ..."] [--jobs N]
+::           [--timeout S]
 ::           [--results DIR] [--label TEXT] [--image TAG] [--name NAME]
 ::           [--special-as-file]
 ::
 :: Arguments (all optional):
 ::   --url URL       PepperX REST base URL as the container sees it.
 ::                   Default: http://host.docker.internal:8000
+::   --network NET   Docker network to join (for a node running in a container
+::                   there; --url then names that container).
 ::   --dirs LIST     pjdfstest test directories, quoted. Default: chmod chown
 ::                   ftruncate granular link mkdir mkfifo mknod open rename
 ::                   rmdir symlink truncate unlink utimensat
@@ -34,6 +37,7 @@ setlocal enabledelayedexpansion
 set "HERE=%~dp0"
 if "%HERE:~-1%"=="\" set "HERE=%HERE:~0,-1%"
 set "URL=http://host.docker.internal:8000"
+set "NETWORK="
 set "DIRS=chmod chown ftruncate granular link mkdir mkfifo mknod open rename rmdir symlink truncate unlink utimensat"
 set "JOBS=4"
 set "TIMEOUT=900"
@@ -46,6 +50,7 @@ set "SPECIAL=0"
 :args
 if "%~1"=="" goto run
 if "%~1"=="--url"     ( set "URL=%~2"& shift & shift & goto args )
+if "%~1"=="--network" ( set "NETWORK=%~2"& shift & shift & goto args )
 if "%~1"=="--dirs"    ( set "DIRS=%~2"& shift & shift & goto args )
 if "%~1"=="--jobs"    ( set "JOBS=%~2"& shift & shift & goto args )
 if "%~1"=="--timeout" ( set "TIMEOUT=%~2"& shift & shift & goto args )
@@ -77,8 +82,10 @@ for %%I in ("%RESULTS%") do set "RESULTS=%%~fI"
 docker build -q -t "%IMAGE%" "%HERE%" >nul
 if errorlevel 1 ( echo image build failed & exit /b 3 )
 
-docker run --rm --name "%NAME%" ^
-  --add-host host.docker.internal:host-gateway ^
+set "NET_ARGS=--add-host host.docker.internal:host-gateway"
+if not "%NETWORK%"=="" set "NET_ARGS=--network %NETWORK%"
+docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 --name "%NAME%" ^
+  %NET_ARGS% ^
   --tmpfs /mnt/px:rw,exec,mode=0755 ^
   -e PX_URL="%URL%" -e PJD_DIRS="%DIRS%" -e PJD_JOBS="%JOBS%" ^
   -e PJD_TIMEOUT="%TIMEOUT%" -e PJD_LABEL="%LABEL%" ^

@@ -5,8 +5,8 @@
 # the mount, and REST/SMB cross-protocol checks, from one Linux container.
 #
 # Usage:
-#   run.sh [--url URL] [--smb-host HOST] [--smb-port PORT]
-#          [--parts torture,mount,smbclient,pjdfstest,cross] [--label TEXT]
+#   run.sh [--url URL] [--network NET] [--smb-host HOST] [--smb-port PORT]
+#          [--parts torture,mount,smbclient,python,pjdfstest,cross] [--label TEXT]
 #          [--suites "smb2.connect smb2.read ..."] [--torture-dialect D]
 #          [--torture-options TEXT]
 #          [--mount-versions "2.1 3.0 3.1.1"] [--mount-options TEXT]
@@ -17,10 +17,12 @@
 # Arguments (all optional):
 #   --url URL            PepperX REST base URL as the container sees it.
 #                        Default: http://host.docker.internal:8000
+#   --network NET        Docker network to join (for a node running in a
+#                        container there; --url then names that container).
 #   --smb-host HOST      SMB server host as the container sees it.
 #                        Default: the host of --url
 #   --smb-port PORT      SMB port. Default: 445
-#   --parts LIST         Comma-separated parts. Default: all five.
+#   --parts LIST         Comma-separated parts. Default: all six.
 #   --label TEXT         Run label (Memory or Durable); expected failures
 #                        marked with a label apply only to that label.
 #   --suites LIST        smbtorture suites. Default: see DEFAULT_SUITES below.
@@ -45,18 +47,19 @@
 # account with a random password, and shares through the REST API, and removes
 # them at the end. The REST API must accept the requests without credentials.
 # The harness container runs privileged (mount.cifs needs it) and is removed
-# when it exits. Exit status: 0 when every failure is in expected-failures.txt,
-# 1 on an unexpected failure, 2 on bad arguments, 3 when docker or the server
-# is unavailable.
+# when it exits. Exit status: 0 when every failure is in expected-failures.txt
+# and every listed test still fails, 1 when either is not so, 2 on bad
+# arguments, 3 when docker or the server is unavailable.
 #=============================================================================
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 URL="http://host.docker.internal:8000"
+NETWORK=""
 SMB_HOST=""
 SMB_PORT="445"
-PARTS="torture,mount,smbclient,pjdfstest,cross"
+PARTS="torture,mount,smbclient,python,pjdfstest,cross"
 LABEL="run"
-DEFAULT_SUITES="smb2.connect smb2.create smb2.read smb2.rw smb2.getinfo smb2.setinfo smb2.dir smb2.rename smb2.delete-on-close-perms smb2.oplock smb2.lease smb2.lock smb2.sharemode smb2.durable-open smb2.durable-v2-open smb2.compound smb2.compound_find smb2.compound_async smb2.maxfid smb2.session smb2.timestamps smb2.streams smb2.dosmode smb2.notify smb2.ioctl smb2.credits smb2.replay"
+DEFAULT_SUITES="smb2.connect smb2.create smb2.read smb2.rw smb2.getinfo smb2.setinfo smb2.dir smb2.rename smb2.delete-on-close-perms smb2.oplock smb2.lease smb2.lock smb2.sharemode smb2.durable-open smb2.durable-v2-open smb2.compound smb2.compound_find smb2.compound_async smb2.maxfid smb2.session smb2.timestamps smb2.streams smb2.dosmode smb2.notify smb2.notify-inotify smb2.ioctl smb2.credits smb2.replay"
 SUITES="${DEFAULT_SUITES}"
 TORTURE_OPTIONS=""
 TORTURE_DIALECT=""
@@ -70,10 +73,11 @@ IMAGE="px-smb-interop:local"
 NAME="px-smb-interop-$$"
 KEEP=0
 
-usage() { sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,53p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --url)             URL="${2%/}"; shift 2 ;;
+    --network)         NETWORK="$2"; shift 2 ;;
     --smb-host)        SMB_HOST="$2"; shift 2 ;;
     --smb-port)        SMB_PORT="$2"; shift 2 ;;
     --parts)           PARTS="$2"; shift 2 ;;
@@ -96,7 +100,7 @@ while [ $# -gt 0 ]; do
 done
 
 for p in $(echo "${PARTS}" | tr ',' ' '); do
-  case "${p}" in torture|mount|smbclient|pjdfstest|cross) ;; *) echo "unknown part: ${p}"; exit 2 ;; esac
+  case "${p}" in torture|mount|smbclient|python|pjdfstest|cross) ;; *) echo "unknown part: ${p}"; exit 2 ;; esac
 done
 if [ -z "${SMB_HOST}" ]; then
   SMB_HOST="$(echo "${URL}" | sed -E 's#^[a-z]+://##; s#[:/].*$##')"
@@ -108,8 +112,10 @@ RESULTS="$(cd "${RESULTS}" && pwd)"
 
 docker build -q -t "${IMAGE}" "${HERE}" >/dev/null || { echo "image build failed"; exit 3; }
 
-docker run --rm --name "${NAME}" --privileged \
-  --add-host host.docker.internal:host-gateway \
+NET_ARGS="--add-host host.docker.internal:host-gateway"
+[ -n "${NETWORK}" ] && NET_ARGS="--network ${NETWORK}"
+# shellcheck disable=SC2086
+docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 --name "${NAME}" --privileged ${NET_ARGS} \
   -e PX_URL="${URL}" -e SMB_HOST="${SMB_HOST}" -e SMB_PORT="${SMB_PORT}" \
   -e PARTS="${PARTS}" -e LABEL="${LABEL}" -e TORTURE_SUITES="${SUITES}" \
   -e TORTURE_OPTIONS="${TORTURE_OPTIONS}" -e TORTURE_DIALECT="${TORTURE_DIALECT}" -e MOUNT_VERSIONS="${MOUNT_VERSIONS}" \
