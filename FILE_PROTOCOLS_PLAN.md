@@ -107,7 +107,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
 | FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Done on branch (2026-12-25; FP14.4 durable overhead open) |
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Done on branch (2026-12-25; FP15.5 open) |
-| FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
+| FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Done on branch (2026-12-25; FP16.4 needs people) |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
@@ -1329,18 +1329,39 @@ Log:
 
 ### FP16. Conformance and interoperability testing
 
-Status: Not started · Depends on: FP7 to FP10 · Size: L
+Status: Done on branch (merged 2026-12-25; FP16.4 open) · Depends on: FP7 to FP10 · Size: L
 
-- [ ] FP16.1 `tests/files/` harnesses in [Tests](#tests) with `.sh` and `.bat` pairs.
-- [ ] FP16.2 pynfs and `smbtorture` expected-failure lists, each failure explained or fixed.
-- [ ] FP16.3 Node failover: client moves to another node, reclaims locks in grace.
-- [ ] FP16.4 [HUMAN] Manual Windows and macOS matrix.
+- [x] FP16.1 `tests/files/` harnesses in [Tests](#tests) with `.sh` and `.bat` pairs. (The `.bat` files have not run: no Windows here.)
+- [x] FP16.2 pynfs and `smbtorture` expected-failure lists, each failure explained or fixed.
+- [x] FP16.3 Node failover: client moves to another node, reclaims locks in grace.
+- [ ] FP16.4 [HUMAN] Manual Windows and macOS matrix. The checklist is `tests/files/MANUAL.md`.
+- [ ] FP16.5 Sizes through Warden: look for the race FP16 found on a node (a row read before a commit, the buffer after it), and
+      test it.
+- [ ] FP16.6 Locks of a client that vanished: NFSv3 locks on a live node are never released, and SMB opens stay behind a proxy
+      without keepalive. Decide on a release by an administrator or a time limit.
 
 Acceptance: harnesses run green from a clean checkout; the manual matrix is recorded.
 
 Log:
 
-- (none yet)
+- 2026-12-25: Merged (fp/fp16). `tests/files/run.sh HARNESS` runs pynfs, smbtorture with the other SMB clients, pjdfstest, the
+  Linux NFS client, failover, and the two Warden harnesses from a clean checkout; each has a list of expected failures with reasons.
+- 2026-12-25: Fixed: grace began up to a minute late and ended early for NLM clients; a client's locks could be lost with its dead
+  node; a file unlinked while open answered STALE; a taken name was EIO over v4.0 and a refused lock EIO over v4.1; a Linux SMB
+  client could read zeros from a file it had just written (18 of 40 folder copies); SMB write times moved at the commit.
+- 2026-12-25: Found while merging: the same size race over NFS. Two GETATTRs around a commit could answer the old size (3 of 4 runs
+  of the new T-NFS-31 without the fix, 0 of 6 with it).
+- 2026-12-25: **Failover** (lease 90 s, grace 90 s): committed data stayed whole in every case. v4.0 and v4.1 clients kept their locks and
+  went on 147 to 153 s after a kill; an SMB holder gets an error and its lock is free after about 80 s. **With NFSv3 two clients can hold
+  one lock** after a kill, a lapsed lease, or a long pause, with no limit in time, because OpenNFS sends no SM_NOTIFY (L12).
+  `docs/NFS.md` says to use v4.1 or v4.2 where locks matter.
+- 2026-12-25: NFS and SMB do not see each other's locks from a Linux SMB client with a lease, which keeps them local (`docs/SMB.md`).
+- 2026-12-25: Library gaps for L12: SM_NOTIFY first; the v4.0 lease fixed at 300 s; OPEN without a permission check (OPEN20);
+  DELAY for a blocking v4.0 lock (LOCK20); the caller missing when a special file is made; a 4.1 LOCK4denied owner too long for
+  Linux; extended attributes (RFC 8276). For OpenCIFS: a request with the REPLAY flag drops the connection; no persistent handles;
+  CLOSE answers attributes from before the close; an all-zero FileBasicInformation is not passed on; MaxTransactSize 64 KiB.
+- 2026-12-25: For FP17: synchronous 4 KiB random writes reached only 26 to 74 a second in Durable mode on a loaded machine. ALLOCATE,
+  SEEK, COPY, and CLONE over NFSv4.2 answer NOTSUPP although the storage can do them (FP2.4, FP2.7).
 
 ### FP17. Benchmarks
 

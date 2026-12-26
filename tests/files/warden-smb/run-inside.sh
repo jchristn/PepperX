@@ -29,6 +29,7 @@ cleanup() {
   rm -rf "${WORK}"
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM      # docker stop, Ctrl-C: unmount before the node goes
 
 head -c 3000000 /dev/urandom > "${WORK}/up.bin"
 

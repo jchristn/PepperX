@@ -25,7 +25,9 @@ setlocal enabledelayedexpansion
 ::   --dirs LIST     pjdfstest directories, quoted. Default: all of them
 ::   --jobs N        pjdfstest files run at once. Default: 4
 ::   --timeout S     Seconds per pjdfstest file. Default: 900
-::   --skip-build    Skip the untar-and-build check.
+::   --skip-build    Skip the builds and the git clone.
+::   --fio-mib N     Sequential size for fio; 0 skips fio. Default: 128
+::   --keep          Leave the PepperX container and export of the run.
 ::   --results DIR   Where results go. Default: .\linux-nfs-results
 ::   --label TEXT    Label for the pjdfstest summary. Default: nfs
 ::   --image TAG     Image tag. Default: px-linux-nfs:local
@@ -34,6 +36,8 @@ setlocal enabledelayedexpansion
 ::                   verifies the node's certificate with this CA; its name
 ::                   must be HOST. NFSv4 only: --versions "4.0 4.1 4.2".
 ::
+:: Each run removes the PepperX container and export it made (--keep leaves
+:: them).
 :: Exits 0 when every check passed, 1 when one failed, 2 on bad arguments,
 :: 3 when docker or the server is unavailable.
 ::============================================================================
@@ -53,6 +57,8 @@ set "SKIP_BUILD=0"
 set "TLS_CA="
 set "RESULTS=%CD%\linux-nfs-results"
 set "LABEL=nfs"
+set "FIO_MIB=128"
+set "KEEP=0"
 set "IMAGE=px-linux-nfs:local"
 set "NAME=px-linux-nfs-%RANDOM%"
 
@@ -69,6 +75,8 @@ if "%~1"=="--dirs"        ( set "DIRS=%~2"& shift & shift & goto args )
 if "%~1"=="--jobs"        ( set "JOBS=%~2"& shift & shift & goto args )
 if "%~1"=="--timeout"     ( set "TIMEOUT=%~2"& shift & shift & goto args )
 if "%~1"=="--skip-build"  ( set "SKIP_BUILD=1"& shift & goto args )
+if "%~1"=="--fio-mib"     ( set "FIO_MIB=%~2"& shift & shift & goto args )
+if "%~1"=="--keep"        ( set "KEEP=1"& shift & goto args )
 if "%~1"=="--results"     ( set "RESULTS=%~2"& shift & shift & goto args )
 if "%~1"=="--label"       ( set "LABEL=%~2"& shift & shift & goto args )
 if "%~1"=="--image"       ( set "IMAGE=%~2"& shift & shift & goto args )
@@ -106,10 +114,11 @@ if not "%TLS_CA%"=="" (
   set DIR_ARGS=!DIR_ARGS! -e "PX_TLS_CA=/tls/ca.pem" -v "%TLS_CA%:/tls/ca.pem:ro"
 )
 
-docker run --rm --privileged --name "%NAME%" %NET_ARGS% ^
+docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 --privileged --name "%NAME%" %NET_ARGS% ^
   -e PX_HOST="%HOST%" -e PX_REST_PORT="%REST_PORT%" -e PX_S3_PORT="%S3_PORT%" ^
   -e PX_MODE="%MODE%" -e NFS_VERSIONS="%VERSIONS%" -e PJD_VERSION="%PJD_VERSION%" ^
   -e PJD_JOBS="%JOBS%" -e PJD_TIMEOUT="%TIMEOUT%" -e PJD_LABEL="%LABEL%" -e SKIP_BUILD="%SKIP_BUILD%" ^
+  -e FIO_MIB="%FIO_MIB%" -e KEEP="%KEEP%" ^
   !DIR_ARGS! ^
   -v "%RESULTS%:/results" ^
   "%IMAGE%"

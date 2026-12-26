@@ -203,12 +203,12 @@ namespace PepperX.Core.FileState
                     FileStateSql.AddText(cmd, "id", identity);
                     await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
+                // NLM clients count too: they have only lock ranges, and nothing tells the server that one has finished, so grace runs
+                // its full length for them. OpenNFS ends grace when this reaches 0.
                 int remaining;
-                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT count(DISTINCT identity) FROM fs_reclaims WHERE protocol = @p AND kind IN (@ko, @kl);", connection, tx))
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT count(DISTINCT identity) FROM fs_reclaims WHERE protocol = @p;", connection, tx))
                 {
                     FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
-                    FileStateSql.AddText(cmd, "ko", _KindOpen);
-                    FileStateSql.AddText(cmd, "kl", _KindLockOwner);
                     remaining = Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
                 }
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -261,7 +261,7 @@ namespace PepperX.Core.FileState
             HashSet<string> capturedClients = new HashSet<string>(StringComparer.Ordinal);
             Dictionary<string, string> identityByClient = new Dictionary<string, string>(StringComparer.Ordinal);
             await using (NpgsqlCommand cmd = new NpgsqlCommand(
-                "SELECT c.client_key, c.identity, (c.expires_utc IS NULL OR c.expires_utc > @now OR (i.instance_id IS NOT NULL AND i.expires_utc <= @now AND c.expires_utc > i.expires_utc)) " +
+                "SELECT c.client_key, c.identity, (c.expires_utc IS NULL OR c.expires_utc > @now OR " + FileStateSql.HeldByInstance + ") " +
                 "FROM fs_clients c LEFT JOIN fs_state_instances i ON i.protocol = @p AND i.instance_id = c.instance_id WHERE c.instance_id = ANY(@ids);", connection, tx))
             {
                 FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);

@@ -120,6 +120,10 @@ When a controller stops:
 | Data | Nothing is lost. Everything committed is in PostgreSQL and on storage nodes. Another controller takes over repairs and other storage jobs |
 | Cluster state | The controller's read leases expire after `Cluster.ReadLeaseTtlSeconds` (30), so a delete waiting on a read the controller was serving goes ahead. After `Cluster.NodeDeadAfterSeconds` (60) with no heartbeat, `GET /v1.0/admin/nodes` lists it as dead until the janitor reaps it |
 
+NFS and SMB clients keep state on a controller, and the Switchboard configuration has no listeners for them. NFS clients
+that hold locks have to be moved late, SMB clients at once: see [NFS](NFS.md#several-nodes-and-failover) and
+[SMB](SMB.md#several-controllers).
+
 When the controller comes back, it passes two health checks (about 4 seconds) and takes traffic again.
 
 A new controller works the same way: Switchboard resolves the compose service name `node` every 5 seconds,

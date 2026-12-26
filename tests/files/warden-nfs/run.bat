@@ -54,7 +54,7 @@ docker build -q -t "%IMAGE%" "%HERE%" >nul
 if errorlevel 1 ( echo image build failed & exit /b 3 )
 docker volume create "%VOLUME%" >nul
 
-docker run --rm --privileged --name "%NAME%" ^
+docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 --privileged --name "%NAME%" ^
   -v "%ROOT%\src:/repo/src:ro" -v "%ROOT%\sdk\csharp:/repo/sdk/csharp:ro" ^
   -v "%VOLUME%:/root/.nuget/packages" -v "%RESULTS%:/results" ^
   "%IMAGE%"

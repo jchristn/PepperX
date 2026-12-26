@@ -41,6 +41,7 @@ cleanup() {
   ip link del pxw-host 2>/dev/null
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM      # docker stop, Ctrl-C: unmount before the node goes
 
 # rpcbind and statd let the kernel's lock manager run NFSv3 locks (NLM).
 rpcbind -w 2>/dev/null || rpcbind 2>/dev/null

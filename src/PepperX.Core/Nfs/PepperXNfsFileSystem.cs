@@ -59,6 +59,8 @@ namespace PepperX.Core.Nfs
         private const int _MaxCookieEntries = 262144;
         private const int _MaxRecentWrites = 65536;
         private const long _OwnerCacheMs = 2000;
+        // How often a file is read again because it was committed meanwhile.
+        private const int _MaxReadsAgain = 4;
         private const int _OkStatus = 200;
         private const int _RefusedStatus = 403;
         private const int _NotFoundStatus = 404;
@@ -67,6 +69,7 @@ namespace PepperX.Core.Nfs
         private readonly FileSystemApiService _Files;
         private readonly FileDataService _Data;
         private readonly NfsExportService _Exports;
+        private readonly FsHandleService? _Handles;
         private readonly PepperXSettings _Settings;
         private readonly LoggingModule? _Logging;
         private readonly NfsFileHandleCodec _Codec;
@@ -91,7 +94,8 @@ namespace PepperX.Core.Nfs
         /// <param name="settings">Settings.</param>
         /// <param name="fileHandleSecret">The cluster's filehandle secret.</param>
         /// <param name="logging">Logging, or null.</param>
-        public PepperXNfsFileSystem(FileSystemApiService files, FileDataService data, NfsExportService exports, PepperXSettings settings, byte[] fileHandleSecret, LoggingModule? logging)
+        /// <param name="handles">Open handles, which keep a file removed while open; null makes its handle stale at once.</param>
+        public PepperXNfsFileSystem(FileSystemApiService files, FileDataService data, NfsExportService exports, PepperXSettings settings, byte[] fileHandleSecret, LoggingModule? logging, FsHandleService? handles = null)
         {
             _Files = files ?? throw new ArgumentNullException(nameof(files));
             _Data = data ?? throw new ArgumentNullException(nameof(data));
@@ -99,6 +103,7 @@ namespace PepperX.Core.Nfs
             _Settings = settings ?? throw new ArgumentNullException(nameof(settings));
             _Codec = new NfsFileHandleCodec(fileHandleSecret ?? throw new ArgumentNullException(nameof(fileHandleSecret)));
             _Logging = logging;
+            _Handles = handles;
             _NumericCursors = settings.GetMode() == ServerModeEnum.Durable;
             _Exports.Changed += (sender, args) => _Snapshot = null;
         }
@@ -232,7 +237,7 @@ namespace PepperX.Core.Nfs
             NfsServedExport? served = snapshot.ById(id.ExportId);
             if (served == null) return null;
             if (!rootWithoutAdmission || id.ObjectId != served.RootObjectId) Admit(served, caller);
-            NfsObjectRecord? record = await _Files.NfsLocateAsync(served.Container, id.ObjectId, token).ConfigureAwait(false);
+            NfsObjectRecord? record = await _Files.NfsLocateAsync(served.Container, id.ObjectId, token).ConfigureAwait(false) ?? UnlinkedRecord(served.Container.Id, id.ObjectId);
             if (record == null) return null;
             return new NfsTarget(served, record, NfsCallerIdentity.Of(caller, served.Export));
         }
@@ -300,7 +305,21 @@ namespace PepperX.Core.Nfs
             return await InfoOfAsync(target.Served, target.Record, token).ConfigureAwait(false);
         }
 
+        // A commit that ends after the row was read and before the buffer is looked at leaves neither with the new size: the file is
+        // then read again. A client that took the old size would drop, or read as zeros, what lies past it.
         private async Task<NfsPathInfo> InfoOfAsync(NfsServedExport served, NfsObjectRecord record, CancellationToken token)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                NfsPathInfo info = await InfoOfRecordAsync(served, record, token).ConfigureAwait(false);
+                if (attempt >= _MaxReadsAgain || record.Unlinked || record.Entry.Kind != FsEntryKindEnum.File || !_Data.CommittedSince(record.Entry.ObjectId, record.Mark)) return info;
+                NfsObjectRecord? current = await _Files.NfsLocateAsync(served.Container, record.Entry.ObjectId, token).ConfigureAwait(false);
+                if (current == null) return info;
+                record = current;
+            }
+        }
+
+        private async Task<NfsPathInfo> InfoOfRecordAsync(NfsServedExport served, NfsObjectRecord record, CancellationToken token)
         {
             FsEntry entry = record.Entry;
             long objectId = entry.ObjectId > 0 ? entry.ObjectId : served.Container.RootObjectId;
@@ -335,7 +354,7 @@ namespace PepperX.Core.Nfs
                 if (_RecentWrites.TryRemove(new KeyValuePair<long, long>(objectId, writtenTicks)))
                 {
                     NfsObjectRecord? committed = await _Files.NfsLocateAsync(served.Container, objectId, token).ConfigureAwait(false);
-                    if (committed?.Row != null) return await InfoOfAsync(served, committed, token).ConfigureAwait(false);
+                    if (committed?.Row != null) return await InfoOfRecordAsync(served, committed, token).ConfigureAwait(false);
                 }
             }
             if (kind == NfsPathKind.File && _RecentWrites.TryGetValue(objectId, out writtenTicks))
@@ -347,8 +366,9 @@ namespace PepperX.Core.Nfs
                 if (written > modified) modified = written;
                 if (written > changed) changed = written;
             }
+            if (record.Unlinked) length = (ulong)Math.Max(0, await _Data.GetSizeAsync(objectId, token).ConfigureAwait(false));
             _Owners[sourceId] = new NfsOwnerCacheEntry(posix.Uid, posix.Gid, Environment.TickCount64);
-            uint links = (uint)Math.Max(kind == NfsPathKind.Directory ? _DirectoryLinks : 1, posix.LinkCount);
+            uint links = record.Unlinked ? 0U : (uint)Math.Max(kind == NfsPathKind.Directory ? _DirectoryLinks : 1, posix.LinkCount);
             return new NfsPathInfo(
                 sourceId,
                 kind,

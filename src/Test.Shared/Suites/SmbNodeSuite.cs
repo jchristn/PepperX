@@ -87,6 +87,8 @@ namespace Test.Shared.Suites
                     Case("CopyRenameEditTree", "A client copies, renames, edits, lists, and deletes a tree", CopyRenameEditTreeAsync),
                     Case("DosAttributesAndTimes", "DOS attributes and Windows times map to object attributes", DosAttributesAndTimesAsync),
                     Case("WriteMovesTime", "LastWriteTime moves after a write, at a flush, and at close, and a frozen time stays", WriteMovesTimeAsync),
+                    Case("WriteTimePrecision", "The write time shown before a commit has the microseconds PostgreSQL keeps, so the commit does not change it", WriteTimePrecisionAsync),
+                    Case("SizeDuringClose", "A listing or an open while a file is being committed gives the size with the writes, never the one before", SizeDuringCloseAsync),
                     Case("AllocationSize", "A requested allocation size is reported until the last close", AllocationSizeAsync),
                     Case("FolderTimes", "Creating, renaming, and deleting names moves the folder's times; the root keeps a set time", FolderTimesAsync),
                     Case("CaseInsensitiveContainer", "A case-insensitive container answers names in any case; a sensitive one does not", CaseInsensitiveContainerAsync),
@@ -527,6 +529,71 @@ namespace Test.Shared.Suites
             await client.Share.Directories.CreateAsync("dir", ct).ConfigureAwait(false);
             OpenCifsClientFileMetadata dir = await client.Share.Metadata.GetAttributesAsync("dir", ct).ConfigureAwait(false);
             Check.True(dir.IsDirectory && (dir.FileAttributes & FileAttributes.Directory) != 0, "a folder has the directory attribute");
+        }
+
+        private static Task WriteTimePrecisionAsync(CancellationToken ct)
+        {
+            // The clock of macOS has microseconds and that of Linux 100 ns, so the odd digit is given here.
+            DateTime now = new DateTime(2026, 12, 26, 5, 20, 54, DateTimeKind.Utc).AddTicks(2245863);
+            DateTime kept = now.AddTicks(-3);
+            SmbOpenFile file = new SmbOpenFile();
+            file.Open();
+            Check.Equal(kept, file.NoteWrite(now, true)!.Value, "the time a background commit gives");
+            Check.Equal(kept, file.ShownWriteTime(now.AddSeconds(2))!.Value, "the time shown before the commit");
+            Check.Equal(kept, file.BeginCommit(now.AddSeconds(2)).ModifiedUtc!.Value, "the time the commit gives");
+            file.NoteWrite(now.AddSeconds(2), true);
+            Check.Equal(kept.AddSeconds(3), file.BeginCommit(now.AddSeconds(3)).ModifiedUtc!.Value, "the time of a commit after a later write");
+            Check.Equal(DateTimeKind.Utc, file.BeginCommit(now.AddSeconds(3)).ModifiedUtc!.Value.Kind, "in UTC");
+            return Task.CompletedTask;
+        }
+
+        private static async Task SizeDuringCloseAsync(CancellationToken ct)
+        {
+            // Linux takes the size of a listing for a file it has closed, and reads zeros past it: a listing that read the row
+            // before the commit of a close and looked for buffered writes after it gave size 0.
+            const int files = 30;
+            await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
+            string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
+            await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient writer = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await using SmbTestClient reader = await ConnectAsync(server, container, ct).ConfigureAwait(false);
+            await writer.Share.Directories.CreateAsync("many", ct).ConfigureAwait(false);
+            int listings = 0;
+            for (int round = 0; round < 4; round++)
+            {
+                List<OpenCifsClientOpenHandle> opens = new List<OpenCifsClientOpenHandle>();
+                for (int i = 0; i < files; i++)
+                {
+                    OpenCifsClientOpenHandle open = await writer.OpenAsync(SmbTestClient.Native("many/r" + round + "-" + i), SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct).ConfigureAwait(false);
+                    await writer.Connection.WriteAsync(open, Bytes("content"), 0, ct).ConfigureAwait(false);
+                    opens.Add(open);
+                }
+                Task closing = Task.Run(async () =>
+                {
+                    foreach (OpenCifsClientOpenHandle open in opens) await writer.Connection.CloseAsync(open, false, ct).ConfigureAwait(false);
+                }, ct);
+                bool last;
+                do
+                {
+                    last = closing.IsCompleted;
+                    OpenCifsClientDirectoryEntry[] entries = await reader.Share.Directories.EnumerateAsync("many", null, ct).ConfigureAwait(false);
+                    listings++;
+                    string wrong = String.Join(", ", entries.Where(e => e.FileName.StartsWith('r') && e.EndOfFile != 7).Select(e => e.FileName + "=" + e.EndOfFile));
+                    Check.Equal("", wrong, "sizes in listing " + listings);
+                }
+                while (!last);
+                await closing.ConfigureAwait(false);
+            }
+
+            FileCommitLog log = new FileCommitLog(4);
+            long mark = log.Mark;
+            log.Note(1);
+            Check.True(log.Since(1, mark), "committed after the mark");
+            Check.True(!log.Since(2, mark), "another file was not");
+            Check.True(!log.Since(1, log.Mark), "nor since a later mark");
+            for (long id = 10; id < 40; id++) log.Note(id);
+            Check.True(!log.Since(1, mark), "an old commit is forgotten");
+            Check.True(log.Since(39, log.Mark - 1), "a recent one is not");
         }
 
         private static async Task<DateTime> WriteTimeAsync(SmbTestClient client, OpenCifsClientOpenHandle open, CancellationToken ct)

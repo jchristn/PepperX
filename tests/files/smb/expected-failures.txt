@@ -20,8 +20,8 @@
 
 ## smbtorture
 
-smb2.create.gentest  both  (d) single-bit desired access table expects ACCESS_SYSTEM_SECURITY and SYNCHRONIZE alone to be refused by Windows security checks; access is granted from the share's maximal access
-smb2.create.mkdir-dup  both  (c) the test expects the first of three concurrent folder creates (FILE_CREATE) to succeed; the namespace lets any one of them win, so file 0 can get STATUS_OBJECT_NAME_COLLISION (create.c:1964)
+smb2.create.gentest  both  (d) single-bit desired access table expects ACCESS_SYSTEM_SECURITY and SYNCHRONIZE alone to be refused by Windows security checks; [MS-SMB2] 3.3.5.9 grants access from the share's maximal access
+smb2.create.mkdir-dup  both  (c) intermittent: the test expects the first of three concurrent folder creates (FILE_CREATE) to succeed; the namespace lets any one of them win, so file 0 can get STATUS_OBJECT_NAME_COLLISION (create.c:1964)
 smb2.create.open  both  (b) creation and change times cannot be set: smb2_create_complex_file sets all four times with FileBasicInformation and fails when CreationTime and ChangeTime read back unchanged
 smb2.create.aclfile  both  (b) security descriptors: the create carries an SMB2_CREATE_SD_BUFFER context (STATUS_INVALID_DEVICE_REQUEST)
 smb2.create.acldir  both  (b) security descriptors: same as aclfile, for a directory
@@ -32,12 +32,12 @@ smb2.rw.invalid  both  (d) expects Windows' Volume.MaxFileSize refusal for a wri
 smb2.getinfo.complex  both  (b) named streams: creates testsmb2_file.dat:streamtwo, after the creation-time check of smb2_create_complex_file
 smb2.getinfo.fsinfo  both  (b) quotas: expects RAW_QFS_QUOTA_INFORMATION (FileFsControlInformation) to succeed
 smb2.getinfo.qfs_buffercheck  both  (b) quotas: every volume level passes except FileFsControlInformation (level 6)
-smb2.getinfo.qfile_buffercheck  both  (d) every queryable level passes except FileAlternateNameInformation (no 8.3 names; STATUS_OBJECT_NAME_NOT_FOUND)
+smb2.getinfo.qfile_buffercheck  both  (d) every queryable level passes except FileAlternateNameInformation ([MS-FSCC] 2.4.5; no 8.3 names; STATUS_OBJECT_NAME_NOT_FOUND)
 smb2.getinfo.qsec_buffercheck  both  (b) security descriptors: queries SMB2_0_INFO_SECURITY
 smb2.getinfo.normalized  both  (b) named streams: creates dir3nam:sTrEaM3 after the plain-name checks pass
-smb2.getinfo.getinfo_access  both  (d) every level passes except RAW_FILEINFO_ALT_NAME_INFORMATION (no 8.3 names)
+smb2.getinfo.getinfo_access  both  (d) every level passes except RAW_FILEINFO_ALT_NAME_INFORMATION ([MS-FSCC] 2.4.5; no 8.3 names)
 smb2.setinfo  both  (b) creation and change times cannot be set: smb2_create_complex_file fails on the read-back of CreationTime and ChangeTime before any SETINFO level runs
-smb2.dir.one  both  (d) queries RAW_FILEINFO_ALT_NAME_INFO (no 8.3 names)
+smb2.dir.one  both  (d) queries RAW_FILEINFO_ALT_NAME_INFO ([MS-FSCC] 2.4.5; no 8.3 names)
 smb2.dir.modify  both  (b) creation and change times cannot be set: the test makes T013-13.txt.3 with smb2_create_complex_file
 smb2.delete-on-close-perms.*  both  (b) security descriptors: every subtest sets a directory DACL in its setup; without it the setup open stays and the directory remains delete-pending
 smb2.oplock.batch22b  both  (c) needs the Samba-only FSCTL_SMBTORTURE_FORCE_UNACKED_TIMEOUT (or iptables in the client container) to block the transport
@@ -45,7 +45,7 @@ smb2.oplock.batch26  both  (b) named streams: opens a stream of the file
 smb2.oplock.stream1  both  (b) named streams: creates a stream
 smb2.oplock.levelii500  both  (d) acknowledges a break that is not in progress: [MS-SMB2] 3.3.5.22.1 requires STATUS_INVALID_DEVICE_STATE, Windows answers STATUS_INVALID_OPLOCK_PROTOCOL
 smb2.lease.request  both  (b) named streams: opens a stream after the lease cases pass
-smb2.lease.breaking3  both  (d) expects Windows' queueing of one break level at a time while an earlier break is unacknowledged
+smb2.lease.breaking3  both  (d) expects Windows' queueing of one break level at a time while an earlier break is unacknowledged ([MS-SMB2] 3.3.4.7)
 smb2.lease.v2_breaking3  both  (d) same as breaking3 with lease V2 contexts
 smb2.lease.v2_epoch2  both  (d) expects Windows' V2 response to a V1 request for a V2 lease; [MS-SMB2] 3.3.5.9.8 answers an SMB2_CREATE_REQUEST_LEASE with an SMB2_CREATE_RESPONSE_LEASE
 smb2.lease.v2_epoch3  both  (d) expects Windows' V1 response to a V2 request for a V1 lease; [MS-SMB2] 3.3.5.9.11 answers a V2 request with a V2 response
@@ -71,15 +71,16 @@ smb2.session.reauth3  both  (b) security descriptors: queries SMB2_0_INFO_SECURI
 smb2.session.reauth4  both  (b) security descriptors: same as reauth3
 smb2.session.reauth5  both  (b) security descriptors: same as reauth3
 smb2.session.bind_negative_*  both  (b) multichannel: the server does not advertise SMB2_GLOBAL_CAP_MULTI_CHANNEL and fails a session bind with STATUS_REQUEST_NOT_ACCEPTED before the checks the test expects
-smb2.session.ntlmssp_bug14932  both  (d) re-authenticates with a malformed NTLMv2_CLIENT_CHALLENGE; the NTLM check fails and the server returns STATUS_LOGON_FAILURE, where smbd returns STATUS_INVALID_PARAMETER
+smb2.session.ntlmssp_bug14932  both  (d) re-authenticates with a malformed NTLMv2_CLIENT_CHALLENGE; the NTLM check fails and the server returns STATUS_LOGON_FAILURE, where smbd returns STATUS_INVALID_PARAMETER ([MS-SMB2] 3.3.5.5.3 passes on what the authentication reports)
 smb2.timestamps.time_t_*  both  (b) creation time cannot be set: each subtest sets CreationTime to a boundary value and reads it back
 smb2.timestamps.freeze-thaw  both  (b) creation time cannot be set (the test sets it before checking the -1 and -2 freeze values)
-smb2.timestamps.delayed-write-vs-setbasic  both  (d) sets an all-zero FileBasicInformation, which must commit a pending write time; OpenCIFS answers it without calling the file system, so PepperX cannot
-smb2.timestamps.delayed-2write  both  (d) the write-time checks pass; the last one expects the CLOSE response to carry the time the close sets, but OpenCIFS reads the attributes for the response before it closes the file
+smb2.timestamps.delayed-write-vs-setbasic  both  (d) sets an all-zero FileBasicInformation ([MS-FSCC] 2.4.7), which must commit a pending write time; OpenCIFS answers it without calling the file system, so PepperX cannot
+smb2.timestamps.delayed-2write  both  (d) the write-time checks pass; the last one expects the CLOSE response to carry the time the close sets, but OpenCIFS reads the attributes for the response before it closes the file ([MS-SMB2] 3.3.5.10)
 smb2.streams.*  both  (b) named streams (alternate data streams) are refused by design: a name with ':' is STATUS_OBJECT_NAME_INVALID
 smb2.dosmode  both  (c) the HIDDEN set through FileBasicInformation passes; the second half needs smbd's "hide files" share option
 smb2.notify.valid-req  both  (d) expects Windows' answer to a CHANGE_NOTIFY with an output buffer larger than the overflow limit ([MS-FSA] 2.1.5.11.1 leaves the size to the implementation)
 smb2.notify.mask-change  both  (d) deletes a directory whose child is delete-pending but still open; [MS-FSA] 2.1.5.5 keeps the child until its last close (STATUS_DIRECTORY_NOT_EMPTY)
+smb2.notify-inotify.inotify-rename  both  (c) smbd only (inotify is a Linux facility): renames a folder while the test's own handle on the parent has DELETE access, and expects success. smb2.rename.share_delete_and_delete_access, which passes, expects STATUS_SHARING_VIOLATION for exactly that, as Windows answers
 smb2.notify.rec  both  (d) same as mask-change
 smb2.ioctl.copy_chunk_bad_access  both  (d) expects STATUS_ACCESS_DENIED for a copy-chunk destination opened without FILE_READ_DATA but with FILE_EXECUTE; [MS-SMB2] 3.3.5.15.6 checks only read on the source and write on the destination
 smb2.ioctl.copy-chunk?streams  both  (b) named streams: the test's stream opens fail before any copy
@@ -87,11 +88,10 @@ smb2.ioctl.compress_notsup_get  both  (d) compression is optional ([MS-FSA] 2.1.
 smb2.ioctl.compress_notsup_set  both  (d) same as compress_notsup_get, for FSCTL_SET_COMPRESSION
 smb2.ioctl.bug14769  both  (c) sends FSCTL_SMBTORTURE_IOCTL_RESPONSE_BODY_PADDING8, a Samba-private FSCTL
 smb2.ioctl.bug14788.NETWORK_INTERFACE  both  (b) multichannel: FSCTL_QUERY_NETWORK_INTERFACE_INFO is answered only by multichannel servers
-smb2.replay.*  both  (d) OpenCIFS.Server 0.3.1 drops the connection on any request with SMB2_FLAGS_REPLAY_OPERATION ("The SMB2 request header contains flags that are not supported in the current SMB 2.0.2 slice"), even at 3.x where the flag is defined; see README.md "Findings"
+smb2.replay.*  both  (d) OpenCIFS.Server 0.3.1 drops the connection on any request with SMB2_FLAGS_REPLAY_OPERATION ("The SMB2 request header contains flags that are not supported in the current SMB 2.0.2 slice"), even at 3.x where [MS-SMB2] 2.2.1.2 defines the flag and 3.3.5.2.10 says how to treat it; see README.md "Findings"
 
 # Durable runs only (PostgreSQL shared state)
-smb2.maxfid  Durable  (c) opens thousands of files; at about 80 ms per create on the Durable test controller it exceeds the 600 s suite timeout (use --torture-timeout 1800)
-smb2.maxfid.maxfid  Durable  (c) the same timeout as smb2.maxfid
+smb2.lease.rename_wait  Durable  (c) intermittent, README Finding 12: the test acknowledges the break it expects before the answer to its next CREATE; a Durable node reads PostgreSQL first and sends the break 1 ms after that answer, so the test acknowledges an all-zero lease key and gets STATUS_OBJECT_NAME_NOT_FOUND, as [MS-SMB2] 3.3.5.22.2 says. No order between the two is promised
 
 # SMB 2.0.2 runs (--torture-dialect SMB2_02 --label SMB2_02)
 smb2.rw.rw1  SMB2_02  (c) the test writes more than MaxWriteSize (65536), which a 2.0.2 connection cannot exceed ([MS-SMB2] 3.3.5.13 STATUS_INVALID_PARAMETER)

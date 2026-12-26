@@ -14,8 +14,12 @@ namespace Test.Shared.Suites
     using System.Threading.Tasks;
     using OpenNFS.Client;
     using OpenNFS.Rpc.Transport.Tls;
+    using OpenNFS.Server;
+    using OpenNFS.Server.State;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
+    using PepperX.Core.Nfs;
     using PepperX.Core.Requests;
     using PepperX.Core.Settings;
     using Test.Shared.FileProtocols;
@@ -87,6 +91,10 @@ namespace Test.Shared.Suites
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
                 Case("T-NFS-24", "A node whose instance lease lapsed while it ran registers again: its clients reclaim, and its later locks hold on the other node", LapsedInstanceAsync),
                 Case("T-NFS-30", "The only node, held up past its lease, registers again: its clients reclaim their locks in the grace period, and nobody else gets them", LapsedAloneAsync),
+                Case("T-NFS-27", "A file removed, or replaced by a rename, while an NFSv4 client holds it open works until the last close", UnlinkWhileOpenAsync),
+                Case("T-NFS-28", "Creating a folder or a symbolic link whose name is taken says so, over NFSv3 and NFSv4.0", NameTakenAsync),
+                Case("T-NFS-29", "A refused lock names its holder in at most 20 bytes, besides the client ID of an NFSv4 holder: Linux answers EIO to a longer one", LockHolderAsync),
+                Case("T-NFS-31", "Asking for a file while its writes are being committed gives the size with the writes, never the one before", SizeDuringCommitAsync),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
                 Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
                 Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),
@@ -488,6 +496,53 @@ namespace Test.Shared.Suites
             }
         }
 
+        private static async Task UnlinkWhileOpenAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                NfsV40TestClient four = await NfsV40TestClient.StartAsync(m.Client, "unlinker", n.ExportName, ct);
+                NfsV40TestClient second = await NfsV40TestClient.StartAsync(m.Client, "second", n.ExportName, ct);
+                foreach (bool rename in new bool[] { false, true })
+                {
+                    string how = rename ? "replaced" : "removed";
+                    string name = how + ".txt";
+                    byte[] text = Encoding.ASCII.GetBytes("still here");
+                    byte[] handle = (await m.CreateFileAsync(name, ct)).Handle!;
+                    Ok(await m.WriteAsync(name, 0, text, OpenNfsWriteStability.FileSync, ct), "write");
+                    (OpenNfsV40Status status, OpenNfsV40StateId? open) = await four.OpenAsync(name, OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct);
+                    Check.Equal(OpenNfsV40Status.Ok, status, "open");
+                    (OpenNfsV40Status again, OpenNfsV40StateId? other) = await second.OpenAsync(name, OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct);
+                    Check.Equal(OpenNfsV40Status.Ok, again, "another client opens it too");
+
+                    if (rename)
+                    {
+                        Ok(await m.CreateFileAsync("other.txt", ct), "create another");
+                        Ok(await m.WriteAsync("other.txt", 0, Encoding.ASCII.GetBytes("new"), OpenNfsWriteStability.FileSync, ct), "write another");
+                        Ok(await m.RenameAsync("other.txt", name, ct), "rename over the open file");
+                        Check.Equal("new", Encoding.ASCII.GetString((await m.ReadAllAsync(name, ct)).Data!), "the name leads to the new file");
+                    }
+                    else
+                    {
+                        Ok(await m.RemoveAsync(name, ct), "remove the open file");
+                        Check.True((await m.GetAttributesAsync(name, ct)).Status != OpenNfsV3Status.Ok, "the name is gone");
+                    }
+
+                    OpenNfsV3GetAttributesResult held = await m.Client.Files.GetAttributesV3Async(handle, ct);
+                    Check.True(held.IsSuccess, "the handle of a file " + how + " while open is not stale");
+                    Check.Equal(0U, held.Attributes!.LinkCount, "it has no names");
+                    Check.True((await m.Client.Files.WriteV3Async(handle, 10, OpenNfsWriteStability.FileSync, Encoding.ASCII.GetBytes("!"), ct)).IsSuccess, "it can be written");
+                    OpenNfsV3ReadResult read = await m.Client.Files.ReadV3Async(handle, 0, 100, ct);
+                    Check.Equal("still here!", Encoding.ASCII.GetString(read.Data.ToArray()), "and read");
+
+                    Check.Equal(OpenNfsV40Status.Ok, await four.CloseAsync(handle, open!, ct), "CLOSE of a file " + how + " while open");
+                    Check.True((await m.Client.Files.GetAttributesV3Async(handle, ct)).IsSuccess, "the other client still holds it");
+                    Check.Equal(OpenNfsV40Status.Ok, await second.CloseAsync(handle, other!, ct), "the last CLOSE");
+                    bool stale = await TestWait.UntilAsync(async () => !(await m.Client.Files.GetAttributesV3Async(handle, ct)).IsSuccess, ct, TimeSpan.FromSeconds(10));
+                    Check.True(stale, "after the last close the handle is stale");
+                }
+            }
+        }
+
         private static async Task HandlesAcrossNodesAsync(NfsNode n, CancellationToken ct)
         {
             await using (TwoNodeCluster cluster = await TwoNodeCluster.StartAsync(EnableNfs, ct))
@@ -742,6 +797,110 @@ namespace Test.Shared.Suites
             return new RpcTlsClientOptions("localhost") { ServerCertificateChainPolicy = policy };
         }
 
+        private static async Task SizeDuringCommitAsync(NfsNode n, CancellationToken ct)
+        {
+            // Two requests that read the row before the commit and looked for buffered writes after it: the first read the row again,
+            // the second gave the size from before the writes.
+            const int files = 24;
+            byte[] content = System.Text.Encoding.ASCII.GetBytes("content");
+            await using NfsTestMount writer = await n.MountAsync(0, 0, ct);
+            List<NfsTestMount> readers = new List<NfsTestMount>();
+            try
+            {
+                for (int i = 0; i < 6; i++) readers.Add(await n.MountAsync(0, 0, ct));
+                for (int round = 0; round < 6; round++)
+                {
+                    string folder = "round" + round;
+                    Ok(await writer.MakeDirectoryAsync(folder, ct), "mkdir");
+                    for (int i = 0; i < files; i++)
+                    {
+                        Ok(await writer.CreateFileAsync(folder + "/f" + i, ct), "create");
+                        Ok(await writer.WriteAsync(folder + "/f" + i, 0, content, OpenNfsWriteStability.Unstable, ct), "write");
+                    }
+                    int file = 0;
+                    Task committing = Task.Run(async () =>
+                    {
+                        for (int i = 0; i < files; i++)
+                        {
+                            Volatile.Write(ref file, i);
+                            Ok(await writer.CommitAsync(folder + "/f" + i, ct), "commit");
+                        }
+                    }, ct);
+                    await Task.WhenAll(readers.Select(reader => Task.Run(async () =>
+                    {
+                        while (!committing.IsCompleted)
+                        {
+                            string path = folder + "/f" + Volatile.Read(ref file);
+                            NfsTestResult asked = await reader.GetAttributesAsync(path, ct);
+                            Ok(asked, "getattr");
+                            Check.Equal((long)content.Length, (long)asked.Attributes!.SizeBytes, "the size of " + path);
+                        }
+                    }, ct)));
+                    await committing;
+                }
+            }
+            finally
+            {
+                foreach (NfsTestMount reader in readers) await reader.DisposeAsync();
+            }
+        }
+
+        private static async Task NameTakenAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                Ok(await m.MakeDirectoryAsync("taken", ct), "mkdir");
+                Check.Equal(OpenNfsV3Status.AlreadyExists, (await m.MakeDirectoryAsync("taken", ct)).Status, "v3 mkdir of a taken name");
+                byte[] root = (await m.Client.Directories.GetRootV40Async(ct)).ObjectFileHandle.ToArray();
+                byte[] export = (await m.Client.Directories.LookupV40Async(root, n.ExportName, ct)).ObjectFileHandle.ToArray();
+                Check.Equal(OpenNfsV40Status.Exists, (await m.Client.Directories.CreateDirectoryV40Async(export, "taken", ct)).Status, "v4.0 mkdir of a taken name");
+                Check.Equal(OpenNfsV40Status.Exists, (await m.Client.Directories.CreateSymbolicLinkV40Async(export, "taken", "elsewhere", ct)).Status, "v4.0 symlink of a taken name");
+                Check.Equal(OpenNfsV40Status.Ok, (await m.Client.Directories.CreateDirectoryV40Async(export, "free", ct)).Status, "v4.0 mkdir of a free name");
+
+                // v3 looks the name up first, so only a race reaches the file system: one client makes the folder, the others are told that it exists.
+                Task<NfsTestResult>[] race = Enumerable.Range(0, 8).Select(_ => m.MakeDirectoryAsync("race", ct)).ToArray();
+                NfsTestResult[] raced = await Task.WhenAll(race);
+                Check.Equal(1, raced.Count(r => r.Status == OpenNfsV3Status.Ok), "one of eight v3 clients makes the folder");
+                Check.Equal(7, raced.Count(r => r.Status == OpenNfsV3Status.AlreadyExists), "and the others are told that it exists");
+            }
+        }
+
+        private static async Task LockHolderAsync(NfsNode n, CancellationToken ct)
+        {
+            // The store OpenNFS drives, with holders as it names them for NLM, NFSv4.0, and NFSv4.1.
+            await using MemoryNfsStateStore store = new MemoryNfsStateStore("n1");
+            NfsStateRecorder recorder = new NfsStateRecorder(store, n.Server.Server.Nfs!.FileSystem);
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            await store.RegisterInstanceAsync("n1", TimeSpan.FromMinutes(5), ct);
+            byte[] id = new byte[] { 0xb8, 0xde, 0xb8, 0x50, 0, 0, 0, 2 };
+            byte[] linux = Encoding.ASCII.GetBytes("lock id:012345678901");
+            byte[] nlm = Encoding.ASCII.GetBytes("1@a-host-with-a-really-rather-long-name");
+            NfsStateLock Lock(string file, NfsLockOwner owner) => new NfsStateLock(file, "n1|" + owner.CallerName, "n1", owner, new NfsLockRange(10, 90), true);
+            async Task HeldAsync(string file, NfsLockOwner holder, string caller, byte[] named)
+            {
+                await recorder.UpsertClientAsync(new NfsStateClient("n1|" + holder.CallerName, "id-" + file, "v", "n1", now.AddMinutes(5)), ct);
+                Check.True((await recorder.TryAcquireLockAsync(Lock(file, holder), NfsStateConflictScope.AllInstances, now, ct)).Granted, file + ": the first lock");
+                NfsStateLock wanted = Lock(file, new NfsLockOwner("other", new byte[] { 1 }, 1));
+                NfsStateLockResult refused = await recorder.TryAcquireLockAsync(wanted, NfsStateConflictScope.AllInstances, now, ct);
+                NfsStateLockResult tested = await recorder.TestLockAsync(wanted, NfsStateConflictScope.AllInstances, now, ct);
+                foreach (NfsStateLockResult result in new NfsStateLockResult[] { refused, tested })
+                {
+                    Check.False(result.Granted, file + ": refused");
+                    Check.Equal(caller, result.Conflict!.Owner.CallerName, file + ": the holder's caller");
+                    Check.Equal(Convert.ToHexString(named), Convert.ToHexString(result.Conflict.Owner.OwnerHandle.Span), file + ": the holder's owner");
+                    Check.Equal(10UL, result.Conflict.Range.Offset, file + ": where the held range starts");
+                    Check.Equal(90UL, result.Conflict.Range.Length, file + ": how long it is");
+                }
+            }
+
+            // "nfs4:" makes OpenNFS send the client ID apart from the owner.
+            await HeldAsync("v41", new NfsLockOwner("nfs41:b8deb85000000002", id.Concat(linux).ToArray(), 0), "nfs4:b8deb85000000002", id.Concat(linux).ToArray());
+            await HeldAsync("v41-long", new NfsLockOwner("nfs41:b8deb85000000002", id.Concat(nlm).ToArray(), 0), "nfs4:b8deb85000000002", id.Concat(nlm.Take(20)).ToArray());
+            await HeldAsync("v40", new NfsLockOwner("nfs4:7", id.Concat(linux).ToArray(), 0), "nfs4:7", id.Concat(linux).ToArray());
+            await HeldAsync("nlm", new NfsLockOwner("host", nlm, 4), "host", nlm.Take(20).ToArray());
+            await HeldAsync("nlm-short", new NfsLockOwner("host", new byte[] { 1, 2, 3 }, 4), "host", new byte[] { 1, 2, 3 });
+        }
+
         private static async Task LinksAsync(NfsNode n, CancellationToken ct)
         {
             await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
@@ -758,6 +917,8 @@ namespace Test.Shared.Suites
                 Ok(hard, "hard link");
                 Check.Equal(2U, (await m.GetAttributesAsync("l/orig.txt", ct)).Attributes!.LinkCount, "two names");
                 Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "same bytes");
+                OpenNfsV40LinkResult again = await m.Client.Directories.CreateHardLinkV40Async(soft.Handle!, (await m.HandleAsync("l", ct)).Handle!, "soft2", ct);
+                Check.Equal(OpenNfsV40Status.NotSupported, again.Status, "a symbolic link has one name, and that is not an I/O error");
                 Ok(await m.RemoveAsync("l/orig.txt", ct), "remove one name");
                 Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "the other name keeps the bytes");
             }

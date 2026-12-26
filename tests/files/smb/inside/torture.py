@@ -31,6 +31,8 @@ PORT = env("SMB_PORT", "445")
 SHARE = env("SMB_SHARE", "share")
 AUTH = env("SMB_AUTHFILE", "/tmp/px-smb.auth")
 SUITE_TIMEOUT = int(env("TORTURE_TIMEOUT", "600"))
+# maxfid holds 16384 files open at once, which takes a Durable node 5 to 25 minutes.
+LONG_SUITES = {"smb2.maxfid": 3600}
 SUB_TIMEOUT = int(env("TORTURE_SUBTEST_TIMEOUT", "180"))
 EXTRA = shlex.split(os.environ.get("TORTURE_OPTIONS", ""))
 if os.environ.get("TORTURE_DIALECT", ""):
@@ -108,7 +110,7 @@ def main():
     os.makedirs(logs, exist_ok=True)
     results = []
     for suite in suites:
-        lines, rc = run(suite, SUITE_TIMEOUT)
+        lines, rc = run(suite, max(SUITE_TIMEOUT, LONG_SUITES.get(suite, 0)))
         open(os.path.join(logs, suite + ".log"), "w").write("\n".join(lines) + "\n# exit %d\n" % rc)
         before = len(results)
         hung = parse(suite, lines, results)

@@ -14,7 +14,8 @@ Expected-failures format, one entry per line:  <pattern>  <mode>  <reason>
   pattern  a result name; * and ? match as in shell globs (smb2.create.aclfile, mount.*.rename-case-only).
            For pjdfstest: pjdfstest:<dir>/<file>.t:<points>, points as 1,4-9.
   mode     both, or the LABELs of the runs it applies to, separated by commas (Memory, Durable, Encrypted).
-Exit status: 0 when every failure is expected, 1 otherwise. Python 3 standard library only.
+Exit status: 0 when every failure is expected and every listed test that ran still fails, 1 otherwise. A pattern with * or
+?, and an entry whose reason says "intermittent", may pass. Python 3 standard library only.
 """
 
 import fnmatch
@@ -71,7 +72,7 @@ def group_of(part, test):
         return test.split(":")[1].split("/")[0]
     bits = test.split(".")
     # mount.3.1.1.copy -> mount.3.1.1 ; smbclient.SMB3.put -> smbclient.SMB3 ; cross.x -> cross
-    if part == "mount" and len(bits) > 2 and bits[1][:1].isdigit():
+    if part in ("mount", "python") and len(bits) > 2 and bits[1][:1].isdigit():
         return ".".join(b for b in bits[:-1])
     return ".".join(bits[:2]) if len(bits) > 2 else bits[0]
 
@@ -188,13 +189,13 @@ def main():
             out.append("  %s [%s] %s" % (test, outcome, detail[:200]))
     if stale:
         out.append("")
-        out.append("Listed as expected failures but passed (consider removing):")
+        out.append("PASSED but listed as an expected failure (remove the line):")
         for part, test, outcome, detail, exp in stale:
             out.append("  %s" % test)
     text = "\n".join(out) + "\n"
     open(os.path.join(results_dir, "summary.txt"), "w", encoding="utf-8").write(text)
     sys.stdout.write(text)
-    return 1 if unexpected else 0
+    return 1 if unexpected or stale else 0
 
 
 if __name__ == "__main__":

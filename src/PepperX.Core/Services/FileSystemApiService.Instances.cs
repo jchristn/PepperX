@@ -514,7 +514,7 @@ namespace PepperX.Core.Services
         private static FileNfsStateResult ResultOf(NfsStateLockResult result)
         {
             if (result.LimitExceeded) return new FileNfsStateResult { Outcome = FileNfsStateOutcomeEnum.LimitReached };
-            NfsStateLock? holder = result.Conflict;
+            NfsStateLock? holder = NfsLockHolder.Readable(result).Conflict;
             if (holder == null) return new FileNfsStateResult { Value = true };
             return new FileNfsStateResult
             {

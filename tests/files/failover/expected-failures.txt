@@ -1,0 +1,15 @@
+# Checks of the failover harness that fail, one per line:  <scenario>.<protocol>.<check>  <reason>
+# The run fails when a check that is not listed fails, and when a listed one passes: remove its line then.
+
+kill.3.lock-kept          OpenNFS gap L12: a server tells NFSv3 clients to reclaim their locks with SM_NOTIFY (NSM, The Open Group XNFS chapter 11; RFC 1813 14.2.4), which OpenNFS 0.3.1 does not send, so the lock is free once grace ends (docs/NFS.md, Several nodes and failover)
+kill.3.no-double-lock     OpenNFS gap L12, as kill.3.lock-kept: the holder is never told that it lost the lock and goes on writing
+kill.smb.holder-goes-on   Not offered: opens and locks survive a move to another server only with persistent handles ([MS-SMB2] 3.3.5.9.12); OpenCIFS 0.3.1 also drops a connection that sends SMB2_FLAGS_REPLAY_OPERATION (2.2.1.2), as the Linux client does then (docs/SMB.md, Several controllers)
+kill.smb.lock-kept        Not offered, as kill.smb.holder-goes-on: the lock is released when the dead node's lease lapses
+
+short-pause.3.lock-kept         OpenNFS gap L12, as kill.3.lock-kept: the client is not told to reclaim from the node that resumed
+short-pause.3.no-double-lock    OpenNFS gap L12, as kill.3.no-double-lock
+short-pause.smb.holder-goes-on  Not offered, as kill.smb.holder-goes-on: the node gives up its opens when its lease lapses, and SMB has no reclaim
+short-pause.smb.lock-kept       Not offered, as kill.smb.lock-kept
+
+long-pause.3.holder-told        OpenNFS gap L12: NFSv3 writes carry no lock, so without SM_NOTIFY nothing tells the client that its lock is gone
+long-pause.3.no-double-lock     OpenNFS gap L12, as long-pause.3.holder-told

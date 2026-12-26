@@ -20,6 +20,7 @@ locks.
 - [Filehandles](#filehandles)
 - [TLS](#tls)
 - [Behind a load balancer (PROXY protocol)](#behind-a-load-balancer-proxy-protocol)
+- [Several nodes and failover](#several-nodes-and-failover)
 - [Settings](#settings)
 - [Analytics and telemetry](#analytics-and-telemetry)
 - [Memory mode](#memory-mode)
@@ -178,12 +179,15 @@ Objects written over REST or S3 belong to uid 0 and gid 0, with mode 0644 for fi
   open, and an NFSv4 open that denies writes refuses an SMB writer. NFSv3 has no opens, so share modes do not stop it.
   During a grace period SMB clients cannot lock bytes that an NFS client may still reclaim.
 - **With Warden:** the NFS and SMB servers of [Warden](WARDEN_NFS.md) keep their locks and opens in the same place.
-- **Leases:** each node holds a lease on its NFS state, `Files.LockLeaseSeconds`. The v4 lease clients see is the same
-  value, clamped to 10 to 3600 seconds.
-- **Grace:** when a node stops renewing its lease, the others notice within one lease. The cluster then stays in a
-  grace period for `Nfs.GracePeriodSeconds` (default 90). During it, new locks are refused (`NLM4_DENIED_GRACE_PERIOD`,
+- **Leases:** each node holds a lease on its NFS state, `Files.LockLeaseSeconds`. The v4.1 and v4.2 lease clients see is the
+  same value, clamped to 10 to 3600 seconds. The v4.0 lease is always 300 seconds (OpenNFS 0.3.1).
+- **Grace:** a node that stops renewing loses its lease `Files.LockLeaseSeconds` after its last renewal, and within a third of
+  the lease after that another node notices. The cluster then stays in a grace period for `Nfs.GracePeriodSeconds` (default 90). During it, new locks are refused (`NLM4_DENIED_GRACE_PERIOD`,
   `NFS4ERR_GRACE`). The failed node's clients may reclaim exactly the locks they held, through any node. When it ends,
-  whatever was not reclaimed is released.
+  whatever was not reclaimed is released. It ends early once every client has said it is done, which only v4.1 and v4.2
+  clients do: a v3 or v4.0 client with something to reclaim keeps it going to the end.
+- **A client's own lease:** an NFSv4 client that goes silent loses its state when its lease ends. Because its node may be the one
+  that failed, other nodes keep that state until the node's next lease renewal, up to a third of `Files.LockLeaseSeconds` more.
 - **Restarts:** a node that restarts while it still has state begins a grace period for its own clients.
 - **A lapsed lease:** a node that runs but cannot reach the database for as long as its lease loses it too. When it notices, at
   its next renewal, it logs a warning, closes its NFS connections, and starts its listeners again, so its clients reclaim their
@@ -231,6 +235,9 @@ cp /mnt/shop/reports/.snapshot/nightly-2026-12-23/q1.csv /mnt/shop/reports/
 - **Where handles work:** a handle works on every node of a cluster and keeps working across restarts, renames of the
   object, and renames of the export.
 - **Stale handles:** a handle for a removed object answers `NFS3ERR_STALE` or `NFS4ERR_STALE`.
+- **Removed while open:** a file that an NFSv4 client holds open keeps working by its handle after an NFS client of the same
+  node removes it or renames another file over it. It can be read, written, and closed, and goes at the last close. When
+  another node or another protocol removes the name, the handle is stale at once.
 - **The secret:** the HMAC secret is generated on first start and kept in the metadata database (`nfs_server`), so
   every node shares it. You can supply your own with `PEPPERX_NFS_FILE_HANDLE_SECRET`: base64 of 32 bytes, set only
   from the environment. Changing the secret makes every handle stale.
@@ -254,6 +261,40 @@ Set `Nfs.ProxyProtocol.Enabled` and list the load balancers in `Nfs.ProxyProtoco
 reads a PROXY v1 or v2 header on each connection from those addresses. Exports' client networks, logs, and analytics
 then see the client's address, not the load balancer's. Connections from other addresses are served as they are, under
 their own address, and no header from them is trusted. The relay covers the NFS, MOUNT, and NLM ports.
+
+## Several nodes and failover
+
+Every node serves every export with the same handles, so a client whose address leads to another node goes on where it was.
+Give clients a floating address: a virtual IP, or a TCP proxy, that leads all four ports (2049, 20048, 32803, and 111) to one
+node, and to another one when that node is dead. `tests/files/failover/haproxy.cfg` is a working example that the failover
+harness tests.
+
+**Move NFS clients late.** A client gets its locks back only during the grace period, and grace begins when the dead node's
+lease has lapsed. A v4 client that arrives earlier is told `NFS4ERR_NO_GRACE` and loses its locks: on Linux, reads and writes
+of files it had locked fail with EIO. A client that arrives after grace may find its locks taken. With L for
+`Files.LockLeaseSeconds` and G for `Nfs.GracePeriodSeconds`, counted from the death of the node:
+
+| What | Earliest | Latest | With the defaults (90 and 90) |
+|---|---|---|---|
+| The lease lapses | 2/3 L | L | 60 to 90 s |
+| Another node starts grace | 2/3 L | 4/3 L | 60 to 120 s |
+| Grace ends | 2/3 L + G | 4/3 L + G | 150 to 210 s |
+| **Move clients between** | **4/3 L** | **2/3 L + G** | **120 to 150 s** |
+
+- Clients wait in between; nothing that was committed is lost, and Linux sends again what was not (mount `hard`, the default).
+- A longer grace period widens the window: with `Nfs.GracePeriodSeconds` 180 it is 120 to 240 seconds. A shorter lease moves
+  it forward, and also makes a node lose its state sooner when the database does not answer.
+- If no client locks files, move at once: the pause is then a few seconds.
+- Do not move clients back while their node works. Moving a client off a live node costs it its locks.
+- v4.0 clients renew a lease of 300 seconds (OpenNFS 0.3.1), so an idle one may notice the new node only after grace has ended.
+
+**NFSv3 locks do not survive a failover.** A server tells its v3 clients to reclaim their locks with NSM (`SM_NOTIFY`), which
+OpenNFS 0.3.1 does not send. The locks are protected until grace ends. After that another client can take them, while the
+first one still believes it holds them and goes on writing, for as long as it likes. Use v4.1 or v4.2 where locks matter.
+
+**With HAProxy** use version 3.2 or later. 3.0.33 can leave a client connected to nothing, for as long as `timeout client`, when
+its connection to a node was being made at the moment the node was marked down. Turn on client keepalive (`option clitcpka`) as
+well, so that the connections of clients that vanished are closed.
 
 ## Settings
 
@@ -322,8 +363,12 @@ NFS works in Memory mode with these differences:
 
 These come from OpenNFS 0.3.1 or are not built yet.
 
-- **Special files.** FIFOs, device nodes, and sockets cannot be created (`NFS3ERR_NOTSUPP`, `NFS4ERR_NOTSUPP`).
+- **Special files.** FIFOs, device nodes, and sockets cannot be created (`NFS3ERR_NOTSUPP`, `NFS4ERR_BADTYPE`): OpenNFS
+  0.3.1 has no v3 MKNOD, and for v4 it does not tell the node who asks, so the node could not check permissions.
   Those made through the [filesystem API](FILESYSTEM_API.md) show as empty files.
+- **Hard links to symbolic links.** A symbolic link has one name: LINK of one is `NFS3ERR_NOTSUPP` or `NFS4ERR_NOTSUPP`.
+- **NFSv4.2 extras.** ALLOCATE, DEALLOCATE, SEEK, READ_PLUS, COPY, and CLONE are `NFS4ERR_NOTSUPP`; they are optional. Linux
+  copies through the client instead, and finds no holes in sparse files. Extended attributes are not supported on any version.
 - **A full write-back buffer.** A WRITE the node refuses because storage does not take its buffered writes
   (`Files.WriteBackMaxBytes`) is `NFS3ERR_IO` or `NFS4ERR_IO`; OpenNFS offers the host no "try again later".
 - **NFSv3 owners.** v3 attributes always report owner and group 0. OpenNFS 0.3.1 does not pass the host's uid and gid
@@ -355,6 +400,9 @@ These come from OpenNFS 0.3.1 or are not built yet.
 - **Kernel client:** `tests/files/linux-nfs` mounts with the Linux kernel client (v3, v4.0, v4.1, v4.2). It runs
   file, lock, and cross-protocol checks, a source build, and pjdfstest over the real mount. See its README for how to
   run it and the current results.
+- **Conformance:** `tests/files/pynfs` runs pynfs with NFSv4.0, v4.1, and v4.2, with every expected failure explained.
+- **Failover:** `tests/files/failover` kills and pauses one of two nodes under Linux clients that hold locks and write.
+- **By hand:** `tests/files/MANUAL.md` lists the checks for Windows and macOS.
 - **TLS:** `T-NFS-18` checks NFSv3, MOUNT, and NLM over TLS with a certificate the client verifies, that cleartext
   cannot mount an export with `RequireTls`, and that a client refuses a certificate it does not trust. It needs Linux:
   `tests/files/warden-nfs/run-suite-in-linux.sh NfsNode NfsNodeMemory`. `tests/files/linux-nfs/run.sh --tls-ca` runs the

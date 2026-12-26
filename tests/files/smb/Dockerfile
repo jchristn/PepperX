@@ -7,7 +7,7 @@ ARG PJDFSTEST_SHA256=2005cdd83b76204177cf136792b1f2058a7418b4fc5b203f51274a69854
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends samba-testsuite smbclient cifs-utils keyutils procps util-linux coreutils \
-      perl python3 openssl ca-certificates curl gcc make autoconf automake libc6-dev \
+      perl python3 python3-venv openssl ca-certificates curl gcc make autoconf automake libc6-dev \
  && rm -rf /var/lib/apt/lists/*
 
 RUN curl -fsSL -o /tmp/pjdfstest.tgz "https://github.com/pjd/pjdfstest/archive/${PJDFSTEST_COMMIT}.tar.gz" \
@@ -16,6 +16,9 @@ RUN curl -fsSL -o /tmp/pjdfstest.tgz "https://github.com/pjd/pjdfstest/archive/$
  && tar -xzf /tmp/pjdfstest.tgz -C /opt/pjdfstest --strip-components=1 \
  && rm /tmp/pjdfstest.tgz \
  && cd /opt/pjdfstest && autoreconf -ifs && ./configure && make pjdfstest
+
+# smbprotocol, a client written in Python that shares no code with Samba or the kernel. Pinned.
+RUN python3 -m venv /opt/py && /opt/py/bin/pip install -q --no-cache-dir smbprotocol==1.18.0
 
 COPY inside/ /opt/pxsmb/
 COPY expected-failures.txt /opt/pxsmb/expected-failures.txt

@@ -1,0 +1,21 @@
+# pynfs NFSv4.0 tests that fail against a PepperX node, one per line:  <code>  <both|Durable|Memory>  <reason>
+# The run fails when a test that is not listed fails, and when a listed test passes: remove its line then.
+# A reason names a gap of OpenNFS 0.3.1 with the RFC section, or a deliberate behavior with the document that states it.
+
+# Special files
+SATT16   both  OpenNFS gap: NfsCreateSpecialFileRequest has no caller, so PepperX cannot check permissions and refuses special files; RFC 7530 16.4.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+SATT17   both  OpenNFS gap: NfsCreateSpecialFileRequest has no caller, so PepperX cannot check permissions and refuses special files; RFC 7530 16.4.4 allows NFS4ERR_BADTYPE (docs/NFS.md, Known gaps)
+LOOKSOCK both  OpenNFS gap: needs the special file --maketree could not create, see SATT16
+LOOKFIFO both  OpenNFS gap: needs the special file --maketree could not create, see SATT16
+LOOKCHAR both  OpenNFS gap: needs the special file --maketree could not create, see SATT16
+LOOKBLK  both  OpenNFS gap: needs the special file --maketree could not create, see SATT16
+
+# Locks
+LOCK20   both  OpenNFS gap: a conflicting blocking lock (WRITEW_LT) is NFS4ERR_DELAY, where RFC 7530 16.10.4 says NFS4ERR_DENIED; clients retry either way, and v4.1 answers as it should
+LOCK24   both  OpenNFS, deliberate: LOCK with new_lock_owner for a lock-owner that already has lock state for the file is NFS4ERR_BAD_SEQID, as RFC 7530 16.10.5 says
+
+# Links
+LINK1a   both  Deliberate: a symbolic link has one name, so LINK of it is NFS4ERR_NOTSUPP (docs/NFS.md, Known gaps)
+
+# Opens
+OPEN20   both  OpenNFS gap: OPEN checks share reservations and never asks the host whether the caller may open the file, so a file another client denies is NFS4ERR_SHARE_DENIED where RFC 7530 16.16.6 wants NFS4ERR_ACCESS for a caller without permission; READ and WRITE do check it (docs/NFS.md, Known gaps)

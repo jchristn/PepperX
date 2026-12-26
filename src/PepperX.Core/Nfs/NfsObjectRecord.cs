@@ -32,6 +32,17 @@ namespace PepperX.Core.Nfs
         /// </summary>
         internal FsRootAttributes? RootAttributes { get; }
 
+        /// <summary>
+        /// True for a file whose last name is gone and which a client still holds open.
+        /// </summary>
+        internal bool Unlinked { get; private init; } = false;
+
+        /// <summary>
+        /// The commit mark of the data path from before the row was read: a commit of the file since then makes the row's size and
+        /// times old.
+        /// </summary>
+        internal long Mark { get; }
+
         #endregion
 
         #region Constructors-and-Factories
@@ -43,12 +54,23 @@ namespace PepperX.Core.Nfs
         /// <param name="row">Row, or null.</param>
         /// <param name="cursor">Listing cursor.</param>
         /// <param name="rootAttributes">The root folder's attributes, for the container root's record; null otherwise.</param>
-        internal NfsObjectRecord(FsEntry entry, Extent? row, string cursor, FsRootAttributes? rootAttributes = null)
+        /// <param name="mark">Commit mark from before the row was read.</param>
+        internal NfsObjectRecord(FsEntry entry, Extent? row, string cursor, FsRootAttributes? rootAttributes, long mark)
         {
             Entry = entry ?? throw new ArgumentNullException(nameof(entry));
             Row = row;
             Cursor = cursor ?? String.Empty;
             RootAttributes = rootAttributes;
+            Mark = mark;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        internal NfsObjectRecord AsUnlinked()
+        {
+            return new NfsObjectRecord(Entry, Row, Cursor, RootAttributes, Mark) { Unlinked = true };
         }
 
         #endregion

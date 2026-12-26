@@ -184,6 +184,7 @@ namespace PepperX.Core.Services
                     long bytes = dirty.Ranges.Bytes;
                     change.Spans.AddRange(dirty.Ranges.ToSpans());
                     ContentCommitResult committed = await CommitBufferedAsync(dirty, change, bytes, token).ConfigureAwait(false);
+                    _Commits.Note(objectId);
                     Interlocked.Add(ref _BufferedBytes, -bytes);
                     if (bytes > 0)
                     {

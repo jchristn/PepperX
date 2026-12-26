@@ -240,6 +240,24 @@ namespace PepperX.Core.FileState
         }
 
         /// <summary>
+        /// Start a grace period for NFS instances whose lease lapsed, capturing their state as reclaim records. Every controller
+        /// does this at each lease renewal as well as in the janitor pass, so the grace period begins within a third of the lease
+        /// after the lapse, and clients that move to another controller find it active.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Instances that lapsed.</returns>
+        public async Task<int> FailLapsedNfsInstancesAsync(CancellationToken token = default)
+        {
+            DateTimeOffset now = _Clock.GetUtcNow();
+            IReadOnlyList<string> lapsed = await Nfs.ListLapsedInstancesAsync(now, token).ConfigureAwait(false);
+            if (lapsed.Count == 0) return 0;
+            NfsGracePeriod grace = await Nfs.BeginGraceAsync(new NfsGraceRequest(NfsGraceReason.InstanceFailed, lapsed, now, GracePeriod), token).ConfigureAwait(false);
+            FileStateTelemetry.RecordGracePeriod();
+            _Logging?.Warn(_Header + "NFS instance lease lapsed for " + String.Join(", ", lapsed) + "; state held for reclaim until " + grace.EndsUtc.UtcDateTime.ToString("o"));
+            return lapsed.Count;
+        }
+
+        /// <summary>
         /// The janitor pass: start a grace period for NFS instances whose lease lapsed (capturing their state as reclaim
         /// records), end a grace period that is over, remove NFS clients whose lease ended, release SMB instances whose lease
         /// lapsed, and purge break requests nobody answered.
@@ -251,15 +269,8 @@ namespace PepperX.Core.FileState
             FileStateMaintenanceResult result = new FileStateMaintenanceResult();
             DateTimeOffset now = _Clock.GetUtcNow();
 
-            IReadOnlyList<string> lapsed = await Nfs.ListLapsedInstancesAsync(now, token).ConfigureAwait(false);
-            if (lapsed.Count > 0)
-            {
-                NfsGracePeriod grace = await Nfs.BeginGraceAsync(new NfsGraceRequest(NfsGraceReason.InstanceFailed, lapsed, now, GracePeriod), token).ConfigureAwait(false);
-                FileStateTelemetry.RecordGracePeriod();
-                result.NfsInstancesFailed = lapsed.Count;
-                _Logging?.Warn(_Header + "NFS instance lease lapsed for " + String.Join(", ", lapsed) + "; state held for reclaim until " + grace.EndsUtc.UtcDateTime.ToString("o"));
-            }
-            else
+            result.NfsInstancesFailed = await FailLapsedNfsInstancesAsync(token).ConfigureAwait(false);
+            if (result.NfsInstancesFailed == 0)
             {
                 NfsGracePeriod? grace = await Nfs.GetGracePeriodAsync(token).ConfigureAwait(false);
                 if (grace != null && !grace.IsActive(now))
@@ -334,6 +345,7 @@ namespace PepperX.Core.FileState
                 try
                 {
                     await RenewAsync(CancellationToken.None).ConfigureAwait(false);
+                    await FailLapsedNfsInstancesAsync(CancellationToken.None).ConfigureAwait(false);
                     if (_Memory != null) await PublishStatisticsAsync(CancellationToken.None).ConfigureAwait(false);
                     _Live?.Tick();
                     if (_Live != null) _Live.ExpectedInterval = RenewalInterval();
