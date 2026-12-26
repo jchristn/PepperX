@@ -287,6 +287,37 @@ namespace Test.Shared.Suites
                 Check.True(stats.ContainerSnapshots.SnapshotCount >= 2, "statistics count");
             });
 
+            // FP26: fails. A snapshot's manifest does not have the pieces of a file, so a rebuild leaves the file out of the snapshot,
+            // with a line in the log and nothing in the report.
+            yield return Fresh("T-SNP-14-Pieces", "FP26: a rebuild from storage brings back a snapshot's file that was a piece list", async (rig, ct) =>
+            {
+                ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
+                await WriteAsync(rig, c.Name, "whole", "abcdefghij", ct);
+                await WriteAsync(rig, c.Name, "pieces", "abcdefghij", ct);
+                await UnifiedStorageSuite.WriteRangeAsync(rig.Stack, c.Name, "pieces", 3, "XYZ", null, ct);
+                await rig.Stack.ManifestWriter!.RunOnceAsync(ct);
+                await rig.Snapshots.CreateAsync(c.Name, new SnapshotCreateRequest { Name = "before" }, ct);
+                Check.Equal("abcXYZghij", await SnapshotTextAsync(rig, c.Name, "before", "pieces", ct), "the snapshot reads the file");
+
+                string database = await PostgresTestFixture.CreateDatabaseAsync(ct);
+                try
+                {
+                    await using IMetadataDatabaseDriver fresh = await MetadataDatabaseDriverFactory.CreateAndInitializeAsync(TestEnvironment.SettingsFor(database), null, ct);
+                    using (ServiceStack rebuilt = await ServiceStack.CreateAsync(fresh, rig.Root, DeleteCoordinationModeEnum.Cluster, null, ct))
+                    using (Rig after = new Rig(rebuilt, rig.Root))
+                    {
+                        RehydrationReport report = await new RehydrationService(fresh, rebuilt.Storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct);
+                        Check.Equal(1L, report.SnapshotsRestored, "one snapshot registered");
+                        Check.Equal("abcdefghij", await SnapshotTextAsync(after, c.Name, "before", "whole", ct), "a file stored whole, from the snapshot");
+                        Check.Equal("abcXYZghij", await SnapshotTextAsync(after, c.Name, "before", "pieces", ct), "a file that is a piece list, from the snapshot");
+                    }
+                }
+                finally
+                {
+                    await PostgresTestFixture.DropDatabaseAsync(database, ct);
+                }
+            });
+
             yield return Fresh("T-SNP-14", "A rebuild from storage registers every snapshot from its manifest and never brings back a value only a snapshot holds", async (rig, ct) =>
             {
                 ContainerResponse c = await DurableTestHelper.NewContainerAsync(rig.Stack, ct);
