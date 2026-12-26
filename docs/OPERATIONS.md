@@ -672,6 +672,8 @@ curl -X POST http://127.0.0.1:8000/v1.0/admin/rehydrate -H 'Content-Type: applic
 docker compose run --rm node rehydrate --mode Verify          # the same from a container of its own
 ```
 
+Use the version that wrote the storage, or a later one: 0.6.x cannot read what 0.7.0 records there.
+
 With an empty database, run `rehydrate --mode Rebuild` before the controllers start. The command needs the storage nodes to be up. It gives back objects,
 containers, function libraries, and structured values as of their last snapshot, and the protection policies that containers had of their own. The default
 policy is made anew, with three copies for separate storage nodes.

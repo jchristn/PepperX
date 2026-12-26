@@ -28,6 +28,8 @@ All notable changes to PepperX are documented here. The format follows
   `SnapshotManifests` job then writes the manifests of existing snapshots that lack the pieces of files, once each and without anything
   to do for an operator. It also queues a manifest record for each deleted version that only snapshots or backups keep. An earlier build
   that rebuilds from a new manifest leaves those files out of the snapshot, as it did before.
+- **Never rebuild the storage of this version with 0.6.x.** A 0.6.x `rehydrate` does not read manifest segments, so it does not know files
+  made of pieces, folders, links, or renames. Use the images of this version for `rehydrate`, `Repair` included.
 - **`.snapshot` is a special name over NFS** (`Nfs.SnapshotDirectory`, on by default): NFS clients cannot create it. An existing file or
   folder of that name stays as it is.
 - **Upgrade every controller before relying on locks between NFS and SMB.** A controller of an earlier version does not check the
