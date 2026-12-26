@@ -10,6 +10,7 @@ namespace PepperX.Core.FileState
     using PepperX.Core.Enums;
     using PepperX.Core.Jobs;
     using PepperX.Core.Settings;
+    using PepperX.Core.Telemetry;
     using SyslogLogging;
 
     /// <summary>
@@ -215,6 +216,7 @@ namespace PepperX.Core.FileState
             if (lapsed.Count > 0)
             {
                 NfsGracePeriod grace = await Nfs.BeginGraceAsync(new NfsGraceRequest(NfsGraceReason.InstanceFailed, lapsed, now, GracePeriod), token).ConfigureAwait(false);
+                FileStateTelemetry.RecordGracePeriod();
                 result.NfsInstancesFailed = lapsed.Count;
                 _Logging?.Warn(_Header + "NFS instance lease lapsed for " + String.Join(", ", lapsed) + "; state held for reclaim until " + grace.EndsUtc.UtcDateTime.ToString("o"));
             }
@@ -237,6 +239,18 @@ namespace PepperX.Core.FileState
 
             result.BreakRequestsPurged = await Smb.PurgeBreakRequestsAsync(TimeSpan.FromSeconds(_Settings.Files.LockLeaseSeconds * _BreakRequestRetentionLeases), token).ConfigureAwait(false);
             return result;
+        }
+
+        /// <summary>
+        /// Read the counts of both stores and publish them for the gauges of <see cref="FileStateTelemetry"/>.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task PublishStatisticsAsync(CancellationToken token = default)
+        {
+            FileStateStatistics nfs = await Nfs.ReadStatisticsAsync(_Clock.GetUtcNow(), token).ConfigureAwait(false);
+            FileStateStatistics smb = await Smb.ReadStatisticsAsync(token).ConfigureAwait(false);
+            FileStateTelemetry.SetStatistics(nfs, smb);
         }
 
         /// <inheritdoc />

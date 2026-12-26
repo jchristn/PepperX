@@ -233,9 +233,17 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             context.Protocol = ProtocolEnum.Nfs;
             context.Method = operation;
             context.RawUrl = "/nfs" + (container != null ? "/" + container : String.Empty);
-            context.SourceIp = ClientOf(caller)?.ToString();
+            context.SourceIp = AddressOf(caller);
             context.UserAgent = caller != null ? "nfs/" + caller.ProtocolVersion + (caller.ProtocolVersion == 4 ? "." + caller.MinorVersion : String.Empty) : null;
             return context;
+        }
+
+        /// <summary>
+        /// The client's address, behind a relay too, or null.
+        /// </summary>
+        internal string? AddressOf(NfsCallerContext? caller)
+        {
+            return ClientOf(caller)?.ToString();
         }
 
         private IPAddress? ClientOf(NfsCallerContext? caller)

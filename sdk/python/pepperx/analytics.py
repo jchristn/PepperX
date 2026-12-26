@@ -27,6 +27,8 @@ class AnalyticsProtocol(str, Enum):
     WEBSOCKET = "Websocket"
     MCP_HTTP = "McpHttp"
     MCP_TCP = "McpTcp"
+    NFS = "Nfs"
+    SMB = "Smb"
 
 
 class AnalyticsRange(str, Enum):

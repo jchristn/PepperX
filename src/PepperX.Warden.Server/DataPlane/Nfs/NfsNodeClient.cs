@@ -19,6 +19,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using PepperX.Core.Models;
     using PepperX.Core.Serialization;
     using PepperX.Warden.Core.Backend;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Telemetry;
 
     /// <summary>
@@ -58,6 +59,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private readonly NodeEndpointList _Nodes;
         private readonly HttpClient _Http;
         private readonly string _Surface;
+        private readonly ProtocolEnum _Protocol;
         private readonly bool _KeepErrors;
         private byte[] _WriteVerifier = new byte[_VerifierBytes];
         private string _LastVerifier = String.Empty;
@@ -78,6 +80,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         {
             ArgumentException.ThrowIfNullOrEmpty(surface);
             _Surface = surface;
+            _Protocol = surface == "smb" ? ProtocolEnum.Smb : ProtocolEnum.Nfs;
             _KeepErrors = keepErrors;
             _Nodes = nodes ?? throw new ArgumentNullException(nameof(nodes));
             if (maxConnections < 1) throw new ArgumentOutOfRangeException(nameof(maxConnections));
@@ -372,7 +375,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 throw new PepperXException(code, answer.Status, message);
             }
 
-            if (answer.Status == 0) throw new IOException(message);
+            if (answer.Status == 0) throw new NodeRefusedException(0, message);
             if (answer.Status == _NotFound) throw new FileNotFoundException(message);
             if (answer.Status == _TooLarge) throw new OverflowException(message);
             string error = answer.Error ?? String.Empty;
@@ -384,12 +387,22 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 throw new ArgumentException(message);
             }
 
-            throw new IOException(message);
+            throw new NodeRefusedException(answer.Status, message);
+        }
+
+        // The names other surfaces use (BackendOutcomeEnum): a missing name and a conflict are answers, not failures.
+        private static string OutcomeOf(int status)
+        {
+            if (status == 0) return "unavailable";
+            if (status < _BadRequest) return "success";
+            if (status == _NotFound) return "notfound";
+            return status == _Conflict ? "conflict" : "rejected";
         }
 
         private async Task<NodeAnswer> SendAsync(HttpMethod method, string pathAndQuery, ReadOnlyMemory<byte>? body, string? contentType, string operation, CancellationToken token, bool rawBody = false)
         {
             ObjectDisposedException.ThrowIf(_Disposed, this);
+            long started = Stopwatch.GetTimestamp();
             using (Activity? activity = WardenTelemetry.StartBackendCall("pepperx", _Surface + "." + operation))
             {
                 NodeAnswer result = new NodeAnswer { Status = 0, Message = "no node answered" };
@@ -442,7 +455,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 }
 
                 activity?.SetTag("http.response.status_code", result.Status);
-                WardenTelemetry.RecordBackendCall(_Surface, operation + "_" + (result.Status == 0 ? "unavailable" : result.Status < 400 ? "ok" : "error"));
+                WardenFileCall.Stage(_Protocol, RequestStageEnum.Backend, started);
+                WardenTelemetry.RecordBackendCall(_Surface, operation + "_" + OutcomeOf(result.Status));
                 return result;
             }
         }

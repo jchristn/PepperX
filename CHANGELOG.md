@@ -444,6 +444,14 @@ All notable changes to PepperX are documented here. The format follows
   `NfsRpcBindPort`, `NfsHostname`, and `NfsProxyProtocolHeaderTimeoutMs` (FP7.7).
 - **The NFS export editor has a folder picker**, and the NFS settings card edits the hostname and the PROXY header timeout and says how
   the file handle secret is set (FP7.7).
+- **NFS and SMB in telemetry** (FP14): operation durations by protocol, operation, and outcome; bytes, pieces, compaction, and
+  write-back metrics that show write amplification and its cause; opens, locks, conflicts, delegation recalls, grace periods, and
+  reclaims; spans for each operation with its namespace transaction and chunk I/O. Labels hold no paths, names, addresses, or users.
+- **Grafana dashboard `PepperX - Files`** and three alerts: the lock table keeps growing, a write-back buffer is nearly full, and NFS
+  grace periods follow one another. `PepperX.Warden - Protocols` shows NFS and SMB (FP14).
+- **NFS and SMB as analytics protocols** in the C#, JavaScript, and Python SDKs and in the protocol filter of both dashboards (FP14).
+- **Warden counts and times NFS and SMB operations** (`warden_requests_total`, `warden_file_operation_duration_seconds`, stage
+  durations, spans), exports the OpenNFS and OpenCIFS meters, and writes one request history entry per NFS connection (FP14).
 
 ### Fixed
 
@@ -541,8 +549,15 @@ All notable changes to PepperX are documented here. The format follows
   entry's kind 3 becomes 1 and its target is cleared (migration 31), and in both modes the `inode/symlink` content type no longer
   carries over from the link. Changing a link's attributes or expiry keeps it a link.
 
+- **Analytics queries for SMB operations failed** because the operation registry was one protocol short, and the SDKs did not know the
+  protocols `Nfs` and `Smb` (FP14.1).
+- **NFS conflicts counted as server errors in analytics.** A refused lock or a full link count is now a client error (FP14.2).
+- **Warden's Grafana panels counted every node call as an error**, because they looked for an outcome that no call has (FP14.3).
+
 ### Documentation
 
+- **`docs/TELEMETRY.md`** has a section on NFS and SMB (metrics, spans, write amplification, and which numbers of the protocol
+  libraries to trust), and `docs/WARDEN_NFS.md` one on audit, history, and telemetry (FP14).
 - **`docs/NFS.md`**: enabling NFS, exports, mounting v3 and v4 (with and without rpcbind), squash and mode bits, COMMIT, locks and
   grace, filehandles, TLS, PROXY protocol, settings, Memory mode, and the known gaps from OpenNFS 0.3.1. `REST_API.md` gains an NFS
   exports section.

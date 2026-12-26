@@ -15,6 +15,7 @@ and each tenant (`nfs.enabled`, the tenant administrator).
 - [Roles](#roles)
 - [Owners and mode bits](#owners-and-mode-bits)
 - [Locks](#locks)
+- [Audit, history, and telemetry](#audit-history-and-telemetry)
 - [Settings](#settings)
 - [Known gaps](#known-gaps)
 - [Testing](#testing)
@@ -109,6 +110,19 @@ NFSv3 locks (NLM) and NFSv4 locks are decided in one place, so a v3 and a v4 cli
 exclusive, needs `Object:Update`, because it can hold up writers. Testing and releasing need only `Object:Read`.
 
 An NLM caller that may not lock gets `NLM4_FAILED`, which Linux reports as `ENOLCK`.
+
+## Audit, history, and telemetry
+
+- Refused calls and mounts are audited with `protocol` `Nfs`.
+- Request history has one entry per connection, with who called first, its calls, and its refusals. OpenNFS does not say when a
+  connection ends, so the entry is written after 5 minutes without a call, or when Warden stops. A connection that calls again
+  after that gets another entry. One whose caller was never accepted has status 401.
+- Metrics use `protocol="nfs"`: `warden_requests_total` by outcome, `warden_file_operation_duration_seconds` by operation and
+  outcome, `warden_request_duration_seconds` for the stages `authenticate`, `authorize`, and `backend`, and the connection gauge,
+  which counts connections that called in the last 5 minutes. Calls to nodes count under the surface `nfs`. A permission answered
+  from the cache is not timed as `authorize`.
+- Each operation has a span `nfs <OPERATION>` that holds its node calls. It names no file, tenant, or user.
+- `PepperX.Warden - Protocols` in Grafana shows all of this. [TELEMETRY.md](TELEMETRY.md#nfs-and-smb) has the metrics of the nodes.
 
 ## Settings
 

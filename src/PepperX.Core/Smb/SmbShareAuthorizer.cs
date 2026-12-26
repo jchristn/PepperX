@@ -1,12 +1,14 @@
 namespace PepperX.Core.Smb
 {
     using System;
+    using System.Diagnostics;
     using System.Net;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Server;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// Decides a tree connect to one share (design/files/DX.md "SMB shares"): the client's network, the share's account list,
@@ -17,6 +19,9 @@ namespace PepperX.Core.Smb
     {
         #region Private-Members
 
+        private const string _Operation = "TREE_CONNECT";
+        private const int _Allowed = 200;
+        private const int _Refused = 403;
         private readonly SmbFrontend _Frontend;
         private readonly SmbFileSystem _FileSystem;
 
@@ -43,6 +48,8 @@ namespace PepperX.Core.Smb
         public async ValueTask<OpenCifsShareAuthorizationResult> AuthorizeAsync(OpenCifsShareAuthorizationRequest request, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(request);
+            long start = Stopwatch.GetTimestamp();
+            Activity? span = FileOperationTelemetry.Start(FileOperationTelemetry.Smb, _Operation);
             SmbShare share = _FileSystem.Share;
             IPAddress? address = request.ClientEndPoint?.Address;
             string client = address?.ToString() ?? "unknown";
@@ -50,12 +57,14 @@ namespace PepperX.Core.Smb
             if (refusal != null)
             {
                 _Frontend.LogTreeRefusal(share.Name, client, refusal);
+                _Frontend.Record(_Operation, share.ContainerName, _Refused, start, 0, 0, span, null, client);
                 return OpenCifsShareAuthorizationResult.Denied;
             }
 
             bool readOnly = share.ReadOnly || (request.Identity.IsGuest && share.GuestAccess == SmbGuestAccessEnum.ReadOnly);
             _Frontend.NoteClient(share, client);
             await _Frontend.WaitForLostConnectionsAsync(cancellationToken).ConfigureAwait(false);
+            _Frontend.Record(_Operation, share.ContainerName, _Allowed, start, 0, 0, span, null, client);
             return readOnly ? OpenCifsShareAuthorizationResult.ReadOnly : OpenCifsShareAuthorizationResult.ReadWrite;
         }
 

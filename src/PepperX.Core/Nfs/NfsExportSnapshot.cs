@@ -70,6 +70,18 @@ namespace PepperX.Core.Nfs
         #region Internal-Methods
 
         /// <summary>
+        /// The name of a container an export serves.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <returns>Name, or null when no export serves it.</returns>
+        internal string? ContainerNameOf(string containerId)
+        {
+            foreach (NfsServedExport served in Exports)
+                if (String.Equals(served.Container.Id, containerId, StringComparison.Ordinal)) return served.Container.Name;
+            return null;
+        }
+
+        /// <summary>
         /// An export by ID, or null.
         /// </summary>
         /// <param name="id">Export ID.</param>

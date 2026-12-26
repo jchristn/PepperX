@@ -3,6 +3,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Globalization;
     using System.IO;
     using System.Threading;
@@ -18,7 +19,6 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
-    using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.Settings;
     using SyslogLogging;
 
@@ -44,6 +44,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// Most containers one principal sees; past it the pseudo root and the export list stop.
         /// </summary>
         public const int MaxVisibleContainers = 4096;
+
+        /// <summary>
+        /// Counts calls by connection for the gauge and the request history, or null.
+        /// </summary>
+        internal WardenNfsConnections? Connections { get; set; } = null;
 
         private const string _Header = "[WardenNfs] ";
         private const string _AbsentId = "absent";
@@ -165,31 +170,39 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         // Run one call: authenticate, then the body; record its outcome.
         private async Task<T> RunAsync<T>(string operation, NfsCallerContext? caller, Func<WardenNfsPrincipal, Task<T>> body)
         {
-            string outcome = "ok";
+            WardenFileCall call = WardenFileCall.Start(ProtocolEnum.Nfs, operation);
+            RequestOutcomeEnum outcome = RequestOutcomeEnum.Success;
+            Exception? error = null;
+            WardenNfsPrincipal? principal = null;
             try
             {
-                WardenNfsPrincipal principal = await _Auth.AuthenticateAsync(caller, caller?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
+                principal = await AuthenticateAsync(caller, caller?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
                 return await body(principal).ConfigureAwait(false);
             }
-            catch (UnauthorizedAccessException)
+            catch (Exception ex)
             {
-                outcome = "denied";
-                throw;
-            }
-            catch (FileNotFoundException)
-            {
-                outcome = "missing";
-                throw;
-            }
-            catch (Exception ex) when (!(ex is OperationCanceledException))
-            {
-                outcome = "error";
-                _Logging?.Debug(_Header + operation + ": " + ex.GetType().Name + ": " + ex.Message);
+                error = ex;
+                outcome = ex is UnauthorizedAccessException && principal == null ? RequestOutcomeEnum.Unauthenticated : ex is OperationCanceledException ? RequestOutcomeEnum.ClientError : WardenFileCall.OutcomeOf(ex);
+                if (!(ex is UnauthorizedAccessException || ex is FileNotFoundException || ex is OperationCanceledException)) _Logging?.Debug(_Header + operation + ": " + ex.GetType().Name + ": " + ex.Message);
                 throw;
             }
             finally
             {
-                WardenTelemetry.RecordBackendCall("nfs_frontend", operation.ToLowerInvariant() + "_" + outcome);
+                Connections?.Note(caller, principal, error is UnauthorizedAccessException);
+                call.End(outcome, error);
+            }
+        }
+
+        private async Task<WardenNfsPrincipal> AuthenticateAsync(NfsCallerContext? caller, CancellationToken token)
+        {
+            long started = Stopwatch.GetTimestamp();
+            try
+            {
+                return await _Auth.AuthenticateAsync(caller, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                WardenFileCall.Stage(ProtocolEnum.Nfs, RequestStageEnum.Authenticate, started);
             }
         }
 
@@ -202,7 +215,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             long now = Environment.TickCount64;
             if (_Permits.TryGetValue(key, out long until) && until > now) return;
             RequestContext context = _Auth.ContextFor(principal, caller, operation, container.Name);
+            long started = Stopwatch.GetTimestamp();
             AuthorizationDecision decision = await _Authorization.AuthorizeAsync(context, classified, container.Id, token).ConfigureAwait(false);
+            WardenFileCall.Stage(ProtocolEnum.Nfs, RequestStageEnum.Authorize, started);
             if (!decision.IsPermitted)
             {
                 throw new UnauthorizedAccessException(principal.Display + " may not " + operation + " in container '" + container.Name + "'" + (decision.IsThrottled ? " (too many refused requests)" : String.Empty) + ".");

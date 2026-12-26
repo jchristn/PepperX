@@ -103,7 +103,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP11 | Object-mode exports of ordinary containers | FP7, FP8 | M | Dropped (every container is file-accessible, F1) |
 | FP12 | Change notification and cache coherence | FP7, FP8 | M | Done on branch (2026-12-25; Windows check with FP16.4) |
 | FP13 | Delegations, oplocks, and leases, cluster-wide (F11) | FP5, FP12, L8, L9 | L | Not started |
-| FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Not started |
+| FP14 | Telemetry, analytics, Grafana | FP7, FP8 | M | Done on branch (2026-12-25; FP14.4 durable overhead open) |
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Not started |
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Not started |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
@@ -1236,18 +1236,31 @@ Log:
 
 ### FP14. Telemetry, analytics, Grafana
 
-Status: Not started · Depends on: FP7, FP8 · Size: M
+Status: Done on branch (merged 2026-12-25; FP14.4 open) · Depends on: FP7, FP8 · Size: M
 
-- [ ] FP14.1 `AnalyticsProtocolEnum.Nfs` and `.Smb`; operation registry entries; dashboards' protocol filters.
-- [ ] FP14.2 Metrics and spans in [Telemetry and analytics](#telemetry-and-analytics); `docs/TELEMETRY.md`.
-- [ ] FP14.3 `pepperx-files.json`; Warden protocol dashboards; provisioned alert rules listed in the
+- [x] FP14.1 `AnalyticsProtocolEnum.Nfs` and `.Smb`; operation registry entries; dashboards' protocol filters.
+- [x] FP14.2 Metrics and spans in [Telemetry and analytics](#telemetry-and-analytics); `docs/TELEMETRY.md`.
+- [x] FP14.3 `pepperx-files.json`; Warden protocol dashboards; provisioned alert rules listed in the
       [Product checklist](#product-checklist).
+- [ ] FP14.4 Overhead in Durable mode, before and after FP14.2, on a quiet machine with a control run of the old build.
 
 Acceptance: an operator can see which operations are slow and whether chunk rewrites dominate.
 
 Log:
 
-- (none yet)
+- 2026-12-25: Done. Every NFS and SMB operation has a duration, a status, and a span, on a node and through Warden; a test
+  checks that no label or span attribute holds a path, container, client, or user. `pepperx-files.json` has 40 panels, and all
+  its queries returned data against a live Durable node. The three alert rules each fired and cleared (the grace period alert
+  by starting grace periods in the state store, not by stopping nodes).
+- 2026-12-25: Fixed on the way: the operation registry was one short, so reading the SMB entries threw; Warden's node call
+  error panels counted every call as an error.
+- 2026-12-25: Overhead in Memory mode, median p50: NFS READ 4K 47.8 to 52.0 us with telemetry off and 70.0 to 76.3 us with it
+  on; the other operations measured moved less, or by up to 7 us (SMB WRITE 4K with telemetry on). Durable mode is
+  inconclusive: the load average was 20 to 48, and a second copy of the old build differed from the first by up to 25% (FP14.4).
+- 2026-12-25: Limits, documented: an NFS connection's Warden history entry is written after 5 idle minutes or at shutdown; NFS 3
+  reclaims are not counted; node request history stays REST only; OpenNFS and OpenCIFS histograms have buckets that do not
+  suit seconds, so those panels show means.
+- 2026-12-25: Merged after FP27: compactions that fail in FP27's background scan count as errors too.
 
 ### FP15. Dashboards
 

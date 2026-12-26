@@ -57,7 +57,7 @@ namespace PepperX.Core.Services
                 }
                 else
                 {
-                    List<ContentPiece> all = await BasePiecesAsync(container, source, materialized, token).ConfigureAwait(false);
+                    List<ContentPiece> all = await BasePiecesAsync(container, source, materialized, _SourceFile, token).ConfigureAwait(false);
                     List<ContentPiece> placed = PieceList.Range(all, sourceOffset, end, destinationOffset - sourceOffset);
                     if (placed.Count > 0) change.Placed.Add(placed);
                 }
@@ -102,7 +102,7 @@ namespace PepperX.Core.Services
             DateTime? expiresUtc = await ResolveExpiryAsync(container, key, expiry, token).ConfigureAwait(false);
 
             Dictionary<string, Extent> materialized = new Dictionary<string, Extent>(StringComparer.Ordinal);
-            List<ContentPiece> pieces = await BasePiecesAsync(container, source, materialized, token).ConfigureAwait(false);
+            List<ContentPiece> pieces = await BasePiecesAsync(container, source, materialized, _SourceFile, token).ConfigureAwait(false);
             DateTime now = DateTime.UtcNow;
             Extent row = new Extent
             {

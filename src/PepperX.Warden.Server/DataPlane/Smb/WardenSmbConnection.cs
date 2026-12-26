@@ -1,5 +1,6 @@
 namespace PepperX.Warden.Server.DataPlane.Smb
 {
+    using System.Diagnostics;
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
@@ -258,7 +259,9 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             RequestContext context = NewContext(operation, container.Name);
             context.TenantId = session.TenantId;
             context.Authentication = session.Authentication;
+            long started = Stopwatch.GetTimestamp();
             AuthorizationDecision decision = await _Frontend.Authorization.AuthorizeAsync(context, scope, container.Id, token).ConfigureAwait(false);
+            WardenFileCall.Stage(ProtocolEnum.Smb, RequestStageEnum.Authorize, started);
             if (!decision.IsPermitted)
             {
                 Interlocked.Increment(ref _Denials);

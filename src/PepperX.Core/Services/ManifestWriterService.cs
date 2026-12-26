@@ -11,6 +11,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Manifest;
+    using PepperX.Core.Telemetry;
     using SyslogLogging;
 
     /// <summary>
@@ -205,6 +206,7 @@ namespace PepperX.Core.Services
         {
             if (!await _Storage.WriteObjectManifestAsync(segment, token).ConfigureAwait(false))
                 throw new InvalidOperationException("The storage driver keeps no object manifests.");
+            FileDataTelemetry.RecordManifestRecords(segment.Records.Count);
         }
 
         #endregion

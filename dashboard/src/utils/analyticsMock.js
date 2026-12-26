@@ -16,14 +16,14 @@ const RANGE_BUCKET = { hour: 1, day: 15, week: 60, month: 360, ninetyDays: 360 }
 const RANGE_HOURS = { hour: 1, day: 24, week: 168, month: 720, ninetyDays: 2160 };
 
 /** Requests per minute per protocol at the daily mean. */
-const BASE_RATE = { Rest: 42, S3: 16, Resp: 480, Websocket: 12, McpHttp: 3, McpTcp: 1.2, Smb: 8 };
+const BASE_RATE = { Rest: 42, S3: 16, Resp: 480, Websocket: 12, McpHttp: 3, McpTcp: 1.2, Nfs: 60, Smb: 8 };
 /** Median total latency per protocol, in milliseconds. */
-const BASE_LATENCY = { Rest: 3.1, S3: 6.4, Resp: 0.16, Websocket: 1.3, McpHttp: 9.5, McpTcp: 5.2, Smb: 2.4 };
-const TTFB_SHARE = { Rest: 0.72, S3: 0.55, Resp: 0.62, Websocket: 0.8, McpHttp: 1, McpTcp: 1, Smb: 0.9 };
-const BYTES_IN = { Rest: 2300, S3: 71000, Resp: 96, Websocket: 420, McpHttp: 900, McpTcp: 760, Smb: 32000 };
-const BYTES_OUT = { Rest: 5200, S3: 48000, Resp: 210, Websocket: 610, McpHttp: 2100, McpTcp: 1500, Smb: 41000 };
-const CLIENT_ERROR = { Rest: 0.031, S3: 0.012, Resp: 0.006, Websocket: 0.01, McpHttp: 0.02, McpTcp: 0.015, Smb: 0.008 };
-const SERVER_ERROR = { Rest: 0.002, S3: 0.004, Resp: 0.0004, Websocket: 0.001, McpHttp: 0.003, McpTcp: 0.002, Smb: 0.001 };
+const BASE_LATENCY = { Rest: 3.1, S3: 6.4, Resp: 0.16, Websocket: 1.3, McpHttp: 9.5, McpTcp: 5.2, Nfs: 1.8, Smb: 2.4 };
+const TTFB_SHARE = { Rest: 0.72, S3: 0.55, Resp: 0.62, Websocket: 0.8, McpHttp: 1, McpTcp: 1, Nfs: 0.9, Smb: 0.9 };
+const BYTES_IN = { Rest: 2300, S3: 71000, Resp: 96, Websocket: 420, McpHttp: 900, McpTcp: 760, Nfs: 28000, Smb: 32000 };
+const BYTES_OUT = { Rest: 5200, S3: 48000, Resp: 210, Websocket: 610, McpHttp: 2100, McpTcp: 1500, Nfs: 36000, Smb: 41000 };
+const CLIENT_ERROR = { Rest: 0.031, S3: 0.012, Resp: 0.006, Websocket: 0.01, McpHttp: 0.02, McpTcp: 0.015, Nfs: 0.02, Smb: 0.008 };
+const SERVER_ERROR = { Rest: 0.002, S3: 0.004, Resp: 0.0004, Websocket: 0.001, McpHttp: 0.003, McpTcp: 0.002, Nfs: 0.001, Smb: 0.001 };
 
 export const MOCK_OPERATIONS = {
   Rest: [
@@ -46,6 +46,7 @@ export const MOCK_OPERATIONS = {
   Websocket: ['ReadObject', 'WriteObject', 'Subscribe'],
   McpHttp: ['pepperx_read_object', 'pepperx_write_object'],
   McpTcp: ['pepperx_search'],
+  Nfs: ['GETATTR', 'LOOKUP', 'READ', 'WRITE', 'READDIR', 'COMMIT', 'OPEN', 'CLOSE', 'LOCK'],
   Smb: ['READ', 'WRITE', 'CREATE', 'CLOSE', 'QUERY_INFO', 'QUERY_DIRECTORY', 'SET_INFO', 'FLUSH', 'DELETE', 'IOCTL'],
 };
 
@@ -555,7 +556,7 @@ const COUNTERS = new Set([
 /** The dimensions a gauge is split by for a groupBy, with a weight each. */
 function gaugeDimensions(metric, groupBy, mode) {
   if (groupBy === 'protocol' && metric.startsWith('Connections')) {
-    return [['Resp', 0.6], ['Rest', 0.14], ['Websocket', 0.12], ['S3', 0.07], ['McpHttp', 0.03], ['McpTcp', 0.02], ['Smb', 0.02]];
+    return [['Resp', 0.58], ['Rest', 0.14], ['Websocket', 0.12], ['S3', 0.07], ['McpHttp', 0.03], ['McpTcp', 0.02], ['Nfs', 0.02], ['Smb', 0.02]];
   }
   if (groupBy === 'container') {
     const kept = MOCK_CONTAINERS.slice(0, 8).map((name, index) => [name, CONTAINER_WEIGHTS[index]]);
@@ -674,7 +675,7 @@ function liveResponse(params, mode, scenario, now) {
   const empty = scenario === 'empty' || scenario === 'disabled';
   const connections = [];
   for (const node of nodesFor(mode)) {
-    for (const [protocol, share] of [['Resp', 0.6], ['Rest', 0.14], ['Websocket', 0.12], ['S3', 0.07], ['McpHttp', 0.03], ['McpTcp', 0.02], ['Smb', 0.02]]) {
+    for (const [protocol, share] of [['Resp', 0.58], ['Rest', 0.14], ['Websocket', 0.12], ['S3', 0.07], ['McpHttp', 0.03], ['McpTcp', 0.02], ['Nfs', 0.02], ['Smb', 0.02]]) {
       const current = empty ? 0 : Math.round(150 * share * (0.7 + 0.6 * noise(`${node}|${protocol}`)));
       connections.push({ Protocol: protocol, NodeId: node, Current: current, PeakLastHour: Math.round(current * 1.4) });
     }

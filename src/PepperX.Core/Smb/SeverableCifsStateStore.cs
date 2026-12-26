@@ -2,6 +2,7 @@ namespace PepperX.Core.Smb
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Server;
@@ -26,6 +27,12 @@ namespace PepperX.Core.Smb
                 return Volatile.Read(ref _Severed) != 0;
             }
         }
+
+        /// <summary>
+        /// Called after a change of a file's byte-range locks alone, which is a LOCK request, with the volume, the start in
+        /// <see cref="Stopwatch"/> ticks, and whether the store took it; or null.
+        /// </summary>
+        public Action<string, long, bool>? LockRecorded { get; set; } = null;
 
         #endregion
 
@@ -98,7 +105,9 @@ namespace PepperX.Core.Smb
         public Task<bool> TryReplaceFileStateAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken cancellationToken)
         {
             ThrowIfSevered();
-            return _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken);
+            Action<string, long, bool>? recorded = LockRecorded;
+            if (recorded == null || !IsLockChange(expected, replacement)) return _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken);
+            return ReplaceLocksAsync(recorded, expected, replacement, cancellationToken);
         }
 
         /// <inheritdoc />
@@ -118,6 +127,20 @@ namespace PepperX.Core.Smb
         #endregion
 
         #region Private-Methods
+
+        // CLOSE takes an open's locks with it, so a change of the locks is a LOCK request only when the opens stay.
+        private static bool IsLockChange(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement)
+        {
+            return expected.Locks.Count != replacement.Locks.Count && expected.Opens.Count == replacement.Opens.Count;
+        }
+
+        private async Task<bool> ReplaceLocksAsync(Action<string, long, bool> recorded, OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken cancellationToken)
+        {
+            long start = Stopwatch.GetTimestamp();
+            bool replaced = await _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+            recorded(replacement.Key.VolumeId, start, replaced);
+            return replaced;
+        }
 
         internal void ThrowIfSevered()
         {

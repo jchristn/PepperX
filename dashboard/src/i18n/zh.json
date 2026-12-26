@@ -1883,6 +1883,7 @@
       "Websocket": "WebSocket",
       "McpHttp": "MCP HTTP",
       "McpTcp": "MCP TCP",
+      "Nfs": "NFS",
       "Smb": "SMB"
     },
     "statusClass": {

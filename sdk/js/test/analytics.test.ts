@@ -285,7 +285,10 @@ describe('analytics models', () => {
 
   it('maps the catalog and the settings block, and serializes the flat update', () => {
     const catalog = toAnalyticsCatalog(fixture('catalog.json'));
-    expect([catalog.mode, catalog.enabled, catalog.protocols.length]).toEqual(['Memory', true, 6]);
+    expect([catalog.mode, catalog.enabled, catalog.protocols.length]).toEqual(['Memory', true, 8]);
+    // FP14: NFS and SMB are protocols of their own, not unknown ones.
+    expect(catalog.protocols.slice(-2)).toEqual(['Nfs', 'Smb']);
+    expect(catalog.operations.filter((o) => o.protocol === 'Nfs' || o.protocol === 'Smb').map((o) => o.operation)).toEqual(['READ', 'CREATE']);
     expect([catalog.operations[0].protocol, catalog.operations[0].operation]).toEqual(['Resp', 'GET']);
     const s3Operations = catalog.operations.filter((o) => o.protocol === 'S3').map((o) => o.operation);
     expect(s3Operations).toEqual(

@@ -445,13 +445,18 @@ namespace PepperX.Core.Services
             if (bytes == 0) return null;
             RangeChange change = new RangeChange();
             change.Spans.AddRange(dirty.Ranges.ToSpans());
+            using Activity? span = PepperXTelemetry.StartActivity("files.commit");
+            span?.SetTag("pepperx.trigger", trigger);
+            span?.SetTag("pepperx.bytes", bytes);
             ContentCommitResult committed = await _Writes.CommitObjectAsync(dirty.ObjectId, change, CommitOptions(dirty), token).ConfigureAwait(false);
 
             Interlocked.Add(ref _BufferedBytes, -bytes);
             Interlocked.Increment(ref _Flushes);
             Interlocked.Add(ref _FlushedBytes, bytes);
             Interlocked.Add(ref _ExtentBytes, committed.DataBytesWritten);
-            FileDataTelemetry.RecordFlush(trigger);
+            FileDataTelemetry.RecordFlush(trigger, bytes);
+            FileDataTelemetry.RecordPieces(committed.PieceCount);
+            span?.SetTag("pepperx.pieces", committed.PieceCount);
             dirty.Ranges.Reset();
             dirty.OldestDirtyTimestamp = 0;
             dirty.ModifiedUtc = null;
@@ -584,13 +589,12 @@ namespace PepperX.Core.Services
                 if (age >= maxAge)
                 {
                     if (await TryFlushAsync(dirty, "age", token).ConfigureAwait(false)) flushed++;
+                    // Flushed, it has no age; still dirty (the flush failed), it is what the gauge must show.
+                    age = dirty.AgeMs;
                 }
-                else if (age > oldest)
-                {
-                    oldest = age;
-                }
+                if (age > oldest) oldest = age;
             }
-            FileDataTelemetry.SetWriteBack(Interlocked.Read(ref _BufferedBytes), oldest);
+            FileDataTelemetry.SetWriteBack(Interlocked.Read(ref _BufferedBytes), oldest, _Settings.Files.WriteBackMaxBytes);
             return flushed;
         }
 
@@ -608,6 +612,8 @@ namespace PepperX.Core.Services
             int committedLength = (int)Math.Max(0, committedEnd - start);
             if (committedLength > 0)
             {
+                using Activity? span = PepperXTelemetry.StartActivity("files.read");
+                span?.SetTag("pepperx.bytes", committedLength);
                 await using (ExtentPayloadStream stream = await _Content.OpenAsync(current, start, committedLength, true, token).ConfigureAwait(false))
                 {
                     int at = 0;

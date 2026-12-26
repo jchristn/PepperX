@@ -8,7 +8,6 @@ namespace PepperX.Core.Smb
     using System.Threading.Tasks;
     using OpenCIFS.Protocol;
     using OpenCIFS.Server;
-    using PepperX.Core.Analytics;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.FileState;
@@ -18,6 +17,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
+    using PepperX.Core.Telemetry;
     using SyslogLogging;
 
     /// <summary>
@@ -84,9 +84,9 @@ namespace PepperX.Core.Smb
         public FileDataService Data { get; }
 
         /// <summary>
-        /// Analytics recorder, or null when analytics is off.
+        /// Records each request for analytics, or null.
         /// </summary>
-        public AnalyticsRecorder? Recorder { get; set; } = null;
+        public SmbRequestRecorder? Recorder { get; set; } = null;
 
         /// <summary>
         /// Storage capacity for the volume size clients see, or null.
@@ -202,7 +202,7 @@ namespace PepperX.Core.Smb
             // A restart registers a new instance, so the state of the previous one is released when its lease lapses.
             InstanceId = _InstancePrefix + nodeId.Replace(':', '-') + "-" + Guid.NewGuid().ToString("N").Substring(0, _InstanceSuffixLength);
             _Resolver = new SmbCredentialResolver(this);
-            _Store = new SeverableCifsStateStore(state.Smb);
+            _Store = new SeverableCifsStateStore(state.Smb) { LockRecorded = RecordLock };
         }
 
         #endregion
@@ -411,13 +411,26 @@ namespace PepperX.Core.Smb
             return await Accounts.FindAsync(name, token).ConfigureAwait(false);
         }
 
-        internal void Record(string operation, string containerId, AnalyticsStatusClassEnum statusClass, long startTicks, long bytesIn, long bytesOut)
+        internal void Record(string operation, string? container, int statusCode, long startTicks, long bytesIn, long bytesOut, Activity? span, Exception? error, string? client = null)
         {
-            AnalyticsRecorder? recorder = Recorder;
-            if (recorder == null || !recorder.Enabled) return;
             long end = Stopwatch.GetTimestamp();
-            recorder.Record(recorder.GetSeries(AnalyticsProtocolEnum.Smb, operation), statusClass, startTicks, end, end, bytesIn, bytesOut);
-            recorder.RecordContainer(containerId, AnalyticsProtocolEnum.Smb, statusClass, startTicks, end, bytesIn, bytesOut);
+            FileOperationTelemetry.Record(FileOperationTelemetry.Smb, operation, statusCode, Stopwatch.GetElapsedTime(startTicks, end), span, error);
+            Recorder?.Invoke(operation, statusCode, startTicks, end, bytesIn, bytesOut, container, client);
+        }
+
+        // A LOCK or an unlock that OpenCIFS wrote to the state store. The volume of a file is its container.
+        internal void RecordLock(string volumeId, long startTicks, bool replaced)
+        {
+            // Not replaced: another change came first, and OpenCIFS decides the lock again.
+            if (!replaced) return;
+            string? container = null;
+            foreach (SmbFileSystem fileSystem in _FileSystems.Values)
+            {
+                if (!String.Equals(fileSystem.SharedStateVolumeId, volumeId, StringComparison.Ordinal)) continue;
+                container = fileSystem.Share.ContainerName;
+                break;
+            }
+            Record("LOCK", container, 200, startTicks, 0, 0, null, null);
         }
 
         // Before a client opens files: a client whose connection broke may be back before the server has put its durable handles

@@ -143,8 +143,11 @@ A caller who loses `Object:Update` loses its locks and share modes within a seco
 - The first use of a credential in each `audit.credentialUsedIntervalSeconds` is audited. A sign-in with an SMB password is
   not audited, but shows in request history.
 - Request history has one entry per connection, with its operations and denials.
-- Metrics use `protocol="smb"` on `warden_requests_total` and the connection gauge, and calls to nodes count under `smb` and
-  `smb_frontend`.
+- Metrics use `protocol="smb"`: `warden_requests_total` by outcome, `warden_file_operation_duration_seconds` by operation and
+  outcome, `warden_request_duration_seconds` for the stages `authorize` and `backend`, and the connection gauge. Calls to nodes
+  count under the surface `smb`. A permission answered from the cache is not timed as `authorize`.
+- Each operation has a span `smb <OPERATION>` that holds its node calls. It names no file, tenant, or user.
+- `PepperX.Warden - Protocols` in Grafana shows all of this. [TELEMETRY.md](TELEMETRY.md#nfs-and-smb) has the metrics of the nodes.
 
 ## Settings
 

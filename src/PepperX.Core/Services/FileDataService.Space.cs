@@ -189,8 +189,9 @@ namespace PepperX.Core.Services
                     {
                         Interlocked.Increment(ref _Flushes);
                         Interlocked.Add(ref _FlushedBytes, bytes);
-                        Telemetry.FileDataTelemetry.RecordFlush("commit");
+                        Telemetry.FileDataTelemetry.RecordFlush("commit", bytes);
                     }
+                    Telemetry.FileDataTelemetry.RecordPieces(committed.PieceCount);
                     Interlocked.Add(ref _ExtentBytes, committed.DataBytesWritten);
                     dirty.Ranges.Reset();
                     dirty.OldestDirtyTimestamp = 0;

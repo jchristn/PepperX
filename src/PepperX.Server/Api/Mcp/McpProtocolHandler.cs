@@ -527,7 +527,7 @@ namespace PepperX.Server.Api.Mcp
                 metric = Prop("string", "series: requests, errors, latency, or throughput. gauges: gauge names, comma-separated (for example Connections,ConnectionsPeak)."),
                 measure = Prop("string", "histogram: ttfb, total, requestBytes, or responseBytes."),
                 latency = Prop("string", "series latency: total (default) or ttfb."),
-                protocol = Prop("string", "Rest, S3, Resp, Websocket, McpHttp, McpTcp, Nfs; comma-separated."),
+                protocol = Prop("string", "Rest, S3, Resp, Websocket, McpHttp, McpTcp, Nfs, Smb; comma-separated."),
                 operation = Prop("string", "Operation names, comma-separated (GET /v1.0/containers/{container}/object, ObjectRead, GET, HSET)."),
                 container = Prop("string", "Container name."),
                 containers = StringArray("Only these containers, at most 1000 names; names that match no container are skipped. Applies to series, breakdown, histogram, gauges (per-container gauges), slowRequests, topKeys, live (multipart uploads), and catalog (container list)."),

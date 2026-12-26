@@ -12,6 +12,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
+    using PepperX.Core.Telemetry;
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
 
     /// <summary>
@@ -38,9 +39,12 @@ namespace PepperX.Core.Smb
 
         #region Private-Methods
 
+        private const int _OkStatus = 200;
+
         private async Task<T> RunAsync<T>(string operation, long bytesIn, Func<Task<T>> body, CancellationToken token, Func<T, long>? bytesOut = null, bool skipRevoked = false)
         {
             long start = Stopwatch.GetTimestamp();
+            Activity? span = FileOperationTelemetry.Start(FileOperationTelemetry.Smb, operation);
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -48,20 +52,39 @@ namespace PepperX.Core.Smb
                 // OpenCIFS tells this share's clients about what the body changes (FP12.1).
                 using ChangeOrigin origin = ChangeOrigin.Begin(_Share.Id, false);
                 T result = await body().ConfigureAwait(false);
-                _Frontend.Record(operation, _ContainerId, AnalyticsStatusClassEnum.Success, start, bytesIn, bytesOut != null ? bytesOut(result) : 0);
+                _Frontend.Record(operation, _Share.ContainerName, _OkStatus, start, bytesIn, bytesOut != null ? bytesOut(result) : 0, span, null);
                 return result;
             }
             catch (OperationCanceledException)
             {
+                span?.Dispose();
                 throw;
             }
             catch (Exception ex)
             {
                 OpenCifsFileSystemException mapped = SmbErrors.ToSeam(ex);
-                bool server = mapped.Status == NtStatus.InternalError || mapped.Status == NtStatus.InsufficientResources;
-                _Frontend.Record(operation, _ContainerId, server ? AnalyticsStatusClassEnum.ServerError : AnalyticsStatusClassEnum.ClientError, start, bytesIn, 0);
+                _Frontend.Record(operation, _Share.ContainerName, StatusCodeOf(mapped.Status), start, bytesIn, 0, span, ex);
                 if (mapped.Status == NtStatus.InternalError) _Frontend.LogError("SMB " + operation + " on share " + _Share.Name + " failed", ex);
                 throw mapped;
+            }
+        }
+
+        private static int StatusCodeOf(NtStatus status)
+        {
+            switch (status)
+            {
+                case NtStatus.InternalError: return 500;
+                case NtStatus.InsufficientResources: return 503;
+                case NtStatus.AccessDenied: return 403;
+                case NtStatus.ObjectNameNotFound:
+                case NtStatus.ObjectPathNotFound:
+                case NtStatus.NetworkNameDeleted: return 404;
+                case NtStatus.ObjectNameCollision:
+                case NtStatus.DirectoryNotEmpty:
+                case NtStatus.LockNotGranted:
+                case NtStatus.SharingViolation: return 409;
+                case NtStatus.DiskFull: return 507;
+                default: return 400;
             }
         }
 

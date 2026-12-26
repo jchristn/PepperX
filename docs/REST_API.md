@@ -4042,7 +4042,7 @@ This section lists the routes.
 
 Common parameters: `range` (`hour`, `day`, `week`, `month`; default `day`) or `fromUtc` and `toUtc`
 (not both), `bucketMinutes` (1, 15, 60, 360), `protocol` (`Rest`, `S3`, `Resp`, `Websocket`,
-`McpHttp`, `McpTcp`, comma-separated), `operation`, `container`, `containers` (up to 1000 names,
+`McpHttp`, `McpTcp`, `Nfs`, `Smb`, comma-separated), `operation`, `container`, `containers` (up to 1000 names,
 comma-separated: only those containers), `node`, `statusClass`,
 `excludeStatus` (status codes to leave out, for example `404`), `groupBy`, `top` (default 8, the rest
 as `(other)`), `latency` (`ttfb` or `total`), and `excludeBlocking` (default `true`). A window that

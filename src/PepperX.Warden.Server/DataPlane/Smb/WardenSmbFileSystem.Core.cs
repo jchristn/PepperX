@@ -11,8 +11,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
     using PepperX.Core.Smb;
+    using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
-    using PepperX.Warden.Core.Telemetry;
     using PepperX.Warden.Server.DataPlane.Nfs;
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
 
@@ -40,33 +40,33 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         // Run one call: the session, the container, the operation's authorization, then the body.
         private async Task<T> RunAsync<T>(string operation, OpenCifsServerCallerContext context, Func<WardenSmbSession, Task<T>> body, CancellationToken token)
         {
+            WardenFileCall call = WardenFileCall.Start(ProtocolEnum.Smb, operation);
             try
             {
                 WardenSmbSession session = await SessionOfAsync(context, token).ConfigureAwait(false);
                 await RequireContainerAsync(token).ConfigureAwait(false);
                 await _Connection.AuthorizeAsync(session, operation, _Container, token).ConfigureAwait(false);
                 T result = await body(session).ConfigureAwait(false);
-                Record(operation, "ok");
+                call.End(RequestOutcomeEnum.Success);
                 return result;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                throw Failed(operation, ex);
+                call.End(RequestOutcomeEnum.ClientError, ex);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw Failed(operation, call, ex);
             }
         }
 
-        private OpenCifsFileSystemException Failed(string operation, Exception ex)
+        private OpenCifsFileSystemException Failed(string operation, WardenFileCall call, Exception ex)
         {
             OpenCifsFileSystemException mapped = SmbErrors.ToSeam(ex);
-            string outcome = mapped.Status == NtStatus.AccessDenied ? "denied" : mapped.Status == NtStatus.ObjectNameNotFound || mapped.Status == NtStatus.FileClosed ? "missing" : "error";
-            Record(operation, outcome);
+            call.End(WardenFileCall.OutcomeOf(ex is PepperXException ? ex : mapped), ex);
             if (mapped.Status == NtStatus.InternalError) _Frontend.LogInfo("SMB " + operation + " in container " + _Container.Id + " failed: " + ex.GetType().Name + ": " + ex.Message);
             return mapped;
-        }
-
-        private static void Record(string operation, string outcome)
-        {
-            WardenTelemetry.RecordBackendCall("smb_frontend", operation.ToLowerInvariant().Replace(':', '_') + "_" + outcome);
         }
 
         private Task<WardenSmbSession> SessionOfAsync(OpenCifsServerCallerContext context, CancellationToken token)

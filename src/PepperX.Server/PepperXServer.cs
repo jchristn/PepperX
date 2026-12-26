@@ -564,7 +564,7 @@ namespace PepperX.Server
             SettingsUpdates = new SettingsUpdateService(_Settings, _NodeId, _Logging, _MemoryStore) { Snapshots = _Snapshots, Engine = _DataTypes };
             MemoryAdmin = new MemoryAdminService(_MemoryStore, _Db, SettingsUpdates);
             RegisterTelemetry();
-            TelemetryMonitor = new TelemetryMonitorService(_MemoryStore, statistics, _Logging) { Liveness = _Liveness };
+            TelemetryMonitor = new TelemetryMonitorService(_MemoryStore, statistics, _Logging) { Liveness = _Liveness, FileState = FileState };
             TelemetryMonitor.Start();
 
             // M25: analytics, before the listeners so each protocol records from its first request.
@@ -602,6 +602,7 @@ namespace PepperX.Server
                 NfsRequestRecorder recorder = (operation, status, start, end, bytesIn, bytesOut, container, client) =>
                     analyticsHost.RecordRequest(AnalyticsProtocolEnum.Nfs, operation, status, start, end, end, bytesIn, bytesOut, container, null, client);
                 Nfs = await NfsFrontend.StartAsync(_Settings, _Db, FileSystem, _FileData, NfsExports, FileState, _NodeId, recorder, _Logging, token).ConfigureAwait(false);
+                _AnalyticsGauges.Nfs = Nfs;
             }
             if (_Db.Smb != null)
             {
@@ -688,7 +689,7 @@ namespace PepperX.Server
                 if (SmbAccounts == null || SmbShares == null) throw new InvalidOperationException("SMB needs a metadata driver that keeps SMB shares and accounts.");
                 IExtentStorageDriver capacity = _Storage;
                 Smb = new SmbFrontend(_Db, FileSystem, Namespace, _FileData, FileState, SmbShares, SmbAccounts, _Settings, _NodeId, _Logging) { Liveness = _Liveness };
-                Smb.Recorder = analyticsHost.Recorder;
+                Smb.Recorder = SmbRecorder(analyticsHost);
                 Smb.Events = _Events;
                 Smb.CapacitySource = t => capacity.GetCapacityAsync(t);
                 await Smb.StartAsync(token).ConfigureAwait(false);
@@ -739,7 +740,7 @@ namespace PepperX.Server
             if (SmbShares == null || SmbAccounts == null) throw new InvalidOperationException("SMB needs a metadata driver that keeps SMB shares and accounts.");
             IExtentStorageDriver capacity = _Storage;
             SmbFrontend frontend = new SmbFrontend(_Db, FileSystem, Namespace, _FileData, FileState, SmbShares, SmbAccounts, settings, _NodeId, _Logging);
-            frontend.Recorder = Analytics?.Recorder;
+            if (Analytics != null) frontend.Recorder = SmbRecorder(Analytics);
             frontend.CapacitySource = t => capacity.GetCapacityAsync(t);
             return frontend;
         }
@@ -903,6 +904,13 @@ namespace PepperX.Server
                 _Settings.Notifications.ClusterFanout = false;
                 Warn("Memory mode: Notifications.ClusterFanout forced to false (a Memory-mode node has no peers)");
             }
+        }
+
+        // One SMB operation goes to analytics as every other protocol's does, so it counts for slow requests too.
+        private static SmbRequestRecorder SmbRecorder(AnalyticsHost analytics)
+        {
+            return (operation, status, start, end, bytesIn, bytesOut, container, client) =>
+                analytics.RecordRequest(AnalyticsProtocolEnum.Smb, operation, status, start, end, end, bytesIn, bytesOut, container, null, client);
         }
 
         private void RegisterTelemetry()

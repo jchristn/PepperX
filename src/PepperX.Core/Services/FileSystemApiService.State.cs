@@ -14,6 +14,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Nfs;
+    using PepperX.Core.Telemetry;
 
     /// <summary>
     /// The filesystem API: the protocol state routes (<c>.../fs/state/...</c>, design/files/DX.md "Protocol state routes"). Warden
@@ -127,6 +128,7 @@ namespace PepperX.Core.Services
             if (result.LimitExceeded) throw new PepperXException(ApiErrorEnum.TooLarge, 409, "The client holds the most locks it may hold. Release some first.");
             if (result.Conflict != null)
             {
+                FileStateTelemetry.RecordConflict(FileOperationTelemetry.Rest, FileStateTelemetry.KindLock);
                 NfsStateLock holder = result.Conflict;
                 Dictionary<string, object> held = new Dictionary<string, object>
                 {
@@ -199,6 +201,7 @@ namespace PepperX.Core.Services
             NfsStateOpenResult result = await StateStore.TryAddOpenAsync(open, NfsStateConflictScope.AllInstances, DateTimeOffset.UtcNow, token).ConfigureAwait(false);
             if (!result.Succeeded)
             {
+                FileStateTelemetry.RecordConflict(FileOperationTelemetry.Rest, result.ConflictingDelegation != null ? FileStateTelemetry.KindDelegation : FileStateTelemetry.KindShare);
                 string holder = result.ConflictingOpen?.ClientKey ?? result.ConflictingDelegation?.ClientKey ?? "another client";
                 throw new FileSystemException(ApiErrorEnum.ShareModeConflict, 409,
                     "'" + Display(entry.Path) + "' is open by client " + holder + ", which does not allow " + request.Access + ". Retry after it is closed.",

@@ -301,8 +301,8 @@ or account is `404`; a taken name is `409 Conflict`; a share folder that is a fi
 | Warn | `SMB session from {client} refused: {reason}` (unknown account, no password, address not in the share's networks, guest access off, account not listed, encryption required) |
 | Warn | `Smb.AccountKey is not set, so SMB account secrets are encrypted with a key kept in the database. ...` (once, Durable mode, SMB on) |
 
-Analytics records SMB as its own protocol (`Smb`): per-command series (`CREATE`, `READ`, `WRITE`, `FLUSH`, `CLOSE`,
-`QUERY_INFO`, `SET_INFO`, `QUERY_DIRECTORY`, `DELETE`, `IOCTL`) with latency, bytes in and out, and status class, per
+Analytics records SMB as its own protocol (`Smb`): per-command series (`TREE_CONNECT`, `CREATE`, `READ`, `WRITE`, `FLUSH`,
+`CLOSE`, `LOCK`, `QUERY_INFO`, `SET_INFO`, `QUERY_DIRECTORY`, `DELETE`, `IOCTL`) with latency, bytes in and out, and status class, per
 container, and the open connection gauge. OpenTelemetry metrics and spans from the `OpenCIFS.Server` meter and activity
 source (connections, sessions, commands, storage calls) are exported with the controller's own when telemetry is on.
 
