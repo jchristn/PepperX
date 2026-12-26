@@ -117,7 +117,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
 | FP24 | Architecture document and block diagrams | FP0 | M | Done on branch (2026-12-25; FP24.4 and FP24.6 repeat when FP13 or Kerberos ships) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-25; Windows restore needs L14) |
-| FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Done on branch (2026-12-26), except the FP23 check and the loss that `RebuildBeforeReplaceRecord` shows |
+| FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Done on branch (2026-12-26), except the FP23 check |
 | FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25) |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
@@ -1610,7 +1610,7 @@ Log:
 
 ### FP26. Multiprotocol storage layout document
 
-Status: Done on branch (2026-12-26), except the FP23 reviewer's check (FP26.6) and the loss that `RebuildBeforeReplaceRecord` shows · Depends on: FP0 · Size: L
+Status: Done on branch (2026-12-26), except the FP23 reviewer's check (FP26.6) · Depends on: FP0 · Size: L
 
 `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` documents fully how PepperX stores data, for operators, developers, and
 reviewers. It is drafted before FP1 starts, as the design FP0.3 reviews, and kept true to the code at every milestone,
@@ -1665,6 +1665,9 @@ Log:
 - 2026-12-26: Open, with a failing test (`RebuildBeforeReplaceRecord` in the suite `ManifestRehydration`): a file replaced by renaming another
   one over it is lost, old and new content, when the database is lost before the manifest records are written (about 5 seconds). What the
   old object needs has to stay until the record of the new one is in storage, also data extents written under another name.
+- 2026-12-26: Fixed. `manifest_waits` (migration 46) says which extent waits for which object's record, by the transaction that queued it. It
+  replaces the rule that inferred the wait from the object ID. Also fixed by it: content that a copy took from a file deleted since. Cases
+  `Replace*` in `ManifestRehydration` and `ReplacedByRename` in `SnapshotManifests`. A structured value replaced by a renamed string still goes at once.
 
 ### FP27. All background work on the unified job architecture
 

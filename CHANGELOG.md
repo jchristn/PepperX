@@ -23,7 +23,8 @@ All notable changes to PepperX are documented here. The format follows
 - **Migration 45 (release of open files and locks) adds a table and a column and moves no data**: `fs_hold_releases`, and `client_name` on
   `fs_opens`. During a rolling upgrade a node or Warden that still runs the older version does not carry out releases for its clients:
   they stay `Pending`.
-- **Migration 46 (snapshot manifests with the pieces of files) adds a column, an index, and a trigger and moves no data.** The new
+- **Migration 46 (snapshot manifests with the pieces of files) adds a column, an index, a table (`manifest_waits`), and two triggers, and
+  moves no data.** The new
   `SnapshotManifests` job then writes the manifests of existing snapshots that lack the pieces of files, once each and without anything
   to do for an operator. It also queues a manifest record for each deleted version that only snapshots or backups keep. An earlier build
   that rebuilds from a new manifest leaves those files out of the snapshot, as it did before.
@@ -548,6 +549,10 @@ All notable changes to PepperX are documented here. The format follows
 - **A rebuild from storage could make a deleted version live again when a snapshot still held it** (FP26).
 - **A rebuild could lose a file whose whole content had just been replaced** (FP26), by a write in place or a server-side copy: the old
   content was destroyed before the manifest record of the new one was in storage. It stays until then now.
+- **A rebuild could lose a file that was replaced by renaming another one over it** (FP26), as many editors and `rsync` save, over every
+  protocol. The old content was destroyed while the manifest record of the new file was still queued (about 5 seconds), so a database
+  lost in that time took both. The old content now stays until the record is in storage. The same holds for content that a copy shares with a
+  file deleted since.
 - **The manifest of a capture that was given up stayed in storage** (FP26), and a rebuild brought the snapshot back.
 - **A database rebuild kept too little of a file changed in the last seconds before the loss** (FP26). Three faults:
   a file whose first partial write was committed but whose manifest record was still queued came back missing instead of with its

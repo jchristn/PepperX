@@ -278,7 +278,8 @@ whole container and the earlier segments are deleted.
 
 An extent stays while a row needs it: a piece (`content_pieces`), a snapshot (`snapshot_entries`), a backup (`backup_extents`), a
 multipart part (`multipart_parts.extent_id`), or a row that shares its file (`file_extent_id`). These are looked up when it matters.
-There is no counter that could be wrong after a crash. A capture of a snapshot or backup that is running keeps everything of its
+There is no counter that could be wrong after a crash. An extent that a write or a rename replaced also stays while the manifest record of the
+new content is queued ([8.5](#85-manifest-records-and-a-rebuild)). A capture of a snapshot or backup that is running keeps everything of its
 container.
 
 ### 4.12 Compaction
@@ -867,10 +868,15 @@ times, and a deleted file stayed deleted.
 with its content before the change. This is so because the extents of the earlier content are marked as replaced only after the record
 that replaces them is in a segment, and they are not removed before that, also when a write or a copy replaced all of the content.
 
-**Known limit.** A file that is replaced by renaming another one over it, as many editors and `rsync` save, is not covered. The old
-file is another object and is removed at once, while the record of the new one is still queued. If the database is lost in those
-seconds, a rebuild finds neither. The test `RebuildBeforeReplaceRecord` of the suite `ManifestRehydration` shows it and fails until this
-is fixed.
+**A file saved under another name.** Many editors and `rsync` write a temporary file and rename it over the old one. The new file is
+another object, so the old one has no record that says it was replaced. In the transaction of the rename, `manifest_waits` gets a row
+that names the old version, the new object, and the transaction that queued the record. The old extents stay until that record and the last
+queued record of the new content are in segments. If the database is lost before that, the old file comes back under its name.
+A write or a copy that replaces content adds such a row too. It also covers extents that were written for another file, which a copy names and
+which was deleted since. A plain delete adds none. The rows of a container go when it is deleted.
+
+**Known limit.** A structured value, such as a hash, that is replaced by renaming a string or a file over it does not wait. Its storage
+copy is removed at once.
 
 | Written | Comes back from |
 |---|---|
@@ -903,14 +909,14 @@ flowchart TB
     b -->|"yes"| c["Keep it: Retained or Piece"]
     c --> d["extent-cleanup looks again later"]
     d --> b
-    b -->|"no"| w{"Is a manifest record<br/>of its file still queued?"}
+    b -->|"no"| w{"Is a manifest record of what<br/>replaced it still queued?"}
     w -->|"yes"| d
     w -->|"no"| e["Wait for readers"]
     e --> f["Remove the row and tell the storage nodes"]
     f --> g["Shard files are deleted"]
 ```
 
-The question about the queue is asked for what the piece list of a file replaced. The database adds a last guard: a foreign key refuses to remove an
+The question about the queue is answered by `manifest_waits` ([8.5](#85-manifest-records-and-a-rebuild)). The database adds a last guard: a foreign key refuses to remove an
 extent that a piece names. A storage node that is down gets its deletes when it returns.
 
 ### 8.8 Failure scenarios

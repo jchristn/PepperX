@@ -692,8 +692,8 @@ extents (state `Piece`), and ranges no piece covers read as zeros. Content up to
 **inline** in the object's row; no protocol asks for that in this version, so new content is in extents. Reads through every protocol return the same bytes whatever the form. A data extent is held by every
 version whose piece list names it (and by snapshots of them); the database refuses to remove an extent something references, and the
 `extent-cleanup` schedule reclaims a data extent once nothing does. Content that a write replaced also stays while the manifest record
-of the new content is queued (see below), so a rebuild finds one of the two. This does not hold yet for a file that was replaced by
-renaming another file over it ([known limit](MULTIPROTOCOL_STORAGE_LAYOUT.md#85-manifest-records-and-a-rebuild)).
+of the new content is queued (see below), so a rebuild finds one of the two. This includes a file that was replaced by
+renaming another file over it ([how it works](MULTIPROTOCOL_STORAGE_LAYOUT.md#85-manifest-records-and-a-rebuild)).
 
 A database row is not enough to rebuild a piece list or inline content from the storage nodes, so every change to either, and every
 attribute change, queues a **manifest record** in the same transaction. Each controller writes queued records to the storage nodes in
