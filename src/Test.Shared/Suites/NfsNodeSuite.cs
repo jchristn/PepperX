@@ -87,6 +87,7 @@ namespace Test.Shared.Suites
                 Case("T-NFS-13", "A node dies holding a lock: the other node enters grace, refuses new locks, and grants the reclaim", GraceReclaimAsync),
                 Case("T-NFS-24", "A node whose instance lease lapsed while it ran registers again: its clients reclaim, and its later locks hold on the other node", LapsedInstanceAsync),
                 Case("T-NFS-27", "A file removed, or replaced by a rename, while an NFSv4 client holds it open works until the last close", UnlinkWhileOpenAsync),
+                Case("T-NFS-28", "Creating a folder or a symbolic link whose name is taken says so, over NFSv3 and NFSv4.0", NameTakenAsync),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
                 Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
                 Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),
@@ -742,6 +743,26 @@ namespace Test.Shared.Suites
             return new RpcTlsClientOptions("localhost") { ServerCertificateChainPolicy = policy };
         }
 
+        private static async Task NameTakenAsync(NfsNode n, CancellationToken ct)
+        {
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                Ok(await m.MakeDirectoryAsync("taken", ct), "mkdir");
+                Check.Equal(OpenNfsV3Status.AlreadyExists, (await m.MakeDirectoryAsync("taken", ct)).Status, "v3 mkdir of a taken name");
+                byte[] root = (await m.Client.Directories.GetRootV40Async(ct)).ObjectFileHandle.ToArray();
+                byte[] export = (await m.Client.Directories.LookupV40Async(root, n.ExportName, ct)).ObjectFileHandle.ToArray();
+                Check.Equal(OpenNfsV40Status.Exists, (await m.Client.Directories.CreateDirectoryV40Async(export, "taken", ct)).Status, "v4.0 mkdir of a taken name");
+                Check.Equal(OpenNfsV40Status.Exists, (await m.Client.Directories.CreateSymbolicLinkV40Async(export, "taken", "elsewhere", ct)).Status, "v4.0 symlink of a taken name");
+                Check.Equal(OpenNfsV40Status.Ok, (await m.Client.Directories.CreateDirectoryV40Async(export, "free", ct)).Status, "v4.0 mkdir of a free name");
+
+                // v3 looks the name up first, so only a race reaches the file system: one client makes the folder, the others are told that it exists.
+                Task<NfsTestResult>[] race = Enumerable.Range(0, 8).Select(_ => m.MakeDirectoryAsync("race", ct)).ToArray();
+                NfsTestResult[] raced = await Task.WhenAll(race);
+                Check.Equal(1, raced.Count(r => r.Status == OpenNfsV3Status.Ok), "one of eight v3 clients makes the folder");
+                Check.Equal(7, raced.Count(r => r.Status == OpenNfsV3Status.AlreadyExists), "and the others are told that it exists");
+            }
+        }
+
         private static async Task LinksAsync(NfsNode n, CancellationToken ct)
         {
             await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
@@ -758,6 +779,8 @@ namespace Test.Shared.Suites
                 Ok(hard, "hard link");
                 Check.Equal(2U, (await m.GetAttributesAsync("l/orig.txt", ct)).Attributes!.LinkCount, "two names");
                 Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "same bytes");
+                OpenNfsV40LinkResult again = await m.Client.Directories.CreateHardLinkV40Async(soft.Handle!, (await m.HandleAsync("l", ct)).Handle!, "soft2", ct);
+                Check.Equal(OpenNfsV40Status.NotSupported, again.Status, "a symbolic link has one name, and that is not an I/O error");
                 Ok(await m.RemoveAsync("l/orig.txt", ct), "remove one name");
                 Check.Equal("linked", Encoding.ASCII.GetString((await m.ReadAllAsync("l/hard.txt", ct)).Data!), "the other name keeps the bytes");
             }

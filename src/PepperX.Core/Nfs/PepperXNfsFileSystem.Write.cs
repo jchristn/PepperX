@@ -9,6 +9,7 @@ namespace PepperX.Core.Nfs
     using OpenNFS.Server.Requests;
     using OpenNFS.Server.Responses;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -94,7 +95,17 @@ namespace PepperX.Core.Nfs
                 scope.Container = directory.Served.Container.Name;
                 bool folder = request.PathKind == NfsPathKind.Directory;
                 FileEntryCreateRequest create = NewEntry(directory, request.EntryName, folder ? FileKindEnum.Directory : FileKindEnum.File, null, request.FailIfExists);
-                FileEntryCreateResult created = await _Files.CreateEntryAsync(directory.Served.Container.Name, directory.ObjectId, create, request.CancellationToken).ConfigureAwait(false);
+                FileEntryCreateResult created;
+                try
+                {
+                    created = await _Files.CreateEntryAsync(directory.Served.Container.Name, directory.ObjectId, create, request.CancellationToken).ConfigureAwait(false);
+                }
+                catch (PepperXException ex) when (request.FailIfExists && IsNameTaken(ex, request.Caller))
+                {
+                    NfsPathInfo? existing = await ExistingAsync(directory, request.EntryName, request.CancellationToken).ConfigureAwait(false);
+                    if (existing == null) throw;
+                    return new NfsCreatePathResponse(existing, false);
+                }
                 NfsPathInfo info = await InfoOfObjectAsync(directory.Served, created.Entry.ObjectId, request.CancellationToken).ConfigureAwait(false);
                 return new NfsCreatePathResponse(info, created.Created);
             });
@@ -114,7 +125,17 @@ namespace PepperX.Core.Nfs
                 scope.Container = directory.Served.Container.Name;
                 if (String.IsNullOrEmpty(request.TargetPath)) throw new ArgumentException("A symbolic link needs a target.");
                 FileEntryCreateRequest create = NewEntry(directory, request.EntryName, FileKindEnum.Symlink, request.TargetPath, true);
-                FileEntryCreateResult created = await _Files.CreateEntryAsync(directory.Served.Container.Name, directory.ObjectId, create, request.CancellationToken).ConfigureAwait(false);
+                FileEntryCreateResult created;
+                try
+                {
+                    created = await _Files.CreateEntryAsync(directory.Served.Container.Name, directory.ObjectId, create, request.CancellationToken).ConfigureAwait(false);
+                }
+                catch (PepperXException ex) when (IsNameTaken(ex, request.Caller))
+                {
+                    NfsPathInfo? existing = await ExistingAsync(directory, request.EntryName, request.CancellationToken).ConfigureAwait(false);
+                    if (existing == null) throw;
+                    return new NfsCreateSymbolicLinkResponse(existing, false);
+                }
                 NfsPathInfo info = await InfoOfObjectAsync(directory.Served, created.Entry.ObjectId, request.CancellationToken).ConfigureAwait(false);
                 return new NfsCreateSymbolicLinkResponse(info, created.Created);
             });
@@ -136,6 +157,7 @@ namespace PepperX.Core.Nfs
                 RequireSameContainer(source, directory);
                 RequireWritable(directory);
                 Require(directory, NfsPermissions.Write | NfsPermissions.Execute);
+                if (source.Record.Entry.Kind == FsEntryKindEnum.Symlink) throw new NotSupportedException("A symbolic link has one name.");
                 FileLinkRequest link = new FileLinkRequest { ObjectId = source.ObjectId, TargetParentId = directory.ObjectId, TargetName = request.DestinationEntryName };
                 await _Files.LinkAsync(directory.Served.Container.Name, link, request.CancellationToken).ConfigureAwait(false);
                 NfsPathInfo info = await InfoOfObjectAsync(source.Served, source.ObjectId, request.CancellationToken).ConfigureAwait(false);
@@ -292,6 +314,19 @@ namespace PepperX.Core.Nfs
                 SymlinkTarget = symlinkTarget,
                 Exclusive = exclusive
             };
+        }
+
+        // OpenNFS tells a v4 client that a name is taken (NFS4ERR_EXIST) when the answer says that nothing was created, and makes
+        // NFS4ERR_IO of an exception. For v3 it is the other way around: NFS3ERR_EXIST comes from the exception, and an answer means success.
+        private static bool IsNameTaken(PepperXException ex, NfsCallerContext? caller)
+        {
+            return caller?.ProtocolVersion == 4 && (ex.ErrorType == ApiErrorEnum.AlreadyExists || ex.ErrorType == ApiErrorEnum.NameCaseConflict);
+        }
+
+        private async Task<NfsPathInfo?> ExistingAsync(NfsTarget directory, string name, CancellationToken token)
+        {
+            NfsObjectRecord? child = await _Files.NfsLookupAsync(directory.Served.Container, directory.Record.Entry, name, token).ConfigureAwait(false);
+            return child == null ? null : await InfoOfAsync(directory.Served, child, token).ConfigureAwait(false);
         }
 
         private async Task<NfsPathInfo> InfoOfObjectAsync(NfsServedExport served, long objectId, CancellationToken token)
