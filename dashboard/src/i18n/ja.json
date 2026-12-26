@@ -3070,6 +3070,8 @@
       "Restore": "復元",
       "BackupDelete": "バックアップの削除",
       "Clone": "クローン",
+      "SnapshotRollback": "スナップショットへのロールバック",
+      "SnapshotRestore": "スナップショットの復元",
       "SnapshotDelete": "スナップショットの削除",
       "ContainerDelete": "コンテナーの削除",
       "TombstoneSweep": "削除済みデータの掃除",

@@ -109,7 +109,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
                     cmd.Parameters.Add(PostgresqlKeys.Param("dst", targetPath));
                     cmd.Parameters.Add(new NpgsqlParameter("max", NpgsqlDbType.Bigint) { Value = maxNames.HasValue ? maxNames.Value : DBNull.Value });
-                }, Jobs.JobFence.CommitAsync, token).ConfigureAwait(false), CultureInfo.InvariantCulture);
+                }, (connection, tx, _, ct) => Jobs.JobFence.CommitAsync(connection, tx, ct), token).ConfigureAwait(false), CultureInfo.InvariantCulture);
             }
             catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))
             {
@@ -122,11 +122,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (path == null) throw new ArgumentNullException(nameof(path));
+            // In a job a name removed is a record's write; nothing removed is not, and the caller deletes the object instead.
             return (bool)(await ScalarAsync("SELECT pepperx_fs_unlink_name(@cid, @key);", cmd =>
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", path));
-            }, (connection, tx, ct) => Jobs.JobFence.CheckAsync(connection, tx, ct), token).ConfigureAwait(false))!;
+            }, (connection, tx, removed, ct) => removed is true ? Jobs.JobFence.CommitAsync(connection, tx, ct) : Jobs.JobFence.CheckAsync(connection, tx, ct), token).ConfigureAwait(false))!;
         }
 
         /// <inheritdoc />
@@ -557,7 +558,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         #region Private-Methods
 
         // One function call. In a job's step it runs in a transaction that checks the job's lease (or saves its progress) before the commit.
-        private async Task<object?> ScalarAsync(string sql, Action<NpgsqlCommand> bind, Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task> fence, CancellationToken token)
+        private async Task<object?> ScalarAsync(string sql, Action<NpgsqlCommand> bind, Func<NpgsqlConnection, NpgsqlTransaction, object?, CancellationToken, Task> fence, CancellationToken token)
         {
             if (Jobs.JobFence.Current == null)
             {
@@ -576,7 +577,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     bind(cmd);
                     value = await cmd.ExecuteScalarAsync(token).ConfigureAwait(false);
                 }
-                await fence(connection, tx, token).ConfigureAwait(false);
+                await fence(connection, tx, value, token).ConfigureAwait(false);
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 return value;
             }

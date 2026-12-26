@@ -90,6 +90,7 @@ namespace Test.Shared.Suites
                 foreach (string kind in _Passes)
                     cases.Add(Pair("Pass-" + kind + "-" + point, kind + " killed at " + point + ": taken over, and only what is due goes", (a, b, ct) => PassKilledAsync(a, b, kind, point, ct)));
             cases.AddRange(HardLinkCases());
+            cases.AddRange(RollbackCases());
             foreach (TestCaseDescriptor shared in SharedCases()) cases.Add(shared);
             return new TestSuiteDescriptor(SuiteId, "Feature jobs: takeover, cancel, and retry of every kind", cases);
         }
@@ -805,7 +806,7 @@ namespace Test.Shared.Suites
         private static async Task RunningServerAsync(ServiceStack stack, CancellationToken ct)
         {
             bool durable = stack.Target == TestTargetEnum.Durable;
-            string[] kinds = new string[] { "Clone", "ContainerDelete", "SnapshotSchedule", "SnapshotMaintenance", "ClusterCleanup", "HistoryPrune", "MultipartExpiry", "VersionRetention" };
+            string[] kinds = new string[] { "Clone", "SnapshotRollback", "SnapshotRestore", "ContainerDelete", "SnapshotSchedule", "SnapshotMaintenance", "ClusterCleanup", "HistoryPrune", "MultipartExpiry", "VersionRetention" };
             string[] durableKinds = new string[] { "Backup", "Restore", "BackupDelete", "SnapshotDelete", "TombstoneSweep", "ShardDelete", "Compaction", "StorageHealth", "ExtentCleanup", "UnreferencedFiles", "BackupRetention", "ManifestPass", "StructuredSnapshotPickup", "Rename", "DeferredDelete", "ExpirySweep" };
             string[] schedules = new string[] { "cluster-cleanup", "history-prune", "multipart-expiry", "snapshot-maintenance", "version-retention" };
             string[] durableSchedules = new string[] { "tombstone-sweep", "shard-delete", "extent-cleanup", "unreferenced-files", "backup-retention", "manifest-pass", "structured-snapshot-pickup", "compaction-scan", "storage-health", "expiry-sweep" };

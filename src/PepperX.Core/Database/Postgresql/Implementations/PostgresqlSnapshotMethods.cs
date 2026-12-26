@@ -371,7 +371,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     if (await cmd.ExecuteScalarAsync(token).ConfigureAwait(false) is not true) throw new SnapshotInUseException(id);
                 }
                 // The lock says who reads it now; the job says who will go on reading it after a controller died.
-                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.ReadByClone, connection, tx))
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(SnapshotQueries.ReadByJob, connection, tx))
                 {
                     cmd.Parameters.AddWithValue("id", id);
                     cmd.Parameters.AddWithValue("self", Jobs.JobFence.Current?.JobId ?? String.Empty);

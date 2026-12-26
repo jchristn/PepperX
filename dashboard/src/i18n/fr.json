@@ -3070,6 +3070,8 @@
       "Restore": "Restauration",
       "BackupDelete": "Suppression de sauvegarde",
       "Clone": "Clone",
+      "SnapshotRollback": "Retour à un instantané",
+      "SnapshotRestore": "Restauration d'instantané",
       "SnapshotDelete": "Suppression d'instantané",
       "ContainerDelete": "Suppression de conteneur",
       "TombstoneSweep": "Balayage des données supprimées",

@@ -67,6 +67,7 @@ All notable changes to PepperX are documented here. The format follows
   `Backups.StaleCreatingSeconds`, and a clone after `Snapshots.StaleJobSeconds`. A container that the old version was deleting is
   still there with the objects it had left: delete it again. A restore that it was running left what it had restored until then,
   and no record: restore again.
+- **A rollback or snapshot restore that the old version was running** stopped where it was. Send it again.
 - **A client that disconnects no longer stops a backup, a restore, or a container delete.** They are jobs: cancel the job instead.
 - **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
@@ -79,10 +80,11 @@ All notable changes to PepperX are documented here. The format follows
 ### Added
 
 - **All background work runs as jobs** (FP27, decision F27; [JOBS.md](docs/JOBS.md)). New kinds: `Backup`, `Restore`, `BackupDelete`,
-  `Clone`, `SnapshotDelete`, `ContainerDelete`, `TombstoneSweep`, `ShardDelete`, `Compaction`, `StorageHealth`, `ClusterCleanup`,
+  `Clone`, `SnapshotRollback`, `SnapshotRestore`, `SnapshotDelete`, `ContainerDelete`, `TombstoneSweep`, `ShardDelete`, `Compaction`, `StorageHealth`, `ClusterCleanup`,
   `HistoryPrune`, `MultipartExpiry`, `ExtentCleanup`, `UnreferencedFiles`, `BackupRetention`, `SnapshotSchedule`,
   `SnapshotMaintenance`, `VersionRetention`, `ManifestPass`, `StructuredSnapshotPickup`, and `AnalyticsRetention`. When a controller
-  dies, another one finishes its work: a backup, a restore, a clone, or a container delete goes on from where it was. The routes, SDK
+  dies, another one finishes its work: a backup, a restore, a clone, a snapshot rollback, or a container delete goes on from where it was.
+  Asking for a rollback again while its job is open waits for that job and takes no second safety snapshot (FP27.8). The routes, SDK
   methods, and dashboard pages of these features are unchanged and read their progress from the job.
 - **Sixteen schedules** instead of the janitor's timer (FP27.4): `cluster-cleanup`, `history-prune`, `multipart-expiry`,
   `extent-cleanup`, `tombstone-sweep`, `shard-delete`, `unreferenced-files`, `backup-retention`, `snapshot-maintenance`,
@@ -457,6 +459,8 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **A snapshot rollback raises a `Deleted` event for a hard link name it removes** (FP4.10). Before, the name went without one, so
+  subscribers and SMB folder watches did not hear of it.
 - **A rebuild from storage alone restores every name of a hard-linked file** (FP4.10). It restored one. Manifests carry the names of
   each such file (`Links` records), `RehydrationReport.HardLinksRestored` counts the names given back, and manifests written before
   this version still restore one name of each file. A file renamed before a manifest checkpoint, a file whose old name another file

@@ -66,7 +66,7 @@ A job has:
    updates its open rename job.
 9. **Retention.** Completed and cancelled jobs are removed `Jobs.RetentionHours` after they end; `Failed` jobs stay until retried.
    A schedule's run that found nothing to do is removed after an hour.
-10. **Work a request waits for.** A container delete, a backup, or a restore runs as a job on the controller that got the request,
+10. **Work a request waits for.** A container delete, a backup, a restore, or a snapshot's rollback or restore runs as a job on the controller that got the request,
     created already claimed, so the caller waits for the work and for no poll. If that controller dies, another one finishes the
     job. A client that disconnects does not stop it: cancel the job instead. A second request for the same work waits for the open
     job, and runs it at once if it was waiting to be tried again.
@@ -92,6 +92,8 @@ A job has:
 | `Restore` | none | objects | yes | Restores a backup's objects into containers |
 | `BackupDelete` | container, or none | extents | no | Frees the export and the extents of a deleted backup |
 | `Clone` | the new container | objects | yes | Copies a snapshot into a new container. Not retried: delete the container and clone again. [SNAPSHOTS.md](SNAPSHOTS.md) |
+| `SnapshotRollback` | container and snapshot | keys | no | Makes a container match one of its snapshots. Not retried: ask for the rollback again. [SNAPSHOTS.md](SNAPSHOTS.md#rollback) |
+| `SnapshotRestore` | the target container | objects | yes | Restores a snapshot's objects into a container. Not retried: ask for the restore again. [SNAPSHOTS.md](SNAPSHOTS.md#selective-restore) |
 | `SnapshotDelete` | container | extents | no | Frees the manifest and the extents of a deleted snapshot |
 | `ContainerDelete` | container | objects | yes | Deletes a container's objects, versions, and uploads, then the container |
 | `TombstoneSweep` | container, or none for all | extents | no | Destroys deleted extents: after `FLUSHDB` and `FLUSHALL`, and what a stopped controller left |
@@ -131,6 +133,13 @@ How each kind fills its fields:
 - **`Backup`, `Restore`, `Clone`.** The backup's, restore's, or clone's own record and routes stay what a client reads; their
   progress comes from the job. `Payload` names the backup or the source snapshot. A restore keeps the counts of what it has done
   there.
+- **`SnapshotRollback`, `SnapshotRestore`.** The routes answer when the job ends, as they did before it was one.
+  - `Payload`: `Container`, `SnapshotId`, `Snapshot` (its name), `Result` (the answer's counts and warnings so far), and
+    `NotLinked` (names of hard-linked files that were passed over, base64). A restore also has `Overwrite`, `TargetCreated`, and
+    `KeysBase64` or `PrefixBase64`.
+  - `UnitsDone` counts the keys deleted and restored; a key is counted in the transaction that changes it.
+  - `PurposeKey` of a rollback is the container's and the snapshot's identifiers: asking again while it is open waits for it. A
+    restore has none: every request is a job of its own.
 - **`ContainerDelete`.** `Payload`: `Container` (its name) and `Force`. A delete without `Force` that is taken over after somebody
   wrote to the container ends `Failed` and deletes nothing.
 - **`SnapshotSchedule`.** `Payload`: `Schedule` and `Name`, the snapshot's name, so that there is one snapshot however often the run is
@@ -278,7 +287,8 @@ A kind with 0 workers on a controller runs elsewhere. The other kinds have one w
 - **Repairs, drains, and rebalancing** are jobs with their own planner and rules ([STORAGE.md](STORAGE.md)).
 - **Scrubs** run on each storage node, which has no database and scrubs also while no controller is up. Their progress is in the
   storage health.
-- **Taking a snapshot and rolling back** happen in the request.
+- **Taking a snapshot, and the preview of a rollback,** happen in the request. A capture whose controller stopped is marked `Failed`
+  after `Snapshots.StaleJobSeconds`.
 
 ## Upgrading
 
@@ -287,3 +297,5 @@ A kind with 0 workers on a controller runs elsewhere. The other kinds have one w
 - A container that an older version was deleting is still there with the objects it had left. Delete it again.
 - A restore that an older version was running left what it had restored until then, and no record of it. Restore again: into the
   same container, it replaces the objects that the backup names, and the others stay unless `ClearTarget` is set.
+- A rollback or a snapshot restore that an older version was running stopped where it was, with no record of it. Send it again: keys
+  that are already as the snapshot has them are left alone.

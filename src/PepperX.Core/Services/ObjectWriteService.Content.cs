@@ -185,21 +185,7 @@ namespace PepperX.Core.Services
         {
             if (container == null) throw new ArgumentNullException(nameof(container));
             if (_Events == null || !_Events.Active) return;
-            _Events.Publish(new PepperX.Core.Events.ObjectEvent
-            {
-                EventType = eventType,
-                ContainerId = container.Id,
-                ContainerName = container.Name,
-                Key = key,
-                ExtentId = row?.Id,
-                ObjectId = row != null && row.ObjectId > 0 ? row.ObjectId : null,
-                SizeBytes = row?.SizeBytes,
-                ExpiresUtc = row?.ExpiresUtc,
-                ValueType = row?.ValueType ?? ValueTypeEnum.String,
-                Version = row?.Version,
-                Created = eventType == ObjectEventTypeEnum.Written,
-                TimestampUtc = DateTime.UtcNow
-            });
+            _Events.Publish(PepperX.Core.Events.ObjectEvent.ForName(eventType, container, key, row));
         }
 
         /// <summary>

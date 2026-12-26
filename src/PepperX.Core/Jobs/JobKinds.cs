@@ -49,6 +49,16 @@ namespace PepperX.Core.Jobs
         public const string Clone = "Clone";
 
         /// <summary>
+        /// Makes a container match one of its snapshots.
+        /// </summary>
+        public const string SnapshotRollback = "SnapshotRollback";
+
+        /// <summary>
+        /// The restore of a snapshot's objects into a container.
+        /// </summary>
+        public const string SnapshotRestore = "SnapshotRestore";
+
+        /// <summary>
         /// Frees the manifest and extents of a deleted snapshot.
         /// </summary>
         public const string SnapshotDelete = "SnapshotDelete";

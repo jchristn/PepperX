@@ -427,11 +427,18 @@ others, and the answer is `200` either way: check `Succeeded`.
 adds a new current version and each delete adds a delete marker. The container's history is kept: what the rollback
 replaced stays as noncurrent versions. The snapshot's own noncurrent versions are not copied into the live history.
 
-**Long rollbacks.** A rollback runs in the request, so a large one can outlast the client's timeout (100 seconds by default in the
-SDKs); raise it for a large container. A client that gives up does not stop the rollback once it has started to change keys: the
-controller finishes it, logs the counts, and publishes `SnapshotRolledBack`. Do not send it again meanwhile. When the container is
-deleted while it is rolled back, the answer is `404`. If the controller itself stops, the container is left part way: roll back again,
-or return to the safety snapshot.
+**Long rollbacks.** The answer comes when the rollback is done, so a large one can outlast the client's timeout (100 seconds by default
+in the SDKs); raise it for a large container. The rollback is a `SnapshotRollback` job ([JOBS.md](JOBS.md)):
+- A client that gives up does not stop it, and `GET /v1.0/admin/jobs` shows how far it is.
+- When its controller stops, another one goes on after the last key it changed, once the job's lease lapses
+  (`Jobs.LeaseSeconds`). Each key is counted once. In Memory mode there is no other controller, and no container left.
+- Asking for the same rollback while the job is open waits for that job and answers with its result. It takes no second safety
+  snapshot.
+- When the container is deleted meanwhile, the answer is `404`. A rollback that failed part way is not resumed: roll back again, which
+  starts from the beginning and leaves alone what is already as the snapshot has it, or return to the safety snapshot.
+
+**Hard links.** A name that the snapshot does not hold goes alone when the file has others, and raises a `Deleted` event as every
+other key that goes does.
 
 **Writes during a rollback.** A rollback works key by key and does not hold writers back. A key written
 while the rollback runs can end with either value. Stop writers first when the result must be exact.
@@ -471,7 +478,8 @@ curl -X POST http://localhost:8000/v1.0/containers/reports/snapshots/nightly-202
   -d '{"Prefix":"2026/","TargetContainer":"reports-restored","Overwrite":false}'
 ```
 
-A restore, like a rollback, finishes when the client gives up. It takes no safety snapshot: take one first when it overwrites live data.
+A restore is a `SnapshotRestore` job: like a rollback it finishes when the client gives up, and on another controller when its own
+stops. Asking again makes another job, which skips what the first restored. The job can be cancelled; what it restored stays. It takes no safety snapshot: take one first when it overwrites live data.
 
 Restore is the way to use a snapshot of a container that has been deleted, or deleted and created again: name a
 `TargetContainer`, or leave it out to create a new container with the old name.
@@ -597,7 +605,7 @@ not run, but expiry still does.
 |---|---|
 | Snapshot name | 1 to 128 letters, digits, `.`, `_`, or `-`, starting with a letter or digit; unique per container and case-sensitive. A name is looked up in the current container first; a snapshot of an earlier container of the same name is found by name only when the current one has none of that name, and otherwise by its `snp_` identifier. A delete is stricter, so that repeating it never removes another snapshot: a name means the current container's only, and when there is no current container, a name that several earlier ones used is refused (`409`) |
 | Manual and scheduled snapshots per container | `Snapshots.MaxPerContainer` (`409 SnapshotLimitReached` beyond it). Implicit and safety snapshots are not counted |
-| Rollbacks, restores, clones, and rollback previews at once, on one controller in Durable mode | A quarter of `Database.MaxPoolSize` (25 by default), as each keeps a database connection. More wait for their turn |
+| Rollback previews, and rollbacks, restores, and clones being started, at once on one controller in Durable mode | A quarter of `Database.MaxPoolSize` (25 by default), as each keeps a database connection. More wait for their turn |
 | Keys per restore call | 1000 (`Keys` and `KeysBase64` together) |
 | A page of a list | 100 by default, 1000 at most |
 | Container names in a node-wide list filter | 1000 |

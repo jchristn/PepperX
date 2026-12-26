@@ -2440,6 +2440,8 @@
       "Restore": "Wiederherstellung",
       "BackupDelete": "Sicherung löschen",
       "Clone": "Klon",
+      "SnapshotRollback": "Snapshot-Rollback",
+      "SnapshotRestore": "Snapshot-Wiederherstellung",
       "SnapshotDelete": "Snapshot löschen",
       "ContainerDelete": "Container löschen",
       "TombstoneSweep": "Gelöschte Daten bereinigen",

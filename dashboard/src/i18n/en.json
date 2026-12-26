@@ -3070,6 +3070,8 @@
       "Restore": "Restore",
       "BackupDelete": "Backup delete",
       "Clone": "Clone",
+      "SnapshotRollback": "Snapshot rollback",
+      "SnapshotRestore": "Snapshot restore",
       "SnapshotDelete": "Snapshot delete",
       "ContainerDelete": "Container delete",
       "TombstoneSweep": "Deleted data sweep",

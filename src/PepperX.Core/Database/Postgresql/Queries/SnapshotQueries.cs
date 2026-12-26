@@ -67,11 +67,13 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string HoldNone = "SELECT pg_try_advisory_xact_lock(1349084999, hashtext(@id));";
 
         /// <summary>
-        /// Whether an open clone job other than <c>@self</c> still reads the snapshot <c>@id</c>, whichever controller has it.
+        /// Whether an open clone, rollback, or restore job other than <c>@self</c> still reads the snapshot <c>@id</c>, whichever
+        /// controller has it.
         /// </summary>
-        internal const string ReadByClone =
+        internal const string ReadByJob =
             "SELECT EXISTS (SELECT 1 FROM clones c JOIN storage_jobs j ON j.kind = 'Clone' AND j.purpose_key = c.container_id AND j.state IN ('Queued', 'Running') " +
-            "WHERE c.source_snapshot_id = @id AND c.state = 'Copying' AND j.id <> @self);";
+            "WHERE c.source_snapshot_id = @id AND c.state = 'Copying' AND j.id <> @self) " +
+            "OR EXISTS (SELECT 1 FROM storage_jobs j WHERE j.kind IN ('SnapshotRollback', 'SnapshotRestore') AND j.state IN ('Queued', 'Running') AND j.payload->>'SnapshotId' = @id AND j.id <> @self);";
 
         /// <summary>
         /// The columns of a snapshot row.

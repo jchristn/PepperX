@@ -10,6 +10,7 @@ namespace Test.Shared.Suites
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using Touchstone.Core;
@@ -177,8 +178,18 @@ namespace Test.Shared.Suites
             await b.Server.Server.Namespace!.RemoveAsync(b.Name, "b", ct).ConfigureAwait(false);
             await b.Server.Server.Namespace!.LinkAsync(b.Name, "a", "b", ct).ConfigureAwait(false);
             await b.Server.Server.Namespace!.LinkAsync(b.Name, "a", "c", ct).ConfigureAwait(false);
-            JsonElement rolled = await b.SendAsync(HttpMethod.Post, "/snapshots/s/rollback", "{\"PreserveCurrent\":false}", 200, ct).ConfigureAwait(false);
-            Check.Equal(0, rolled.GetProperty("Failed").GetInt32(), "nothing failed: " + rolled);
+            using (ObjectEventSubscription events = b.Server.Server.Events!.Subscribe(new ObjectEventFilter { Containers = new List<string> { b.Name } }))
+            {
+                JsonElement rolled = await b.SendAsync(HttpMethod.Post, "/snapshots/s/rollback", "{\"PreserveCurrent\":false}", 200, ct).ConfigureAwait(false);
+                Check.Equal(0, rolled.GetProperty("Failed").GetInt32(), "nothing failed: " + rolled);
+                // FP4.10: a name that goes is announced, though its file lives on under another.
+                List<string> deleted = new List<string>();
+                while (await ExpiryTestHelper.NextAsync(events).ConfigureAwait(false) is ObjectEvent next && next.EventType != ObjectEventTypeEnum.SnapshotRolledBack)
+                {
+                    if (next.EventType == ObjectEventTypeEnum.Deleted) deleted.Add(next.Key);
+                }
+                Check.Equal("c", String.Join(",", deleted), "the Deleted events of the rollback");
+            }
             Check.Equal("one", (await b.ReadAsync(b.Name, "a", ct).ConfigureAwait(false))!, "a");
             Check.Equal("two", (await b.ReadAsync(b.Name, "b", ct).ConfigureAwait(false))!, "b");
             Check.True(await b.ReadAsync(b.Name, "c", ct).ConfigureAwait(false) == null, "c was not in the snapshot");

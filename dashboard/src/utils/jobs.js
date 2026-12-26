@@ -12,6 +12,8 @@ export const ALL_JOB_KINDS = [
   'Restore',
   'BackupDelete',
   'Clone',
+  'SnapshotRollback',
+  'SnapshotRestore',
   'SnapshotDelete',
   'ContainerDelete',
   'TombstoneSweep',

@@ -2028,8 +2028,10 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
 }
 ```
 
-A client that gives up does not stop a rollback that has started to change keys; the controller finishes it, logs the counts, and
-publishes `SnapshotRolledBack`. `404 NotFound` when the container is deleted meanwhile.
+The rollback runs as a `SnapshotRollback` [job](#jobs), and the answer comes when the job ends. A client that gives up does not stop
+it, and when the controller stops, another one finishes it. In both cases ask again: while the job is open, the same rollback waits for
+it and answers with its result, and takes no second safety snapshot (`PreserveCurrent` and `SafetySnapshotName` are then ignored).
+`404 NotFound` when the container is deleted meanwhile.
 
 The answer is `200` even when some keys failed: check `Succeeded` (true when `Failed` is 0). `Warnings` holds up
 to 100 messages about keys that failed. To undo a rollback, roll back to its safety snapshot without taking another:
@@ -2104,6 +2106,9 @@ curl -X POST 'http://127.0.0.1:8000/v1.0/containers/reports/snapshots/before-mig
   "DurationMs": 18.2
 }
 ```
+
+The restore runs as a `SnapshotRestore` [job](#jobs), which goes on when the client gives up or the controller stops. Each request is a
+job of its own; cancelling the job stops the restore after the batch in hand, and the request that waits for it fails.
 
 As with rollback, the answer is `200` even when some keys failed: check `Succeeded`. `NotFound` counts named keys
 the snapshot does not hold. When the restore creates `TargetContainer`, the snapshot's
@@ -3467,6 +3472,8 @@ manage the schedules that enqueue recurring jobs, and report the liveness of eac
 | `Restore` | `objects` | yes | Restores a backup's objects into containers |
 | `BackupDelete` | `extents` | no | Frees the export and the extents of a deleted backup |
 | `Clone` | `objects` | yes | Copies a snapshot into a new container. Not retried: delete the container and clone again. [SNAPSHOTS.md](SNAPSHOTS.md) |
+| `SnapshotRollback` | `keys` | no | Makes a container match one of its snapshots. Not retried: ask for the rollback again. [SNAPSHOTS.md](SNAPSHOTS.md#rollback) |
+| `SnapshotRestore` | `objects` | yes | Restores a snapshot's objects into a container. Not retried: ask for the restore again. [SNAPSHOTS.md](SNAPSHOTS.md#selective-restore) |
 | `SnapshotDelete` | `extents` | no | Frees the manifest and the extents of a deleted snapshot |
 | `ContainerDelete` | `objects` | yes | Deletes a container's objects, versions, and uploads, then the container |
 | `TombstoneSweep` | `extents` | no | Destroys deleted extents: after `FLUSHDB` and `FLUSHALL`, and what a stopped controller left |
@@ -3604,6 +3611,7 @@ A `Rename` job that is running:
 | `Backup`, `BackupDelete` | `BackupId`, `Name`; for `Backup` also `IncludeVersions` |
 | `Restore` | `BackupId`, `Request`, `Targets`, `Result` (the counts so far) |
 | `Clone` | `SourceContainer`, `SnapshotId`, `Snapshot`, `DropSnapshot`, `Failed` |
+| `SnapshotRollback`, `SnapshotRestore` | `Container`, `SnapshotId`, `Snapshot`, `Result` (the counts and warnings so far), `NotLinked` (base64 names of hard-linked files that were passed over); for a restore also `Overwrite`, `TargetCreated`, and `KeysBase64` or `PrefixBase64` |
 | `SnapshotDelete` | `SnapshotId`, `Name`, `Expired` |
 | `ContainerDelete` | `Container`, `Force` |
 | `SnapshotSchedule` | `Schedule`, `Name` (of the snapshot), and `Error` when the run was refused |

@@ -621,7 +621,8 @@ the snapshot file into member rows of its own.
 
 ### Rollback
 
-Rollback runs in the request. With `PreserveCurrent` it first takes a `Safety` snapshot through the capture above, so the
+A rollback is a `SnapshotRollback` job that the request waits for: each key is changed in one transaction with the job's cursor, so
+another controller goes on after the last of them when this one stops. With `PreserveCurrent` the request first takes a `Safety` snapshot through the capture above, so the
 container's state before the rollback can be rolled back to in turn. Then it deletes the live keys the snapshot does not
 hold and restores the keys whose value differs. It does not hold writers back.
 

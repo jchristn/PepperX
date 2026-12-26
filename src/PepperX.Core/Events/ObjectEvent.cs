@@ -3,6 +3,7 @@ namespace PepperX.Core.Events
     using System;
     using System.Text.Json.Serialization;
     using PepperX.Core.Enums;
+    using PepperX.Core.Models;
     using PepperX.Core.Serialization;
 
     /// <summary>
@@ -218,6 +219,36 @@ namespace PepperX.Core.Events
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// The event of a change to a name that no write of content made (FILE_PROTOCOLS_PLAN.md FP4.4): a hard link gives an object
+        /// one more key (<c>Written</c>, created), and removing one of an object's names takes a key away (<c>Deleted</c>) while
+        /// the object lives on under its other names.
+        /// </summary>
+        /// <param name="eventType">Written or Deleted.</param>
+        /// <param name="container">Container.</param>
+        /// <param name="key">The full key of the name.</param>
+        /// <param name="row">The object's current row, or null when unknown.</param>
+        /// <returns>Event.</returns>
+        internal static ObjectEvent ForName(ObjectEventTypeEnum eventType, Container container, string key, Extent? row)
+        {
+            ArgumentNullException.ThrowIfNull(container);
+            return new ObjectEvent
+            {
+                EventType = eventType,
+                ContainerId = container.Id,
+                ContainerName = container.Name,
+                Key = key,
+                ExtentId = row?.Id,
+                ObjectId = row != null && row.ObjectId > 0 ? row.ObjectId : null,
+                SizeBytes = row?.SizeBytes,
+                ExpiresUtc = row?.ExpiresUtc,
+                ValueType = row?.ValueType ?? ValueTypeEnum.String,
+                Version = row?.Version,
+                Created = eventType == ObjectEventTypeEnum.Written,
+                TimestampUtc = DateTime.UtcNow
+            };
+        }
 
         /// <summary>
         /// Apply <see cref="KeyBase64"/> in preference to <see cref="Key"/> once an event is read (an event from

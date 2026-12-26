@@ -3070,6 +3070,8 @@
       "Restore": "恢复",
       "BackupDelete": "删除备份",
       "Clone": "克隆",
+      "SnapshotRollback": "回滚到快照",
+      "SnapshotRestore": "恢复快照",
       "SnapshotDelete": "删除快照",
       "ContainerDelete": "删除容器",
       "TombstoneSweep": "清扫已删除数据",

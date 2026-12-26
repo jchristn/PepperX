@@ -168,7 +168,9 @@ namespace PepperX.Core.Services
         {
             if (_Db.Namespace == null || record.IsDeleteMarker || record.State != ExtentStateEnum.Active) return;
             Extent? live = await _Db.Extents.ReadActiveAsync(_Target.Id, record.Key, token).ConfigureAwait(false);
-            if (await HasOtherNamesAsync(live, record, token).ConfigureAwait(false)) await _Db.Namespace.UnlinkNameAsync(_Target.Id, record.Key, token).ConfigureAwait(false);
+            if (!await HasOtherNamesAsync(live, record, token).ConfigureAwait(false)) return;
+            // The write of the record follows, and with it the job's progress.
+            await JobFence.BeforeRecordAsync(() => _Db.Namespace.UnlinkNameAsync(_Target.Id, record.Key, token)).ConfigureAwait(false);
         }
 
         #endregion
