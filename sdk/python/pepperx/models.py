@@ -2421,6 +2421,8 @@ class NfsSettings:
     - ``tls``: RPC-with-TLS (``Nfs.Tls``).
     - ``grace_period_seconds``: Seconds clients have to reclaim their locks after a controller fails
       (``Nfs.GracePeriodSeconds``).
+    - ``snapshot_directory``: Whether every folder has a hidden ``.snapshot`` with the container's snapshots
+      (``Nfs.SnapshotDirectory``).
     - ``max_connections``: Most connections at once (``Nfs.MaxConnections``).
     - ``max_io_bytes``: Largest read and write offered to clients, in bytes (``Nfs.MaxIoBytes``).
     - ``proxy_protocol``: PROXY protocol from a load balancer (``Nfs.ProxyProtocol``).
@@ -2438,6 +2440,7 @@ class NfsSettings:
     enable_v42: bool = True
     tls: NfsTlsSettings = field(default_factory=NfsTlsSettings)
     grace_period_seconds: int = 90
+    snapshot_directory: bool = True
     max_connections: int = 1024
     max_io_bytes: int = 1048576
     proxy_protocol: ProxyProtocolSettings = field(default_factory=ProxyProtocolSettings)
@@ -2459,6 +2462,7 @@ class NfsSettings:
             enable_v42=bool(data.get("EnableV42", True)),
             tls=NfsTlsSettings.from_wire(data.get("Tls")),
             grace_period_seconds=data.get("GracePeriodSeconds", 90),
+            snapshot_directory=bool(data.get("SnapshotDirectory", True)),
             max_connections=data.get("MaxConnections", 1024),
             max_io_bytes=data.get("MaxIoBytes", 1048576),
             proxy_protocol=ProxyProtocolSettings.from_wire(data.get("ProxyProtocol")),
@@ -2476,6 +2480,7 @@ class SmbSettings:
     - ``server_name``: NetBIOS name as set (``Smb.ServerName``), or None for the host name.
     - ``effective_server_name``: The NetBIOS name the server uses.
     - ``allow_guest``: Whether guest sessions are accepted (``Smb.AllowGuest``).
+    - ``previous_versions``: Whether snapshots are offered as previous versions (``Smb.PreviousVersions``).
     - ``guest_uid``, ``guest_gid``: POSIX IDs of guests.
     - ``min_account_password_length``: Shortest password an account may have.
     - ``max_connections``: Most connections at once.
@@ -2492,6 +2497,7 @@ class SmbSettings:
     server_name: str | None = None
     effective_server_name: str = ""
     allow_guest: bool = False
+    previous_versions: bool = True
     guest_uid: int = 65534
     guest_gid: int = 65534
     min_account_password_length: int = 12
@@ -2513,6 +2519,7 @@ class SmbSettings:
             server_name=data.get("ServerName"),
             effective_server_name=data.get("EffectiveServerName", ""),
             allow_guest=bool(data.get("AllowGuest", False)),
+            previous_versions=bool(data.get("PreviousVersions", True)),
             guest_uid=data.get("GuestUid", 65534),
             guest_gid=data.get("GuestGid", 65534),
             min_account_password_length=data.get("MinAccountPasswordLength", 12),
@@ -2667,6 +2674,7 @@ _SETTINGS_UPDATE_FIELDS = {
     "smb_max_dialect": "SmbMaxDialect",
     "smb_server_name": "SmbServerName",
     "smb_allow_guest": "SmbAllowGuest",
+    "smb_previous_versions": "SmbPreviousVersions",
     "smb_guest_uid": "SmbGuestUid",
     "smb_guest_gid": "SmbGuestGid",
     "smb_min_account_password_length": "SmbMinAccountPasswordLength",
@@ -2688,6 +2696,7 @@ _SETTINGS_UPDATE_FIELDS = {
     "nfs_tls_pem_private_key_file": "NfsTlsPemPrivateKeyFile",
     "nfs_tls_required": "NfsTlsRequired",
     "nfs_grace_period_seconds": "NfsGracePeriodSeconds",
+    "nfs_snapshot_directory": "NfsSnapshotDirectory",
     "nfs_proxy_protocol_enabled": "NfsProxyProtocolEnabled",
     "nfs_trusted_proxies": "NfsTrustedProxies",
     "nfs_proxy_protocol_header_timeout_ms": "NfsProxyProtocolHeaderTimeoutMs",
@@ -2789,6 +2798,7 @@ class SettingsUpdateRequest:
     smb_max_dialect: str | None = None
     smb_server_name: str | None = None
     smb_allow_guest: bool | None = None
+    smb_previous_versions: bool | None = None
     smb_guest_uid: int | None = None
     smb_guest_gid: int | None = None
     smb_min_account_password_length: int | None = None
@@ -2797,7 +2807,7 @@ class SettingsUpdateRequest:
     # Files (FP6.7): most names a file can have, and links one path may pass through. Both apply at once.
     files_max_link_count: int | None = None
     files_max_symlink_depth: int | None = None
-    # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds applies at once, the rest at the
+    # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds and nfs_snapshot_directory apply at once, the rest at the
     # next start. An empty string clears a TLS file; nfs_rpc_bind_port 0 turns rpcbind off.
     nfs_enabled: bool | None = None
     nfs_hostname: str | None = None
@@ -2813,6 +2823,7 @@ class SettingsUpdateRequest:
     nfs_tls_pem_private_key_file: str | None = None
     nfs_tls_required: bool | None = None
     nfs_grace_period_seconds: int | None = None
+    nfs_snapshot_directory: bool | None = None
     nfs_proxy_protocol_enabled: bool | None = None
     nfs_trusted_proxies: list[str] | None = None
     nfs_proxy_protocol_header_timeout_ms: int | None = None
@@ -5656,6 +5667,91 @@ class FileEntry:
             object_id=data.get("ObjectId", 0),
             kind=_file_kind(data.get("Kind")),
             attributes=FileEntryAttributes.from_wire(data.get("Attributes")),
+        )
+
+
+@dataclass
+class SnapshotFile:
+    """A file or folder as a snapshot holds it.
+
+    - ``node_id``: Names it in this snapshot for good, 36 hexadecimal characters; the root folder's is all zeros.
+    - ``name``, ``name_base64``: As :class:`FileEntry`; empty for the root folder.
+    - ``path``: The path it had, without a leading ``/``.
+    - ``object_id``: The live object it was taken of; 0 for the root folder and a folder that existed only by the names
+      under it.
+    - ``expires_utc``: When the object expires and leaves the snapshot.
+    - ``attributes``: As they were. A listing leaves out ``symlink_target``.
+    """
+
+    node_id: str = ""
+    name: str = ""
+    name_base64: str | None = None
+    path: str = ""
+    kind: FileKind | str = FileKind.FILE
+    object_id: int = 0
+    expires_utc: datetime | None = None
+    attributes: FileEntryAttributes | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotFile:
+        """Build from the server's JSON representation."""
+        return SnapshotFile(
+            node_id=data.get("NodeId", ""),
+            name=data.get("Name", ""),
+            name_base64=data.get("NameBase64"),
+            path=data.get("Path", ""),
+            kind=_file_kind(data.get("Kind")),
+            object_id=data.get("ObjectId", 0),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            attributes=FileEntryAttributes.from_wire(data.get("Attributes")),
+        )
+
+
+@dataclass
+class SnapshotFileList:
+    """A page of a folder of a snapshot. ``node_id`` and ``path`` are the folder's. It does not count the folder."""
+
+    snapshot_id: str = ""
+    node_id: str = ""
+    path: str = ""
+    max_results: int = 0
+    continuation_token: str | None = None
+    end_of_results: bool = True
+    objects: list[SnapshotFile] = field(default_factory=list)
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> SnapshotFileList:
+        """Build from the server's JSON representation."""
+        return SnapshotFileList(
+            snapshot_id=data.get("SnapshotId", ""),
+            node_id=data.get("NodeId", ""),
+            path=data.get("Path", ""),
+            max_results=data.get("MaxResults", 0),
+            continuation_token=data.get("ContinuationToken"),
+            end_of_results=data.get("EndOfResults", True),
+            objects=[SnapshotFile.from_wire(item) for item in data.get("Objects") or []],
+        )
+
+
+@dataclass
+class FolderSnapshot:
+    """A snapshot that holds a live folder, and the ``path`` the folder had then."""
+
+    snapshot_id: str = ""
+    name: str = ""
+    as_of_utc: datetime = field(default_factory=lambda: datetime.min)
+    expires_utc: datetime | None = None
+    path: str = ""
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FolderSnapshot:
+        """Build from the server's JSON representation."""
+        return FolderSnapshot(
+            snapshot_id=data.get("SnapshotId", ""),
+            name=data.get("Name", ""),
+            as_of_utc=_parse_datetime(data.get("AsOfUtc")),
+            expires_utc=_parse_optional_datetime(data.get("ExpiresUtc")),
+            path=data.get("Path", ""),
         )
 
 

@@ -604,7 +604,8 @@ class WardenProxyProtocolSettings(_WireRecord, _WireRequest):
 class WardenNfsListenerSettings(_WireRecord, _WireRequest):
     """The NFS data plane's settings (``dataPlane.nfs``), read and updated with ``get_nfs_settings`` and
     ``update_nfs_settings``. Changes need a restart, except ``server_hostnames`` (the host names clients mount),
-    which applies live. ``rpc_bind_port`` 0 turns the port mapper off. To update, set only the fields to change.
+    which applies live. ``rpc_bind_port`` 0 turns the port mapper off, and ``snapshot_directory``
+    False the hidden ``.snapshot`` of every folder. To update, set only the fields to change.
     """
 
     enabled: bool | None = None
@@ -628,6 +629,7 @@ class WardenNfsListenerSettings(_WireRecord, _WireRequest):
     node_timeout_ms: int | None = None
     node_connections: int | None = None
     lock_client_timeout_seconds: int | None = None
+    snapshot_directory: bool | None = None
     proxy_protocol: WardenProxyProtocolSettings | None = field(
         default=None, metadata=_parse_with(WardenProxyProtocolSettings.from_wire)
     )
@@ -646,8 +648,8 @@ class WardenNfsListenerSettings(_WireRecord, _WireRequest):
 class WardenSmbListenerSettings(_WireRecord, _WireRequest):
     """The SMB data plane's settings (``dataPlane.smb``), read and updated with ``get_smb_settings`` and
     ``update_smb_settings``. Changes need a restart, except ``server_hostnames`` (the host names clients connect to),
-    which applies live. ``min_dialect`` and ``max_dialect`` are ``2.0.2``, ``2.1``, ``3.0``, ``3.0.2``, or ``3.1.1``. To
-    update, set only the fields to change.
+    which applies live. ``min_dialect`` and ``max_dialect`` are ``2.0.2``, ``2.1``, ``3.0``, ``3.0.2``, or ``3.1.1``.
+    ``previous_versions`` False stops offering snapshots as previous versions. To update, set only the fields to change.
     """
 
     enabled: bool | None = None
@@ -659,6 +661,7 @@ class WardenSmbListenerSettings(_WireRecord, _WireRequest):
     max_connections: int | None = None
     node_timeout_ms: int | None = None
     node_connections: int | None = None
+    previous_versions: bool | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     def to_wire(self) -> dict[str, Any]:

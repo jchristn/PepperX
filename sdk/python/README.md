@@ -654,6 +654,12 @@ objects = client.list_snapshot_objects("app", "before-migration", SnapshotObject
 old = client.read_snapshot_object("app", "before-migration", "2026/a.txt")   # ObjectReadResult, or None
 record = client.read_snapshot_object_metadata("app", "before-migration", "2026/a.txt")
 
+# The same as folders and files, as NFS shows them in .snapshot and SMB as previous versions.
+holding = client.list_folder_snapshots("app", "root")                        # or a folder's object ID; newest first
+folder = client.list_snapshot_files("app", "before-migration", "2026", max_results=100)
+file = client.read_snapshot_file("app", "before-migration", "2026/a.txt")    # by path, or node_id=...; None if missing
+data = client.read_snapshot_file_data("app", "before-migration", "2026/a.txt", offset=0, count=4096)
+
 # See what a rollback would change first. Nothing is written.
 look = client.preview_snapshot_rollback("app", "before-migration")
 print(look.keys_restored, "to restore,", look.keys_deleted, "to delete:", [change.key for change in look.changes or []])
@@ -948,11 +954,11 @@ container or folder `NOT_FOUND` (404), a taken name or `require_tls` without an 
 `ServerSettings.nfs` is the `Nfs` block of the settings: hostname, ports, versions, `tls`, grace period, limits, and
 `proxy_protocol`. It never holds the file handle secret, which is set only in the controller's environment
 (`PEPPERX_NFS_FILE_HANDLE_SECRET`). `protocols` lists `NFS` with scheme `nfs`. `SettingsUpdateRequest` takes the fields below.
-`nfs_grace_period_seconds` applies at once, the others at the next start; an empty string clears a TLS file.
+`nfs_grace_period_seconds` and `nfs_snapshot_directory` apply at once, the others at the next start; an empty string clears a TLS file.
 
 `nfs_enabled`, `nfs_hostname`, `nfs_port`, `nfs_mount_port`, `nfs_lock_manager_port`, `nfs_rpc_bind_port`,
 `nfs_enable_v3`, `nfs_enable_v40`, `nfs_enable_v41`, `nfs_enable_v42`, `nfs_tls_pem_certificate_file`,
-`nfs_tls_pem_private_key_file`, `nfs_tls_required`, `nfs_grace_period_seconds`, `nfs_proxy_protocol_enabled`,
+`nfs_tls_pem_private_key_file`, `nfs_tls_required`, `nfs_grace_period_seconds`, `nfs_snapshot_directory`, `nfs_proxy_protocol_enabled`,
 `nfs_trusted_proxies`, `nfs_proxy_protocol_header_timeout_ms`, `nfs_max_connections`, `nfs_max_io_bytes`.
 
 ## File sharing
@@ -1005,7 +1011,7 @@ the share ID or account name in `Key`.
 
 `ServerSettings.smb` is the `Smb` block of the settings (never the account key), and `protocols` lists `SMB` with scheme
 `smb`. `SettingsUpdateRequest` takes `smb_enabled`, `smb_port`, `smb_min_dialect`, `smb_max_dialect`, `smb_server_name`,
-and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_guest_uid`, `smb_guest_gid`,
+and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_previous_versions`, `smb_guest_uid`, `smb_guest_gid`,
 `smb_max_credits`, and `smb_min_account_password_length` (live).
 
 ## Server mode and memory

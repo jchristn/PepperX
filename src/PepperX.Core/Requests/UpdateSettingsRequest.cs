@@ -531,6 +531,11 @@ namespace PepperX.Core.Requests
         public int? NfsGracePeriodSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Nfs.SnapshotDirectory</c>. Live.
+        /// </summary>
+        public bool? NfsSnapshotDirectory { get; set; } = null;
+
+        /// <summary>
         /// <c>Files.EnforceModeBits</c>: check POSIX mode bits for file protocol requests. Live.
         /// </summary>
         public bool? FilesEnforceModeBits { get; set; } = null;
@@ -655,6 +660,11 @@ namespace PepperX.Core.Requests
         /// <c>Smb.AllowGuest</c>. Live (new connections).
         /// </summary>
         public bool? SmbAllowGuest { get; set; } = null;
+
+        /// <summary>
+        /// <c>Smb.PreviousVersions</c>. Live.
+        /// </summary>
+        public bool? SmbPreviousVersions { get; set; } = null;
 
         /// <summary>
         /// <c>Smb.GuestUid</c>: 0 to 4294967294. Live.
@@ -912,6 +922,7 @@ namespace PepperX.Core.Requests
             if (JobsRetentionHours.HasValue) settings.Jobs.RetentionHours = JobsRetentionHours.Value;
             if (JobsSchedulerIntervalMs.HasValue) settings.Jobs.SchedulerIntervalMs = JobsSchedulerIntervalMs.Value;
             if (JobsSummaryIntervalSeconds.HasValue) settings.Jobs.SummaryIntervalSeconds = JobsSummaryIntervalSeconds.Value;
+            if (NfsSnapshotDirectory.HasValue) settings.Nfs.SnapshotDirectory = NfsSnapshotDirectory.Value;
             if (NfsGracePeriodSeconds.HasValue) settings.Nfs.GracePeriodSeconds = NfsGracePeriodSeconds.Value;
             if (FilesEnforceModeBits.HasValue) settings.Files.EnforceModeBits = FilesEnforceModeBits.Value;
             if (NfsEnabled.HasValue) settings.Nfs.Enabled = NfsEnabled.Value;
@@ -937,6 +948,7 @@ namespace PepperX.Core.Requests
             if (SmbMinDialect != null) settings.Smb.MinDialect = SmbMinDialect.Trim();
             if (SmbMaxDialect != null) settings.Smb.MaxDialect = SmbMaxDialect.Trim();
             if (SmbServerName != null) settings.Smb.ServerName = SmbServerName.Trim().Length == 0 ? null : SmbServerName.Trim();
+            if (SmbPreviousVersions.HasValue) settings.Smb.PreviousVersions = SmbPreviousVersions.Value;
             if (SmbAllowGuest.HasValue) settings.Smb.AllowGuest = SmbAllowGuest.Value;
             if (SmbGuestUid.HasValue) settings.Smb.GuestUid = SmbGuestUid.Value;
             if (SmbGuestGid.HasValue) settings.Smb.GuestGid = SmbGuestGid.Value;

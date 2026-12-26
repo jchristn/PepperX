@@ -241,6 +241,8 @@ namespace PepperX.Core.Nfs
         {
             if (NfsSourceId.TryParse(sourceId, out NfsSourceId id) && id.IsPseudo)
                 throw new UnauthorizedAccessException("The NFSv4 root joins exports; it holds nothing of its own to change.");
+            // Every read looks for these before it comes here, so what is left would change one.
+            if (NfsSnapshotSourceId.Is(sourceId)) throw new UnauthorizedAccessException(_SnapshotReadOnly);
             return await TryResolveAsync(sourceId, caller, token).ConfigureAwait(false)
                 ?? throw new FileNotFoundException("The object no longer exists; look it up again.", sourceId);
         }

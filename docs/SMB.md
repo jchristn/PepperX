@@ -20,6 +20,7 @@ SMB for tenants, with Warden's authentication and roles, is in [WARDEN_SMB.md](W
 - [Durability](#durability)
 - [Names, attributes, and times](#names-attributes-and-times)
 - [Opens, locks, oplocks, and leases](#opens-locks-oplocks-and-leases)
+- [Previous versions](#previous-versions)
 - [Change notification](#change-notification)
 - [Several controllers](#several-controllers)
 - [Memory mode](#memory-mode)
@@ -220,6 +221,37 @@ against NFS clients, and against clients of [Warden's](WARDEN_SMB.md) SMB and NF
 A write over S3, REST, or the filesystem API does not yet break an SMB client's read or write cache; it is seen at the
 client's next uncached read.
 
+## Previous versions
+
+A container's [snapshots](SNAPSHOTS.md) are the previous versions of its files and folders. A path holds the time of the snapshot,
+in UTC, as a part of its own:
+
+```sh
+mount -t cifs //files/shop /mnt/shop -o username=alice
+ls "/mnt/shop/@GMT-2026.12.23-01.00.00"
+cp "/mnt/shop/reports/@GMT-2026.12.23-01.00.00/q1.csv" /mnt/shop/reports/
+```
+
+| Client | Works |
+|---|---|
+| Linux `mount.cifs`, with the time in the path | Listing, reading, copying back |
+| A client that asks for the versions of an open file or folder (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`), as Windows does | The list of times |
+| Opening a version from the Previous Versions tab of Windows, `mount.cifs -o snapshot=`, `smbclient` with an `@GMT-` path | No. These send the time beside the path, in a create context that OpenCIFS 0.3.1 refuses (`STATUS_OBJECT_NAME_NOT_FOUND`) |
+
+- **Which snapshots.** The versions of a file or folder are the snapshots that hold its folder, found by the folder's object ID, so
+  a renamed folder keeps its versions. A share of a folder shows only that folder. The newest 1000 times are listed. Times
+  have whole seconds: of several snapshots taken in one second, the newest counts.
+- **Changes are refused** with `STATUS_ACCESS_DENIED`: opening to write or delete, creating, overwriting, and delete on close. Copy
+  the version back over the live file to restore it; a server-side copy works.
+- **A real file or folder** with such a name is served instead.
+- **Permission** is the share's: accounts, networks, guest access, and encryption.
+- **A snapshot that goes.** A file open in a snapshot that is deleted answers `STATUS_FILE_CLOSED`.
+- **Opens and locks.** A version has its own share modes and locks. They hold between its readers, on every controller and through
+  Warden, and never meet those of the live file or of another version.
+
+`Smb.PreviousVersions` turns this off, live. A folder that no snapshot holds by ID (see [NFS.md](NFS.md#snapshots)) has no versions;
+use the time on a folder above it.
+
 ## Change notification
 
 A client that watches a folder (CHANGE_NOTIFY, as Windows Explorer does) hears of every change under it, whichever way it was
@@ -260,6 +292,7 @@ when the controller restarts; share create answers warn about it.
 | `Smb.MinDialect`, `Smb.MaxDialect` | `SmbMinDialect`, `SmbMaxDialect` | `PEPPERX_SMB_MIN_DIALECT`, `PEPPERX_SMB_MAX_DIALECT` | `2.0.2`, `3.1.1` | `2.0.2`, `2.1`, `3.0`, `3.0.2`, `3.1.1`; min at most max | Restart |
 | `Smb.ServerName` | `SmbServerName` | `PEPPERX_SMB_SERVER_NAME` | host name, upper case, 15 characters | 1 to 15 letters, digits, `-` | Restart |
 | `Smb.AllowGuest` | `SmbAllowGuest` | `PEPPERX_SMB_ALLOW_GUEST` | false | | Live (new connections) |
+| `Smb.PreviousVersions` | `SmbPreviousVersions` | `PEPPERX_SMB_PREVIOUS_VERSIONS` | true | | Live |
 | `Smb.GuestUid`, `Smb.GuestGid` | `SmbGuestUid`, `SmbGuestGid` | `PEPPERX_SMB_GUEST_UID`, `PEPPERX_SMB_GUEST_GID` | 65534 | 0 to 4294967294 | Live |
 | `Smb.Accounts` | | `PEPPERX_SMB_ACCOUNTS`, `PEPPERX_SMB_ACCOUNT_PASSWORD_<NAME>` | `[]` | | Restart |
 | `Smb.MinAccountPasswordLength` | `SmbMinAccountPasswordLength` | | 12 | 8 to 128 | Live |
@@ -322,6 +355,7 @@ source (connections, sessions, commands, storage calls) are exported with the co
 - Setting creation and change times; security descriptors beyond the defaults; hard links and symbolic links over SMB;
   extended attributes.
 - Directory leases and Kerberos sign-in (a later release, with OpenCIFS 0.4).
+- Opening a previous version from Windows Explorer ([above](#previous-versions)).
 - SMB 1.
 - The PROXY protocol in front of SMB (so `Smb.ProxyProtocol` is not offered); put SMB behind a TCP load balancer that
   keeps the client address, or allow the balancer's network in `ClientNetworks`.

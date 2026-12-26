@@ -29,6 +29,12 @@ namespace PepperX.Core.Models
         public long ObjectId { get; set; } = 0;
 
         /// <summary>
+        /// The file inside a snapshot the operation is on, as <see cref="SnapshotTreeNode.StateNameOf(ulong)"/> names it; then <see cref="ObjectId"/> is 0. Such a file has state of its
+        /// own, which never meets that of the live file. Null for a live file.
+        /// </summary>
+        public string? SnapshotFile { get; set; } = null;
+
+        /// <summary>
         /// Version the decision was made on (<c>Replace</c>), or the one to wait past (<c>Wait</c>).
         /// </summary>
         public long Version { get; set; } = 0;

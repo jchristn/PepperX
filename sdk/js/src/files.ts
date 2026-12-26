@@ -318,6 +318,48 @@ export interface FileResponse {
   data: Uint8Array | null;
 }
 
+/** A file or folder as a snapshot holds it. */
+export interface SnapshotFile {
+  /** Names it in this snapshot for good, 36 hexadecimal characters; the root folder's is all zeros. */
+  nodeId: string;
+  /** Name within its folder; null when it is not valid UTF-8 (see `nameBytes`), empty for the root folder. */
+  name: string | null;
+  nameBytes: Uint8Array | null;
+  /** Path as it was then, without a leading `/`. */
+  path: string;
+  kind: FileKind;
+  /** The live object it was taken of; 0 for the root folder and a folder that existed only by the names under it. */
+  objectId: number;
+  /** When the object expires and leaves the snapshot. */
+  expiresUtc: Date | null;
+  /** Attributes as they were. A listing leaves out `symlinkTarget`. */
+  attributes: FileEntryAttributes | null;
+}
+
+/** A page of a folder of a snapshot. It does not count the folder. */
+export interface SnapshotFileList {
+  snapshotId: string;
+  /** The folder's `nodeId` and its path in the snapshot. */
+  nodeId: string;
+  path: string;
+  maxResults: number;
+  continuationToken: string | null;
+  endOfResults: boolean;
+  objects: SnapshotFile[];
+}
+
+/** A snapshot that holds a live folder, and the path the folder had then. */
+export interface FolderSnapshot {
+  snapshotId: string;
+  name: string;
+  asOfUtc: Date;
+  expiresUtc: Date | null;
+  path: string;
+}
+
+/** A file or folder of a snapshot: its path then (`''` for the root folder), or the `nodeId` of an entry. */
+export type SnapshotFileRef = FileName | { nodeId: string };
+
 // -------------------------------------------------------------------- mappers
 
 /** Map a `FileObject`. */
@@ -366,6 +408,51 @@ export function toFileEntry(data: Record<string, any>): FileEntry {
     kind: (data.Kind ?? 'File') as FileKind,
     attributes: toFileEntryAttributes(data.Attributes),
   };
+}
+
+/** Map a `SnapshotFile`. */
+export function toSnapshotFile(data: Record<string, any>): SnapshotFile {
+  const { key, keyBytes } = readKey(data, 'Name');
+  return {
+    nodeId: data.NodeId ?? '',
+    name: key,
+    nameBytes: keyBytes,
+    path: data.Path ?? '',
+    kind: (data.Kind ?? 'File') as FileKind,
+    objectId: data.ObjectId ?? 0,
+    expiresUtc: data.ExpiresUtc ? new Date(data.ExpiresUtc) : null,
+    attributes: toFileEntryAttributes(data.Attributes),
+  };
+}
+
+/** Map a `SnapshotFileList`. */
+export function toSnapshotFileList(data: Record<string, any>): SnapshotFileList {
+  return {
+    snapshotId: data.SnapshotId ?? '',
+    nodeId: data.NodeId ?? '',
+    path: data.Path ?? '',
+    maxResults: data.MaxResults ?? 0,
+    continuationToken: data.ContinuationToken ?? null,
+    endOfResults: data.EndOfResults ?? true,
+    objects: (data.Objects ?? []).map(toSnapshotFile),
+  };
+}
+
+/** Map a `FolderSnapshot`. */
+export function toFolderSnapshot(data: Record<string, any>): FolderSnapshot {
+  return {
+    snapshotId: data.SnapshotId ?? '',
+    name: data.Name ?? '',
+    asOfUtc: new Date(data.AsOfUtc),
+    expiresUtc: data.ExpiresUtc ? new Date(data.ExpiresUtc) : null,
+    path: data.Path ?? '',
+  };
+}
+
+/** The route and address of a file in a snapshot: `.../snapshots/{snapshot}/fs/{what}?path=` or `?node=`. */
+export function snapshotFsPath(container: string, snapshot: string, what: string, at: SnapshotFileRef): string {
+  const query = typeof at === 'object' && 'nodeId' in at ? `node=${encodeURIComponent(at.nodeId)}` : fileNameToQuery('path', at);
+  return `/v1.0/containers/${encodeURIComponent(container)}/snapshots/${encodeURIComponent(snapshot)}/fs/${what}?${query}`;
 }
 
 /** Map a `FileResolution`. */

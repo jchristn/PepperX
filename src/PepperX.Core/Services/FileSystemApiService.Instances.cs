@@ -16,6 +16,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Exceptions;
     using PepperX.Core.FileState;
     using PepperX.Core.Models;
+    using PepperX.Core.Nfs;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
 
@@ -193,9 +194,16 @@ namespace PepperX.Core.Services
             if (request == null) throw new ArgumentNullException(nameof(request));
             FileStateService state = RemoteState();
             FileStateGuard guard = GuardOf(instanceId, stateToken);
-            if (request.ObjectId <= 0) throw new ArgumentException("ObjectId is required.");
+            ulong fileId = (ulong)Math.Max(0, request.ObjectId);
+            if (request.SnapshotFile != null)
+            {
+                RequireNoObject(request.ObjectId);
+                if (!SnapshotTreeNode.TryParseSmbStateName(request.SnapshotFile, out fileId)) throw new ArgumentException("SnapshotFile is not the name of a file in a snapshot.");
+                if (request.DeletePending) throw new ArgumentException("A file in a snapshot cannot be marked for deletion.");
+            }
+            if (fileId == 0) throw new ArgumentException("ObjectId is required.");
             Container container = await ContainerAsync(request.Container, token).ConfigureAwait(false);
-            OpenCifsSharedFileKey file = new OpenCifsSharedFileKey(container.Id, (ulong)request.ObjectId);
+            OpenCifsSharedFileKey file = new OpenCifsSharedFileKey(container.Id, fileId);
 
             if (request.Operation == FileSmbStateOperationEnum.Replace)
             {
@@ -455,9 +463,21 @@ namespace PepperX.Core.Services
 
         private async Task<string> FileKeyAsync(FileNfsStateRequest request, CancellationToken token)
         {
-            if (request.ObjectId <= 0) throw new ArgumentException("ObjectId is required.");
+            if (request.SnapshotFile != null)
+            {
+                RequireNoObject(request.ObjectId);
+                if (!SnapshotTreeNode.IsNfsStateName(request.SnapshotFile)) throw new ArgumentException("SnapshotFile is not the name of a file in a snapshot.");
+            }
+            else if (request.ObjectId <= 0) throw new ArgumentException("ObjectId is required.");
             Container container = await ContainerAsync(Required(request.Container, "Container"), token).ConfigureAwait(false);
-            return StateFileKey(container.Id, request.ObjectId);
+            return request.SnapshotFile == null
+                ? StateFileKey(container.Id, request.ObjectId)
+                : NfsStateFileKeys.Create(PepperXNfsFileSystem.SnapshotIdentityOf(container.Id, request.SnapshotFile));
+        }
+
+        private static void RequireNoObject(long objectId)
+        {
+            if (objectId != 0) throw new ArgumentException("ObjectId and SnapshotFile exclude each other.");
         }
 
         private async Task<NfsStateOpen> OpenOfAsync(FileStateGuard guard, FileNfsStateRequest request, CancellationToken token)

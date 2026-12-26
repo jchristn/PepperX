@@ -73,7 +73,9 @@ namespace Test.Shared.Suites.Warden
                     WardenJsonAmbiguitySuite.Build(),
                     WardenScriptDenialSuite.Build(),
                     WardenVersioningSuite.Build(),
-                    WardenSnapshotSuite.Build()
+                    WardenSnapshotSuite.Build(),
+                    WardenSnapshotFilesSuite.Build(),
+                    TestTarget.Retarget(WardenSnapshotFilesSuite.Build(), TestTargetEnum.Memory)
                 };
             }
         }

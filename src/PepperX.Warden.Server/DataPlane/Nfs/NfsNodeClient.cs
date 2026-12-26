@@ -31,7 +31,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     /// that is too large <see cref="OverflowException"/>, a mode the node does not support <see cref="NotSupportedException"/>,
     /// and every other refusal or failure <see cref="IOException"/>. Thread-safe.
     /// </summary>
-    public sealed class NfsNodeClient : IDisposable
+    public sealed partial class NfsNodeClient : IDisposable
     {
         /// <summary>
         /// The write verifier of the node writes go to: a hash of the verifier the node last answered, which changes when the

@@ -305,6 +305,7 @@ export {
   fsObjectPath,
   fsPath,
   restDataReadResult,
+  snapshotFsPath,
   toFileCommitResponse,
   toFileEntry,
   toFileEntryAttributes,
@@ -313,6 +314,9 @@ export {
   toFileRenameResult,
   toFileResolution,
   toFileWriteResult,
+  toFolderSnapshot,
+  toSnapshotFile,
+  toSnapshotFileList,
 } from './files.js';
 export type {
   FileCommitResponse,
@@ -335,7 +339,11 @@ export type {
   FileWriteByPathOptions,
   FileWriteOptions,
   FileWriteResult,
+  FolderSnapshot,
   ResolvePathOptions,
+  SnapshotFile,
+  SnapshotFileList,
+  SnapshotFileRef,
 } from './files.js';
 
 // Storage administration

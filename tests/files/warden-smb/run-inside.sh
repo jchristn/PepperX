@@ -4,12 +4,13 @@
 #   editor  an Editor of tenant A (container shop, encryption required), by access key
 #   person  the same user, by user ID and SMB password
 #   viewer  a Viewer of tenant A
+#   keeper  the administrator of tenant A, who may read snapshots; PX_VERSION is the time of shop's one snapshot
 #   other   the administrator of tenant B (container vault, encryption required)
 #   plain   the administrator of a tenant without encryption (container open)
 #   wrong   the editor's access key with a wrong secret key
 #
 # Checks smbclient with SMB 2.0.2 to 3.1.1 and the kernel client with 2.1 to 3.1.1: files, folders, renames, a large
-# write, a long listing, a lock conflict, roles, tenants, encryption, and refused sign-ins. Leaves shop/proof/kernel.txt
+# write, a long listing, a lock conflict, roles, tenants, encryption, previous versions, and refused sign-ins. Leaves shop/proof/kernel.txt
 # for the suite to read over REST. Results: PX_DIR/checks.txt. Exit 0 when every check passed.
 set -u
 PX_DIR="${PX_DIR:-/work/clients}"
@@ -86,6 +87,19 @@ fcntl.lockf(second, fcntl.LOCK_EX | fcntl.LOCK_NB, 10, 5)
 PY
 }
 
+# A write lock on all of $1, then a read lock on $1 and on $2 from other processes: other owners to the server.
+locks() {
+  timeout -s KILL 60 python3 - "$1" "$2" <<'PY'
+import fcntl, subprocess, sys
+other = "import fcntl,sys; f=open(sys.argv[1],'rb'); fcntl.lockf(f, fcntl.LOCK_SH | fcntl.LOCK_NB); print('granted')"
+with open(sys.argv[1], "r+b") as held:
+    fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    for path in (sys.argv[1], sys.argv[2]):
+        run = subprocess.run([sys.executable, "-c", other, path], capture_output=True, text=True)
+        print(run.stdout.strip() or "refused", end=" ")
+PY
+}
+
 for v in 2.1 3.0 3.0.2 3.1.1; do
   dir="/mnt/editor-${v}"
   if ! cifs editor shop "${dir}" "${v}"; then sed 's/^/    /' "${WORK}/mount.err"; dmesg 2>/dev/null | tail -5; fail "mount ${v}"; continue; fi
@@ -109,8 +123,20 @@ if cifs viewer shop /mnt/viewer 3.1.1; then
   if echo no >> /mnt/viewer/readme.txt 2>/dev/null; then fail "viewer mount: cannot write"; else pass "viewer mount: cannot write"; fi
   if rm -f /mnt/viewer/readme.txt 2>/dev/null; then fail "viewer mount: cannot delete"; else pass "viewer mount: cannot delete"; fi
   if mv /mnt/viewer/readme.txt /mnt/viewer/r2.txt 2>/dev/null; then fail "viewer mount: cannot rename"; else pass "viewer mount: cannot rename"; fi
+  if cat "/mnt/viewer/${PX_VERSION}/old/note.txt" >/dev/null 2>&1; then fail "viewer mount: cannot open a previous version"; else pass "viewer mount: cannot open a previous version"; fi
   check "the file is untouched" grep -qx "read me" /mnt/editor-3.1.1/readme.txt
 else fail "viewer mount"; sed 's/^/    /' "${WORK}/mount.err"; fi
+
+# Previous versions (FP25): the administrator reads them by a time in the path, and nobody changes them.
+for v in 2.1 3.0 3.0.2 3.1.1; do
+  if ! cifs keeper shop /mnt/keeper "${v}"; then sed 's/^/    /' "${WORK}/mount.err"; fail "mount ${v}: as the administrator"; continue; fi
+  s="/mnt/keeper/${PX_VERSION}/old"
+  if [ "$(cat "${s}/note.txt") $(cat /mnt/keeper/old/note.txt)" = "old note new note" ] && [ "$(ls "${s}")" = "note.txt" ]; then pass "mount ${v}: a previous version and the live file"; else fail "mount ${v}: a previous version and the live file"; fi
+  if cp "${s}/note.txt" "/mnt/keeper/restored-${v}.txt" && [ "$(cat "/mnt/keeper/restored-${v}.txt")" = "old note" ]; then pass "mount ${v}: cp restores a file"; else fail "mount ${v}: cp restores a file"; fi
+  if (echo no >> "${s}/note.txt") 2>/dev/null || touch "${s}/planted" 2>/dev/null || rm -f "${s}/note.txt" 2>/dev/null; then fail "mount ${v}: a previous version was changed"; else pass "mount ${v}: a previous version is read-only"; fi
+  if [ "$(locks /mnt/keeper/old/note.txt "${s}/note.txt" 2>"${WORK}/locks.err")" = "refused granted " ]; then pass "mount ${v}: a lock on the live file does not reach its version"; else sed 's/^/    /' "${WORK}/locks.err"; fail "mount ${v}: a lock on the live file does not reach its version"; fi
+  umount /mnt/keeper || umount -f -l /mnt/keeper
+done
 
 if cifs other shop /mnt/other 3.1.1; then fail "tenant B cannot mount tenant A's share"; else pass "tenant B cannot mount tenant A's share"; fi
 check "tenant B mounts its own" cifs other vault /mnt/vault 3.1.1

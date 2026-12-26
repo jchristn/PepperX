@@ -17,6 +17,11 @@ All notable changes to PepperX are documented here. The format follows
   `fs_reclaims`, and two sequences.
 - **Migration 40 (file protocol state of other servers) adds tables and moves no data**: `fs_state_owners`, `fs_state_sequences`, and
   a column each on `fs_locks` and `fs_smb_files`.
+- **Migration 44 (folders of snapshots) adds a table and fills it for existing snapshots**: `snapshot_folders`, with the root folder and
+  the folders made explicitly. Other folders of snapshots taken before it have no `.snapshot` or previous versions of their own; the
+  folders above them do.
+- **`.snapshot` is a special name over NFS** (`Nfs.SnapshotDirectory`, on by default): NFS clients cannot create it. An existing file or
+  folder of that name stays as it is.
 - **Upgrade every controller before relying on locks between NFS and SMB.** A controller of an earlier version does not check the
   other protocol's locks.
 - **Inline and multi-piece content waits for the whole cluster.** Until every live controller reports the `content-forms-1` capability in
@@ -84,6 +89,19 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **Snapshots over NFS and SMB** (FP25), on a node and through Warden, in Durable and Memory mode:
+  - NFS: every folder has a hidden, read-only `.snapshot/{name}/` ([docs/NFS.md](docs/NFS.md#snapshots)).
+  - SMB: snapshots are previous versions, listed on request and opened with `@GMT-YYYY.MM.DD-HH.MM.SS` in the path. Opening one from
+    Windows Explorer needs a later OpenCIFS ([docs/SMB.md](docs/SMB.md#previous-versions)).
+  - Renamed folders keep their snapshots. Opens and locks in a snapshot never meet those of the live file.
+  - Through Warden both need `Snapshot:Read` beside the permission on the live path.
+  - Settings `Nfs.SnapshotDirectory` and `Smb.PreviousVersions` (live; in the API, SDKs, and dashboard), and
+    `DataPlane.Nfs.SnapshotDirectory` and `DataPlane.Smb.PreviousVersions` for Warden.
+- **Snapshots as folders and files over REST** (FP25): `GET .../snapshots/{snapshot}/fs/entry`, `/entries`, and `/data`, and
+  `GET .../fs/objects/{id}/snapshots`, in the C#, JavaScript, and Python SDKs and Postman
+  ([docs/FILESYSTEM_API.md](docs/FILESYSTEM_API.md#snapshots)).
+- **`SnapshotFiles` and `WardenSnapshotFiles` suites** (Durable and Memory), and `tests/files/snapshots`, which reads a node's snapshots
+  with the Linux kernel NFS and SMB clients and `smbclient`.
 - **All background work runs as jobs** (FP27, decision F27; [JOBS.md](docs/JOBS.md)). New kinds: `Backup`, `Restore`, `BackupDelete`,
   `Clone`, `SnapshotDelete`, `ContainerDelete`, `TombstoneSweep`, `ShardDelete`, `Compaction`, `StorageHealth`, `ClusterCleanup`,
   `HistoryPrune`, `MultipartExpiry`, `ExtentCleanup`, `UnreferencedFiles`, `BackupRetention`, `SnapshotSchedule`,

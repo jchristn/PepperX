@@ -33,6 +33,11 @@ namespace PepperX.Core.Services
         /// </summary>
         public const string RootAlias = "root";
 
+        /// <summary>
+        /// Snapshots as read-only trees, or null where there are none (FP25).
+        /// </summary>
+        public SnapshotTreeService? SnapshotTree { get; set; } = null;
+
         #endregion
 
         #region Private-Members

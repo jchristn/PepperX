@@ -15,6 +15,7 @@ and each tenant (`nfs.enabled`, the tenant administrator).
 - [Roles](#roles)
 - [Owners and mode bits](#owners-and-mode-bits)
 - [Locks](#locks)
+- [Snapshots](#snapshots)
 - [Audit, history, and telemetry](#audit-history-and-telemetry)
 - [Settings](#settings)
 - [Known gaps](#known-gaps)
@@ -103,6 +104,7 @@ Every operation is authorized against the container, and a refusal is audited wi
 | WRITE, COMMIT, SETATTR, RENAME, LOCK | `Object:Update` |
 | REMOVE, RMDIR, a RENAME onto an existing name | `Object:Delete` |
 | LOCKT, LOCKU, NLM TEST, UNLOCK, and CANCEL | `Object:Read` |
+| Anything in `.snapshot` | The above, and `Snapshot:Read` |
 
 An application on a client may see a write succeed and the refusal later: the kernel sends the data on `fsync` or
 `close`, and that call returns the error.
@@ -142,6 +144,14 @@ NFSv4 clients have a lease. NFSv3 clients do not, so Warden releases a v3 client
 - it makes no call for `lockClientTimeoutSeconds`, and its host then does not answer three probes of TCP port 111. A refused
   connection is an answer. A host that never answered a probe, such as one whose firewall drops them, keeps its locks.
 
+## Snapshots
+
+Every folder has a hidden `.snapshot` with the container's snapshots, as on a node ([NFS.md](NFS.md#snapshots)). Warden checks the
+live folder first, as for any call, and then `Snapshot:Read` on the container. A caller without it is refused, and the refusal
+is audited: NFSv3 clients see `EACCES`, NFSv4 clients `ENOENT`, because OpenNFS answers a refused lookup as a missing name there. Of the built-in roles, `TenantAdmin` and `ContainerAdmin` have it; give others a custom role.
+
+A deleted snapshot answers `ESTALE` within about two seconds. Locking a file in a snapshot needs `Object:Update`, as on a live file.
+
 ## Audit, history, and telemetry
 
 - Refused calls and mounts are audited with `protocol` `Nfs`.
@@ -180,6 +190,7 @@ Settings are under `dataPlane.nfs` in `warden.json` and take effect at the next 
 | `nodeTimeoutMs` | | 1000 to 300000, 30000 |
 | `nodeConnections` | | 1 to 1024, 64 |
 | `lockClientTimeoutSeconds` | | 0 (never), or 30 to 86400; 600 |
+| `snapshotDirectory` | | true: a hidden `.snapshot` in every folder |
 | `proxyProtocol` | | off |
 
 `files.allowedNfsMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS`) caps what tenants may enable.

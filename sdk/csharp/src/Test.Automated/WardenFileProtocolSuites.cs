@@ -508,7 +508,7 @@ namespace PepperX.Sdk.Test.Automated
             string settingsJson = "{\"files\":{\"allowedNfsMethods\":[\"kerberos\"],\"enforceModeBits\":false,\"posixIdFirst\":100000,\"posixIdLast\":2147483646},"
                 + "\"dataPlane\":{\"nfs\":{\"enabled\":true,\"hostname\":\"*\",\"serverHostnames\":[\"nfs.example.com\"],\"port\":2049,\"mountPort\":20048,\"lockManagerPort\":32803,\"rpcBindPort\":111,"
                 + "\"enableV3\":true,\"enableV40\":true,\"enableV41\":true,\"enableV42\":false,\"pemCertificateFile\":\"server.pem\",\"pemPrivateKeyFile\":null,\"clientCaPemFile\":null,\"requireTls\":false,"
-                + "\"maxConnections\":1024,\"maxIoBytes\":1048576,\"attributeCacheMs\":1000,\"nodeTimeoutMs\":30000,\"nodeConnections\":64,\"lockClientTimeoutSeconds\":600,"
+                + "\"maxConnections\":1024,\"maxIoBytes\":1048576,\"attributeCacheMs\":1000,\"nodeTimeoutMs\":30000,\"nodeConnections\":64,\"lockClientTimeoutSeconds\":600,\"snapshotDirectory\":false,"
                 + "\"proxyProtocol\":{\"enabled\":false,\"trustedProxies\":[\"10.0.0.0/8\"],\"headerTimeoutMs\":5000}}}}";
             string updateJson = "{\"success\":true}";
             string[] bodies = new string[] { settingsJson, settingsJson, updateJson, updateJson, "{}", "{}" };
@@ -535,6 +535,7 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.Assert(nfs.PemPrivateKeyFile == null && nfs.ClientCaPemFile == null, "null files");
                 SdkSuites.AssertEqual((int?)1048576, nfs.MaxIoBytes, "max io");
                 SdkSuites.AssertEqual((int?)600, nfs.LockClientTimeoutSeconds, "lock client timeout");
+                SdkSuites.AssertEqual((bool?)false, nfs.SnapshotDirectory, "snapshot directory");
                 SdkSuites.Assert(nfs.ProxyProtocol != null && nfs.ProxyProtocol.Enabled == false, "proxy protocol");
                 SdkSuites.AssertEqual("10.0.0.0/8", String.Join(",", nfs.ProxyProtocol!.TrustedProxies!), "trusted proxies");
                 SdkSuites.AssertEqual((int?)5000, nfs.ProxyProtocol.HeaderTimeoutMs, "header timeout");

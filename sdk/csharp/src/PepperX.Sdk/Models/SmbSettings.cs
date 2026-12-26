@@ -51,6 +51,11 @@ namespace PepperX.Sdk.Models
         public bool AllowGuest { get; set; } = false;
 
         /// <summary>
+        /// Whether snapshots are offered as previous versions (<c>Smb.PreviousVersions</c>).
+        /// </summary>
+        public bool PreviousVersions { get; set; } = true;
+
+        /// <summary>
         /// POSIX user ID of guests (<c>Smb.GuestUid</c>).
         /// </summary>
         public long GuestUid { get; set; } = 65534;

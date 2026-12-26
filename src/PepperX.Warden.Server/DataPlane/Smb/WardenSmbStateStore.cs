@@ -470,7 +470,9 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             {
                 Operation = operation,
                 Container = _Containers.TryGetValue(file.VolumeId, out string? name) ? name : throw new InvalidOperationException("Container " + file.VolumeId + " is not known."),
-                ObjectId = checked((long)file.FileId)
+                // The IDs of files in snapshots have the top bit; object IDs never do.
+                ObjectId = file.FileId > Int64.MaxValue ? 0 : (long)file.FileId,
+                SnapshotFile = file.FileId > Int64.MaxValue ? SnapshotTreeNode.StateNameOf(file.FileId) : null
             };
         }
 

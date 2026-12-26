@@ -59,8 +59,10 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private static readonly TimeSpan _ReclaimLimit = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan _ForgetClientAfter = TimeSpan.FromMinutes(10);
         private static readonly string _FilePrefix = "id|" + WardenNfsFileSystem.IdentityScheme.Length.ToString(CultureInfo.InvariantCulture) + "|" + WardenNfsFileSystem.IdentityScheme + "|";
+        private static readonly string _SnapshotFilePrefix = "id|" + WardenNfsFileSystem.SnapshotIdentityScheme.Length.ToString(CultureInfo.InvariantCulture) + "|" + WardenNfsFileSystem.SnapshotIdentityScheme + "|";
         private readonly FileStateInstanceClient _Instance;
         private readonly Func<string, FrontendContainerName?> _Containers;
+        private readonly Func<ulong, KeyValuePair<string, FrontendContainerName>?> _ContainersByKey;
         private readonly Func<NfsCallerContext, CancellationToken, Task<WardenNfsPrincipal?>> _Principals;
         private readonly LoggingModule? _Logging;
         private readonly object _Lock = new object();
@@ -77,12 +79,14 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         /// </summary>
         /// <param name="instance">The NFS server's registration with the nodes.</param>
         /// <param name="containers">A container a client has used, by ID, or null.</param>
+        /// <param name="containersByKey">A container a client has used, by the key snapshot handles hold, with its ID; or null.</param>
         /// <param name="principals">The principal of a caller, or null when it is refused.</param>
         /// <param name="logging">Logging, or null.</param>
-        public WardenNfsStateStore(FileStateInstanceClient instance, Func<string, FrontendContainerName?> containers, Func<NfsCallerContext, CancellationToken, Task<WardenNfsPrincipal?>> principals, LoggingModule? logging)
+        public WardenNfsStateStore(FileStateInstanceClient instance, Func<string, FrontendContainerName?> containers, Func<ulong, KeyValuePair<string, FrontendContainerName>?> containersByKey, Func<NfsCallerContext, CancellationToken, Task<WardenNfsPrincipal?>> principals, LoggingModule? logging)
         {
             _Instance = instance ?? throw new ArgumentNullException(nameof(instance));
             _Containers = containers ?? throw new ArgumentNullException(nameof(containers));
+            _ContainersByKey = containersByKey ?? throw new ArgumentNullException(nameof(containersByKey));
             _Principals = principals ?? throw new ArgumentNullException(nameof(principals));
             _Logging = logging;
         }
@@ -573,6 +577,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 Operation = FileNfsStateOperationEnum.ConflictsWithReclaim,
                 Container = file.BackendName,
                 ObjectId = file.ObjectId,
+                SnapshotFile = file.SnapshotFile,
                 Identity = requesterIdentity == null ? null : IdentityOf(file.TenantId, requesterIdentity),
                 Write = kind == NfsStateIoKind.Write,
                 Ranges = new List<FileStateRange> { new FileStateRange { Offset = offset, Length = length } }
@@ -605,6 +610,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             if (file == null) return false;
             request.Container = file.BackendName;
             request.ObjectId = file.ObjectId;
+            request.SnapshotFile = file.SnapshotFile;
             request.Identity = IdentityOf(file.TenantId, identity);
             // A client that is told no gives the lock up, so an unreachable node is worth waiting for.
             DateTime deadline = DateTime.UtcNow.Add(_ReclaimLimit);
@@ -668,7 +674,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 if (result.Outcome != FileNfsStateOutcomeEnum.Done) continue;
                 if (!result.Value && entry.Ranges.Count > 0)
                 {
-                    _Logging?.Warn(_Header + "locks on object " + entry.File.ObjectId.ToString(CultureInfo.InvariantCulture) + " of container " + entry.File.ContainerId + " were lost to another client");
+                    _Logging?.Warn(_Header + "locks on " + entry.File.Description + " of container " + entry.File.ContainerId + " were lost to another client");
                     entry.Ranges = new List<NfsStateLock>();
                 }
 
@@ -812,11 +818,13 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             {
                 Container = file.BackendName,
                 ObjectId = file.ObjectId,
+                SnapshotFile = file.SnapshotFile,
                 ClientId = Own(NodeClientOf(file.TenantId, open.ClientKey, null)),
                 OpenOwner = open.OwnerKey,
                 Access = (int)(open.ShareAccess & _ShareBits),
                 Deny = (int)(open.ShareDeny & _ShareBits),
-                OtherInstancesOnly = scope == NfsStateConflictScope.OtherInstances
+                // OpenNFS checks its own opens by handle, and a snapshot's file has one for each folder it is reached through.
+                OtherInstancesOnly = scope == NfsStateConflictScope.OtherInstances && file.SnapshotFile == null
             };
         }
 
@@ -914,6 +922,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 Operation = operation,
                 Container = entry.File.BackendName,
                 ObjectId = entry.File.ObjectId,
+                SnapshotFile = entry.File.SnapshotFile,
                 ClientId = Own(entry.NodeClient),
                 Identity = entry.Identity,
                 ReclaimKey = entry.ReclaimKey,
@@ -963,6 +972,14 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         // id|<scheme length>|pepperx-warden|<container ID>/<object ID>
         private NfsStateFile? FileOf(string fileKey)
         {
+            if (fileKey.StartsWith(_SnapshotFilePrefix, StringComparison.Ordinal))
+            {
+                if (!WardenNfsSnapshotSourceId.TryParse(WardenNfsSnapshotSourceId.Prefix + fileKey.Substring(_SnapshotFilePrefix.Length), out WardenNfsSnapshotSourceId old) || old.IsList) return null;
+                KeyValuePair<string, FrontendContainerName>? of = _ContainersByKey(old.ContainerKey);
+                // The folder it was reached through does not count: it is the same file.
+                return of == null ? null : new NfsStateFile(of.Value.Value.TenantId, of.Value.Key, of.Value.Value.BackendName, 0, SnapshotTreeNode.StateNameOf(old.SnapshotKey, old.NodeId));
+            }
+
             if (!fileKey.StartsWith(_FilePrefix, StringComparison.Ordinal)) return null;
             int slash = fileKey.LastIndexOf('/');
             if (slash <= _FilePrefix.Length || !Int64.TryParse(fileKey.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out long objectId) || objectId <= 0) return null;

@@ -91,6 +91,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
 | L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Not started; OpenNFS 0.5.0 |
 | L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done on branch (OpenCIFS release/0.4.0, 2026-12-25); PepperX restarts its listener meanwhile |
+| L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Not started |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Done on branch (2026-12-25) |
@@ -115,7 +116,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
 | FP24 | Architecture document and block diagrams | FP0 | M | In progress (FP24.1 to FP24.3 and FP24.5 done 2026-12-23; FP24.4 and FP24.6 follow the milestones) |
-| FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Not started |
+| FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-25; Windows restore needs L14) |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (draft merged 2026-12-23) |
 | FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25; FP27.8 gap open) |
 
@@ -302,6 +303,11 @@ either release to NuGet waits for the maintainer's go-ahead.**
 - **L13, OpenCIFS serves again after a lapsed lease.** `FencedToken` stayed canceled after the instance registered again, so
   every later connection was closed at once. Fixed in 0.4.0. With 0.3.1 PepperX starts a new listener when the token is
   canceled (`SmbFrontend.RestartLapsedAsync`), which it may keep: it is harmless with the fix.
+- **L14, OpenCIFS previous versions, found by FP25.** `OpenCifsServerHost` refuses every CREATE with a TWrp context before the
+  host sees it (also in the unpublished 0.4.0), so Windows Explorer probably lists previous versions but cannot open them. Needed:
+  `OpenCifsFileSystemCreateRequest.SnapshotTimestampUtc`, passed to the lookup of that create too; a
+  `SupportsPreviousVersions` capability; an asynchronous enumeration in place of the IOCTL callback; and an answer to the
+  alternate name query that does not stop `smbclient allinfo`.
 
 ## Unified storage model
 
@@ -1473,21 +1479,29 @@ Log:
 
 ### FP25. Snapshots over NFS and SMB
 
-Status: Not started · Depends on: FP7, FP8, `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN4 · Size: M
+Status: Done on branch (merged 2026-12-25; FP25.3 and FP25.4 open for Windows) · Depends on: FP7, FP8, `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN4 · Size: M
 
 Moved from `archive/SNAPSHOTS_AND_CLONES_PLAN.md` SN15 on 2026-12-20. Snapshots themselves (capture, reading in place, clones,
 rollback) are built by that plan; this item exposes them to file clients.
 
-- [ ] FP25.1 Snapshots capture piece lists like any other content (FP4.5), so nothing file-specific is captured.
-- [ ] FP25.2 NFS `.snapshot/{name}/` read-only directory (OpenNFS).
-- [ ] FP25.3 SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens) (OpenCIFS; check library support first).
-- [ ] FP25.4 Tests with Linux and Windows clients.
+- [x] FP25.1 Snapshots capture piece lists like any other content (FP4.5), so nothing file-specific is captured.
+- [x] FP25.2 NFS `.snapshot/{name}/` read-only directory (OpenNFS).
+- [ ] FP25.3 (done in PepperX; opening a version from Windows needs L14) SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens) (OpenCIFS; check library support first).
+- [ ] FP25.4 (Linux done; Windows `[HUMAN]`, with FP16.4) Tests with Linux and Windows clients.
 
 Acceptance: a Windows user restores a file from Previous Versions; a Linux user copies one out of `.snapshot`.
 
 Log:
 
-- (none yet)
+- 2026-12-25: Merged (fp/fp25), on a node and through Warden, Durable and Memory. Migration 44 records which folders a snapshot
+  holds by object ID, so a renamed folder keeps its snapshots; a snapshot from before it covers the root and explicitly made
+  folders. `Nfs.SnapshotDirectory` and `Smb.PreviousVersions` are on by default. New read-only REST routes for a snapshot's files.
+- 2026-12-25: Decided: `.snapshot` is reachable by name in every folder and never listed; a real `.snapshot` made by another
+  protocol wins; the mode bits recorded in the snapshot apply inside it; a snapshot file's opens and locks never meet the live
+  file's; a deleted snapshot answers STALE (NFS) or `STATUS_FILE_CLOSED` (SMB). Through Warden a caller needs what the live
+  path needs and `Snapshot:Read`, which the built-in Editor and Viewer roles do not have.
+- 2026-12-25: Real clients (`tests/files/snapshots`): 132 passed and 3 known library gaps on each of a Memory and a Durable node;
+  through Warden NFS 73 and SMB 81. The new SDK methods have not run against a live node (FP23).
 
 ### FP26. Multiprotocol storage layout document
 

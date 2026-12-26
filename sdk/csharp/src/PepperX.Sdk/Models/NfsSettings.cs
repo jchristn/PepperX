@@ -78,6 +78,11 @@ namespace PepperX.Sdk.Models
         public int GracePeriodSeconds { get; set; } = 90;
 
         /// <summary>
+        /// Whether every folder has a hidden <c>.snapshot</c> with the container's snapshots (<c>Nfs.SnapshotDirectory</c>).
+        /// </summary>
+        public bool SnapshotDirectory { get; set; } = true;
+
+        /// <summary>
         /// Most connections at once (<c>Nfs.MaxConnections</c>).
         /// </summary>
         public int MaxConnections { get; set; } = 1024;

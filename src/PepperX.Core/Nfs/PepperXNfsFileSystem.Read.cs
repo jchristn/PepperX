@@ -12,6 +12,7 @@ namespace PepperX.Core.Nfs
     using OpenNFS.Server.Responses;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
+    using PepperX.Core.Services;
 
     /// <summary>
     /// Attributes, lookups, listings, reads, parents, and object references.
@@ -38,6 +39,8 @@ namespace PepperX.Core.Nfs
             ArgumentNullException.ThrowIfNull(request);
             return RunAsync("GETATTR", request.Caller, async scope =>
             {
+                if (NfsSnapshotSourceId.TryParse(request.SourcePath, out NfsSnapshotSourceId snapshotId))
+                    return new NfsGetPathInfoResponse(await SnapshotPathInfoAsync(snapshotId, request.Caller, scope, request.CancellationToken).ConfigureAwait(false));
                 if (NfsSourceId.TryParse(request.SourcePath, out NfsSourceId id) && id.IsPseudo)
                 {
                     NfsExportSnapshot snapshot = await SnapshotAsync(request.CancellationToken).ConfigureAwait(false);
@@ -63,13 +66,20 @@ namespace PepperX.Core.Nfs
             ArgumentNullException.ThrowIfNull(request);
             return RunAsync("LOOKUP", request.Caller, async scope =>
             {
+                if (NfsSnapshotSourceId.TryParse(request.DirectorySourcePath, out NfsSnapshotSourceId snapshotId))
+                    return new NfsLookupPathResponse(await SnapshotLookupAsync(snapshotId, request.EntryName, request.Caller, scope, request.CancellationToken).ConfigureAwait(false));
                 if (NfsSourceId.TryParse(request.DirectorySourcePath, out NfsSourceId id) && id.IsPseudo)
                     return new NfsLookupPathResponse(await LookupPseudoAsync(id.PseudoPath, request.EntryName, request.Caller, request.CancellationToken).ConfigureAwait(false));
                 NfsTarget directory = await ResolveDirectoryAsync(request.DirectorySourcePath, request.Caller, request.CancellationToken).ConfigureAwait(false);
                 scope.Container = directory.Served.Container.Name;
                 Require(directory, NfsPermissions.Execute);
                 NfsObjectRecord? child = await _Files.NfsLookupAsync(directory.Served.Container, directory.Record.Entry, request.EntryName, request.CancellationToken).ConfigureAwait(false);
-                if (child == null) return new NfsLookupPathResponse(Missing(_AbsentId));
+                if (child == null)
+                {
+                    // Only where the folder holds no entry of that name: one made by another protocol comes first.
+                    SnapshotTreeService? tree = String.Equals(request.EntryName, SnapshotDirectoryName, StringComparison.Ordinal) ? SnapshotTree : null;
+                    return new NfsLookupPathResponse(tree == null ? Missing(_AbsentId) : await SnapshotListInfoAsync(tree, directory, request.CancellationToken).ConfigureAwait(false));
+                }
                 return new NfsLookupPathResponse(await InfoOfAsync(directory.Served, child, request.CancellationToken).ConfigureAwait(false));
             });
         }
@@ -85,6 +95,20 @@ namespace PepperX.Core.Nfs
             return RunAsync("READDIR", request.Caller, async scope =>
             {
                 List<NfsDirectoryEntryInfo> entries = new List<NfsDirectoryEntryInfo>();
+                if (NfsSnapshotSourceId.TryParse(request.DirectorySourcePath, out NfsSnapshotSourceId snapshotId))
+                {
+                    ulong cookie = 0;
+                    while (true)
+                    {
+                        NfsReadDirectoryPageResponse page = await SnapshotPageAsync(snapshotId, cookie, _MaxDirectoryBatch, request.Caller, scope, request.CancellationToken).ConfigureAwait(false);
+                        foreach (NfsDirectoryPageEntry entry in page.Entries)
+                        {
+                            entries.Add(new NfsDirectoryEntryInfo(entry.Name, entry.PathInfo));
+                            cookie = entry.Cookie;
+                        }
+                        if (page.EndOfDirectory || page.Entries.Count == 0) return new NfsReadDirectoryResponse(entries);
+                    }
+                }
                 if (NfsSourceId.TryParse(request.DirectorySourcePath, out NfsSourceId id) && id.IsPseudo)
                 {
                     NfsExportSnapshot snapshot = await SnapshotAsync(request.CancellationToken).ConfigureAwait(false);
@@ -120,6 +144,11 @@ namespace PepperX.Core.Nfs
             ArgumentNullException.ThrowIfNull(request);
             return RunAsync("READDIR", request.Caller, async scope =>
             {
+                if (NfsSnapshotSourceId.TryParse(request.DirectorySourcePath, out NfsSnapshotSourceId snapshotId))
+                {
+                    if (request.CookieVerifier != 0) return NfsReadDirectoryPageResponse.StaleCookieVerifier();
+                    return await SnapshotPageAsync(snapshotId, request.Cookie, request.MaximumEntryCount, request.Caller, scope, request.CancellationToken).ConfigureAwait(false);
+                }
                 if (NfsSourceId.TryParse(request.DirectorySourcePath, out NfsSourceId id) && id.IsPseudo)
                     return await ReadPseudoPageAsync(id.PseudoPath, request).ConfigureAwait(false);
                 NfsTarget directory = await ResolveDirectoryAsync(request.DirectorySourcePath, request.Caller, request.CancellationToken).ConfigureAwait(false);
@@ -165,6 +194,7 @@ namespace PepperX.Core.Nfs
             ArgumentNullException.ThrowIfNull(request);
             return RunAsync("READ", request.Caller, async scope =>
             {
+                if (NfsSnapshotSourceId.TryParse(request.SourcePath, out NfsSnapshotSourceId snapshotId)) return await SnapshotReadAsync(snapshotId, request, scope).ConfigureAwait(false);
                 NfsTarget? target = await TryResolveAsync(request.SourcePath, request.Caller, request.CancellationToken).ConfigureAwait(false);
                 if (target == null || target.Record.Entry.Kind != FsEntryKindEnum.File) return new NfsReadFileResponse(Array.Empty<byte>(), true, false);
                 scope.Container = target.Served.Container.Name;
@@ -188,6 +218,7 @@ namespace PepperX.Core.Nfs
             ArgumentNullException.ThrowIfNull(request);
             return RunAsync("READLINK", request.Caller, async scope =>
             {
+                if (NfsSnapshotSourceId.TryParse(request.SourcePath, out NfsSnapshotSourceId snapshotId)) return await SnapshotReadLinkAsync(snapshotId, request, scope).ConfigureAwait(false);
                 NfsTarget? target = await TryResolveAsync(request.SourcePath, request.Caller, request.CancellationToken).ConfigureAwait(false);
                 if (target == null) return new NfsReadSymbolicLinkResponse(Missing(request.SourcePath), String.Empty);
                 scope.Container = target.Served.Container.Name;
@@ -209,6 +240,7 @@ namespace PepperX.Core.Nfs
             ArgumentNullException.ThrowIfNull(request);
             return RunAsync("LOOKUPP", request.Caller, async scope =>
             {
+                if (NfsSnapshotSourceId.TryParse(request.SourcePath, out NfsSnapshotSourceId snapshotId)) return await SnapshotParentAsync(snapshotId, request, scope).ConfigureAwait(false);
                 NfsExportSnapshot snapshot = await SnapshotAsync(request.CancellationToken).ConfigureAwait(false);
                 if (!NfsSourceId.TryParse(request.SourcePath, out NfsSourceId id)) return new NfsGetParentResponse(null);
                 bool viaPseudo = String.Equals(request.ExportPath, PseudoRootExportPath, StringComparison.Ordinal);
@@ -242,6 +274,12 @@ namespace PepperX.Core.Nfs
         public Task<NfsCheckExportMembershipResponse> CheckExportMembershipAsync(NfsCheckExportMembershipRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
+            if (NfsSnapshotSourceId.TryParse(request.SourcePath, out NfsSnapshotSourceId snapshotId))
+            {
+                // What is reached through a live folder's .snapshot is in the export that folder is in.
+                bool inside = NfsSourceId.TryParse(request.ExportSourcePath, out NfsSourceId root) && (root.IsPseudo ? root.PseudoPath.Length == 0 : String.Equals(root.ExportId, snapshotId.ExportId, StringComparison.Ordinal));
+                return Task.FromResult(new NfsCheckExportMembershipResponse(inside));
+            }
             if (!NfsSourceId.TryParse(request.ExportSourcePath, out NfsSourceId export) || !NfsSourceId.TryParse(request.SourcePath, out NfsSourceId member))
                 return Task.FromResult(new NfsCheckExportMembershipResponse(false));
             if (export.IsPseudo) return Task.FromResult(new NfsCheckExportMembershipResponse(export.PseudoPath.Length == 0));
@@ -293,6 +331,7 @@ namespace PepperX.Core.Nfs
         {
             ArgumentNullException.ThrowIfNull(request);
             if (NfsSourceId.TryParse(request.SourcePath, out NfsSourceId id) && id.IsPseudo) return new NfsGetIdentityResponse("0", "0");
+            if (NfsSnapshotSourceId.TryParse(request.SourcePath, out NfsSnapshotSourceId snapshotId)) return await SnapshotIdentityAsync(snapshotId, request.CancellationToken).ConfigureAwait(false);
             if (_Owners.TryGetValue(request.SourcePath, out NfsOwnerCacheEntry? cached) && Environment.TickCount64 - cached.ReadMs < _OwnerCacheMs)
                 return new NfsGetIdentityResponse(cached.Uid.ToString(CultureInfo.InvariantCulture), cached.Gid.ToString(CultureInfo.InvariantCulture));
             NfsTarget? target = await TryResolveAsync(request.SourcePath, null, request.CancellationToken).ConfigureAwait(false);

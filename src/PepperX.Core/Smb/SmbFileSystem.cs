@@ -79,6 +79,7 @@ namespace PepperX.Core.Smb
 
         private readonly SmbFrontend _Frontend;
         private readonly OpenCifsFileSystemCapabilities _Capabilities;
+        private readonly Container _Container;
         private readonly string _ContainerId;
         private readonly string _ContainerName;
         private readonly long _RootObjectId;
@@ -102,6 +103,7 @@ namespace PepperX.Core.Smb
             _Frontend = frontend ?? throw new ArgumentNullException(nameof(frontend));
             _Share = share ?? throw new ArgumentNullException(nameof(share));
             ArgumentNullException.ThrowIfNull(container);
+            _Container = container;
             _ContainerId = container.Id;
             _ContainerName = container.Name;
             _RootObjectId = container.RootObjectId;
@@ -157,6 +159,8 @@ namespace PepperX.Core.Smb
             ArgumentNullException.ThrowIfNull(path);
             return RunAsync<OpenCifsFileInformation?>("QUERY_INFO", 0, async () =>
             {
+                VersionLookup? version = await VersionOfAsync(path, cancellationToken).ConfigureAwait(false);
+                if (version != null) return version.Handle == null ? null : InformationOf(version.Handle.Folder.Snapshot, version.Handle.Node);
                 string target = await ContainerPathAsync(path, false, cancellationToken).ConfigureAwait(false);
                 FileObject? found = await TryResolveAsync(target, cancellationToken).ConfigureAwait(false);
                 if (found == null) return null;
@@ -175,6 +179,7 @@ namespace PepperX.Core.Smb
         /// <inheritdoc />
         public Task CloseAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, CancellationToken cancellationToken)
         {
+            if (handle is SmbVersionHandle) return RunVoidAsync("CLOSE", 0, () => Task.FromResult(true), cancellationToken, skipRevoked: true);
             SmbFileHandle smb = HandleOf(handle);
             return RunVoidAsync("CLOSE", 0, async () =>
             {
@@ -204,8 +209,9 @@ namespace PepperX.Core.Smb
         /// <inheritdoc />
         public Task<int> ReadAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, long offset, Memory<byte> buffer, OpenCifsFileTimestampUpdates timestampUpdates, CancellationToken cancellationToken)
         {
-            SmbFileHandle smb = HandleOf(handle);
             if (offset < 0) throw new OpenCifsFileSystemException(NtStatus.InvalidParameter, "The offset is negative.");
+            if (handle is SmbVersionHandle version) return RunAsync("READ", 0, () => ReadVersionAsync(version, offset, buffer, cancellationToken), cancellationToken, bytesOut: count => count);
+            SmbFileHandle smb = HandleOf(handle);
             return RunAsync("READ", 0, async () =>
             {
                 RequireFile(smb);
@@ -231,22 +237,7 @@ namespace PepperX.Core.Smb
             {
                 RequireFile(smb);
                 RequireWritable();
-                FileWriteStabilityEnum stability = _Share.WriteThroughAlways ? FileWriteStabilityEnum.FileSync : FileWriteStabilityEnum.Unstable;
-                bool movesTime = (timestampUpdates & OpenCifsFileTimestampUpdates.LastWrite) != 0;
-                DateTime? time = movesTime ? null : await FrozenWriteTimeAsync(smb, cancellationToken).ConfigureAwait(false);
-                if (stability == FileWriteStabilityEnum.Unstable && data.Length > 0)
-                {
-                    DateTime? noted = _Frontend.OpenFileOf(smb.ObjectId)?.NoteWrite(DateTime.UtcNow, movesTime);
-                    if (movesTime) time = noted;
-                }
-                int done = 0;
-                do
-                {
-                    int count = Math.Min(data.Length - done, FilesSettings.MaxRangeIoBytes);
-                    await _Frontend.Data.WriteAsync(smb.ObjectId, offset + done, data.Slice(done, count), stability, cancellationToken, time).ConfigureAwait(false);
-                    done += count;
-                }
-                while (done < data.Length);
+                await WriteCoreAsync(smb, offset, data, timestampUpdates, cancellationToken).ConfigureAwait(false);
                 return true;
             }, cancellationToken);
         }
@@ -254,6 +245,7 @@ namespace PepperX.Core.Smb
         /// <inheritdoc />
         public Task FlushAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, CancellationToken cancellationToken)
         {
+            if (handle is SmbVersionHandle) return RunVoidAsync("FLUSH", 0, () => Task.FromResult(true), cancellationToken);
             SmbFileHandle smb = HandleOf(handle);
             return RunVoidAsync("FLUSH", 0, async () =>
             {
@@ -267,6 +259,14 @@ namespace PepperX.Core.Smb
         /// <inheritdoc />
         public Task<OpenCifsFileInformation> GetInformationAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, CancellationToken cancellationToken)
         {
+            if (handle is SmbVersionHandle version)
+            {
+                return RunAsync("QUERY_INFO", 0, async () =>
+                {
+                    await RequireVersionAsync(version, cancellationToken).ConfigureAwait(false);
+                    return InformationOf(version.Folder.Snapshot, version.Node);
+                }, cancellationToken);
+            }
             SmbFileHandle smb = HandleOf(handle);
             return RunAsync("QUERY_INFO", 0, async () =>
             {
@@ -349,8 +349,9 @@ namespace PepperX.Core.Smb
         /// <inheritdoc />
         public Task<OpenCifsDirectoryPage> EnumerateDirectoryAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, OpenCifsDirectoryEnumerationRequest request, CancellationToken cancellationToken)
         {
-            SmbFileHandle smb = HandleOf(handle);
             ArgumentNullException.ThrowIfNull(request);
+            if (handle is SmbVersionHandle version && version.IsDirectory) return RunAsync("QUERY_DIRECTORY", 0, () => ListVersionAsync(version, request, cancellationToken), cancellationToken);
+            SmbFileHandle smb = HandleOf(handle);
             if (!smb.IsDirectory) throw new OpenCifsFileSystemException(NtStatus.InvalidParameter, "The handle does not refer to a directory.");
             return RunAsync("QUERY_DIRECTORY", 0, async () =>
             {
@@ -375,9 +376,19 @@ namespace PepperX.Core.Smb
         /// <inheritdoc />
         public Task CopyRangeAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle source, long sourceOffset, IOpenCifsFileHandle destination, long destinationOffset, int length, OpenCifsFileTimestampUpdates sourceTimestampUpdates, OpenCifsFileTimestampUpdates destinationTimestampUpdates, CancellationToken cancellationToken)
         {
-            SmbFileHandle from = HandleOf(source);
             SmbFileHandle to = HandleOf(destination);
             if (sourceOffset < 0 || destinationOffset < 0 || length <= 0) throw new OpenCifsFileSystemException(NtStatus.InvalidParameter, "Offsets must be zero or greater and the length positive.");
+            if (source is SmbVersionHandle version)
+            {
+                return RunVoidAsync("IOCTL", 0, async () =>
+                {
+                    RequireFile(to);
+                    RequireWritable();
+                    await CopyVersionAsync(version, sourceOffset, to, destinationOffset, length, destinationTimestampUpdates, cancellationToken).ConfigureAwait(false);
+                    return true;
+                }, cancellationToken);
+            }
+            SmbFileHandle from = HandleOf(source);
             return RunVoidAsync("IOCTL", 0, async () =>
             {
                 RequireFile(from);

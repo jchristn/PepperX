@@ -254,6 +254,7 @@ namespace PepperX.Core.Settings
             settings.Jobs.SchedulerIntervalMs = OverrideInt("PEPPERX_JOBS_SCHEDULER_INTERVAL_MS", settings.Jobs.SchedulerIntervalMs);
             settings.Jobs.SummaryIntervalSeconds = OverrideInt("PEPPERX_JOBS_SUMMARY_INTERVAL_SECONDS", settings.Jobs.SummaryIntervalSeconds);
             settings.Files.EnforceModeBits = OverrideBool("PEPPERX_FILES_ENFORCE_MODE_BITS", settings.Files.EnforceModeBits);
+            settings.Nfs.SnapshotDirectory = OverrideBool("PEPPERX_NFS_SNAPSHOT_DIRECTORY", settings.Nfs.SnapshotDirectory);
             settings.Nfs.GracePeriodSeconds = OverrideInt("PEPPERX_NFS_GRACE_PERIOD_SECONDS", settings.Nfs.GracePeriodSeconds);
             settings.Nfs.Enabled = OverrideBool("PEPPERX_NFS_ENABLED", settings.Nfs.Enabled);
             string? nfsHostname = Environment.GetEnvironmentVariable("PEPPERX_NFS_HOSTNAME");
@@ -409,6 +410,7 @@ namespace PepperX.Core.Settings
             if (!String.IsNullOrWhiteSpace(maxDialect)) smb.MaxDialect = maxDialect.Trim();
             string? serverName = Environment.GetEnvironmentVariable("PEPPERX_SMB_SERVER_NAME");
             if (!String.IsNullOrWhiteSpace(serverName)) smb.ServerName = serverName.Trim();
+            smb.PreviousVersions = OverrideBool("PEPPERX_SMB_PREVIOUS_VERSIONS", smb.PreviousVersions);
             smb.AllowGuest = OverrideBool("PEPPERX_SMB_ALLOW_GUEST", smb.AllowGuest);
             smb.GuestUid = OverrideStrict("PEPPERX_SMB_GUEST_UID", smb.GuestUid, 0, FilesSettings.MaxPosixId);
             smb.GuestGid = OverrideStrict("PEPPERX_SMB_GUEST_GID", smb.GuestGid, 0, FilesSettings.MaxPosixId);

@@ -17,6 +17,7 @@ and each tenant (`smb.enabled`, the tenant administrator).
 - [Shares and tenants](#shares-and-tenants)
 - [Roles](#roles)
 - [Locks and share modes](#locks-and-share-modes)
+- [Previous versions](#previous-versions)
 - [Change notifications](#change-notifications)
 - [Audit, history, and telemetry](#audit-history-and-telemetry)
 - [Settings](#settings)
@@ -128,6 +129,7 @@ audited with `protocol` `Smb`.
 | Open to write, write, flush, set attributes, times, or size, rename | `Object:Update` |
 | Byte-range lock, shared or exclusive | `Object:Update` |
 | Delete, delete on close, rename over an existing name | `Object:Delete` |
+| List or open previous versions | The above, and `Snapshot:Read` |
 
 A caller refused a lock sees `STATUS_INVALID_PARAMETER`.
 
@@ -151,6 +153,13 @@ SMB and NFS on the nodes.
   nodes' lease (`Files.LockLeaseSeconds`) ends.
 
 Every open, lock, read, write, and close asks a node first, which costs one round trip.
+
+## Previous versions
+
+A container's snapshots are previous versions, as on a node, with the same limits ([SMB.md](SMB.md#previous-versions)). Warden checks
+the live path first, as for any request, and then `Snapshot:Read` on the container. A caller without it gets
+`STATUS_ACCESS_DENIED`, and the refusal is audited. Of the built-in roles, `TenantAdmin` and `ContainerAdmin` have it; give
+others a custom role.
 
 ## Change notifications
 
@@ -192,6 +201,7 @@ Settings are under `dataPlane.smb` in `warden.json` and take effect at the next 
 | `maxConnections` | | 1 to 65536, 1024 |
 | `nodeTimeoutMs` | | 1000 to 300000, 30000 |
 | `nodeConnections` | | 1 to 1024, 64 |
+| `previousVersions` | | true: offer snapshots as previous versions |
 
 `files.allowedSmbMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS`, Live) caps the methods tenants may turn on:
 `accessKey` and `password` by default. Removing one refuses it for every tenant.

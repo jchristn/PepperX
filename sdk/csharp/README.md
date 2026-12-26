@@ -746,6 +746,10 @@ await client.DeleteSnapshotAsync("app", "before-migration");
 | `ListSnapshotObjectsAsync(container, snapshot, request)` | `GET .../snapshots/{snapshot}/objects` |
 | `ReadSnapshotObjectAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object` |
 | `ReadSnapshotObjectMetadataAsync(container, snapshot, key, versionId)` | `GET .../snapshots/{snapshot}/object/metadata` |
+| `ListFolderSnapshotsAsync(container, objectId)` | `GET .../fs/objects/{id}/snapshots`: the snapshots that hold a live folder |
+| `ListSnapshotFilesAsync(container, snapshot, path, nodeId, maxResults, continuationToken)` | `GET .../snapshots/{snapshot}/fs/entries` |
+| `ReadSnapshotFileAsync(container, snapshot, path, nodeId)` | `GET .../snapshots/{snapshot}/fs/entry` |
+| `ReadSnapshotFileDataAsync(container, snapshot, path, offset, count, nodeId)` | `GET .../snapshots/{snapshot}/fs/data` |
 | `PreviewSnapshotRollbackAsync(container, snapshot)` | `POST .../snapshots/{snapshot}/rollback/preview` |
 | `RollbackSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/rollback` |
 | `RestoreSnapshotAsync(container, snapshot, request)` | `POST .../snapshots/{snapshot}/restore` |
@@ -1018,11 +1022,11 @@ only) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets an
 `ServerSettings.Nfs` is the `Nfs` block of the settings: hostname, ports, versions, `Tls`, grace period, limits, and
 `ProxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
 (`PEPPERX_NFS_FILE_HANDLE_SECRET`). `Protocols` lists `NFS` with scheme `nfs`. `SettingsUpdateRequest` takes the fields below.
-`NfsGracePeriodSeconds` applies at once, the others at the next start; an empty string clears a TLS file.
+`NfsGracePeriodSeconds` and `NfsSnapshotDirectory` apply at once, the others at the next start; an empty string clears a TLS file.
 
 `NfsEnabled`, `NfsHostname`, `NfsPort`, `NfsMountPort`, `NfsLockManagerPort`, `NfsRpcBindPort`, `NfsEnableV3`,
 `NfsEnableV40`, `NfsEnableV41`, `NfsEnableV42`, `NfsTlsPemCertificateFile`, `NfsTlsPemPrivateKeyFile`,
-`NfsTlsRequired`, `NfsGracePeriodSeconds`, `NfsProxyProtocolEnabled`, `NfsTrustedProxies`,
+`NfsTlsRequired`, `NfsGracePeriodSeconds`, `NfsSnapshotDirectory`, `NfsProxyProtocolEnabled`, `NfsTrustedProxies`,
 `NfsProxyProtocolHeaderTimeoutMs`, `NfsMaxConnections`, `NfsMaxIoBytes`.
 
 ## File sharing
@@ -1084,7 +1088,7 @@ The WebSocket client has the same methods over the `SmbShareList`, `SmbShareCrea
 
 `ServerSettings.Smb` is the `Smb` block of the settings (listener, dialects, guest IDs, `MinAccountPasswordLength`, the names in
 `Smb.Accounts`; never the account key), and `Protocols` lists `SMB` with scheme `smb`. `SettingsUpdateRequest` takes `SmbEnabled`,
-`SmbPort`, `SmbMinDialect`, `SmbMaxDialect`, `SmbServerName`, and `SmbMaxConnections` (at the next start) and `SmbAllowGuest`,
+`SmbPort`, `SmbMinDialect`, `SmbMaxDialect`, `SmbServerName`, and `SmbMaxConnections` (at the next start) and `SmbAllowGuest`, `SmbPreviousVersions`,
 `SmbGuestUid`, `SmbGuestGid`, `SmbMaxCredits`, and `SmbMinAccountPasswordLength` (live).
 
 ## Server mode and memory

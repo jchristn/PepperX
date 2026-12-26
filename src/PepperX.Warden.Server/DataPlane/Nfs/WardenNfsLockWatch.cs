@@ -213,7 +213,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private void Report(NfsStateLockEntry entry, string reason)
         {
             WardenTelemetry.RecordBackendCall("nfs_locks", "released");
-            _Logging?.Info(_Header + "released the NLM locks of client " + entry.Owner.CallerName + " on object " + entry.File.ObjectId.ToString(System.Globalization.CultureInfo.InvariantCulture) + " of container " + entry.File.ContainerId + ": " + reason);
+            _Logging?.Info(_Header + "released the NLM locks of client " + entry.Owner.CallerName + " on " + entry.File.Description + " of container " + entry.File.ContainerId + ": " + reason);
         }
 
         private static string KeyOf(string principalKey, string callerName)

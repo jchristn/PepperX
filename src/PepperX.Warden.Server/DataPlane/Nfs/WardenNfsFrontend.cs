@@ -129,7 +129,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             _Identity = identity;
             _Logging = logging;
             _Instance = new FileStateInstanceClient(state, FileStateProtocolEnum.Nfs, this, logging);
-            State = new WardenNfsStateStore(_Instance, fileSystem.NameOf, fileSystem.PrincipalAsync, logging);
+            State = new WardenNfsStateStore(_Instance, fileSystem.NameOf, fileSystem.NameOfKey, fileSystem.PrincipalAsync, logging);
             Locks = new WardenNfsLockWatch(State, fileSystem, auth.ClientOf, () => _Settings.LockClientTimeoutSeconds, logging);
             fileSystem.Locks = Locks;
         }

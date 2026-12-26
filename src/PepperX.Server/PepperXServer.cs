@@ -595,6 +595,7 @@ namespace PepperX.Server
             // moves keys through the engine.
             // One namespace service for the whole node (FP4.8 above).
             FileSystem = new FileSystemApiService(_Db, Namespace, _FileData, _Settings, FileState, _NodeId);
+            if (_Db.Snapshots != null) FileSystem.SnapshotTree = new SnapshotTreeService(_Db, ContainerSnapshots, _Settings);
             FileState.Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
             NfsExports = new NfsExportService(_Db, FileSystem, _Settings);
             if (_Settings.Nfs.Enabled)

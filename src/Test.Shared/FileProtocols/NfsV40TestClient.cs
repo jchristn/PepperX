@@ -46,7 +46,8 @@ namespace Test.Shared.FileProtocols
             Check.True(id.IsSuccess, "SETCLIENTID " + id.Status);
             Check.True((await client.Sessions.ConfirmClientIdV40Async(id.ClientId, id.ConfirmationVerifier.ToArray(), token).ConfigureAwait(false)).IsSuccess, "SETCLIENTID_CONFIRM");
             byte[] root = (await client.Directories.GetRootV40Async(token).ConfigureAwait(false)).ObjectFileHandle.ToArray();
-            byte[] found = (await client.Directories.LookupV40Async(root, folder, token).ConfigureAwait(false)).ObjectFileHandle.ToArray();
+            byte[] found = root;
+            foreach (string part in folder.Split('/')) found = (await client.Directories.LookupV40Async(found, part, token).ConfigureAwait(false)).ObjectFileHandle.ToArray();
             return new NfsV40TestClient(client, id.ClientId, name + "-open", found);
         }
 

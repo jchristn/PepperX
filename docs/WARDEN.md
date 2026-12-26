@@ -515,6 +515,10 @@ no snapshots: to let someone read snapshots, or take them, assign a custom role 
 | `GET /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectRead` | `Snapshot:Read` |
 | `HEAD /v1.0/containers/{c}/snapshots/{s}/object?key=` | `SnapshotObjectHead` | `Snapshot:Read` |
 | `GET /v1.0/containers/{c}/snapshots/{s}/object/metadata?key=` | `SnapshotObjectReadMetadata` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/fs/entry` | `SnapshotFileRead` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/fs/entries` | `SnapshotFileList` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/snapshots/{s}/fs/data` | `SnapshotFileDataRead` | `Snapshot:Read` |
+| `GET /v1.0/containers/{c}/fs/objects/{id}/snapshots` | `SnapshotFolderList` | `Snapshot:Read` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/rollback` | `SnapshotRollback` | `Snapshot:Admin` |
 | `POST /v1.0/containers/{c}/snapshots/{s}/rollback/preview` | `SnapshotRollbackPreview` | `Snapshot:Admin` (it names live keys) |
 | `POST /v1.0/containers/{c}/snapshots/{s}/restore` | `SnapshotRestore` | `Snapshot:Admin` on the container, and on `TargetContainer` when the body names one |

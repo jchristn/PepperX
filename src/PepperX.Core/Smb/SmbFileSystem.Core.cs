@@ -12,6 +12,7 @@ namespace PepperX.Core.Smb
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
+    using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
     using ProtocolFileAttributes = OpenCIFS.Protocol.FileAttributes;
 
@@ -96,6 +97,7 @@ namespace PepperX.Core.Smb
         private static SmbFileHandle HandleOf(IOpenCifsFileHandle handle)
         {
             if (handle is SmbFileHandle smb) return smb;
+            if (handle is SmbVersionHandle) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "A previous version is read-only.");
             throw new OpenCifsFileSystemException(NtStatus.InvalidHandle, "The handle does not belong to a PepperX share.");
         }
 
@@ -272,6 +274,26 @@ namespace PepperX.Core.Smb
             information.AllocationSize = allocated == 0 ? 0 : checked((allocated + cluster - 1) / cluster) * cluster;
         }
 
+        private async Task WriteCoreAsync(SmbFileHandle smb, long offset, ReadOnlyMemory<byte> data, OpenCifsFileTimestampUpdates timestampUpdates, CancellationToken token)
+        {
+            FileWriteStabilityEnum stability = _Share.WriteThroughAlways ? FileWriteStabilityEnum.FileSync : FileWriteStabilityEnum.Unstable;
+            bool movesTime = (timestampUpdates & OpenCifsFileTimestampUpdates.LastWrite) != 0;
+            DateTime? time = movesTime ? null : await FrozenWriteTimeAsync(smb, token).ConfigureAwait(false);
+            if (stability == FileWriteStabilityEnum.Unstable && data.Length > 0)
+            {
+                DateTime? noted = _Frontend.OpenFileOf(smb.ObjectId)?.NoteWrite(DateTime.UtcNow, movesTime);
+                if (movesTime) time = noted;
+            }
+            int done = 0;
+            do
+            {
+                int count = Math.Min(data.Length - done, FilesSettings.MaxRangeIoBytes);
+                await _Frontend.Data.WriteAsync(smb.ObjectId, offset + done, data.Slice(done, count), stability, token, time).ConfigureAwait(false);
+                done += count;
+            }
+            while (done < data.Length);
+        }
+
         // Commit a file's buffered writes, with the write time SMB clients expect after a flush, a size or attribute change, or a
         // close.
         private async Task CommitWritesAsync(long objectId, Func<DateTime?, Task<FileCommitResult>> commit, CancellationToken token)
@@ -319,6 +341,8 @@ namespace PepperX.Core.Smb
 
         private async Task<OpenCifsFileSystemCreateResult> CreateCoreAsync(OpenCifsServerCallerContext context, OpenCifsFileSystemCreateRequest request, CancellationToken token)
         {
+            VersionLookup? version = await VersionOfAsync(request.Path, token).ConfigureAwait(false);
+            if (version != null) return OpenVersion(version, request);
             string target = await ContainerPathAsync(request.Path, false, token).ConfigureAwait(false);
             FileObject? existing = await TryResolveAsync(target, token).ConfigureAwait(false);
             bool isRoot = request.Path.Replace('\\', '/').Trim('/').Length == 0;
@@ -460,6 +484,8 @@ namespace PepperX.Core.Smb
                 throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The share root cannot be renamed.");
             string source = await Names.PathOfAsync(_ContainerId, handle.ObjectId, token).ConfigureAwait(false)
                 ?? throw new OpenCifsFileSystemException(NtStatus.ObjectNameNotFound, "The file was removed.");
+            if (await VersionOfAsync(destinationPath, token).ConfigureAwait(false) != null)
+                throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "A previous version is read-only.");
             string target = await ContainerPathAsync(destinationPath, true, token).ConfigureAwait(false);
             if (target.Length == 0) throw new OpenCifsFileSystemException(NtStatus.ObjectPathNotFound, "The rename destination is the share root.");
             if (String.Equals(source, target, StringComparison.Ordinal)) return true;

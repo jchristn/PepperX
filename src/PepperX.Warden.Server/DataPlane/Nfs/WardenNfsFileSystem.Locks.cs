@@ -36,7 +36,12 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             {
                 return await RunAsync(operation, request.Caller, async principal =>
                 {
-                    await ResolveAsync(request.Target.SourcePath, principal, request.Caller, operation, request.CancellationToken).ConfigureAwait(false);
+                    // A lock on a file of a snapshot needs what one on the live file does, and the snapshots.
+                    if (!WardenNfsSnapshotSourceId.TryParse(request.Target.SourcePath, out WardenNfsSnapshotSourceId old))
+                        await ResolveAsync(request.Target.SourcePath, principal, request.Caller, operation, request.CancellationToken).ConfigureAwait(false);
+                    else if (await TryResolveSnapshotAsync(old, principal, request.Caller, operation, request.CancellationToken).ConfigureAwait(false) == null && request.Operation != NfsLockOperation.Unlock && request.Operation != NfsLockOperation.Cancel)
+                        // Letting go works after the snapshot went too, or the lock would stay as long as its client.
+                        throw new FileNotFoundException("The snapshot no longer exists.", old.ToString());
                     if (request.Operation == NfsLockOperation.Lock && request.Caller?.ProtocolVersion != _NfsV4 && Locks != null)
                         await Locks.LockingAsync(principal.Key, request.Owner.CallerName, request.State, request.Caller).ConfigureAwait(false);
                     return new NfsLockResponse(NfsLockDisposition.Granted);

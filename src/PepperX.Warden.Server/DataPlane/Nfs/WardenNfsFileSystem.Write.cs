@@ -123,6 +123,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 RequireSameContainer(source, directory);
                 Require(directory, _PermissionWrite | _PermissionExecute);
                 if (!IsName(request.DestinationEntryName)) throw new ArgumentException("'" + request.DestinationEntryName + "' is not a name.");
+                RequireNameAllowed(request.DestinationEntryName);
                 FileLinkRequest link = new FileLinkRequest { ObjectId = source.Object.ObjectId, TargetParentId = directory.Object.ObjectId, TargetName = request.DestinationEntryName };
                 await _Node.LinkAsync(directory.Container.BackendName, link, request.CancellationToken).ConfigureAwait(false);
                 Forget(source.Container.Id, source.ObjectId);
@@ -174,6 +175,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 WardenNfsTarget from = await ResolveDirectoryAsync(request.SourceParentDirectorySourcePath, principal, request.Caller, "RENAME", request.CancellationToken).ConfigureAwait(false);
                 WardenNfsTarget to = await ResolveDirectoryAsync(request.DestinationParentDirectorySourcePath, principal, request.Caller, "RENAME", request.CancellationToken).ConfigureAwait(false);
                 RequireSameContainer(from, to);
+                RequireNameAllowed(request.DestinationEntryName);
                 Require(from, _PermissionWrite | _PermissionExecute);
                 Require(to, _PermissionWrite | _PermissionExecute);
                 FileObject moving = await LookupAsync(from, request.SourceEntryName, request.CancellationToken).ConfigureAwait(false)
@@ -245,9 +247,10 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             });
         }
 
-        private static FileEntryCreateRequest NewEntry(WardenNfsTarget directory, string name, FileKindEnum kind, string? symlinkTarget, bool exclusive)
+        private FileEntryCreateRequest NewEntry(WardenNfsTarget directory, string name, FileKindEnum kind, string? symlinkTarget, bool exclusive)
         {
             if (!IsName(name)) throw new ArgumentException("'" + name + "' is not a name.");
+            RequireNameAllowed(name);
             return new FileEntryCreateRequest
             {
                 Kind = kind,

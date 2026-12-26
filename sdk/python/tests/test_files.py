@@ -994,3 +994,108 @@ def test_websocket_missing_and_errors() -> None:
         assert client.sent[6]["Body"] == {"ObjectId": 4182, "Offset": 0}
 
     asyncio.run(scenario())
+
+
+SNAPSHOT_FS = "/v1.0/containers/shop/snapshots/nightly-2026-12-23/fs"
+
+
+class _Snapshots:
+    """An httpx handler that records request targets and answers one response."""
+
+    def __init__(self, status: int = 200, body: Any = None, data: bytes = b"", headers: Any = None) -> None:
+        self.paths: list[str] = []
+        self.status, self.body, self.data, self.headers = status, body, data, headers
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.paths.append(request.url.raw_path.decode("ascii"))
+        if self.body is None:
+            return httpx.Response(self.status, content=self.data, headers=self.headers)
+        return httpx.Response(self.status, json=self.body)
+
+
+def _both(handler: _Snapshots, call: Any) -> list[Any]:
+    """Run ``call(client)`` on the synchronous and the asynchronous client and return both results."""
+
+    async def run() -> Any:
+        async with async_client(handler) as client:  # type: ignore[arg-type]
+            return await call(client)
+
+    with sync_client(handler) as client:  # type: ignore[arg-type]
+        first = call(client)
+    return [first, asyncio.run(run())]
+
+
+def test_folder_snapshots() -> None:
+    handler = _Snapshots(body=FIXTURE["folderSnapshots"])
+    for found in _both(handler, lambda c: c.list_folder_snapshots("shop", 77)):
+        assert [(s.snapshot_id, s.name, s.path) for s in found] == [
+            ("snp_01kd8t3v5n9q", "nightly-2026-12-23", "reports/2026"),
+            ("snp_01kd5m7c2r4w", "before-rename", "reports/old"),
+        ]
+        assert found[0].as_of_utc == datetime(2026, 12, 23, 1, 0, 0, 421000, tzinfo=timezone.utc)
+        assert found[0].expires_utc == datetime(2026, 12, 30, 1, tzinfo=timezone.utc)
+        assert found[1].expires_utc is None
+    assert handler.paths == ["/v1.0/containers/shop/fs/objects/77/snapshots"] * 2
+    with pytest.raises(StaleObjectError):
+        _both(_Snapshots(404, FIXTURE["errors"]["StaleObject"]), lambda c: c.list_folder_snapshots("shop", 77))
+
+
+def test_snapshot_file() -> None:
+    wire = FIXTURE["snapshotFile"]
+    handler = _Snapshots(body=wire)
+    snapshot = "nightly-2026-12-23"
+    for file in _both(handler, lambda c: c.read_snapshot_file("shop", snapshot, "reports/2026/latest")):
+        assert (file.node_id, file.name, file.path) == (wire["NodeId"], "latest", "reports/2026/latest")
+        assert (file.kind, file.object_id, file.expires_utc) == (FileKind.SYMLINK, 4190, None)
+        assert (file.attributes.symlink_target, file.attributes.mode) == ("q1.csv", "0777")
+    with sync_client(handler) as client:  # type: ignore[arg-type]
+        client.read_snapshot_file("shop", snapshot)
+        client.read_snapshot_file("shop", snapshot, node_id=wire["NodeId"])
+        client.read_snapshot_file("shop", snapshot, b"a\xff")
+        with pytest.raises(ValueError):
+            client.read_snapshot_file("shop", snapshot, "a", node_id=wire["NodeId"])
+    assert handler.paths[1:] == [
+        SNAPSHOT_FS + "/entry?path=reports%2F2026%2Flatest",
+        SNAPSHOT_FS + "/entry?path=",
+        SNAPSHOT_FS + "/entry?node=" + wire["NodeId"],
+        SNAPSHOT_FS + "/entry?pathBase64=Yf8%3D",
+    ]
+    missing = _Snapshots(404, FIXTURE["errors"]["StaleObject"])
+    assert _both(missing, lambda c: c.read_snapshot_file("shop", snapshot, "gone")) == [None, None]
+
+
+def test_snapshot_file_list() -> None:
+    handler = _Snapshots(body=FIXTURE["snapshotFileList"])
+    pages = _both(
+        handler,
+        lambda c: c.list_snapshot_files(
+            "shop", "nightly-2026-12-23", "reports/2026", max_results=1, continuation_token="a b"
+        ),
+    )
+    for page in pages:
+        assert (page.snapshot_id, page.path, page.max_results) == ("snp_01kd8t3v5n9q", "reports/2026", 1)
+        assert (page.continuation_token, page.end_of_results) == ("czpxMS5jc3Y", False)
+        assert [(f.name, f.object_id, f.attributes.size_bytes) for f in page.objects] == [("q1.csv", 4182, 18)]
+        assert page.objects[0].expires_utc == datetime(2027, 1, 1, tzinfo=timezone.utc)
+    assert set(handler.paths) == {SNAPSHOT_FS + "/entries?path=reports%2F2026&maxResults=1&continuationToken=a%20b"}
+    with pytest.raises(NotADirectoryError):
+        _both(
+            _Snapshots(409, FIXTURE["errors"]["NotADirectory"]),
+            lambda c: c.list_snapshot_files("shop", "nightly-2026-12-23", "a"),
+        )
+
+
+def test_snapshot_file_data() -> None:
+    handler = _Snapshots(data=b"abc", headers={"x-pepperx-eof": "true"})
+    for read in _both(handler, lambda c: c.read_snapshot_file_data("shop", "nightly-2026-12-23", "q1.csv", 15, 100)):
+        assert (read.data, read.eof, read.offset, read.etag, read.object_id) == (b"abc", True, 15, None, 0)
+    assert set(handler.paths) == {SNAPSHOT_FS + "/data?path=q1.csv&offset=15&count=100"}
+    missing = _Snapshots(404, FIXTURE["errors"]["StaleObject"])
+    assert _both(missing, lambda c: c.read_snapshot_file_data("shop", "nightly-2026-12-23", "x")) == [None, None]
+    with pytest.raises(IsADirectoryError):
+        _both(
+            _Snapshots(409, FIXTURE["errors"]["IsADirectory"]),
+            lambda c: c.read_snapshot_file_data("shop", "nightly-2026-12-23"),
+        )
+    with sync_client(handler) as client, pytest.raises(ValueError):  # type: ignore[arg-type]
+        client.read_snapshot_file_data("shop", "nightly-2026-12-23", "x", -1)
