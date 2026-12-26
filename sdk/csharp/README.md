@@ -1340,7 +1340,7 @@ The tenant scope has `Users` (with `NukeAsync`, `RevokeSessionsAsync`, and `Perm
 `Credentials` (with `RotateAsync` and `PermissionsAsync`), `Sessions` (with `RevokeAsync`), `Roles` (with
 `BuiltInAsync` and `CloneAsync`), `Permissions`, `RolePermissionMaps`, `UserRoleAssignments`,
 `UserRoleMaps`, `CredentialScopeAssignments`, `Audit`, `Containers` (with `AdoptAsync`, `ReleaseAsync`,
-and `SetRespIndexAsync`), `ProtectionPolicies`, `FileProtocols`, and `KerberosRealms` (see
+`SetRespIndexAsync`, and `SetFileAccessAsync`), `ProtectionPolicies`, `FileProtocols`, and `KerberosRealms` (see
 [NFS through Warden](#nfs-through-warden)). The client also has `ListContainerFindingsAsync`, `GetSettingsAsync`,
 `UpdateSettingsAsync`, `RestartAsync`, and the token helpers listed above. Controller status and drain
 (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as `docs/WARDEN_REST_API.md` shows.
@@ -1456,6 +1456,19 @@ await acme.Users.RemoveSmbPasswordAsync(user.Id);
 
 The SMB password is never returned; `WardenUser.SmbPasswordSetUtc` says when it was set. Changing or removing it ends the SMB
 sessions made with it. `WardenFilesSettings.AllowedSmbMethods` limits what tenants may turn on.
+
+### Containers over NFS and SMB
+
+Every container is offered over the file protocols its tenant offers. `Containers.SetFileAccessAsync` withdraws one from NFS or SMB, or lets every
+NFS and SMB client only read it, administrators included; clients that are connected follow. It never grants anything, and
+REST and S3 are not affected. It needs Update on the container and is audited as `WardenAuditEventTypeEnum.ContainerFileAccessUpdated`. `FileProtocols.ReadConnectAsync` returns what
+connecting needs (the methods in force, host names, ports, encryption) to anyone of the tenant.
+
+```csharp
+WardenContainer media = await acme.Containers.SetFileAccessAsync(containerId, new WardenContainerFileAccessRequest { Smb = false, ReadOnly = true });   // NFS keeps its value
+WardenFileProtocolsConnect connect = await acme.FileProtocols.ReadConnectAsync();
+Console.WriteLine($"{media.FileAccess!.Smb} {connect.Nfs.Enabled} {connect.Nfs.Port}");
+```
 
 ### Open files and locks through Warden
 

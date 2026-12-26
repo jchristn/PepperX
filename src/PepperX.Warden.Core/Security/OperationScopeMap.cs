@@ -642,6 +642,7 @@ namespace PepperX.Warden.Core.Security
             r.Add(new RouteTemplate("GET", _Tenant + "/containers", Listing("ContainerRegistryList", ResourceTypeEnum.Container)));
             r.Add(new RouteTemplate("POST", _Tenant + "/containers/enumerate", Listing("ContainerRegistryEnumerate", ResourceTypeEnum.Container)));
             r.Add(new RouteTemplate("GET", _Tenant + "/containers/{containerGuid}", Authorized("ContainerRegistryRead", ResourceTypeEnum.Container, OperationTypeEnum.Read, "containerGuid")));
+            r.Add(new RouteTemplate("PUT", _Tenant + "/containers/{containerGuid}/file-access", Admin("ContainerFileAccess", ResourceTypeEnum.Container, OperationTypeEnum.Update, "containerGuid")));
             r.Add(new RouteTemplate("PUT", _Tenant + "/containers/{containerGuid}/resp-index", Authorized("ContainerRegistryRespIndex", ResourceTypeEnum.Container, OperationTypeEnum.Update, "containerGuid")));
 
             // Protection policies published to tenants.
@@ -652,6 +653,7 @@ namespace PepperX.Warden.Core.Security
 
             // File protocols (FP9): tenant settings, client certificates on credentials, Kerberos realms. Admin-class.
             r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols", Admin("FileProtocolsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Read)));
+            r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols/connect", AuthenticatedOnly("FileProtocolsConnect")));
             r.Add(new RouteTemplate("PUT", _Tenant + "/file-protocols", Admin("FileProtocolsUpdate", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("GET", _Tenant + "/file-protocols/holds", Admin("FileHoldsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));
             r.Add(new RouteTemplate("POST", _Tenant + "/file-protocols/holds/enumerate", Admin("FileHoldsRead", ResourceTypeEnum.Tenant, OperationTypeEnum.Admin)));

@@ -8,7 +8,7 @@ namespace PepperX.Sdk.Warden
     /// <summary>
     /// A tenant's file-protocol settings (<c>/v1.0/tenants/{tenantGuid}/file-protocols</c>): whether it offers NFS and
     /// how NFS clients authenticate. Tenant administrators and system administrators may change them; a principal with
-    /// tenant read rights may read them. Thread-safe.
+    /// tenant read rights may read them. What connecting needs is open to anyone of the tenant. Thread-safe.
     /// </summary>
     public sealed class WardenFileProtocolsClient
     {
@@ -55,6 +55,18 @@ namespace PepperX.Sdk.Warden
         public Task<WardenTenantFileProtocols> ReadAsync(CancellationToken token = default)
         {
             return _Transport.SendAsync<WardenTenantFileProtocols>(HttpMethod.Get, Path, null, token);
+        }
+
+        /// <summary>
+        /// Read what connecting needs: the methods in force, host names, ports, and SMB encryption. Any principal of the
+        /// tenant may, whatever its roles.
+        /// </summary>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>How to connect.</returns>
+        /// <exception cref="WardenException">The server refused the request.</exception>
+        public Task<WardenFileProtocolsConnect> ReadConnectAsync(CancellationToken token = default)
+        {
+            return _Transport.SendAsync<WardenFileProtocolsConnect>(HttpMethod.Get, Path + "/connect", null, token);
         }
 
         /// <summary>

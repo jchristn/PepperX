@@ -438,6 +438,12 @@ namespace PepperX.Warden.Core.Enums
         /// <summary>
         /// A user's SMB password was removed.
         /// </summary>
-        SmbPasswordRemoved
+        SmbPasswordRemoved,
+
+        /// <summary>
+        /// Whether NFS or SMB clients may use a container, or only read it, changed (FP29.2). The record's resource is the
+        /// container; the description has the settings after the change.
+        /// </summary>
+        ContainerFileAccessUpdated
     }
 }

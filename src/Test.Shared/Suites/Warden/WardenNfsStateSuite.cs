@@ -2,7 +2,9 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Net.Http;
     using System.Security.Cryptography.X509Certificates;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Client;
@@ -54,6 +56,7 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     new TestCaseDescriptor(_SuiteId, "TwoWardens", "NLM locks, NFSv4 locks, and share reservations hold between clients of two Wardens in front of two nodes; of racing locks one is granted", TwoWardensAsync, null, skip),
+                    new TestCaseDescriptor(_SuiteId, "ContainerAccess", "Withdrawing a container over NFS or making it read-only reaches clients of both Wardens that have it mounted, over v3 and v4, administrators too, takes it off the export lists, releases NLM locks, and leaves SMB alone; offering it again needs no new mount (FP29.2)", ContainerAccessAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "OtherServers", "They hold against SMB through both Wardens and against a node's own NFS and SMB clients, in both directions", OtherServersAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "RestartedWarden", "A killed Warden that starts again lets its clients reclaim NLM locks, NFSv4 opens, and NFSv4 locks in the grace period; nobody else gets them meanwhile, and what is not reclaimed ends with it", RestartedWardenAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "DeadWarden", "What clients of a killed Warden held is released after its lease and the grace period, and not before the lease ends", DeadWardenAsync, null, skip),
@@ -65,6 +68,75 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "RecordedOnce", "Opens, locks, refusals, unlocks, and closes through Warden are recorded once by Warden and once by the node, and the node's gauges count what Warden's clients hold", RecordedOnceAsync, null, skip),
                     new TestCaseDescriptor(_SuiteId, "HoldRelease", "The administrator of a tenant releases the NLM lock and the NFSv4 state of a client of the other Warden, whose memory lets them go; another tenant with the same client name keeps its own", HoldReleaseAsync, null, skip)
                 });
+        }
+
+        private static async Task ContainerAccessAsync(CancellationToken ct)
+        {
+            await using (WardenNfsStateSetup s = await WardenNfsStateSetup.StartAsync(2, true, ct).ConfigureAwait(false))
+            {
+                WardenHarness h = s.Fixture.Harness;
+                Dictionary<string, string> admin = WardenHarness.Bearer(await h.AdminTokenAsync(ct).ConfigureAwait(false), null);
+                string id = (await h.Server.Database!.Containers.ReadByNameAsync(s.Tenant.Id, "open", ct).ConfigureAwait(false))!.Id;
+                async Task ChangeAsync(string json)
+                {
+                    WardenRestReply reply = await h.HttpAsync(HttpMethod.Put, h.ManagementUrl + "/v1.0/tenants/" + s.Tenant.Id + "/containers/" + id + "/file-access", admin, new StringContent(json, Encoding.UTF8, "application/json"), ct).ConfigureAwait(false);
+                    Check.Equal(200, reply.Status, json + ": " + reply);
+                }
+
+                await using NfsTestMount ma = await s.MountAsync(0, s.AdminCertificate, ct).ConfigureAwait(false);
+                await using NfsTestMount mb = await s.MountAsync(1, s.AdminCertificate, ct).ConfigureAwait(false);
+                NfsV40TestClient four = await NfsV40TestClient.StartAsync(mb.Client, "four-b", "open", ct).ConfigureAwait(false);
+                await using NfsLockClient la = await s.LocksAsync(0, s.AdminCertificate, ct).ConfigureAwait(false);
+                await using NfsLockClient lb = await s.LocksAsync(1, s.EditorCertificate, ct).ConfigureAwait(false);
+                byte[] text = Encoding.UTF8.GetBytes("0123456789");
+                NfsTestMount[] mounts = new NfsTestMount[] { ma, mb };
+
+                await GrantedAsync(lb, s.Handle, "host-b", 0, 5, "a lock while it can be written", ct).ConfigureAwait(false);
+                await ChangeAsync("{\"readOnly\":true}").ConfigureAwait(false);
+                foreach (NfsTestMount m in mounts)
+                {
+                    await WardenNfsFixture.EventuallyAsync(async () => (await m.WriteAsync("k", 0, text, OpenNfsWriteStability.FileSync, ct).ConfigureAwait(false)).Status == OpenNfsV3Status.AccessDenied, "an administrator writes no more", ct).ConfigureAwait(false);
+                    Check.Equal(OpenNfsV3Status.AccessDenied, (await m.CreateFileAsync("new.txt", ct).ConfigureAwait(false)).Status, "nor creates");
+                    Check.Equal(OpenNfsV3Status.AccessDenied, (await m.RemoveAsync("k", ct).ConfigureAwait(false)).Status, "nor removes");
+                    Check.Equal(OpenNfsV3Status.AccessDenied, (await m.RenameAsync("k", "k2", ct).ConfigureAwait(false)).Status, "nor renames");
+                    Check.Equal("0123456789", Encoding.UTF8.GetString((await m.ReadAllAsync("k", ct).ConfigureAwait(false)).Data!), "but reads");
+                }
+
+                Check.True((await four.OpenAsync("made4.txt", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct, true).ConfigureAwait(false)).Status != OpenNfsV40Status.Ok, "nor creates over NFSv4");
+                await s.Warden(1).Nfs!.Locks.CheckAsync(ct).ConfigureAwait(false);
+                await ChangeAsync("{\"readOnly\":false}").ConfigureAwait(false);
+                foreach (NfsTestMount m in mounts)
+                    await WardenNfsFixture.EventuallyAsync(async () => (await m.WriteAsync("k", 0, text, OpenNfsWriteStability.FileSync, ct).ConfigureAwait(false)).Status == OpenNfsV3Status.Ok, "written again", ct).ConfigureAwait(false);
+                await GrantedAsync(la, s.Handle, "host-a", 0, 5, "another client locks what was released", ct).ConfigureAwait(false);
+
+                await ChangeAsync("{\"nfs\":false}").ConfigureAwait(false);
+                foreach (NfsTestMount m in mounts)
+                    await WardenNfsFixture.EventuallyAsync(async () => (await m.ReadAllAsync("k", ct).ConfigureAwait(false)).Status == OpenNfsV3Status.AccessDenied, "a withdrawn container is not read", ct).ConfigureAwait(false);
+                bool opened = false;
+                try
+                {
+                    opened = (await four.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false)).Status == OpenNfsV40Status.Ok;
+                }
+                catch (OpenNfsClientProtocolException ex) when (ex.InnerException?.Message.Contains("SYSTEM_ERR", StringComparison.Ordinal) == true)
+                {
+                    // OpenNFS 0.4.0 answers an NFSv4.0 OPEN whose look at the folder is refused with an RPC error, not NFS4ERR_ACCESS.
+                }
+
+                Check.False(opened, "nor opened over NFSv4");
+                for (int i = 0; i < 2; i++)
+                {
+                    int port = s.Warden(i).Nfs!.Port;
+                    int mountPort = s.Warden(i).Nfs!.MountPort;
+                    await WardenNfsFixture.EventuallyAsync(async () => !(await NfsTestMount.ListExportsAsync(WardenNfsFixture.Host, port, mountPort, WardenNfsFixture.Tls(s.AdminCertificate), ct).ConfigureAwait(false)).Contains("/open"), "it is on no export list", ct).ConfigureAwait(false);
+                    Check.True(await NfsTestMount.TryMountAsync(WardenNfsFixture.Host, port, mountPort, "/open", WardenNfsFixture.Tls(s.AdminCertificate), ct).ConfigureAwait(false) != OpenNfsMountV3Status.Ok, "and cannot be mounted");
+                }
+
+                await using (SmbTestClient smb = await s.SmbAsync(1, ct).ConfigureAwait(false)) Check.Equal("0123456789", Encoding.UTF8.GetString(await smb.Share.Files.ReadAllBytesAsync("k", ct).ConfigureAwait(false)), "SMB reads it");
+
+                await ChangeAsync("{\"nfs\":true}").ConfigureAwait(false);
+                foreach (NfsTestMount m in mounts)
+                    await WardenNfsFixture.EventuallyAsync(async () => (await m.ReadAllAsync("k", ct).ConfigureAwait(false)).Status == OpenNfsV3Status.Ok, "offered again, the mounted clients go on", ct).ConfigureAwait(false);
+            }
         }
 
         private static async Task TwoWardensAsync(CancellationToken ct)

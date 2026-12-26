@@ -142,6 +142,18 @@ namespace PepperX.Warden.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<bool> ChangeFileAccessAsync(string tenantId, string id, bool? nfs, bool? smb, bool? readOnly, CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(tenantId);
+            ArgumentException.ThrowIfNullOrEmpty(id);
+            List<SqlStatement> batch = new List<SqlStatement>();
+            // First: the count is of the last statement.
+            batch.Add(PostgresqlAuthzVersionQueries.IncrementStatement(tenantId));
+            batch.Add(new SqlStatement(PostgresqlFrontendContainerQueries.ChangeFileAccess).With("tenantguid", tenantId).With("guid", id).With("nfs", nfs).With("smb", smb).With("readonly", readOnly).With("now", DateTime.UtcNow));
+            return await TouchedAsync(batch, token).ConfigureAwait(false) > 0;
+        }
+
+        /// <inheritdoc />
         public async Task<bool> ChangeBackendNameAsync(string tenantId, string id, string backendName, CancellationToken token = default)
         {
             ArgumentException.ThrowIfNullOrEmpty(tenantId);

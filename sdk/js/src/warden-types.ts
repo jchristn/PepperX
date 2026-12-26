@@ -194,6 +194,7 @@ export type WardenAuditEventType =
   | 'posixIdsChanged'
   | 'smbPasswordSet'
   | 'smbPasswordRemoved'
+  | 'containerFileAccessUpdated'
   | (string & {});
 
 // ------------------------------------------------------------------------------------- paging
@@ -644,6 +645,16 @@ export interface WardenEffectivePermissions {
   permissions: WardenPermissionSummary[];
 }
 
+/** How NFS and SMB clients may use a container. It only takes away: tenant settings and roles still decide. */
+export interface WardenContainerFileAccess {
+  /** Offered over NFS. Default true. */
+  nfs: boolean;
+  /** Offered over SMB. Default true. */
+  smb: boolean;
+  /** Every NFS and SMB client may only read, administrators included. Default false. */
+  readOnly: boolean;
+}
+
 /** A container in Warden's frontend registry. */
 export interface WardenContainer {
   id: string;
@@ -653,6 +664,8 @@ export interface WardenContainer {
   createdBy?: string | null;
   state: WardenContainerState;
   respIndex?: number | null;
+  /** Absent from a Warden that does not know the setting. */
+  fileAccess?: WardenContainerFileAccess;
   active: boolean;
   createdUtc: Date;
   lastUpdateUtc: Date;
@@ -722,7 +735,7 @@ export interface WardenSmbTenantSettings {
   password: boolean;
   /** A Kerberos ticket. A Warden whose `system.smbKerberosAvailable` is false refuses to turn it on. */
   kerberos: boolean;
-  /** Default `required`. */
+  /** Default `preferred`. */
   encryption: WardenSmbEncryption;
 }
 
@@ -757,6 +770,45 @@ export interface WardenTenantFileProtocols {
   system?: WardenFileProtocolLimits | null;
   createdUtc: Date;
   lastUpdateUtc: Date;
+}
+
+/** How a tenant's clients connect over NFS: the settings in force. */
+export interface WardenNfsConnect {
+  /** Whether the tenant offers NFS with a method the system allows. */
+  enabled: boolean;
+  /** Whether Warden's NFS listener is on. While it is off nobody can connect. */
+  listening: boolean;
+  tls: WardenFileAuthMode;
+  kerberos: WardenFileAuthMode;
+  /** The flavors a client may mount with, weakest first; empty when Kerberos is off. */
+  kerberosFlavors: WardenKerberosFlavor[];
+  /** Empty when none are configured: use Warden's own. */
+  hostnames: string[];
+  port: number;
+}
+
+/** How a tenant's clients connect over SMB: the settings in force. */
+export interface WardenSmbConnect {
+  /** Whether the tenant offers SMB with a method the system allows. */
+  enabled: boolean;
+  /** Whether Warden's SMB listener is on. While it is off nobody can connect. */
+  listening: boolean;
+  accessKey: boolean;
+  password: boolean;
+  kerberos: boolean;
+  encryption: WardenSmbEncryption;
+  /** Empty when none are configured: use Warden's own. */
+  hostnames: string[];
+  port: number;
+  /** The lowest SMB dialect accepted, for example `2.0.2`. */
+  minDialect: string;
+}
+
+/** What anyone of a tenant needs to connect (`GET /v1.0/tenants/{tenantId}/file-protocols/connect`). */
+export interface WardenFileProtocolsConnect {
+  tenantId: string;
+  nfs: WardenNfsConnect;
+  smb: WardenSmbConnect;
 }
 
 /** A change to a tenant's NFS settings: fields left unset keep their values. */

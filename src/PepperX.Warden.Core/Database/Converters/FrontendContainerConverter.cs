@@ -27,6 +27,9 @@ namespace PepperX.Warden.Core.Database.Converters
             obj.CreatedBy = RowReader.GetString(row, "createdbyguid");
             obj.State = Enum.Parse<ContainerStateEnum>(RowReader.GetRequiredString(row, "state"), true);
             obj.Active = RowReader.GetBoolean(row, "active");
+            obj.FileAccess.Nfs = RowReader.GetBoolean(row, "filenfs");
+            obj.FileAccess.Smb = RowReader.GetBoolean(row, "filesmb");
+            obj.FileAccess.ReadOnly = RowReader.GetBoolean(row, "filereadonly");
             obj.CreatedUtc = RowReader.GetDateTime(row, "createdutc");
             obj.LastUpdateUtc = RowReader.GetDateTime(row, "lastupdateutc");
             return obj;
@@ -50,6 +53,9 @@ namespace PepperX.Warden.Core.Database.Converters
                 .With("createdbyguid", obj.CreatedBy)
                 .With("state", obj.State)
                 .With("active", obj.Active)
+                .With("filenfs", obj.FileAccess.Nfs)
+                .With("filesmb", obj.FileAccess.Smb)
+                .With("filereadonly", obj.FileAccess.ReadOnly)
                 .With("createdutc", obj.CreatedUtc)
                 .With("lastupdateutc", obj.LastUpdateUtc);
         }

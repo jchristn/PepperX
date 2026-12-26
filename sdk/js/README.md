@@ -1213,8 +1213,8 @@ await acme.users.read('usr_missing');                      // null when missing 
 
 The tenant scope has `users`, `credentials`, `sessions`, `roles` (with `builtIn()` and `clone()`),
 `permissions`, `rolePermissionMaps`, `userRoleAssignments`, `userRoleMaps`,
-`credentialScopeAssignments`, `audit`, `containers` (with `adopt`, `release`, and
-`setRespIndex`), `protectionPolicies`, `fileProtocols`, and `kerberosRealms` (see
+`credentialScopeAssignments`, `audit`, `containers` (with `adopt`, `release`,
+`setRespIndex`, and `setFileAccess`), `protectionPolicies`, `fileProtocols`, and `kerberosRealms` (see
 [NFS file protocols](#nfs-file-protocols)). The client also has `containerFindings()`, `getSettings()`, `updateSettings()`, and
 `restart()`. Controller status and drain (`/v1.0/proxy/...`) are not wrapped yet; call them over HTTP as
 `docs/WARDEN_REST_API.md` shows.
@@ -1353,6 +1353,19 @@ await acme.users.removeSmbPassword(user.id);
 The SMB password is never returned; `smbPasswordSetUtc` on the user says when it was set. Changing or removing it ends the
 SMB sessions made with it. `updateFilesSettings({ allowedSmbMethods })` limits what tenants may turn on. Audit records use
 the `smb` protocol and the `ntlmAccessKey` and `ntlmSmbPassword` auth schemes.
+
+### Containers over NFS and SMB
+
+Every container is offered over the file protocols its tenant offers. `containers.setFileAccess` withdraws one from NFS or SMB, or lets every
+NFS and SMB client only read it, administrators included; clients that are connected follow. It never grants anything, and
+REST and S3 are not affected. It needs Update on the container and is audited as `containerFileAccessUpdated`. `fileProtocols.getConnect` returns what
+connecting needs (the methods in force, host names, ports, encryption) to anyone of the tenant.
+
+```ts
+const media = await acme.containers.setFileAccess(containerId, { smb: false, readOnly: true });   // nfs keeps its value
+const connect = await acme.fileProtocols.getConnect();
+console.log(media.fileAccess?.smb, connect.nfs.enabled, connect.nfs.port);
+```
 
 ### Open files and locks through Warden
 

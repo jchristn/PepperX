@@ -29,7 +29,18 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
                 new SchemaMigration(4, "Snapshot ownership, and backup ownership with the container's names (S10)", Version4()),
                 new SchemaMigration(5, "File protocols through Warden: tenant file-protocol settings, client certificates, Kerberos realms and principal maps, POSIX ids (FP9)", Version5()),
                 new SchemaMigration(6, "SMB through Warden: tenant SMB settings and SMB passwords of users (FP10)", Version6()),
-                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7())
+                new SchemaMigration(7, "Names of Warden's NFS servers on the nodes, with their secrets (FP9.8)", Version7()),
+                new SchemaMigration(8, "Whether NFS and SMB clients may use a container (FP29.2)", Version8())
+            };
+        }
+
+        private static List<string> Version8()
+        {
+            return new List<string>
+            {
+                "IF COL_LENGTH(N'containers', N'filenfs') IS NULL ALTER TABLE containers ADD filenfs BIT NOT NULL DEFAULT 1",
+                "IF COL_LENGTH(N'containers', N'filesmb') IS NULL ALTER TABLE containers ADD filesmb BIT NOT NULL DEFAULT 1",
+                "IF COL_LENGTH(N'containers', N'filereadonly') IS NULL ALTER TABLE containers ADD filereadonly BIT NOT NULL DEFAULT 0"
             };
         }
 

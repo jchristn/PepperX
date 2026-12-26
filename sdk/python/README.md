@@ -1449,6 +1449,19 @@ acme.users.remove_smb_password(user.id)
 The SMB password is never returned; `smb_password_set_utc` on the user says when it was set. Changing or removing it ends
 the SMB sessions made with it. `WardenFilesSettings.allowed_smb_methods` limits what tenants may turn on.
 
+### Containers over NFS and SMB
+
+Every container is offered over the file protocols its tenant offers. `containers.set_file_access` withdraws one from NFS or SMB, or lets every
+NFS and SMB client only read it, administrators included; clients that are connected follow. It never grants anything, and
+REST and S3 are not affected. It needs Update on the container and is audited as `WardenAuditEventType.CONTAINER_FILE_ACCESS_UPDATED`. `file_protocols.get_connect` returns what
+connecting needs (the methods in force, host names, ports, encryption) to anyone of the tenant.
+
+```python
+media = acme.containers.set_file_access(container_id, smb=False, read_only=True)   # nfs keeps its value
+connect = acme.file_protocols.get_connect()
+print(media.file_access.smb, connect.nfs.enabled, connect.nfs.port)
+```
+
 ### Open files and locks through Warden
 
 `acme.file_protocols.holds` lists and releases what NFS and SMB clients hold in the tenant's containers, by their names in

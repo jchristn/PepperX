@@ -294,17 +294,18 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             OperationScope scope = OperationScopeMap.ClassifySmb(operation);
             string key = PermitKey(scope, container);
             int epoch = _Frontend.Epoch;
-            if (session.CheckedEpoch == epoch && session.Permits.TryGetValue(key, out long until) && until > Environment.TickCount64) return;
+            string? refusal = await RefusalAsync(session, scope, container, token).ConfigureAwait(false);
+            if (refusal == null && session.CheckedEpoch == epoch && session.Permits.TryGetValue(key, out long until) && until > Environment.TickCount64) return;
             RequestContext context = NewContext(operation, container.Name);
             context.TenantId = session.TenantId;
             context.Authentication = session.Authentication;
             long started = Stopwatch.GetTimestamp();
-            AuthorizationDecision decision = await _Frontend.Authorization.AuthorizeAsync(context, scope, container.Id, token).ConfigureAwait(false);
+            AuthorizationDecision decision = await _Frontend.Authorization.AuthorizeAsync(context, scope, container.Id, token, refusal).ConfigureAwait(false);
             WardenFileCall.Stage(ProtocolEnum.Smb, RequestStageEnum.Authorize, started);
             if (!decision.IsPermitted)
             {
                 Interlocked.Increment(ref _Denials);
-                throw Denied(session.Display + " may not " + operation + " in container '" + container.Name + "'" + (decision.IsThrottled ? " (too many refused requests)" : String.Empty) + ".");
+                throw Denied(session.Display + " may not " + operation + " in container '" + container.Name + "'" + (decision.IsThrottled ? " (too many refused requests)" : refusal != null ? ": " + refusal : String.Empty) + ".");
             }
 
             Permit(session, key, epoch);
@@ -322,8 +323,9 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         {
             if (session.Ended != null) return false;
             RequestContext context = new RequestContext { TenantId = session.TenantId, Authentication = session.Authentication };
-            if (context.IsAdmin || context.IsTenantAdmin) return true;
             OperationScope scope = OperationScopeMap.ClassifySmb(operation);
+            if (await RefusalAsync(session, scope, container, token).ConfigureAwait(false) != null) return false;
+            if (context.IsAdmin || context.IsTenantAdmin) return true;
             int epoch = _Frontend.Epoch;
             if (session.CheckedEpoch == epoch && session.Permits.TryGetValue(PermitKey(scope, container), out long until) && until > Environment.TickCount64) return true;
             AuthorizationDecision decision = await _Frontend.Authorization.EvaluateAsync(session.TenantId, session.Authentication.PrincipalType ?? PrincipalTypeEnum.Credential, session.Authentication.PrincipalId ?? String.Empty, scope.ResourceType, scope.OperationType, container.Id, scope.IsAdminClass, token).ConfigureAwait(false);
@@ -480,6 +482,13 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private FrontendContainer? ContainerOf(string containerId)
         {
             lock (_SignInLock) return _Containers.TryGetValue(containerId, out FrontendContainer? container) ? container : null;
+        }
+
+        // What the container's own file access says now: a share and an open keep the container as it was when they began.
+        private async Task<string?> RefusalAsync(WardenSmbSession session, OperationScope scope, FrontendContainer container, CancellationToken token)
+        {
+            FrontendContainer? now = await _Frontend.ContainerAsync(session.TenantId, container.Id, token).ConfigureAwait(false);
+            return now == null ? "the container was deleted or disabled" : now.FileAccess.Refusal(ProtocolEnum.Smb, scope.OperationType);
         }
 
         private static string? PolicyRefusal(SmbTenantSettings settings, SmbAuthMethodEnum method)

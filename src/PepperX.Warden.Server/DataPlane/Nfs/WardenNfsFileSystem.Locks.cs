@@ -15,6 +15,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     public sealed partial class WardenNfsFileSystem : INfsLocking
     {
         private const int _NfsV4 = 4;
+        private const string _Unlock = "LOCKU";
 
         /// <summary>
         /// Authorize a lock call: taking a lock, shared or exclusive, can hold up writers, so LOCK is <c>Object:Update</c>;
@@ -67,7 +68,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                     return "LOCKT";
                 case NfsLockOperation.Unlock:
                 case NfsLockOperation.Cancel:
-                    return "LOCKU";
+                    return _Unlock;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(operation), operation, "Unknown lock operation.");
             }

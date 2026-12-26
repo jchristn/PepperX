@@ -107,9 +107,11 @@ namespace PepperX.Warden.Core.Services
         /// <param name="resourceId">Target resource ID (a frontend container ID for container resources; the target
         /// user or credential ID for self-access routes), or null for tenant-level operations.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="refusal">Why the target refuses the operation whoever asks, or null. A caller its permissions allow is
+        /// then denied for this reason.</param>
         /// <returns>The decision. Never null.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="scope"/> is null.</exception>
-        public async Task<AuthorizationDecision> AuthorizeAsync(RequestContext context, OperationScope scope, string? resourceId, CancellationToken token = default)
+        public async Task<AuthorizationDecision> AuthorizeAsync(RequestContext context, OperationScope scope, string? resourceId, CancellationToken token = default, string? refusal = null)
         {
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(scope);
@@ -131,6 +133,7 @@ namespace PepperX.Warden.Core.Services
             }
 
             AuthorizationDecision decision = await DecideAsync(context, scope, resourceId, token).ConfigureAwait(false);
+            if (refusal != null && decision.IsPermitted) decision = AuthorizationDecision.Deny(AuthorizationResultEnum.DeniedExplicit, refusal);
             context.Authorization.Result = decision.Result;
             context.Authorization.Bypass = decision.Bypass;
             context.Authorization.MatchedPermissions = new List<string>(decision.MatchedPermissions);

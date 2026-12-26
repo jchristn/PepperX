@@ -306,6 +306,8 @@ namespace Test.Shared.Suites.Warden
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Delete, "/v1.0/tenants/" + s.B.Id + "/users/" + s.AdminBUserId + "/sessions", null, "revoke B's sessions", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/audit", null, "read B's audit", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/containers", null, "list B's containers", ct).ConfigureAwait(false);
+                await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/file-protocols/connect", null, "read how B's clients connect", ct).ConfigureAwait(false);
+                await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/tenants/" + s.B.Id + "/containers/" + s.Secret.Id + "/file-access", "{\"nfs\":true}", "offer B's container over NFS", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/tenants/" + s.B.Id + "/protection-policies", null, "list B's protection policies", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Get, "/v1.0/protection-policies/pol_default/publication", null, "read who may choose a policy", ct).ConfigureAwait(false);
                 await ManagementAttemptAsync(s, s.AdminA, HttpMethod.Put, "/v1.0/protection-policies/pol_default/publication", "{\"Scope\":\"All\"}", "publish a policy", ct).ConfigureAwait(false);
@@ -379,6 +381,8 @@ namespace Test.Shared.Suites.Warden
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/containers/open/protection", "{\"PolicyId\":null}", "viewer changes a container's protection", ct).ConfigureAwait(false);
             await RestAttemptAsync(s, s.ViewerA, HttpMethod.Post, "/v1.0/backups", "{\"Name\":\"v\",\"Container\":\"open\"}", "viewer backs up a container", ct).ConfigureAwait(false);
             await ManagementAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/tenants/" + s.A.Id + "/users", "{\"FirstName\":\"V\",\"LastName\":\"W\",\"Email\":\"vw@a.example\",\"Password\":\"correct horse battery\"}", "viewer creates a user", ct).ConfigureAwait(false);
+            await ManagementAttemptAsync(s, s.ViewerA, HttpMethod.Put, "/v1.0/tenants/" + s.A.Id + "/containers/" + s.Open.Id + "/file-access", "{\"readOnly\":false}", "viewer changes a container's file access", ct).ConfigureAwait(false);
+            await ManagementAttemptAsync(s, s.EditorA, HttpMethod.Put, "/v1.0/tenants/" + s.A.Id + "/containers/" + s.Open.Id + "/file-access", "{\"readOnly\":false}", "editor changes a container's file access", ct).ConfigureAwait(false);
         }
 
         private static async Task S3Async(CancellationToken ct)

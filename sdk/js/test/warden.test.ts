@@ -148,6 +148,7 @@ describe('Warden collections', () => {
     await t.containers.adopt('backend-1', 'photos');
     await t.containers.release('con_1');
     await t.containers.setRespIndex('con_1', 3);
+    await t.containers.setFileAccess('con_1', { smb: false, readOnly: undefined });
     await client.audit.deleteMatching({ eventTypes: ['authFailure'] });
     await client.audit.prune(new Date('2026-01-01T00:00:00Z'));
     await client.requestHistory.summary(5, new Date('2026-12-09T00:00:00Z'), '2026-12-10T00:00:00Z', { statusCode: 200 });
@@ -184,6 +185,7 @@ describe('Warden collections', () => {
       'POST /v1.0/tenants/ten_1/containers/adopt',
       'POST /v1.0/tenants/ten_1/containers/con_1/release',
       'PUT /v1.0/tenants/ten_1/containers/con_1/resp-index',
+      'PUT /v1.0/tenants/ten_1/containers/con_1/file-access',
       'POST /v1.0/audit/delete',
       'POST /v1.0/audit/prune',
       'GET /v1.0/api/request-history/summary?statusCode=200&bucketMinutes=5&fromUtc=2026-12-09T00%3A00%3A00.000Z&toUtc=2026-12-10T00%3A00%3A00Z',
@@ -199,6 +201,7 @@ describe('Warden collections', () => {
     expect(body('/v1.0/admins/enumerate')).toEqual({ maxResults: 3 });
     expect(body('/v1.0/tenants/ten_1/containers/adopt')).toEqual({ backendName: 'backend-1', name: 'photos' });
     expect(body('/v1.0/tenants/ten_1/containers/con_1/resp-index')).toEqual({ index: 3 });
+    expect(body('/v1.0/tenants/ten_1/containers/con_1/file-access')).toEqual({ smb: false });
     expect(body('/v1.0/audit/delete')).toEqual({ eventTypes: ['authFailure'] });
     expect(body('/v1.0/audit/prune')).toEqual({ olderThanUtc: '2026-01-01T00:00:00.000Z' });
   });
@@ -444,6 +447,19 @@ describe('Warden file protocols (FP9)', () => {
     expect(f.requests[3].body).toEqual({ smb: { password: true, encryption: 'preferred' } });
   });
 
+  it('reads what connecting needs, and a container\'s file access', async () => {
+    const connect = {
+      tenantId: 'ten_1',
+      nfs: { enabled: true, listening: true, tls: 'required', kerberos: 'off', kerberosFlavors: [], hostnames: ['nfs.example'], port: 2049 },
+      smb: { enabled: true, listening: true, accessKey: true, password: false, kerberos: false, encryption: 'preferred', hostnames: [], port: 445, minDialect: '2.0.2' },
+    };
+    const f = fake((r) => json(200, r.url.pathname.endsWith('/connect') ? connect : { id: 'con_1', name: 'media', fileAccess: { nfs: true, smb: false, readOnly: true } }));
+    const scope = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch }).tenant('ten_1');
+    expect(await scope.fileProtocols.getConnect()).toEqual(connect);
+    expect(routes(f)).toEqual(['GET /v1.0/tenants/ten_1/file-protocols/connect']);
+    expect((await scope.containers.read('con_1'))?.fileAccess).toEqual({ nfs: true, smb: false, readOnly: true });
+  });
+
   it('sets and removes a user\'s SMB password', async () => {
     const f = fake((r) => (r.method === 'DELETE' ? new Response(null, { status: 204 }) : json(200, { id: 'usr 1', tenantId: 'ten_1', email: 'a@x.test', smbPasswordSetUtc: '2026-12-02T00:00:00Z' })));
     const client = new WardenManagementClient(BASE, { apiKey: 'k', fetch: f.fetch });
@@ -666,7 +682,7 @@ describe('Warden file protocols (FP9)', () => {
     expect(records.objects[0].protocol).toBe('nfs');
     expect(records.objects[0].authScheme).toBe('clientCertificate');
     expect(f.requests[0].body).toEqual({ eventTypes: events, protocol: 'nfs' });
-    const smb: WardenAuditEventType[] = ['smbPasswordSet', 'smbPasswordRemoved'];
+    const smb: WardenAuditEventType[] = ['smbPasswordSet', 'smbPasswordRemoved', 'containerFileAccessUpdated'];
     await client.tenant('ten_1').audit.enumerate({ eventTypes: smb, protocol: 'smb' });
     expect(f.requests[1].body).toEqual({ eventTypes: smb, protocol: 'smb' });
   });

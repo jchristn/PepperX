@@ -47,6 +47,11 @@ namespace PepperX.Warden.Core.Models
         public bool Active { get; set; } = true;
 
         /// <summary>
+        /// How NFS and SMB clients may use the container. Never null.
+        /// </summary>
+        public ContainerFileAccess FileAccess { get; set; } = new ContainerFileAccess();
+
+        /// <summary>
         /// Creation time (UTC).
         /// </summary>
         public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;

@@ -102,9 +102,21 @@ All notable changes to PepperX are documented here. The format follows
 - **Warden schema migration 6 (SMB) adds columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL Server: the tenant SMB
   settings on `tenantfileprotocols`, and the SMB password hash (encrypted) and when it was set on `users`. Every tenant starts
   with SMB off.
+- **Warden schema migration 8 (file access of containers) adds three columns to `containers` and moves no data**, in SQLite, MySQL,
+  PostgreSQL, and SQL Server. Every container is offered over the file protocols its tenant offers, as before.
 
 ### Added
 
+- **Which containers Warden offers over NFS and SMB** (FP29.2). An administrator of the tenant or of a container can withdraw it from
+  NFS or SMB, or let every NFS and SMB client only read it: `PUT /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/file-access`, the
+  `fileAccess` of a container, the SDKs, Postman, and the container's details in the dashboard. Connected clients of every Warden follow
+  within seconds and go on when it is offered again. It never grants anything and does not affect REST or S3. Audited as
+  `ContainerFileAccessUpdated`.
+- **Identical denials share a row on Warden's Audit page** (FP29.3): the same refusal of the same caller within 10 seconds shows once with a
+  count and a button that shows each. Every record is still stored and listed by the API, and the pages count records.
+- **How to connect over NFS and SMB, for everyone in a tenant** (FP29.4): `GET /v1.0/tenants/{tenantGuid}/file-protocols/connect` answers
+  the methods in force, host names, ports, and SMB encryption to any signed-in principal of the tenant, and nothing administrative. The
+  dashboard's Connect and How to connect show only what the tenant accepts, to viewers too.
 - **SMB on a node accepts any user name and password by default.** `Smb.AllowGuest` is true and a share's `GuestAccess` is `ReadWrite` unless
   set otherwise; these sessions are neither signed nor encrypted. A name that has an account needs its password. Set `Smb.AllowGuest` to
   false to accept accounts only. Warden is unchanged: it never accepts guests.

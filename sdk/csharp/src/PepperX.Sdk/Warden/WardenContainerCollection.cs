@@ -8,7 +8,7 @@ namespace PepperX.Sdk.Warden
     /// <summary>
     /// A tenant's frontend containers in Warden's registry (<c>/v1.0/tenants/{tenantGuid}/containers</c>). Containers are
     /// created and deleted through the data plane; here they are listed, read, adopted from an existing backend
-    /// container, released, and given a RESP database index. Thread-safe.
+    /// container, released, given a RESP database index, and offered to NFS and SMB clients or withdrawn. Thread-safe.
     /// </summary>
     public sealed class WardenContainerCollection : WardenPagedCollection<WardenContainer, WardenEnumerationQuery>
     {
@@ -81,6 +81,22 @@ namespace PepperX.Sdk.Warden
             if (index < 0) throw new ArgumentOutOfRangeException(nameof(index));
             WardenRespIndexRequest body = new WardenRespIndexRequest { Index = index };
             return Transport.SendAsync<WardenContainer>(HttpMethod.Put, ItemPath(containerId) + "/resp-index", body, token);
+        }
+
+        /// <summary>
+        /// Offer the container to NFS and SMB clients, withdraw it, or let them only read. Connected clients follow. Needs
+        /// Update on the container, which tenant administrators and the container's administrators have.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="request">The fields to change; those left null keep their values.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The updated registry entry.</returns>
+        /// <exception cref="ArgumentNullException">An argument is null or empty.</exception>
+        /// <exception cref="WardenException">The server refused the request; with 400 when no field is set.</exception>
+        public Task<WardenContainer> SetFileAccessAsync(string containerId, WardenContainerFileAccessRequest request, CancellationToken token = default)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return Transport.SendAsync<WardenContainer>(HttpMethod.Put, ItemPath(containerId) + "/file-access", request, token);
         }
 
         #endregion

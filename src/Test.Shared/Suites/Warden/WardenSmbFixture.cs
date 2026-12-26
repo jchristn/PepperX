@@ -232,23 +232,27 @@ namespace Test.Shared.Suites.Warden
         public static async Task BecomesRefusedAsync(Func<Task> action, NtStatus expected, string what, CancellationToken token)
         {
             // Less than the 30 seconds after which a session is checked anyway: the change itself must reach it.
+            string last = "it succeeded";
             bool refused = await TestWait.UntilAsync(async () =>
             {
                 try
                 {
                     await action().ConfigureAwait(false);
+                    last = "it succeeded";
                     return false;
                 }
                 catch (OpenCifsStatusException ex)
                 {
+                    last = ex.Status.ToString();
                     return ex.Status == expected;
                 }
                 catch (OpenCifsClientException ex)
                 {
+                    last = ex.Message;
                     return ex.ToString().Contains(expected.ToString(), StringComparison.OrdinalIgnoreCase);
                 }
             }, token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
-            Check.True(refused, what);
+            Check.True(refused, what + ": " + last);
         }
 
         /// <inheritdoc />

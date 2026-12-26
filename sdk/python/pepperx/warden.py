@@ -63,6 +63,7 @@ from .warden_models import (
     WardenFileHoldQuery,
     WardenFileHoldReleaseRequest,
     WardenFileHoldReleaseResult,
+    WardenFileProtocolsConnect,
     WardenFilesSettings,
     WardenHealth,
     WardenKerberosPrincipalMap,
@@ -354,6 +355,17 @@ def _get_file_protocols(tenant_id: str) -> _Call[WardenTenantFileProtocols]:
     return _Call("GET", _file_protocols_path(tenant_id), _record(WardenTenantFileProtocols.from_wire))
 
 
+def _get_file_protocols_connect(tenant_id: str) -> _Call[WardenFileProtocolsConnect]:
+    path = _file_protocols_path(tenant_id) + "/connect"
+    return _Call("GET", path, _record(WardenFileProtocolsConnect.from_wire))
+
+
+def _set_file_access(path: str, nfs: bool | None, smb: bool | None, read_only: bool | None) -> _Call[WardenContainer]:
+    fields = {"nfs": nfs, "smb": smb, "readOnly": read_only}
+    body = {name: value for name, value in fields.items() if value is not None}
+    return _Call("PUT", path, _record(WardenContainer.from_wire), body=body)
+
+
 def _update_file_protocols(
     tenant_id: str, request: WardenTenantFileProtocolsRequest
 ) -> _Call[WardenTenantFileProtocols]:
@@ -569,6 +581,14 @@ class WardenContainerCollection(WardenReadCollection[WardenContainer, WardenEnum
         path = self._ops.item(container_id, "/resp-index")
         return self._client._run(_Call("PUT", path, _record(WardenContainer.from_wire), body={"index": index}))
 
+    def set_file_access(
+        self, container_id: str, *, nfs: bool | None = None, smb: bool | None = None, read_only: bool | None = None
+    ) -> WardenContainer:
+        """Offer a container to NFS and SMB clients, withdraw it, or let them only read. Fields left None keep their
+        values; at least one is needed. Connected clients follow. Needs Update on the container."""
+        path = self._ops.item(container_id, "/file-access")
+        return self._client._run(_set_file_access(path, nfs, smb, read_only))
+
 
 class WardenAuditCollection(WardenReadCollection[WardenAuditRecord, WardenAuditQuery]):
     """Audit records, system-wide (``client.audit``) or for one tenant (``client.tenant(t).audit``)."""
@@ -677,6 +697,11 @@ class WardenFileProtocols:
     def get(self) -> WardenTenantFileProtocols:
         """The tenant's settings and what the system allows."""
         return self._client._run(_get_file_protocols(self._tenant_id))
+
+    def get_connect(self) -> WardenFileProtocolsConnect:
+        """What connecting needs: the methods in force, host names, ports, and SMB encryption. Any principal of the
+        tenant may read it, whatever its roles."""
+        return self._client._run(_get_file_protocols_connect(self._tenant_id))
 
     def update(self, request: WardenTenantFileProtocolsRequest) -> WardenTenantFileProtocols:
         """Change the tenant's settings; fields left None keep their values. A refused combination (NFS on with
@@ -1152,6 +1177,13 @@ class AsyncWardenContainerCollection(AsyncWardenReadCollection[WardenContainer, 
         path = self._ops.item(container_id, "/resp-index")
         return await self._client._run(_Call("PUT", path, _record(WardenContainer.from_wire), body={"index": index}))
 
+    async def set_file_access(
+        self, container_id: str, *, nfs: bool | None = None, smb: bool | None = None, read_only: bool | None = None
+    ) -> WardenContainer:
+        """Offer a container to NFS and SMB clients, withdraw it, or let them only read."""
+        path = self._ops.item(container_id, "/file-access")
+        return await self._client._run(_set_file_access(path, nfs, smb, read_only))
+
 
 class AsyncWardenAuditCollection(AsyncWardenReadCollection[WardenAuditRecord, WardenAuditQuery]):
     """Audit records, system-wide or for one tenant (asynchronous)."""
@@ -1251,6 +1283,10 @@ class AsyncWardenFileProtocols:
     async def get(self) -> WardenTenantFileProtocols:
         """The tenant's settings and what the system allows."""
         return await self._client._run(_get_file_protocols(self._tenant_id))
+
+    async def get_connect(self) -> WardenFileProtocolsConnect:
+        """What connecting needs. Any principal of the tenant may read it."""
+        return await self._client._run(_get_file_protocols_connect(self._tenant_id))
 
     async def update(self, request: WardenTenantFileProtocolsRequest) -> WardenTenantFileProtocols:
         """Change the tenant's settings; fields left None keep their values."""

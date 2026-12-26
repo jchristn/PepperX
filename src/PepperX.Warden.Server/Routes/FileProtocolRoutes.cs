@@ -10,6 +10,7 @@ namespace PepperX.Warden.Server.Routes
     using PepperX.Warden.Core.Enums;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Requests;
+    using PepperX.Warden.Core.Responses;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using WatsonWebserver;
@@ -57,7 +58,8 @@ namespace PepperX.Warden.Server.Routes
         {
             const string path = "/v1.0/tenants/{tenantGuid}/file-protocols";
             _Api.Get(server, path, r => _Api.HandleAsync(r, c => ReadAsync(r)), o => ManagementOpenApi.Read(ManagementOpenApi.Tenant(o), _Tag, "The tenant's file-protocol settings and the system's limits (system). Everything is off until a tenant administrator turns it on. Admin on Tenant.", null, nameof(TenantFileProtocols)));
-            _Api.Put(server, path, r => _Api.HandleAsync(r, c => UpdateAsync(c, r)), o => ManagementOpenApi.Write(ManagementOpenApi.Tenant(o), _Tag, "Change the tenant's file-protocol settings; fields left out keep their values. nfs.enabled needs tls or kerberos Allowed or Required (AUTH_SYS alone is never accepted), and a method can be turned on only when the system allows it (Files.AllowedNfsMethods). smb.enabled needs accessKey or password (Files.AllowedSmbMethods); smb.kerberos cannot be turned on yet, and smb.encryption is Off, Preferred, or Required for SMB 3 and later. Admin on Tenant.", nameof(TenantFileProtocolsRequest), nameof(TenantFileProtocols), 200));
+            _Api.Put(server, path, r => _Api.HandleAsync(r, c => UpdateAsync(c, r)), o => ManagementOpenApi.Write(ManagementOpenApi.Tenant(o), _Tag, "Change the tenant's file-protocol settings; fields left out keep their values. nfs.enabled needs tls or kerberos Allowed or Required (AUTH_SYS alone is never accepted), and a method can be turned on only when the system allows it (Files.AllowedNfsMethods). smb.enabled needs accessKey, password, or kerberos (Files.AllowedSmbMethods), and smb.encryption is Off, Preferred (the default), or Required for SMB 3 and later. Admin on Tenant.", nameof(TenantFileProtocolsRequest), nameof(TenantFileProtocols), 200));
+            _Api.Get(server, path + "/connect", r => _Api.HandleAsync(r, c => ConnectAsync(r)), o => ManagementOpenApi.Read(ManagementOpenApi.Tenant(o), _Tag, "What a client needs to connect: whether NFS and SMB are on for the tenant now, the methods it accepts, encryption, host names, and ports. For anyone who is signed in to the tenant.", null, nameof(FileProtocolsConnect)));
 
             const string holds = path + "/holds";
             _Api.Get(server, holds, r => _Api.HandleAsync(r, c => ListHoldsAsync(r, HoldQuery(r))), o => ManagementOpenApi.Filters(ManagementOpenApi.Read(ManagementOpenApi.Tenant(o), _Tag, "The files NFS and SMB clients have open in the tenant's containers and the byte ranges they have locked, the oldest first. " + _HoldText, null, _HoldList + "EnumerationResult"), _HoldFilters));
@@ -68,6 +70,11 @@ namespace PepperX.Warden.Server.Routes
         private async Task<object> ReadAsync(ApiRequest request)
         {
             return await Service().ReadAsync(ManagementApi.Tenant(request), request.CancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<object> ConnectAsync(ApiRequest request)
+        {
+            return await Service().ConnectAsync(ManagementApi.Tenant(request), request.CancellationToken).ConfigureAwait(false);
         }
 
         private async Task<object> UpdateAsync(RequestContext context, ApiRequest request)
