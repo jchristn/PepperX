@@ -185,6 +185,7 @@
     "anyValue": "任意{{field}}",
     "groupShow": "{{count}} 条相同，逐条显示",
     "groupHide": "{{count}} 条相同，合并为一行",
+    "groupTimes": "{{count}} 次",
     "groupClosed": "此行代表多条记录。请逐条显示后再选择。"
   },
   "form": {

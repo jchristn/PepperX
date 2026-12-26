@@ -185,6 +185,7 @@
     "anyValue": "{{field}} : tous",
     "groupShow": "{{count}} identiques, afficher chacun",
     "groupHide": "{{count}} identiques, afficher une ligne",
+    "groupTimes": "{{count}} fois",
     "groupClosed": "Cette ligne représente plusieurs enregistrements. Affichez-les pour les choisir."
   },
   "form": {

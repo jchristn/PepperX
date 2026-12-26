@@ -185,6 +185,7 @@
     "anyValue": "Any {{field}}",
     "groupShow": "{{count}} identical, show each",
     "groupHide": "{{count}} identical, show one row",
+    "groupTimes": "{{count}} times",
     "groupClosed": "This row stands for several records. Show each to choose them."
   },
   "form": {

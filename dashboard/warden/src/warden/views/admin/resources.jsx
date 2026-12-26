@@ -11,7 +11,7 @@ import React from 'react';
 import { Badge } from '@components/Badges.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { CopyableId } from '@components/CopyButton.jsx';
-import { groupDenials } from '../../auditGroups.js';
+import { denialCount, groupDenials } from '../../auditGroups.js';
 import { enumLabel, enumList, personName } from '../../format.js';
 import SecretDialog from '../../components/SecretDialog.jsx';
 import ClientCertificatesDialog from '../../components/ClientCertificatesDialog.jsx';
@@ -868,6 +868,7 @@ export function auditConfig(allTenants) {
     duplicable: false,
     // FP29.3: identical denials share a row.
     groupRows: groupDenials,
+    groupCount: denialCount,
     groupColumn: 'eventType',
     filterFields: [
       { name: 'eventType', labelKey: 'warden.fields.event', options: AUDIT_EVENTS, enumFamily: 'auditEvent', allKey: 'warden.pages.audit.anyEvent' },

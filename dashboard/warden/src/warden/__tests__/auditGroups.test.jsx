@@ -9,7 +9,7 @@ import '@testing-library/jest-dom/vitest';
 import i18n from '../../i18n/index.js';
 import App from '../../App.jsx';
 import { SESSION_KEY } from '../auth/AuthContext.jsx';
-import { groupDenials } from '../auditGroups.js';
+import { denialCount, groupDenials } from '../auditGroups.js';
 
 const at = (seconds) => new Date(Date.UTC(2026, 11, 26, 12, 0, 0) - seconds * 1000).toISOString();
 const denial = (id, seconds, more = {}) => ({
@@ -21,6 +21,13 @@ const ids = (groups) => groups.map((group) => group.map((record) => record.id));
 describe('groupDenials', () => {
   it('groups what differs only in time and request, up to 10 seconds from the first, whatever is between', () => {
     expect(ids(groupDenials([denial('a', 0), denial('b', 1, { urlPath: '/shop/b.txt' }), denial('c', 2), denial('d', 10), denial('e', 11), denial('f', 12)]))).toEqual([['a', 'c', 'd'], ['b'], ['e', 'f']]);
+  });
+
+  it('takes a record the server folded others into as one of them, with their number', () => {
+    const folded = denial('b', 1, { denialReason: 'Role Viewer (4 times, last at 2026-12-26T12:00:00Z)' });
+    expect(ids(groupDenials([denial('a', 0), folded]))).toEqual([['a', 'b']]);
+    expect([denial('a', 0), folded, denial('c', 0, { denialReason: null })].map(denialCount)).toEqual([1, 4, 1]);
+    expect(groupDenials([denial('a', 0, { denialReason: 'Role Editor' }), folded])).toHaveLength(2);
   });
 
   it('groups in ascending order too', () => {
@@ -51,7 +58,7 @@ describe('Activity > Audit', () => {
   });
 
   it('shows one row with the count, then each record, and deletes no record that is not on screen', async () => {
-    const records = [denial('aud_1', 0), denial('aud_2', 1), denial('aud_3', 2), denial('aud_4', 3, { urlPath: '/shop/b.txt' })];
+    const records = [denial('aud_1', 0), denial('aud_2', 1), denial('aud_3', 2, { denialReason: 'Role Viewer (4 times, last at 2026-12-26T12:00:00Z)' }), denial('aud_4', 3, { urlPath: '/shop/b.txt', denialReason: 'Role Viewer (7 times, last at 2026-12-26T12:00:00Z)' })];
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       const { pathname } = new URL(url);
       if (pathname === '/v1.0/whoami') return reply(200, ADMIN);
@@ -66,17 +73,21 @@ describe('Activity > Audit', () => {
       </MemoryRouter>,
     );
 
-    const show = await screen.findByRole('button', { name: '3 identical, show each' });
+    const show = await screen.findByRole('button', { name: '6 identical, show each' });
     const table = within(screen.getByRole('table'));
     expect(table.getAllByRole('row')).toHaveLength(3);
     expect(table.getAllByRole('checkbox').map((box) => box.disabled)).toEqual([false, true, false]);
     expect(document.querySelector('.table-pagination')).toHaveTextContent('60');
 
+    expect(table.getByText('7 times')).toBeInTheDocument();
+    expect(table.queryByText('4 times')).toBeNull();
+
     fireEvent.click(show);
+    expect(table.getByText('4 times')).toBeInTheDocument();
     expect(table.getAllByRole('row')).toHaveLength(5);
     expect(table.getAllByRole('checkbox').every((box) => !box.disabled)).toBe(true);
     expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '3 identical, show one row' }));
+    fireEvent.click(screen.getByRole('button', { name: '6 identical, show one row' }));
     expect(table.getAllByRole('row')).toHaveLength(3);
   });
 });

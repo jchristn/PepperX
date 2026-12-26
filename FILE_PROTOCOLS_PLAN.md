@@ -1837,6 +1837,10 @@ Log:
   Linux, macOS, and Windows kernel clients (the suites use the OpenNFS and OpenCIFS clients), and the pages in a browser.
 - 2026-12-26 (Claude), found: OpenNFS 0.4.0 answers an NFSv4.0 OPEN with an RPC `SYSTEM_ERR` when the host refuses its look at the folder, where
   `NFS4ERR_ACCESS` belongs. The open is refused either way (WARDEN_NFS.md, Known gaps).
+- 2026-12-26: Checked on the review stack (macOS SMB mount and a browser): withdrawing and read-only reach an open mount, REST is not
+  affected, a Viewer sees no changes offered. Found and fixed there: Warden folds fast repeats into one record (`(4 times, last at ...)`),
+  which the grouping took for another denial, so five denials were two rows without a count; and the Audit page's filters ran past
+  the edge, with Apply out of sight.
 
 ## Rollout
 

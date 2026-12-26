@@ -20,7 +20,7 @@
  * `bulkDoneKey` rename the action (Sessions revoke); `typedConfirm` makes the bulk confirmation ask for the count.
  *
  * Grouped rows: `groupRows(items)` answers the page's items as arrays, and a group of several shows its first item with a
- * button in the `groupColumn` cell that says how many there are and shows each. Paging counts items, not rows. A closed
+ * button in the `groupColumn` cell that says how many there are and shows each. `groupCount(item)` is how many one item stands for. Paging counts items, not rows. A closed
  * group cannot be deleted, since only one of its items is on screen.
  */
 
@@ -121,6 +121,8 @@ export default function ResourcePage({ config, embedded = false, notice = null }
   const groups = useMemo(() => (config.groupRows ? config.groupRows(result.items) : result.items.map((item) => [item])), [config, result.items]);
   const rows = useMemo(() => groups.flatMap((group) => (openGroups.has(group[0].id) ? group : [group[0]])), [groups, openGroups]);
   const groupSizes = new Map(groups.filter((group) => group.length > 1).map((group) => [group[0].id, group.length]));
+  const countOf = (group) => group.reduce((sum, item) => sum + (config.groupCount?.(item) ?? 1), 0);
+  const groupCounts = new Map(groups.map((group) => [group[0].id, countOf(group)]));
   const toggleGroup = (itemId) =>
     setOpenGroups((previous) => {
       const next = new Set(previous);
@@ -129,11 +131,22 @@ export default function ResourcePage({ config, embedded = false, notice = null }
     });
   /** The button on a group's first row, after the content of its cell. */
   function groupCell(item, content) {
-    const count = groupSizes.get(item.id);
-    if (!count) return content;
     const isOpen = openGroups.has(item.id);
+    // An item can itself stand for several.
+    if (!groupSizes.has(item.id)) {
+      const own = config.groupCount?.(item) ?? 1;
+      return own > 1 ? (
+        <span className="warden-group">
+          {content}
+          <span className="muted">{t('warden.table.groupTimes', { count: own })}</span>
+        </span>
+      ) : (
+        content
+      );
+    }
+    const count = groupCounts.get(item.id);
     return (
-      <span className="row">
+      <span className="warden-group">
         {content}
         <button
           type="button"

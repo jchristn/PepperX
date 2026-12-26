@@ -185,6 +185,7 @@
     "anyValue": "{{field}}: alle",
     "groupShow": "{{count}} gleiche, alle zeigen",
     "groupHide": "{{count}} gleiche, eine Zeile zeigen",
+    "groupTimes": "{{count}}-mal",
     "groupClosed": "Diese Zeile steht für mehrere Datensätze. Zeigen Sie alle, um sie auszuwählen."
   },
   "form": {

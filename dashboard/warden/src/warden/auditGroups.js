@@ -12,6 +12,14 @@ const SAME = [
   'resourceId', 'requiredPermission', 'authorizationResult', 'denialReason', 'statusCode', 'sourceIp', 'details',
 ];
 
+// Warden itself folds denials that come faster than it records them into one record, whose reason ends in their number.
+const FOLDED = / \((\d+) times, last at [^)]+\)$/;
+
+/** How many denials a record stands for. */
+export function denialCount(record) {
+  return Number(FOLDED.exec(record.denialReason ?? '')?.[1] ?? 1);
+}
+
 /**
  * The records of one page as groups, each at the place of its first record. Anything but a denial is alone.
  * @param {object[]} records In the order of the page, by time.
@@ -25,7 +33,7 @@ export function groupDenials(records) {
       groups.push([record]);
       continue;
     }
-    const key = JSON.stringify(SAME.map((name) => record[name] ?? null));
+    const key = JSON.stringify(SAME.map((name) => (name === 'denialReason' ? (record[name] ?? '').replace(FOLDED, '') : (record[name] ?? null))));
     const group = open.get(key);
     if (group && Math.abs(Date.parse(group[0].createdUtc) - Date.parse(record.createdUtc)) <= GROUP_MS) {
       group.push(record);

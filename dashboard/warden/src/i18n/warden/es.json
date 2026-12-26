@@ -185,6 +185,7 @@
     "anyValue": "Cualquier {{field}}",
     "groupShow": "{{count}} idénticos, mostrar cada uno",
     "groupHide": "{{count}} idénticos, mostrar una fila",
+    "groupTimes": "{{count}} veces",
     "groupClosed": "Esta fila representa varios registros. Muéstrelos para elegirlos."
   },
   "form": {

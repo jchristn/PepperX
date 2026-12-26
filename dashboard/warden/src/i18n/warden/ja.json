@@ -185,6 +185,7 @@
     "anyValue": "{{field}}: すべて",
     "groupShow": "同じもの {{count}} 件、すべて表示",
     "groupHide": "同じもの {{count}} 件、1 行にまとめる",
+    "groupTimes": "{{count}} 回",
     "groupClosed": "この行は複数のレコードを表しています。選択するには、すべて表示してください。"
   },
   "form": {

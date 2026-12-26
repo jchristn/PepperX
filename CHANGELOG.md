@@ -588,6 +588,7 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- The filters of Warden's Audit page and other record pages wrap instead of running past the edge, where Apply was out of sight.
 - Warden removes the header `x-pepperx-fs-client` from a tenant's REST requests. With `*` in it, a tenant's own write
   went through although an NFS or SMB client had the file open without sharing it.
 - **A rebuild from storage left files out of snapshots** (FP26). Every file that was a piece list when the snapshot was taken (written in
