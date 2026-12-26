@@ -360,7 +360,9 @@ namespace PepperX.Core.Nfs
                 Store = new NfsStateRecorder(store, FileSystem),
                 InstanceId = _NodeId,
                 GracePeriod = grace,
-                LockConflictScope = NfsStateConflictScope.AllInstances
+                LockConflictScope = NfsStateConflictScope.AllInstances,
+                // Told of it in SEQUENCE, a Linux client gives up every lock it holds, not only the released one.
+                ReportRevokedState = false
             };
 
             OpenNfsServerBuilder builder = new OpenNfsServerBuilder()
@@ -393,7 +395,8 @@ namespace PepperX.Core.Nfs
                 SingleNfsPort = relay ? 0 : nfs.Port,
                 MountPort = relay ? 0 : nfs.MountPort,
                 NlmPort = relay ? 0 : nfs.LockManagerPort,
-                NsmPort = 0,
+                NsmPort = relay ? 0 : nfs.NsmPort,
+                EnableNsmUdp = nfs.EnableNsmUdp,
                 EnableNfsV3 = nfs.EnableV3,
                 EnableNfs40 = nfs.EnableV40,
                 EnableNfs41 = nfs.EnableV41,
@@ -426,6 +429,8 @@ namespace PepperX.Core.Nfs
             _Logging?.Info(_Header + "NFS listening on " + bind + ":" + Port + " (versions " + String.Join(", ", Versions(nfs)) + ", TLS " + tls + ")"
                 + (nfs.EnableV3 ? "; MOUNT on " + MountPort + ", NLM on " + LockManagerPort + (RpcBindPort != 0 ? ", rpcbind on " + RpcBindPort : ", no rpcbind") : String.Empty)
                 + (relay ? "; PROXY protocol accepted from " + String.Join(", ", nfs.ProxyProtocol.TrustedProxies) : String.Empty));
+            // Clients of this node's previous run can take their locks back from now on.
+            await _FileState.Notifier.RunAsync(token).ConfigureAwait(false);
             _Logging?.Info(_Header + "write verifier " + Convert.ToHexString(_Data.WriteVerifierBytes).ToLowerInvariant() + " (changes when this node restarts; clients resend uncommitted writes)");
         }
 

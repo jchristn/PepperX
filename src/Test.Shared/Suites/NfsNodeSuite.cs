@@ -51,6 +51,7 @@ namespace Test.Shared.Suites
             { "T-NFS-12", "Two nodes on one database exist only in Durable mode" },
             { "T-NFS-13", "Grace after a node dies needs two nodes on one database (Durable mode)" },
             { "T-NFS-16", "Two nodes on one database exist only in Durable mode" },
+            { "T-NFS-32", "A node that tells another's clients needs two nodes on one database (Durable mode)" },
             { "T-NFS-24", "Two nodes on one database exist only in Durable mode; T-NFS-30 covers one node in both modes" }
         };
 
@@ -97,6 +98,9 @@ namespace Test.Shared.Suites
                 Case("T-NFS-28", "Creating a folder or a symbolic link whose name is taken says so, over NFSv3 and NFSv4.0", NameTakenAsync),
                 Case("T-NFS-29", "A refused lock names its holder in at most 20 bytes, besides the client ID of an NFSv4 holder: Linux answers EIO to a longer one", LockHolderAsync),
                 Case("T-NFS-31", "Asking for a file while its writes are being committed gives the size with the writes, never the one before", SizeDuringCommitAsync),
+                Case("T-NFS-32", "A node dies: the other tells the NFSv3 clients that held locks through it, once, until each answers", NotifyClientsAsync),
+                Case("T-NFS-33", "An NFSv3 client says over UDP that it restarted: its locks go when Nfs.EnableNsmUdp is on, and stay when it is off", NsmUdpAsync),
+                Case("T-NFS-34", "The settings of NFSv3 status monitoring: defaults and checks", NsmSettingsAsync),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
                 Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
                 Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),
@@ -166,7 +170,13 @@ namespace Test.Shared.Suites
             Check.Equal("*", nfs.GetProperty("Hostname").GetString(), "an empty host name is every address");
             Check.Equal(2500, nfs.GetProperty("ProxyProtocol").GetProperty("HeaderTimeoutMs").GetInt32(), "the timeout is left alone");
 
-            foreach (string body in new string[] { "{\"NfsHostname\":\"not a host\"}", "{\"NfsProxyProtocolHeaderTimeoutMs\":99}", "{\"NfsProxyProtocolHeaderTimeoutMs\":60001}", "{\"NfsFileHandleSecret\":\"x\"}" })
+            updated = await SendAsync(http, HttpMethod.Put, path, "{\"NfsNsmPort\":32804,\"NfsEnableNsmUdp\":true,\"NfsServerHostnames\":[\"files.example.com\"]}", 200, "status monitoring", ct);
+            Check.True(updated.GetProperty("RestartRequired").EnumerateArray().Any(e => e.GetString() == "Nfs.EnableNsmUdp"), "NSM over UDP applies at the next start");
+            Check.True(updated.GetProperty("AppliedLive").EnumerateArray().Any(e => e.GetString() == "Nfs.ServerHostnames"), "the names apply now");
+            nfs = (await SendAsync(http, HttpMethod.Get, path, null, 200, "read status monitoring", ct)).GetProperty("Nfs");
+            Check.True(nfs.GetProperty("NsmPort").GetInt32() == 32804 && nfs.GetProperty("EnableNsmUdp").GetBoolean() && nfs.GetProperty("ServerHostnames")[0].GetString() == "files.example.com", "they show");
+
+            foreach (string body in new string[] { "{\"NfsHostname\":\"not a host\"}", "{\"NfsNsmPort\":65536}", "{\"NfsServerHostnames\":[\"not a host\"]}", "{\"NfsProxyProtocolHeaderTimeoutMs\":99}", "{\"NfsProxyProtocolHeaderTimeoutMs\":60001}", "{\"NfsFileHandleSecret\":\"x\"}" })
                 await SendAsync(http, HttpMethod.Put, path, body, 400, body, ct);
         }
 

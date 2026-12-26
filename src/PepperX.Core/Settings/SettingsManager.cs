@@ -271,6 +271,9 @@ namespace PepperX.Core.Settings
             settings.Nfs.MountPort = OverridePort("PEPPERX_NFS_MOUNT_PORT", settings.Nfs.MountPort);
             settings.Nfs.LockManagerPort = OverridePort("PEPPERX_NFS_LOCK_MANAGER_PORT", settings.Nfs.LockManagerPort);
             settings.Nfs.RpcBindPort = OverrideInt("PEPPERX_NFS_RPCBIND_PORT", settings.Nfs.RpcBindPort);
+            settings.Nfs.NsmPort = OverrideInt("PEPPERX_NFS_NSM_PORT", settings.Nfs.NsmPort);
+            settings.Nfs.EnableNsmUdp = OverrideBool("PEPPERX_NFS_NSM_UDP", settings.Nfs.EnableNsmUdp);
+            settings.Nfs.ServerHostnames = OverrideList("PEPPERX_NFS_SERVER_HOSTNAMES", settings.Nfs.ServerHostnames);
             settings.Nfs.EnableV3 = OverrideBool("PEPPERX_NFS_ENABLE_V3", settings.Nfs.EnableV3);
             settings.Nfs.EnableV40 = OverrideBool("PEPPERX_NFS_ENABLE_V40", settings.Nfs.EnableV40);
             settings.Nfs.EnableV41 = OverrideBool("PEPPERX_NFS_ENABLE_V41", settings.Nfs.EnableV41);

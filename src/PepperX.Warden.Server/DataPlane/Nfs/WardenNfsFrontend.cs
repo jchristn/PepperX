@@ -77,6 +77,11 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         internal WardenNfsLockWatch Locks { get; }
 
         /// <summary>
+        /// Tells NFSv3 clients of a Warden that failed or restarted that their locks are lost.
+        /// </summary>
+        internal NfsClientNotifier Notifier { get; }
+
+        /// <summary>
         /// The name on the nodes, or null while not registered.
         /// </summary>
         internal string? InstanceId
@@ -108,6 +113,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private const int _LeaseSeconds = 90;
         private static readonly TimeSpan _StartWait = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan _RestartRetry = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan _NotifyInterval = TimeSpan.FromSeconds(5);
         private readonly NfsListenerSettings _Settings;
         private readonly WardenNfsAuthenticator _Auth;
         private readonly LoggingModule? _Logging;
@@ -133,6 +139,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             State = new WardenNfsStateStore(_Instance, fileSystem.NameOf, fileSystem.NameOfKey, fileSystem.PrincipalAsync, logging);
             Locks = new WardenNfsLockWatch(State, fileSystem, auth.ClientOf, () => _Settings.LockClientTimeoutSeconds, logging);
             fileSystem.Locks = Locks;
+            Notifier = new NfsClientNotifier(State, State.ClaimNotificationsAsync, () => settings.ServerHostnames, logging);
         }
 
         /// <summary>
@@ -164,6 +171,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 frontend._Tasks.Add(frontend._Instance.RunReleasesAsync(order => frontend.State.ReleaseAsync(order, frontend._Revoker), frontend._Stop.Token));
                 frontend._Tasks.Add(frontend.Locks.RunAsync(frontend._Stop.Token));
                 frontend._Tasks.Add(identity.RunAsync(frontend._Stop.Token));
+                frontend._Tasks.Add(frontend.NotifyAsync(frontend._Stop.Token));
                 if (!await frontend._Instance.WaitAsync(_StartWait, token).ConfigureAwait(false))
                     logging?.Warn(_Header + "no node answers; NFS starts listening when one does");
             }
@@ -249,10 +257,32 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 }
             }
 
+            await Notifier.DisposeAsync().ConfigureAwait(false);
             await StopListenersAsync().ConfigureAwait(false);
             FileSystem.Locks = null;
             if (clean) await _Identity.ReleaseAsync().ConfigureAwait(false);
             _Stop.Dispose();
+        }
+
+        // Clients of this Warden's previous run, and of one that failed: any Warden may serve them now.
+        private async Task NotifyAsync(CancellationToken token)
+        {
+            using (PeriodicTimer timer = new PeriodicTimer(_NotifyInterval))
+            {
+                while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                {
+                    // Not before this Warden serves: a client asks for its locks at once.
+                    if (_Instance.InstanceId == null || Volatile.Read(ref _App) == null) continue;
+                    try
+                    {
+                        await Notifier.RunAsync(token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException)
+                    {
+                        _Logging?.Warn(_Header + "reading which clients to tell of a failure: " + ex.GetType().Name + ": " + ex.Message);
+                    }
+                }
+            }
         }
 
         private async Task StopListenersAsync()
@@ -305,7 +335,14 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 .UseIdMapper(FileSystem)
                 .UseWriteVerifierProvider(FileSystem)
                 .UseLocking(FileSystem)
-                .UseStateSettings(new NfsStateSettings { Store = State, InstanceId = WardenNfsStateStore.LibraryInstanceId, LockConflictScope = NfsStateConflictScope.AllInstances })
+                .UseStateSettings(new NfsStateSettings
+                {
+                    Store = State,
+                    InstanceId = WardenNfsStateStore.LibraryInstanceId,
+                    LockConflictScope = NfsStateConflictScope.AllInstances,
+                    // Told of it in SEQUENCE, a Linux client gives up every lock it holds, not only the released one.
+                    ReportRevokedState = false
+                })
                 .WithServerIdentity(new OpenNfsServerIdentity(_ServerName + "-" + Environment.MachineName, _ServerMinorId, _ServerScope));
             string tls = "off";
             if (nfs.TlsConfigured)
@@ -330,7 +367,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 SingleNfsPort = relay ? 0 : nfs.Port,
                 MountPort = relay ? 0 : nfs.MountPort,
                 NlmPort = relay ? 0 : nfs.LockManagerPort,
-                NsmPort = 0,
+                NsmPort = relay ? 0 : nfs.NsmPort,
+                EnableNsmUdp = nfs.EnableNsmUdp,
                 EnableNfsV3 = nfs.EnableV3,
                 EnableNfs40 = nfs.EnableV40,
                 EnableNfs41 = nfs.EnableV41,

@@ -50,6 +50,11 @@ namespace PepperX.Core.FileState
         public Action? NfsInstanceLapsed { get; set; } = null;
 
         /// <summary>
+        /// Tells NFSv3 clients of a controller that failed or restarted that their locks are lost.
+        /// </summary>
+        public NfsClientNotifier Notifier { get; }
+
+        /// <summary>
         /// The NFS state store.
         /// </summary>
         public IClusterNfsStateStore Nfs { get; }
@@ -146,6 +151,7 @@ namespace PepperX.Core.FileState
             Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
             _Clock = clock ?? TimeProvider.System;
             _Logging = logging;
+            Notifier = new NfsClientNotifier(Nfs, (sending, token) => Nfs.ClaimClientNotificationsAsync(NodeId, sending, false, InstanceLease, _Clock.GetUtcNow(), token), () => _Settings.Nfs.ServerHostnames, logging, _Clock.GetUtcNow);
         }
 
         /// <summary>
@@ -344,6 +350,7 @@ namespace PepperX.Core.FileState
             _OrderTimer?.Dispose();
             _Live?.Dispose();
             _RenewalTimer = null;
+            await Notifier.DisposeAsync().ConfigureAwait(false);
             if (_Memory != null)
             {
                 _Memory.FileUses.Remove(IsOpenInMemory);
@@ -378,6 +385,7 @@ namespace PepperX.Core.FileState
                 {
                     await RenewAsync(CancellationToken.None).ConfigureAwait(false);
                     await FailLapsedNfsInstancesAsync(CancellationToken.None).ConfigureAwait(false);
+                    await Notifier.RunAsync(CancellationToken.None).ConfigureAwait(false);
                     if (_Memory != null) await PublishStatisticsAsync(CancellationToken.None).ConfigureAwait(false);
                     _Live?.Tick();
                     if (_Live != null) _Live.ExpectedInterval = RenewalInterval();
