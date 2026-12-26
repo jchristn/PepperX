@@ -31,7 +31,7 @@ without credentials:
 tests/files/pynfs/run.sh --network my-net --host my-pepperx --mode Durable --minors 1 --codes "RNM21 lock"
 ```
 
-`--codes` takes test codes and flags. A full 4.1 run takes about 10 minutes, a 4.0 run about an hour: its lease tests wait for the v4.0
+`--codes` takes test codes and flags. A 4.1 or 4.2 run takes about 10 minutes, a 4.0 run about 65: its lease tests wait for the v4.0
 lease, which is 300 seconds in OpenNFS 0.3.1. `COMP6` of the 4.0 suite is left out: it sends ever longer COMPOUNDs until the
 server answers `NFS4ERR_RESOURCE`, which OpenNFS never does, so it would not end.
 
@@ -43,3 +43,17 @@ The results directory gets `nfs40/`, `nfs41/`, and `nfs42/`, each with:
 - `results.json`: the results as pynfs writes them.
 
 The exit status is 0 when exactly the listed tests failed, 1 when an unlisted one failed or a listed one passed.
+
+## Results
+
+Measured on 2026-12-26 against PepperX 0.7.0 development (OpenNFS.Server 0.3.1), Docker Desktop on macOS. Durable and Memory mode
+gave the same counts.
+
+| Suite | Passed | Failed as expected | Failed unexpectedly | Not run |
+|---|---:|---:|---:|---:|
+| NFSv4.0 | 409 | 10 | 0 | 270 |
+| NFSv4.1 | 152 | 32 | 0 | 82 |
+| NFSv4.2 | 152 | 46 | 0 | 68 |
+
+Most tests that did not run need something the suite does not ask for by default: special files, delegations, pNFS layouts,
+Kerberos, or a server restart in the middle of the run.

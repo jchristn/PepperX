@@ -16,3 +16,6 @@ LOCK24   both  OpenNFS, deliberate: LOCK with new_lock_owner for a lock-owner th
 
 # Links
 LINK1a   both  Deliberate: a symbolic link has one name, so LINK of it is NFS4ERR_NOTSUPP (docs/NFS.md, Known gaps)
+
+# Opens
+OPEN20   both  OpenNFS gap: OPEN checks share reservations and never asks the host whether the caller may open the file, so a file another client denies is NFS4ERR_SHARE_DENIED where RFC 7530 16.16.6 wants NFS4ERR_ACCESS for a caller without permission; READ and WRITE do check it (docs/NFS.md, Known gaps)
