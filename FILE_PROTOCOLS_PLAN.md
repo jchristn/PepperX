@@ -1433,6 +1433,9 @@ Log:
 - 2026-12-26: Open, older than this work: while no node answers, an NLM unlock through Warden ends in an RPC error (`SYSTEM_ERR`) once
   its attribute cache no longer has the file, because `WardenNfsFileSystem.ProcessLockAsync` resolves the file first. WardenNfsState
   NodesDown passes only inside the cache time. The unlock should go on to the state store, as it does for a snapshot that is gone.
+- 2026-12-26: OpenCIFS 0.4.0 with real Linux clients: `run.sh smb` in both modes and the SMB part of `run.sh failover` gave the results
+  of 0.3.1, with no new failure and no expected failure that now passes. `run.sh snapshots` checks previous versions in both modes, and the Warden harness
+  signs in with Kerberos against an MIT KDC. Windows, macOS, and Active Directory are FP16.4.
 
 ### FP17. Benchmarks
 
