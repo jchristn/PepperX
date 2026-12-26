@@ -377,7 +377,8 @@ namespace PepperX.Core.Nfs
                     EnableNfs40 = nfs.EnableV40,
                     EnableNfs41 = nfs.EnableV41,
                     EnableNfs42 = nfs.EnableV42,
-                    Nfs40LeaseTimeSeconds = lease,
+                    // The NFSv4.0 lease stays at the library's 300 seconds: OpenNFS 0.4.0 does not count a READ or WRITE as a renewal, so a
+                    // client that is busy with one file loses its locks when the lease ends, and a shorter lease ends sooner.
                     Nfs41LeaseTimeSeconds = lease,
                     Nfs41MaximumIoSize = nfs.MaxIoBytes
                 });

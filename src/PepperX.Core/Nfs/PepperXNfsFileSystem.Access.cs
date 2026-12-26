@@ -36,8 +36,8 @@ namespace PepperX.Core.Nfs
         #region Public-Methods
 
         /// <summary>
-        /// The rights a caller has on an object, by its mode bits. An OPEN is granted what the READs and WRITEs after it are: the owner
-        /// may open its file whatever the mode says, and who may execute a file may read it. Every operation checks again.
+        /// The rights a caller has on an object, by its mode bits. An OPEN is granted to read a file that the
+        /// caller may execute, because a client runs a program by reading it. Every operation checks again.
         /// </summary>
         /// <param name="request">Request.</param>
         /// <returns>The rights.</returns>
@@ -118,12 +118,7 @@ namespace PepperX.Core.Nfs
             bool read = NfsPermissions.Allows(who, posix.Uid, posix.Gid, posix.Mode, NfsPermissions.Read, directory);
             bool write = NfsPermissions.Allows(who, posix.Uid, posix.Gid, posix.Mode, NfsPermissions.Write, directory);
             bool execute = NfsPermissions.Allows(who, posix.Uid, posix.Gid, posix.Mode, NfsPermissions.Execute, directory);
-            if (open)
-            {
-                bool owner = who.Uid == posix.Uid;
-                read = read || execute || owner;
-                write = write || owner;
-            }
+            if (open) read = read || execute;
             NfsAccessRights rights = NfsAccessRights.None;
             if (read) rights |= NfsAccessRights.Read;
             if (execute) rights |= directory ? NfsAccessRights.Lookup : NfsAccessRights.Execute;

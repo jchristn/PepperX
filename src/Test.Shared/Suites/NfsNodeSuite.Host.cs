@@ -2,12 +2,14 @@ namespace Test.Shared.Suites
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Net;
     using System.Net.Sockets;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Client;
+    using PepperX.Core.Settings;
     using Test.Shared.FileProtocols;
 
     /// <summary>
@@ -17,6 +19,33 @@ namespace Test.Shared.Suites
     public static partial class NfsNodeSuite
     {
         #region Private-Methods
+
+        // Linux counts a READ or WRITE as a renewal of its NFSv4.0 lease (RFC 7530 9.5) and sends no RENEW meanwhile. OpenNFS 0.4.0 does not
+        // count it, so a lease as short as Files.LockLeaseSeconds took the locks of a client that was busy writing.
+        private static async Task LongWriteV40Async(NfsNode shared, CancellationToken ct)
+        {
+            await using (NfsNode n = await NfsNode.StartAsync(settings =>
+            {
+                EnableNfs(settings);
+                settings.Files.LockLeaseSeconds = FilesSettings.MinLockLeaseSeconds;
+            }, ct))
+            await using (NfsTestMount m = await n.MountAsync(0, 0, ct))
+            {
+                NfsV40TestClient writer = await NfsV40TestClient.StartAsync(m.Client, "long-writer", n.ExportName, ct);
+                (OpenNfsV40Status status, OpenNfsV40StateId? open) = await writer.OpenAsync("long.bin", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct, true);
+                Check.Equal(OpenNfsV40Status.Ok, status, "open");
+                byte[] file = (await m.Client.Directories.LookupV40Async(writer.Folder, "long.bin", ct)).ObjectFileHandle.ToArray();
+                OpenNfsV40LockResult held = await writer.LockAsync(file, open!, 0, 10, ct);
+                Check.Equal(OpenNfsV40Status.Ok, held.Status, "lock");
+                Stopwatch busy = Stopwatch.StartNew();
+                while (busy.Elapsed < TimeSpan.FromSeconds(FilesSettings.MinLockLeaseSeconds * 2))
+                {
+                    OpenNfsV40WriteResult wrote = await m.Client.Files.WriteV40Async(file, held.StateId!, 0, OpenNfsWriteStability.Unstable, new byte[10], ct);
+                    Check.Equal(OpenNfsV40Status.Ok, wrote.Status, "a write under the lock after " + (int)busy.Elapsed.TotalSeconds + " s");
+                    await Task.Delay(1000, ct);
+                }
+            }
+        }
 
         private static async Task AccessAsync(NfsNode n, CancellationToken ct)
         {
@@ -61,7 +90,7 @@ namespace Test.Shared.Suites
                 Check.Equal(OpenNfsV40Status.Ok, (await peer40.OpenAsync("file", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct)).Status, "the group may read it");
                 Check.Equal(OpenNfsV40Status.AccessDenied, (await peer40.OpenAsync("file", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct)).Status, "and not write it");
                 Ok(await user.SetAttributesAsync(folder + "/file", new OpenNfsV3SetAttributes(mode: mode0400), ct), "chmod 0400");
-                Check.Equal(OpenNfsV40Status.Ok, (await owner40.OpenAsync("file", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct)).Status, "the owner may open what it made read-only, as its client has checked the mode");
+                Check.Equal(OpenNfsV40Status.AccessDenied, (await owner40.OpenAsync("file", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct)).Status, "the owner may not open for writing what it made read-only");
                 Ok(await user.SetAttributesAsync(folder + "/file", new OpenNfsV3SetAttributes(mode: mode0111), ct), "chmod 0111");
                 Check.Equal(OpenNfsV40Status.Ok, (await other40.OpenAsync("file", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct)).Status, "who may run a file may open it");
 

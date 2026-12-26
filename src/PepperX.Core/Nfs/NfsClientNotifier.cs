@@ -12,6 +12,8 @@ namespace PepperX.Core.Nfs
     /// Tells NFSv3 clients that the server that held their locks lost them (SM_NOTIFY of NSM, FILE_PROTOCOLS_PLAN.md L12), so that they
     /// take them back in the grace period. Several servers may run one over the same state: a claim gives each notification to one of
     /// them, and to another when that one stops. A client that does not answer is tried for 15 minutes.
+    /// They are told when half of the grace period is over. A Linux client that is told looks for the server for about a minute, and
+    /// gives its locks up for good when it finds none; by then its address should lead to a server that works.
     /// </summary>
     /// <remarks>
     /// Thread safety: safe for concurrent use.
@@ -137,6 +139,12 @@ namespace PepperX.Core.Nfs
         {
             try
             {
+                NfsGracePeriod? grace = await _Store.GetGracePeriodAsync(_Stop.Token).ConfigureAwait(false);
+                if (grace != null)
+                {
+                    TimeSpan wait = grace.StartsUtc + ((grace.EndsUtc - grace.StartsUtc) / 2) - (_UtcNow?.Invoke() ?? DateTimeOffset.UtcNow);
+                    if (wait > TimeSpan.Zero) await Task.Delay(wait, _Stop.Token).ConfigureAwait(false);
+                }
                 List<string> names = new List<string>();
                 foreach (string name in _ServerNames())
                 {

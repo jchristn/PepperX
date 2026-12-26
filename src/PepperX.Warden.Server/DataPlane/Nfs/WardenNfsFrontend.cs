@@ -359,7 +359,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                     EnableNfs40 = nfs.EnableV40,
                     EnableNfs41 = nfs.EnableV41,
                     EnableNfs42 = nfs.EnableV42,
-                    Nfs40LeaseTimeSeconds = _LeaseSeconds,
+                    // The NFSv4.0 lease stays at the library's 300 seconds, as on a node (NfsFrontend).
                     Nfs41LeaseTimeSeconds = _LeaseSeconds,
                     Nfs41MaximumIoSize = nfs.MaxIoBytes
                 });

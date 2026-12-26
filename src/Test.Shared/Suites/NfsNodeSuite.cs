@@ -104,6 +104,7 @@ namespace Test.Shared.Suites
                 Case("T-NFS-35", "ACCESS and the NFSv4 OPEN go by the mode bits, NFSv3 attributes name the owner, and FSSTAT reports the storage", AccessAsync),
                 Case("T-NFS-36", "Behind a load balancer that sends PROXY v1 or v2 headers the client's own address counts, and only a trusted one may name it", ProxyAsync),
                 Case("T-NFS-37", "rpcbind names the ports of NFS, MOUNT, NLM, and NSM; when its port is taken NFS is served without", RpcBindAsync),
+                Case("T-NFS-38", "An NFSv4.0 client that only reads and writes keeps its open and its lock for longer than Files.LockLeaseSeconds", LongWriteV40Async),
                 Case("T-NFS-14", "Hard links and symbolic links over NFS, in both modes", LinksAsync),
                 Case("T-NFS-15", "A folder's change attribute moves when REST, data-type commands, or another protocol add or remove a name in it", OtherProtocolFolderTimesAsync),
                 Case("T-NFS-16", "Across two nodes: a file's and its folder's change attributes move for changes made on the other node, also when its clock is behind", ChangeAttributeAcrossNodesAsync),

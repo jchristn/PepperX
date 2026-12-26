@@ -48,7 +48,10 @@ namespace Test.Shared.Suites
                 await cluster.NodeA.StopAsync();
                 await cluster.NodeB.FileState!.RunMaintenanceAsync(ct);
                 await cluster.NodeB.FileState!.Notifier.RunAsync(ct);
-                Check.True(await TestWait.UntilAsync(() => Task.FromResult(client.Received.Count >= 1), ct, TimeSpan.FromSeconds(10)), "node B tells the client");
+                NfsGracePeriod grace = await cluster.NodeB.FileState!.Nfs.GetGracePeriodAsync(ct) ?? throw new Exception("a grace period runs");
+                Check.True(await TestWait.UntilAsync(() => Task.FromResult(client.Received.Count >= 1), ct, TimeSpan.FromSeconds(60)), "node B tells the client");
+                DateTimeOffset half = grace.StartsUtc + ((grace.EndsUtc - grace.StartsUtc) / 2);
+                Check.True(DateTimeOffset.UtcNow >= half.AddSeconds(-1) && DateTimeOffset.UtcNow < grace.EndsUtc, "when half of the grace period is over, because the address may lead to node A until then");
                 client.Answers = true;
                 Check.True(await TestWait.UntilAsync(() => Task.FromResult(cluster.NodeB.FileState!.Notifier.Sending == 0), ct, TimeSpan.FromSeconds(60)), "and tries again until it answers");
                 IReadOnlyList<KeyValuePair<string, int>> told = client.Received;
