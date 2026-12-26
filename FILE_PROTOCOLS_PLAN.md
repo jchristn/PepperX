@@ -91,7 +91,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
 | L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Not started; OpenNFS 0.5.0 |
 | L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done on branch (OpenCIFS release/0.4.0, 2026-12-25); PepperX restarts its listener meanwhile |
-| L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Not started |
+| L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Done in the library (2026-12-25, OpenCIFS branch `feat/l14-previous-versions`, not merged or published) |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Done on branch (2026-12-25) |
@@ -308,6 +308,13 @@ either release to NuGet waits for the maintainer's go-ahead.**
   `OpenCifsFileSystemCreateRequest.SnapshotTimestampUtc`, passed to the lookup of that create too; a
   `SupportsPreviousVersions` capability; an asynchronous enumeration in place of the IOCTL callback; and an answer to the
   alternate name query that does not stop `smbclient allinfo`.
+  2026-12-25: Written on the OpenCIFS branch `feat/l14-previous-versions` (four commits on `release/0.4.0`, which does not have
+  them), behind `OpenCifsFileSystemCapabilities.SupportsPreviousVersions`. The server refuses every change to a version itself and
+  keeps its locks and share modes apart from the live file's. `smbclient` and `mount.cifs -o snapshot=` pass; Windows is untested.
+  Once a package has it, PepperX (node and Warden) must: implement `IOpenCifsFileSystemPreviousVersions`, with the live
+  `Smb.PreviousVersions` setting applied inside it since a capability is fixed at registration; open from the snapshot in
+  `CreateAsync` when `SnapshotTimestampUtc` is set; drop the IOCTL callback, which wins while it answers; and let an open with
+  write access succeed on that path.
 
 ## Unified storage model
 
@@ -1486,7 +1493,7 @@ rollback) are built by that plan; this item exposes them to file clients.
 
 - [x] FP25.1 Snapshots capture piece lists like any other content (FP4.5), so nothing file-specific is captured.
 - [x] FP25.2 NFS `.snapshot/{name}/` read-only directory (OpenNFS).
-- [ ] FP25.3 (done in PepperX; opening a version from Windows needs L14) SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens) (OpenCIFS; check library support first).
+- [ ] FP25.3 (done in PepperX; opening a version from Windows needs PepperX to take up L14 from a published package) SMB Previous Versions (`FSCTL_SRV_ENUMERATE_SNAPSHOTS`, `@GMT-` tokens) (OpenCIFS; check library support first).
 - [ ] FP25.4 (Linux done; Windows `[HUMAN]`, with FP16.4) Tests with Linux and Windows clients.
 
 Acceptance: a Windows user restores a file from Previous Versions; a Linux user copies one out of `.snapshot`.
