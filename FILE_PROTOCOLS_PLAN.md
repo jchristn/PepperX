@@ -89,9 +89,9 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | L9 | OpenCIFS: directory leases with external breaks | L7 | M | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L10 | OpenCIFS: Kerberos (SPNEGO) with a pluggable acceptor | L6 | L | Done on branch (OpenCIFS release/0.4.0, 2026-12-23) |
 | L11 | OpenNFS: per-realm Kerberos acceptor | L1 | M | Done on branch `feat/l11-kerberos-realms` (2026-12-25); ships in OpenNFS 0.4.0 |
-| L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Mostly done in the library (2026-12-26, OpenNFS branch `feat/l12-host-hooks`, not merged or published); PepperX has not adopted it |
+| L12 | OpenNFS: host hooks found by FP7 (ACCESS, PERM, v3 owner, rpcbind, PROXY, pseudo-filesystem, space, NLM, MOUNT check) | FP7 | M | Mostly done in the library (2026-12-26); ships in OpenNFS 0.4.0, not published; PepperX has not adopted it |
 | L13 | OpenCIFS: an instance whose lease lapsed serves new connections again | L7 | S | Done on branch (OpenCIFS release/0.4.0, 2026-12-25); PepperX restarts its listener meanwhile |
-| L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Done in the library (2026-12-25, OpenCIFS branch `feat/l14-previous-versions`, not merged or published) |
+| L14 | OpenCIFS: previous versions (the TWrp create context reaches the host; an asynchronous list of versions; `smbclient allinfo`) | FP25 | S | Done in the library (2026-12-25); ships in OpenCIFS 0.4.0 (merged into its branch `release/0.4.0` 2026-12-26), not published |
 | FP1 | Unified storage model: piece lists, object IDs, attributes, inline content, manifests | FP0 | XL | Done on branch (2026-12-23; follow-ups in FP1 Log) |
 | FP2 | File data path: partial writes, write-back, commit, truncate, compaction | FP1 | XL | Done on branch (2026-12-23) |
 | FP3 | Namespace by reference and namespace operations: create, remove, rename, link, symlink, readdir, setattr | FP1 | L | Done on branch (2026-12-25) |
@@ -288,7 +288,7 @@ either release to NuGet waits for the maintainer's go-ahead.**
 - **L11, OpenNFS per-realm Kerberos acceptor.** The RPCSEC_GSS acceptor takes service keys from a host callback chosen
   by the connection (and, after `SECINFO`, the export), so one server can accept principals from several tenant realms,
   with the principal and realm exposed in `NfsCallerContext`.
-- **L12, OpenNFS host hooks found by FP7 (OpenNFS 0.5.0).** FP7 built around these in PepperX; each belongs in the
+- **L12, OpenNFS host hooks found by FP7 (~~OpenNFS 0.5.0~~ OpenNFS 0.4.0).** FP7 built around these in PepperX; each belongs in the
   library, to the specs: ACCESS answered through a host hook (RFC 1813 3.3.4, RFC 8881 18.1) instead of granted
   wholesale; a way to answer NFS3ERR_PERM and NFS4ERR_PERM; NFSv3 attributes carrying the host's owner and group; an
   optional built-in rpcbind (RFC 1833); PROXY protocol v1 and v2; an NFSv4 pseudo-filesystem joining exports (RFC 7530 7,
@@ -306,6 +306,8 @@ either release to NuGet waits for the maintainer's go-ahead.**
   1663 passed, 3 failed. The three are not from L12: two release checks want "Windows has not been tested." in the README, and
   `IdMapSuites.LinuxMountedOwnerMappingRoundTrip` cannot pass on Docker Desktop (it fails the same way on `release/0.4.0`; see the
   library's `docs/known-limitations.md`).
+  2026-12-26: The maintainer asked for L12 to ship in 0.4.0 instead of a separate 0.5.0. Merged into the library's `release/0.4.0`
+  locally. The README check was out of date and is fixed: Windows runs the test suites in CI.
   Not started, each needs its own item: the NFSv4 pseudo-filesystem, extended attributes (RFC 8276), NFSv4 identity from TLS
   certificates, NLM_GRANTED callbacks, NLM SHARE in the store. COPY, CLONE, and SEEK need work in PepperX only.
   To adopt it in PepperX, once a package exists:
