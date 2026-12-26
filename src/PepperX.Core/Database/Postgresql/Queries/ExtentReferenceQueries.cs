@@ -35,7 +35,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
 
         /// <summary>
         /// Whether an extent is a file that a rebuild from storage alone may still need, because a manifest record of what replaced it is
-        /// queued (<c>manifest_waits</c>). Until that record is in storage, storage describes the object as it was before. The row of a
+        /// queued (<c>manifest_waits</c>). Until that record is in storage, storage describes the object as it was before. A replacement that is deleted needs nothing. The row of a
         /// replaced piece list does not wait itself: its data extents do (<c>pepperx_manifest_wait_pieces</c>).
         /// </summary>
         /// <param name="idExpression">SQL expression naming the extent id.</param>
@@ -43,7 +43,8 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal static string Waits(string idExpression)
         {
             return "EXISTS (SELECT 1 FROM manifest_waits mw JOIN manifest_queue mq ON mq.object_id = mw.object_id AND mq.xid = mw.xid" +
-                " JOIN extents me ON me.id = mw.extent_id WHERE mw.extent_id = " + idExpression + " AND me.content_form <> 2)";
+                " JOIN extents me ON me.id = mw.extent_id WHERE mw.extent_id = " + idExpression + " AND me.content_form <> 2" +
+                " AND EXISTS (SELECT 1 FROM extents ml WHERE ml.object_id = mw.object_id AND ml.state IN ('Active', 'Noncurrent')))";
         }
 
         /// <summary>
@@ -223,10 +224,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "SELECT f.id FROM extents f WHERE f.id = ANY(@ids) AND " + Waits("f.id") + ";";
 
         /// <summary>
-        /// End the waits of a container whose manifest records are written, and return the kept extents that had one. Parameter <c>@cid</c>.
+        /// End the waits of a container whose manifest records are written, or whose replacement is deleted, and return the kept extents that had one. Parameter <c>@cid</c>.
         /// </summary>
         internal const string EndWaits =
-            "WITH ended AS (DELETE FROM manifest_waits w WHERE w.container_id = @cid AND NOT EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = w.object_id AND q.xid = w.xid) RETURNING w.extent_id) " +
+            "WITH ended AS (DELETE FROM manifest_waits w WHERE w.container_id = @cid AND (NOT EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = w.object_id AND q.xid = w.xid)" +
+            " OR NOT EXISTS (SELECT 1 FROM extents l WHERE l.object_id = w.object_id AND l.state IN ('Active', 'Noncurrent'))) RETURNING w.extent_id) " +
             "SELECT DISTINCT e.id FROM ended JOIN extents e ON e.id = ended.extent_id WHERE e.state IN ('Retained', 'Piece');";
 
         /// <summary>

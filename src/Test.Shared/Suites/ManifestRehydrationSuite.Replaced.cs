@@ -219,6 +219,20 @@ namespace Test.Shared.Suites
                 Check.Equal(0L, await CountAsync(stack, _Unneeded, ct).ConfigureAwait(false), "deleted files are destroyed while their records are queued");
                 Check.Equal(0L, await CountAsync(stack, "SELECT count(*) FROM manifest_waits;", ct).ConfigureAwait(false), "nothing waits");
 
+                // What waited for a file that is deleted then waits no longer, also with one replaced in between.
+                foreach (string key in new string[] { "whole-short", "edited-short" })
+                {
+                    await SeedAsync(stack, c, new string[] { key }, ct).ConfigureAwait(false);
+                    await SaveAsync(stack, c, key, "first", ct).ConfigureAwait(false);
+                    await SaveAsync(stack, c, key, "second", ct).ConfigureAwait(false);
+                    await UnifiedStorageSuite.WriteRangeAsync(stack, c, key, 0, "SEC", null, ct).ConfigureAwait(false);
+                    await CleanAsync(stack, ct).ConfigureAwait(false);
+                    Check.True(await CountAsync(stack, _Unneeded, ct).ConfigureAwait(false) > 0, "the replaced files are kept");
+                    await stack.Deletes.DeleteAsync(c, key, ct).ConfigureAwait(false);
+                    await CleanAsync(stack, ct).ConfigureAwait(false);
+                    Check.Equal(0L, await CountAsync(stack, _Unneeded, ct).ConfigureAwait(false), "and are destroyed with the file, without the writer");
+                }
+
                 await SaveAsync(stack, c, "whole-moved", "after", ct).ConfigureAwait(false);
                 await SaveAsync(stack, c, "edited", "after", ct).ConfigureAwait(false);
                 await CleanAsync(stack, ct).ConfigureAwait(false);

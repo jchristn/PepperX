@@ -873,7 +873,7 @@ another object, so the old one has no record that says it was replaced. In the t
 that names the old version, the new object, and the transaction that queued the record. The old extents stay until that record and the last
 queued record of the new content are in segments. If the database is lost before that, the old file comes back under its name.
 A write or a copy that replaces content adds such a row too. It also covers extents that were written for another file, which a copy names and
-which was deleted since. A plain delete adds none. The rows of a container go when it is deleted.
+which was deleted since. A plain delete adds none, and ends the wait for the file that it deletes. The rows of a container go when it is deleted.
 
 **Known limit.** A structured value, such as a hash, that is replaced by renaming a string or a file over it does not wait. Its storage
 copy is removed at once.
