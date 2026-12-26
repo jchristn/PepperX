@@ -84,6 +84,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         private readonly ConcurrentDictionary<string, string> _Unstable = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<ulong, WardenNfsCookie> _Cookies = new ConcurrentDictionary<ulong, WardenNfsCookie>();
         private readonly ConcurrentQueue<ulong> _CookieOrder = new ConcurrentQueue<ulong>();
+        private readonly ConcurrentDictionary<string, FrontendContainerName> _Names = new ConcurrentDictionary<string, FrontendContainerName>(StringComparer.Ordinal);
         private long _NextCookie = (long)NfsDirectoryPageEntry.MinimumCookie;
         private int _Epoch = 0;
 
@@ -155,6 +156,59 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         }
 
         /// <summary>
+        /// The clients that hold NLM locks, told of every call; null before the listener has started.
+        /// </summary>
+        internal WardenNfsLockWatch? Locks { get; set; } = null;
+
+        /// <summary>
+        /// The tenant and node name of a container some client has reached, or null.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <returns>The names, or null.</returns>
+        internal FrontendContainerName? NameOf(string containerId)
+        {
+            return _Names.TryGetValue(containerId, out FrontendContainerName? name) ? name : null;
+        }
+
+        /// <summary>
+        /// The principal of a caller, or null when it is refused.
+        /// </summary>
+        /// <param name="caller">Caller.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The principal, or null.</returns>
+        internal async Task<WardenNfsPrincipal?> PrincipalAsync(NfsCallerContext caller, CancellationToken token)
+        {
+            try
+            {
+                return await _Auth.AuthenticateAsync(caller, token).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Whether a caller may still take locks in a container. Nothing is audited: the caller asked for nothing.
+        /// </summary>
+        /// <param name="caller">Caller.</param>
+        /// <param name="tenantId">The container's tenant.</param>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True when it may.</returns>
+        internal async Task<bool> MayLockAsync(NfsCallerContext caller, string tenantId, string containerId, CancellationToken token)
+        {
+            WardenNfsPrincipal? principal = await PrincipalAsync(caller, token).ConfigureAwait(false);
+            if (principal == null || !String.Equals(principal.TenantId, tenantId, StringComparison.Ordinal)) return false;
+            if (await ContainerAsync(principal, containerId, token).ConfigureAwait(false) == null) return false;
+            RequestContext context = _Auth.ContextFor(principal, caller, "LOCK", null);
+            if (context.IsAdmin || context.IsTenantAdmin) return true;
+            OperationScope scope = OperationScopeMap.ClassifyNfs("LOCK");
+            AuthorizationDecision decision = await _Authorization.EvaluateAsync(principal.TenantId, principal.Authentication.PrincipalType ?? PrincipalTypeEnum.Credential, principal.Authentication.PrincipalId ?? String.Empty, scope.ResourceType, scope.OperationType, containerId, scope.IsAdminClass, token).ConfigureAwait(false);
+            return decision.IsPermitted;
+        }
+
+        /// <summary>
         /// Stop the attribute cache.
         /// </summary>
         public void Dispose()
@@ -169,6 +223,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             try
             {
                 WardenNfsPrincipal principal = await _Auth.AuthenticateAsync(caller, caller?.CancellationToken ?? CancellationToken.None).ConfigureAwait(false);
+                Locks?.Seen(principal.Key);
                 return await body(principal).ConfigureAwait(false);
             }
             catch (UnauthorizedAccessException)
@@ -219,6 +274,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             if (_Containers.TryGetValue(key, out WardenNfsCachedContainer? cached) && now - cached.ReadMs < _ContainerCacheMs) return cached.Container;
             FrontendContainer? container = await _Database.Containers.ReadAsync(principal.TenantId, containerId, token).ConfigureAwait(false);
             if (container != null && (!container.Active || container.State != ContainerStateEnum.Active)) container = null;
+            if (container != null) _Names[container.Id] = new FrontendContainerName(container.TenantId, container.BackendName);
             if (_Containers.Count >= _MaxCachedObjects) _Containers.Clear();
             _Containers[key] = new WardenNfsCachedContainer(container, now);
             return container;

@@ -312,6 +312,7 @@ namespace PepperX.Warden.Server
         private RestNodeClient? _RestNode = null;
         private NfsNodeClient? _NfsNode = null;
         private NfsNodeClient? _SmbNode = null;
+        private NfsNodeClient? _NfsState = null;
         private NfsNodeClient? _SmbState = null;
         private WardenNfsFileSystem? _NfsFileSystem = null;
         private NodeEventFeed? _NodeEvents = null;
@@ -969,7 +970,9 @@ namespace PepperX.Warden.Server
             _NfsNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), nfs.NodeConnections, TimeSpan.FromMilliseconds(nfs.NodeTimeoutMs));
             WardenNfsFileSystem fileSystem = new WardenNfsFileSystem(auth, Authorization, Database, _NfsNode, new WardenNfsHandleCodec(secretKey), () => _Settings.DataPlane.Nfs, () => _Settings.Files, _AuthzMonitor, _Logging, _NodeEvents);
             _NfsFileSystem = fileSystem;
-            Nfs = await WardenNfsFrontend.StartAsync(fileSystem, auth, nfs, _Logging, token).ConfigureAwait(false);
+            _NfsState = NewStateClient(nfs.NodeTimeoutMs, "nfs");
+            WardenNfsIdentity identity = new WardenNfsIdentity(Database, new SecretProtector(secretKey), Environment.MachineName + ":" + nfs.Port, _Logging);
+            Nfs = await WardenNfsFrontend.StartAsync(fileSystem, auth, nfs, _NfsState, identity, _Logging, token).ConfigureAwait(false);
         }
 
         private async ValueTask StopNfsAsync()
@@ -981,6 +984,8 @@ namespace PepperX.Warden.Server
             _NfsFileSystem = null;
             _NfsNode?.Dispose();
             _NfsNode = null;
+            _NfsState?.Dispose();
+            _NfsState = null;
         }
 
         private async ValueTask StopNodeEventsAsync()

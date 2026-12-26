@@ -17,6 +17,7 @@ and each tenant (`smb.enabled`, the tenant administrator).
 - [Shares and tenants](#shares-and-tenants)
 - [Roles](#roles)
 - [Locks and share modes](#locks-and-share-modes)
+- [Change notifications](#change-notifications)
 - [Audit, history, and telemetry](#audit-history-and-telemetry)
 - [Settings](#settings)
 - [Known gaps](#known-gaps)
@@ -136,6 +137,25 @@ A caller who may only read cannot hold up a writer:
 
 A caller who loses `Object:Update` loses its locks and share modes within a second or so.
 
+The nodes hold opens, share modes, locks, and pending deletes. They hold between any number of Wardens, NFS through Warden, and
+SMB and NFS on the nodes.
+
+- **A node stops.** Nothing is lost. Warden goes on with another node.
+- **No node answers.** Opens, locks, reads, and writes are refused. Closing and unlocking succeed, and Warden tells the nodes when
+  they are back. A file closed meanwhile that was marked for deletion is not deleted.
+- **Warden stops or dies.** Its clients reconnect and open their files again. After a crash, what they held is released when the
+  nodes' lease (`Files.LockLeaseSeconds`) ends.
+
+Every open, lock, read, write, and close asks a node first, which costs one round trip.
+
+## Change notifications
+
+A client that watches a folder hears of changes made over every protocol, through every Warden, and at the nodes, as long as its
+credential may read the container. Warden learns of them from the nodes' object events (`backend.websocketsPort`).
+
+- A client may hear twice of a change made on its own connection.
+- Changes made while the events are not available are not reported. Refresh to see them.
+
 ## Audit, history, and telemetry
 
 - Refused sign-ins, tree connects, and operations are audited with `protocol` `Smb`, as are setting and removing an SMB password
@@ -167,10 +187,6 @@ Settings are under `dataPlane.smb` in `warden.json` and take effect at the next 
 
 ## Known gaps
 
-- **Locks, share modes, and pending deletes are kept per Warden.** Clients on two Wardens do not see each other's, nor those of
-  NFS clients or of SMB clients on a node, and they are lost when a Warden restarts. Where they matter, send every client
-  of a container to the same Warden.
-- **Change notifications** cover only changes made on the same connection. Refresh to see the others.
 - **No durable handles.** A client that loses its connection opens its files again.
 - **Kerberos** needs OpenCIFS 0.4.0.
 - **No PROXY protocol.** Behind a TCP load balancer the audit shows the balancer's address.

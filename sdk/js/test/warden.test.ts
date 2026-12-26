@@ -646,8 +646,8 @@ describe('Warden file protocols (FP9)', () => {
     expect(nfs.proxyProtocol).toEqual({ enabled: true, trustedProxies: ['10.0.0.1'], headerTimeoutMs: 5000 });
     expect(toFilesSettings({})).toEqual({ allowedNfsMethods: ['tls', 'kerberos'], allowedSmbMethods: ['accessKey', 'password'], enforceModeBits: false, posixIdFirst: 100000, posixIdLast: 2147483646 });
     const defaults = toNfsSettings({});
-    expect([defaults.enabled, defaults.hostname, defaults.port, defaults.lockManagerPort, defaults.maxConnections, defaults.maxIoBytes, defaults.attributeCacheMs, defaults.nodeTimeoutMs, defaults.nodeConnections]).toEqual([
-      false, '*', 2049, 32803, 1024, 1048576, 1000, 30000, 64,
+    expect([defaults.enabled, defaults.hostname, defaults.port, defaults.lockManagerPort, defaults.maxConnections, defaults.maxIoBytes, defaults.attributeCacheMs, defaults.nodeTimeoutMs, defaults.nodeConnections, defaults.lockClientTimeoutSeconds]).toEqual([
+      false, '*', 2049, 32803, 1024, 1048576, 1000, 30000, 64, 600,
     ]);
     await client.updateFilesSettings({ enforceModeBits: true });
     const result = await client.updateNfsSettings({ port: 3049, serverHostnames: ['nfs.example'], proxyProtocol: { enabled: false } });

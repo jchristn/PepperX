@@ -238,7 +238,12 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
             return context;
         }
 
-        private IPAddress? ClientOf(NfsCallerContext? caller)
+        /// <summary>
+        /// The address of a caller, behind a proxy too.
+        /// </summary>
+        /// <param name="caller">Caller, or null.</param>
+        /// <returns>The address, or null.</returns>
+        public IPAddress? ClientOf(NfsCallerContext? caller)
         {
             if (caller == null) return null;
             Func<IPEndPoint?, IPAddress?>? resolver = ClientAddressResolver;

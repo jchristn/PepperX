@@ -61,6 +61,7 @@ namespace PepperX.Core.FileState
 
         private readonly string _Header = "[PostgresqlCifsSharedStateStore] ";
         private const int _MaxIdentifierLength = 256;
+        private static readonly TimeSpan _AbandonedDelete = TimeSpan.FromMinutes(1);
         private static readonly TimeSpan _ListenStartTimeout = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan _ListenRetryDelay = TimeSpan.FromSeconds(1);
         private readonly NpgsqlDataSource _DataSource;
@@ -221,6 +222,15 @@ namespace PepperX.Core.FileState
                     if (await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0) expired.Add(instanceId);
                 }
                 _Handlers.TryRemove(instanceId, out _);
+            }
+
+            // A server that died between the last close of a file and its deletion would leave it unopenable for ever.
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "DELETE FROM fs_smb_files f WHERE f.is_delete_pending AND f.updated_utc < @old AND NOT EXISTS (SELECT 1 FROM fs_opens o WHERE o.protocol = @p AND o.file_match = f.file_match);"))
+            {
+                FileStateSql.AddText(cmd, "p", FileStateSql.Smb);
+                FileStateSql.AddTime(cmd, "old", now.Subtract(_AbandonedDelete));
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
             return expired;
         }

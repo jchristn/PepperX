@@ -293,6 +293,7 @@ export function toNfsSettings(data: Record<string, any>): WardenNfsSettings {
     attributeCacheMs: number(data.attributeCacheMs, 1000),
     nodeTimeoutMs: number(data.nodeTimeoutMs, 30000),
     nodeConnections: number(data.nodeConnections, 64),
+    lockClientTimeoutSeconds: number(data.lockClientTimeoutSeconds, 600),
     proxyProtocol: {
       enabled: proxy.enabled === true,
       trustedProxies: Array.isArray(proxy.trustedProxies) ? proxy.trustedProxies.map(String) : [],

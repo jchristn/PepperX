@@ -37,6 +37,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 return await RunAsync(operation, request.Caller, async principal =>
                 {
                     await ResolveAsync(request.Target.SourcePath, principal, request.Caller, operation, request.CancellationToken).ConfigureAwait(false);
+                    if (request.Operation == NfsLockOperation.Lock && request.Caller?.ProtocolVersion != _NfsV4 && Locks != null)
+                        await Locks.LockingAsync(principal.Key, request.Owner.CallerName, request.State, request.Caller).ConfigureAwait(false);
                     return new NfsLockResponse(NfsLockDisposition.Granted);
                 }).ConfigureAwait(false);
             }
