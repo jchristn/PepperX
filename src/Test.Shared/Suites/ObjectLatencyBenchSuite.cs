@@ -7,9 +7,12 @@ namespace Test.Shared.Suites
     using System.IO;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
+    using Test.Shared.Suites.EngineContract;
     using Touchstone.Core;
 
     /// <summary>
@@ -82,7 +85,10 @@ namespace Test.Shared.Suites
                         Report("PUT 4 KiB", puts);
                         Report("GET 4 KiB", gets);
                         Report("LIST 100 (stored-key range)", lists);
-                    })
+                    }),
+                    Skip() == null
+                        ? DurableNodePair.Case(SuiteId, "ShareModes", "Reads and writes of a file nobody has open, with and without checking share modes, p50 and p95", ShareModesAsync)
+                        : new TestCaseDescriptor(SuiteId, "ShareModes", "Reads and writes of a file nobody has open, with and without checking share modes, p50 and p95", _ => Task.CompletedTask, skipReason: Skip())
                 });
         }
 
@@ -115,10 +121,58 @@ namespace Test.Shared.Suites
 
         #region Private-Methods
 
+        // The two kinds take turns, so that a busy machine slows both alike.
+        private static async Task ShareModesAsync(DurableNodePair nodes, CancellationToken ct)
+        {
+            const string key = "bench-object";
+            const string text = "bench-text";
+            const string hash = "bench-hash";
+            string container = nodes.Container.Name;
+            string payload = new string('x', _PayloadBytes);
+            Dictionary<string, List<double>> samples = new Dictionary<string, List<double>>(StringComparer.Ordinal);
+            for (int i = -_Warmup; i < _Operations; i++)
+            {
+                foreach (string? client in new string?[] { null, String.Empty })
+                {
+                    async Task TimeAsync(string what, Func<Task> call)
+                    {
+                        long started = Stopwatch.GetTimestamp();
+                        await call().ConfigureAwait(false);
+                        double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                        if (i < 0) return;
+                        string name = what + (client == null ? ", not checked" : ", checked");
+                        List<double>? list;
+                        if (!samples.TryGetValue(name, out list)) samples[name] = list = new List<double>();
+                        list.Add(elapsed);
+                    }
+                    Task CommandAsync(params string[] args)
+                    {
+                        DataTypeContext context = nodes.Context();
+                        context.ShareClient = client;
+                        return EngineScript.ExecuteAsync(nodes.Engine1, context, args, ct);
+                    }
+                    using (ShareModeScope? scope = client == null ? null : ShareModeScope.Begin(client))
+                    {
+                        await TimeAsync("PUT 4 KiB", () => UnifiedStorageSuite.WriteAsync(nodes.Stack1, container, key, payload, ct)).ConfigureAwait(false);
+                        await TimeAsync("GET 4 KiB", () => UnifiedStorageSuite.ReadAllAsync(nodes.Stack1, container, key, ct)).ConfigureAwait(false);
+                        await TimeAsync("SET", () => CommandAsync("SET", text, "1")).ConfigureAwait(false);
+                        await TimeAsync("GET command", () => CommandAsync("GET", text)).ConfigureAwait(false);
+                        await TimeAsync("HSET", () => CommandAsync("HSET", hash, "f", "1")).ConfigureAwait(false);
+                        await TimeAsync("HGET", () => CommandAsync("HGET", hash, "f")).ConfigureAwait(false);
+                    }
+                }
+            }
+            foreach (KeyValuePair<string, List<double>> kind in samples) Report(kind.Key, kind.Value);
+        }
+
+        private static string? Skip()
+        {
+            return String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PEPPERX_BENCH")) ? "Set PEPPERX_BENCH to measure" : null;
+        }
+
         private static TestCaseDescriptor Bench(string caseId, string name, Func<ServiceStack, CancellationToken, Task> body)
         {
-            if (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("PEPPERX_BENCH")))
-                return new TestCaseDescriptor(SuiteId, caseId, name, _ => Task.CompletedTask, skipReason: "Set PEPPERX_BENCH to measure");
+            if (Skip() != null) return new TestCaseDescriptor(SuiteId, caseId, name, _ => Task.CompletedTask, skipReason: Skip());
             return DbTest.StackCase(SuiteId, caseId, name, body);
         }
 
