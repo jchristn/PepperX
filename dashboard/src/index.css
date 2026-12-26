@@ -96,7 +96,7 @@
 
   --color-text: #e8edf3;
   --color-text-secondary: #a4b0be;
-  --color-text-muted: #7d8b9a;
+  --color-text-muted: #8593a2;
   --color-text-inverse: #0f141a;
 
   --color-accent: #f2637a;
@@ -107,6 +107,7 @@
   --color-warning: #e0a34a;
   --color-warning-soft: #33260f;
   --color-danger: #f07171;
+  --color-on-danger: #2a0b0b;
   --color-danger-soft: #3a1a1a;
   --color-info: #66b3e0;
   --color-info-soft: #14293a;
@@ -164,6 +165,11 @@ a {
 }
 
 a:hover {
+  text-decoration: underline;
+}
+
+/* A link inside running text is told from it by more than its colour. */
+p a:not(.button):not([class*='button']) {
   text-decoration: underline;
 }
 

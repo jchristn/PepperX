@@ -787,7 +787,7 @@
       "summary": "Legen Sie Schritt für Schritt einen Mandanten, seinen ersten Benutzer, Zugangsdaten für Anwendungen und einen ersten Container an. Sie können ihn jederzeit erneut ausführen."
     },
     "connect": {
-      "summary": "Die Buckets des Mandanten über S3 durch Warden erreichen: Endpunkte und Beispiele für AWS CLI, boto3, JavaScript v3 und AWSSDK.S3.",
+      "summary": "Die Container des Mandanten durch Warden erreichen: über NFS oder SMB einbinden oder S3 mit AWS CLI, boto3, JavaScript v3 oder AWSSDK.S3 nutzen.",
       "noTenant": "Kein Mandant gewählt, daher wird die eigene S3-Basisdomäne des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
       "sharedDomainsHidden": "Gemeinsame S3-Basisdomänen legt ein Systemadministrator in den Einstellungen fest; sie werden hier nicht angezeigt. Pfadstil funktioniert immer; fragen Sie den Administrator nach einer Virtual-Host-Domäne.",
       "postUploadsOff": "Browser-POST-Uploads sind ausgeschaltet (dataPlane.s3Protocol.postObjectEnabled), daher wird ein vorsigniertes POST mit 403 AccessDenied abgelehnt.",

@@ -787,7 +787,7 @@
       "summary": "Crea un inquilino, su primer usuario, una credencial para las aplicaciones y un primer contenedor, paso a paso. Puedes volver a ejecutarlo cuando lo necesites."
     },
     "connect": {
-      "summary": "Acceda a los buckets del inquilino por S3 a través de Warden: endpoints y fragmentos para AWS CLI, boto3, JavaScript v3 y AWSSDK.S3.",
+      "summary": "Accede a los contenedores del inquilino a través de Warden: móntalos por NFS o SMB, o usa S3 con AWS CLI, boto3, JavaScript v3 o AWSSDK.S3.",
       "noTenant": "No hay inquilino elegido, así que no se muestra el dominio base S3 propio del inquilino. Elija un inquilino en la barra superior.",
       "sharedDomainsHidden": "Los dominios base S3 compartidos los define un administrador del sistema en Configuración y no se muestran aquí. El estilo de ruta siempre funciona; pida al administrador un dominio de host virtual.",
       "postUploadsOff": "Las cargas POST desde el navegador están desactivadas (dataPlane.s3Protocol.postObjectEnabled), así que un POST prefirmado se rechaza con 403 AccessDenied.",

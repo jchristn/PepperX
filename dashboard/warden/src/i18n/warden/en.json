@@ -787,7 +787,7 @@
       "summary": "Create a tenant, its first user, a credential for applications, and a first container, one step at a time. Run it again whenever you need to."
     },
     "connect": {
-      "summary": "Reach the tenant's buckets over S3 through Warden: endpoints and snippets for the AWS CLI, boto3, JavaScript v3, and AWSSDK.S3.",
+      "summary": "Reach the tenant's containers through Warden: mount them over NFS or SMB, or use S3 from the AWS CLI, boto3, JavaScript v3, or AWSSDK.S3.",
       "noTenant": "No tenant is chosen, so the tenant's own S3 base domain is not shown. Choose a tenant in the top bar to see it.",
       "sharedDomainsHidden": "Shared S3 base domains are set by a system administrator in Settings and are not shown here. Path-style always works; ask the administrator for a virtual-hosted domain.",
       "postUploadsOff": "Browser POST uploads are turned off (dataPlane.s3Protocol.postObjectEnabled), so a presigned POST is refused with 403 AccessDenied.",

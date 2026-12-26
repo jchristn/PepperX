@@ -243,9 +243,16 @@
 
 .page-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--spacing-md);
+}
+
+/* The buttons go under the text when they do not fit beside it. */
+.page-header-text {
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 .page-breadcrumb {
@@ -268,7 +275,8 @@
 
 .page-header-actions {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: var(--spacing-sm);
 }
 
@@ -516,6 +524,7 @@
 
 .table-pagination-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-xs);
 }
@@ -2090,8 +2099,8 @@ a.observability-open {
     flex-direction: column;
   }
 
-  .page-header-actions {
-    flex-wrap: wrap;
+  .page-header-text {
+    flex: none;
     max-width: 100%;
   }
 

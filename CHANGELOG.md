@@ -439,6 +439,9 @@ All notable changes to PepperX are documented here. The format follows
 - **Accented names over SMB from Linux**: the mount commands of both dashboards now have `iocharset=utf8`. Without it, a kernel whose
   default character set is Latin-1 stored `é` as `Ã©`. Rename files that were written that way.
 - **Warden refused browsers that change a file's attributes**: its CORS preflight did not list `PATCH`.
+- **Dashboards at tablet width**: at 768 px a page's buttons, Upload among them, and the Refresh button of a table ran past the edge
+  and could not be reached. They wrap now. In the dark theme muted text and red buttons have enough contrast, and links inside text
+  are underlined.
 - **Warden dashboard: a refused request names the missing permission** instead of "The request is not permitted."
 - **The Linux commands for SMB on the Connect page failed when pasted from top to bottom**: they mounted before the password file
   existed. A first command now asks for the password and saves it for root only, then the mount follows.

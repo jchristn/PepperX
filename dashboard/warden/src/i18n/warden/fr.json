@@ -787,7 +787,7 @@
       "summary": "Créez un locataire, son premier utilisateur, un identifiant pour les applications et un premier conteneur, étape par étape. Relancez-le quand vous le souhaitez."
     },
     "connect": {
-      "summary": "Accédez aux buckets du locataire en S3 via Warden : points de terminaison et extraits pour AWS CLI, boto3, JavaScript v3 et AWSSDK.S3.",
+      "summary": "Accédez aux conteneurs du locataire via Warden : montez-les en NFS ou SMB, ou utilisez S3 avec AWS CLI, boto3, JavaScript v3 ou AWSSDK.S3.",
       "noTenant": "Aucun locataire n'est choisi : le domaine de base S3 propre au locataire n'est pas affiché. Choisissez un locataire dans la barre du haut.",
       "sharedDomainsHidden": "Les domaines de base S3 partagés sont définis par un administrateur système dans Paramètres et ne sont pas affichés ici. Le style chemin fonctionne toujours ; demandez un domaine d'hôte virtuel à l'administrateur.",
       "postUploadsOff": "Les envois POST depuis le navigateur sont désactivés (dataPlane.s3Protocol.postObjectEnabled) : un POST présigné est refusé avec 403 AccessDenied.",

@@ -787,7 +787,7 @@
       "summary": "逐步创建租户、其第一个用户、供应用程序使用的凭据以及第一个容器。可以随时再次运行。"
     },
     "connect": {
-      "summary": "通过 Warden 以 S3 访问租户的存储桶：AWS CLI、boto3、JavaScript v3 和 AWSSDK.S3 的端点与代码片段。",
+      "summary": "通过 Warden 访问租户的容器：以 NFS 或 SMB 挂载，或使用 AWS CLI、boto3、JavaScript v3 或 AWSSDK.S3 通过 S3 访问。",
       "noTenant": "未选择租户，因此不显示租户自己的 S3 基础域名。请在顶部栏选择租户。",
       "sharedDomainsHidden": "共享的 S3 基础域名由系统管理员在设置中配置，此处不显示。路径样式始终可用；如需虚拟主机域名请联系管理员。",
       "postUploadsOff": "浏览器 POST 上传已关闭 (dataPlane.s3Protocol.postObjectEnabled)，预签名 POST 会被 403 AccessDenied 拒绝。",

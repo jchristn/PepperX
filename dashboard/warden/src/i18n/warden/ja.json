@@ -787,7 +787,7 @@
       "summary": "テナント、最初のユーザー、アプリケーション用の資格情報、最初のコンテナーを順番に作成します。必要なときにいつでも再実行できます。"
     },
     "connect": {
-      "summary": "Warden 経由で S3 からテナントのバケットにアクセスします。AWS CLI、boto3、JavaScript v3、AWSSDK.S3 のエンドポイントとスニペット。",
+      "summary": "Warden 経由でテナントのコンテナーにアクセスします。NFS または SMB でマウントするか、AWS CLI、boto3、JavaScript v3、AWSSDK.S3 から S3 を使います。",
       "noTenant": "テナントが選択されていないため、テナント固有の S3 ベースドメインは表示されません。上部バーでテナントを選択してください。",
       "sharedDomainsHidden": "共有の S3 ベースドメインはシステム管理者が設定で指定するため、ここには表示されません。パス形式は常に使えます。仮想ホスト形式のドメインは管理者に確認してください。",
       "postUploadsOff": "ブラウザーからの POST アップロードは無効です (dataPlane.s3Protocol.postObjectEnabled)。署名付き POST は 403 AccessDenied で拒否されます。",

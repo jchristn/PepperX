@@ -171,9 +171,19 @@ PEPPERX_DASHBOARD=http://127.0.0.1:3000 PEPPERX_ENDPOINT=http://px-node:8000 \
   PEPPERX_QA_RESOLVE=px-node:8000=127.0.0.1:8000 PEPPERX_QA_CLIENT=px-client node qa/mount.mjs ./qa-output-mount
 ```
 
+## files-pages.mjs
+
+The Files tab, its dialogs, and the pages that share a container: six languages at 1280 and 768 px, accessibility with
+axe-core (WCAG A and AA) in both themes, a journey with the keyboard alone, and the loading and error states. It needs
+`npm install --no-save playwright axe-core`, takes the variables of `files.mjs`, and also runs through Warden.
+
+```bash
+PEPPERX_DASHBOARD=http://127.0.0.1:3000 PEPPERX_ENDPOINT=http://127.0.0.1:8000 node qa/files-pages.mjs ./qa-output-files
+```
+
 ## Files through Warden
 
-`files.mjs` runs the same checks against the Warden dashboard. `warden/qa/tenant.mjs` makes a tenant with an administrator and
+`files.mjs` and `files-pages.mjs` run the same checks against the Warden dashboard. `warden/qa/tenant.mjs` makes a tenant with an administrator and
 writes the signed-in session, which `PEPPERX_QA_SESSION` names; see `warden/qa/README.md`.
 
 Every script writes screenshots plus a report into the output directory. Review the screenshots
