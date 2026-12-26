@@ -121,6 +121,17 @@ namespace PepperX.Core.Database.Interfaces
         Task<IReadOnlyList<Extent>> ReleaseUnreferencedRetainedAsync(int limit, CancellationToken token = default);
 
         /// <summary>
+        /// Move those of the given retained extents that nothing references to Deleting, and return them for reclaiming.
+        /// </summary>
+        /// <param name="extentIds">Extent identifiers.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Released rows.</returns>
+        Task<IReadOnlyList<Extent>> ReleaseRetainedAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default)
+        {
+            return Task.FromResult<IReadOnlyList<Extent>>(Array.Empty<Extent>());
+        }
+
+        /// <summary>
         /// Counts of retained extents, intents, snapshots, and backups.
         /// </summary>
         /// <param name="token">Cancellation token.</param>

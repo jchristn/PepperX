@@ -215,6 +215,22 @@ namespace Test.Shared.Suites
             string id = await IdOfAsync(a, container, ct).ConfigureAwait(false);
             long oid = (await a.Stack.Db.Namespace!.LookupAsync(id, "f", ct).ConfigureAwait(false))!.ObjectId;
             for (int i = 0; i < 32; i++) await a.Stack.FileData.WriteAsync(oid, (long)i * _Block, Block(i), FileWriteStabilityEnum.FileSync, ct).ConfigureAwait(false);
+            // The file that the pieces replaced stays until their manifest record is in storage, and then goes with the janitor's pass.
+            Check.Equal(1L, await CountAsync(a, "SELECT count(*) FROM extents WHERE container_id = @p0 AND object_id = @p1 AND state = 'Retained';", ct, id, oid).ConfigureAwait(false), "the replaced file is kept while the record is queued");
+            // Replaced version rows go in the background and queue records of their own, so the passes repeat, as on a running controller.
+            int passes = 0;
+            do
+            {
+                await a.Stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                long queued = await CountAsync(a, "SELECT count(*) FROM manifest_queue;", ct).ConfigureAwait(false);
+                await a.Stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                long held = await CountAsync(a, "SELECT count(*) FROM extents WHERE state = 'Retained';", ct).ConfigureAwait(false);
+                if (held == 0) break;
+                Check.True(queued > 0 || await CountAsync(a, "SELECT count(*) FROM manifest_queue;", ct).ConfigureAwait(false) > 0, "a file is only held while a record is queued");
+                await Task.Delay(50, ct).ConfigureAwait(false);
+            }
+            while (++passes < 100);
+            await ExpectNothingHeldAsync(a, ct).ConfigureAwait(false);
             return oid;
         }
 

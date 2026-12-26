@@ -406,14 +406,21 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 }
             }
 
+            return await ReleaseRetainedAsync(ids, token).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyList<Extent>> ReleaseRetainedAsync(IReadOnlyCollection<string> extentIds, CancellationToken token = default)
+        {
+            if (extentIds == null) throw new ArgumentNullException(nameof(extentIds));
             List<Extent> released = new List<Extent>();
-            if (ids.Count == 0) return released;
+            if (extentIds.Count == 0) return released;
 
             // The release re-checks the references in the same statement, so a reference added since the scan
             // keeps the extent retained.
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(BackupQueries.ReleaseRetainedManyReturning + PostgresqlExtentMethods.Columns + ";"))
             {
-                cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = ids.ToArray() });
+                cmd.Parameters.Add(new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = new List<string>(extentIds).ToArray() });
                 await ReadExtentsAsync(cmd, released, token).ConfigureAwait(false);
             }
             return released;

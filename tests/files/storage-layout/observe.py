@@ -644,6 +644,7 @@ def copies():
 
 @walkthrough("6.12 Delete, and unlink while open")
 def unlink():
+    # The empty file that a create makes stays until the manifest record of what replaced it is in storage.
     c = Container("delete")
     c.put("plain", b"bytes")
     row = c.row("plain")
@@ -657,6 +658,7 @@ def unlink():
     h.write(b"still here", 0)
     h.flush()
     row = c.row("held")
+    until("the empty file to go", lambda: not [r for r in c.by_object(row["object_id"]) if r["state"] in ("Deleting", "Retained")])
     s3.send("DELETE", "/%s/held" % c.name)
     held = [r for r in c.by_object(row["object_id"]) if r["state"] not in ("Piece", "Deleting")]
     deferred = db.rows("SELECT * FROM fs_deferred_deletes WHERE object_id = %s", row["object_id"])
@@ -846,6 +848,7 @@ def example():
         n.write(h, at, bytes(content[at:at + 256 * KIB]), UNSTABLE)
     n.commit(h)
     o = c.row("plan.txt")["object_id"]
+    until("the empty file to go", lambda: not [r for r in c.by_object(o) if r["state"] in ("Deleting", "Retained")])
     same("6 MiB in one commit: one extent, two pieces cut at 4 MiB", c.layout("plan.txt"), [(0, 4 * MIB, "E1", 0), (4 * MIB, 2 * MIB, "E1", 4 * MIB)])
     c.show("plan.txt")
     say(" step 2: edited over SMB")

@@ -197,14 +197,15 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Mark the retained files of objects whose manifest records were just written, unless they have the mark. While the record of a
-        /// piece list is queued, <see cref="MarkForBackupsOnlyAsync"/> leaves the file it replaced without one.
+        /// Settle the retained files of objects whose manifest records were just written. While the record of a piece list is queued, the
+        /// file it replaced is kept without a mark. Now it is destroyed when nothing references it, and marked, unless it is, when
+        /// something does.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>
         /// <param name="objectIds">Object IDs of the records.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        internal async Task MarkReplacedAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token)
+        internal async Task SettleReplacedAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token)
         {
             if (objectIds.Count == 0 || _Db.Backups == null) return;
             List<string> retained;
@@ -219,7 +220,20 @@ namespace PepperX.Core.Services
             }
             // The rows are locked while their files are marked, so a few at a time.
             for (int at = 0; at < retained.Count; at += _MarkBatch)
-                await MarkAsync(retained.GetRange(at, Math.Min(_MarkBatch, retained.Count - at)), true, token).ConfigureAwait(false);
+            {
+                List<string> batch = retained.GetRange(at, Math.Min(_MarkBatch, retained.Count - at));
+                try
+                {
+                    IReadOnlyList<Extent> released = await _Db.Backups.ReleaseRetainedAsync(batch, token).ConfigureAwait(false);
+                    foreach (Extent row in released) batch.Remove(row.Id);
+                    if (released.Count > 0) await ReclaimBatchAsync(_Db.Backups, released, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    _Logging?.Debug(_Header + "could not free replaced extents, the janitor will retry: " + ex.Message);
+                }
+                await MarkAsync(batch, true, token).ConfigureAwait(false);
+            }
         }
 
         /// <summary>

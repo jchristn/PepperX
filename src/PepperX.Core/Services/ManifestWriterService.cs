@@ -204,7 +204,7 @@ namespace PepperX.Core.Services
                 if (n < FilesSettings.ManifestSegmentRecords) break;
             }
             // The records now say what the objects are, so the headers of the files that piece lists replaced no longer have to.
-            if (_Reclaimer != null) await _Reclaimer.MarkReplacedAsync(containerId, recorded, token).ConfigureAwait(false);
+            if (_Reclaimer != null) await _Reclaimer.SettleReplacedAsync(containerId, recorded, token).ConfigureAwait(false);
             if (written > 0 && await _Manifests.SegmentsSinceCheckpointAsync(containerId, token).ConfigureAwait(false) >= _Settings.Files.ManifestCheckpointEvery)
             {
                 await CheckpointAsync(containerId, token).ConfigureAwait(false);
