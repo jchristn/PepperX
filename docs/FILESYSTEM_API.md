@@ -21,6 +21,7 @@ included.
 - [Removing names](#removing-names)
 - [Rename and link](#rename-and-link)
 - [Reading and writing bytes](#reading-and-writing-bytes)
+- [Snapshots](#snapshots)
 - [Errors](#errors)
 - [WebSockets](#websockets)
 - [MCP](#mcp)
@@ -269,6 +270,34 @@ The answer is a `FileWriteResult`: `ObjectId`, `Offset`, `BytesWritten`, `SizeBy
 version in a versioned container) and answers `FileCommitResponse`. With nothing buffered it answers the current state.
 A `WriteVerifier` that differs from the one your writes answered means the controller restarted and those writes were
 lost; send them again.
+
+## Snapshots
+
+A [snapshot](SNAPSHOTS.md) can be read as the folders and files it holds. These routes are REST only and never write.
+
+| Route | |
+|---|---|
+| `GET .../fs/objects/{id}/snapshots` | The snapshots that hold a live folder, newest first, as an array of `{ SnapshotId, Name, AsOfUtc, ExpiresUtc, Path }`. `Path` is the folder's path then; it differs when the folder was renamed since |
+| `GET /v1.0/containers/{container}/snapshots/{snapshot}/fs/entry` | One file or folder: `NodeId`, `Name`, `Path`, `Kind`, `ObjectId`, and `Attributes` as they were, with a link's `SymlinkTarget` |
+| `GET .../snapshots/{snapshot}/fs/entries` | A folder by page, in byte order: `maxResults` (1 to 1000, 100) and `continuationToken`. The page has no totals |
+| `GET .../snapshots/{snapshot}/fs/data` | Bytes from `offset`, at most `count` (64 MiB), with `x-pepperx-eof` |
+
+The last three name the file with one of:
+
+- `path`: the path as it was then, empty for the root folder, or `pathBase64` for one that is not valid UTF-8.
+- `node`: the `NodeId` of an entry, 36 hexadecimal characters that name it in this snapshot for good.
+
+`ObjectId` is the live object the entry was taken of, the same for every name of a hard-linked file, and 0 for a folder that existed
+only because of the names under it. Reading a snapshot changes no access time.
+
+A path the snapshot does not hold is `404 NotFound`, a `NodeId` that names nothing `404 StaleObject`, a missing snapshot
+`404 SnapshotNotFound`, and one that is not ready `409 SnapshotNotReady`.
+
+```sh
+curl "http://127.0.0.1:8000/v1.0/containers/shop/fs/objects/root/snapshots"
+curl "http://127.0.0.1:8000/v1.0/containers/shop/snapshots/nightly/fs/entries?path=reports/2026"
+curl "http://127.0.0.1:8000/v1.0/containers/shop/snapshots/nightly/fs/data?path=reports/2026/q1.csv&offset=0&count=4096"
+```
 
 ## Errors
 
