@@ -588,6 +588,8 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- Warden removes the header `x-pepperx-fs-client` from a tenant's REST requests. With `*` in it, a tenant's own write
+  went through although an NFS or SMB client had the file open without sharing it.
 - **A rebuild from storage left files out of snapshots** (FP26). Every file that was a piece list when the snapshot was taken (written in
   place over NFS, SMB, or the filesystem API, or completed from S3 parts), and every folder and symbolic link of that kind, was missing
   from the restored snapshot, with only a line in the log. Manifests of snapshots now have the pieces, and the files come back with

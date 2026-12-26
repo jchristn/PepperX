@@ -459,6 +459,8 @@ namespace PepperX.Warden.Server.DataPlane.Rest
             if (path != null) decision.RewritePath = path;
             if (query != null) decision.RewriteQuery = query;
             foreach (string header in CredentialHeaders) decision.RemoveHeader(header);
+            // It names a client of the file-state routes, which are for system administrators, and '*' turns the share mode checks off.
+            if (!context.IsAdmin) decision.RemoveHeader(PepperX.Core.Constants.FileClientHeader);
             decision.Identity = (context.TenantId ?? String.Empty) + "/" + (context.Authentication.PrincipalId ?? String.Empty);
             decision.State = state;
             decision.CaptureBodies = false;

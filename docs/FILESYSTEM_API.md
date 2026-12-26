@@ -362,7 +362,7 @@ open. In Durable mode the check is part of the statements an operation runs anyw
 checks before a command runs, so it can also refuse one that would have changed nothing.
 
 The header `x-pepperx-fs-client` names a client of the `/state/*` routes whose own opens do not count; `*` is for a caller that checks
-share modes itself when it opens files, as Warden's NFS server does. The filesystem, object, and command routes read it. Share modes are cooperative, not access control.
+share modes itself when it opens files, as Warden's NFS server does. The filesystem, object, and command routes read it. Warden removes it from a tenant's requests. Share modes are cooperative, not access control.
 
 The answer is a `FileWriteResult`: `ObjectId`, `Offset`, `BytesWritten`, `SizeBytes`, `Committed`, `WriteVerifier`,
 `ChangeCounter`, and `VersionId`. `WriteVerifier` is also sent as `x-pepperx-write-verifier`.

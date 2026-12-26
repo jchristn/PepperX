@@ -1797,6 +1797,9 @@ Log:
   folder 100 assertions. 102,001 names went in 251 s on a loaded machine (about 400 a second); how long each HTTP call took was not measured.
 - 2026-12-26: Not tested: Warden's dashboard in a browser (its unit tests and Warden's API are), the file picker of Chrome with a real file, and a delete
   on several real nodes (the takeover is tested in one process).
+- 2026-12-26: Merged with FP29. Found by the work: a tenant could send Warden `x-pepperx-fs-client: *` over REST and write to a file that
+  another client had open without sharing writes. Warden now removes the header unless a system administrator sends it
+  (`WardenFileBatch.ShareModes`, which fails without the change).
 
 ### FP29. Warden: sharing per container, and what the review changed
 

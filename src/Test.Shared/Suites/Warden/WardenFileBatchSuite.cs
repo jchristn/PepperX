@@ -37,6 +37,7 @@ namespace Test.Shared.Suites.Warden
                 Case("Rest", "REST: an administrator deletes and reads an archive under the container's own name; a viewer reads one only; another tenant finds nothing", RestAsync),
                 Case("Container", "A credential of one container is refused in another, also with a delete's job ID", ContainerAsync),
                 Case("Sockets", "WebSockets and MCP: a viewer is refused each operation, and an editor deletes", SocketsAsync),
+                Case("ShareModes", "A tenant cannot turn off the share modes of files that others have open", ShareModesAsync),
                 Case("Streamed", "A large archive arrives while it is written, and a broken one is seen to be broken", StreamedAsync)
             });
         }
@@ -144,6 +145,35 @@ namespace Test.Shared.Suites.Warden
                 Check.False(WardenMcpHttpClient.Failed(answer), tool + ": " + answer);
             }
             await SendAsync(h, viewer, HttpMethod.Get, "/files/object?key=docs%2Fa", null, 404, ct).ConfigureAwait(false);
+        }
+
+        private static async Task ShareModesAsync(WardenHarness h, CancellationToken ct)
+        {
+            Tenant a = await h.TenantAsync("batch-a", ct).ConfigureAwait(false);
+            CredentialSecret admin = await h.CredentialAsync(a.Id, "admin@batch-a.example", BuiltInRoles.TenantAdmin, null, ct).ConfigureAwait(false);
+            await FillAsync(h, admin, "files", ct).ConfigureAwait(false);
+            string backend = (await h.Server.Namespace!.ResolveAsync(a.Id, "files", ct).ConfigureAwait(false))!.BackendName;
+            string fs = h.Node.BaseUrl + "/v1.0/containers/" + backend + "/fs";
+            WardenRestReply found = await h.HttpAsync(HttpMethod.Get, fs + "/resolve?path=keep", null, null, ct).ConfigureAwait(false);
+            long id = 0;
+            using (JsonDocument file = found.Json()) id = file.RootElement.GetProperty("Object").GetProperty("ObjectId").GetInt64();
+            WardenRestReply client = await h.HttpAsync(HttpMethod.Post, fs + "/state/clients", null, Json("{\"ClientId\":\"laptop\",\"Protocol\":\"Smb\"}"), ct).ConfigureAwait(false);
+            Check.Equal(201, client.Status, "client: " + client);
+            WardenRestReply open = await h.HttpAsync(HttpMethod.Post, fs + "/state/opens", null, Json("{\"ObjectId\":" + id + ",\"ClientId\":\"laptop\",\"Access\":\"Both\",\"Deny\":\"Both\"}"), ct).ConfigureAwait(false);
+            Check.Equal(201, open.Status, "open: " + open);
+
+            foreach (string? named in new string?[] { null, "*", "laptop" })
+            {
+                Dictionary<string, string> headers = new Dictionary<string, string>(WardenHarness.Headers(admin));
+                if (named != null) headers["X-PepperX-FS-Client"] = named;
+                WardenRestReply write = await h.HttpAsync(HttpMethod.Put, h.RestUrl + "/v1.0/containers/files/object?key=keep", headers, Json("mine"), ct).ConfigureAwait(false);
+                Check.Equal(409, write.Status, "a write that names '" + named + "': " + write);
+            }
+        }
+
+        private static StringContent Json(string body)
+        {
+            return new StringContent(body, Encoding.UTF8, "application/json");
         }
 
         private static async Task StreamedAsync(WardenHarness h, CancellationToken ct)
