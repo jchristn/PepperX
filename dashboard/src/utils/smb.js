@@ -6,6 +6,8 @@
  * Links that must not change: `/files/shares?container=` and `/node/clients?share=#smb`.
  */
 
+import { publicPortOf } from './objectUrls.js';
+
 /** `SmbGuestAccessEnum`: what guest sessions may do on a share. */
 export const SMB_GUEST_ACCESS = ['None', 'ReadOnly', 'ReadWrite'];
 
@@ -243,8 +245,9 @@ export function folderOf(share) {
   return `/${path}`;
 }
 
-/** The UNC path clients connect to: `\\host\share`. */
-export function uncPath(host, name) {
+/** The address clients connect to: `\\host\share`, or `smb://host:port/share` on another port, which a UNC path cannot name. */
+export function uncPath(host, name, port = DEFAULT_SMB_PORT) {
+  if (Number(port) !== DEFAULT_SMB_PORT) return `smb://${host}:${port}/${encodeURIComponent(name)}`;
   return `\\\\${host}\\${name}`;
 }
 
@@ -328,7 +331,7 @@ export function smbListener(settings, endpoint) {
   const wildcard = !hostname || hostname === '*' || hostname === '+' || hostname === '0.0.0.0' || hostname === '::';
   return {
     host: wildcard ? hostOfEndpoint(endpoint) : hostname,
-    port: Number(protocol?.Port ?? settings?.Smb?.Port ?? DEFAULT_SMB_PORT),
+    port: publicPortOf(protocol) || Number(settings?.Smb?.Port ?? DEFAULT_SMB_PORT),
     enabled: protocol ? Boolean(protocol.Enabled) : smbEnabled(settings),
   };
 }

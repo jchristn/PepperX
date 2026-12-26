@@ -12,7 +12,7 @@ import { Command, Troubleshooting } from '@components/ConnectParts.jsx';
 import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { Card } from '@components/PageHeader.jsx';
-import { DEFAULT_SMB_PORT, smbCommands, smbDraft, smbHosts } from '../fileProtocols.js';
+import { DEFAULT_SMB_PORT, publicPort, smbCommands, smbDraft, smbHosts } from '../fileProtocols.js';
 import { enumLabel } from '../format.js';
 import { pathFor } from '../navigation.js';
 
@@ -71,7 +71,7 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
   const chosen = methods.includes(method) ? method : methods[0];
   const hosts = smbHosts(system, api.baseUrl);
   const chosenHost = hosts.includes(host) ? host : hosts[0];
-  const port = system?.smbPort || DEFAULT_SMB_PORT;
+  const port = publicPort('smb', system);
   const [signIn, setSignIn] = chosen === 'password' ? [userId, setUserId] : [accessKey, setAccessKey];
   // An ID holds no spaces or quotes, and nothing else may end up in a command to paste.
   const user = signIn.replace(/[^\w.@-]/g, '') || (chosen === 'password' ? 'USER_ID' : 'ACCESS_KEY');

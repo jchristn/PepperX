@@ -15,6 +15,9 @@ MANAGEMENT_URL="$(json_escape "${WARDEN_MANAGEMENT_URL:-http://127.0.0.1:9000}")
 DATA_URL="$(json_escape "${WARDEN_DATA_URL:-http://127.0.0.1:8000}")"
 # Warden's S3 listener as clients reach it, for the Connect page's snippets (S22.4).
 S3_URL="$(json_escape "${WARDEN_S3_URL:-http://127.0.0.1:8001}")"
+# The ports clients reach Warden's NFS and SMB on, for the Connect and Shares pages; empty shows the listeners' own.
+NFS_PORT="$(json_escape "${WARDEN_NFS_PUBLIC_PORT:-}")"
+SMB_PORT="$(json_escape "${WARDEN_SMB_PUBLIC_PORT:-}")"
 GRAFANA_URL="$(json_escape "${WARDEN_GRAFANA_URL:-}")"
 EDGE_UI_URL="$(json_escape "${WARDEN_EDGE_UI_URL:-}")"
 PROMETHEUS_URL="$(json_escape "${WARDEN_PROMETHEUS_URL:-}")"
@@ -36,6 +39,8 @@ cat > /usr/share/nginx/html/config.json <<EOF
   "dataUrl": "${DATA_URL}",
   "defaultServerUrl": "${DATA_URL}",
   "s3Url": "${S3_URL}",
+  "nfsPort": "${NFS_PORT}",
+  "smbPort": "${SMB_PORT}",
   "developmentCredentials": ${DEV_CREDENTIALS},
   "externalServices": {
     "grafana": "${GRAFANA_URL}",

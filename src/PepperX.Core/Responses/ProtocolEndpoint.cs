@@ -30,6 +30,11 @@ namespace PepperX.Core.Responses
         public int Port { get; set; } = 0;
 
         /// <summary>
+        /// Port clients connect to: the one in <c>PublicPorts</c>, or <see cref="Port"/> when none is set.
+        /// </summary>
+        public int PublicPort { get; set; } = 0;
+
+        /// <summary>
         /// URI scheme clients should use.
         /// </summary>
         public string Scheme { get; set; } = String.Empty;
@@ -53,12 +58,14 @@ namespace PepperX.Core.Responses
         /// <param name="hostname">Hostname.</param>
         /// <param name="port">Port.</param>
         /// <param name="scheme">URI scheme.</param>
-        public ProtocolEndpoint(string name, bool enabled, string hostname, int port, string scheme)
+        /// <param name="publicPort">Port clients connect to; 0 for <paramref name="port"/>.</param>
+        public ProtocolEndpoint(string name, bool enabled, string hostname, int port, string scheme, int publicPort = 0)
         {
             Name = name ?? String.Empty;
             Enabled = enabled;
             Hostname = hostname ?? String.Empty;
             Port = port;
+            PublicPort = publicPort > 0 ? publicPort : port;
             Scheme = scheme ?? String.Empty;
         }
 

@@ -50,8 +50,9 @@ SMB listening on *:445 (dialects 2.0.2 to 3.1.1, guest off, 1 accounts)
 ```
 
 Port 445 needs privileges on Linux and macOS. In containers publish it (`-p 445:445`); on a workstation pick a high
-port with `Smb.Port` and give it to the client (`port=` for `mount.cifs`, `-p` for `smbclient`; Windows and the macOS
-Finder only use 445).
+port with `Smb.Port` and give it to the client (`port=` for `mount.cifs`, `-p` for `smbclient`, `smb://host:port/share` in
+the macOS Finder; Windows before Windows 11 24H2 only uses 445). When a container publishes 445 on another port, set
+`PEPPERX_PUBLIC_SMB_PORT` to it, and the Connect page shows it.
 
 ## Accounts
 
@@ -328,7 +329,7 @@ fit under the memory limit answers `STATUS_DISK_FULL`. See [Files and eviction](
 | `Smb.AccountKey` | | `PEPPERX_SMB_ACCOUNT_KEY` | made and kept in the database | 32 bytes, base64 | Restart |
 
 `GET /v1.0/admin/settings` shows the `Smb` section (without the key; `AccountKeySet` says whether it is set) and a
-`Protocols` entry `{ "Name": "SMB", "Scheme": "smb", "Hostname": "*", "Port": 445, "Enabled": true }`. The instance
+`Protocols` entry `{ "Name": "SMB", "Scheme": "smb", "Hostname": "*", "Port": 445, "PublicPort": 445, "Enabled": true }`. The instance
 lease, the write-back buffer, and the largest read and write come from `Files` (`LockLeaseSeconds`, `WriteBack*`,
 `MaxRangeIoBytes`).
 

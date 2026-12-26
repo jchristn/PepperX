@@ -682,6 +682,7 @@ export function toServerSettings(d: Record<string, any>): ServerSettings {
       hostname: p.Hostname ?? '',
       port: p.Port ?? 0,
       scheme: p.Scheme ?? '',
+      publicPort: p.PublicPort ?? 0,
     })),
     storageDriver: d.StorageDriver ?? '',
     storageDirectory: d.StorageDirectory ?? null,

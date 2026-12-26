@@ -14,7 +14,7 @@ import i18n from '../../i18n/index.js';
 import App from '../../App.jsx';
 import WardenApi from '../api/wardenApi.js';
 import { SESSION_KEY } from '../auth/AuthContext.jsx';
-import { smbChanges, smbCommands, smbDraft, smbHosts, smbMethodAllowed, smbPasswordProblem, smbProblem } from '../fileProtocols.js';
+import { nfsAddress, publicPort, smbAddress, smbChanges, smbCommands, smbDraft, smbHosts, smbMethodAllowed, smbPasswordProblem, smbProblem } from '../fileProtocols.js';
 
 const BASE = 'http://127.0.0.1:9000';
 const T = '/v1.0/tenants/ten_acme';
@@ -70,6 +70,14 @@ describe('SMB rules', () => {
     expect(commands.macos).toBe("open 'smb://AK1@files.example.com/media'");
     expect(commands.linux).toContain('mount -t cifs -o username=AK1,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //files.example.com/media /mnt/media');
     expect(commands.smbclient).toBe("smbclient //files.example.com/media -U 'AK1' --client-protection=encrypt");
+    // config.json knows the published port, also for people who cannot read the tenant's settings.
+    expect(publicPort('smb', { smbPort: 445 }, { smbPort: 10446 })).toBe(10446);
+    expect(publicPort('smb', undefined, { smbPort: 10446 })).toBe(10446);
+    expect(publicPort('nfs', { nfsPort: 3049 }, {})).toBe(3049);
+    expect(publicPort('nfs', undefined, {})).toBe(2049);
+    expect(smbAddress('h', 'media', 10446)).toBe('smb://h:10446/media');
+    expect(smbAddress('h', 'media')).toBe('\\\\h\\media');
+    expect(nfsAddress('h', 'media', 12050)).toBe('nfs://h:12050/media');
     const other = smbCommands({ host: 'h', port: 1445, container: '', user: 'usr_1', encryption: 'off' });
     expect(other.linux).toContain('nosharesock,port=1445 //h/CONTAINER /mnt/pepperx');
     expect(other.linux).not.toContain('seal');

@@ -2072,6 +2072,8 @@ class ProtocolSettings:
     hostname: str = ""
     port: int = 0
     scheme: str = ""
+    #: Port clients connect to, for example a container's published port. 0 from a server that does not report it.
+    public_port: int = 0
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ProtocolSettings:
@@ -2082,6 +2084,7 @@ class ProtocolSettings:
             hostname=data.get("Hostname", ""),
             port=data.get("Port", 0),
             scheme=data.get("Scheme", ""),
+            public_port=data.get("PublicPort", 0),
         )
 
 

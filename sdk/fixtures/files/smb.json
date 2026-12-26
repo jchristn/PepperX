@@ -318,6 +318,7 @@
         "Enabled": true,
         "Hostname": "*",
         "Port": 445,
+        "PublicPort": 10445,
         "Scheme": "smb"
       }
     ],

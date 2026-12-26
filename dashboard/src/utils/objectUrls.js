@@ -22,6 +22,11 @@ function isWildcard(hostname) {
   return !hostname || hostname === '*' || hostname === '+' || hostname === '0.0.0.0' || hostname === '::';
 }
 
+/** The port clients reach a listener on: `PublicPort`, or `Port` from a controller that does not report one. */
+export function publicPortOf(protocol) {
+  return Number(protocol?.PublicPort || protocol?.Port || 0);
+}
+
 /** The S3 listener's base URL from a controller's settings and the REST URL the dashboard uses, or null. */
 export function s3BaseFromSettings(settings, endpoint) {
   const protocols = settings?.Protocols ?? [];
@@ -29,10 +34,10 @@ export function s3BaseFromSettings(settings, endpoint) {
   const rest = protocols.find((protocol) => protocol.Name === 'REST');
   const reached = parse(endpoint);
   if (!s3 || !s3.Port || !reached) return null;
-  let port = Number(s3.Port);
+  let port = publicPortOf(s3);
   const reachedPort = Number(reached.port || (reached.protocol === 'https:' ? 443 : 80));
-  if (rest?.Port && reachedPort && reachedPort !== Number(rest.Port)) {
-    const moved = port + (reachedPort - Number(rest.Port));
+  if (rest?.Port && reachedPort && reachedPort !== publicPortOf(rest)) {
+    const moved = port + (reachedPort - publicPortOf(rest));
     if (moved > 0 && moved < 65536) port = moved;
   }
   const scheme = String(s3.Scheme || reached.protocol.replace(':', '') || 'http').toLowerCase();

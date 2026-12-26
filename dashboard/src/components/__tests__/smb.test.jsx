@@ -6,6 +6,8 @@
  * through a routed fetch mock.
  */
 
+import { nfsListener } from '@utils/nfsSnippets.js';
+import { s3BaseFromSettings } from '@utils/objectUrls.js';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -30,6 +32,7 @@ import {
   shareNameError,
   shareRequest,
   smbListener,
+  uncPath,
   validateAccountDraft,
   validateShareDraft,
 } from '../../utils/smb.js';
@@ -266,6 +269,13 @@ describe('validation and request bodies', () => {
   it('takes the listener from the settings, with the dashboard host for a wildcard', () => {
     expect(smbListener(settingsWith(), 'http://files.example:8000')).toEqual({ host: 'files.example', port: 445, enabled: true });
     expect(smbListener(settingsWith({ Hostname: 'smb.example', Port: 4450, Enabled: false }), ENDPOINT)).toEqual({ host: 'smb.example', port: 4450, enabled: false });
+    const published = { Protocols: [{ Name: 'SMB', Hostname: '*', Port: 445, PublicPort: 10445, Enabled: true }], Smb: { Port: 445 } };
+    expect(smbListener(published, 'http://files.example:8000').port).toBe(10445);
+    expect(smbCommands({ host: 'h', port: 10445, share: 'team', account: 'a' }).macos.finder).toBe('smb://a@h:10445/team');
+    expect(uncPath('h', 'team')).toBe('\\\\h\\team');
+    expect(uncPath('h', 'team', 10445)).toBe('smb://h:10445/team');
+    expect(nfsListener({ Protocols: [{ Name: 'NFS', Port: 2049, PublicPort: 12049 }, { Name: 'MOUNT', Port: 20048, PublicPort: 30048 }] }, ENDPOINT)).toMatchObject({ port: 12049, mountPort: 30048 });
+    expect(s3BaseFromSettings({ Protocols: [{ Name: 'REST', Port: 8000, PublicPort: 18200 }, { Name: 'S3', Port: 8001, PublicPort: 19999, Hostname: '*', Scheme: 'http' }] }, 'http://127.0.0.1:18200')).toBe('http://127.0.0.1:19999');
     expect(sharesPath('my shop')).toBe('/files/shares?container=my%20shop');
     expect(connectSharePath('shop')).toBe('/node/clients?share=shop#smb');
   });

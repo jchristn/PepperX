@@ -7,6 +7,7 @@
  */
 
 import { hasNfsCertificate, suggestExportName } from './nfsExports.js';
+import { publicPortOf } from './objectUrls.js';
 
 export const DEFAULT_NFS_PORT = 2049;
 export const DEFAULT_MOUNT_PORT = 20048;
@@ -31,6 +32,7 @@ export function nfsVersions(settings) {
 /** Where clients reach NFS: the host this browser reached when the listener takes every address. */
 export function nfsListener(settings, endpoint) {
   const hostname = settings?.Nfs?.Hostname;
+  const entry = (name) => settings?.Protocols?.find((protocol) => protocol.Name === name);
   const wildcard = !hostname || ['*', '+', '0.0.0.0', '::'].includes(hostname);
   let host = 'host';
   try {
@@ -40,8 +42,8 @@ export function nfsListener(settings, endpoint) {
   }
   return {
     host: wildcard ? host : hostname,
-    port: Number(settings?.Nfs?.Port ?? DEFAULT_NFS_PORT),
-    mountPort: Number(settings?.Nfs?.MountPort ?? DEFAULT_MOUNT_PORT),
+    port: publicPortOf(entry('NFS')) || Number(settings?.Nfs?.Port ?? DEFAULT_NFS_PORT),
+    mountPort: publicPortOf(entry('MOUNT')) || Number(settings?.Nfs?.MountPort ?? DEFAULT_MOUNT_PORT),
     // Without rpcbind a client cannot find the lock service of NFSv3.
     hasRpcBind: Number(settings?.Nfs?.RpcBindPort ?? 111) === 111,
     hasTls: hasNfsCertificate(settings) === true,

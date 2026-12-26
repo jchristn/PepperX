@@ -47,11 +47,11 @@ function NetworksCell({ networks }) {
 }
 
 /** The detail of one share, read from the server so the folder path and the last client are current. */
-function ShareDetail({ share, host, onClose, onEdit }) {
+function ShareDetail({ share, host, port, onClose, onEdit }) {
   const { t } = useTranslation();
   const formatters = useFormatters();
   if (!share) return null;
-  const unc = uncPath(host, share.Name);
+  const unc = uncPath(host, share.Name, port);
   return (
     <Modal
       open
@@ -202,7 +202,7 @@ export default function SmbSharesView() {
     await load();
   };
 
-  const { host } = smbListener(settings, endpoint);
+  const { host, port } = smbListener(settings, endpoint);
   const items = page?.items ?? [];
   const guestRefused = guestRefusedCount(items, settings);
 
@@ -419,6 +419,7 @@ export default function SmbSharesView() {
       <ShareDetail
         share={viewing}
         host={host}
+        port={port}
         onClose={() => setViewing(null)}
         onEdit={(share) => {
           setViewing(null);

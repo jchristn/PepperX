@@ -226,7 +226,7 @@ describe('SMB wire forms', () => {
 describe('SMB settings', () => {
   it('reads the Smb block and the SMB protocol, and sends the Smb fields of an update', () => {
     const settings = toServerSettings(FIXTURE.Settings);
-    expect(settings.protocols.find((p) => p.name === 'SMB')).toMatchObject({ scheme: 'smb', port: 445, enabled: true });
+    expect(settings.protocols.find((p) => p.name === 'SMB')).toMatchObject({ scheme: 'smb', port: 445, publicPort: 10445, enabled: true });
     expect(Object.keys(settings.smb).sort()).toEqual(Object.keys(FIXTURE.Settings.Smb).map(camel).sort());
     for (const [name, value] of Object.entries(FIXTURE.Settings.Smb)) expect((settings.smb as any)[camel(name)], name).toEqual(value);
     expect(toServerSettings({}).smb).toMatchObject({ enabled: false, port: 445, serverName: null, accounts: [] });

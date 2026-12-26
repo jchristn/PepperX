@@ -217,6 +217,15 @@ services:
       PEPPERX_TELEMETRY_ENABLED: "${PEPPERX_TELEMETRY_ENABLED:-true}"
       PEPPERX_TELEMETRY_OTLP_ENDPOINT: "${PEPPERX_OTLP_ENDPOINT:-http://otel-collector:4317}"
       PEPPERX_TELEMETRY_OTLP_PROTOCOL: "${PEPPERX_OTLP_PROTOCOL:-grpc}"
+      # The host ports below, so the dashboard shows addresses clients can use.
+      PEPPERX_PUBLIC_REST_PORT: "${PEPPERX_REST_PORT:-8000}"
+      PEPPERX_PUBLIC_S3_PORT: "${PEPPERX_S3_PORT:-8001}"
+      PEPPERX_PUBLIC_WS_PORT: "${PEPPERX_WS_PORT:-8002}"
+      PEPPERX_PUBLIC_MCP_HTTP_PORT: "${PEPPERX_MCP_HTTP_PORT:-8003}"
+      PEPPERX_PUBLIC_RESP_PORT: "${PEPPERX_RESP_PORT:-6379}"
+      PEPPERX_PUBLIC_NFS_PORT: "${PEPPERX_NFS_PORT:-2049}"
+      PEPPERX_PUBLIC_NFS_MOUNT_PORT: "${PEPPERX_NFS_MOUNT_PORT:-20048}"
+      PEPPERX_PUBLIC_SMB_PORT: "${PEPPERX_SMB_PORT:-445}"
       # PROXY protocol v2 on RESP and MCP over TCP, from the compose network only (where Switchboard
       # is). With it, CLIENT LIST and MCP rate limits see each client's own address instead of
       # Switchboard's. Accepting the header does nothing until Switchboard sends it: set ProxyProtocol

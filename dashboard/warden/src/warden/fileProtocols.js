@@ -4,6 +4,8 @@
  * mount commands the Connect page shows. Pure functions; no React.
  */
 
+import { wardenConfig } from './config.js';
+
 /** `FileAuthModeEnum`, in the order the form offers them. */
 export const NFS_MODES = ['off', 'allowed', 'required'];
 
@@ -289,12 +291,23 @@ export function smbHosts(system, fallbackUrl) {
   return mountHosts({ nfsHostnames: system?.smbHostnames }, fallbackUrl);
 }
 
-/** The address of a container over NFS and over SMB, as people read and copy it. */
-export function nfsAddress(host, container) {
+/**
+ * The port clients reach Warden's NFS (`nfs`) or SMB (`smb`) on: `nfsPort` or `smbPort` in `config.json`, which everyone can
+ * read and which knows the published port, else the listener's own port, else the protocol's default.
+ */
+export function publicPort(protocol, system, config = wardenConfig()) {
+  const key = protocol === 'smb' ? 'smbPort' : 'nfsPort';
+  return Number(config?.[key]) || Number(system?.[key]) || (protocol === 'smb' ? DEFAULT_SMB_PORT : DEFAULT_NFS_PORT);
+}
+
+/** The address of a container over NFS and over SMB, as people read and copy it. Another port than the default is in it. */
+export function nfsAddress(host, container, port = DEFAULT_NFS_PORT) {
+  if (Number(port) !== DEFAULT_NFS_PORT) return `nfs://${hostForMount(host)}:${port}/${container}`;
   return `${hostForMount(host)}:/${container}`;
 }
 
-export function smbAddress(host, container) {
+export function smbAddress(host, container, port = DEFAULT_SMB_PORT) {
+  if (Number(port) !== DEFAULT_SMB_PORT) return `smb://${hostForMount(host)}:${port}/${container}`;
   return `\\\\${host}\\${container}`;
 }
 

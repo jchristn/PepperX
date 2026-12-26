@@ -21,6 +21,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Port the listener binds to.</summary>
         public int Port { get; set; } = 0;
 
+        /// <summary>Port clients connect to, for example a container's published port. 0 from a server that does not report it.</summary>
+        public int PublicPort { get; set; } = 0;
+
         /// <summary>URL scheme, for example <c>http</c> or <c>redis</c>.</summary>
         public string Scheme { get; set; } = String.Empty;
 
