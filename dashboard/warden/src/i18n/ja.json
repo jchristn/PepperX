@@ -2487,6 +2487,7 @@
       "BackupRetention": "バックアップの保持",
       "SnapshotSchedule": "スケジュールされたスナップショット",
       "SnapshotMaintenance": "スナップショットのメンテナンス",
+      "SnapshotManifests": "スナップショットのマニフェスト",
       "VersionRetention": "バージョンの保持",
       "ManifestPass": "マニフェストの書き込み",
       "StructuredSnapshotPickup": "構造化値のコピー",

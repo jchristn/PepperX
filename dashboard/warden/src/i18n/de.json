@@ -2487,6 +2487,7 @@
       "BackupRetention": "Aufbewahrung von Sicherungen",
       "SnapshotSchedule": "Geplanter Snapshot",
       "SnapshotMaintenance": "Snapshot-Wartung",
+      "SnapshotManifests": "Snapshot-Manifeste",
       "VersionRetention": "Aufbewahrung von Versionen",
       "ManifestPass": "Manifeste schreiben",
       "StructuredSnapshotPickup": "Kopien strukturierter Werte",
