@@ -41,6 +41,17 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             }
         }
 
+        /// <summary>
+        /// The container served.
+        /// </summary>
+        public FrontendContainer Container
+        {
+            get
+            {
+                return _Container;
+            }
+        }
+
         private const int _MaxComponentLength = 255;
         private const int _MaxDirectoryPage = 1000;
         private const int _MaxKeyBytes = 1024;
@@ -67,6 +78,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             _Container = container ?? throw new ArgumentNullException(nameof(container));
             _CreatedUtc = DateTime.SpecifyKind(container.CreatedUtc, DateTimeKind.Utc);
             _VolumeSerial = StableHash(container.Id);
+            frontend.State.NoteContainer(container.Id, container.BackendName);
         }
 
         /// <inheritdoc />
@@ -81,7 +93,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 WardenSmbSession session = await _Connection.SessionAsync(identity.Principal, identity.SessionId, request.Dialect, request.IsEncrypted, cancellationToken).ConfigureAwait(false);
                 await RequireContainerAsync(cancellationToken).ConfigureAwait(false);
                 await _Connection.AuthorizeAsync(session, "TREE_CONNECT", _Container, cancellationToken).ConfigureAwait(false);
-                Container backend = await _Frontend.Node.ReadContainerAsync(_Container.BackendName, cancellationToken).ConfigureAwait(false);
+                PepperX.Core.Models.Container backend = await _Frontend.Node.ReadContainerAsync(_Container.BackendName, cancellationToken).ConfigureAwait(false);
                 _Insensitive = backend.NameCase == NameCaseEnum.Insensitive;
                 _Capabilities = NewCapabilities(_Insensitive);
                 Record("TREE_CONNECT", "ok");
@@ -289,15 +301,20 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public async Task DeleteAsync(OpenCifsServerCallerContext context, IOpenCifsFileHandle handle, CancellationToken cancellationToken)
         {
-            // The last handle to close deletes a marked file, whoever holds it. The delete is by whoever marked the file.
+            // The last handle to close deletes a marked file, whoever holds it. The delete is by whoever marked the file. Another
+            // Warden or a node that marked it asked for the right to delete then; its session is not known here.
             WardenSmbFileHandle smb = HandleOf(handle);
             try
             {
-                WardenSmbSession session = _Frontend.State.DeleteBy(new OpenCifsSharedFileKey(_Container.Id, smb.FileId))
-                    ?? await SessionOfAsync(context, cancellationToken).ConfigureAwait(false);
-                if (session.Ended != null) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The session that deleted the file may not act any more.");
+                WardenSmbMark? mark = await _Frontend.State.DeleteByAsync(new OpenCifsSharedFileKey(_Container.Id, smb.FileId), cancellationToken).ConfigureAwait(false);
                 await RequireContainerAsync(cancellationToken).ConfigureAwait(false);
-                await _Connection.AuthorizeAsync(session, "SET_INFO:Delete", _Container, cancellationToken).ConfigureAwait(false);
+                if (mark != null)
+                {
+                    WardenSmbSession session = mark.Session ?? await SessionOfAsync(context, cancellationToken).ConfigureAwait(false);
+                    if (session.Ended != null) throw new OpenCifsFileSystemException(NtStatus.AccessDenied, "The session that deleted the file may not act any more.");
+                    await _Connection.AuthorizeAsync(session, "SET_INFO:Delete", _Container, cancellationToken).ConfigureAwait(false);
+                }
+
                 await DeleteCoreAsync(smb, cancellationToken).ConfigureAwait(false);
                 Record("DELETE", "ok");
             }

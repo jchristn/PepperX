@@ -44,8 +44,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public Task UnregisterInstanceAsync(string instanceId, CancellationToken cancellationToken)
         {
-            _Store.Release(instanceId);
-            return Task.CompletedTask;
+            return _Store.ReleaseAsync(instanceId);
         }
 
         /// <inheritdoc />
@@ -57,7 +56,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         /// <inheritdoc />
         public Task<OpenCifsSharedFileState> GetFileStateAsync(OpenCifsSharedFileKey file, CancellationToken cancellationToken)
         {
-            return Task.FromResult(_Store.Get(file));
+            return _Store.GetAsync(file, _Connection.Generation, cancellationToken);
         }
 
         /// <inheritdoc />
@@ -93,7 +92,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 }
             }
 
-            return _Store.TryReplace(expected, replacement, replacement.IsDeletePending && !expected.IsDeletePending ? deleteBy : null);
+            return await _Store.TryReplaceAsync(expected, replacement, replacement.IsDeletePending && !expected.IsDeletePending ? deleteBy : null, _Connection.Generation).ConfigureAwait(false);
         }
 
         /// <inheritdoc />

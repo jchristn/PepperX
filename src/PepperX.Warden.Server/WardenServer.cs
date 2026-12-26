@@ -292,6 +292,8 @@ namespace PepperX.Warden.Server
 
         // On top of the poll interval: the poll itself, and the check of the open connections after it.
         private const int _ReplicaGraceMs = 1000;
+        private const int _StateConnections = 4096;
+        private const int _MaxStateTimeoutMs = 10000;
         private const string _Header = "[WardenServer] ";
         private const string _OpenApiDocumentPath = "/openapi.json";
         private readonly WardenSettings _Settings;
@@ -310,6 +312,7 @@ namespace PepperX.Warden.Server
         private RestNodeClient? _RestNode = null;
         private NfsNodeClient? _NfsNode = null;
         private NfsNodeClient? _SmbNode = null;
+        private NfsNodeClient? _SmbState = null;
         private WardenNfsFileSystem? _NfsFileSystem = null;
         private NodeEventFeed? _NodeEvents = null;
         private RestScripts? _RestScripts = null;
@@ -495,8 +498,10 @@ namespace PepperX.Warden.Server
                 if (_Api != null) _Api.DataPlane = host;
             }
 
+            if (_Settings.DataPlane.Nfs.Enabled || _Settings.DataPlane.Smb.Enabled) _NodeEvents = new NodeEventFeed(_Settings.Backend.WebsocketEndpoints(), _Logging);
             if (_Settings.DataPlane.Nfs.Enabled) await StartNfsAsync(token).ConfigureAwait(false);
             if (_Settings.DataPlane.Smb.Enabled) StartSmb();
+            _NodeEvents?.Start();
             _Maintenance = Task.Run(() => MaintainAsync(token), CancellationToken.None);
             if (_Settings.Bootstrap.Enabled && _Settings.Bootstrap.ExampleData) StartExampleData(token);
             _Logging.Info(_Header + "management API listening on " + Scheme(_Settings.Management.Ssl) + _Settings.Management.Hostname + ":" + _Settings.Management.Port);
@@ -523,6 +528,7 @@ namespace PepperX.Warden.Server
             DataPlane?.Dispose();
             StopSmbAsync().AsTask().GetAwaiter().GetResult();
             StopNfsAsync().AsTask().GetAwaiter().GetResult();
+            StopNodeEventsAsync().AsTask().GetAwaiter().GetResult();
             RespSessions?.Dispose();
             Websockets?.Dispose();
             McpTcpSessions?.Dispose();
@@ -832,6 +838,7 @@ namespace PepperX.Warden.Server
             if (DataPlane != null) await DataPlane.StopAsync().ConfigureAwait(false);
             await StopSmbAsync().ConfigureAwait(false);
             await StopNfsAsync().ConfigureAwait(false);
+            await StopNodeEventsAsync().ConfigureAwait(false);
             RespSessions?.Dispose();
             Websockets?.Dispose();
             McpTcpSessions?.Dispose();
@@ -960,10 +967,8 @@ namespace PepperX.Warden.Server
             KerberosRealmService kerberos = new KerberosRealmService(Database, new SecretProtector(secretKey));
             WardenNfsAuthenticator auth = new WardenNfsAuthenticator(Database, Authentication, FileProtocols, PosixIds, kerberos, Audit, _AuthzMonitor, () => _Settings.DataPlane.Nfs.RequireTls, _Logging);
             _NfsNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), nfs.NodeConnections, TimeSpan.FromMilliseconds(nfs.NodeTimeoutMs));
-            _NodeEvents = new NodeEventFeed(_Settings.Backend.WebsocketEndpoints(), _Logging);
             WardenNfsFileSystem fileSystem = new WardenNfsFileSystem(auth, Authorization, Database, _NfsNode, new WardenNfsHandleCodec(secretKey), () => _Settings.DataPlane.Nfs, () => _Settings.Files, _AuthzMonitor, _Logging, _NodeEvents);
             _NfsFileSystem = fileSystem;
-            _NodeEvents.Start();
             Nfs = await WardenNfsFrontend.StartAsync(fileSystem, auth, nfs, _Logging, token).ConfigureAwait(false);
         }
 
@@ -972,12 +977,17 @@ namespace PepperX.Warden.Server
             WardenNfsFrontend? nfs = Nfs;
             Nfs = null;
             if (nfs != null) await nfs.DisposeAsync().ConfigureAwait(false);
-            if (_NodeEvents != null) await _NodeEvents.DisposeAsync().ConfigureAwait(false);
-            _NodeEvents = null;
             _NfsFileSystem?.Dispose();
             _NfsFileSystem = null;
             _NfsNode?.Dispose();
             _NfsNode = null;
+        }
+
+        private async ValueTask StopNodeEventsAsync()
+        {
+            NodeEventFeed? events = _NodeEvents;
+            _NodeEvents = null;
+            if (events != null) await events.DisposeAsync().ConfigureAwait(false);
         }
 
         private void StartSmb()
@@ -986,9 +996,16 @@ namespace PepperX.Warden.Server
                 throw new WardenConfigurationException("DataPlane.Smb.Enabled needs the database, authentication, and authorization to be running.");
             SmbListenerSettings smb = _Settings.DataPlane.Smb;
             _SmbNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), smb.NodeConnections, TimeSpan.FromMilliseconds(smb.NodeTimeoutMs), "smb", true);
-            WardenSmbFrontend frontend = new WardenSmbFrontend(smb, Database, Authentication, Authorization, FileProtocols, PosixIds, _SmbNode, Audit, _AuthzMonitor, () => RequestHistory, _Logging);
+            _SmbState = NewStateClient(smb.NodeTimeoutMs, "smb");
+            WardenSmbFrontend frontend = new WardenSmbFrontend(smb, Database, Authentication, Authorization, FileProtocols, PosixIds, _SmbNode, _SmbState, _NodeEvents, Audit, _AuthzMonitor, () => RequestHistory, _Logging);
             frontend.Start();
             Smb = frontend;
+        }
+
+        // Locks that wait keep a connection each, and must not take those that file data goes over.
+        private NfsNodeClient NewStateClient(int timeoutMs, string surface)
+        {
+            return new NfsNodeClient(_Settings.Backend.RestEndpoints(), _StateConnections, TimeSpan.FromMilliseconds(Math.Min(timeoutMs, _MaxStateTimeoutMs)), surface);
         }
 
         private async ValueTask StopSmbAsync()
@@ -998,6 +1015,8 @@ namespace PepperX.Warden.Server
             if (smb != null) await smb.DisposeAsync().ConfigureAwait(false);
             _SmbNode?.Dispose();
             _SmbNode = null;
+            _SmbState?.Dispose();
+            _SmbState = null;
         }
 
         private void StopNamespace()
