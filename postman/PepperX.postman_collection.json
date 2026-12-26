@@ -25070,7 +25070,7 @@
                       "const kinds = pm.response.json();",
                       "pm.test('Is an array of kinds', function () { pm.expect(kinds).to.be.an('array'); kinds.forEach(function (k) { pm.expect(k.Kind).to.be.a('string'); pm.expect(k.Cancellable).to.be.a('boolean'); pm.expect(k.Storage).to.be.a('boolean'); }); });",
                       "pm.test('A rename cannot be cancelled', function () { const r = kinds.find(function (k) { return k.Kind === 'Rename'; }); if (r) { pm.expect(r.Cancellable).to.eql(false); } });",
-                      "pm.test('Backups, clones, and deletes are kinds', function () { const names = kinds.map(function (k) { return k.Kind; }); pm.expect(names).to.include.members(['Clone', 'SnapshotDelete', 'ContainerDelete', 'ClusterCleanup']); });"
+                      "pm.test('Backups, clones, and deletes are kinds', function () { const names = kinds.map(function (k) { return k.Kind; }); pm.expect(names).to.include.members(['Clone', 'ContainerDelete', 'ClusterCleanup']); });"
                     ]
                   }
                 }

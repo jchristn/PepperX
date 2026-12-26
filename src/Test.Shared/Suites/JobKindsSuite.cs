@@ -4,7 +4,9 @@ namespace Test.Shared.Suites
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Net.Http;
     using System.Text;
+    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
@@ -116,6 +118,7 @@ namespace Test.Shared.Suites
                 DbTest.StackCase(SuiteId, "Schedules", "Every recurring pass is a schedule with a last and a next run; each runs as one job and completes", SchedulesAsync),
                 DbTest.StackCase(SuiteId, "FailedScheduleRun", "A run that failed for good does not end its schedule: the next turn retries it", FailedScheduleRunAsync),
                 DbTest.StackCase(SuiteId, "Expedite", "A request for work whose job waits out a backoff runs it at once", ExpediteAsync),
+                DbTest.StackCase(SuiteId, "RunningServer", "A running server lists every kind, schedule, and loop, and its loops are healthy", RunningServerAsync),
                 DbTest.StackCase(SuiteId, "CompactionJob", "A file that goes quiet is compacted by one job; a file with nothing to merge gets none", CompactionJobAsync)
             };
         }
@@ -795,6 +798,45 @@ namespace Test.Shared.Suites
                     Check.Equal(JobStateEnum.Completed, after.LastResult ?? JobStateEnum.Queued, name + " and how it ended");
                     Check.True(after.LastCompletedUtc.HasValue, name + " and when");
                 }
+            }
+        }
+
+        private static async Task RunningServerAsync(ServiceStack stack, CancellationToken ct)
+        {
+            bool durable = stack.Target == TestTargetEnum.Durable;
+            string[] kinds = new string[] { "Clone", "ContainerDelete", "SnapshotSchedule", "SnapshotMaintenance", "ClusterCleanup", "HistoryPrune", "MultipartExpiry", "VersionRetention" };
+            string[] durableKinds = new string[] { "Backup", "Restore", "BackupDelete", "SnapshotDelete", "TombstoneSweep", "ShardDelete", "Compaction", "StorageHealth", "ExtentCleanup", "UnreferencedFiles", "BackupRetention", "ManifestPass", "StructuredSnapshotPickup", "Rename", "DeferredDelete", "ExpirySweep" };
+            string[] schedules = new string[] { "cluster-cleanup", "history-prune", "multipart-expiry", "snapshot-maintenance", "version-retention" };
+            string[] durableSchedules = new string[] { "tombstone-sweep", "shard-delete", "extent-cleanup", "unreferenced-files", "backup-retention", "manifest-pass", "structured-snapshot-pickup", "compaction-scan", "storage-health", "expiry-sweep" };
+            string[] loops = new string[] { "jobs.dispatcher", "jobs.scheduler", "jobs.monitor", "janitor.node", "rest.request-history" };
+            string[] durableLoops = new string[] { "node.heartbeat", "settings.watch", "settings.listener", "snapshot.writer", "compaction.queue", "storage.probe", "storage.listener", "storage.plan", "storage.work", "storage.renew", "storage.shard-delete", "events.sender", "events.listener" };
+            await using (RestTestServer server = await RestTestServer.StartAsync(stack.Target, false, false, false, false, null, ct).ConfigureAwait(false))
+            {
+                await ExpectListedAsync(server, "kinds", "Kind", kinds, durable ? durableKinds : Array.Empty<string>(), ct).ConfigureAwait(false);
+                await ExpectListedAsync(server, "schedules", "Name", schedules, durable ? durableSchedules : Array.Empty<string>(), ct).ConfigureAwait(false);
+                await ExpectListedAsync(server, "liveness", "Name", loops, durable ? durableLoops : Array.Empty<string>(), ct).ConfigureAwait(false);
+                // Longer than three intervals of the loops that tick every second, so that one that never ticks shows.
+                await Task.Delay(4000, ct).ConfigureAwait(false);
+                foreach (JsonElement loop in (await ListAsync(server, "liveness", ct).ConfigureAwait(false)).EnumerateArray())
+                    Check.Equal("Healthy", loop.GetProperty("State").GetString(), loop.GetProperty("Name").GetString() + ": " + loop.GetRawText());
+            }
+        }
+
+        private static async Task ExpectListedAsync(RestTestServer server, string list, string field, string[] both, string[] durable, CancellationToken ct)
+        {
+            HashSet<string> found = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsonElement item in (await ListAsync(server, list, ct).ConfigureAwait(false)).EnumerateArray()) found.Add(item.GetProperty(field).GetString()!);
+            foreach (string name in both) Check.True(found.Contains(name), list + " has " + name + ": " + String.Join(", ", found));
+            foreach (string name in durable) Check.True(found.Contains(name), list + " has " + name + ": " + String.Join(", ", found));
+        }
+
+        private static async Task<JsonElement> ListAsync(RestTestServer server, string list, CancellationToken ct)
+        {
+            using (HttpResponseMessage response = await server.Client.GetAsync("/v1.0/admin/jobs/" + list, ct).ConfigureAwait(false))
+            {
+                string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                Check.Equal(200, (int)response.StatusCode, list + ": " + body);
+                return JsonDocument.Parse(body).RootElement;
             }
         }
 
