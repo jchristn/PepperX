@@ -248,6 +248,12 @@ namespace PepperX.Core.Database.Postgresql
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
             long[] ordered = KeyLockOrder.Order(lockIds);
+            Func<PostgresqlEngineSession, Task<T>> command = body;
+            body = s =>
+            {
+                s.ShareClient = context.ShareClient;
+                return command(s);
+            };
 
             PostgresqlEngineSession? ambient = _Ambient.Value;
             if (ambient != null && ReferenceEquals(ambient.Engine, this))
@@ -267,6 +273,7 @@ namespace PepperX.Core.Database.Postgresql
                 catch (Exception ex)
                 {
                     PepperXTelemetry.RecordException(activity, ex);
+                    if (ex is ShareModeConflictException) throw;
                     CommandException? named = AsCommandError(ex);
                     if (named != null) throw named;
                     throw;
@@ -452,9 +459,10 @@ namespace PepperX.Core.Database.Postgresql
                 session.KeepCommand();
                 return result;
             }
-            catch (CommandException)
+            catch (Exception ex) when (ex is CommandException || ex is ShareModeConflictException)
             {
                 await AbandonAsync(await session.UndoCommandAsync(token).ConfigureAwait(false)).ConfigureAwait(false);
+                if (ex is ShareModeConflictException) throw AsCommandError(ex)!;
                 throw;
             }
         }

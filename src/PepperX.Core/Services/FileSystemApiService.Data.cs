@@ -46,7 +46,7 @@ namespace PepperX.Core.Services
             if (offset < 0) throw new ArgumentException("offset must be zero or greater.");
             if (count < 0 || count > MaxRangeBytes) throw new ArgumentException("count must be 0 to " + MaxRangeBytes.ToString(CultureInfo.InvariantCulture) + " bytes.");
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await LocateAsync(container, objectId, token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, objectId, token).ConfigureAwait(false);
             RequireReadable(container, entry);
             await RequireShareAsync(container, entry, FileShareAccessEnum.Read, shareClient, token).ConfigureAwait(false);
             FileReadResult read;
@@ -82,7 +82,7 @@ namespace PepperX.Core.Services
         public async Task<long> SizeOfAsync(string containerName, long objectId, CancellationToken token = default)
         {
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await LocateAsync(container, objectId, token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, objectId, token).ConfigureAwait(false);
             RequireReadable(container, entry);
             try
             {
@@ -112,7 +112,7 @@ namespace PepperX.Core.Services
             if (data.Length > MaxRangeBytes)
                 throw new PepperXException(ApiErrorEnum.TooLarge, 413, "A range write is at most " + MaxRangeBytes.ToString(CultureInfo.InvariantCulture) + " bytes; send larger data in several writes.");
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await LocateAsync(container, objectId, token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, objectId, token).ConfigureAwait(false);
             RequireFile(entry, container);
             await RequireShareAsync(container, entry, FileShareAccessEnum.Write, shareClient, token).ConfigureAwait(false);
             if (!String.IsNullOrEmpty(ifMatch)) RequireMatch(ifMatch, await ObjectOfAsync(container, entry, token).ConfigureAwait(false));
@@ -136,7 +136,7 @@ namespace PepperX.Core.Services
         public async Task<FileCommitResponse> CommitAsync(string containerName, long objectId, CancellationToken token = default)
         {
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await LocateAsync(container, objectId, token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, objectId, token).ConfigureAwait(false);
             RequireFile(entry, container);
             FileCommitResult committed;
             try
@@ -212,6 +212,7 @@ namespace PepperX.Core.Services
             }
             result.FileAttributes = FileAttributes.From(extent) ?? FolderDefaults(container, entry.ObjectId);
             result.FileAttributes.Kind = result.Kind.ToString();
+            if (entry.IsUnlinked) result.FileAttributes.LinkCount = 0;
             if (entry.Kind == FsEntryKindEnum.Directory)
             {
                 result.EntryCount = await EntryCountAsync(container, entry, token).ConfigureAwait(false);

@@ -513,6 +513,7 @@ namespace PepperX.Core.Services
                 cache.Remove(key);
                 return null;
             }
+            await RequireShareAsync(active, token).ConfigureAwait(false);
 
             // Structured values (M8-10) bypass the cache: they change in place under the same extent id, so the
             // id-based coherence check below cannot tell a stale copy from a current one.
@@ -743,6 +744,13 @@ namespace PepperX.Core.Services
             }
         }
 
+        // FP6.8: a file that an NFS or SMB client has open without sharing reads. The row that was read says whether there may be one.
+        private Task RequireShareAsync(Extent extent, CancellationToken token)
+        {
+            string? client = extent.ShareDenied == 0 ? null : PepperX.Core.FileState.ShareModeScope.Client;
+            return client == null ? Task.CompletedTask : _Db.Extents.RequireShareAsync(extent, FileShareAccessEnum.Read, client, token);
+        }
+
         private async Task<ObjectReadHandle?> ReadClusterAsync(string containerId, string key, long? offset, long? count, CancellationToken token)
         {
             if (_Cluster.LeaseFreeReadMaxBytes > 0)
@@ -752,6 +760,7 @@ namespace PepperX.Core.Services
                 // and ReadUncachedAsync looks the key up again (the same recovery as a replace race).
                 Extent? row = await _Db.Extents.ReadActiveRowAsync(containerId, key, token).ConfigureAwait(false);
                 if (row == null) return null;
+                await RequireShareAsync(row, token).ConfigureAwait(false);
                 if (FitsWithoutLease(row, offset, count))
                 {
                     ExtentPayloadStream buffered = await OpenBufferedAsync(row, offset, count, token).ConfigureAwait(false);
@@ -777,6 +786,7 @@ namespace PepperX.Core.Services
 
             try
             {
+                await RequireShareAsync(extent, token).ConfigureAwait(false);
                 ExtentPayloadStream payload = await OpenPayloadAsync(extent, offset, count, token).ConfigureAwait(false);
                 await TakeAttributesAsync(extent, payload, token).ConfigureAwait(false);
 
@@ -809,6 +819,7 @@ namespace PepperX.Core.Services
                     _LocalLocks.ExitRead(lockKey);
                     return null;
                 }
+                await RequireShareAsync(extent, token).ConfigureAwait(false);
 
                 ExtentPayloadStream payload = await OpenPayloadAsync(extent, offset, count, token).ConfigureAwait(false);
                 return new ObjectReadHandle(extent, payload, () =>

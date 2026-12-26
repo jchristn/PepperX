@@ -16,7 +16,7 @@ namespace Test.Shared.Suites
     using Touchstone.Core;
 
     /// <summary>
-    /// T-FSRULE-01 to T-FSRULE-14 (FILE_PROTOCOLS_PLAN.md FP6.7): listings in name byte order with counts, folder times,
+    /// T-FSRULE-01 to T-FSRULE-16 (FILE_PROTOCOLS_PLAN.md FP6.7): listings in name byte order with counts, folder times,
     /// lookups in any case, sparse files past 2 GiB, limits on links, share modes, the write-back limit, listed grants, and
     /// FIFO, device, and socket kinds. Runs in Durable and Memory mode.
     /// </summary>
@@ -68,6 +68,7 @@ namespace Test.Shared.Suites
                 Case("T-FSRULE-12", "FIFOs, devices, and sockets: create, list, change, link, rename, remove", SpecialKindsAsync),
                 Case("T-FSRULE-13", "A snapshot restore brings back a device with its numbers", SpecialSnapshotAsync),
                 new TestCaseDescriptor(SuiteId, "T-FSRULE-14", "T-FSRULE-14 A write-back buffer that cannot drain answers 503 WriteBufferFull with Retry-After, and drains later", WriteBufferFullAsync),
+                Case("T-FSRULE-16", "A file whose last name is removed while a client has it open answers by its object ID until the open is closed", UnlinkedAsync),
                 Case("T-FSRULE-15", "A change of names moves a folder's times once, whether the filesystem API or an object write made it", MovesOnceAsync)
             };
             return new TestSuiteDescriptor(SuiteId, "Node filesystem API rules (FP6.7)", cases);
@@ -442,6 +443,35 @@ namespace Test.Shared.Suites
             Check.Equal(1L, back.GetProperty("DeviceMajor").GetInt64(), "major");
             Check.Equal(3L, back.GetProperty("DeviceMinor").GetInt64(), "minor");
             Check.Equal("0666", back.GetProperty("FileAttributes").GetProperty("Mode").GetString(), "mode");
+        }
+
+        private static async Task UnlinkedAsync(FsApiClient fs, RestTestServer server, CancellationToken ct)
+        {
+            await PutAsync(fs, "gone.txt", "0123456789", ct).ConfigureAwait(false);
+            long id = await IdAsync(fs, "gone.txt", ct).ConfigureAwait(false);
+            string open = (await fs.PostAsync("/state/opens", "{\"ObjectId\":" + id + ",\"ClientId\":\"holder\",\"Access\":\"Both\",\"Deny\":\"None\"}", ct).ConfigureAwait(false)).Expect(201, "open").Str("OpenId")!;
+            (await fs.SendAsync(HttpMethod.Delete, "/objects/root/entries?name=gone.txt", null, ct).ConfigureAwait(false)).Expect(204, "remove the name");
+            (await fs.GetAsync("/resolve?path=gone.txt", ct).ConfigureAwait(false)).ExpectError(404, "NotFound", "the name is gone");
+
+            FsApiReply described = (await fs.GetAsync("/objects/" + id, ct).ConfigureAwait(false)).Expect(200, "the open file answers by ID");
+            Check.Equal(String.Empty, described.Str("Path"), "no path");
+            Check.Equal(10L, described.Long("SizeBytes"), "size");
+            Check.Equal(0, described.Json.GetProperty("FileAttributes").GetProperty("LinkCount").GetInt32(), "no names");
+
+            // Another file under the old name is another object: nothing done to the open one touches it.
+            await PutAsync(fs, "gone.txt", "new", ct).ConfigureAwait(false);
+            (await fs.WriteAsync(id, 10, Encoding.ASCII.GetBytes("abc"), false, ct).ConfigureAwait(false)).Expect(200, "write");
+            (await fs.PostAsync("/objects/" + id + "/commit", String.Empty, ct).ConfigureAwait(false)).Expect(200, "commit");
+            Check.Equal("0123456789abc", await fs.Http.GetStringAsync(fs.Base() + "/objects/" + id + "/data?offset=0&count=100", ct).ConfigureAwait(false), "read back");
+            (await fs.SendAsync(HttpMethod.Patch, "/objects/" + id, "{\"SizeBytes\":4}", ct).ConfigureAwait(false)).Expect(200, "truncate");
+            Check.Equal(4L, (await fs.GetAsync("/objects/" + id, ct).ConfigureAwait(false)).Long("SizeBytes"), "size after the truncate");
+            (await fs.SendAsync(HttpMethod.Patch, "/objects/" + id, "{\"Mode\":\"0600\"}", ct).ConfigureAwait(false)).ExpectError(404, "StaleObject", "attributes need a name");
+            (await fs.PostAsync("/state/locks", "{\"ObjectId\":" + id + ",\"ClientId\":\"holder\",\"Owner\":\"o\",\"Offset\":0,\"Length\":1,\"Type\":\"Write\"}", ct).ConfigureAwait(false)).Expect(201, "lock");
+            Check.Equal("new", await fs.Http.GetStringAsync("/v1.0/containers/" + fs.Container + "/object?key=gone.txt", ct).ConfigureAwait(false), "the new file is untouched");
+
+            (await fs.SendAsync(HttpMethod.Delete, "/state/opens/" + Uri.EscapeDataString(open), null, ct).ConfigureAwait(false)).Expect(204, "close");
+            await server.Server.FileHandles!.ReapAsync(ct).ConfigureAwait(false);
+            (await fs.GetAsync("/objects/" + id, ct).ConfigureAwait(false)).ExpectError(404, "StaleObject", "freed after the last close");
         }
 
         // Storage refuses the flush: in Memory mode by its memory limit, which buffered writes do not count against.

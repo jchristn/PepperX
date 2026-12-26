@@ -132,7 +132,7 @@ namespace PepperX.Core.Services
         public async Task<FileObject> ReadObjectAsync(string containerName, long objectId, CancellationToken token = default)
         {
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await LocateAsync(container, objectId, token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, objectId, token).ConfigureAwait(false);
             return await ObjectOfAsync(container, entry, token).ConfigureAwait(false);
         }
 
@@ -150,12 +150,14 @@ namespace PepperX.Core.Services
         {
             if (update == null) throw new ArgumentNullException(nameof(update));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await IdentifyAsync(container, await LocateAsync(container, objectId, token).ConfigureAwait(false), token).ConfigureAwait(false);
+            FsEntry entry = await IdentifyAsync(container, await LocateFileAsync(container, objectId, token).ConfigureAwait(false), token).ConfigureAwait(false);
             FileObject current = await ObjectOfAsync(container, entry, token).ConfigureAwait(false);
             RequireMatch(ifMatch, current);
             ValidateMode(update.Mode);
             ValidateId(update.Uid, nameof(update.Uid));
             ValidateId(update.Gid, nameof(update.Gid));
+            if (entry.IsUnlinked && ChangesAttributes(update))
+                throw new FileSystemException(ApiErrorEnum.StaleObject, 404, "Object " + objectId + " has no name any more. Only its data and SizeBytes can change until its last open is closed.");
 
             if (update.SizeBytes.HasValue)
             {
@@ -165,15 +167,7 @@ namespace PepperX.Core.Services
                 await _Data.SetSizeAsync(entry.ObjectId, update.SizeBytes.Value, token).ConfigureAwait(false);
             }
 
-            FileAttributes attributes = new FileAttributes
-            {
-                Mode = update.Mode,
-                Uid = update.Uid,
-                Gid = update.Gid,
-                AccessedUtc = update.AccessedUtc,
-                ModifiedUtc = update.ModifiedToServerTime ? DateTime.UtcNow : update.ModifiedUtc,
-                DosAttributes = update.DosAttributes
-            };
+            FileAttributes attributes = AttributesOf(update);
             if (attributes.Any())
             {
                 if (entry.Kind == FsEntryKindEnum.Structured) throw NotAFile(container, entry);
@@ -181,7 +175,7 @@ namespace PepperX.Core.Services
                 else await _Namespace.SetAttributesAsync(container.Name, entry.Path, attributes, token).ConfigureAwait(false);
             }
 
-            FsEntry after = await LocateAsync(container, entry.ObjectId, token).ConfigureAwait(false);
+            FsEntry after = await LocateFileAsync(container, entry.ObjectId, token).ConfigureAwait(false);
             return await ObjectOfAsync(container, after, token).ConfigureAwait(false);
         }
 
@@ -435,6 +429,40 @@ namespace PepperX.Core.Services
             if (entry == null || (entry.ObjectId != objectId && entry.ObjectId != 0)) throw Stale(container, objectId);
             if (entry.ObjectId == 0) entry.ObjectId = objectId;
             return entry;
+        }
+
+        // What an object ID names, also a file whose last name went while a client has it open (F26): for reading, writing, locking, and
+        // closing it. Everything that acts on a name uses LocateAsync.
+        private async Task<FsEntry> LocateFileAsync(Container container, long objectId, CancellationToken token)
+        {
+            try
+            {
+                return await LocateAsync(container, objectId, token).ConfigureAwait(false);
+            }
+            catch (FileSystemException ex) when (ex.ErrorType == ApiErrorEnum.StaleObject)
+            {
+                Extent? row = await _Db.Extents.ReadCurrentByObjectIdAsync(objectId, token).ConfigureAwait(false);
+                if (row == null || row.State != ExtentStateEnum.Unlinked || !String.Equals(row.ContainerId, container.Id, StringComparison.Ordinal)) throw;
+                return new FsEntry { ObjectId = objectId, Kind = FsEntryKindEnum.File, IsUnlinked = true };
+            }
+        }
+
+        private static FileAttributes AttributesOf(FileAttributesUpdate update)
+        {
+            return new FileAttributes
+            {
+                Mode = update.Mode,
+                Uid = update.Uid,
+                Gid = update.Gid,
+                AccessedUtc = update.AccessedUtc,
+                ModifiedUtc = update.ModifiedToServerTime ? DateTime.UtcNow : update.ModifiedUtc,
+                DosAttributes = update.DosAttributes
+            };
+        }
+
+        private static bool ChangesAttributes(FileAttributesUpdate update)
+        {
+            return AttributesOf(update).Any();
         }
 
         // A folder that exists only because names are under it has no object ID in Memory mode; the filesystem API addresses

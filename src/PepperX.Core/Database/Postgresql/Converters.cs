@@ -328,6 +328,11 @@ namespace PepperX.Core.Database.Postgresql
             {
                 extent.IsDeleteMarker = reader.GetBoolean(reader.GetOrdinal("is_delete_marker"));
             }
+            if (HasColumn(reader, "share_denied"))
+            {
+                int deniedOrdinal = reader.GetOrdinal("share_denied");
+                extent.ShareDenied = reader.IsDBNull(deniedOrdinal) ? 0 : reader.GetInt32(deniedOrdinal);
+            }
             if (HasColumn(reader, "noncurrent_since_utc"))
             {
                 int ncOrdinal = reader.GetOrdinal("noncurrent_since_utc");

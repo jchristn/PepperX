@@ -118,7 +118,7 @@ namespace PepperX.Core.Services
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await LocateAsync(container, request.ObjectId, token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, request.ObjectId, token).ConfigureAwait(false);
             RequireFile(entry, container);
             RequireClientId(request.ClientId);
             if (String.IsNullOrEmpty(request.Owner)) throw new ArgumentException("Owner is required.");
@@ -172,7 +172,7 @@ namespace PepperX.Core.Services
             string[] parts = DecodeId(lockId, 6, "lock");
             RequireClientId(parts[1]);
             long objectId = ParseLong(parts[0], "lock");
-            FsEntry entry = await LocateAsync(container, objectId, token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, objectId, token).ConfigureAwait(false);
             FileLockTypeEnum type;
             if (!Enum.TryParse(parts[5], false, out type)) throw new ArgumentException("The lock ID is not one this node issued.");
             string instance = await InstanceAsync(token).ConfigureAwait(false);
@@ -192,7 +192,7 @@ namespace PepperX.Core.Services
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await LocateAsync(container, request.ObjectId, token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, request.ObjectId, token).ConfigureAwait(false);
             RequireFile(entry, container);
             RequireClientId(request.ClientId);
             if (request.Access == FileShareModeEnum.None) throw new ArgumentException("Access must be Read, Write, or Both.");
@@ -231,7 +231,7 @@ namespace PepperX.Core.Services
         {
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             string[] parts = DecodeId(openId, 2, "open");
-            await LocateAsync(container, ParseLong(parts[0], "open"), token).ConfigureAwait(false);
+            await LocateFileAsync(container, ParseLong(parts[0], "open"), token).ConfigureAwait(false);
             await StateStore.RemoveOpenAsync(RequireIssued(parts[1], "open"), token).ConfigureAwait(false);
         }
 
@@ -247,7 +247,7 @@ namespace PepperX.Core.Services
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
-            FsEntry entry = await LocateAsync(container, request.ObjectId, token).ConfigureAwait(false);
+            FsEntry entry = await LocateFileAsync(container, request.ObjectId, token).ConfigureAwait(false);
             RequireFile(entry, container);
             RequireClientId(request.ClientId);
             string instance = await InstanceAsync(token).ConfigureAwait(false);
@@ -306,7 +306,7 @@ namespace PepperX.Core.Services
         {
             Container container = await ContainerAsync(containerName, token).ConfigureAwait(false);
             string[] parts = DecodeId(grantId, 2, "grant");
-            await LocateAsync(container, ParseLong(parts[0], "grant"), token).ConfigureAwait(false);
+            await LocateFileAsync(container, ParseLong(parts[0], "grant"), token).ConfigureAwait(false);
             await StateStore.RemoveDelegationAsync(RequireIssued(parts[1], "grant"), token).ConfigureAwait(false);
         }
 
@@ -323,9 +323,7 @@ namespace PepperX.Core.Services
             if (shareClient.Length > 0) RequireClientId(shareClient);
             FileShareHolder? holder = await _State.FindShareHolderAsync(container.Id, entry.ObjectId, StateFileKey(container.Id, entry.ObjectId), access, shareClient, token).ConfigureAwait(false);
             if (holder == null) return;
-            throw new FileSystemException(ApiErrorEnum.ShareModeConflict, 409,
-                "'" + Display(entry.Path) + "' is open by " + holder.Protocol + " client " + holder.ClientId + ", which does not allow " + access.ToString().ToLowerInvariant() + ". Retry after it is closed.",
-                Context("Holder", holder.ClientId));
+            throw new ShareModeConflictException(entry.IsUnlinked ? "object " + entry.ObjectId.ToString(CultureInfo.InvariantCulture) : entry.Path, holder, access);
         }
 
         private IClusterNfsStateStore StateStore

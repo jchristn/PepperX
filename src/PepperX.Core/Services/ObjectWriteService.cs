@@ -398,6 +398,7 @@ namespace PepperX.Core.Services
                 PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(
                     new PepperX.Core.DataTypes.Engine.DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex));
                 context.Source = source;
+                context.ShareClient = PepperX.Core.FileState.ShareModeScope.Client;
 
                 // The expiry is resolved here (container default included), so the engine must not apply the default
                 // again: NoDefaultTtl keeps an explicit "never expires" from turning into the default TTL.

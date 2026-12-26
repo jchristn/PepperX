@@ -35,6 +35,7 @@ namespace PepperX.Core.FileState
         private readonly TimeProvider _Clock;
         private readonly object _Lock = new object();
         private readonly Dictionary<string, string> _DeleteBy = new Dictionary<string, string>(StringComparer.Ordinal);
+        private volatile bool _MayHaveOpens = false;
         private MemoryNfsStateStore? _Nfs = null;
         private MemoryFileStateOwnerStore? _Owners = null;
         private readonly Dictionary<string, FileStateInstanceLease> _Instances = new Dictionary<string, FileStateInstanceLease>(StringComparer.Ordinal);
@@ -184,6 +185,7 @@ namespace PepperX.Core.FileState
         {
             ArgumentNullException.ThrowIfNull(expected);
             ArgumentNullException.ThrowIfNull(replacement);
+            if (replacement.Opens.Count > 0) _MayHaveOpens = true;
             if (_Nfs == null) return await _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
             await _Nfs.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -220,7 +222,47 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public async Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, FileShareAccessEnum access, string clientId, CancellationToken token)
         {
-            OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(new OpenCifsSharedFileKey(containerId, unchecked((ulong)objectId)), token).ConfigureAwait(false);
+            return HolderIn(await _Inner.GetFileStateAsync(new OpenCifsSharedFileKey(containerId, unchecked((ulong)objectId)), token).ConfigureAwait(false), access, clientId);
+        }
+
+        /// <summary>
+        /// Whether a file was ever opened since the process started.
+        /// </summary>
+        internal bool MayHaveOpens
+        {
+            get
+            {
+                return _MayHaveOpens;
+            }
+        }
+
+        /// <summary>
+        /// Whether a file is open.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>True when it is.</returns>
+        internal bool IsOpen(string containerId, long objectId)
+        {
+            return _MayHaveOpens && _Inner.GetFileStateAsync(new OpenCifsSharedFileKey(containerId, unchecked((ulong)objectId)), CancellationToken.None).GetAwaiter().GetResult().Opens.Count > 0;
+        }
+
+        /// <summary>
+        /// <see cref="FindShareHolderAsync"/> for a caller that cannot wait; the library's store never does.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="access">What is wanted.</param>
+        /// <param name="clientId">The client that asks, whose own opens do not count; empty for none.</param>
+        /// <returns>The open that refuses, or null.</returns>
+        internal FileShareHolder? FindShareHolder(string containerId, long objectId, FileShareAccessEnum access, string clientId)
+        {
+            if (!_MayHaveOpens) return null;
+            return HolderIn(_Inner.GetFileStateAsync(new OpenCifsSharedFileKey(containerId, unchecked((ulong)objectId)), CancellationToken.None).GetAwaiter().GetResult(), access, clientId);
+        }
+
+        private static FileShareHolder? HolderIn(OpenCifsSharedFileState state, FileShareAccessEnum access, string clientId)
+        {
             foreach (OpenCifsSharedOpen open in state.Opens)
             {
                 // An open for attributes only takes no part in share modes (MS-FSA 2.1.5.1.2.2).
@@ -363,6 +405,7 @@ namespace PepperX.Core.FileState
         private async Task<CifsReplaceOutcomeEnum> ReplaceAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken token)
         {
             OpenCifsSharedFileState next = FileStateAcrossProtocols.WithoutForeign(replacement);
+            if (next.Opens.Count > 0) _MayHaveOpens = true;
             FileStateObjectReference? target = TargetOf(expected.Key);
             if (target != null)
             {
@@ -373,7 +416,7 @@ namespace PepperX.Core.FileState
                 foreach (OpenCifsSharedOpen open in opens)
                 {
                     uint access = FileStateAcrossProtocols.AccessOf(open);
-                    if (access != 0U && await _Nfs!.RefusesSmbOpenAsync(fileKey, access, ~open.ShareAccess & 7U, token).ConfigureAwait(false)) return CifsReplaceOutcomeEnum.ShareConflict;
+                    if (access != 0U && _Nfs!.RefusesSmbOpen(fileKey, access, ~open.ShareAccess & 7U)) return CifsReplaceOutcomeEnum.ShareConflict;
                 }
                 if (locks.Count > 0 && FileStateAcrossProtocols.Conflicts(locks, _Nfs!.LocksForSmb(target))) return CifsReplaceOutcomeEnum.Changed;
             }

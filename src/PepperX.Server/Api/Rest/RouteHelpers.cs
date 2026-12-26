@@ -8,6 +8,7 @@ namespace PepperX.Server.Api.Rest
     using PepperX.Core;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Responses;
     using PepperX.Core.Serialization;
@@ -27,6 +28,26 @@ namespace PepperX.Server.Api.Rest
         #endregion
 
         #region Public-Methods
+
+        /// <summary>
+        /// What <see cref="Constants.FileClientHeader"/> means, for OpenAPI.
+        /// </summary>
+        internal const string ShareText = "The client (state routes) whose own opens do not refuse the request, or * from a caller that checks share modes itself; without it, any open that does not share the access refuses (409 ShareModeConflict)";
+
+        /// <summary>
+        /// A handler for a route that reads, writes, or deletes objects: a file that an NFS or SMB client has open without sharing the
+        /// access refuses the request (FILE_PROTOCOLS_PLAN.md FP6.8), unless the open is of the client that <see cref="Constants.FileClientHeader"/> names.
+        /// </summary>
+        /// <param name="handler">The route's handler.</param>
+        /// <returns>The handler to register.</returns>
+        internal static Func<ApiRequest, Task<object>> WithShareModes(Func<ApiRequest, Task<object>> handler)
+        {
+            return async request =>
+            {
+                using ShareModeScope shares = ShareModeScope.Begin(request.Headers[Constants.FileClientHeader]);
+                return await handler(request).ConfigureAwait(false);
+            };
+        }
 
         /// <summary>
         /// Run a handler body, mapping domain and argument exceptions to error responses with the correct

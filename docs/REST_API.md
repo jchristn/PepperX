@@ -4205,6 +4205,11 @@ The same errors on the other protocols:
 |---|---|---|---|
 | `InvalidKey` | `400 InvalidObjectName`, with the same message | `ERR invalid key '{key}': {reason}` | The same `Error` and message; MCP returns it as the tool error text |
 | `NameCaseConflict` | `409 OperationAborted`, with the message | `ERR {message}` | The same `Error` and message |
+| `ShareModeConflict` | `409 OperationAborted`, with the message | `ERR {message}` | The same `Error` and message |
+
+`409 ShareModeConflict` answers a read, write, or delete of an object that an NFS or SMB client has open without sharing that access;
+`Context.Holder` names the client. The header `x-pepperx-fs-client` on an object or command route names a client whose own opens do not
+count. See [Share modes](FILESYSTEM_API.md#reading-and-writing-bytes).
 
 The SDKs throw a type of their own for each: `InvalidKeyException` (with `Key`, `Reason`, and `Part`),
 `AlreadyExistsException`, `NotADirectoryException`, `IsADirectoryException`, `NotAFileException`, `RenameCycleException`, and

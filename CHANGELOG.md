@@ -138,6 +138,13 @@ All notable changes to PepperX are documented here. The format follows
   - Folders carry `EntryCount`, and `409 NotEmpty` carries it in `Context`.
   - `409 ShareModeConflict` when a file is open over NFS or SMB without sharing the access, for reads, writes, truncates, removes, and
     renames over REST, WebSockets, and MCP. The request header `x-pepperx-fs-client` names the caller.
+  - The object routes, the command interface, S3, and RESP keep to share modes too (FP6.8): `409 ShareModeConflict`, S3
+    `409 OperationAborted`, RESP `ERR`. Before, only the filesystem API did. No database round trip is added.
+  - A file whose last name is removed while a client has it open keeps answering by its object ID until it is closed (FP6.8), not
+    `404 StaleObject`. Memory mode now also keeps the content of a file that an NFS or SMB client has open.
+  - An NFS WRITE that finds the write-back buffer full waits for it to drain, up to 30 seconds, instead of failing with an I/O error
+    (FP6.8), on a node and through Warden.
+  - `FilesEnforceModeBits` in the settings update of the C#, Python, and JavaScript SDKs.
   - `409 TooManyLinks` past `Files.MaxLinkCount` names (default 65000), and `503 WriteBufferFull` with `Retry-After` when buffered
     writes pass `Files.WriteBackMaxBytes` and cannot be flushed (metric `pepperx.files.writes_refused`).
   - Settings `Files.MaxLinkCount` and `Files.MaxSymlinkDepth` (live), in the API, SDKs, and the dashboard's NFS settings.

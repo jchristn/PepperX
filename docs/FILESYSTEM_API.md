@@ -32,7 +32,9 @@ included.
 
 **Object IDs.** Every file, folder, link, and structured value has an object ID, a positive 64-bit number that does not
 change when the object is renamed or rewritten. An ID that no longer names anything answers `404 StaleObject`; resolve
-the path again. The container's root folder is addressed as `root` (or its own ID, which `GET .../fs/resolve?path=`
+the path again. A file whose last name is removed while a client has it open keeps answering by its ID until the last open is closed:
+it has an empty `Path` and a `LinkCount` of 0, its data can be read, written, locked, and committed and its `SizeBytes` changed, and
+anything that needs a name (a link, a rename, other attributes) is `404 StaleObject`. The container's root folder is addressed as `root` (or its own ID, which `GET .../fs/resolve?path=`
 returns).
 
 **Paths.** A path is a key without a leading `/`: parts separated by `/`, none empty, none `.` or `..`, none longer than
@@ -259,9 +261,32 @@ hole. The body is at most 64 MiB (`413 TooLarge`).
 
 **Share modes.** A file that an NFS or SMB client has open without sharing reads, writes, or deletes refuses them here too:
 `409 ShareModeConflict` with `Context.Holder`. This covers reading and writing bytes, `SizeBytes`, removing, renaming, and
-replacing, over REST, WebSockets, and MCP. S3, RESP, and the object routes do not check share modes. The header
-`x-pepperx-fs-client` names a client of the `/state/*` routes whose own opens do not count; `*` is for a caller that checks
-share modes itself when it opens files, as Warden's NFS server does. Share modes are cooperative, not access control.
+replacing, over REST, WebSockets, and MCP.
+
+The object routes, S3, RESP, the command interface, and their WebSocket and MCP equivalents keep to share modes as well, for the
+current version of a value of any type:
+
+| Operation | Needs the open to share |
+|---|---|
+| Reading an object or a value | Reads |
+| Writing, appending to, or replacing it, also as the target of a copy, a move, or a `STORE` | Writes |
+| Deleting it, moving it away, taking it (`DEL`, `UNLINK`, `GETDEL`, `RENAME`), or removing its last member | Deletes |
+
+| Interface | Refusal |
+|---|---|
+| Object routes, WebSockets, MCP | `409 ShareModeConflict`, with `Context.Holder` |
+| `POST .../command` | `400 CommandError`; in `POST .../transaction`, that command's error |
+| S3 | `409 OperationAborted` |
+| RESP | `ERR '{key}' is open by ...` |
+
+Not checked: metadata, tags, and expiry; asking whether something exists, its type, or its size (`HEAD`, `EXISTS`, `TYPE`, `TTL`,
+listings); a version named by its version ID; expiry and lifecycle rules; and work on a whole container (flush, delete, restore,
+rollback). An NFSv4 open can refuse reads and writes but not deletes, and a deleted file stays readable to the clients that have it
+open. In Durable mode the check is part of the statements an operation runs anyway and takes no round trip of its own. Memory mode
+checks before a command runs, so it can also refuse one that would have changed nothing.
+
+The header `x-pepperx-fs-client` names a client of the `/state/*` routes whose own opens do not count; `*` is for a caller that checks
+share modes itself when it opens files, as Warden's NFS server does. The filesystem, object, and command routes read it. Share modes are cooperative, not access control.
 
 The answer is a `FileWriteResult`: `ObjectId`, `Offset`, `BytesWritten`, `SizeBytes`, `Committed`, `WriteVerifier`,
 `ChangeCounter`, and `VersionId`. `WriteVerifier` is also sent as `x-pepperx-write-verifier`.

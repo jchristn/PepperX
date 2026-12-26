@@ -108,6 +108,13 @@ namespace PepperX.Core.DataTypes.Engine
         /// </summary>
         internal ScriptReplyMemory? ScriptReplies { get; set; } = null;
 
+        /// <summary>
+        /// The client whose own opens of a file, over NFS or SMB, do not refuse the command: empty when it names none. Null, the
+        /// default, when the command does not check share modes (FILE_PROTOCOLS_PLAN.md FP6.8), as for work that no client of an object protocol
+        /// asked for.
+        /// </summary>
+        public string? ShareClient { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -140,6 +147,7 @@ namespace PepperX.Core.DataTypes.Engine
         {
             DataTypeContext copy = new DataTypeContext(container ?? Container);
             copy.Source = Source;
+            copy.ShareClient = ShareClient;
             copy.ReplyProtocol = ReplyProtocol;
             copy._NowUtc = _NowUtc;
             copy.NoTouch = NoTouch;

@@ -35857,6 +35857,52 @@
               "id": "6daa7362-9dcd-5ef1-8846-90c13ef7e94f"
             },
             {
+              "name": "Replace the same file as an object (ShareModeConflict)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 409\", function () { pm.expect(pm.response.code).to.eql(409); });",
+                      "pm.test(\"Error is ShareModeConflict\", function () { pm.expect(pm.response.json().Error).to.eql(\"ShareModeConflict\"); });",
+                      "pm.test(\"Context names the holder\", function () { pm.expect(pm.response.json().Context.Holder).to.eql(\"postman-client\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "object"
+                  ],
+                  "query": [
+                    {
+                      "key": "key",
+                      "value": "archive/2026/q1.csv",
+                      "description": "The file's key."
+                    }
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/object?key=archive/2026/q1.csv"
+                },
+                "description": "Refused on purpose: the object routes keep to share modes too, as S3 and RESP do. The header x-pepperx-fs-client: postman-client would let the holder itself write.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "x"
+                }
+              },
+              "response": [],
+              "id": "17b1d071-c066-5ce4-965e-016ac7fcf024"
+            },
+            {
               "name": "List grants (internal)",
               "event": [
                 {

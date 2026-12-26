@@ -13,6 +13,7 @@ namespace PepperX.Server.Api.Mcp
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
@@ -923,6 +924,13 @@ namespace PepperX.Server.Api.Mcp
                 Ok(await RequireSnapshots().ReadLineageAsync(a.Container ?? string.Empty, ct).ConfigureAwait(false)));
         }
 
+        // FP6.8: tools that read, write, or delete an object. The file tools check share modes themselves.
+        private static bool ChecksShareModes(string name)
+        {
+            return name.StartsWith("pepperx_object_", StringComparison.Ordinal) || String.Equals(name, "pepperx_command", StringComparison.Ordinal)
+                || String.Equals(name, "pepperx_transaction", StringComparison.Ordinal);
+        }
+
         private static bool IsSnapshotTool(string name)
         {
             return name.StartsWith("pepperx_snapshot_", StringComparison.Ordinal) || name.StartsWith("pepperx_clone_", StringComparison.Ordinal)
@@ -1371,6 +1379,7 @@ namespace PepperX.Server.Api.Mcp
                 {
                     McpToolArgs args = Parse(input);
                     parsed = args;
+                    using ShareModeScope? shares = ChecksShareModes(name) ? ShareModeScope.Begin() : null;
                     McpToolCallResult result = await handler(args, ct).ConfigureAwait(false);
                     if (result.IsError == true) status = 400;
                     return result;

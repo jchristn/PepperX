@@ -193,7 +193,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             // statement reads the generation in the same snapshot as the resolution it caches.
             EntryCacheItem? cached = _EntryCache?.Get(containerId, key);
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "SELECT " + KeyedColumns + ", " + _ExpiredFlag + ", " + NamespaceSql.Generation + " AS ns_gen FROM extents WHERE container_id = @cid AND object_id = " +
+                "SELECT " + KeyedColumns + PostgresqlShareModes.Denied + ", " + _ExpiredFlag + ", " + NamespaceSql.Generation + " AS ns_gen FROM extents WHERE container_id = @cid AND object_id = " +
                 NamespaceSql.LiveObjectCached + " AND state = 'Active' LIMIT 1;"))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
@@ -223,6 +223,17 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             }
 
             return extent;
+        }
+
+        /// <inheritdoc />
+        public async Task RequireShareAsync(Extent extent, FileShareAccessEnum access, string client, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(extent);
+            if (!PostgresqlShareModes.Denies(extent.ShareDenied, access)) return;
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            {
+                await PostgresqlShareModes.RequireAsync(connection, null, extent.ContainerId, extent.ObjectId, extent.Key, access, client, token).ConfigureAwait(false);
+            }
         }
 
         /// <inheritdoc />
@@ -298,6 +309,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     advisory.Parameters.AddWithValue("fence", containerId);
                     advisory.Parameters.AddWithValue("id", PepperX.Core.DataTypes.KeyLockOrder.LockId(containerId, key));
                     batch.BatchCommands.Add(advisory);
+                    // FP6.8: before the row goes, which would hide it from the check.
+                    string? shareClient = FileState.ShareModeScope.Client;
+                    if (shareClient != null) batch.BatchCommands.Add(PostgresqlShareModes.ByKey(containerId, key, FileShareAccessEnum.Delete, shareClient));
 
                     NpgsqlBatchCommand tombstone = new NpgsqlBatchCommand(TombstoneSql(liveOnly, deferOpen, oneName != null));
                     tombstone.Parameters.AddWithValue("cid", containerId);
@@ -308,6 +322,11 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await using (NpgsqlDataReader reader = await batch.ExecuteReaderAsync(token).ConfigureAwait(false))
                     {
                         await reader.NextResultAsync(token).ConfigureAwait(false);
+                        if (shareClient != null)
+                        {
+                            await PostgresqlShareModes.RequireNoneAsync(reader, key, FileShareAccessEnum.Delete, token).ConfigureAwait(false);
+                            await reader.NextResultAsync(token).ConfigureAwait(false);
+                        }
                         if (await reader.ReadAsync(token).ConfigureAwait(false)) extent = Converters.ReadExtent(reader);
                         if (held != null) await held.RequireHeldAsync(reader, token).ConfigureAwait(false);
                     }
@@ -381,7 +400,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     // S13.1: a conditional write commits only if the key's live current object is still the one its
                     // condition was evaluated against (or there still is none), checked under the key lock.
                     // S31.4: the lock, the condition, and the versioning state go in one round trip.
-                    ContainerVersioningStateEnum versioning = await LockKeyAsync(connection, tx, newExtent.ContainerId, newExtent.Key, condition, true, token).ConfigureAwait(false);
+                    ContainerVersioningStateEnum versioning = await LockKeyAsync(connection, tx, newExtent.ContainerId, newExtent.Key, condition, true, token, newExtent.RewritesCurrentVersion ? null : FileShareAccessEnum.Write).ConfigureAwait(false);
                     ExtentReplaceResult result = new ExtentReplaceResult();
 
                     // A new row marked RewritesCurrentVersion with the current version's ID rewrites that version in place (a metadata update
@@ -503,7 +522,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 try
                 {
-                    await LockKeyAsync(connection, tx, containerId, key, condition, false, token).ConfigureAwait(false);
+                    await LockKeyAsync(connection, tx, containerId, key, condition, false, token, FileShareAccessEnum.Delete).ConfigureAwait(false);
                     // One of several names of the object: only the name goes, and a delete marker takes its place.
                     bool unlinked = await UnlinkLinkedNameAsync(connection, tx, containerId, key, token).ConfigureAwait(false) == true;
                     VersionRetireOutcome outcome = await PostgresqlVersioning.RetireAsync(
@@ -1708,10 +1727,14 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         /// row satisfies it. The row is read under the lock and <c>FOR UPDATE</c>, so a concurrent change made without
         /// that lock (a data-type command bumping the row's change counter) is waited for and seen.
         /// </para>
+        /// <para>
+        /// FP6.8: with an access, and while the request checks share modes (<see cref="FileState.ShareModeScope"/>), throw
+        /// <see cref="ShareModeConflictException"/> when another client's open of the file does not share it.
+        /// </para>
         /// </summary>
         /// <returns>The versioning state when <paramref name="readVersioning"/>, otherwise
         /// <see cref="ContainerVersioningStateEnum.Unversioned"/>.</returns>
-        private static async Task<ContainerVersioningStateEnum> LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, ObjectWriteCondition? condition, bool readVersioning, CancellationToken token)
+        private static async Task<ContainerVersioningStateEnum> LockKeyAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string containerId, string key, ObjectWriteCondition? condition, bool readVersioning, CancellationToken token, FileShareAccessEnum? access = null)
         {
             await using (NpgsqlBatch batch = new NpgsqlBatch(connection, tx))
             {
@@ -1736,6 +1759,9 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     batch.BatchCommands.Add(state);
                 }
 
+                string? shareClient = access.HasValue ? FileState.ShareModeScope.Client : null;
+                if (shareClient != null) batch.BatchCommands.Add(PostgresqlShareModes.ByKey(containerId, key, access!.Value, shareClient));
+
                 string? currentId = null;
                 long currentVersion = 0;
                 object? versioning = null;
@@ -1756,6 +1782,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         await reader.NextResultAsync(token).ConfigureAwait(false);
                         if (await reader.ReadAsync(token).ConfigureAwait(false)) versioning = reader.GetValue(0);
                     }
+
+                    if (shareClient != null)
+                    {
+                        await reader.NextResultAsync(token).ConfigureAwait(false);
+                        await PostgresqlShareModes.RequireNoneAsync(reader, key, access!.Value, token).ConfigureAwait(false);
+                    }
                 }
 
                 if (condition != null && !condition.IsSatisfiedBy(currentId, currentVersion)) throw new ConditionalWriteConflictException(key);
@@ -1772,7 +1804,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                await LockKeyAsync(connection, tx, containerId, key, condition, false, token).ConfigureAwait(false);
+                await LockKeyAsync(connection, tx, containerId, key, condition, false, token, FileShareAccessEnum.Delete).ConfigureAwait(false);
 
                 if (await UnlinkLinkedNameAsync(connection, tx, containerId, key, token).ConfigureAwait(false) == true)
                 {

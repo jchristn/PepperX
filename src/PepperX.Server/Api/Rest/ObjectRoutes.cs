@@ -82,7 +82,7 @@ namespace PepperX.Server.Api.Rest
         {
             if (server == null) throw new ArgumentNullException(nameof(server));
 
-            server.Put("/v1.0/containers/{container}/object", RawWriteAsync, openApi => openApi
+            server.Put("/v1.0/containers/{container}/object", RouteHelpers.WithShareModes(RawWriteAsync), openApi => openApi
                 .WithTags("Objects", "Data Types").WithDescription("Write an object with the payload as the request body. Metadata via x-pepperx-* headers. Expiry via x-pepperx-ttl-seconds (whole seconds), x-pepperx-expires-utc (ISO 8601), or x-pepperx-no-expiry: true; with none, the container's default TTL applies. With Content-Type: application/vnd.pepperx.value+json the body is a value envelope (the JSON a read of a hash, list, set, sorted set, or stream returns) and the key becomes that structured value, replacing any value of any type; an envelope with no members deletes the key (200, Deleted: true). The envelope is capped by Storage.MaxStructuredWriteBytes (413). Any other content type, including application/json, stores the body as a string. The response carries x-pepperx-version-id, the version the write created (null for a null version). A string also stores Content-Disposition, Content-Encoding, Content-Language, Cache-Control, and Expires (returned on reads as sent; the bytes are stored as sent, never decoded) and user metadata from x-pepperx-user-<name> headers (the S3 x-amz-meta-<name> entries; names lowercase, the pepperx- prefix reserved, at most Storage.MaxUserMetadataBytes bytes of names and values, 413 TooLarge over it). A structured value refuses them (400 BadRequest). A string write also stores a full-object CRC64NVME checksum of its bytes (ChecksumAlgorithm, ChecksumValue, ChecksumType in metadata), as an S3 PutObject does; S3.DefaultChecksumAlgorithm None turns it off. The x-pepperx-file-mode (octal), x-pepperx-file-uid, x-pepperx-file-gid, and x-pepperx-file-mtime (ISO 8601) request headers set the file attributes; a new key otherwise takes the container's defaults and an existing key keeps its own.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
@@ -103,33 +103,35 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Header(Constants.FileMtimeHeader, "File modification time, ISO 8601 UTC. Strings only", false))
                 .WithParameter(OpenApiParameterMetadata.Header("If-None-Match", "* to write only if the key has no current object (412 PreconditionFailed if it has one). Only * is accepted (501 otherwise)", false))
                 .WithParameter(OpenApiParameterMetadata.Header("If-Match", "Write only if the current object's ETag (its Md5, a multipart object's S3 ETag, or a structured value's envelope MD5) is one of these entity tags: 412 PreconditionFailed on a mismatch, 404 NotFound when the key has no current object, 409 Conflict when another write changed the key first", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithRequestBody(DataTypeOpenApi.ObjectWriteBody())
                 .WithResponse(201, OpenApiResponseMetadata.Json("Write result", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(200, OpenApiResponseMetadata.Json("An empty envelope deleted the key (Deleted: true)", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(400, DataTypeOpenApi.Error("Invalid expiry (BadRequest), a malformed envelope (InvalidValueEnvelope, naming the JSON path), a bad key (BadRequest: missing, key and keyBase64 naming different keys, invalid base64, or the empty key), an invalid user metadata name or value or a content header over 8 KB, or user metadata or content headers on a structured value (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found, or If-Match on a key with no current object (NotFound)"))
-                .WithResponse(409, OpenApiResponseMetadata.Create("Key exists (nooverwrite), or a conditional write lost a race with another write of the key (Conflict)"))
+                .WithResponse(409, OpenApiResponseMetadata.Create("Key exists (nooverwrite), or a conditional write lost a race with another write of the key (Conflict), or an NFS or SMB client has the file open without sharing the access (ShareModeConflict)"))
                 .WithResponse(412, DataTypeOpenApi.Error("If-None-Match: * on a key that has an object, or an If-Match that does not match its ETag (PreconditionFailed)"))
                 .WithResponse(413, DataTypeOpenApi.Error("Payload, envelope over Storage.MaxStructuredWriteBytes, or user metadata over Storage.MaxUserMetadataBytes (TooLarge)"))
                 .WithResponse(507, DataTypeOpenApi.Error("Memory mode: the memory limit is reached and nothing can be evicted (InsufficientStorage)")));
 
-            server.Post<WriteObjectRequest>("/v1.0/containers/{container}/object", EnvelopeWriteAsync, openApi => openApi
+            server.Post<WriteObjectRequest>("/v1.0/containers/{container}/object", RouteHelpers.WithShareModes(EnvelopeWriteAsync), openApi => openApi
                 .WithTags("Objects", "Data Types").WithDescription("Write an object using a JSON request with a base64 payload and metadata. Optional TtlSeconds, ExpiresUtc, or NoExpiry set the expiry; with none, the container's default TTL applies. For a structured value, send Value (the whole value envelope, or with ValueType only the envelope's inner Value) instead of DataBase64; ContentType application/vnd.pepperx.value+json with DataBase64 holding the envelope also works. The response carries VersionId and the x-pepperx-version-id header. A string also takes UserMetadata, ContentDisposition, ContentEncoding, ContentLanguage, CacheControl, and ExpiresHeader (the Expires header returned on reads, not the object's expiry); a structured value refuses them (400 BadRequest). A string write stores a full-object CRC64NVME checksum of its bytes, as an S3 PutObject does (S3.DefaultChecksumAlgorithm None turns it off).")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Header("If-None-Match", "* to write only if the key has no current object (412 PreconditionFailed if it has one). Only * is accepted (501 otherwise). Ignored with NoOverwrite: true", false))
                 .WithParameter(OpenApiParameterMetadata.Header("If-Match", "Write only if the current object's ETag (its Md5, a multipart object's S3 ETag, or a structured value's envelope MD5) is one of these entity tags: 412 PreconditionFailed on a mismatch, 404 NotFound when the key has no current object, 409 Conflict when another write changed the key first. Ignored with NoOverwrite: true", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithRequestBody(DataTypeOpenApi.WriteObjectRequestBody())
                 .WithResponse(201, OpenApiResponseMetadata.Json("Write result", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(200, OpenApiResponseMetadata.Json("An empty envelope deleted the key (Deleted: true)", OpenApiSchemaMetadata.CreateRef("ObjectWriteResponse")))
                 .WithResponse(400, DataTypeOpenApi.Error("Malformed request or envelope, a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key), an invalid user metadata name or value, or user metadata or content headers on a structured value"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found, or If-Match on a key with no current object (NotFound)"))
-                .WithResponse(409, OpenApiResponseMetadata.Create("Key exists (NoOverwrite), or a conditional write lost a race with another write of the key (Conflict)"))
+                .WithResponse(409, OpenApiResponseMetadata.Create("Key exists (NoOverwrite), or a conditional write lost a race with another write of the key (Conflict), or an NFS or SMB client has the file open without sharing the access (ShareModeConflict)"))
                 .WithResponse(412, DataTypeOpenApi.Error("If-None-Match: * on a key that has an object, or an If-Match that does not match its ETag (PreconditionFailed)"))
                 .WithResponse(413, DataTypeOpenApi.Error("Payload or envelope too large, or user metadata over Storage.MaxUserMetadataBytes (TooLarge)")));
 
-            server.Get("/v1.0/containers/{container}/object", ReadAsync, openApi => openApi
+            server.Get("/v1.0/containers/{container}/object", RouteHelpers.WithShareModes(ReadAsync), openApi => openApi
                 .WithTags("Objects", "Data Types").WithDescription("Read an object. A string returns its bytes. A structured value (hash, list, set, sorted set, stream) returns its JSON value envelope with Content-Type application/vnd.pepperx.value+json, members in deterministic order, paged by offset and count, and truncated at Storage.MaxRenderMembers (Truncated: true; Count is always the total). Content-Length and ETag describe the JSON body, and the Range header applies to it. x-pepperx-value-type, x-pepperx-version, x-pepperx-version-id, and (for structured values) x-pepperx-member-count are returned on every read. A string also returns its stored Content-Disposition, Content-Encoding, Content-Language, Cache-Control, and Expires, and its user metadata as x-pepperx-user-<name> (those of the version read). With versionId, the read returns that version (a noncurrent one too; a structured version returns its envelope exactly as above); a delete marker's version ID is 405 with x-pepperx-delete-marker: true. Every read sends ETag (the value S3 reports: the stored S3 ETag of a multipart object, else the content MD5; for a structured value the MD5 of the JSON body) and Last-Modified (the time of the last write). If-Match, If-None-Match, If-Modified-Since, and If-Unmodified-Since are evaluated as S3 GetObject evaluates them, before any body is sent and before a Range: 304 Not Modified with ETag and Last-Modified and no body, or 412 PreconditionFailed. A string carries its file attributes in x-pepperx-object-id, x-pepperx-file-mode, x-pepperx-file-uid, x-pepperx-file-gid, x-pepperx-file-mtime, and x-pepperx-change-counter.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
@@ -141,7 +143,9 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Header("If-None-Match", IfNoneMatchText, false))
                 .WithParameter(OpenApiParameterMetadata.Header("If-Modified-Since", IfModifiedSinceText, false))
                 .WithParameter(OpenApiParameterMetadata.Header("If-Unmodified-Since", IfUnmodifiedSinceText, false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithResponse(200, DataTypeOpenApi.ObjectReadResponse())
+                .WithResponse(409, DataTypeOpenApi.Error("An NFS or SMB client has the file open without sharing the access (ShareModeConflict)"))
                 .WithResponse(206, OpenApiResponseMetadata.Binary("Partial content for a Range request"))
                 .WithResponse(304, OpenApiResponseMetadata.Create("Not Modified: If-None-Match matched or the object was not modified since If-Modified-Since. ETag and Last-Modified, no body"))
                 .WithResponse(400, DataTypeOpenApi.Error("Invalid offset, count, or versionId, or a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key)"))
@@ -198,14 +202,16 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(400, OpenApiResponseMetadata.Create("Both ExpiresUtc and TtlSeconds set, or a bad key (missing, key and keyBase64 naming different keys, invalid base64, or the empty key)"))
                 .WithResponse(404, OpenApiResponseMetadata.NotFound()));
 
-            server.Delete("/v1.0/containers/{container}/object", DeleteAsync, openApi => openApi
+            server.Delete("/v1.0/containers/{container}/object", RouteHelpers.WithShareModes(DeleteAsync), openApi => openApi
                 .WithTag("Objects").WithDescription("Delete an object. Waits for in-flight reads before destroying the payload. In a versioned container a delete without versionId leaves a delete marker (the previous version is kept); the response carries the marker's x-pepperx-version-id and x-pepperx-delete-marker: true. With versionId the version or delete marker is removed permanently (x-pepperx-version-id names it, and x-pepperx-delete-marker: true when it was a marker); removing the latest delete marker undeletes the key. In an unversioned container the only version is null.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("versionId", "Version or delete marker to remove permanently, or null for the null version. Omit to delete the current version (a delete marker in a versioned container)", false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithResponse(400, OpenApiResponseMetadata.Create("A bad key: missing, key and keyBase64 naming different keys, invalid base64, or the empty key; or an invalid versionId (BadRequest)"))
                 .WithResponse(204, OpenApiResponseMetadata.NoContent())
+                .WithResponse(409, DataTypeOpenApi.Error("An NFS or SMB client has the file open without sharing the access (ShareModeConflict)"))
                 .WithResponse(404, DataTypeOpenApi.Error("Object not found (NotFound), or the key has no version with that versionId (NoSuchVersion)")));
 
             // Object versioning (S3_VERSIONING_PLAN.md V9.3, V9.4).
@@ -229,13 +235,15 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(400, DataTypeOpenApi.Error("MaxResults out of range, or VersionIdMarker without KeyMarker (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound)")));
 
-            server.Post("/v1.0/containers/{container}/object/restore", RestoreVersionAsync, openApi => openApi
+            server.Post("/v1.0/containers/{container}/object/restore", RouteHelpers.WithShareModes(RestoreVersionAsync), openApi => openApi
                 .WithTags("Objects", "Versioning").WithDescription("Restore a version: copy version versionId of the key to a new current version (the undo of an overwrite or a delete). The source version stays. To undelete a key whose latest version is a delete marker, either restore an older version or DELETE the marker by its versionId.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Query("key", KeyParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("keyBase64", KeyBase64ParameterText, false))
                 .WithParameter(OpenApiParameterMetadata.Query("versionId", "The version to copy (required), or null for the null version", true))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithResponse(200, DataTypeOpenApi.Json("Restored: Key, SourceVersionId, and the new VersionId", "RestoreVersionResult"))
+                .WithResponse(409, DataTypeOpenApi.Error("An NFS or SMB client has the file open without sharing the access (ShareModeConflict)"))
                 .WithResponse(400, DataTypeOpenApi.Error("A bad key, or versionId missing or invalid (BadRequest)"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound), or the key has no version with that versionId (NoSuchVersion)"))
                 .WithResponse(405, DataTypeOpenApi.Error("versionId names a delete marker, which has no content to restore (MethodNotAllowed)")));

@@ -41,6 +41,12 @@ namespace PepperX.Core.Models
         /// </summary>
         public string? SymlinkTarget { get; set; } = null;
 
+        /// <summary>
+        /// True for a file whose last name went while a client had it open (F26): it has no name and no path, and is reached by its
+        /// object ID until the last open is closed.
+        /// </summary>
+        public bool IsUnlinked { get; set; } = false;
+
         #endregion
     }
 }

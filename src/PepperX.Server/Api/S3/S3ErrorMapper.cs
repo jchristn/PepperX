@@ -144,7 +144,8 @@ namespace PepperX.Server.Api.S3
             }
 
             // F14: S3 has no closer code for a name that differs only in case from one that exists.
-            if (ex is NameCaseConflictException)
+            // FP6.8: nor for a file that an NFS or SMB client has open without sharing the access.
+            if (ex is NameCaseConflictException || ex is ShareModeConflictException)
             {
                 Error clash = new Error(ErrorCode.OperationAborted, S3KeyRules.XmlSafe(key));
                 clash.Message = ex.Message;

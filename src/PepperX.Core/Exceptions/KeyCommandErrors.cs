@@ -15,11 +15,11 @@ namespace PepperX.Core.Exceptions
         /// The Redis error text for a refused key, or null for any other error.
         /// </summary>
         /// <param name="error">The error.</param>
-        /// <returns><c>ERR invalid key '&lt;key&gt;': &lt;reason&gt;</c>, <c>ERR &lt;message&gt;</c> for a name-case conflict, or null.</returns>
+        /// <returns><c>ERR invalid key '&lt;key&gt;': &lt;reason&gt;</c>, <c>ERR &lt;message&gt;</c> for a name-case or share mode conflict, or null.</returns>
         public static string? TextOf(Exception? error)
         {
             if (error is InvalidKeyException invalid) return "ERR invalid key '" + RedisKeyCodec.Display(invalid.Key) + "': " + invalid.ReasonText;
-            if (error is NameCaseConflictException conflict) return "ERR " + conflict.Message;
+            if (error is NameCaseConflictException || error is ShareModeConflictException) return "ERR " + error.Message;
             return null;
         }
 
@@ -38,10 +38,10 @@ namespace PepperX.Core.Exceptions
         /// Whether an error is a refused key.
         /// </summary>
         /// <param name="error">The error.</param>
-        /// <returns>True for an invalid key or a name-case conflict.</returns>
+        /// <returns>True for an invalid key, a name-case conflict, or a share mode conflict.</returns>
         public static bool IsKeyError(Exception? error)
         {
-            return error is InvalidKeyException || error is NameCaseConflictException;
+            return error is InvalidKeyException || error is NameCaseConflictException || error is ShareModeConflictException;
         }
 
         #endregion

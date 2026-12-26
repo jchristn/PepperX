@@ -344,6 +344,13 @@ namespace PepperX.Core.Models
         public bool RewritesCurrentVersion { get; set; } = false;
 
         /// <summary>
+        /// Read only: what opens of the object over NFS or SMB deny to others, as bits of <see cref="PepperX.Core.Enums.FileShareAccessEnum"/>
+        /// (FILE_PROTOCOLS_PLAN.md FP6.8). Set by the reads that a request over an object protocol acts on. A bit says that somebody
+        /// may have to be asked for, not that the access is refused: the open may be the caller's own, or left by a dead client.
+        /// </summary>
+        internal int ShareDenied { get; set; } = 0;
+
+        /// <summary>
         /// Total order of the versions of a key: a cluster-wide increasing sequence assigned when the row is committed
         /// (Durable mode: <c>extents.version_seq</c>). Newer versions have larger values. Zero before the row is
         /// committed. Zero or greater.

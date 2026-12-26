@@ -58,6 +58,12 @@ namespace PepperX.Core.Memory
         public MemoryUnlinkedObjects Unlinked { get; } = new MemoryUnlinkedObjects();
 
         /// <summary>
+        /// Share modes of the opens over NFS and SMB, which requests over the object protocols keep to (FP6.8); null while the node has
+        /// no file protocol state.
+        /// </summary>
+        internal MemoryShareModes? ShareModes { get; set; } = null;
+
+        /// <summary>
         /// The clock used for expiry, the LRU clock, and the LFU decay.
         /// </summary>
         public IMemoryClock Clock

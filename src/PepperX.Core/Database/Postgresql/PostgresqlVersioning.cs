@@ -169,7 +169,7 @@ namespace PepperX.Core.Database.Postgresql
 
             List<Extent> current = new List<Extent>();
             await using (NpgsqlCommand select = new NpgsqlCommand(
-                "SELECT " + PostgresqlExtentMethods.Columns + ", (expires_utc IS NOT NULL AND expires_utc <= now()) AS lazy_expired FROM extents " +
+                "SELECT " + PostgresqlExtentMethods.Columns + PostgresqlShareModes.Denied + ", (expires_utc IS NOT NULL AND expires_utc <= now()) AS lazy_expired FROM extents " +
                 "WHERE " + NamespaceSql.WriteKey + " AND state = 'Active'" + filter + " FOR UPDATE;",
                 connection, tx))
             {

@@ -522,6 +522,7 @@ namespace PepperX.Server.Api.Resp
             DataTypeContainer container = await CurrentContainerAsync(state, token).ConfigureAwait(false);
             DataTypeContext context = new DataTypeContext(container);
             context.Source = CommandSourceEnum.Resp;
+            context.ShareClient = String.Empty;
             context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;
@@ -712,6 +713,7 @@ namespace PepperX.Server.Api.Resp
             }
             DataTypeContext context = new DataTypeContext(container);
             context.Source = CommandSourceEnum.Resp;
+            context.ShareClient = String.Empty;
             context.ReplyProtocol = state.Resp3 ? ReplyProtocolEnum.Resp3 : ReplyProtocolEnum.Resp2;
             context.NoTouch = state.NoTouch;
             context.ContainerResolver = _Resolver;

@@ -153,6 +153,9 @@ namespace PepperX.Core.Database.Postgresql
         private readonly SortedDictionary<string, long[]> _CounterDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         private readonly SortedDictionary<string, long[]> _KeptDeltas = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
         private readonly Dictionary<string, Task> _Flushes = new Dictionary<string, Task>(StringComparer.Ordinal);
+        // Values some open denies an access to: those the command read, and those it changed.
+        private readonly List<Extent> _DeniedReads = new List<Extent>();
+        private readonly HashSet<string> _DeniedChanged = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _CommandSuperseded = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _Superseded = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<ObjectEvent> _CommandEvents = new List<ObjectEvent>();
@@ -201,6 +204,11 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         #endregion
+
+        /// <summary>
+        /// The client whose own opens do not refuse the running command, or null when it does not check share modes (FP6.8).
+        /// </summary>
+        internal string? ShareClient { get; set; } = null;
 
         #region Internal-Methods-Lifecycle
 
@@ -526,6 +534,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Task.</returns>
         internal async Task EndCommandAsync(CancellationToken token)
         {
+            await CheckSharesAsync(token).ConfigureAwait(false);
             foreach (ChangeRecord change in _Changes)
             {
                 if (change.Deleted) continue;
@@ -1113,7 +1122,7 @@ namespace PepperX.Core.Database.Postgresql
                 }
             }
 
-            await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.KeyedColumns + EngineQueries.ReadLiveWhere))
+            await using (NpgsqlCommand cmd = Command("SELECT " + PostgresqlExtentMethods.KeyedColumns + PostgresqlShareModes.Denied + EngineQueries.ReadLiveWhere))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -1334,7 +1343,11 @@ namespace PepperX.Core.Database.Postgresql
             ChangedInPlace(container, extent, -purged.Count, -purged.Bytes, expiredName);
             if (PendingCount(extent) > 0) return extent;
             QueueEvent(ObjectEventTypeEnum.Modified, container, extent, expiredName);
+            // Expiry, and not the command, removes it.
+            string? client = ShareClient;
+            ShareClient = null;
             await DeleteAsync(container, extent, true, "del", token).ConfigureAwait(false);
+            ShareClient = client;
             return null;
         }
 
@@ -1351,6 +1364,7 @@ namespace PepperX.Core.Database.Postgresql
         {
             Extent? extent = await GetAsync(container, key, token).ConfigureAwait(false);
             if (extent != null && extent.ValueType != type) throw new CommandException(RedisErrors.WrongType);
+            if (extent != null) NoteRead(extent);
             return extent;
         }
 
@@ -1565,6 +1579,8 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>True when the row was active and is now tombstoned or noncurrent.</returns>
         internal async Task<bool> DeleteAsync(DataTypeContainer container, Extent extent, bool publish, string? command, bool marker, CancellationToken token)
         {
+            // FP6.8: without a marker the key gets another value at once, so the delete is a write of the file.
+            await RequireShareAsync(extent, marker ? FileShareAccessEnum.Delete : FileShareAccessEnum.Write, token).ConfigureAwait(false);
             ChangeRecord? record = Find(extent.Id);
             if (record != null) record.Deleted = true;
 
@@ -1867,6 +1883,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>Bytes.</returns>
         internal async Task<byte[]> ReadStringAsync(DataTypeContainer container, Extent extent, CancellationToken token)
         {
+            NoteRead(extent);
             if (_StagedById.TryGetValue(extent.Id, out StagedObjectWrite? staged) && !staged.IsSpilled) return staged.Payload;
             if (extent.SizeBytes == 0) return Array.Empty<byte>();
 
@@ -2206,6 +2223,51 @@ namespace PepperX.Core.Database.Postgresql
             _Prepared.Clear();
         }
 
+        /// <summary>
+        /// FP6.8: note that the command reads a value's content.
+        /// </summary>
+        /// <param name="extent">Row.</param>
+        internal void NoteRead(Extent extent)
+        {
+            if (ShareClient != null && PostgresqlShareModes.Denies(extent.ShareDenied, FileShareAccessEnum.Read)) _DeniedReads.Add(extent);
+        }
+
+        /// <summary>
+        /// FP6.8: refuse an access that another client's open of the file does not share.
+        /// </summary>
+        /// <param name="extent">Row, read by this command.</param>
+        /// <param name="access">The access.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="ShareModeConflictException">An open does not share it.</exception>
+        internal Task RequireShareAsync(Extent extent, FileShareAccessEnum access, CancellationToken token)
+        {
+            if (ShareClient == null || extent.ShareDenied == 0) return Task.CompletedTask;
+            if (access != FileShareAccessEnum.Read) _DeniedChanged.Add(extent.Id);
+            if (!PostgresqlShareModes.Denies(extent.ShareDenied, access)) return Task.CompletedTask;
+            return PostgresqlShareModes.RequireAsync(Connection, Transaction, extent.ContainerId, extent.ObjectId, extent.Key, access, ShareClient, token);
+        }
+
+        // What the command changed is a write. What it read counts only for a value that it did not change: a write that has to read
+        // first, such as APPEND, needs no more than a file client's write does.
+        private async Task CheckSharesAsync(CancellationToken token)
+        {
+            if (ShareClient == null) return;
+            foreach (ChangeRecord change in _Changes)
+            {
+                if (!change.Deleted) await RequireShareAsync(change.Extent, FileShareAccessEnum.Write, token).ConfigureAwait(false);
+            }
+            if (_DeniedReads.Count == 0) return;
+            // Forgotten first: the transaction goes on after a refused command.
+            List<Extent> reads = new List<Extent>(_DeniedReads);
+            _DeniedReads.Clear();
+            foreach (Extent read in reads)
+            {
+                if (!_DeniedChanged.Contains(read.Id)) await RequireShareAsync(read, FileShareAccessEnum.Read, token).ConfigureAwait(false);
+            }
+            _DeniedChanged.Clear();
+        }
+
         private ChangeRecord? Find(string extentId)
         {
             foreach (ChangeRecord r in _Changes)
@@ -2218,6 +2280,8 @@ namespace PepperX.Core.Database.Postgresql
         private void ClearCommand()
         {
             _Changes.Clear();
+            _DeniedReads.Clear();
+            _DeniedChanged.Clear();
             _SetPurges.Clear();
             _CounterDeltas.Clear();
             _CommandEvents.Clear();
@@ -2388,6 +2452,7 @@ namespace PepperX.Core.Database.Postgresql
                 superseded.AddRange(outcome.ReclaimedCurrent);
                 foreach (Extent p in superseded)
                 {
+                    await RequireShareAsync(p, FileShareAccessEnum.Write, token).ConfigureAwait(false);
                     if (p.ExpiresUtc.HasValue && p.ExpiresUtc.Value <= Now) QueueEvent(ObjectEventTypeEnum.Expired, container, p, null);
                     if (outcome.Marker != null) p.Version = Math.Max(p.Version, outcome.Marker.Version);
                 }
@@ -2396,7 +2461,7 @@ namespace PepperX.Core.Database.Postgresql
             }
 
             List<Extent> prior = new List<Extent>();
-            await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.KeyedColumns + ";"))
+            await using (NpgsqlCommand cmd = Command(EngineQueries.TombstoneKeyReturning + PostgresqlExtentMethods.KeyedColumns + PostgresqlShareModes.Denied + ";"))
             {
                 cmd.Parameters.AddWithValue("cid", container.Id);
                 cmd.Parameters.Add(PostgresqlKeys.Param("key", key));
@@ -2409,6 +2474,7 @@ namespace PepperX.Core.Database.Postgresql
             long bytes = 0;
             foreach (Extent p in prior)
             {
+                await RequireShareAsync(p, FileShareAccessEnum.Write, token).ConfigureAwait(false);
                 bytes += p.SizeBytes;
                 // A row already expired at the command clock was invisible; retiring it here is its expiry.
                 if (p.ExpiresUtc.HasValue && p.ExpiresUtc.Value <= Now) QueueEvent(ObjectEventTypeEnum.Expired, container, p, null);

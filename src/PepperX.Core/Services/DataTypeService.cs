@@ -460,6 +460,7 @@ namespace PepperX.Core.Services
             DataTypeContainer target = new DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex);
             DataTypeContext context = new DataTypeContext(target);
             context.Source = source;
+            context.ShareClient = PepperX.Core.FileState.ShareModeScope.Client;
             context.ReplyProtocol = ReplyProtocolEnum.Resp3;
             context.ContainerResolver = new SingleContainerResolver(target);
             return context;

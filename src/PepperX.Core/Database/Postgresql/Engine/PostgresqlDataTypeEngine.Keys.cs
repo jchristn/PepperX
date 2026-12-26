@@ -484,6 +484,7 @@ namespace PepperX.Core.Database.Postgresql
                 return;
             }
 
+            await s.RequireShareAsync(source, FileShareAccessEnum.Delete, token).ConfigureAwait(false);
             long version = source.Version + 1;
             bool fromVersioned = await s.IsVersionedAsync(from, token).ConfigureAwait(false);
             bool toVersioned = await s.IsVersionedAsync(to, token).ConfigureAwait(false);
@@ -769,6 +770,7 @@ namespace PepperX.Core.Database.Postgresql
             // Redis refuses COPY of a vector set or a RedisBloom module type (no copy callback); PepperX copies them with
             // the same SQL a noncurrent version uses. The copy's new extent id has no cached vector graph, so the first
             // VSIM on it rebuilds the graph from the copied rows.
+            s.NoteRead(source);
             Extent copy = await s.CreateAsync(to, destinationKey, source.ValueType, source.ExpiresUtc, false, token).ConfigureAwait(false);
             long count = source.MemberCount;
             long bytes = source.MemberBytes;

@@ -534,6 +534,10 @@ subscriptions; clients reconnect to another replica.
   only in case from a name in the same folder of a case-insensitive container (`NameCaseConflict`) is refused with `ERR` and
   the message: `ERR 'docs/Readme.md' differs only in case from a name that exists in its folder. Container 'shop' treats them
   as the same name.` Nothing is written.
+- **Files that are open over NFS or SMB.** A command that reads, changes, or deletes a value whose open does not share that access is
+  refused with `ERR '{key}' is open by {protocol} client {client}, which does not allow {access}. Retry after it is closed.` and
+  changes nothing. `EXISTS`, `TYPE`, `TTL`, and `EXPIRE` are never refused; see
+  [Share modes](FILESYSTEM_API.md#reading-and-writing-bytes).
 - **Values, fields, and members are binary-safe** in both modes.
 - **Size.** A single string or bulk argument is capped by `Resp.MaxValueBytes` (64 MiB by default,
   `CONFIG GET proto-max-bulk-len`). A longer string fails with

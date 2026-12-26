@@ -1124,8 +1124,9 @@ namespace PepperX.Core.Memory
         /// <inheritdoc />
         public Task<ValueReadResult> ValueReadAsync(DataTypeContext context, ValueReadRequest request, CancellationToken token = default)
         {
-            if (Isolates(context)) return IsolatedAsync(context, request, token, static (e, c, r, t) => e._Values.ValueReadAsync(c, r, t));
-            return _Values.ValueReadAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+            if (context != null && request != null) Store.ShareModes?.Require(context.Container.Id, request.Key, FileShareAccessEnum.Read, context.ShareClient);
+            if (Isolates(context!)) return IsolatedAsync(context!, request!, token, static (e, c, r, t) => e._Values.ValueReadAsync(c, r, t));
+            return _Values.ValueReadAsync(Checked(context!), request ?? throw new ArgumentNullException(nameof(request)), token);
         }
 
         /// <inheritdoc />
@@ -1138,15 +1139,17 @@ namespace PepperX.Core.Memory
         /// <inheritdoc />
         public Task<ValueRestoreVersionResult> ValueRestoreVersionAsync(DataTypeContext context, ValueRestoreVersionRequest request, CancellationToken token = default)
         {
-            if (Isolates(context)) return IsolatedAsync(context, request, token, static (e, c, r, t) => e._Values.ValueRestoreVersionAsync(c, r, t));
-            return _Values.ValueRestoreVersionAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+            if (context != null && request != null) Store.ShareModes?.Require(context.Container.Id, request.Key, FileShareAccessEnum.Write, context.ShareClient);
+            if (Isolates(context!)) return IsolatedAsync(context!, request!, token, static (e, c, r, t) => e._Values.ValueRestoreVersionAsync(c, r, t));
+            return _Values.ValueRestoreVersionAsync(Checked(context!), request ?? throw new ArgumentNullException(nameof(request)), token);
         }
 
         /// <inheritdoc />
         public Task<ValueReplaceResult> ValueReplaceAsync(DataTypeContext context, ValueReplaceRequest request, CancellationToken token = default)
         {
-            if (Isolates(context)) return IsolatedAsync(context, request, token, static (e, c, r, t) => e._Values.ValueReplaceAsync(c, r, t));
-            return _Values.ValueReplaceAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+            if (context != null && request != null) Store.ShareModes?.Require(context.Container.Id, request.Key, FileShareAccessEnum.Write, context.ShareClient);
+            if (Isolates(context!)) return IsolatedAsync(context!, request!, token, static (e, c, r, t) => e._Values.ValueReplaceAsync(c, r, t));
+            return _Values.ValueReplaceAsync(Checked(context!), request ?? throw new ArgumentNullException(nameof(request)), token);
         }
 
         /// <inheritdoc />

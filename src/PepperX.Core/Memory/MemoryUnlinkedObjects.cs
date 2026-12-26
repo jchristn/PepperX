@@ -31,6 +31,12 @@ namespace PepperX.Core.Memory
         public event Action<MemoryUnlinkedObject>? Unlinked;
 
         /// <summary>
+        /// Whether the state of the file protocols names an object as open, besides the handles recorded here: an open of a client
+        /// that is still alive at a time, or any open for null. Must not call back into this instance.
+        /// </summary>
+        internal Func<string, long, DateTimeOffset?, bool>? OpenElsewhere { get; set; } = null;
+
+        /// <summary>
         /// Raised, outside the lock, for each unlinked object taken to be freed.
         /// </summary>
         public event Action<Extent>? Taken;
@@ -339,7 +345,7 @@ namespace PepperX.Core.Memory
                 DateTimeOffset expires;
                 if (_Leases.TryGetValue(handle.NodeId, out expires) && expires > now.Value) return true;
             }
-            return false;
+            return OpenElsewhere?.Invoke(containerId, objectId, now) == true;
         }
 
         #endregion

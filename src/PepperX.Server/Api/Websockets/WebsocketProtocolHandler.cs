@@ -17,6 +17,7 @@ namespace PepperX.Server.Api.Websockets
     using PepperX.Core.DataTypes.Engine;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
     using PepperX.Core.Helpers;
@@ -464,6 +465,7 @@ namespace PepperX.Server.Api.Websockets
                 return await new WsSmbOperations(SmbShares, SmbAccounts, SmbFrontend, _Serializer).DispatchAsync(request, ct).ConfigureAwait(false);
             }
 
+            using ShareModeScope? shares = ChecksShareModes(request.Operation) ? ShareModeScope.Begin() : null;
             switch (request.Operation)
             {
                 case WsOperationEnum.Health:
@@ -744,6 +746,13 @@ namespace PepperX.Server.Api.Websockets
                 default:
                     return await DispatchStorageAsync(request, ct).ConfigureAwait(false);
             }
+        }
+
+        // FP6.8: operations that read, write, or delete an object. The file operations check share modes themselves.
+        private static bool ChecksShareModes(WsOperationEnum operation)
+        {
+            return operation is WsOperationEnum.ObjectWrite or WsOperationEnum.ObjectRead or WsOperationEnum.ObjectDelete or WsOperationEnum.ObjectVersionRestore
+                or WsOperationEnum.Command or WsOperationEnum.Transaction;
         }
 
         private async Task<WsResponseEnvelope> DispatchStorageAsync(WsRequestEnvelope request, CancellationToken ct)

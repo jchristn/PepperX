@@ -6,10 +6,13 @@ namespace PepperX.Core.FileState
     using System.Threading.Tasks;
     using OpenNFS.Server.State;
     using PepperX.Core.Database;
+    using PepperX.Core.Database.Memory;
     using PepperX.Core.Database.Postgresql;
     using PepperX.Core.Enums;
     using PepperX.Core.Jobs;
+    using PepperX.Core.Memory;
     using PepperX.Core.Nfs;
+    using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Telemetry;
     using SyslogLogging;
@@ -166,7 +169,15 @@ namespace PepperX.Core.FileState
             MemoryFileStateOwnerStore owners = new MemoryFileStateOwnerStore(memoryNfs, memorySmb, clock);
             memoryNfs.Join(memorySmb, owners);
             memorySmb.Join(memoryNfs, owners);
-            return new FileStateService(memoryNfs, memorySmb, settings, false, clock, logging, owners);
+            FileStateService service = new FileStateService(memoryNfs, memorySmb, settings, false, clock, logging, owners);
+            if (db is MemoryMetadataDatabaseDriver memory)
+            {
+                memory.Store.ShareModes = new MemoryShareModes(memory.Store, service);
+                // As pepperx_fs_has_opens does in Durable mode: a file that is open keeps its content when its last name goes (F26).
+                memory.Store.Unlinked.OpenElsewhere = (containerId, objectId, now) =>
+                    memoryNfs.IsOpen(FileSystemApiService.StateFileKey(containerId, objectId), now) || memorySmb.IsOpen(containerId, objectId);
+            }
+            return service;
         }
 
         #endregion
@@ -210,6 +221,31 @@ namespace PepperX.Core.FileState
         {
             return await Nfs.FindShareHolderAsync(containerId, objectId, fileKey, access, clientId, _Clock.GetUtcNow(), token).ConfigureAwait(false)
                 ?? await Smb.FindShareHolderAsync(containerId, objectId, access, clientId, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether any file is open, in Memory mode.
+        /// </summary>
+        internal bool HasMemoryOpens
+        {
+            get
+            {
+                return (Nfs as MemoryNfsStateStore)?.HasOpens == true || (Smb as MemoryCifsSharedStateStore)?.MayHaveOpens == true;
+            }
+        }
+
+        /// <summary>
+        /// <see cref="FindShareHolderAsync"/> in Memory mode, where nothing has to be waited for.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="access">What is wanted.</param>
+        /// <param name="clientId">The client that asks, whose own opens do not count; empty for none.</param>
+        /// <returns>The open that refuses, or null.</returns>
+        internal FileShareHolder? FindMemoryShareHolder(string containerId, long objectId, FileShareAccessEnum access, string clientId)
+        {
+            return (Nfs as MemoryNfsStateStore)?.FindShareHolder(FileSystemApiService.StateFileKey(containerId, objectId), access, clientId, _Clock.GetUtcNow())
+                ?? (Smb as MemoryCifsSharedStateStore)?.FindShareHolder(containerId, objectId, access, clientId);
         }
 
         /// <summary>

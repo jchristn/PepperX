@@ -231,7 +231,8 @@ Base: `/v1.0/containers/{container}/fs`. Examples use `PX=http://127.0.0.1:8000`
 }
 ```
 
-A folder adds `EntryCount` (kept in the namespace transaction, so listing totals are free). A link adds `SymlinkTarget`.
+A folder adds `EntryCount`, counted when it is read. It is not kept in the namespace transaction: a stored count would make every
+create and remove in one folder wait for the same row, and a large folder is where many clients create at once. A link adds `SymlinkTarget`.
 A structured value adds `ValueType` (`Hash`, `Stream`, ...); its `SizeBytes` is the length of its serialized form. The
 ETag is the content hash for single-piece objects and `"c-{ChangeCounter}"` otherwise (plan, Every protocol on one model).
 
@@ -890,7 +891,8 @@ fd00::/64.`), and `ChunkBytes` (`ChunkBytes must be a power of two from 1048576 
 |---|---|---|---|
 | `InvalidKey` | `400 InvalidObjectName`, the same message (`S3ErrorMapper` gains the line) | `ERR invalid key '{key}': {reason}` | Same `Error` and message; MCP returns it as the tool error text |
 | `NameCaseConflict` | `409 OperationAborted` with the message (**Proposed**; S3 has no closer code) | `ERR {message}` | Same |
-| `LockConflict`, `ShareModeConflict` | Not raised: object writes wait for recalls (FP13.2), and byte-range locks are advisory for object protocols (**Proposed**; mandatory SMB locks would make S3 writes fail unpredictably) | Not raised | Raised only by the filesystem operations |
+| `ShareModeConflict` | `409 OperationAborted` with the message | `ERR {message}` | Same; also on the object routes, for a read, write, or delete the open does not share |
+| `LockConflict` | Not raised: object writes wait for recalls (FP13.2), and byte-range locks are advisory for object protocols (**Proposed**; mandatory SMB locks would make S3 writes fail unpredictably) | Not raised | Raised only by the filesystem operations |
 | `WriteBufferFull` | `503 SlowDown` | `ERR` with the message | Same |
 
 NFS and SMB clients see protocol status codes; FP7 and FP8 map each error: `InvalidKey` to `NFS4ERR_INVAL` or

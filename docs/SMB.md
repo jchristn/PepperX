@@ -216,7 +216,8 @@ Share modes, byte-range locks, delete-on-close and delete-pending, oplocks (Leve
 work as on a Windows server. Their state lives in the file protocol state store every controller shares (PostgreSQL in
 Durable mode), so they hold across controllers: an open that denies writes on controller A refuses a writer on
 controller B, and a batch oplock held through A is broken when B opens the file. Share modes and byte-range locks also hold
-against NFS clients, and against clients of [Warden's](WARDEN_SMB.md) SMB and NFS servers.
+against NFS clients, and against clients of [Warden's](WARDEN_SMB.md) SMB and NFS servers. S3, RESP, and the object routes keep to share
+modes too ([Share modes](FILESYSTEM_API.md#reading-and-writing-bytes)).
 
 A write over S3, REST, or the filesystem API does not yet break an SMB client's read or write cache; it is seen at the
 client's next uncached read.

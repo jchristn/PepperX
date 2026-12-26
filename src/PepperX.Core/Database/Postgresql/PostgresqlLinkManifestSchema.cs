@@ -4,7 +4,7 @@ namespace PepperX.Core.Database.Postgresql
 
     /// <summary>
     /// Migration 43 (FILE_PROTOCOLS_PLAN.md FP4.10 and FP6.8): every name of a hard-linked file in the object manifests, and the
-    /// limit on names checked in the link's own transaction. A change to the names of an object that has, or had, more than one
+    /// limit on names checked in the link's own transaction, and an index of the opens that deny an access. A change to the names of an object that has, or had, more than one
     /// queues a <c>Links</c> record with all of them in the transaction that changes them. An object that takes another key becomes
     /// manifested, so that a checkpoint, which retires the rename records before it, still says the key. Existing hard-linked
     /// objects get their first record here. This type is thread-safe.
@@ -52,6 +52,8 @@ namespace PepperX.Core.Database.Postgresql
                     EXECUTE FUNCTION pepperx_manifest_renamed();",
                 BatchFunction,
                 LinkFunction,
+                // FP6.8: whether an open denies anything, asked by every read, write, and delete over an object protocol.
+                @"CREATE INDEX IF NOT EXISTS ix_fs_share_reservations_deny ON fs_share_reservations (container_id, object_id) WHERE deny_read OR deny_write OR deny_delete;",
                 // A controller of an earlier build calls this one while the cluster is upgraded: no limit in the transaction, as before.
                 @"CREATE OR REPLACE FUNCTION pepperx_fs_link(cid varchar, src bytea, dst bytea) RETURNS bigint LANGUAGE sql AS $$
                     SELECT pepperx_fs_link(cid, src, dst, NULL::bigint);

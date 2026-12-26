@@ -271,6 +271,7 @@ namespace PepperX.Core.Database.Postgresql
         /// </summary>
         private async Task<ValueEnvelope?> ReadEnvelopeAsync(PostgresqlEngineSession s, Extent e, CancellationToken token)
         {
+            s.NoteRead(e);
             switch (e.ValueType)
             {
                 case ValueTypeEnum.Hash:

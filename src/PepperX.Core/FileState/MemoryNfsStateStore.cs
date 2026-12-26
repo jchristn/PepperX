@@ -49,13 +49,17 @@ namespace PepperX.Core.FileState
         private MemoryCifsSharedStateStore? _Smb = null;
         private MemoryFileStateOwnerStore? _Owners = null;
         private readonly TimeProvider _Clock;
-        private const string _NoClient = "pepperx-none";
         private readonly object _Lock = new object();
         // Locks a grace period holds for their clients, and that period's generation.
         private readonly List<NfsStateLock> _Reclaimable = new List<NfsStateLock>();
         private long _ReclaimGeneration = 0;
         private readonly Dictionary<string, FileStateInstanceLease> _Instances = new Dictionary<string, FileStateInstanceLease>(StringComparer.Ordinal);
         private readonly Dictionary<string, NfsStateDelegation> _Delegations = new Dictionary<string, NfsStateDelegation>(StringComparer.Ordinal);
+        // Opens by the file they are of, then by their key: the library's store answers a conflict with one holder, and a delegation of
+        // another client hides the opens behind it.
+        private readonly Dictionary<string, Dictionary<string, NfsStateOpen>> _Opens = new Dictionary<string, Dictionary<string, NfsStateOpen>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _OpenFiles = new Dictionary<string, string>(StringComparer.Ordinal);
+        private volatile bool _HasOpens = false;
         private readonly HashSet<string> _Recalls = new HashSet<string>(StringComparer.Ordinal);
         private const int _MaxInstanceIdLength = 256;
 
@@ -198,22 +202,9 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
-        public async Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, string fileKey, FileShareAccessEnum access, string clientId, DateTimeOffset now, CancellationToken token)
+        public Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, string fileKey, FileShareAccessEnum access, string clientId, DateTimeOffset now, CancellationToken token)
         {
-            // NFS share reservations cover reading and writing (RFC 8881 9.7).
-            if (access == FileShareAccessEnum.Delete) return null;
-            string asking = clientId.Length > 0 ? clientId : _NoClient;
-            NfsStateOpen probe = new NfsStateOpen(Guid.NewGuid().ToString("N"), fileKey, asking, _NoClient, _NoClient, (uint)access, 0U);
-            NfsStateOpenResult result = await _Inner.CheckOpenAsync(probe, NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false);
-            if (result.ConflictingDelegation != null)
-            {
-                // The delegation answers first; an open of the same client may be behind it.
-                probe = new NfsStateOpen(probe.OpenKey, fileKey, result.ConflictingDelegation.ClientKey, _NoClient, _NoClient, (uint)access, 0U);
-                result = await _Inner.CheckOpenAsync(probe, NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false);
-            }
-            NfsStateOpen? open = result.ConflictingOpen;
-            if (open == null || String.Equals(open.ClientKey, clientId, StringComparison.Ordinal)) return null;
-            return new FileShareHolder(FileStateSql.Nfs, open.ClientKey);
+            return Task.FromResult(FindShareHolder(fileKey, access, clientId, now));
         }
 
         /// <inheritdoc />
@@ -283,6 +274,7 @@ namespace PepperX.Core.FileState
             lock (_Lock)
             {
                 PruneDelegations(clientKey, null);
+                PruneOpens(clientKey, null);
                 PruneLocks(clientKey, null);
                 _Clients.Remove(clientKey);
             }
@@ -303,6 +295,7 @@ namespace PepperX.Core.FileState
                 foreach (NfsStateClient client in removed)
                 {
                     PruneDelegations(client.ClientKey, null);
+                    PruneOpens(client.ClientKey, null);
                     PruneLocks(client.ClientKey, null);
                     _Clients.Remove(client.ClientKey);
                 }
@@ -343,25 +336,25 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, CancellationToken cancellationToken)
         {
-            return _Inner.UpdateOpenAsync(openKey, shareAccess, shareDeny, cancellationToken);
+            return ChangeOpenAsync(openKey, shareAccess, shareDeny, cancellationToken);
         }
 
         /// <inheritdoc />
         public async Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, FileStateGuard guard, CancellationToken token)
         {
-            await GuardedAsync(guard, () => _Inner.UpdateOpenAsync(openKey, shareAccess, shareDeny, token), token).ConfigureAwait(false);
+            await GuardedAsync(guard, () => ChangeOpenAsync(openKey, shareAccess, shareDeny, token), token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
         public Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken)
         {
-            return _Inner.RemoveOpenAsync(openKey, cancellationToken);
+            return CloseOpenAsync(openKey, cancellationToken);
         }
 
         /// <inheritdoc />
         public async Task RemoveOpenAsync(string openKey, FileStateGuard guard, CancellationToken token)
         {
-            await GuardedAsync(guard, () => _Inner.RemoveOpenAsync(openKey, token), token).ConfigureAwait(false);
+            await GuardedAsync(guard, () => CloseOpenAsync(openKey, token), token).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -534,6 +527,7 @@ namespace PepperX.Core.FileState
                     }
                     foreach (string client in ClientsOf(id)) _Clients.Remove(client);
                     PruneDelegations(null, id);
+                    PruneOpens(null, id);
                     PruneLocks(null, id);
                     FileStateInstanceLease? lease;
                     if (_Instances.TryGetValue(id, out lease) && lease.ExpiresUtc <= request.StartsUtc) _Instances.Remove(id);
@@ -669,18 +663,77 @@ namespace PepperX.Core.FileState
         /// <param name="fileKey">NFS key of the file.</param>
         /// <param name="access">What the open does: 1 read, 2 write.</param>
         /// <param name="deny">What it does not let others do.</param>
-        /// <param name="token">Cancellation token.</param>
         /// <returns>True when one does.</returns>
-        internal async Task<bool> RefusesSmbOpenAsync(string fileKey, uint access, uint deny, CancellationToken token)
+        internal bool RefusesSmbOpen(string fileKey, uint access, uint deny)
         {
             uint uses = access & 3U;
             uint denied = deny & 3U;
             DateTimeOffset now = _Clock.GetUtcNow();
-            // A probe must name some access; the bits it does not have are checked one at a time.
-            if (uses != 0U) return !(await _Inner.CheckOpenAsync(new NfsStateOpen("smb-probe", fileKey, _NoClient, _NoClient, _NoClient, uses, denied), NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false)).Succeeded;
-            if (denied == 0U) return false;
-            NfsStateOpen? open = (await _Inner.CheckOpenAsync(new NfsStateOpen("smb-probe", fileKey, _NoClient, _NoClient, _NoClient, 3U, denied), NfsStateConflictScope.AllInstances, now, token).ConfigureAwait(false)).ConflictingOpen;
-            return open != null && (open.ShareAccess & denied) != 0U;
+            lock (_Lock)
+            {
+                if (!_Opens.TryGetValue(FileStateSql.Match(fileKey), out Dictionary<string, NfsStateOpen>? file)) return false;
+                foreach (NfsStateOpen open in file.Values)
+                {
+                    if (((open.ShareDeny & uses) != 0U || (open.ShareAccess & denied) != 0U) && Counts(open, now)) return true;
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Whether any file is open.
+        /// </summary>
+        internal bool HasOpens
+        {
+            get
+            {
+                return _HasOpens;
+            }
+        }
+
+        /// <summary>
+        /// Whether a file is open.
+        /// </summary>
+        /// <param name="fileKey">The file's NFS state key.</param>
+        /// <param name="now">Count only the opens of clients alive at this time, or null for every open.</param>
+        /// <returns>True when it is.</returns>
+        internal bool IsOpen(string fileKey, DateTimeOffset? now)
+        {
+            if (!_HasOpens) return false;
+            lock (_Lock)
+            {
+                if (!_Opens.TryGetValue(FileStateSql.Match(fileKey), out Dictionary<string, NfsStateOpen>? file)) return false;
+                if (!now.HasValue) return true;
+                foreach (NfsStateOpen open in file.Values)
+                {
+                    if (Counts(open, now.Value)) return true;
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// An open of a file by another client that does not share an access.
+        /// </summary>
+        /// <param name="fileKey">The file's NFS state key.</param>
+        /// <param name="access">What is wanted.</param>
+        /// <param name="clientId">The client that asks, whose own opens do not count; empty for none.</param>
+        /// <param name="now">The time.</param>
+        /// <returns>The open that refuses, or null.</returns>
+        internal FileShareHolder? FindShareHolder(string fileKey, FileShareAccessEnum access, string clientId, DateTimeOffset now)
+        {
+            // NFS share reservations cover reading and writing (RFC 8881 9.7).
+            if (access == FileShareAccessEnum.Delete || !_HasOpens) return null;
+            lock (_Lock)
+            {
+                if (!_Opens.TryGetValue(FileStateSql.Match(fileKey), out Dictionary<string, NfsStateOpen>? file)) return null;
+                foreach (NfsStateOpen open in file.Values)
+                {
+                    if ((open.ShareDeny & (uint)access) == 0U || String.Equals(open.ClientKey, clientId, StringComparison.Ordinal)) continue;
+                    if (Counts(open, now)) return new FileShareHolder(FileStateSql.Nfs, open.ClientKey);
+                }
+                return null;
+            }
         }
 
         #endregion
@@ -718,7 +771,76 @@ namespace PepperX.Core.FileState
         {
             ArgumentNullException.ThrowIfNull(open);
             NfsStateOpenResult shared = await CheckSmbShareAsync(open, token).ConfigureAwait(false);
-            return shared.Succeeded ? await _Inner.TryAddOpenAsync(open, scope, now, token).ConfigureAwait(false) : shared;
+            if (!shared.Succeeded) return shared;
+            NfsStateOpenResult result = await _Inner.TryAddOpenAsync(open, scope, now, token).ConfigureAwait(false);
+            if (result.Succeeded) NoteOpen(open);
+            return result;
+        }
+
+        private async Task ChangeOpenAsync(string openKey, uint shareAccess, uint shareDeny, CancellationToken token)
+        {
+            await _Inner.UpdateOpenAsync(openKey, shareAccess, shareDeny, token).ConfigureAwait(false);
+            lock (_Lock)
+            {
+                if (!_OpenFiles.TryGetValue(openKey, out string? match)) return;
+                NfsStateOpen was = _Opens[match][openKey];
+                _Opens[match][openKey] = new NfsStateOpen(openKey, was.FileKey, was.ClientKey, was.OwnerKey, was.InstanceId, shareAccess, shareDeny);
+            }
+        }
+
+        private async Task CloseOpenAsync(string openKey, CancellationToken token)
+        {
+            await _Inner.RemoveOpenAsync(openKey, token).ConfigureAwait(false);
+            lock (_Lock)
+            {
+                ForgetOpen(openKey);
+            }
+        }
+
+        private void NoteOpen(NfsStateOpen open)
+        {
+            string match = FileStateSql.Match(open.FileKey);
+            lock (_Lock)
+            {
+                ForgetOpen(open.OpenKey);
+                if (!_Opens.TryGetValue(match, out Dictionary<string, NfsStateOpen>? file)) _Opens[match] = file = new Dictionary<string, NfsStateOpen>(StringComparer.Ordinal);
+                file[open.OpenKey] = open;
+                _OpenFiles[open.OpenKey] = match;
+                _HasOpens = true;
+            }
+        }
+
+        // The caller holds the lock.
+        private void ForgetOpen(string openKey)
+        {
+            if (!_OpenFiles.Remove(openKey, out string? match)) return;
+            Dictionary<string, NfsStateOpen> file = _Opens[match];
+            file.Remove(openKey);
+            if (file.Count == 0) _Opens.Remove(match);
+            _HasOpens = _Opens.Count > 0;
+        }
+
+        // The caller holds the lock.
+        private void PruneOpens(string? clientKey, string? instanceId)
+        {
+            List<string> gone = new List<string>();
+            foreach (Dictionary<string, NfsStateOpen> file in _Opens.Values)
+            {
+                foreach (NfsStateOpen open in file.Values)
+                {
+                    if ((clientKey != null && String.Equals(open.ClientKey, clientKey, StringComparison.Ordinal))
+                        || (instanceId != null && String.Equals(open.InstanceId, instanceId, StringComparison.Ordinal))) gone.Add(open.OpenKey);
+                }
+            }
+            foreach (string openKey in gone) ForgetOpen(openKey);
+        }
+
+        // A client's opens count until it is dead. While its server is down it could not renew, so it is not dead yet, as in
+        // PostgresqlNfsStateStore.ReadDeadClientsAsync. The caller holds the lock.
+        private bool Counts(NfsStateOpen open, DateTimeOffset now)
+        {
+            if (!_Clients.TryGetValue(open.ClientKey, out DateTimeOffset? expires) || !expires.HasValue || expires.Value > now) return true;
+            return _Instances.TryGetValue(open.InstanceId, out FileStateInstanceLease? lease) && lease.ExpiresUtc <= now && expires.Value > lease.ExpiresUtc;
         }
 
         private async Task<NfsStateOpenResult> CheckSmbShareAsync(NfsStateOpen open, CancellationToken token)

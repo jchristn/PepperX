@@ -96,7 +96,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                 "), ins AS (" +
                 "  INSERT INTO extent_read_leases (id, extent_id, node_id, acquired_utc, expires_utc) " +
                 "  SELECT @lid, id, @nid, now(), now() + make_interval(secs => @ttl) FROM target RETURNING extent_id" +
-                ") SELECT " + _ExtentColumns + " FROM extents e JOIN ins ON e.id = ins.extent_id;";
+                ") SELECT " + _ExtentColumns + PostgresqlShareModes.DeniedE + " FROM extents e JOIN ins ON e.id = ins.extent_id;";
 
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
             {

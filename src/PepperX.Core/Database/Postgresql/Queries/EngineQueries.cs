@@ -34,7 +34,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// <summary>
         /// The live active rows of several keys, each reporting the key it was read by. Parameter <c>@keys</c> bytea[].
         /// </summary>
-        internal const string ReadLiveMany = "SELECT " + Implementations.PostgresqlExtentMethods.ManyKeyedColumns + " FROM unnest(@keys::bytea[]) u(k) JOIN extents x ON x.container_id = @cid " +
+        internal const string ReadLiveMany = "SELECT " + Implementations.PostgresqlExtentMethods.ManyKeyedColumns + PostgresqlShareModes.DeniedX + " FROM unnest(@keys::bytea[]) u(k) JOIN extents x ON x.container_id = @cid " +
             "AND x.object_id = pepperx_resolve(@cid, u.k, 0::smallint, false) AND x.state = 'Active' AND (x.expires_utc IS NULL OR x.expires_utc > @now);";
 
         /// <summary>

@@ -31,7 +31,6 @@ namespace PepperX.Server.Api.Rest
         private const string _BytesUnit = "bytes=";
         private const string _IdText = "Object ID, or 'root' for the container's root folder";
         private const string _StateText = " Internal: Warden uses it to keep the NFS and SMB state it hosts in the cluster's state (FP5, F11). Warden refuses it to every tenant principal, and the SDKs do not offer it.";
-        private const string _ShareText = "The client (state routes) whose own opens do not refuse the request, or * from a caller that checks share modes itself; without it, any open that does not share the access refuses (409 ShareModeConflict)";
         private readonly FileSystemApiService _Files;
 
         #endregion
@@ -83,7 +82,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
                 .WithParameter(OpenApiParameterMetadata.Path("id", _IdText))
                 .WithParameter(OpenApiParameterMetadata.Header("If-Match", "Change only if the object's ETag is this one (412 PreconditionFailed otherwise)", false))
-                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, _ShareText, false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithRequestBody(AdminOpenApi.Body("FileAttributesUpdate", "Attributes to change; a property left out keeps its value", true))
                 .WithResponse(200, DataTypeOpenApi.Json("Object", "FileObject"))
                 .WithResponse(400, DataTypeOpenApi.Error("A malformed value, or a read-only field (BadRequest)"))
@@ -132,7 +131,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("name", "Name in the folder", false))
                 .WithParameter(OpenApiParameterMetadata.Query("nameBase64", "Name bytes in base64, for a name that is not valid UTF-8", false))
                 .WithParameter(OpenApiParameterMetadata.Query("expectKind", "File or Directory", false))
-                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, _ShareText, false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithResponse(204, OpenApiResponseMetadata.NoContent())
                 .WithResponse(404, DataTypeOpenApi.Error("Container or name not found (NotFound), or the ID names nothing (StaleObject)"))
                 .WithResponse(409, DataTypeOpenApi.Error("A folder that is not empty (NotEmpty, with Context.EntryCount), the kind expectKind refuses (IsADirectory, NotADirectory), or a file another client has open without sharing deletes (ShareModeConflict)")));
@@ -140,7 +139,7 @@ namespace PepperX.Server.Api.Rest
             server.Post<FileRenameRequest>(_Base + "/rename", request => RouteHelpers.HandleAsync(request, () => RenameAsync(request)), openApi => openApi
                 .WithTag(_Tag).WithDescription("Rename or move a name inside the container, by folder ID and name (SourceParentId, SourceName, TargetParentId, TargetName) or by path (SourcePath, TargetPath). A rename moves no data. Replace: true replaces a file with a file, or an empty folder with a folder. Moving a folder below itself is 409 RenameCycle. Answers with where the object is now and the object it replaced.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))
-                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, _ShareText, false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithRequestBody(AdminOpenApi.Body("FileRenameRequest", "Source, target, and Replace", true))
                 .WithResponse(200, DataTypeOpenApi.Json("Renamed", "FileRenameResult"))
                 .WithResponse(400, DataTypeOpenApi.Error("A malformed request (BadRequest), or a target that cannot be a key (InvalidKey)"))
@@ -162,7 +161,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("offset", "First byte (default 0)", false))
                 .WithParameter(OpenApiParameterMetadata.Query("count", "Most bytes (default and limit " + FileSystemApiService.MaxRangeBytes.ToString(CultureInfo.InvariantCulture) + ")", false))
                 .WithParameter(OpenApiParameterMetadata.Header("Range", "bytes=first-last, in place of offset and count", false))
-                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, _ShareText, false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithResponse(200, FileSystemOpenApi.DataResponse("The bytes, with x-pepperx-eof"))
                 .WithResponse(206, FileSystemOpenApi.DataResponse("The bytes of a Range, with Content-Range"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound), or the ID names nothing (StaleObject)"))
@@ -176,7 +175,7 @@ namespace PepperX.Server.Api.Rest
                 .WithParameter(OpenApiParameterMetadata.Query("offset", "First byte (required)", true))
                 .WithParameter(OpenApiParameterMetadata.Query("stable", "Commit before answering (default true)", false))
                 .WithParameter(OpenApiParameterMetadata.Header("If-Match", "Write only if the file's ETag is this one (412 PreconditionFailed otherwise)", false))
-                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, _ShareText, false))
+                .WithParameter(OpenApiParameterMetadata.Header(Constants.FileClientHeader, RouteHelpers.ShareText, false))
                 .WithRequestBody(FileSystemOpenApi.DataBody())
                 .WithResponse(200, DataTypeOpenApi.Json("Written", "FileWriteResult"))
                 .WithResponse(404, DataTypeOpenApi.Error("Container not found (NotFound), or the ID names nothing (StaleObject)"))

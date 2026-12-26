@@ -9,6 +9,7 @@ namespace PepperX.Core.Database.Memory.Implementations
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Memory.Engine;
     using PepperX.Core.Memory;
     using PepperX.Core.Models;
@@ -25,6 +26,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         #region Private-Members
 
         private readonly MemoryStore _Store;
+        private const int _AnyAccess = (int)(FileShareAccessEnum.Read | FileShareAccessEnum.Write | FileShareAccessEnum.Delete);
 
         #endregion
 
@@ -82,7 +84,18 @@ namespace PepperX.Core.Database.Memory.Implementations
             if (key == null) throw new ArgumentNullException(nameof(key));
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null) return null;
-            return await _Store.ReadLiveExtentAsync(container, key, true, token).ConfigureAwait(false);
+            Extent? extent = await _Store.ReadLiveExtentAsync(container, key, true, token).ConfigureAwait(false);
+            // FP6.8: with a file open somewhere, any access may be denied; RequireShareAsync looks.
+            if (extent != null && ShareModeScope.Client != null && _Store.ShareModes?.Any == true) extent.ShareDenied = _AnyAccess;
+            return extent;
+        }
+
+        /// <inheritdoc />
+        public Task RequireShareAsync(Extent extent, FileShareAccessEnum access, string client, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(extent);
+            _Store.ShareModes?.Require(extent.ContainerId, extent.ObjectId, extent.Key, access, client);
+            return Task.CompletedTask;
         }
 
         /// <inheritdoc />
@@ -558,6 +571,7 @@ namespace PepperX.Core.Database.Memory.Implementations
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (key == null) throw new ArgumentNullException(nameof(key));
+            _Store.ShareModes?.Require(containerId, key, FileShareAccessEnum.Delete, ShareModeScope.Client);
             ExtentCurrentDeleteResult result = new ExtentCurrentDeleteResult();
             MemoryContainer? container = _Store.GetContainer(containerId);
             if (container == null)
@@ -979,6 +993,8 @@ namespace PepperX.Core.Database.Memory.Implementations
         // The body of a replace, with the key's stripe or the container's gate (write side) held.
         private ExtentReplaceResult ReplaceLocked(MemoryContainer container, Extent newExtent, ObjectWriteCondition? condition)
         {
+            // FP6.8: new content is a write. A metadata update rewrites the row with the content it has.
+            if (!newExtent.RewritesCurrentVersion) _Store.ShareModes?.Require(container.Id, newExtent.Key, FileShareAccessEnum.Write, ShareModeScope.Client);
             ExtentReplaceResult result = new ExtentReplaceResult();
             MemoryEntry? old = _Store.GetEntryIncludingExpired(container, newExtent.Key);
 

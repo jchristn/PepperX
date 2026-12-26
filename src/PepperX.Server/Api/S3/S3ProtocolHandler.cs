@@ -15,6 +15,7 @@ namespace PepperX.Server.Api.S3
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -649,6 +650,7 @@ namespace PepperX.Server.Api.S3
                 bool failed = false;
                 try
                 {
+                    using ShareModeScope shares = ShareModeScope.Begin();
                     return await handler(ctx).ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -675,6 +677,7 @@ namespace PepperX.Server.Api.S3
                 bool failed = false;
                 try
                 {
+                    using ShareModeScope shares = ShareModeScope.Begin();
                     await handler(ctx).ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -701,6 +704,7 @@ namespace PepperX.Server.Api.S3
                 bool failed = false;
                 try
                 {
+                    using ShareModeScope shares = ShareModeScope.Begin();
                     return await handler(ctx, arg).ConfigureAwait(false);
                 }
                 catch (Exception ex)
@@ -727,6 +731,7 @@ namespace PepperX.Server.Api.S3
                 bool failed = false;
                 try
                 {
+                    using ShareModeScope shares = ShareModeScope.Begin();
                     await handler(ctx, arg).ConfigureAwait(false);
                 }
                 catch (Exception ex)

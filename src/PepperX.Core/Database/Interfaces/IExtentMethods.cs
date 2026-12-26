@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Interfaces
     using System.Threading.Tasks;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
+    using PepperX.Core.Exceptions;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -48,6 +49,18 @@ namespace PepperX.Core.Database.Interfaces
         {
             return ReadActiveAsync(containerId, key, token);
         }
+
+        /// <summary>
+        /// Refuse an access to an object that another client has open over NFS or SMB without sharing it (FILE_PROTOCOLS_PLAN.md FP6.8). Costs
+        /// nothing when <see cref="Extent.ShareDenied"/>, which the read of the row filled in, says that no open denies it.
+        /// </summary>
+        /// <param name="extent">Row, as it was read.</param>
+        /// <param name="access">The access.</param>
+        /// <param name="client">The client whose own opens do not count, or empty.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="ShareModeConflictException">An open does not share it.</exception>
+        Task RequireShareAsync(Extent extent, FileShareAccessEnum access, string client, CancellationToken token = default);
 
         /// <summary>
         /// Read an extent by identifier, with labels and tags hydrated, regardless of state.
