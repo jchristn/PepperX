@@ -1706,8 +1706,8 @@
         "action": "运行 kinit，然后运行 klist。请使用领域密钥表中有 cifs/ 主体的主机名。"
       },
       "dialect": {
-        "means": "客户端请求了 Warden 不提供的 SMB 版本，或未加密。",
-        "action": "如上面的命令所示，使用 vers=3.1.1 和 seal。"
+        "means": "客户端请求了 Warden 不提供的 SMB 版本，或在租户要求加密时未加密。",
+        "action": "请使用上面的命令：它指定 vers=3.1.1，并在租户要求加密时指定 seal。"
       },
       "share": {
         "means": "容器不存在，或者您无权读取。",

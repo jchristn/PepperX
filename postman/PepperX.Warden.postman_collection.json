@@ -2979,10 +2979,10 @@
                 "file-protocols"
               ]
             },
-            "description": "`encryption` is `off`, `preferred`, or `required`, for SMB 3. SMB 2 sessions are signed and never encrypted. Fields left out keep their values. Audited as `fileProtocolsUpdated`.",
+            "description": "`encryption` is `off`, `preferred` (the default), or `required`, for SMB 3. SMB 2 sessions are signed and never encrypted. Fields left out keep their values. Audited as `fileProtocolsUpdated`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"smb\": {\n    \"enabled\": true,\n    \"accessKey\": true,\n    \"password\": true,\n    \"encryption\": \"required\"\n  }\n}",
+              "raw": "{\n  \"smb\": {\n    \"enabled\": true,\n    \"accessKey\": true,\n    \"password\": true,\n    \"encryption\": \"preferred\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2999,7 +2999,7 @@
                 "exec": [
                   "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
                   "const b = pm.response.json();",
-                  "pm.test(\"Settings saved\", function () { pm.expect(b.smb.enabled).to.eql(true); pm.expect(b.smb.accessKey).to.eql(true); pm.expect(b.smb.password).to.eql(true); pm.expect(b.smb.encryption).to.eql(\"required\"); });",
+                  "pm.test(\"Settings saved\", function () { pm.expect(b.smb.enabled).to.eql(true); pm.expect(b.smb.accessKey).to.eql(true); pm.expect(b.smb.password).to.eql(true); pm.expect(b.smb.encryption).to.eql(\"preferred\"); });",
                   "pm.test(\"NFS settings kept\", function () { pm.expect(b.nfs.enabled).to.eql(true); });"
                 ]
               }

@@ -48,7 +48,7 @@ namespace PepperX.Warden.Core.Database.Sqlite.Queries
                 "ALTER TABLE tenantfileprotocols ADD COLUMN smbaccesskey INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN smbpassword INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN smbkerberos INTEGER NOT NULL DEFAULT 0",
-                "ALTER TABLE tenantfileprotocols ADD COLUMN smbencryption TEXT NOT NULL DEFAULT 'Required'",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbencryption TEXT NOT NULL DEFAULT 'Preferred'",
                 "ALTER TABLE users ADD COLUMN smbpasswordencrypted TEXT NULL",
                 "ALTER TABLE users ADD COLUMN smbpasswordsetutc TEXT NULL"
             };

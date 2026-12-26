@@ -50,7 +50,7 @@ namespace PepperX.Warden.Core.Database.SqlServer.Queries
                 "IF COL_LENGTH(N'tenantfileprotocols', N'smbaccesskey') IS NULL ALTER TABLE tenantfileprotocols ADD smbaccesskey BIT NOT NULL DEFAULT 0",
                 "IF COL_LENGTH(N'tenantfileprotocols', N'smbpassword') IS NULL ALTER TABLE tenantfileprotocols ADD smbpassword BIT NOT NULL DEFAULT 0",
                 "IF COL_LENGTH(N'tenantfileprotocols', N'smbkerberos') IS NULL ALTER TABLE tenantfileprotocols ADD smbkerberos BIT NOT NULL DEFAULT 0",
-                "IF COL_LENGTH(N'tenantfileprotocols', N'smbencryption') IS NULL ALTER TABLE tenantfileprotocols ADD smbencryption NVARCHAR(16) NOT NULL DEFAULT N'Required'",
+                "IF COL_LENGTH(N'tenantfileprotocols', N'smbencryption') IS NULL ALTER TABLE tenantfileprotocols ADD smbencryption NVARCHAR(16) NOT NULL DEFAULT N'Preferred'",
                 "IF COL_LENGTH(N'users', N'smbpasswordencrypted') IS NULL ALTER TABLE users ADD smbpasswordencrypted NVARCHAR(512) NULL",
                 "IF COL_LENGTH(N'users', N'smbpasswordsetutc') IS NULL ALTER TABLE users ADD smbpasswordsetutc DATETIME2(7) NULL"
             };

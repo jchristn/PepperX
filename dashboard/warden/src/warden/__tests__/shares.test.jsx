@@ -23,7 +23,7 @@ const DATA = 'http://127.0.0.1:8000';
 const T = '/v1.0/tenants/ten_acme';
 const ON = {
   nfs: { enabled: true, tls: 'required', kerberos: 'off', kerberosMinimumFlavor: 'krb5', kerberosFlavors: [] },
-  smb: { enabled: true, accessKey: true, password: true, kerberos: false, encryption: 'required' },
+  smb: { enabled: true, accessKey: true, password: true, kerberos: false, encryption: 'preferred' },
   system: { nfsListening: true, allowedNfsMethods: ['tls'], nfsHostnames: ['nfs.acme.test'], nfsPort: 2049, smbListening: true, allowedSmbMethods: ['accessKey', 'password'], smbHostnames: ['files.acme.test'], smbPort: 445 },
 };
 const ADMIN = { principalType: 'User', principalId: 'usr_a', userId: 'usr_a', email: 'a@acme.test', tenantId: 'ten_acme', tenantName: 'acme', isAdmin: false, isTenantAdmin: true, fullAccess: true, roles: [], permissions: [], expiresUtc: '2030-01-01T00:00:00Z' };

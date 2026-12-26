@@ -67,7 +67,7 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
 
   const { answer, error } = state;
   const system = answer?.system;
-  const settings = answer?.smb ? smbDraft(answer) : { enabled: true, accessKey: true, password: true, encryption: 'required' };
+  const settings = answer?.smb ? smbDraft(answer) : { enabled: true, accessKey: true, password: true, encryption: 'preferred' };
   const methods = SMB_METHODS.filter((entry) => settings[entry]);
   const chosen = methods.includes(method) ? method : methods[0];
   const kerberos = chosen === 'kerberos';

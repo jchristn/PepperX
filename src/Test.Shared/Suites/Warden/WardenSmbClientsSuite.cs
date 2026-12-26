@@ -18,8 +18,8 @@ namespace Test.Shared.Suites.Warden
     /// <summary>
     /// FP10: Samba's <c>smbclient</c> and the Linux kernel client (<c>mount.cifs</c>) through Warden. Runs only inside the
     /// privileged container that <c>tests/files/warden-smb/run.sh</c> starts (it sets
-    /// <c>PX_WARDEN_SMB_CLIENTS_SCRIPT</c>): starts Warden with SMB on port 445 in front of an in-process node, creates two
-    /// tenants that require encryption and one that does not, and runs the script, which signs in with access keys and an
+    /// <c>PX_WARDEN_SMB_CLIENTS_SCRIPT</c>): starts Warden with SMB on port 445 in front of an in-process node, creates
+    /// a tenant that requires encryption, one that prefers it, and one without it, and runs the script, which signs in with access keys and an
     /// SMB password and checks files, locks, roles, and tenant isolation. The case then checks the audit records and reads
     /// the kernel's write over REST.
     /// </summary>
@@ -112,7 +112,7 @@ namespace Test.Shared.Suites.Warden
                     string version = SmbPreviousVersions.TokenOf(JsonDocument.Parse(taken.Body).RootElement.GetProperty("AsOfUtc").GetDateTime().ToUniversalTime());
                     await f.PutAsync(adminA, "shop", "old/note.txt", "new note", ct).ConfigureAwait(false);
                     await f.SmbAsync(a.Id, true, true, true, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
-                    await f.SmbAsync(b.Id, true, true, false, SmbEncryptionEnum.Required, ct).ConfigureAwait(false);
+                    await f.SmbAsync(b.Id, true, true, false, SmbEncryptionEnum.Preferred, ct).ConfigureAwait(false);
                     await f.SmbAsync(plain.Id, true, true, false, SmbEncryptionEnum.Off, ct).ConfigureAwait(false);
                     string kdc = Environment.GetEnvironmentVariable(KdcVariable) ?? throw new InvalidOperationException(KdcVariable + " is not set");
                     await RealmAsync(f, a.Id, "A.PX.TEST", Path.Combine(kdc, "a.keytab"), "alice", editor.Credential.UserId, ct).ConfigureAwait(false);

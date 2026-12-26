@@ -666,9 +666,9 @@ and how they prove who they are. Roles still decide what each person may do.
 | Sign in with   [x] Access key and secret                                |
 |                [ ] SMB password (set per user, separate from sign-in)   |
 |                [ ] Kerberos   (not offered by this Warden)              |
-| Encryption     (o) Required  ( ) Preferred  ( ) Off                     |
-|                Required: SMB 3 clients must encrypt; SMB 2 clients,     |
-|                which cannot, are refused.                               |
+| Encryption     (o) Preferred  ( ) Required  ( ) Off                     |
+|                Preferred: SMB 3 clients encrypt when they can; the      |
+|                others connect, signed.                                  |
 | Signing        Always required. Warden does not offer unsigned SMB.     |
 +-------------------------------------------------------------------------+
 Last changed 2 hours ago by admin@acme.example. Every change is audited.
@@ -968,7 +968,7 @@ Access > File protocols." with a link only for those who can open that page.
 
 ```text
 Connect > SMB                          Container [v shop ]
-Share \\warden.example\shop. Encryption is required; SMB 2 clients are refused.
+Share \\warden.example\shop. SMB 3 clients encrypt when they can; others are signed.
 
 1  ACCESS KEY AND SECRET
    User name   access_IixG8h23M36ZoY58pVW3TdsCUMBmutxV      [copy]
@@ -1007,7 +1007,7 @@ any that differ with what was seen.
 | Windows `System error 1272` | Windows blocks guest access. | Use an account (node) or an access key or SMB password (Warden). |
 | Windows `System error 53` or `67` | Windows cannot reach the server or the share does not exist. | Check the share name; test with `Test-NetConnection host -Port 445`. |
 | Windows `System error 86` or `1326`; Linux `mount error(13)`; macOS "The user name or password is not correct" | Wrong user name or password. | Type the user name exactly as shown above, with the domain part for an SMB password. |
-| Linux `mount error(95)` or `mount error(112)` | The SMB version asked for is not offered, or encryption is required and the client did not encrypt. | Use `vers=3.1.1` and, through Warden, `seal`. |
+| Linux `mount error(95)` or `mount error(112)` | The SMB version asked for is not offered, or encryption is required and the client did not encrypt. | Use `vers=3.1.1`, and `seal` where the Warden tenant requires encryption. |
 | macOS "There was a problem connecting to the server" | Any of the above; macOS does not say which. | Try `smbutil view //user@host` in Terminal, which prints the reason. |
 
 ## States
@@ -1881,10 +1881,10 @@ Each is to be folded into `FILE_PROTOCOLS_PLAN.md` in FP20.4, striking out what 
    create and detail; the Home line for renamed keys; Settings cards. **FP15.3** gains: Access > File protocols,
    Kerberos, Client certificates; SMB password actions; Connect tabs; container File access; Audit changes; the
    behind-Warden danger banner.
-2. **SMB encryption through Warden conflicts.** F5 says encryption is required on SMB 3.0 and later, and FP10.1 repeats
+2. **SMB encryption through Warden conflicts.** **Answered 2026-12-26: a tenant chooses, and the default is Preferred (FP29.1).** ~~F5 says encryption is required on SMB 3.0 and later, and FP10.1 repeats
    it; the method table says the tenant chooses off, preferred, or required. The design follows the table with Required
    as the default and the F5 wording for what Required means. The maintainer should say which holds; if F5 holds, the
-   tenant setting goes and the page shows one line.
+   tenant setting goes and the page shows one line.~~
 3. **Kerberos flavors.** "Off or allowed, each flavor separately, with a minimum flavor" is two controls for one
    choice. The design has one: a minimum flavor (Off, krb5, krb5i, krb5p).
 4. **Node accounts.** F9's `Smb.Accounts` with secrets from the environment cannot be managed from a dashboard.

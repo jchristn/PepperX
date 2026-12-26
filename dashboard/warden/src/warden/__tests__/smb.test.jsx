@@ -18,7 +18,7 @@ import { nfsAddress, publicPort, smbAddress, smbChanges, smbCommands, smbDraft, 
 
 const BASE = 'http://127.0.0.1:9000';
 const T = '/v1.0/tenants/ten_acme';
-const OFF = { enabled: false, accessKey: false, password: false, kerberos: false, encryption: 'required' };
+const OFF = { enabled: false, accessKey: false, password: false, kerberos: false, encryption: 'preferred' };
 
 function reply(status, json) {
   const body = json === undefined ? '' : JSON.stringify(json);
@@ -39,10 +39,10 @@ afterEach(() => {
 describe('SMB rules', () => {
   const system = { allowedSmbMethods: ['AccessKey', 'password', 'Kerberos'], smbKerberosAvailable: true };
 
-  it('reads the settings, with an unknown policy as the strictest', () => {
+  it('reads the settings, with encryption preferred unless the tenant chose otherwise', () => {
     expect(smbDraft(null)).toEqual(OFF);
-    expect(smbDraft({ smb: { enabled: true, accessKey: true, encryption: 'Preferred' } })).toEqual({ ...OFF, enabled: true, accessKey: true, encryption: 'preferred' });
-    expect(smbDraft({ smb: { encryption: 'later' } }).encryption).toBe('required');
+    expect(smbDraft({ smb: { enabled: true, accessKey: true, encryption: 'Required' } })).toEqual({ ...OFF, enabled: true, accessKey: true, encryption: 'required' });
+    expect(smbDraft({ smb: { encryption: 'later' } }).encryption).toBe('preferred');
   });
 
   it('refuses SMB without a method and a method the system does not allow, but keeps one it withdrew', () => {
@@ -65,8 +65,8 @@ describe('SMB rules', () => {
     expect(smbPasswordProblem('long enough password', 'long enough password')).toBeNull();
   });
 
-  it('builds a command for each client, encrypted unless the policy is off', () => {
-    const commands = smbCommands({ host: 'files.example.com', container: 'media', user: 'AK1' });
+  it('builds a command for each client, which asks for encryption where the tenant requires it', () => {
+    const commands = smbCommands({ host: 'files.example.com', container: 'media', user: 'AK1', encryption: 'required' });
     expect(commands.windows).toBe('net use Z: \\\\files.example.com\\media /user:AK1 *');
     expect(commands.macos).toBe("open 'smb://AK1@files.example.com/media'");
     expect(commands.linux).toContain('mount -t cifs -o username=AK1,uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //files.example.com/media /mnt/media');
@@ -79,11 +79,11 @@ describe('SMB rules', () => {
     expect(smbAddress('h', 'media', 10446)).toBe('smb://h:10446/media');
     expect(smbAddress('h', 'media')).toBe('\\\\h\\media');
     expect(nfsAddress('h', 'media', 12050)).toBe('nfs://h:12050/media');
-    const other = smbCommands({ host: 'h', port: 1445, container: '', user: 'usr_1', encryption: 'off' });
+    const other = smbCommands({ host: 'h', port: 1445, container: '', user: 'usr_1' });
     expect(other.linux).toContain('nosharesock,port=1445 //h/CONTAINER /mnt/pepperx');
     expect(other.linux).not.toContain('seal');
     expect(other.smbclient).toBe("smbclient //h/CONTAINER -U 'usr_1' -p 1445");
-    const ticket = smbCommands({ host: 'files.example.com', container: 'media', kerberos: true });
+    const ticket = smbCommands({ host: 'files.example.com', container: 'media', kerberos: true, encryption: 'required' });
     expect(ticket.windows).toBe('net use Z: \\\\files.example.com\\media');
     expect(ticket.macos).toBe("open 'smb://files.example.com/media'");
     expect(ticket.linux).toContain('mount -t cifs -o sec=krb5,cruid=$(id -u),uid=$(id -u),gid=$(id -g),vers=3.1.1,iocharset=utf8,seal,nosharesock //files.example.com/media');

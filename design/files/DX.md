@@ -641,7 +641,7 @@ All under `/v1.0/tenants/{tenantGuid}`, camelCase. Who may call each is in [Ward
 {
   "tenantId": "ten_mxgodfhy_CXurpQqrgZ9",
   "nfs": { "enabled": true, "mutualTls": "Required", "kerberos": "Krb5i" },
-  "smb": { "enabled": true, "ntlmAccessKey": true, "ntlmSmbPassword": false, "kerberos": false, "encryption": "Required" },
+  "smb": { "enabled": true, "ntlmAccessKey": true, "ntlmSmbPassword": false, "kerberos": false, "encryption": "Preferred" },
   "offered": { "nfs": ["MutualTls", "Krb5", "Krb5i", "Krb5p"], "smb": ["NtlmAccessKey", "NtlmSmbPassword"] },
   "lastChangedUtc": "2026-12-23T09:00:00.000Z",
   "lastChangedBy": "admin@acme.example"
@@ -662,7 +662,7 @@ Readable by every principal of the tenant, for the Connect page.
 ```json
 {
   "nfs": { "enabled": true, "host": "warden.example", "port": 2049, "mountPort": 20048, "versions": ["3", "4.0", "4.1", "4.2"], "mutualTls": "Required", "kerberos": "Krb5i", "caCertificatePem": "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----\n" },
-  "smb": { "enabled": true, "host": "warden.example", "port": 445, "ntlmAccessKey": true, "ntlmSmbPassword": false, "kerberos": false, "encryption": "Required", "minDialect": "2.0.2" },
+  "smb": { "enabled": true, "host": "warden.example", "port": 445, "ntlmAccessKey": true, "ntlmSmbPassword": false, "kerberos": false, "encryption": "Preferred", "minDialect": "2.0.2" },
   "realms": ["CORP.EXAMPLE"],
   "you": { "principalType": "User", "uid": 20017, "gid": 20000, "smbUserName": "ten_mxgodfhy_CXurpQqrgZ9\\alice@acme.example", "hasSmbPassword": false, "certificateCount": 0 }
 }

@@ -48,7 +48,7 @@ namespace PepperX.Warden.Core.Database.Postgresql.Queries
                 "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbaccesskey BOOLEAN NOT NULL DEFAULT FALSE",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbpassword BOOLEAN NOT NULL DEFAULT FALSE",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbkerberos BOOLEAN NOT NULL DEFAULT FALSE",
-                "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbencryption VARCHAR(16) NOT NULL DEFAULT 'Required'",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN IF NOT EXISTS smbencryption VARCHAR(16) NOT NULL DEFAULT 'Preferred'",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS smbpasswordencrypted VARCHAR(512) NULL",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS smbpasswordsetutc TIMESTAMP NULL"
             };

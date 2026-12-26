@@ -198,7 +198,7 @@ All notable changes to PepperX are documented here. The format follows
 - **SMB through Warden** (FP10, [docs/WARDEN_SMB.md](docs/WARDEN_SMB.md)). `DataPlane.Smb` serves a tenant's containers as shares
   over SMB 2.0.2 to 3.1.1 (OpenCIFS) in front of the nodes' filesystem API. A caller signs in with an access key and its secret
   key, or a user ID and an SMB password; guests, anonymous sessions, and SMB 1 are refused. Every session is signed, and SMB 3
-  sessions are encrypted unless the tenant relaxes it; SMB 2 sessions cannot be encrypted. Every request is authorized through
+  sessions are encrypted when the client can; a tenant can require encryption or turn it off. SMB 2 sessions cannot be encrypted. Every request is authorized through
   RBAC and refusals are audited. Locks need `Object:Update`, and a reader's share modes block nobody. Settings: `DataPlane.Smb` with `PEPPERX_WARDEN_SMB_*`.
 - **Tenant SMB settings and SMB passwords** (Warden, FP10.2a, FP10.2c): `smb` on `PUT /v1.0/tenants/{tenantGuid}/file-protocols`
   (methods and encryption policy, capped by `Files.AllowedSmbMethods`), and `PUT` and `DELETE`

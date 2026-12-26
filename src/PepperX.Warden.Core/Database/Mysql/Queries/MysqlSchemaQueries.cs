@@ -50,7 +50,7 @@ namespace PepperX.Warden.Core.Database.Mysql.Queries
                 "ALTER TABLE tenantfileprotocols ADD COLUMN smbaccesskey TINYINT(1) NOT NULL DEFAULT 0",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN smbpassword TINYINT(1) NOT NULL DEFAULT 0",
                 "ALTER TABLE tenantfileprotocols ADD COLUMN smbkerberos TINYINT(1) NOT NULL DEFAULT 0",
-                "ALTER TABLE tenantfileprotocols ADD COLUMN smbencryption VARCHAR(16) NOT NULL DEFAULT 'Required'",
+                "ALTER TABLE tenantfileprotocols ADD COLUMN smbencryption VARCHAR(16) NOT NULL DEFAULT 'Preferred'",
                 "ALTER TABLE users ADD COLUMN smbpasswordencrypted VARCHAR(512) NULL",
                 "ALTER TABLE users ADD COLUMN smbpasswordsetutc DATETIME(6) NULL"
             };

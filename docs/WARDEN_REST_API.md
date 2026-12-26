@@ -843,14 +843,14 @@ Whether the tenant offers NFS and SMB, and how their clients authenticate. Every
 
 ```json
 { "nfs": { "enabled": true, "tls": "allowed", "kerberos": "off", "kerberosMinimumFlavor": "krb5i" },
-  "smb": { "enabled": true, "accessKey": true, "password": true, "kerberos": false, "encryption": "required" } }
+  "smb": { "enabled": true, "accessKey": true, "password": true, "kerberos": false, "encryption": "preferred" } }
 ```
 
 `tls` and `kerberos` are `off`, `allowed`, or `required`. `kerberosMinimumFlavor` is `krb5`, `krb5i`, or `krb5p`. The answer's
 `system` object shows the system's side: `nfsListening`, `allowedNfsMethods`, `nfsHostnames`, and `nfsPort`. Enabling NFS
 with no method, or with one the system does not allow, is `400 BadRequest`. Changes are audited as `FileProtocolsUpdated`.
 
-For SMB, `accessKey`, `password`, and `kerberos` turn the sign-in methods on, and `encryption` is `off`, `preferred`, or `required`, for
+For SMB, `accessKey`, `password`, and `kerberos` turn the sign-in methods on, and `encryption` is `off`, `preferred` (the default), or `required`, for
 SMB 3 ([WARDEN_SMB.md](WARDEN_SMB.md#signing-and-encryption)). `system` adds `smbListening`, `allowedSmbMethods`,
 `smbKerberosAvailable` (`true`), `smbHostnames`, `smbPort`, and `smbMinDialect`. Enabling SMB with no method, or with one the
 system does not allow, is `400 BadRequest`.

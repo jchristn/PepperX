@@ -1448,7 +1448,7 @@ Kerberos it presents a ticket of a realm the tenant registered, whose keytab hol
 await admin.UpdateSmbListenerSettingsAsync(new WardenSmbListenerSettings { Enabled = true, ServerHostnames = new List<string> { "files.example.com" } });   // needs a restart
 await acme.FileProtocols.UpdateAsync(new WardenTenantFileProtocolsRequest
 {
-    Smb = new WardenSmbTenantSettingsRequest { Enabled = true, AccessKey = true, Password = true, Encryption = WardenSmbEncryptionEnum.Required }
+    Smb = new WardenSmbTenantSettingsRequest { Enabled = true, AccessKey = true, Password = true, Encryption = WardenSmbEncryptionEnum.Preferred }
 });
 WardenUser updated = await acme.Users.SetSmbPasswordAsync(user.Id, smbPassword);   // 12 to 256 characters, not the login password
 await acme.Users.RemoveSmbPasswordAsync(user.Id);

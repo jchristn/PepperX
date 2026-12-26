@@ -121,6 +121,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private const string _FailureMarker = "session setup failed";
         private const string _OtherTenant = "the connection belongs to another tenant";
         private const string _AgainMarker = "session setup reauthenticated session";
+        private const string _SignedInMarker = "session setup authenticated session";
         private static readonly AsyncLocal<WardenSmbOperation?> _Current = new AsyncLocal<WardenSmbOperation?>();
         private readonly WardenSmbFrontend _Frontend;
         private readonly ConcurrentDictionary<string, WardenSmbSession> _ByKey = new ConcurrentDictionary<string, WardenSmbSession>(StringComparer.Ordinal);
@@ -622,7 +623,9 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         }
 
         /// <summary>
-        /// The client connected to a share: the sign-in is over, so another one on this connection starts without a policy.
+        /// A sign-in is over and its session has its keys: the next one on this connection starts without a policy. OpenCIFS
+        /// refuses a sign-in on a connection that cannot encrypt while the option is on, whatever its tenant's policy; under
+        /// <see cref="SmbEncryptionEnum.Required"/> <see cref="SessionAsync"/> ends such a session.
         /// </summary>
         public void SignInSettled()
         {
@@ -697,11 +700,12 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             _Frontend.Authentication.CompleteSmb(again);
         }
 
-        // OpenCIFS reports a failed sign-in only as a diagnostic line. They contain the marker; WardenSmbSuite fails when
-        // a new OpenCIFS words them another way.
+        // OpenCIFS reports a finished and a failed sign-in only as a diagnostic line. They contain the markers; WardenSmbSuite
+        // fails when a new OpenCIFS words them another way.
         private void OnDiagnostic(string message)
         {
             _Frontend.LogDebug(message);
+            if (message != null && message.Contains(_SignedInMarker, StringComparison.OrdinalIgnoreCase)) SignInSettled();
             if (message != null && message.Contains(_AgainMarker, StringComparison.OrdinalIgnoreCase)) OnSignedInAgain(message);
             if (message == null || message.IndexOf(_FailureMarker, StringComparison.OrdinalIgnoreCase) < 0) return;
             if (message.Contains(_KerberosFailure, StringComparison.OrdinalIgnoreCase))

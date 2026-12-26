@@ -152,7 +152,7 @@ namespace Test.Shared.Suites.Warden
                                 TenantFileProtocols? kept = await second.TenantFileProtocols.ReadAsync("ten_old").ConfigureAwait(false);
                                 Check.True(kept!.Nfs.Enabled, "the NFS settings are kept");
                                 Check.False(kept.Smb.Enabled || kept.Smb.AccessKey || kept.Smb.Password || kept.Smb.Kerberos, "SMB is off");
-                                Check.Equal(SmbEncryptionEnum.Required, kept.Smb.Encryption, "encryption is required");
+                                Check.Equal(SmbEncryptionEnum.Preferred, kept.Smb.Encryption, "encryption is preferred, not required");
                                 User? read = await second.Users.ReadAsync("ten_old", user.Id).ConfigureAwait(false);
                                 Check.Equal("old@example.com", read?.Email, "the user is kept");
                                 Check.True(read!.SmbPasswordEncrypted == null && read.SmbPasswordSetUtc == null, "without an SMB password");
@@ -252,15 +252,15 @@ namespace Test.Shared.Suites.Warden
                         Check.Equal(KerberosFlavorEnum.Krb5i, stored.Nfs.KerberosMinimumFlavor, "minimum flavor");
 
                         Check.False(stored.Smb.Enabled, "SMB is off by default");
-                        Check.Equal(SmbEncryptionEnum.Required, stored.Smb.Encryption, "and requires encryption");
+                        Check.Equal(SmbEncryptionEnum.Preferred, stored.Smb.Encryption, "and prefers encryption");
                         settings.Smb.Enabled = true;
                         settings.Smb.AccessKey = true;
                         settings.Smb.Password = true;
-                        settings.Smb.Encryption = SmbEncryptionEnum.Preferred;
+                        settings.Smb.Encryption = SmbEncryptionEnum.Required;
                         await db.TenantFileProtocols.WriteAsync(settings).ConfigureAwait(false);
                         TenantFileProtocols? smb = await db.TenantFileProtocols.ReadAsync("ten_fa").ConfigureAwait(false);
                         Check.True(smb!.Smb.Enabled && smb.Smb.AccessKey && smb.Smb.Password && !smb.Smb.Kerberos, "SMB settings round trip");
-                        Check.Equal(SmbEncryptionEnum.Preferred, smb.Smb.Encryption, "SMB encryption round trips");
+                        Check.Equal(SmbEncryptionEnum.Required, smb.Smb.Encryption, "SMB encryption round trips");
                         Check.True(smb.Nfs.Enabled, "NFS settings beside them");
 
                         Check.Equal(1L, await db.PosixIds.NextAsync("ten_fa").ConfigureAwait(false), "first counter value");

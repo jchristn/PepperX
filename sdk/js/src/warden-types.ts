@@ -96,7 +96,7 @@ export type WardenNfsAuthMethod = 'tls' | 'kerberos' | (string & {});
  */
 export type WardenSmbAuthMethod = 'accessKey' | 'password' | 'kerberos' | (string & {});
 
-/** A tenant's encryption policy for SMB 3. SMB 2 sessions are signed and never encrypted. */
+/** A tenant's encryption policy for SMB 3, `preferred` unless the tenant changes it. SMB 2 sessions are signed and never encrypted. */
 export type WardenSmbEncryption = 'off' | 'preferred' | 'required' | (string & {});
 
 /**

@@ -1440,7 +1440,7 @@ from pepperx import WardenSmbListenerSettings, WardenSmbTenantSettingsRequest, W
 
 admin.update_smb_settings(WardenSmbListenerSettings(enabled=True, server_hostnames=["files.example.com"]))  # restart
 acme.file_protocols.update(WardenTenantFileProtocolsRequest(
-    smb=WardenSmbTenantSettingsRequest(enabled=True, access_key=True, password=True, encryption="required")
+    smb=WardenSmbTenantSettingsRequest(enabled=True, access_key=True, password=True, encryption="preferred")
 ))
 updated = acme.users.set_smb_password(user.id, smb_password)  # 12 to 256 characters, not the login password
 acme.users.remove_smb_password(user.id)

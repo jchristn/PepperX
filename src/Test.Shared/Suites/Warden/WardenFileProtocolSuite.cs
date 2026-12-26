@@ -36,7 +36,7 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "ClientCertificates", p + ": a tenant administrator registers client certificates on credentials (certificate only, pinned by thumbprint, unique in the system, not expired), renames, disables, and removes them, each audited; a system administrator's credential is out of reach; a credential's delete takes its certificates", _ => ClientCertificatesAsync()),
                     new TestCaseDescriptor(_SuiteId, "KerberosRealms", p + ": a tenant registers a realm no other tenant has, stores a keytab with an AES nfs/ or cifs/ key (encrypted, never returned), maps principals explicitly or by rule, and resolution refuses unknown, disabled, and unmapped principals; each change is audited", _ => KerberosRealmsAsync()),
                     new TestCaseDescriptor(_SuiteId, "SystemLimits", p + ": a method the system does not allow cannot be turned on, and one it stops allowing stops being in force without losing the tenant's choice", _ => SystemLimitsAsync()),
-                    new TestCaseDescriptor(_SuiteId, "SmbSettings", p + ": SMB starts off with encryption required; it needs a method the system allows, Kerberos is one of them, NFS settings are untouched, and a method the system stops allowing stops being in force", _ => SmbSettingsAsync()),
+                    new TestCaseDescriptor(_SuiteId, "SmbSettings", p + ": SMB starts off with encryption preferred, and a choice of required stays; it needs a method the system allows, Kerberos is one of them, NFS settings are untouched, and a method the system stops allowing stops being in force", _ => SmbSettingsAsync()),
                     new TestCaseDescriptor(_SuiteId, "SmbPasswords", p + ": administrators set, replace, and remove a user's SMB password (12 to 256 characters, not the login password); it is never returned, is stored encrypted, each change is audited, and other tenants' users are out of reach", _ => SmbPasswordsAsync())
                 });
         }
@@ -316,7 +316,7 @@ namespace Test.Shared.Suites.Warden
                 string path = "/v1.0/tenants/" + a + "/file-protocols";
                 ManagementAnswer initial = await f.ExpectAsync(HttpMethod.Get, path, admin, null, 200, "read").ConfigureAwait(false);
                 Check.False(initial.Json.GetProperty("smb").GetProperty("enabled").GetBoolean(), "SMB starts off");
-                Check.Equal("required", initial.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption starts required");
+                Check.Equal("preferred", initial.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption starts preferred");
                 Check.Equal(3, initial.Json.GetProperty("system").GetProperty("allowedSmbMethods").GetArrayLength(), "access keys, SMB passwords, and Kerberos are allowed");
                 Check.True(initial.Json.GetProperty("system").GetProperty("smbKerberosAvailable").GetBoolean(), "Kerberos is available");
 
@@ -330,10 +330,10 @@ namespace Test.Shared.Suites.Warden
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":false,\"kerberos\":false}}", 200, "and off again").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"encryption\":\"maybe\"}}", 400, "an unknown encryption policy").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"nfs\":{\"enabled\":true,\"tls\":\"allowed\"}}", 200, "NFS").ConfigureAwait(false);
-                ManagementAnswer on = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"accessKey\":true,\"encryption\":\"preferred\"}}", 200, "SMB with access keys").ConfigureAwait(false);
+                ManagementAnswer on = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"enabled\":true,\"accessKey\":true,\"encryption\":\"required\"}}", 200, "SMB with access keys").ConfigureAwait(false);
                 Check.True(on.Json.GetProperty("nfs").GetProperty("enabled").GetBoolean(), "NFS stays as it was");
                 Check.True(on.Json.GetProperty("smb").GetProperty("accessKey").GetBoolean(), "access keys");
-                Check.Equal("preferred", on.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption");
+                Check.Equal("required", on.Json.GetProperty("smb").GetProperty("encryption").GetString(), "encryption");
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":{\"accessKey\":false}}", 400, "the last method cannot be turned off alone").ConfigureAwait(false);
                 Check.True((await f.Server.FileProtocols!.SmbInForceAsync(a).ConfigureAwait(false)).Enabled, "in force");
 
@@ -341,6 +341,7 @@ namespace Test.Shared.Suites.Warden
                 Check.False((await f.Server.FileProtocols.SmbInForceAsync(a).ConfigureAwait(false)).Enabled, "off when the system stops allowing its only method");
                 ManagementAnswer kept = await f.ExpectAsync(HttpMethod.Get, path, admin, null, 200, "read").ConfigureAwait(false);
                 Check.True(kept.Json.GetProperty("smb").GetProperty("accessKey").GetBoolean(), "the tenant's choice is kept");
+                Check.Equal("required", kept.Json.GetProperty("smb").GetProperty("encryption").GetString(), "so is required encryption");
                 Check.Equal(4, await CountAuditAsync(f, a, AuditEventTypeEnum.FileProtocolsUpdated, 4).ConfigureAwait(false), "all four changes are audited");
             }
         }

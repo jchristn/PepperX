@@ -1230,8 +1230,8 @@ Log:
 
 Status: Done on branch (merged 2026-12-25; FP10.6 open) · Depends on: FP8 · Size: L
 
-- [x] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, encryption required
-      on 3.0 and later.
+- [x] FP10.1 `DataPlane/Smb` hosting OpenCIFS for SMB 2.0.2 and later (F5): signing always required, ~~encryption required
+      on 3.0 and later~~ (**changed 2026-12-26**, FP29.1: a tenant chooses, and the default is Preferred).
 - [x] FP10.2 Credential resolver over Warden credentials (NT hash derived from the decrypted secret, never stored).
 - [x] FP10.2a SMB passwords on users: set and reset through the management API and dashboard, stored as an encrypted
       NT hash, separate from the login password; migration in all four providers.

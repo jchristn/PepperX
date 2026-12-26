@@ -30,9 +30,9 @@ namespace PepperX.Sdk.Warden
         public bool Kerberos { get; set; } = false;
 
         /// <summary>
-        /// The encryption policy for SMB 3. Default <see cref="WardenSmbEncryptionEnum.Required"/>.
+        /// The encryption policy for SMB 3. Default <see cref="WardenSmbEncryptionEnum.Preferred"/>.
         /// </summary>
-        public WardenSmbEncryptionEnum Encryption { get; set; } = WardenSmbEncryptionEnum.Required;
+        public WardenSmbEncryptionEnum Encryption { get; set; } = WardenSmbEncryptionEnum.Preferred;
 
         #endregion
 

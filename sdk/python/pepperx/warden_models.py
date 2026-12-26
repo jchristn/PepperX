@@ -1044,14 +1044,15 @@ class WardenNfsTenantSettings(_WireRecord):
 @dataclass
 class WardenSmbTenantSettings(_WireRecord):
     """A tenant's SMB settings. ``access_key`` accepts a credential's access key and secret key, ``password`` a user's
-    ID and SMB password. Guest and anonymous sessions are never accepted. ``encryption`` applies to SMB 3."""
+    ID and SMB password. Guest and anonymous sessions are never accepted. ``encryption`` applies to SMB 3 and
+    is ``preferred`` unless the tenant changes it."""
 
     enabled: bool = False
     access_key: bool = False
     password: bool = False
     kerberos: bool = False
     encryption: WardenSmbEncryption | str = field(
-        default=WardenSmbEncryption.REQUIRED, metadata=_parse_with(_enum_or_raw(WardenSmbEncryption))
+        default=WardenSmbEncryption.PREFERRED, metadata=_parse_with(_enum_or_raw(WardenSmbEncryption))
     )
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 

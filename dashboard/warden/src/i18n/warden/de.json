@@ -1706,8 +1706,8 @@
         "action": "Führen Sie kinit und dann klist aus. Verwenden Sie einen Hostnamen, für den die Keytab des Realms einen cifs/-Prinzipal enthält."
       },
       "dialect": {
-        "means": "Der Client hat eine SMB-Version verlangt, die Warden nicht anbietet, oder nicht verschlüsselt.",
-        "action": "Verwenden Sie vers=3.1.1 und seal wie im Befehl oben."
+        "means": "Der Client hat eine SMB-Version verlangt, die Warden nicht anbietet, oder nicht verschlüsselt, obwohl der Mandant es verlangt.",
+        "action": "Verwenden Sie den Befehl oben: Er verlangt vers=3.1.1 und seal, wo der Mandant Verschlüsselung verlangt."
       },
       "share": {
         "means": "Der Container existiert nicht, oder Sie dürfen ihn nicht lesen.",

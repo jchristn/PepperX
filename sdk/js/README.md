@@ -1345,7 +1345,7 @@ Kerberos it presents a ticket of a realm the tenant registered, whose keytab hol
 
 ```ts
 await admin.updateSmbSettings({ enabled: true, serverHostnames: ['files.example.com'] });   // needs a restart
-await acme.fileProtocols.update({ smb: { enabled: true, accessKey: true, password: true, encryption: 'required' } });
+await acme.fileProtocols.update({ smb: { enabled: true, accessKey: true, password: true, encryption: 'preferred' } });
 const updated = await acme.users.setSmbPassword(user.id, smbPassword);   // 12 to 256 characters, not the login password
 await acme.users.removeSmbPassword(user.id);
 ```

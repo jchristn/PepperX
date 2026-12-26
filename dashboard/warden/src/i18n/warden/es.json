@@ -1706,8 +1706,8 @@
         "action": "Ejecute kinit y luego klist. Use un nombre de host para el que el keytab del reino tenga un principal cifs/."
       },
       "dialect": {
-        "means": "El cliente pidió una versión de SMB que Warden no ofrece, o no cifró.",
-        "action": "Usa vers=3.1.1 y seal, como en el comando de arriba."
+        "means": "El cliente pidió una versión de SMB que Warden no ofrece, o no cifró aunque el inquilino lo exige.",
+        "action": "Usa el comando de arriba: pide vers=3.1.1, y seal si el inquilino exige cifrado."
       },
       "share": {
         "means": "El contenedor no existe o no puedes leerlo.",

@@ -1706,8 +1706,8 @@
         "action": "Run kinit, then klist. Use a host name the realm's keytab has a cifs/ principal for."
       },
       "dialect": {
-        "means": "The client asked for an SMB version Warden does not offer, or did not encrypt.",
-        "action": "Use vers=3.1.1 and seal, as in the command above."
+        "means": "The client asked for an SMB version Warden does not offer, or did not encrypt where the tenant requires it.",
+        "action": "Use the command above: it asks for vers=3.1.1, and for seal where the tenant requires encryption."
       },
       "share": {
         "means": "The container does not exist, or you may not read it.",

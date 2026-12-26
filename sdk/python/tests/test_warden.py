@@ -708,7 +708,7 @@ def test_smb_file_protocols() -> None:
     client.tenant("ten_a").file_protocols.update(WardenTenantFileProtocolsRequest(smb=change))
     assert recorder.body() == {"smb": {"password": True, "encryption": "required"}}
     empty = WardenTenantFileProtocols.from_wire({"tenantId": "ten_b"})
-    assert not empty.smb.enabled and empty.smb.encryption == WardenSmbEncryption.REQUIRED
+    assert not empty.smb.enabled and empty.smb.encryption == WardenSmbEncryption.PREFERRED
 
 
 def test_smb_password() -> None:
