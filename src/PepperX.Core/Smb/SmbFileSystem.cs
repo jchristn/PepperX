@@ -67,6 +67,18 @@ namespace PepperX.Core.Smb
         /// </summary>
         public bool Revoked { get; set; } = false;
 
+        /// <summary>
+        /// Whether clients may cache files of this share (oplocks and leases). False in the first moments after this controller learned
+        /// of the share, until every other controller has learned that writes to its container must break them (FP13).
+        /// </summary>
+        internal bool MayCache
+        {
+            get
+            {
+                return !_Frontend.IsClusterWide || Environment.TickCount64 - _KnownSince >= PostgresqlCachingGrantIndex.NewShareWait.TotalMilliseconds;
+            }
+        }
+
         #endregion
 
         #region Private-Members
@@ -89,6 +101,7 @@ namespace PepperX.Core.Smb
         private readonly bool _Insensitive;
         private readonly DateTime _ContainerCreatedUtc;
         private readonly uint _VolumeSerial;
+        private readonly long _KnownSince = Environment.TickCount64;
         private SmbShare _Share;
 
         #endregion

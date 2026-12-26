@@ -65,6 +65,16 @@ namespace PepperX.Core.FileState
         public IFileStateOwnerStore? Owners { get; }
 
         /// <summary>
+        /// Oplocks and leases, which changes over other protocols and on other nodes break (FP13).
+        /// </summary>
+        public SmbCachingGrantHolder SmbCaching { get; }
+
+        /// <summary>
+        /// Takes back what clients cache before a change (FP13). Null for state that belongs to no database.
+        /// </summary>
+        public CachingGrantService? Caching { get; private set; } = null;
+
+        /// <summary>
         /// This controller's node ID.
         /// </summary>
         public string NodeId { get; }
@@ -142,6 +152,7 @@ namespace PepperX.Core.FileState
             NodeId = nfs.NodeId;
             IsClusterWide = isClusterWide;
             Owners = owners;
+            SmbCaching = new SmbCachingGrantHolder(smb, logging);
             Orders = orders ?? new MemoryFileHoldOrderStore();
             Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
             _Clock = clock ?? TimeProvider.System;
@@ -168,7 +179,9 @@ namespace PepperX.Core.FileState
             {
                 PostgresqlNfsStateStore nfs = new PostgresqlNfsStateStore(postgres.DataSource, nodeId, clock);
                 PostgresqlCifsSharedStateStore smb = new PostgresqlCifsSharedStateStore(postgres.DataSource, postgres.Events, nodeId, clock, logging);
-                return new FileStateService(nfs, smb, settings, true, clock, logging, new PostgresqlFileStateOwnerStore(postgres.DataSource, clock), new PostgresqlFileHoldOrderStore(postgres.DataSource, clock));
+                FileStateService shared = new FileStateService(nfs, smb, settings, true, clock, logging, new PostgresqlFileStateOwnerStore(postgres.DataSource, clock), new PostgresqlFileHoldOrderStore(postgres.DataSource, clock));
+                shared.Watch(db, new PostgresqlCachingGrantIndex(postgres.DataSource));
+                return shared;
             }
             MemoryNfsStateStore memoryNfs = new MemoryNfsStateStore(nodeId, clock);
             MemoryCifsSharedStateStore memorySmb = new MemoryCifsSharedStateStore(nodeId, clock);
@@ -183,6 +196,7 @@ namespace PepperX.Core.FileState
                 service._MemoryNfs = memoryNfs;
                 service._MemorySmb = memorySmb;
                 memory.Store.FileUses.Add(service.IsOpenInMemory, memoryNfs.IsLocked);
+                service.Watch(db, new MemoryCachingGrantIndex(memorySmb, memory.Namespace!));
             }
             return service;
         }
@@ -357,6 +371,14 @@ namespace PepperX.Core.FileState
         #endregion
 
         #region Private-Methods
+
+        // Every service that changes objects of this database asks from now on.
+        private void Watch(IMetadataDatabaseDriver db, ICachingGrantIndex index)
+        {
+            Caching = new CachingGrantService(index, db.Namespace, _Settings);
+            Caching.Add(SmbCaching);
+            db.CachingGrants = Caching;
+        }
 
         private bool IsOpenInMemory(string containerId, long objectId)
         {

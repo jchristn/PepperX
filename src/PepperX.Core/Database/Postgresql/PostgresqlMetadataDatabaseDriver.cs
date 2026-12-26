@@ -8,6 +8,7 @@ namespace PepperX.Core.Database.Postgresql
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Database.Postgresql.Implementations;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Settings;
     using SyslogLogging;
 
@@ -162,6 +163,9 @@ namespace PepperX.Core.Database.Postgresql
 
         /// <inheritdoc />
         public INfsExportMethods? NfsExports => _NfsExports;
+
+        /// <inheritdoc />
+        public CachingGrantService? CachingGrants { get; set; } = null;
 
         /// <inheritdoc />
         public ISmbMethods? Smb => _Smb;

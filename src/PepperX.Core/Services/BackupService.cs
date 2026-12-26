@@ -19,6 +19,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Jobs;
     using PepperX.Core.Jobs.Handlers;
@@ -806,6 +807,7 @@ namespace PepperX.Core.Services
                 }
                 try
                 {
+                    await using CachingChange? changing = await _Db.ChangingAsync(target.Id, obj.Key, token).ConfigureAwait(false);
                     await context.WriteAsync(CursorOf(i + 1), 1, obj.IsDeleteMarker ? 0 : obj.SizeBytes, changed ? WithResult(context.Job.Payload!, result, failed) : null, async () =>
                     {
                         // FP4.9: a live file that also has a name the backup does not know keeps it, with what it holds.

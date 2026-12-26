@@ -6,6 +6,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
 
     /// <summary>
@@ -166,6 +167,7 @@ namespace PepperX.Core.Services
         private async Task<FileCommitResult> CommitWithBufferAsync(long objectId, Func<FileDirtyObject, RangeChange, long, bool> build, CancellationToken token)
         {
             ThrowIfDisposed();
+            await RecallHereAsync(objectId, CachingConflictEnum.Write, token).ConfigureAwait(false);
             while (true)
             {
                 FileDirtyObject dirty = _Dirty.GetOrAdd(objectId, id => new FileDirtyObject(id));
@@ -176,6 +178,7 @@ namespace PepperX.Core.Services
                     Extent current = await _Writes.RequireObjectAsync(objectId, token).ConfigureAwait(false);
                     RangeChange change = new RangeChange();
                     long bytesBefore = dirty.Ranges.Bytes;
+                    dirty.NoteWriter(CachingGrantService.Origin());
                     if (!build(dirty, change, current.SizeBytes))
                     {
                         Forget(dirty);

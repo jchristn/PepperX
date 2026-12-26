@@ -14,6 +14,7 @@ namespace Test.Shared.Suites
     using OpenNFS.Client;
     using OpenNFS.Protocol.V41.Generated;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Settings;
@@ -370,6 +371,8 @@ namespace Test.Shared.Suites
         {
             await using NfsNode n = await StartAsync(ct).ConfigureAwait(false);
             HttpClient http = n.Server.Client;
+            // A new share grants nothing, a durable handle included, until every controller has learned of it (FP13).
+            await Task.Delay(PostgresqlCachingGrantIndex.NewShareWait, ct).ConfigureAwait(false);
             using CuttableRelay relay = new CuttableRelay(n.Server.Settings!.Smb.Port);
             SmbTestClient lost = await SmbAsync(relay.Port, n.Container, ct, SmbDialect.Smb21).ConfigureAwait(false);
             OpenCifsClientOpenHandle open = await lost.Connection.OpenAsync(lost.Tree, "durable.txt", SmbTestClient.ReadWrite, OpenCIFS.Protocol.FileAttributes.Normal, SmbTestClient.ShareNone, Smb2CreateDisposition.Create, Smb2CreateOptions.NonDirectoryFile, ct, Smb2OplockLevel.Batch, true).ConfigureAwait(false);

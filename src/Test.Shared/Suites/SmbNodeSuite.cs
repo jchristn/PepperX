@@ -17,6 +17,7 @@ namespace Test.Shared.Suites
     using OpenCIFS.Protocol;
     using OpenNFS.Client;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
     using PepperX.Core.Responses;
@@ -883,6 +884,8 @@ namespace Test.Shared.Suites
             await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
             string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
             await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            // A new share grants nothing until every controller has learned of it (FP13).
+            await Task.Delay(PostgresqlCachingGrantIndex.NewShareWait, ct).ConfigureAwait(false);
             await using SmbTestClient a = await ConnectAsync(server, container, ct).ConfigureAwait(false);
             await using SmbTestClient b = await ConnectAsync(server, container, ct).ConfigureAwait(false);
             await a.Share.Files.WriteAllBytesAsync("draft.txt", Bytes("draft"), ct).ConfigureAwait(false);
@@ -906,6 +909,8 @@ namespace Test.Shared.Suites
             await using RestTestServer server = await StartAsync(false, ct).ConfigureAwait(false);
             string container = await NewContainerAsync(server.Client, false, ct).ConfigureAwait(false);
             await NewShareAsync(server.Server, container, ct).ConfigureAwait(false);
+            // A new share grants nothing until every controller has learned of it (FP13).
+            await Task.Delay(PostgresqlCachingGrantIndex.NewShareWait, ct).ConfigureAwait(false);
             using CuttableRelay relay = new CuttableRelay(Port(server));
 
             // SMB 2.1 asks for durable handles of version 1, which any client of the same account reclaims with a batch oplock.
@@ -1298,6 +1303,8 @@ namespace Test.Shared.Suites
         {
             await using TwoNodeCluster cluster = await TwoNodesAsync(ct).ConfigureAwait(false);
             string container = await TwoNodeShareAsync(cluster, ct).ConfigureAwait(false);
+            // A new share grants nothing until every controller has learned of it (FP13).
+            await Task.Delay(PostgresqlCachingGrantIndex.NewShareWait, ct).ConfigureAwait(false);
             await using SmbTestClient a = await SmbTestClient.ConnectAsync(cluster.SettingsA.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
             await using SmbTestClient b = await SmbTestClient.ConnectAsync(cluster.SettingsB.Smb.Port, container, _User, _Password, ct).ConfigureAwait(false);
             await a.Share.Files.WriteAllBytesAsync("cached.txt", Bytes("v1"), ct).ConfigureAwait(false);

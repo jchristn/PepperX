@@ -1,6 +1,7 @@
 namespace PepperX.Core.Models
 {
     using System;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// How a content commit (a range write, a truncate, or a small whole write through the file model) is stored and
@@ -69,6 +70,12 @@ namespace PepperX.Core.Models
         /// change only holds for the version it read).
         /// </summary>
         internal bool FailOnConflict { get; set; } = false;
+
+        /// <summary>
+        /// FP13: the file protocol whose clients wrote these bytes, for data that the file data path held back
+        /// (<see cref="PepperX.Core.FileState.CachingRecall.WrittenBy"/>). Null for several protocols, or none.
+        /// </summary>
+        internal FileStateProtocolEnum? WrittenBy { get; set; } = null;
 
         #endregion
 

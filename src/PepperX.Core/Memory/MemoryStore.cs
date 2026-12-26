@@ -7,6 +7,7 @@ namespace PepperX.Core.Memory
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Memory.Engine;
     using PepperX.Core.Models;
@@ -62,6 +63,11 @@ namespace PepperX.Core.Memory
         /// no file protocol state.
         /// </summary>
         internal MemoryShareModes? ShareModes { get; set; } = null;
+
+        /// <summary>
+        /// Takes back what file protocol clients cache of a value before it changes (FP13); null while the node has no file protocol state.
+        /// </summary>
+        internal CachingGrantService? CachingGrants { get; set; } = null;
 
         /// <summary>
         /// The clock used for expiry, the LRU clock, and the LFU decay.
@@ -1320,6 +1326,7 @@ namespace PepperX.Core.Memory
 
             if (reason != MemoryRemovalReasonEnum.Deleted)
             {
+                if (reason == MemoryRemovalReasonEnum.Expired) CachingGrants?.ExpiredInMemory(entry.ContainerId, entry.Key, entry.Metadata.ObjectId);
                 EventHandler<MemoryEntryRemovedEventArgs>? handler = EntryRemoved;
                 if (handler != null)
                 {
@@ -2266,6 +2273,7 @@ namespace PepperX.Core.Memory
             if (reason == MemoryRemovalReasonEnum.Expired)
             {
                 _Statistics.RecordExpiredKey();
+                if (reason == MemoryRemovalReasonEnum.Expired) CachingGrants?.ExpiredInMemory(entry.ContainerId, entry.Key, entry.Metadata.ObjectId);
                 EventHandler<MemoryEntryRemovedEventArgs>? handler = EntryRemoved;
                 if (handler != null)
                 {

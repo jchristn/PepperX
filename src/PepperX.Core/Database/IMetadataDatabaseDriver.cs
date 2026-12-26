@@ -5,6 +5,7 @@ namespace PepperX.Core.Database
     using System.Threading.Tasks;
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
 
     /// <summary>
     /// Provider-neutral metadata database driver. Exposes domain-specific method groups rather than a generic
@@ -147,6 +148,12 @@ namespace PepperX.Core.Database
         /// SMB shares and API accounts (FP8.2): PostgreSQL in Durable mode, process memory in Memory mode.
         /// </summary>
         ISmbMethods? Smb => null;
+
+        /// <summary>
+        /// Takes back what file protocol clients cache of an object before it changes (FILE_PROTOCOLS_PLAN.md FP13). Null until the node
+        /// has file protocol state, and then every change of an object asks it.
+        /// </summary>
+        CachingGrantService? CachingGrants { get; set; }
 
         /// <summary>
         /// The per-controller entry cache (FP3.2), or null where paths are not resolved through an entry tree.

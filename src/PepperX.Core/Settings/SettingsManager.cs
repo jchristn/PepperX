@@ -246,6 +246,7 @@ namespace PepperX.Core.Settings
             settings.Files.WriteBackMaxAgeMs = OverrideInt("PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS", settings.Files.WriteBackMaxAgeMs);
             settings.Files.CompactionMaxBytesPerSecond = OverrideLong("PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND", settings.Files.CompactionMaxBytesPerSecond);
             settings.Files.LockLeaseSeconds = OverrideInt("PEPPERX_FILES_LOCK_LEASE_SECONDS", settings.Files.LockLeaseSeconds);
+            settings.Files.RecallTimeoutSeconds = OverrideInt("PEPPERX_FILES_RECALL_TIMEOUT_SECONDS", settings.Files.RecallTimeoutSeconds);
             settings.Files.RenameBatchKeys = OverrideInt("PEPPERX_FILES_RENAME_BATCH_KEYS", settings.Files.RenameBatchKeys);
             settings.Files.RenameWorkers = OverrideInt("PEPPERX_FILES_RENAME_WORKERS", settings.Files.RenameWorkers);
             settings.Files.DeferredDeleteIntervalSeconds = OverrideInt("PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS", settings.Files.DeferredDeleteIntervalSeconds);

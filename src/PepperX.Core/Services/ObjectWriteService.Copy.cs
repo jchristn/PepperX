@@ -7,6 +7,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Helpers;
+    using PepperX.Core.FileState;
     using PepperX.Core.Models;
     using PepperX.Core.Responses;
 
@@ -62,7 +63,7 @@ namespace PepperX.Core.Services
                     if (placed.Count > 0) change.Placed.Add(placed);
                 }
             }
-            ContentCommitResult result = await CommitObjectAsync(destinationObjectId, change, null, token).ConfigureAwait(false);
+            ContentCommitResult result = await CommitObjectAsync(destinationObjectId, change, new ContentCommitOptions { WrittenBy = CachingGrantService.Origin() }, token).ConfigureAwait(false);
             result.BytesCopied = Math.Max(0, end - sourceOffset);
             return result;
         }

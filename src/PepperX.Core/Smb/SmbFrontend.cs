@@ -10,8 +10,8 @@ namespace PepperX.Core.Smb
     using OpenCIFS.Server;
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
-    using PepperX.Core.FileState;
     using PepperX.Core.Events;
+    using PepperX.Core.FileState;
     using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
@@ -223,7 +223,9 @@ namespace PepperX.Core.Smb
             _InstanceNode = nodeId.Replace(':', '-');
             InstanceId = NewInstanceId();
             _Resolver = new SmbCredentialResolver(this);
-            _Store = new SeverableCifsStateStore(state.Smb) { LockRecorded = RecordLock };
+            _Store = new SeverableCifsStateStore(state.Smb) { LockRecorded = RecordLock, WritesReturned = CommitReturnedAsync };
+            state.SmbCaching.Here = _Store.CachingOf;
+            state.SmbCaching.InstanceHere = () => InstanceId;
         }
 
         #endregion
@@ -366,6 +368,17 @@ namespace PepperX.Core.Smb
         #region Internal-Methods
 
         /// <summary>
+        /// Whether other controllers share this one's file state (Durable mode).
+        /// </summary>
+        internal bool IsClusterWide
+        {
+            get
+            {
+                return _State.IsClusterWide;
+            }
+        }
+
+        /// <summary>
         /// The file systems of the shares the listener serves now.
         /// </summary>
         internal IEnumerable<SmbFileSystem> FileSystems
@@ -491,9 +504,39 @@ namespace PepperX.Core.Smb
 
         #region Private-Methods
 
-        private static NtStatus? BeginCreate(OpenCifsServerCreateContext context)
+        // What a client of this server cached and has now written back is committed at once: whoever broke its lease may be on another
+        // node, which reads what is committed.
+        private async Task CommitReturnedAsync(long objectId)
+        {
+            if (!Data.HasBufferedWrites(objectId)) return;
+            try
+            {
+                await Data.CommitAsync(objectId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The buffer keeps it for the next flush. The break itself is done.
+                _Logging?.Warn(_Header + "writes of object " + objectId + " that a client returned could not be committed yet: " + ex.Message);
+            }
+        }
+
+        private static bool IsReconnect(byte[] contexts)
+        {
+            return contexts.AsSpan().IndexOf("DHnC"u8) >= 0 || contexts.AsSpan().IndexOf("DH2C"u8) >= 0;
+        }
+
+        private NtStatus? BeginCreate(OpenCifsServerCreateContext context)
         {
             CifsStateFlow.Begin();
+            // Until every controller knows that this container has a share, their writes do not look for what is cached of it (FP13).
+            // A client that takes an open back after a lost connection keeps what it had.
+            if (IsReconnect(context.Request.CreateContexts)) return null;
+            foreach (SmbFileSystem fileSystem in _FileSystems.Values)
+            {
+                if (fileSystem.MayCache || !String.Equals(fileSystem.Share.Name, context.ShareName, StringComparison.OrdinalIgnoreCase)) continue;
+                context.Request.RequestedOplockLevel = Smb2OplockLevel.None;
+                break;
+            }
             return null;
         }
 
@@ -521,9 +564,9 @@ namespace PepperX.Core.Smb
                 SharedStateStore = _Store,
                 InstanceId = InstanceId,
                 InstanceLeaseDuration = _State.InstanceLease,
-                // Changes made through other protocols do not break a directory lease, so a client that held one would show an old
-                // listing. They come with FP13.
-                EnableDirectoryLeasing = false,
+                // Changes over every protocol and on every node break them (FP13, CachingGrantService).
+                EnableDirectoryLeasing = true,
+                BreakAcknowledgmentTimeout = TimeSpan.FromSeconds(Settings.Files.RecallTimeoutSeconds),
                 // The store refuses opens that conflict with NFS opens in the flow of the CREATE.
                 RequestCallbacks = new OpenCifsServerRequestCallbacks { CreateCallback = BeginCreate },
                 DiagnosticLogger = message => _Logging?.Debug(_Header + message)

@@ -8,6 +8,7 @@ namespace PepperX.Core.Services
     using System.Threading.Tasks;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Storage;
@@ -120,6 +121,8 @@ namespace PepperX.Core.Services
             if (current == null || current.ValueType != ValueTypeEnum.String) throw new ObjectNotFoundException(containerName, key);
             PosixAttributes posix = update.ApplyTo(current.Posix ?? PosixAttributes.Defaults);
             ValidatePosix(posix, nameof(update));
+            // A client that caches a file caches its attributes and those its folder's listing shows.
+            await using CachingChange? changing = await _Db.ChangingAsync(container.Id, key, token).ConfigureAwait(false);
             Extent? updated = await _Db.Extents.SetPosixAsync(container.Id, key, posix, token).ConfigureAwait(false);
             if (updated == null) throw new ObjectNotFoundException(containerName, key);
             // FP4.4: an attribute change is a committed change, so it is announced as a metadata update, whatever protocol made it.
@@ -288,6 +291,7 @@ namespace PepperX.Core.Services
 
         private async Task<ContentCommitResult> CommitAsync(Container container, string key, long objectId, ContentCommitOptions options, RangeChange change, CancellationToken token)
         {
+            await using CachingChange? changing = await ChangingAsync(container, key, objectId, options, token).ConfigureAwait(false);
             long inlineMax = Math.Min(_FilesSettings.InlineMaxBytes, Settings.FilesSettings.MaxInlineBytes);
             // Whose bytes these are, for the write amplification metric: the compactor's, the file data path's (which names the
             // object, not the key), or an object protocol's.
@@ -427,6 +431,15 @@ namespace PepperX.Core.Services
                     foreach (Extent data in materialized.Values) await AbandonWriteAsync(data.State == ExtentStateEnum.Pending, data.Id, data.StorageLocation).ConfigureAwait(false);
                 }
             }
+        }
+
+        // FP13: what clients cache of the object goes first. Not for a compaction, which changes nothing they see, nor for a RESP command,
+        // which has seen to it.
+        private ValueTask<CachingChange?> ChangingAsync(Container container, string key, long objectId, ContentCommitOptions options, CancellationToken token)
+        {
+            CachingGrantService? caching = _Db.CachingGrants;
+            if (caching == null || options.KeepIdentity || options.EventCommand != null) return new ValueTask<CachingChange?>((CachingChange?)null);
+            return objectId > 0 ? caching.BeginCommitAsync(container.Id, objectId, options.WrittenBy, token) : caching.BeginAsync(container.Id, key, token);
         }
 
         private static ContentCommitResult CommitResult(Extent row, WrittenSpans? written, Dictionary<string, Extent> materialized, string key, Container container)

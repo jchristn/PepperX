@@ -109,6 +109,12 @@ namespace PepperX.Core.DataTypes.Engine
         internal ScriptReplyMemory? ScriptReplies { get; set; } = null;
 
         /// <summary>
+        /// The transaction or script this command is part of, which sees to what clients cache after it has committed (FP13); null for a
+        /// command of its own.
+        /// </summary>
+        internal CommandCaching? Caching { get; set; } = null;
+
+        /// <summary>
         /// The client whose own opens of a file, over NFS or SMB, do not refuse the command: empty when it names none. Null, the
         /// default, when the command does not check share modes (FILE_PROTOCOLS_PLAN.md FP6.8), as for work that no client of an object protocol
         /// asked for.
@@ -148,6 +154,7 @@ namespace PepperX.Core.DataTypes.Engine
             DataTypeContext copy = new DataTypeContext(container ?? Container);
             copy.Source = Source;
             copy.ShareClient = ShareClient;
+            copy.Caching = Caching;
             copy.ReplyProtocol = ReplyProtocol;
             copy._NowUtc = _NowUtc;
             copy.NoTouch = NoTouch;

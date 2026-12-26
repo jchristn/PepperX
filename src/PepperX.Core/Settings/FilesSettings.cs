@@ -122,6 +122,16 @@ namespace PepperX.Core.Settings
         public const int MaxLockLeaseSeconds = 600;
 
         /// <summary>
+        /// Smallest <see cref="RecallTimeoutSeconds"/>, in seconds.
+        /// </summary>
+        public const int MinRecallTimeoutSeconds = 1;
+
+        /// <summary>
+        /// Largest <see cref="RecallTimeoutSeconds"/>, in seconds.
+        /// </summary>
+        public const int MaxRecallTimeoutSeconds = 90;
+
+        /// <summary>
         /// Smallest <see cref="DeferredDeleteIntervalSeconds"/>, in seconds.
         /// </summary>
         public const int MinDeferredDeleteIntervalSeconds = 1;
@@ -412,6 +422,24 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// How long a write, delete, or rename waits for a client that caches the file (an SMB oplock or lease) to give that up, in
+        /// seconds, whatever protocol and node the write comes over (FP13). After that the client's right to cache is revoked and the
+        /// write goes on. 1 to 90, default 15. Live; opens over SMB that wait for another SMB client use the value from when the
+        /// controller's SMB server started.
+        /// </summary>
+        public int RecallTimeoutSeconds
+        {
+            get
+            {
+                return _RecallTimeoutSeconds;
+            }
+            set
+            {
+                _RecallTimeoutSeconds = Math.Clamp(value, MinRecallTimeoutSeconds, MaxRecallTimeoutSeconds);
+            }
+        }
+
+        /// <summary>
         /// Most names one batch of a folder rename job walks (F25, FP3.10): each batch is one transaction that rewrites the stored
         /// keys of that many names and their versions. Larger batches finish a job sooner; a rename of a folder that a batch is
         /// walking waits for that batch to commit. 10 to 100000, default 1000. Live.
@@ -551,6 +579,7 @@ namespace PepperX.Core.Settings
         private int _EntryCacheEntries = 100000;
         private int _FeatureCheckIntervalSeconds = 30;
         private int _LockLeaseSeconds = 90;
+        private int _RecallTimeoutSeconds = 15;
         private int _RenameBatchKeys = 1000;
         private int _DeferredDeleteIntervalSeconds = 10;
         private int _DeferredDeleteBatchSize = 100;
@@ -605,6 +634,7 @@ namespace PepperX.Core.Settings
                 WriteBackMaxAgeMs = _WriteBackMaxAgeMs,
                 CompactionMaxBytesPerSecond = _CompactionMaxBytesPerSecond,
                 LockLeaseSeconds = _LockLeaseSeconds,
+                RecallTimeoutSeconds = _RecallTimeoutSeconds,
                 RenameBatchKeys = _RenameBatchKeys,
                 RenameWorkers = _RenameWorkers,
                 DeferredDeleteIntervalSeconds = _DeferredDeleteIntervalSeconds,

@@ -43,6 +43,9 @@ namespace PepperX.Core.Memory
         /// </summary>
         public ServerModeEnum Mode => ServerModeEnum.Memory;
 
+        /// <inheritdoc/>
+        public PepperX.Core.FileState.CachingGrantService? CachingGrants => _Core.Store.CachingGrants;
+
         /// <summary>
         /// The store the engine works on.
         /// </summary>
@@ -1162,7 +1165,9 @@ namespace PepperX.Core.Memory
         /// <inheritdoc />
         public Task<ScriptExecutionResult> ScriptExecuteAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token = default)
         {
-            return _Scripts.ScriptExecuteAsync(Checked(context), request ?? throw new ArgumentNullException(nameof(request)), token);
+            DataTypeContext checkedContext = Checked(context);
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            return CommandCaching.ScriptAsync(CachingGrants, checkedContext, request, () => _Scripts.ScriptExecuteAsync(checkedContext, request, token), token);
         }
 
         /// <inheritdoc />
@@ -1173,7 +1178,7 @@ namespace PepperX.Core.Memory
             bool recorded = false;
             try
             {
-                DataTypeTransactionResult result = await _Transactions.TransactionExecuteAsync(checkedContext, request, token).ConfigureAwait(false);
+                DataTypeTransactionResult result = await CommandCaching.TransactionAsync(CachingGrants, request, () => _Transactions.TransactionExecuteAsync(checkedContext, request, token), token).ConfigureAwait(false);
                 DataTypeTelemetry.RecordTransaction(result.Executed ? DataTypeTelemetry.OutcomeExecuted : DataTypeTelemetry.OutcomeWatchAborted);
                 recorded = true;
                 return result;

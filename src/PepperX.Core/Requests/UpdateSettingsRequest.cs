@@ -451,6 +451,11 @@ namespace PepperX.Core.Requests
         public int? FilesLockLeaseSeconds { get; set; } = null;
 
         /// <summary>
+        /// <c>Files.RecallTimeoutSeconds</c>: 1 to 90. Live.
+        /// </summary>
+        public int? FilesRecallTimeoutSeconds { get; set; } = null;
+
+        /// <summary>
         /// <c>Files.RenameBatchKeys</c>: 10 to 100000. Live (the next batch).
         /// </summary>
         public int? FilesRenameBatchKeys { get; set; } = null;
@@ -907,6 +912,7 @@ namespace PepperX.Core.Requests
             if (FilesWriteBackMaxAgeMs.HasValue) settings.Files.WriteBackMaxAgeMs = FilesWriteBackMaxAgeMs.Value;
             if (FilesCompactionMaxBytesPerSecond.HasValue) settings.Files.CompactionMaxBytesPerSecond = FilesCompactionMaxBytesPerSecond.Value;
             if (FilesLockLeaseSeconds.HasValue) settings.Files.LockLeaseSeconds = FilesLockLeaseSeconds.Value;
+            if (FilesRecallTimeoutSeconds.HasValue) settings.Files.RecallTimeoutSeconds = FilesRecallTimeoutSeconds.Value;
             if (FilesRenameBatchKeys.HasValue) settings.Files.RenameBatchKeys = FilesRenameBatchKeys.Value;
             if (FilesRenameWorkers.HasValue) settings.Files.RenameWorkers = FilesRenameWorkers.Value;
             if (FilesDeferredDeleteIntervalSeconds.HasValue) settings.Files.DeferredDeleteIntervalSeconds = FilesDeferredDeleteIntervalSeconds.Value;

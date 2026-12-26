@@ -11,6 +11,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
@@ -648,9 +649,13 @@ namespace PepperX.Core.Services
             // Tombstone first so a read that starts now finds nothing, then wait for the reads already in flight
             // before destroying the payload. In a versioned container (D2) a current string becomes a noncurrent
             // version instead and keeps its file; only rows the delete replaced outright are reclaimed here.
-            ExtentCurrentDeleteResult result = condition == null
-                ? await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false)
-                : await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, condition, token).ConfigureAwait(false);
+            ExtentCurrentDeleteResult result;
+            await using (CachingChange? changing = await _Db.ChangingAsync(containerId, key, token).ConfigureAwait(false))
+            {
+                result = condition == null
+                    ? await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, token).ConfigureAwait(false)
+                    : await _Db.Extents.DeleteCurrentAsync(containerId, key, liveOnly, alwaysMarker, condition, token).ConfigureAwait(false);
+            }
             foreach (Extent tomb in result.Reclaimed) await ReclaimTombstoneAsync(tomb, token).ConfigureAwait(false);
             return result;
         }
@@ -695,7 +700,11 @@ namespace PepperX.Core.Services
         private async Task<ObjectDeleteResult> DeleteVersionCoreAsync(Container container, string key, string versionId, CancellationToken token)
         {
             _Cache.Get(container.Id)?.Remove(key);
-            ExtentVersionDeleteResult removed = await _Db.Extents.DeleteVersionAsync(container.Id, key, versionId, token).ConfigureAwait(false);
+            ExtentVersionDeleteResult removed;
+            await using (CachingChange? changing = await _Db.ChangingAsync(container.Id, key, token).ConfigureAwait(false))
+            {
+                removed = await _Db.Extents.DeleteVersionAsync(container.Id, key, versionId, token).ConfigureAwait(false);
+            }
             ObjectDeleteResult result = new ObjectDeleteResult();
             if (!removed.Found || removed.Removed == null) return result;
 

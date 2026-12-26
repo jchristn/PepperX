@@ -3,6 +3,7 @@ namespace PepperX.Core.Services
     using System;
     using System.Diagnostics;
     using System.Threading;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// One object's state in a controller's write-back buffer (FILE_PROTOCOLS_PLAN.md FP2.2): its dirty ranges, when the oldest
@@ -54,6 +55,11 @@ namespace PepperX.Core.Services
         internal string CommittedVersionId { get; set; } = Constants.NullVersionId;
 
         /// <summary>
+        /// The file protocol whose clients wrote the buffered bytes; null when it was not one alone (FP13).
+        /// </summary>
+        internal FileStateProtocolEnum? WrittenBy { get; private set; } = null;
+
+        /// <summary>
         /// Set, under the gate, when the entry leaves the buffer; a writer that finds it set starts again with a new entry.
         /// </summary>
         internal bool Removed { get; set; } = false;
@@ -81,6 +87,19 @@ namespace PepperX.Core.Services
         internal FileDirtyObject(long objectId)
         {
             ObjectId = objectId;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Bytes are about to be buffered. Caller holds the gate.
+        /// </summary>
+        /// <param name="protocol">The protocol they came over, or null.</param>
+        internal void NoteWriter(FileStateProtocolEnum? protocol)
+        {
+            WrittenBy = Ranges.Count == 0 || WrittenBy == protocol ? protocol : null;
         }
 
         #endregion

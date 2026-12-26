@@ -105,8 +105,7 @@ namespace PepperX.Core.Memory
         internal void Require(DataTypeContext context, DataTypeCommandSpec spec, DataTypeRequest request)
         {
             if (context.ShareClient == null || !Any) return;
-            int sub = spec.Name.IndexOf('|', StringComparison.Ordinal);
-            if (_About.Contains(sub < 0 ? spec.Name : spec.Name.Substring(0, sub))) return;
+            if (IsAbout(spec)) return;
             IReadOnlyList<string> keys = request.GetKeys();
             if (keys.Count == 0) return;
             IReadOnlyList<RespKeySpec>? specs = DataTypeCommandCatalog.Table.Find(spec.Name)?.KeySpecs;
@@ -117,12 +116,26 @@ namespace PepperX.Core.Memory
             }
         }
 
-        #endregion
+        /// <summary>
+        /// Whether a command only reads or changes what is known about a value (its expiry, its type), not its content.
+        /// </summary>
+        /// <param name="spec">Command.</param>
+        /// <returns>True if so.</returns>
+        internal static bool IsAbout(DataTypeCommandSpec spec)
+        {
+            int sub = spec.Name.IndexOf('|', StringComparison.Ordinal);
+            return _About.Contains(sub < 0 ? spec.Name : spec.Name.Substring(0, sub));
+        }
 
-        #region Private-Methods
-
-        // What the command does with one of its keys, or null for nothing that a share mode covers, such as asking whether it exists.
-        private static FileShareAccessEnum? AccessOf(DataTypeCommandSpec spec, DataTypeRequest request, IReadOnlyList<RespKeySpec>? specs, int index)
+        /// <summary>
+        /// What a command does with one of its keys.
+        /// </summary>
+        /// <param name="spec">Command.</param>
+        /// <param name="request">Request.</param>
+        /// <param name="specs">Key specifications of the command, or null.</param>
+        /// <param name="index">Which of the request's keys.</param>
+        /// <returns>Access, or null for nothing that a share mode covers, such as asking whether it exists.</returns>
+        internal static FileShareAccessEnum? AccessOf(DataTypeCommandSpec spec, DataTypeRequest request, IReadOnlyList<RespKeySpec>? specs, int index)
         {
             if (_Deletes.Contains(spec.Name) || _Moves.Contains(spec.Name)) return FileShareAccessEnum.Delete;
             // GETEX reads the value and changes its expiry.
