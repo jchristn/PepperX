@@ -242,7 +242,7 @@ namespace Test.Shared.Suites.Warden
             Expect(OperationScopeMap.ClassifyWebSocket("SnapshotRestore"), ResourceTypeEnum.Snapshot, OperationTypeEnum.Admin, "WebSocket SnapshotRestore");
             Check.True(OperationScopeMap.ClassifyWebSocket("SnapshotRestore").IsAdminClass, "SnapshotRestore is admin-class, as on REST");
             Expect(OperationScopeMap.ClassifyWebSocket("CloneCreate"), ResourceTypeEnum.Snapshot, OperationTypeEnum.Create, "WebSocket CloneCreate (of the live container)");
-            Expect(OperationScopeMap.CloneFromSnapshot, ResourceTypeEnum.Snapshot, OperationTypeEnum.Read, "a clone that names a snapshot");
+            Expect(OperationScopeMap.CloneFromSnapshot, ResourceTypeEnum.SnapshotContent, OperationTypeEnum.Read, "a clone that names a snapshot");
             Expect(OperationScopeMap.ClassifyWebSocket("ContainerLineage"), ResourceTypeEnum.Container, OperationTypeEnum.Read, "WebSocket ContainerLineage");
 
             // Every MCP tool PepperX lists (docs/MCP_API.md: exactly 55).
@@ -921,7 +921,7 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(t.Id, clone.TenantId, "the clone is a tenant role");
             Check.False(clone.IsBuiltIn || clone.IsProtected, "the clone is a plain custom role");
             EnumerationResult<RolePermissionMap> maps = await f.Identity.Roles.EnumerateMapsAsync(t.Id, clone.Id, new EnumerationQuery()).ConfigureAwait(false);
-            Check.Equal(2L, maps.TotalRecords, "both permissions copied");
+            Check.Equal(3L, maps.TotalRecords, "every permission copied");
             foreach (RolePermissionMap m in maps.Objects)
             {
                 Check.NotNull(await f.Database.Permissions.ReadAsync(t.Id, m.PermissionId).ConfigureAwait(false), "copied into tenant permissions");

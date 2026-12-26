@@ -92,6 +92,8 @@ class WardenResourceType(_CaseInsensitiveEnum):
     SETTINGS = "settings"
     OBJECT_VERSION = "objectVersion"
     SCRIPT = "script"
+    SNAPSHOT = "snapshot"
+    SNAPSHOT_CONTENT = "snapshotContent"
 
 
 class WardenOperationType(_CaseInsensitiveEnum):

@@ -220,7 +220,7 @@ namespace PepperX.Warden.Server.Settings
 
         /// <summary>
         /// Whether every folder has a <c>.snapshot</c> with the container's snapshots, for callers who may also read the snapshots
-        /// (<c>Snapshot:Read</c>). It is not listed; a client opens it by name. Default true.
+        /// (<c>SnapshotContent:Read</c>). It is not listed; a client opens it by name. Default true.
         /// </summary>
         public bool SnapshotDirectory { get; set; } = true;
 

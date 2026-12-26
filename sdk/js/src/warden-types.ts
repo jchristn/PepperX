@@ -51,6 +51,8 @@ export type WardenResourceType =
   | 'settings'
   | 'objectVersion'
   | 'script'
+  | 'snapshot'
+  | 'snapshotContent'
   | (string & {});
 
 /** Operation types a permission names. */
@@ -1265,7 +1267,7 @@ export interface WardenNfsSettings {
   nodeConnections: number;
   /** Silence after which an NFSv3 client that holds locks is checked: 0 (never) or 30 to 86400 seconds. Default 600. */
   lockClientTimeoutSeconds: number;
-  /** A hidden `.snapshot` in every folder, for callers with `Snapshot:Read`. Default true. */
+  /** A hidden `.snapshot` in every folder, for callers with `SnapshotContent:Read`. Default true. */
   snapshotDirectory: boolean;
   proxyProtocol: WardenProxyProtocolSettings;
 }
@@ -1298,7 +1300,7 @@ export interface WardenSmbSettings {
   nodeTimeoutMs: number;
   /** Default 64. */
   nodeConnections: number;
-  /** Snapshots as previous versions, for callers with `Snapshot:Read`. Default true. */
+  /** Snapshots as previous versions, for callers with `SnapshotContent:Read`. Default true. */
   previousVersions: boolean;
 }
 

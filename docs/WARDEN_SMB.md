@@ -129,7 +129,7 @@ audited with `protocol` `Smb`.
 | Open to write, write, flush, set attributes, times, or size, rename | `Object:Update` |
 | Byte-range lock, shared or exclusive | `Object:Update` |
 | Delete, delete on close, rename over an existing name | `Object:Delete` |
-| List or open previous versions | The above, and `Snapshot:Read` |
+| List or open previous versions | The above, and `SnapshotContent:Read` |
 
 A caller refused a lock sees `STATUS_INVALID_PARAMETER`.
 
@@ -161,7 +161,7 @@ can release them: **Open files and locks** in the dashboard, or [the management 
 ## Previous versions
 
 A container's snapshots are previous versions, as on a node, with the same limits ([SMB.md](SMB.md#previous-versions)). Warden checks
-the live path first, as for any request, and then `Snapshot:Read` on the container. A caller without it gets
+the live path first, as for any request, and then `SnapshotContent:Read` on the container. A caller without it gets
 `STATUS_ACCESS_DENIED`, and the refusal is audited. Of the built-in roles, `TenantAdmin` and `ContainerAdmin` have it; give
 others a custom role.
 

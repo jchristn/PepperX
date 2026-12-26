@@ -307,6 +307,8 @@ namespace PepperX.Sdk.Test.Automated
                     SdkSuites.Assert(Enum.TryParse("ObjectVersion", false, out WardenResourceTypeEnum resource) && resource == WardenResourceTypeEnum.ObjectVersion, "ObjectVersion");
                     SdkSuites.Assert(Enum.TryParse("ObjectVersionDeleted", false, out WardenAuditEventTypeEnum audit) && audit == WardenAuditEventTypeEnum.ObjectVersionDeleted, "ObjectVersionDeleted");
                     SdkSuites.Assert(Enum.TryParse("Script", false, out WardenResourceTypeEnum script) && script == WardenResourceTypeEnum.Script, "Script");
+                    SdkSuites.Assert(Enum.TryParse("Snapshot", false, out WardenResourceTypeEnum snapshot) && snapshot == WardenResourceTypeEnum.Snapshot, "Snapshot");
+                    SdkSuites.Assert(Enum.TryParse("SnapshotContent", false, out WardenResourceTypeEnum inside) && inside == WardenResourceTypeEnum.SnapshotContent, "SnapshotContent");
                     SdkSuites.Assert(Enum.TryParse("ScriptManaged", false, out WardenAuditEventTypeEnum managed) && managed == WardenAuditEventTypeEnum.ScriptManaged, "ScriptManaged");
                     return Task.CompletedTask;
                 }),

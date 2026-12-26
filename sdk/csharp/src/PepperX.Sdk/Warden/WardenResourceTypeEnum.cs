@@ -120,6 +120,16 @@ namespace PepperX.Sdk.Warden
         /// <summary>
         /// Lua scripts and functions over RESP. Tenant-wide: it cannot be limited to one container.
         /// </summary>
-        Script
+        Script,
+
+        /// <summary>
+        /// Snapshots of a container. <c>Read</c> shows which snapshots there are, but nothing inside them.
+        /// </summary>
+        Snapshot,
+
+        /// <summary>
+        /// What is inside a snapshot. <c>Read</c> lists and reads it, and makes a clone from it with <c>Container:Create</c>.
+        /// </summary>
+        SnapshotContent
     }
 }

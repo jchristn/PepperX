@@ -49,13 +49,13 @@ namespace Test.Shared.Suites.Warden
                 cases: new List<TestCaseDescriptor>
                 {
                     Case("Handles", "A snapshot handle keeps its container, folder, snapshot, and node, fits 64 bytes, and refuses changes", _ => HandlesAsync()),
-                    Case("Rest", "REST: folders, entries, and bytes of a snapshot; refused without Snapshot:Read, and not found for another tenant", RestAsync),
+                    Case("Rest", "REST: folders, entries, and bytes of a snapshot; refused without SnapshotContent:Read, and not found for another tenant", RestAsync),
                     Case("Smb", "SMB: a path with a time lists and reads the snapshot, restores a file, and refuses changes", SmbAsync),
                     Case("SmbRoles", "SMB: a role that reads objects but not snapshots is refused, audited, and one with both reads", SmbRolesAsync),
                     Case("SmbState", "SMB: opens, share modes, and locks on a previous version hold between clients of Warden and of a node, never against the live file, and leave nothing", SmbStateAsync),
                     Case("NfsState", "NFS: opens, share reservations, and locks in a snapshot hold between its clients, never against the live file, and leave nothing", NfsStateAsync, WardenNfsFixture.TlsSkip),
                     Case("Nfs", "NFS: .snapshot lists and reads the snapshots, refuses changes, and is stale once its snapshot is deleted", NfsAsync, WardenNfsFixture.TlsSkip),
-                    Case("NfsRoles", "NFS: a role without Snapshot:Read, a credential of another container, and another tenant are refused, also with a handle that works for others", NfsRolesAsync, WardenNfsFixture.TlsSkip)
+                    Case("NfsRoles", "NFS: a role without SnapshotContent:Read, a credential of another container, and another tenant are refused, also with a handle that works for others", NfsRolesAsync, WardenNfsFixture.TlsSkip)
                 });
         }
 
@@ -147,7 +147,10 @@ namespace Test.Shared.Suites.Warden
                 await GetAsync(f, admin, "/snapshots/one/fs/entries?path=docs/a.txt", 409, ct).ConfigureAwait(false);
                 await GetAsync(f, admin, "/snapshots/one/fs/data?path=docs", 409, ct).ConfigureAwait(false);
                 await GetAsync(f, admin, "/snapshots/one/fs/data?path=docs/a.txt&count=-1", 400, ct).ConfigureAwait(false);
-                foreach (string path in new[] { "/fs/objects/root/snapshots", "/snapshots/one/fs/entry?path=docs", "/snapshots/one/fs/entries?path=docs", "/snapshots/one/fs/data?path=docs/a.txt" })
+                // Which snapshots have a folder is there to see for a viewer; what is in them is not.
+                await GetAsync(f, viewer, "/fs/objects/root/snapshots", 200, ct).ConfigureAwait(false);
+                await GetAsync(f, other, "/fs/objects/root/snapshots", 404, ct).ConfigureAwait(false);
+                foreach (string path in new[] { "/snapshots/one/fs/entry?path=docs", "/snapshots/one/fs/entries?path=docs", "/snapshots/one/fs/data?path=docs/a.txt" })
                 {
                     await GetAsync(f, viewer, path, 403, ct).ConfigureAwait(false);
                     await GetAsync(f, other, path, 404, ct).ConfigureAwait(false);
@@ -225,7 +228,7 @@ namespace Test.Shared.Suites.Warden
                 }
                 await using (SmbTestClient c = await f.ConnectAsync(reader, "open", ct).ConfigureAwait(false))
                 {
-                    Check.Equal("first", Encoding.UTF8.GetString(await c.Share.Files.ReadAllBytesAsync(at + "\\a.txt", ct).ConfigureAwait(false)), "a role with Snapshot:Read reads it");
+                    Check.Equal("first", Encoding.UTF8.GetString(await c.Share.Files.ReadAllBytesAsync(at + "\\a.txt", ct).ConfigureAwait(false)), "a role with SnapshotContent:Read reads it");
                 }
             }
         }
@@ -434,7 +437,7 @@ namespace Test.Shared.Suites.Warden
                 X509Certificate2 readerCertificate = (await f.RegisterAsync(reader.Credential, "reader", ct).ConfigureAwait(false)).Key;
                 await using (NfsTestMount m = await f.MountAsync("/open", readerCertificate, ct).ConfigureAwait(false))
                 {
-                    Check.Equal("first", await TextAsync(m, ".snapshot/one/a.txt", ct).ConfigureAwait(false), "a role with Snapshot:Read reads");
+                    Check.Equal("first", await TextAsync(m, ".snapshot/one/a.txt", ct).ConfigureAwait(false), "a role with SnapshotContent:Read reads");
                     Check.Equal(OpenNfsV3Status.Ok, await StatusAsync(m, file, ct).ConfigureAwait(false), "and may use the handle another was given");
                 }
 
@@ -467,7 +470,7 @@ namespace Test.Shared.Suites.Warden
         {
             DatabaseDriverBase db = h.Server.Database!;
             UserRole role = await db.Roles.CreateAsync(new UserRole { TenantId = tenant.Id, Name = "SnapshotReader" }, ct).ConfigureAwait(false);
-            Permission permission = await db.Permissions.CreateAsync(new Permission { TenantId = tenant.Id, Name = "snapshot-reader", ResourceTypes = new List<ResourceTypeEnum> { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.Snapshot }, OperationTypes = new List<OperationTypeEnum> { OperationTypeEnum.Read } }, ct).ConfigureAwait(false);
+            Permission permission = await db.Permissions.CreateAsync(new Permission { TenantId = tenant.Id, Name = "snapshot-reader", ResourceTypes = new List<ResourceTypeEnum> { ResourceTypeEnum.Container, ResourceTypeEnum.Object, ResourceTypeEnum.Snapshot, ResourceTypeEnum.SnapshotContent }, OperationTypes = new List<OperationTypeEnum> { OperationTypeEnum.Read } }, ct).ConfigureAwait(false);
             await db.RolePermissionMaps.CreateAsync(new RolePermissionMap { TenantId = tenant.Id, RoleId = role.Id, PermissionId = permission.Id }, ct).ConfigureAwait(false);
             return await h.CredentialAsync(tenant.Id, "reader@snap-a.example", "SnapshotReader", null, ct).ConfigureAwait(false);
         }

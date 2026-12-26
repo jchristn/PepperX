@@ -122,7 +122,7 @@ namespace PepperX.Sdk.Warden
 
         /// <summary>
         /// Whether every folder has a hidden <c>.snapshot</c> with the container's snapshots, for callers with
-        /// <c>Snapshot:Read</c> (default true), or null.
+        /// <c>SnapshotContent:Read</c> (default true), or null.
         /// </summary>
         public bool? SnapshotDirectory { get; set; } = null;
 

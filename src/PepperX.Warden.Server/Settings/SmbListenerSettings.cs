@@ -116,7 +116,7 @@ namespace PepperX.Warden.Server.Settings
 
         /// <summary>
         /// Whether clients see the container's snapshots as previous versions, when they may also read the snapshots
-        /// (<c>Snapshot:Read</c>). Default true.
+        /// (<c>SnapshotContent:Read</c>). Default true.
         /// </summary>
         public bool PreviousVersions { get; set; } = true;
 

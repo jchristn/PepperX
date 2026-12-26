@@ -23,7 +23,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
 
     /// <summary>
     /// Snapshots as <c>.snapshot/{name}</c> in every folder (FILE_PROTOCOLS_PLAN.md FP25). Every call resolves and authorizes the
-    /// live folder as any call on it would, and then <c>Snapshot:Read</c> on its container, so a snapshot shows nothing to a caller
+    /// live folder as any call on it would, and then <c>SnapshotContent:Read</c> on its container, so a snapshot shows nothing to a caller
     /// the live tree or the snapshot routes would refuse.
     /// </summary>
     public sealed partial class WardenNfsFileSystem
