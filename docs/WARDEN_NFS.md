@@ -123,6 +123,9 @@ and all of these share the nodes' lease (`Files.LockLeaseSeconds`) and grace per
   (`Cluster.JanitorIntervalSeconds`), and a grace period.
 - **Warden starts without a node.** It starts, and NFS starts listening when a node answers.
 
+Every open, lock, unlock, and close costs one request to a node and one database commit, where it was a memory lookup before:
+milliseconds, not fractions of one. NFS reads and writes do not ask, except in a grace period.
+
 NFSv4 clients have a lease. NFSv3 clients do not, so Warden releases a v3 client's locks when:
 
 - its credential or user is disabled, or loses `Object:Update` on the container (within about 10 seconds);
