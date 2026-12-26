@@ -6,7 +6,7 @@ data-type commands, as tool calls without anyone writing an integration. Built o
 
 This document describes PepperX 0.6.0, which is alpha software.
 
-Two transports, both serving the same 67 tools:
+Two transports, both serving the same 70 tools:
 
 | Transport | Default | Endpoint |
 |---|---|---|
@@ -372,6 +372,9 @@ By path, as an agent reasons in paths. See [File tools](#file-tools).
 | `pepperx_file_stat` | `container`, `path` | `followSymlinks` (default `false`). Kind, size, mode, owner, times, link count, object ID |
 | `pepperx_file_read` | `container`, `path` | `offset` (default 0), `count` (default and at most `Mcp.MaxInlineBytes`), `encoding` (`auto`, `text`, `base64`; default `auto`). `Text` or `DataBase64`, plus `Eof` |
 | `pepperx_file_write` | `container`, `path` | `text` or `dataBase64` (not both, at most `Mcp.MaxInlineBytes`), `offset` (write into the file instead of replacing it), `createParents`, `mode`. Committed before the answer; returns the file's attributes |
+| `pepperx_file_delete` | `container`, `paths` | 1 to 1000 paths; a folder goes with everything in it. Answers when the delete has ended, or after 2 seconds with `State` `Running` and a `JobId`. `Failures` lists what was left and why |
+| `pepperx_file_delete_read` | `container`, `jobId` | How far a delete is |
+| `pepperx_file_delete_cancel` | `container`, `jobId` | Stops a delete; what is gone stays gone |
 | `pepperx_file_hold_list` | | `kind` (`Open`, `Lock`), `protocol` (`Nfs`, `Smb`), `clientId`, `container`, `maxResults`, `continuationToken`. The files NFS and SMB clients have open and the ranges they have locked, the oldest first |
 | `pepperx_file_hold_release` | `id` or `clientId` | `reason`. Releases one of them, or everything a client holds. Only for a client that is known to be gone: see [Open files and locks](REST_API.md#open-files-and-locks) |
 | `pepperx_key_renames` | | `container`, `maxResults`, `continuationToken`. The keys the 0.7.0 upgrade renamed |
@@ -380,7 +383,7 @@ Objects carry `ExpiresUtc` in write results and metadata when they have an expir
 object is reported as not found by every tool at once, as on the other protocols. See
 [`REST_API.md`](REST_API.md#expiry) for the full expiry semantics.
 
-`tools/list` returns exactly these 67 tools. `ping` is an MCP protocol method, not a tool, and answers
+`tools/list` returns exactly these 70 tools. `ping` is an MCP protocol method, not a tool, and answers
 with an empty result (`{}`) on the handshake-era revisions; `2026-07-28` removed `ping`, so a stateless
 `ping` gets `-32601`. Tools are invoked only through `tools/call`; sending a tool name as the
 JSON-RPC method returns `-32601`.
@@ -721,21 +724,24 @@ call.
 
 ## File tools
 
-Every container is also a folder tree ([FILESYSTEM_API.md](FILESYSTEM_API.md)), and four tools walk it by path:
-`pepperx_file_list` for one folder at a time, `pepperx_file_stat` for one path, `pepperx_file_read` for bytes, and
-`pepperx_file_write` for small files. Nothing renames or removes; `pepperx_object_delete` removes a file by its key.
+Every container is also a folder tree ([FILESYSTEM_API.md](FILESYSTEM_API.md)), and these tools walk it by path:
+`pepperx_file_list` for one folder at a time, `pepperx_file_stat` for one path, `pepperx_file_read` for bytes,
+`pepperx_file_write` for small files, and `pepperx_file_delete` for files and whole folders. Nothing renames.
 
 ```json
 { "name": "pepperx_file_list", "arguments": { "container": "shop", "path": "reports/2026", "maxResults": 50 } }
 { "name": "pepperx_file_read", "arguments": { "container": "shop", "path": "reports/2026/q1.csv", "offset": 0, "count": 4096 } }
 { "name": "pepperx_file_write", "arguments": { "container": "shop", "path": "notes/todo.txt", "text": "buy milk", "createParents": true } }
+{ "name": "pepperx_file_delete", "arguments": { "container": "shop", "paths": ["reports/2025", "notes/old.txt"] } }
 ```
 
 `pepperx_file_read` follows links and answers `Text` when the bytes are valid UTF-8 (with `encoding` `auto` or `text`) and
 `DataBase64` otherwise, with `Eof` true when the read reached the end; read a larger file in pieces by raising `offset`. A
 folder or a structured value is a tool error. `pepperx_file_write` without `offset` replaces the whole file; with
 `offset` it writes those bytes into the file and keeps the rest. A missing folder is a tool error unless `createParents`
-is true. `pepperx_key_renames` answers the rows of [`GET /v1.0/admin/key-renames`](REST_API.md#key-renames); Memory
+is true. `pepperx_file_delete` asks nothing before it deletes a folder with its content;
+[Deleting folders and many files](FILESYSTEM_API.md#deleting-folders-and-many-files) says what a caller sees while it runs, when it is
+stopped, and when a name cannot be deleted. `pepperx_key_renames` answers the rows of [`GET /v1.0/admin/key-renames`](REST_API.md#key-renames); Memory
 mode lists none.
 
 ---
@@ -883,7 +889,8 @@ only their errors are rewritten.
 **Every tool call is authorized.** Each tool needs a permission on the container it names: `pepperx_object_read`
 needs `Object:Read`, `pepperx_object_write` needs `Object:Update`, `pepperx_container_create` needs
 `Container:Create`, the file tools `pepperx_file_list`, `pepperx_file_stat`, and `pepperx_file_read` need
-`Object:Read` and `pepperx_file_write` needs `Object:Update`, `pepperx_key_renames`, `pepperx_file_hold_list`, and
+`Object:Read`, `pepperx_file_write` needs `Object:Update`, and `pepperx_file_delete`, `pepperx_file_delete_read`, and
+`pepperx_file_delete_cancel` need `Object:Delete`, `pepperx_key_renames`, `pepperx_file_hold_list`, and
 `pepperx_file_hold_release` are for system administrators, and
 so on. `pepperx_command` and `pepperx_transaction` are classified from their arguments,
 command by command, with PepperX's command catalog (`GET` needs `Object:Read`, `SET` needs `Object:Update`, `DEL`

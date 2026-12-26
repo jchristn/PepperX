@@ -65,6 +65,9 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.FileEntryCreate:
                 case WsOperationEnum.FileEntryDelete:
                 case WsOperationEnum.FileRename:
+                case WsOperationEnum.FileDelete:
+                case WsOperationEnum.FileDeleteRead:
+                case WsOperationEnum.FileDeleteCancel:
                 case WsOperationEnum.FileLink:
                 case WsOperationEnum.FileDataRead:
                 case WsOperationEnum.FileDataWrite:
@@ -143,6 +146,18 @@ namespace PepperX.Server.Api.Websockets
                 case WsOperationEnum.FileRename:
                     return Ok(request, await _Files.RenameAsync(container, Bind<FileRenameRequest>(body) ?? throw new ArgumentException("Body is required."), token, String.Empty).ConfigureAwait(false));
 
+                case WsOperationEnum.FileDelete:
+                {
+                    FileDeleteStatus status = await _Files.DeleteAsync(container, Bind<FileDeleteRequest>(body) ?? throw new ArgumentException("Body is required."), token).ConfigureAwait(false);
+                    return Ok(request, status, FileSystemApiService.IsRunning(status) ? 202 : 200);
+                }
+
+                case WsOperationEnum.FileDeleteRead:
+                    return Ok(request, await _Files.ReadDeleteAsync(container, JobIdOf(body), token).ConfigureAwait(false));
+
+                case WsOperationEnum.FileDeleteCancel:
+                    return Ok(request, await _Files.CancelDeleteAsync(container, JobIdOf(body), token).ConfigureAwait(false));
+
                 case WsOperationEnum.FileLink:
                     return Ok(request, await _Files.LinkAsync(container, Bind<FileLinkRequest>(body) ?? throw new ArgumentException("Body is required."), token).ConfigureAwait(false), 201);
 
@@ -193,6 +208,12 @@ namespace PepperX.Server.Api.Websockets
         private static WsResponseEnvelope Ok(WsRequestEnvelope request, object? result, int statusCode = 200)
         {
             return new WsResponseEnvelope { RequestId = request.RequestId, Success = true, StatusCode = statusCode, Result = result };
+        }
+
+        private static string JobIdOf(JsonObject body)
+        {
+            string? jobId = Text(body, "JobId");
+            return String.IsNullOrEmpty(jobId) ? throw new ArgumentException("JobId is required.") : jobId;
         }
 
         private JsonObject BodyOf(object? body)

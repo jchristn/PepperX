@@ -1355,12 +1355,27 @@ export default class ApiClient {
     return this._request('POST', `${this._fs(container)}/objects/${encodeURIComponent(parentId)}/entries`, { body: { Name: name, Kind: 'Directory' } });
   }
 
-  /** Remove one name, as it was listed, from the folder `parentId`. A folder must be empty (`409 NotEmpty`). */
-  deleteFolderEntry(container, parentId, entry) {
-    const named = entry.NameBase64 ? { nameBase64: entry.NameBase64 } : { name: entry.Name };
-    // Without `Directory` or `File` the server would remove whatever has the name now.
-    const expectKind = entry.Kind === 'Directory' ? 'Directory' : 'File';
-    return this._request('DELETE', `${this._fs(container)}/objects/${encodeURIComponent(parentId)}/entries${buildQuery({ ...named, expectKind })}`);
+  /**
+   * Delete files, links, and folders with everything in them (`POST .../fs/delete`): up to 1000 `FileEntryReference`
+   * rows. Answers the `FileDeleteStatus`; a delete that takes longer goes on by itself and is read by its `JobId`.
+   */
+  deleteFiles(container, entries) {
+    return this._request('POST', `${this._fs(container)}/delete`, { body: { Entries: entries } });
+  }
+
+  /** How far a delete is. */
+  readFileDelete(container, jobId) {
+    return this._request('GET', `${this._fs(container)}/delete/${encodeURIComponent(jobId)}`);
+  }
+
+  /** Stop a delete. What is gone stays gone. */
+  cancelFileDelete(container, jobId) {
+    return this._request('DELETE', `${this._fs(container)}/delete/${encodeURIComponent(jobId)}`);
+  }
+
+  /** Files and folders as one zip archive (`POST .../fs/zip`): the `Response`, whose body arrives while it is written. */
+  openZip(container, entries, { signal } = {}) {
+    return this._request('POST', `${this._fs(container)}/zip`, { body: { Entries: entries }, raw: true, signal });
   }
 
   /**

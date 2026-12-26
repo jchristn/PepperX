@@ -28,6 +28,9 @@ All notable changes to PepperX are documented here. The format follows
   `SnapshotManifests` job then writes the manifests of existing snapshots that lack the pieces of files, once each and without anything
   to do for an operator. It also queues a manifest record for each deleted version that only snapshots or backups keep. An earlier build
   that rebuilds from a new manifest leaves those files out of the snapshot, as it did before.
+- **Migration 47 (removed names of versioned containers) replaces functions and repairs entries.** Deleting a file of a versioned
+  container in Durable mode left its name in folder listings, over NFS and SMB too, without content behind it. The migration removes
+  the names that earlier deletes of 0.7.0 previews left; no object or version changes.
 - **Never rebuild the storage of this version with 0.6.x.** A 0.6.x `rehydrate` does not read manifest segments, so it does not know files
   made of pieces, folders, links, or renames. Use the images of this version for `rehydrate`, `Repair` included.
 - **Reading what is inside a snapshot through Warden needs `SnapshotContent:Read`.** `Snapshot:Read` now only shows which snapshots there are. A
@@ -162,6 +165,16 @@ All notable changes to PepperX are documented here. The format follows
 - **How to connect to a container**, in both dashboards: its REST and S3 addresses and the SMB and NFS commands (and Redis on the node)
   for that container alone, in its details, from its menu, and on the Objects page. The container details dialog now takes 95% of the
   window, with a list of sections and one of them at a time at full width.
+- **Delete folders and many files with one call** (FP28): `POST /v1.0/containers/{container}/fs/delete` takes up to 1000 files, links, and
+  folders and deletes folders with everything in them. It answers within about 2 seconds; a larger delete goes on as a `FileDelete` job that can be
+  read and stopped (`GET` and `DELETE .../fs/delete/{jobId}`), and another controller takes it over when one stops. A name that cannot be
+  deleted is reported and everything else goes. Also WebSocket `FileDelete`, `FileDeleteRead`, and `FileDeleteCancel`, MCP
+  `pepperx_file_delete`, `pepperx_file_delete_read`, and `pepperx_file_delete_cancel`, and the three SDKs. Through Warden it needs
+  `Object:Delete`. See [FILESYSTEM_API.md](docs/FILESYSTEM_API.md#deleting-folders-and-many-files).
+- **Download files and folders as a zip** (FP28): `POST .../fs/zip` streams one archive of any size without storing it first, in the SDKs too.
+  Through Warden it needs `Object:Read`.
+- **The Files tab of both dashboards** deletes with that call in place of one request per file, lists what could not be deleted, and has
+  **Download as zip** for a folder and for what is selected.
 - **Files in the dashboard** (FP15). Each container has a **Files** tab: browse folders, upload files and folders, download, create,
   rename, move, and delete, and change owner and permissions. Names are shown and used exactly as stored, and deleting a folder says
   what is in it first. A new container can choose its chunk size, whether names differ by case, and the owner and permissions of new

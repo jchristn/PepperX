@@ -1,6 +1,6 @@
 // The Files tab in a real browser against a running node: names that hold spaces, Unicode, quotes, HTML, and patterns are
 // shown as they are, and rename, move, and delete act on exactly the one that was chosen. Also upload and download (the
-// bytes are compared), new folder, name clashes, a folder that is not empty, a folder larger than one page, attributes,
+// bytes are compared), a zip of a folder and of a selection (read with python3), new folder, name clashes, a folder that is not empty, a folder larger than one page, attributes,
 // the keyboard, and the empty and gone states, then three widths in both themes.
 //
 // It creates two containers of its own (`qa-files-...`) and deletes them when it ends.
@@ -10,6 +10,7 @@
 // In Warden's dashboard set PEPPERX_ENDPOINT to Warden's REST data plane and PEPPERX_QA_SESSION to a storage state file
 // made by warden/qa/tenant.mjs.
 import { chromium } from 'playwright';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -190,10 +191,10 @@ try {
       await dialog.waitFor({ state: 'detached' });
       await page.waitForFunction((gone) => ![...document.querySelectorAll('tbody .file-name')].some((node) => node.textContent === gone), name);
       expected = expected.filter((entry) => entry !== name);
-      const now = expected.length ? await names(BOX, 'names') : (await names(BOX)).filter((entry) => entry === 'names');
+      const now = await names(BOX, 'names');
       check(`delete ${JSON.stringify(name)}`, title === `Delete ${name}?` && said === name && same(now, expected), JSON.stringify({ title, said, now }));
     }
-    check('the page moves up when a folder goes with its last file', await page.getByText('went away with its last file').isVisible());
+    check('a folder stays when its last file is deleted here', (await names(BOX)).includes('names') && (await page.getByText('This folder is empty. Upload files or create a folder.').isVisible()));
   });
 
   // ------------------------------------------------------------ rename: keyboard, clash, case
@@ -310,6 +311,26 @@ try {
     check('only the chosen file moves', same(await names(BOX, 'm'), ['a.txt', 'sub dir']) && same(await names(BOX, 'm/sub dir'), [' a.txt', 'keep.txt']), JSON.stringify([await names(BOX, 'm'), await names(BOX, 'm/sub dir')]));
   });
 
+  // ------------------------------------------------------------ a folder as a zip archive
+  await step('download a zip', async () => {
+    for (const [key, text] of [['z/pack/1.txt', 'one'], ['z/pack/caf\u00e9/2.txt', 'two'], ['z/pack 2/stay.txt', 'x'], ['z/top.txt', 'top']]) await put(BOX, key, text);
+    // Without the picker the browser saves it as any download.
+    await page.addInitScript(() => delete window.showSaveFilePicker);
+    await page.goto(filesUrl(BOX, 'z'));
+    await settled(page);
+    const saved = async (start) => {
+      const [download] = await Promise.all([page.waitForEvent('download'), start()]);
+      const file = path.join(local, download.suggestedFilename());
+      await download.saveAs(file);
+      return { name: download.suggestedFilename(), list: execFileSync('python3', ['-c', 'import json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps({n: z.read(n).decode() for n in z.namelist()}))', file]).toString() };
+    };
+    const one = await saved(() => menu(page, 'pack', 'Download as zip'));
+    check('a folder arrives as an archive', one.name === 'pack.zip' && same(Object.entries(JSON.parse(one.list)).flat(), ['pack/', '', 'pack/1.txt', 'one', 'pack/caf\u00e9/', '', 'pack/caf\u00e9/2.txt', 'two']), JSON.stringify(one));
+    await page.getByRole('checkbox', { name: 'Select every row on this page' }).check();
+    const all = await saved(() => page.getByRole('region', { name: /selected|bulk/i }).getByRole('button', { name: 'Download as zip' }).click());
+    check('what is selected arrives as one archive', all.name === 'z.zip' && 'top.txt' in JSON.parse(all.list) && 'pack 2/stay.txt' in JSON.parse(all.list), JSON.stringify(all));
+  });
+
   // ------------------------------------------------------------ delete a folder that is not empty
   await step('delete a folder', async () => {
     for (const key of ['d/full/1.txt', 'd/full/2.txt', 'd/full/in/3.txt', 'd/full 2/stay.txt', 'd/ full/stay.txt']) await put(BOX, key, '12345');
@@ -335,7 +356,7 @@ try {
     await many.getByText('2 files and 2 folders').waitFor();
     await many.getByRole('button', { name: 'Delete', exact: true }).click();
     await many.waitFor({ state: 'detached' });
-    check('chosen folders are deleted together', !(await names(BOX)).includes('d'), JSON.stringify(await names(BOX)));
+    check('chosen folders are deleted together, and the folder they were in stays', same(await names(BOX, 'd'), []), JSON.stringify(await names(BOX, 'd')));
   });
 
   // ------------------------------------------------------------ a folder larger than a page

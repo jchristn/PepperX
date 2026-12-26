@@ -119,13 +119,17 @@ import {
   updateMetadataToWire,
 } from './mappers.js';
 import {
+  fileEntriesToWire,
   fsObjectPath,
+  fsPath,
   restDataReadResult,
   snapshotFsPath,
   toFileReadResult,
   toFolderSnapshot,
   toSnapshotFile,
   toSnapshotFileList,
+  type FileEntryReference,
+  type FileName,
   type FileObjectId,
   type FileReadResult,
   type FileRequest,
@@ -1716,6 +1720,18 @@ export class PepperXClient extends PepperXFileHoldClient {
     }
     const result = response.status === 204 ? {} : ((await response.json()) ?? {});
     return { status: response.status, result, data: null };
+  }
+
+  /**
+   * Read files and folders, with everything in them, as one zip archive (`POST .../fs/zip`), as a stream that the server
+   * writes while it is read. Links that leave the archive, structured values, and files that cannot be read are listed in
+   * its `NOT INCLUDED.txt`. Reading fails when the server could not finish the archive; what was read is then not one.
+   * @param entries 1 to 1000 paths, or references by folder and name. An empty path is the whole container.
+   */
+  async openZip(container: string, entries: readonly (FileName | FileEntryReference)[]): Promise<ReadableStream<Uint8Array>> {
+    const response = await this.send('POST', `${fsPath(container)}/zip`, { json: fileEntriesToWire(entries) });
+    await this.throwIfError(response);
+    return response.body!;
   }
 
   private tokenRoutes(): TokenRoutes {

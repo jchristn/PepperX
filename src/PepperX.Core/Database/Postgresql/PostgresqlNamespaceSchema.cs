@@ -131,6 +131,7 @@ namespace PepperX.Core.Database.Postgresql
                 ObjectPathFunction,
                 ComponentCheckFunction,
                 EntryCreateFunction,
+                HistoriesMoveFunction,
                 PruneFunction,
                 MarkerAtFunction,
                 ReconcileFunction,
@@ -198,9 +199,7 @@ namespace PepperX.Core.Database.Postgresql
                 @"CREATE TRIGGER trg_extents_entry_update BEFORE UPDATE OF state, object_key, container_id ON extents FOR EACH ROW
                     WHEN (NEW.state = 'Active' AND (OLD.state <> 'Active' OR OLD.object_key <> NEW.object_key OR OLD.container_id <> NEW.container_id)
                         AND current_setting('pepperx.ns_bulk', true) IS DISTINCT FROM 'on') EXECUTE FUNCTION pepperx_entry_activate();",
-                @"CREATE CONSTRAINT TRIGGER trg_extents_entry_reconcile_update AFTER UPDATE OF state ON extents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
-                    WHEN (OLD.state IN ('Active', 'Noncurrent', 'DeleteMarker') AND NEW.state NOT IN ('Active', 'Noncurrent', 'DeleteMarker')
-                        AND current_setting('pepperx.ns_bulk', true) IS DISTINCT FROM 'on') EXECUTE FUNCTION pepperx_entry_reconcile_trigger();",
+                ReconcileUpdateTrigger,
                 @"CREATE CONSTRAINT TRIGGER trg_extents_entry_reconcile_delete AFTER DELETE ON extents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
                     WHEN (OLD.state IN ('Active', 'Noncurrent', 'DeleteMarker') AND current_setting('pepperx.ns_bulk', true) IS DISTINCT FROM 'on')
                     EXECUTE FUNCTION pepperx_entry_reconcile_trigger();",
@@ -369,6 +368,7 @@ namespace PepperX.Core.Database.Postgresql
                 leaf_oid bigint;
                 leaf_kind smallint;
                 marker_oid bigint;
+                i int;
             BEGIN
                 IF n > 1 AND length(parts[n]) = 0 THEN
                     is_dir := true;
@@ -390,7 +390,20 @@ namespace PepperX.Core.Database.Postgresql
                     )
                     SELECT max(w.d), (array_agg(w.oid ORDER BY w.d DESC))[1], array_agg(w.oid) INTO depth, parent, dirs FROM walk w;
                     IF depth < n - 1 THEN
-                        RETURN NULL;
+                        IF mode = 0 THEN
+                            RETURN NULL;
+                        END IF;
+                        -- A history may be in a folder that was removed, whose entry is a delete marker too (migration 47).
+                        parent := root;
+                        dirs := ARRAY[root];
+                        FOR i IN 1 .. n - 1 LOOP
+                            SELECT e.object_id INTO parent FROM entries e WHERE e.container_id = cid AND e.parent_id = parent AND e.name = parts[i]
+                                AND e.kind = 2 ORDER BY e.is_marker LIMIT 1;
+                            IF parent IS NULL THEN
+                                RETURN NULL;
+                            END IF;
+                            dirs := dirs || parent;
+                        END LOOP;
                     END IF;
                     IF take_locks THEN
                         PERFORM pg_advisory_xact_lock_shared(" + "1349412430" + @", pepperx_ns_lock_key(d)) FROM unnest(dirs) d WHERE d <> root;
@@ -416,10 +429,12 @@ namespace PepperX.Core.Database.Postgresql
             END;
             $$;";
 
-        // The current key of an object: its live entry with the lowest ID (a hard-linked object has several), built up to the
-        // root. With markers, a delete-marker entry is used when the object has no live one. Null when the object has no entry or
-        // its chain does not reach the root.
-        private const string ObjectPathFunction =
+        /// <summary>
+        /// The current key of an object: its live entry with the lowest ID (a hard-linked object has several), built up to the
+        /// root. With markers, a delete-marker entry is used when the object, or a folder above it, has no live one. Null when the
+        /// object has no entry or its chain does not reach the root.
+        /// </summary>
+        internal const string ObjectPathFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_object_path(oid bigint, markers boolean) RETURNS bytea LANGUAGE plpgsql STABLE SET enable_seqscan = off AS $$
             DECLARE
                 leaf record;
@@ -440,7 +455,8 @@ namespace PepperX.Core.Database.Postgresql
                     SELECT 0, leaf.parent_id, NULL::bytea
                   UNION ALL
                     SELECT u.d + 1, p.parent_id, p.name FROM up u
-                    JOIN entries p ON p.object_id = u.parent_id AND NOT p.is_marker AND p.kind = 2
+                    JOIN LATERAL (SELECT f.parent_id, f.name FROM entries f WHERE f.object_id = u.parent_id AND f.kind = 2 AND (markers OR NOT f.is_marker)
+                        ORDER BY f.is_marker LIMIT 1) p ON true
                     WHERE u.d < 4096
                 )
                 SELECT string_agg(u.part, '\x2f'::bytea ORDER BY u.d DESC), (array_agg(u.parent_id ORDER BY u.d DESC))[1] INTO path, top FROM up u;
@@ -527,6 +543,19 @@ namespace PepperX.Core.Database.Postgresql
                                 AND e.folded_name = folded AND NOT e.is_marker) THEN
                                 RAISE EXCEPTION 'NameCase' USING ERRCODE = 'PX014', HINT = encode(k, 'hex');
                             END IF;
+                            -- A folder that was removed comes back with the histories in it (migration 47).
+                            IF EXISTS (SELECT 1 FROM entries e WHERE e.container_id = cid AND e.parent_id = parent AND e.name = parts[i] AND e.is_marker AND e.kind = 2) THEN
+                                BEGIN
+                                    UPDATE entries e SET is_marker = false, folded_name = folded, created_utc = now() WHERE e.container_id = cid
+                                        AND e.parent_id = parent AND e.name = parts[i] AND e.is_marker AND e.kind = 2;
+                                EXCEPTION WHEN unique_violation THEN
+                                    -- Another transaction has just made the folder.
+                                    NULL;
+                                END;
+                                IF tries <= 8 THEN
+                                    CONTINUE;
+                                END IF;
+                            END IF;
                             INSERT INTO entries (container_id, parent_id, name, kind, object_id, folded_name)
                             VALUES (cid, parent, parts[i], 2, nextval('object_id_seq'), folded)
                             ON CONFLICT (container_id, parent_id, name) WHERE NOT is_marker DO NOTHING
@@ -592,6 +621,9 @@ namespace PepperX.Core.Database.Postgresql
                 -- OQ15: a write to a name whose delete marker belongs to this object continues its history; any other object's
                 -- marker of the same name and kind is dropped (the name's history starts again).
                 IF EXISTS (SELECT 1 FROM entries e WHERE e.container_id = cid AND e.parent_id = parent AND e.name = parts[n] AND e.is_marker AND (e.kind = 2) = is_dir) THEN
+                    IF is_dir THEN
+                        PERFORM pepperx_entry_histories_move(cid, parent, parts[n], oid);
+                    END IF;
                     DELETE FROM entries e WHERE e.container_id = cid AND e.parent_id = parent AND e.name = parts[n] AND e.is_marker AND (e.kind = 2) = is_dir;
                 END IF;
                 INSERT INTO entries (container_id, parent_id, name, kind, object_id, folded_name) VALUES (cid, parent, parts[n], new_kind, oid, folded);
@@ -599,15 +631,34 @@ namespace PepperX.Core.Database.Postgresql
             END;
             $$;";
 
-        // OQ10: an implicit directory an object-protocol delete leaves empty is removed, and so is each implicit ancestor it
-        // leaves empty. A directory a writer is creating in holds its share lock, and the try-lock here then fails, so the prune
-        // never waits and never removes a directory something is being created in. File protocols set pepperx.ns_origin to
-        // 'file' and never prune.
-        private const string PruneFunction =
+        /// <summary>
+        /// Before a folder's entry takes a name that other folder entries (delete markers, or a folder it replaces) still have: the
+        /// delete markers in those become its own, unless it has a name like them, so the histories they name can still be found
+        /// (migration 47).
+        /// </summary>
+        internal const string HistoriesMoveFunction =
+            @"CREATE OR REPLACE FUNCTION pepperx_entry_histories_move(cid varchar, dir_parent bigint, dir_name bytea, dir bigint) RETURNS void LANGUAGE plpgsql SET enable_seqscan = off AS $$
+            BEGIN
+                UPDATE entries c SET parent_id = dir FROM entries m
+                    WHERE m.container_id = cid AND m.parent_id = dir_parent AND m.name = dir_name AND m.kind = 2 AND m.object_id <> dir
+                        AND c.container_id = cid AND c.parent_id = m.object_id AND c.is_marker
+                        AND NOT EXISTS (SELECT 1 FROM entries x WHERE x.container_id = cid AND x.parent_id = dir AND x.name = c.name AND (x.kind = 2) = (c.kind = 2));
+            END;
+            $$;";
+
+        /// <summary>
+        /// OQ10: an implicit directory an object-protocol delete leaves empty is removed, and so is each implicit ancestor it
+        /// leaves empty. A directory a writer is creating in holds its share lock, and the try-lock here then fails, so the prune
+        /// never waits and never removes a directory something is being created in. File protocols set pepperx.ns_origin to
+        /// 'file' and never prune.
+        /// </summary>
+        internal const string PruneFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_entry_prune(cid varchar, dir bigint) RETURNS void LANGUAGE plpgsql SET enable_seqscan = off AS $$
             DECLARE
                 root bigint;
                 up bigint;
+                dir_name bytea;
+                gone boolean;
                 guard int := 0;
             BEGIN
                 IF current_setting('pepperx.ns_origin', true) = 'file' THEN
@@ -622,19 +673,25 @@ namespace PepperX.Core.Database.Postgresql
                     IF EXISTS (SELECT 1 FROM extents x WHERE x.object_id = dir AND x.state = 'Active') THEN
                         RETURN;
                     END IF;
-                    IF EXISTS (SELECT 1 FROM entries e WHERE e.container_id = cid AND e.parent_id = dir) THEN
+                    IF EXISTS (SELECT 1 FROM entries e WHERE e.container_id = cid AND e.parent_id = dir AND NOT e.is_marker) THEN
                         RETURN;
                     END IF;
-                    SELECT e.parent_id INTO up FROM entries e WHERE e.object_id = dir AND NOT e.is_marker AND e.kind = 2;
+                    SELECT e.parent_id, e.name, e.is_marker INTO up, dir_name, gone FROM entries e WHERE e.object_id = dir AND e.kind = 2 ORDER BY e.is_marker LIMIT 1;
                     IF up IS NULL THEN
                         RETURN;
                     END IF;
-                    IF EXISTS (SELECT 1 FROM extents x WHERE x.object_id = dir AND x.state IN ('Noncurrent', 'DeleteMarker')) THEN
-                        DELETE FROM entries e WHERE e.container_id = cid AND e.parent_id = up AND e.is_marker AND e.kind = 2
-                            AND e.name = (SELECT name FROM entries WHERE object_id = dir AND NOT is_marker AND kind = 2);
-                        UPDATE entries SET is_marker = true WHERE object_id = dir AND NOT is_marker;
+                    -- A folder with a history, or with names that have one, stays as a delete marker, so their versions keep their keys
+                    -- (migration 47).
+                    IF EXISTS (SELECT 1 FROM extents x WHERE x.object_id = dir AND x.state IN ('Noncurrent', 'DeleteMarker'))
+                        OR EXISTS (SELECT 1 FROM entries e WHERE e.container_id = cid AND e.parent_id = dir) THEN
+                        IF gone THEN
+                            RETURN;
+                        END IF;
+                        PERFORM pepperx_entry_histories_move(cid, up, dir_name, dir);
+                        DELETE FROM entries e WHERE e.container_id = cid AND e.parent_id = up AND e.is_marker AND e.kind = 2 AND e.name = dir_name;
+                        UPDATE entries SET is_marker = true, folded_name = NULL WHERE object_id = dir AND NOT is_marker;
                     ELSE
-                        DELETE FROM entries WHERE object_id = dir AND NOT is_marker;
+                        DELETE FROM entries WHERE object_id = dir AND kind = 2;
                     END IF;
                     dir := up;
                 END LOOP;
@@ -650,6 +707,7 @@ namespace PepperX.Core.Database.Postgresql
             @"CREATE OR REPLACE FUNCTION pepperx_entry_reconcile(cid varchar, oid bigint, key_hint bytea, vt smallint) RETURNS void LANGUAGE plpgsql SET enable_seqscan = off AS $$
             DECLARE
                 has_hist boolean;
+                keep boolean;
                 e record;
             BEGIN
                 IF EXISTS (SELECT 1 FROM extents x WHERE x.object_id = oid AND x.state = 'Active') THEN
@@ -657,21 +715,19 @@ namespace PepperX.Core.Database.Postgresql
                 END IF;
                 has_hist := EXISTS (SELECT 1 FROM extents x WHERE x.object_id = oid AND x.state IN ('Noncurrent', 'DeleteMarker'));
                 FOR e IN SELECT * FROM entries WHERE object_id = oid ORDER BY object_id, entry_id LOOP
-                    IF e.is_marker THEN
-                        IF NOT has_hist THEN
-                            DELETE FROM entries WHERE object_id = oid AND entry_id = e.entry_id;
-                            PERFORM pepperx_entry_prune(e.container_id, e.parent_id);
+                    IF e.kind = 2 AND EXISTS (SELECT 1 FROM entries c WHERE c.container_id = e.container_id AND c.parent_id = oid AND NOT c.is_marker) THEN
+                        CONTINUE;
+                    END IF;
+                    keep := has_hist OR (e.kind = 2 AND EXISTS (SELECT 1 FROM entries c WHERE c.container_id = e.container_id AND c.parent_id = oid));
+                    IF keep AND NOT e.is_marker THEN
+                        IF e.kind = 2 THEN
+                            PERFORM pepperx_entry_histories_move(e.container_id, e.parent_id, e.name, oid);
                         END IF;
-                        CONTINUE;
-                    END IF;
-                    IF e.kind = 2 AND EXISTS (SELECT 1 FROM entries c WHERE c.container_id = e.container_id AND c.parent_id = oid) THEN
-                        CONTINUE;
-                    END IF;
-                    IF has_hist THEN
                         DELETE FROM entries m WHERE m.container_id = e.container_id AND m.parent_id = e.parent_id AND m.name = e.name
                             AND m.is_marker AND (m.kind = 2) = (e.kind = 2) AND m.entry_id <> e.entry_id;
                         UPDATE entries SET is_marker = true, folded_name = NULL WHERE object_id = oid AND entry_id = e.entry_id;
-                    ELSE
+                        PERFORM pepperx_entry_prune(e.container_id, e.parent_id);
+                    ELSIF NOT keep THEN
                         DELETE FROM entries WHERE object_id = oid AND entry_id = e.entry_id;
                         PERFORM pepperx_entry_prune(e.container_id, e.parent_id);
                     END IF;
@@ -681,6 +737,16 @@ namespace PepperX.Core.Database.Postgresql
                 END IF;
             END;
             $$;";
+
+        /// <summary>
+        /// Reconciles the names of an object whose current row became a version (a versioned delete), or whose row left the history.
+        /// Migration 47 re-creates it: migration 23 did not fire for a versioned delete, whose name stayed in its folder.
+        /// </summary>
+        internal const string ReconcileUpdateTrigger =
+            @"CREATE CONSTRAINT TRIGGER trg_extents_entry_reconcile_update AFTER UPDATE OF state ON extents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                WHEN (((OLD.state = 'Active' AND NEW.state <> 'Active')
+                    OR (OLD.state IN ('Noncurrent', 'DeleteMarker') AND NEW.state NOT IN ('Active', 'Noncurrent', 'DeleteMarker')))
+                    AND current_setting('pepperx.ns_bulk', true) IS DISTINCT FROM 'on') EXECUTE FUNCTION pepperx_entry_reconcile_trigger();";
 
         private const string ReconcileTriggerFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_entry_reconcile_trigger() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -721,11 +787,16 @@ namespace PepperX.Core.Database.Postgresql
 
         // A row becomes current. A write's row names its object (the statement resolved the key); a row restored from a
         // version or moved by RENAME names it too. The object gets a live entry at the row's key when it has none.
-        private const string MarkerAtFunction =
+        internal const string MarkerAtFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_entry_marker_at(cid varchar, k bytea, oid bigint, vt smallint) RETURNS void LANGUAGE plpgsql AS $$
+            DECLARE
+                dir bigint;
             BEGIN
                 PERFORM pepperx_entry_create(cid, k, oid,
                     CASE WHEN length(k) > 1 AND get_byte(k, length(k) - 1) = 47 THEN 2 WHEN vt = 0 THEN 1 ELSE 4 END::smallint, true);
+                -- The folders made for it hold no name.
+                SELECT e.parent_id INTO dir FROM entries e WHERE e.object_id = oid AND e.is_marker ORDER BY e.entry_id LIMIT 1;
+                PERFORM pepperx_entry_prune(cid, dir);
             EXCEPTION WHEN SQLSTATE 'PX015' OR SQLSTATE 'PX014' OR unique_violation THEN
                 -- A delete marker of a key that cannot be a path (or whose parent is a file) has no entry; its versions stay
                 -- reachable by version ID.

@@ -91,6 +91,7 @@ namespace Test.Shared.Suites
                     cases.Add(Pair("Pass-" + kind + "-" + point, kind + " killed at " + point + ": taken over, and only what is due goes", (a, b, ct) => PassKilledAsync(a, b, kind, point, ct)));
             cases.AddRange(HardLinkCases());
             cases.AddRange(RollbackCases());
+            cases.AddRange(FileDeleteCases());
             foreach (TestCaseDescriptor shared in SharedCases()) cases.Add(shared);
             return new TestSuiteDescriptor(SuiteId, "Feature jobs: takeover, cancel, and retry of every kind", cases);
         }

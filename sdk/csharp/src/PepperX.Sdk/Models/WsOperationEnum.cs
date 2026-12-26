@@ -296,6 +296,15 @@ namespace PepperX.Sdk.Models
         /// <summary>Rename or move inside container <c>Container</c>.</summary>
         FileRename,
 
+        /// <summary>Delete the files and folders <c>Body.Entries</c> with everything in them.</summary>
+        FileDelete,
+
+        /// <summary>How far delete <c>Body.JobId</c> is.</summary>
+        FileDeleteRead,
+
+        /// <summary>Stop delete <c>Body.JobId</c>.</summary>
+        FileDeleteCancel,
+
         /// <summary>Add a hard link to object <c>Body.ObjectId</c>.</summary>
         FileLink,
 

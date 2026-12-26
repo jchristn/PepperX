@@ -44,6 +44,7 @@ const FIXTURE = JSON.parse(readFileSync(new URL('../../fixtures/files/filesystem
   fileEntryLastPage: Record<string, any>;
   resolution: Record<string, any>;
   renameResult: Record<string, any>;
+  deleteStatus: Record<string, any>;
   writeResult: Record<string, any>;
   commitResponse: Record<string, any>;
   errors: Record<string, Record<string, any>>;
@@ -559,6 +560,63 @@ describe('filesystem over REST', () => {
 });
 
 // ------------------------------------------------------------------- WebSocket
+
+describe('delete and zip', () => {
+  const JOB = 'job_mz1m2b3c_Hq7Wn4KxR2d';
+  const entries = ['reports/2025', new Uint8Array([0x63, 0x61, 0x66, 0xe9]), { parentId: 9, name: 'q1.csv', expectKind: 'File' as const }, { parentId: 'root' as const, name: 'a' }];
+  const wire = { Entries: [{ Path: 'reports/2025' }, { PathBase64: 'Y2Fm6Q==' }, { ParentId: 9, Name: 'q1.csv', ExpectKind: 'File' }, { Name: 'a' }] };
+  const running = (deleted: number) => ({ ...FIXTURE.deleteStatus, State: 'Running', Deleted: deleted, CompletedUtc: null });
+
+  it('deleteFiles, readFileDelete, and cancelFileDelete send their requests and map the status', async () => {
+    const captured: Captured[] = [];
+    const client = restClient(captured, (_r, i) => (i === 0 ? json(running(500), 202) : json(FIXTURE.deleteStatus)));
+    const started = await client.deleteFiles('shop', entries);
+    const ended = await client.readFileDelete('shop', JOB);
+    await client.cancelFileDelete('shop', JOB);
+    expect(captured[0]).toMatchObject({ method: 'POST', path: `${FS}/delete` });
+    expect(captured[0].body).toEqual(wire);
+    expect(captured[1]).toMatchObject({ method: 'GET', path: `${FS}/delete/${JOB}` });
+    expect(captured[2]).toMatchObject({ method: 'DELETE', path: `${FS}/delete/${JOB}` });
+    expect(started).toMatchObject({ jobId: JOB, state: 'Running', deleted: 500, completedUtc: null });
+    expect(ended).toMatchObject({ state: 'Completed', failed: 2, cancelRequested: false, error: null, completedUtc: new Date('2026-12-26T10:00:41.250Z') });
+    expect(ended!.failures[0]).toMatchObject({ path: 'reports/2025/open.xlsx', pathBytes: null, error: 'ShareModeConflict' });
+    expect(ended!.failures[1].pathBytes).toEqual(new Uint8Array([...new TextEncoder().encode('reports/caf'), 0xe9]));
+  });
+
+  it('waitForFileDelete reads until the delete has ended, or the time is up', async () => {
+    const seen: number[] = [];
+    const client = restClient([], (_r, i) => json(i < 2 ? running(i) : FIXTURE.deleteStatus));
+    const ended = await client.waitForFileDelete('shop', JOB, { pollIntervalMs: 1, onProgress: (status) => seen.push(status.deleted) });
+    expect(ended.state).toBe('Completed');
+    expect(seen).toEqual([0, 1, 18500]);
+    await expect(restClient([], () => json(running(1))).waitForFileDelete('shop', JOB, { pollIntervalMs: 1, timeoutMs: 5 })).rejects.toMatchObject({ name: 'TimeoutError' });
+    const missing = restClient([], () => errorResponse('StaleObject'));
+    expect(await missing.readFileDelete('shop', JOB)).toBeNull();
+    await expect(missing.waitForFileDelete('shop', JOB)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('sends the WebSocket operations', async () => {
+    const sent: any[] = [];
+    const client = await websocketClient(sent, () => ok(FIXTURE.deleteStatus));
+    await client.deleteFiles('shop', entries);
+    await client.readFileDelete('shop', JOB);
+    await client.cancelFileDelete('shop', JOB);
+    expect(sent.map((request) => request.Operation)).toEqual(['FileDelete', 'FileDeleteRead', 'FileDeleteCancel']);
+    expect(sent[0]).toMatchObject({ Container: 'shop', Body: wire });
+    expect(sent[1].Body).toEqual({ JobId: JOB });
+    expect(sent[2].Body).toEqual({ JobId: JOB });
+    client.close();
+  });
+
+  it('openZip posts the entries and answers with the stream', async () => {
+    const captured: Captured[] = [];
+    const client = restClient(captured, (_r, i) => (i === 0 ? bytesResponse(new Uint8Array([0x50, 0x4b]), { 'content-type': 'application/zip' }) : errorResponse('StaleObject')));
+    const stream = await client.openZip('shop', ['']);
+    expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(new Uint8Array([0x50, 0x4b]));
+    expect(captured[0]).toMatchObject({ method: 'POST', path: `${FS}/zip`, body: { Entries: [{ Path: '' }] } });
+    await expect(client.openZip('shop', ['gone'])).rejects.toBeInstanceOf(StaleObjectError);
+  });
+});
 
 describe('filesystem over WebSockets', () => {
   it('sends the 11 operations with their bodies and maps the results', async () => {

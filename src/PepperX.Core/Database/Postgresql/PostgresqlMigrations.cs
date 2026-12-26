@@ -293,7 +293,10 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlFileHoldSchema.MigrationVersion, "Release of file locks and opens by an administrator", PostgresqlFileHoldSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP26. A column and an index: which snapshots have a manifest that names the pieces of their files.
-                new SchemaMigration(PostgresqlSnapshotManifestSchema.MigrationVersion, "Snapshot manifests with the pieces of files", PostgresqlSnapshotManifestSchema.Migration())
+                new SchemaMigration(PostgresqlSnapshotManifestSchema.MigrationVersion, "Snapshot manifests with the pieces of files", PostgresqlSnapshotManifestSchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP28. Functions and a trigger: a file deleted in a versioned container leaves its folder.
+                new SchemaMigration(PostgresqlRemovedNameSchema.MigrationVersion, "Names of files deleted in versioned containers", PostgresqlRemovedNameSchema.Migration())
             };
         }
 

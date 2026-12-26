@@ -93,6 +93,11 @@ namespace Test.Shared
         public FsNamespaceService Namespace { get; private set; }
 
         /// <summary>
+        /// The filesystem API's service, without file protocol state (opens and locks).
+        /// </summary>
+        public FileSystemApiService Files { get; private set; }
+
+        /// <summary>
         /// This stack's job host (F27), with the Rename (Durable), DeferredDelete, and ExpirySweep (Durable) kinds registered. Not
         /// started: a test runs jobs with <see cref="JobHostService.RunPendingAsync"/> or <see cref="JobHostService.RunOneStepAsync"/>,
         /// so until then every reader sees a rename mid-job.
@@ -186,6 +191,8 @@ namespace Test.Shared
             if (Handles.Available) Jobs.Register(new DeferredDeleteJobHandler(Handles, settings));
             if (db.RenameJobs != null) Jobs.Register(new ExpirySweepJobHandler(sweeper));
             JobAdmin = new JobService(db, settings, Jobs, null, Liveness);
+            Files = new FileSystemApiService(db, Namespace, FileData, settings, null, nodeId) { Reads = reads };
+            Files.UseJobs(JobAdmin);
             Compactor = new FileCompactionService(db, storage, writes, settings);
             Compactor.UseJobs(Jobs);
             janitor.RegisterJobs(Jobs);

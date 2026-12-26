@@ -263,6 +263,8 @@ WebSocket. Objects are addressed by numeric object ID, which survives renames; t
 | Stat and change attributes | `ReadFileObjectAsync`, `UpdateFileAttributesAsync` | `read_file_object`, `update_file_attributes` | `readFileObject`, `updateFileAttributes` |
 | List a folder | `EnumerateEntriesAsync`, `AllEntriesAsync` | `enumerate_entries`, `iterate_entries` | `enumerateEntries`, `allEntries` |
 | Create and remove names | `CreateEntryAsync`, `CreateDirectoriesAsync`, `RemoveEntryAsync` | `create_entry`, `create_directories`, `remove_entry` | `createEntry`, `createDirectories`, `removeEntry` |
+| Delete files and whole folders | `DeleteFilesAsync`, `ReadFileDeleteAsync`, `CancelFileDeleteAsync`, `WaitForFileDeleteAsync` | `delete_files`, `read_file_delete`, `cancel_file_delete`, `wait_for_file_delete` | `deleteFiles`, `readFileDelete`, `cancelFileDelete`, `waitForFileDelete` |
+| Files and folders as a zip (REST only) | `OpenZipAsync` | `iterate_zip` | `openZip` |
 | Rename and hard link | `RenameAsync`, `RenamePathAsync`, `LinkAsync` | `rename`, `rename_path`, `link` | `rename`, `renamePath`, `link` |
 | Ranged read, seekable stream | `ReadFileAsync`, `OpenFileAsync` | `read_file`, `open_file` | `readFile` |
 | Positioned write and commit | `WriteFileAsync`, `CommitFileAsync` | `write_file`, `commit_file` | `writeFile`, `commitFile` |

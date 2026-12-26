@@ -4,6 +4,7 @@ namespace Test.Shared.Suites
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Linq;
     using System.Net.Http;
     using System.Net.WebSockets;
     using System.Text;
@@ -77,6 +78,7 @@ namespace Test.Shared.Suites
                 Case("T-FSSHARE-06", "An open behind another client's delegation refuses", BehindDelegationAsync),
                 Case("T-FSSHARE-07", "An open refuses until it is closed, on its own object only", ClosedAsync),
                 DurableNodePair.Case(SuiteId, "T-FSSHARE-08", "T-FSSHARE-08 Checking share modes adds no round trip", RoundTripsAsync),
+                Case("T-FSSHARE-10", "A delete of several leaves an open file, also under its other name, and an archive leaves it out; its own client is let through (FP28)", BatchAsync),
                 Case("T-FSSHARE-09", "An open refuses while its client may only have lost its controller, and no longer", ClientLapsesBeforeNodeAsync)
             });
         }
@@ -249,6 +251,37 @@ namespace Test.Shared.Suites
 
             (await CloseAsync(fs, open, ct).ConfigureAwait(false)).Expect(204, "close");
             Check.Equal("data", (await ObjectAsync(fs, HttpMethod.Get, "held", null, null, ct).ConfigureAwait(false)).Expect(200, "read").Body, "nothing changed");
+        }
+
+        private static async Task BatchAsync(FsApiClient fs, RestTestServer server, CancellationToken ct)
+        {
+            long id = await NewFileAsync(fs, "d/held", "data", ct).ConfigureAwait(false);
+            await NewFileAsync(fs, "d/free", "data", ct).ConfigureAwait(false);
+            await fs.NewFolderAsync("e", ct).ConfigureAwait(false);
+            (await fs.PostAsync("/link", "{\"ObjectId\":" + id + ",\"TargetPath\":\"e/other\"}", ct).ConfigureAwait(false)).Expect(201, "link");
+            // Only SMB opens can deny deletes (RFC 8881 9.7).
+            IClusterCifsStateStore smb = server.Server.FileState!.Smb;
+            string instance = _SmbInstance + "-" + Guid.NewGuid().ToString("N");
+            await smb.RegisterInstanceAsync(instance, TimeSpan.FromMinutes(5), new FsTestBreakHandler(instance), ct).ConfigureAwait(false);
+            OpenCifsSharedFileState state = await smb.GetFileStateAsync(new OpenCifsSharedFileKey(await ContainerIdAsync(fs, ct).ConfigureAwait(false), (ulong)id), ct).ConfigureAwait(false);
+            OpenCifsSharedOpen open = Open(instance, 0);
+            string holder = open.ClientGuid.ToString("N");
+            Check.True(await smb.TryReplaceFileStateAsync(state, state.WithOpen(open), ct).ConfigureAwait(false), "an open that shares nothing");
+            const string all = "{\"Entries\":[{\"Path\":\"d\"},{\"Path\":\"e\"}]}";
+
+            FsApiReply zip = (await JsonAsync(fs, "/fs/zip", all, null, ct).ConfigureAwait(false)).Expect(200, "archive");
+            Check.True(zip.Body.Contains("NOT INCLUDED.txt", StringComparison.Ordinal), "says what is left out");
+            zip = (await JsonAsync(fs, "/fs/zip", all, holder, ct).ConfigureAwait(false)).Expect(200, "the holder's archive");
+            Check.False(zip.Body.Contains("NOT INCLUDED.txt", StringComparison.Ordinal), "nothing left out");
+
+            FsApiReply deleted = (await JsonAsync(fs, "/fs/delete", all, null, ct).ConfigureAwait(false)).Expect(200, "delete");
+            Check.Equal(1L, deleted.Long("Deleted"), "the free file: " + deleted.Body);
+            Check.Equal("d/held ShareModeConflict,e/other ShareModeConflict", String.Join(",", deleted.Json.GetProperty("Failures").EnumerateArray().Select(f => f.GetProperty("Path").GetString() + " " + f.GetProperty("Error").GetString()).OrderBy(f => f, StringComparer.Ordinal)), "both names of the open file");
+            Check.Equal("data", (await ObjectAsync(fs, HttpMethod.Get, "d/held", null, holder, ct).ConfigureAwait(false)).Expect(200, "read").Body, "it stays");
+            deleted = (await JsonAsync(fs, "/fs/delete", all, holder, ct).ConfigureAwait(false)).Expect(200, "the holder's delete");
+            Check.Equal(4L, deleted.Long("Deleted"), "both names and folders: " + deleted.Body);
+            Check.Equal(0L, deleted.Long("Failed"), "nothing left");
+            await smb.UnregisterInstanceAsync(instance, ct).ConfigureAwait(false);
         }
 
         private static async Task WardenAsync(FsApiClient fs, RestTestServer server, CancellationToken ct)

@@ -2766,6 +2766,9 @@ bytes at an offset, and commit buffered writes. [FILESYSTEM_API.md](FILESYSTEM_A
 | `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries/enumerate` | The same, with the query in the body |
 | `POST` | `/v1.0/containers/{container}/fs/objects/{id}/entries` | Create a file, folder, link, FIFO, device, or socket |
 | `DELETE` | `/v1.0/containers/{container}/fs/objects/{id}/entries?name=` | Remove a name |
+| `POST` | `/v1.0/containers/{container}/fs/delete` | Delete files and folders with everything in them |
+| `GET`, `DELETE` | `/v1.0/containers/{container}/fs/delete/{jobId}` | How far a delete is, or stop it |
+| `POST` | `/v1.0/containers/{container}/fs/zip` | Download files and folders as one zip archive |
 | `POST` | `/v1.0/containers/{container}/fs/rename` | Rename or move a name |
 | `POST` | `/v1.0/containers/{container}/fs/link` | Give a file another name |
 | `GET`, `PUT` | `/v1.0/containers/{container}/fs/objects/{id}/data` | Read or write bytes by range |
@@ -3551,6 +3554,7 @@ manage the schedules that enqueue recurring jobs, and report the liveness of eac
 | Kind | Unit | Cancellable | What it does |
 |---|---|:---:|---|
 | `Rename` | `keys` | no | Rewrites the stored keys under a renamed folder. Every folder rename with names under it shows as a `Rename` job ([STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs)) |
+| `FileDelete` | `names` | yes | Deletes files and folders with everything in them ([FILESYSTEM_API.md](FILESYSTEM_API.md#deleting-folders-and-many-files)). What a cancelled one deleted stays deleted |
 | `DeferredDelete` | `objects` | no | Frees an object whose last name went while a file client held it open, once no live handle holds it |
 | `ExpirySweep` | `objects` | yes | One pass of the expiry sweep, enqueued by the `expiry-sweep` schedule. A cancelled pass is picked up by the next run |
 | `Backup` | `objects` | yes | Takes a backup. [BACKUPS.md](BACKUPS.md) |
@@ -3692,6 +3696,7 @@ A `Rename` job that is running:
 | Kind | `Payload` |
 |---|---|
 | `Rename` | `OldPrefixBase64`, `NewPrefixBase64` (the folder's path before and after its latest move, base64, each ending in `/`), `Moves` (how many times the folder moved while the job was open; each move restarts the job with the newest prefixes), `Rewritten` (stored keys rewritten: current rows, versions, and delete markers, so it can exceed `UnitsDone`), `Batches` |
+| `FileDelete` | `Entries` (what was asked for), `Failed` and `Failures` (names that were left) |
 | `DeferredDelete` | `KeyBase64` (the object's last name), `SizeBytes` |
 | `ExpirySweep` | `Expired` (objects the pass reclaimed) |
 | `Backup`, `BackupDelete` | `BackupId`, `Name`; for `Backup` also `IncludeVersions` |

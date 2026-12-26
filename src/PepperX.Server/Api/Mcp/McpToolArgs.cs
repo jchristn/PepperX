@@ -71,6 +71,12 @@ namespace PepperX.Server.Api.Mcp
         /// <summary>Container names to enumerate (container enumeration), at most 1000.</summary>
         public List<string>? Names { get; set; } = null;
 
+        /// <summary>pepperx_file_delete: paths of the files and folders to delete.</summary>
+        public List<string>? Paths { get; set; } = null;
+
+        /// <summary>pepperx_file_delete_read and pepperx_file_delete_cancel: the delete's job ID.</summary>
+        public string? JobId { get; set; } = null;
+
         /// <summary>Time-to-live in whole seconds (greater than zero) for a write or an expiry change.</summary>
         public long? TtlSeconds { get; set; } = null;
 

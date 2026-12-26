@@ -27,6 +27,7 @@ from pepperx import (
     FileAttributesUpdate,
     FileEntryCreateRequest,
     FileEntryQuery,
+    FileEntryReference,
     FileKind,
     FileLinkRequest,
     FileReader,
@@ -43,6 +44,7 @@ from pepperx import (
     RenameCycleError,
     ShareModeConflictError,
     StaleObjectError,
+    StorageJobState,
     TooManyLinksError,
     ValueType,
     WriteBufferFullError,
@@ -549,6 +551,100 @@ def test_remove_entry() -> None:
         client.remove_entry("shop", 1, "reports", "File")
 
 
+# ---------------------------------------------------------------------------------- delete, zip
+
+
+ENTRIES = ["reports/2025", b"caf\xe9", FileEntryReference(parent_id=9, name="q1.csv", expect_kind=FileKind.FILE)]
+ENTRIES_BODY = {
+    "Entries": [
+        {"Path": "reports/2025"},
+        {"PathBase64": "Y2Fm6Q=="},
+        {"ParentId": 9, "Name": "q1.csv", "ExpectKind": "File"},
+    ]
+}
+JOB = "job_mz1m2b3c_Hq7Wn4KxR2d"
+
+
+def running(deleted: int) -> dict[str, Any]:
+    return {**FIXTURE["deleteStatus"], "State": "Running", "Deleted": deleted, "CompletedUtc": None}
+
+
+def test_delete_files() -> None:
+    handler = Recorder(Answer(202, running(500)), ok(FIXTURE["deleteStatus"]))
+    with sync_client(handler) as client:
+        started = client.delete_files("shop", ENTRIES)
+        ended = client.read_file_delete("shop", JOB)
+        client.cancel_file_delete("shop", JOB)
+        with pytest.raises(TypeError):
+            client.delete_files("shop", "reports")  # type: ignore[arg-type]
+    assert handler.line(0) == f"POST {FS}/delete"
+    assert handler.json(0) == ENTRIES_BODY
+    assert handler.line(1) == f"GET {FS}/delete/{JOB}"
+    assert handler.line(2) == f"DELETE {FS}/delete/{JOB}"
+    assert started.job_id == JOB and started.state is StorageJobState.RUNNING and started.deleted == 500
+    assert started.completed_utc is None
+    assert ended is not None and ended.state is StorageJobState.COMPLETED and ended.failed == 2
+    assert ended.completed_utc == datetime(2026, 12, 26, 10, 0, 41, 250000, tzinfo=timezone.utc)
+    assert ended.failures[0].error is ApiError.SHARE_MODE_CONFLICT and ended.failures[0].path_bytes is None
+    assert ended.failures[1].path_bytes == b"reports/caf\xe9"
+
+
+def test_wait_for_file_delete() -> None:
+    handler = Recorder(ok(running(1)), ok(running(2)), ok(FIXTURE["deleteStatus"]))
+    seen: list[int] = []
+    with sync_client(handler) as client:
+        ended = client.wait_for_file_delete(
+            "shop", JOB, poll_interval=0.001, on_progress=lambda status: seen.append(status.deleted)
+        )
+    assert ended.state is StorageJobState.COMPLETED and seen == [1, 2, 18500]
+    with sync_client(Recorder(ok(running(1)))) as client, pytest.raises(TimeoutError):
+        client.wait_for_file_delete("shop", JOB, timeout=0.01, poll_interval=0.005)
+    with sync_client(Recorder(error("StaleObject"))) as client:
+        assert client.read_file_delete("shop", JOB) is None
+        with pytest.raises(PepperXError) as missing:
+            client.wait_for_file_delete("shop", JOB)
+    assert missing.value.status_code == 404
+
+
+async def test_async_wait_for_file_delete() -> None:
+    handler = Recorder(Answer(202, running(1)), ok(running(2)), ok(FIXTURE["deleteStatus"]))
+    async with async_client(handler) as client:
+        started = await client.delete_files("shop", ENTRIES)
+        ended = await client.wait_for_file_delete("shop", started.job_id, poll_interval=0.001)
+        assert (await client.cancel_file_delete("shop", JOB)).deleted == 18500
+    assert handler.json(0) == ENTRIES_BODY and ended.deleted == 18500
+
+
+class _Chunks(httpx.SyncByteStream, httpx.AsyncByteStream):
+    def __init__(self, *chunks: bytes) -> None:
+        self.chunks = chunks
+
+    def __iter__(self) -> Any:
+        yield from self.chunks
+
+    async def __aiter__(self) -> Any:
+        for chunk in self.chunks:
+            yield chunk
+
+
+async def test_iterate_zip() -> None:
+    requests: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, stream=_Chunks(b"PK", b"rest"))
+
+    with sync_client(answer) as client:
+        assert list(client.iterate_zip("shop", ENTRIES)) == [b"PK", b"rest"]
+    async with async_client(answer) as client:
+        assert [chunk async for chunk in client.iterate_zip("shop", [""])] == [b"PK", b"rest"]
+    assert f"{requests[0].method} {requests[0].url.path}" == f"POST {FS}/zip"
+    assert json.loads(requests[0].content) == ENTRIES_BODY
+    assert json.loads(requests[1].content) == {"Entries": [{"Path": ""}]}
+    with sync_client(Recorder(error("StaleObject"))) as client, pytest.raises(StaleObjectError):
+        list(client.iterate_zip("shop", ["gone"]))
+
+
 # ---------------------------------------------------------------------------------- rename, link
 
 
@@ -907,6 +1003,9 @@ def test_websocket_operations() -> None:
             ),
             ws_ok(dict(FIXTURE["writeResult"], Committed=False)),
             ws_ok(FIXTURE["commitResponse"]),
+            ws_ok(FIXTURE["deleteStatus"]),
+            ws_ok(FIXTURE["deleteStatus"]),
+            ws_ok(FIXTURE["deleteStatus"]),
         )
         found = await client.resolve_path("shop", "a/b/f3", follow_symlinks=True)
         assert found is not None and found.parent_id == 77
@@ -927,8 +1026,14 @@ def test_websocket_operations() -> None:
         assert written.committed is False
         committed = await client.commit_file("shop", 4182)
         assert committed.committed is True
+        deleted = await client.delete_files("shop", ENTRIES)
+        assert deleted.failures[0].path == "reports/2025/open.xlsx"
+        assert (await client.wait_for_file_delete("shop", deleted.job_id)).deleted == 18500
+        await client.cancel_file_delete("shop", deleted.job_id)
 
         sent = client.sent
+        assert sent[11]["Body"] == ENTRIES_BODY
+        assert sent[12]["Body"] == sent[13]["Body"] == {"JobId": JOB}
         assert [envelope["Operation"] for envelope in sent] == [
             "FileResolve",
             "FileObjectRead",
@@ -941,6 +1046,9 @@ def test_websocket_operations() -> None:
             "FileDataRead",
             "FileDataWrite",
             "FileCommit",
+            "FileDelete",
+            "FileDeleteRead",
+            "FileDeleteCancel",
         ]
         assert all(envelope["Container"] == "shop" for envelope in sent)
         assert sent[0]["Body"] == {"Path": "a/b/f3", "FollowSymlinks": True}

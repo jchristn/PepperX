@@ -31,6 +31,7 @@ import MoveDialog from '@components/files/MoveDialog.jsx';
 import NewFolderDialog, { nameRefusal } from '@components/files/NewFolderDialog.jsx';
 import PermissionBits from '@components/files/PermissionBits.jsx';
 import RenameField from '@components/files/RenameField.jsx';
+import ZipPanel from '@components/files/ZipPanel.jsx';
 import UploadPanel, { UPLOAD_PANEL_ID } from '@components/files/UploadPanel.jsx';
 import ConfirmModal from '@components/ConfirmModal.jsx';
 import { FileIcon, FolderIcon, PlusIcon, RefreshIcon, UploadIcon } from '@components/Icons.jsx';
@@ -38,9 +39,11 @@ import PageHeader, { Card } from '@components/PageHeader.jsx';
 import ContainerTabs from '@components/snapshots/ContainerTabs.jsx';
 import { isVersioned } from '@utils/api.js';
 import { CONTAINERS_PATH, containerPath } from '@utils/containerPaths.js';
-import { downloadName, saveObject } from '@utils/download.js';
+import { downloadName, saveObject, saveZip } from '@utils/download.js';
 import {
+  BATCH_LIMIT,
   ENTRIES_PER_PAGE,
+  batchEntries,
   chosenFiles,
   droppedFiles,
   entryId,
@@ -118,9 +121,11 @@ export default function FilesView() {
   const [clash, setClash] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [focusOn, setFocusOn] = useState(null);
+  const [zip, setZip] = useState(null);
 
   const request = useRef(0);
   const dragDepth = useRef(0);
+  const zipStop = useRef(null);
   const filesInput = useRef(null);
   const folderInput = useRef(null);
   const page = useRef(null);
@@ -290,6 +295,36 @@ export default function FilesView() {
       notify(t('objects.downloadFailed', { message: caught.message }), 'danger'),
     );
 
+  // Like an upload, a zip download ends with the page.
+  useEffect(() => () => zipStop.current?.abort(), []);
+
+  /** Save entries of this folder as one zip archive, named after the entry when it is one. */
+  const downloadZip = async (list) => {
+    if (zipStop.current) {
+      notify(t('files.zipBusy'), 'warning');
+      return;
+    }
+    const stop = new AbortController();
+    zipStop.current = stop;
+    let shownAt = 0;
+    const name = `${downloadName(list.length === 1 ? pathOf(list[0]) : isRoot(folder.path) ? container : folder.path)}.zip`;
+    try {
+      await saveZip(client, container, batchEntries(folder, list), name, {
+        signal: stop.signal,
+        onProgress: (bytes) => {
+          // A chunk may be small: a few times a second is enough to look at.
+          if (bytes > 0 && Date.now() - shownAt < 250) return;
+          shownAt = Date.now();
+          setZip({ name, bytes });
+        },
+      });
+    } catch (caught) {
+      if (!stop.signal.aborted) notify(t('files.zipFailed', { name, message: errorText(t, caught) }), 'danger');
+    }
+    zipStop.current = null;
+    setZip(null);
+  };
+
   const renamed = async (entry, name) => {
     notify(t('files.renamed', { from: entry.Name, to: name }), 'success');
     setRenaming(null);
@@ -333,6 +368,7 @@ export default function FilesView() {
     { key: 'open', label: t('files.open'), hidden: !isFolder(entry) && !isLink(entry), onClick: () => void openEntry(entry) },
     { key: 'details', label: t('files.details'), onClick: () => showDetails(entry) },
     { key: 'download', label: t('common.download'), hidden: !isDownloadable(entry), onClick: () => void download(entry) },
+    { key: 'zip', label: t('files.downloadZip'), hidden: !isFolder(entry) || !can('Read'), onClick: () => void downloadZip([entry]) },
     // A name that is not text cannot be edited as text; it can still be moved and deleted.
     { key: 'rename', label: t('files.rename'), hidden: !can('Update') || Boolean(entry.NameBase64), onClick: () => startRename(entry) },
     { key: 'move', label: t('files.move'), hidden: !can('Update'), onClick: () => startMove([entry]) },
@@ -597,6 +633,11 @@ export default function FilesView() {
               <button type="button" className="button-secondary button-small" onClick={() => setSelected(new Set())}>
                 {t('table.clearSelection')}
               </button>
+              {can('Read') ? (
+                <button type="button" className="button-secondary button-small" onClick={() => void downloadZip(chosen)} disabled={chosen.length > BATCH_LIMIT} title={chosen.length > BATCH_LIMIT ? t('files.zipTooMany', { count: BATCH_LIMIT }) : undefined}>
+                  {t('files.downloadZip')}
+                </button>
+              ) : null}
               {can('Update') ? (
                 <button type="button" className="button-secondary button-small" onClick={() => startMove(chosen)}>
                   {t('files.move')}
@@ -622,7 +663,7 @@ export default function FilesView() {
               rowId={entryId}
               rowLabel={(entry) => entry.Name}
               onRowClick={(entry) => void openEntry(entry)}
-              selectable={can('Update') || can('Delete')}
+              selectable={can('Read') || can('Update') || can('Delete')}
               selected={selected}
               onSelectedChange={setSelected}
             />
@@ -702,7 +743,7 @@ export default function FilesView() {
             // The dialog of the folder that is open offers no rename or delete: its row is in the folder above.
             details.entry && folder
               ? menuFor(details.entry)
-                  .filter((item) => !item.hidden && ['download', 'rename', 'move', 'delete'].includes(item.key))
+                  .filter((item) => !item.hidden && ['download', 'zip', 'rename', 'move', 'delete'].includes(item.key))
                   .map((item) => ({ ...item, needsBytes: item.key === 'download' }))
               : []
           }
@@ -731,6 +772,7 @@ export default function FilesView() {
       />
 
       {clash ? <ClashDialog {...clash} cancelLabel={t('files.clashCancel')} /> : null}
+      <ZipPanel zip={zip} onCancel={() => zipStop.current?.abort()} />
       <UploadPanel upload={upload} onCancel={cancel} onClose={dismiss} />
       {/* A name that begins or ends with a space is drawn with a box; say it once, in words. */}
       {shown.some((entry) => hasEdgeSpace(entry.Name)) ? <p className="field-hint">{t('files.edgeSpaceLegend')}</p> : null}

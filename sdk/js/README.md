@@ -874,6 +874,11 @@ for await (const entry of client.allEntries('shop', found!.parentId, { includeAt
 
 await client.renamePath('shop', 'reports/2026', 'archive/2026');
 await client.removeEntry('shop', 'root', 'old.txt', 'File'); // false when it did not exist
+
+const archive = await client.openZip('shop', ['archive/2026']); // a ReadableStream, REST only
+const started = await client.deleteFiles('shop', ['archive/2026']); // folders with everything in them, up to 1000 entries
+const ended = await client.waitForFileDelete('shop', started.jobId); // a large delete goes on after the call
+console.log(ended.deleted, ended.failures); // what was left, and why
 ```
 
 `enumerateEntries` returns one page; `allEntries` follows `continuationToken`. `createEntry` takes `name` or `path`, `kind`

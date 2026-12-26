@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -10,7 +11,7 @@ from typing import Any, Generic, TypeVar
 from urllib.parse import quote
 
 from .analytics import ANALYTICS_SETTINGS_UPDATE_FIELDS, AnalyticsSettings
-from .keys import key_from_wire
+from .keys import KeyLike, key_fields, key_from_wire
 
 T = TypeVar("T")
 
@@ -6180,6 +6181,84 @@ class FileRenameResult:
             name=data.get("Name", ""),
             path=data.get("Path", ""),
             replaced_object_id=data.get("ReplacedObjectId"),
+        )
+
+
+@dataclass
+class FileEntryReference:
+    """A file, link, or folder: by ``path`` from the root, or by ``parent_id`` (None for the root folder) and ``name``.
+    Bytes that are not valid UTF-8 are fine in either. ``expect_kind`` (``FILE`` for anything but a folder, or
+    ``DIRECTORY``) refuses the other kind."""
+
+    path: KeyLike | None = None
+    parent_id: int | None = None
+    name: KeyLike | None = None
+    expect_kind: FileKind | str | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize to the JSON shape the server expects."""
+        body: dict[str, Any] = {}
+        if self.parent_id is not None:
+            body["ParentId"] = self.parent_id
+        if self.name is not None:
+            body.update(key_fields(self.name, "Name"))
+        if self.path is not None:
+            body.update(key_fields(self.path, "Path"))
+        if self.expect_kind is not None:
+            body["ExpectKind"] = self.expect_kind.value if isinstance(self.expect_kind, FileKind) else self.expect_kind
+        return body
+
+
+@dataclass
+class FileDeleteFailure:
+    """A name that a delete left, and why. ``path_bytes`` is set when the path is not valid UTF-8."""
+
+    path: str = ""
+    path_bytes: bytes | None = None
+    error: ApiError | str = ApiError.INTERNAL_ERROR
+    message: str = ""
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileDeleteFailure:
+        """Build from the server's JSON representation."""
+        encoded = data.get("PathBase64")
+        return FileDeleteFailure(
+            path=data.get("Path", ""),
+            path_bytes=base64.b64decode(encoded) if encoded else None,
+            error=_parse_lenient(ApiError, data.get("Error")) or ApiError.INTERNAL_ERROR,
+            message=data.get("Message", ""),
+        )
+
+
+@dataclass
+class FileDeleteStatus:
+    """How far a delete of files and folders is. ``QUEUED`` and ``RUNNING``: it goes on by itself. ``COMPLETED``: it
+    went through everything; ``failed`` names were left, and ``failures`` has the first 100 of them. ``CANCELLED``: it
+    was stopped. ``FAILED``: it gave up; see ``error``."""
+
+    job_id: str = ""
+    state: StorageJobState | str = StorageJobState.QUEUED
+    cancel_requested: bool = False
+    deleted: int = 0
+    failed: int = 0
+    failures: list[FileDeleteFailure] = field(default_factory=list)
+    error: str | None = None
+    created_utc: datetime | None = None
+    completed_utc: datetime | None = None
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> FileDeleteStatus:
+        """Build from the server's JSON representation."""
+        return FileDeleteStatus(
+            job_id=data.get("JobId", ""),
+            state=_parse_lenient(StorageJobState, data.get("State")) or StorageJobState.QUEUED,
+            cancel_requested=data.get("CancelRequested", False),
+            deleted=data.get("Deleted", 0),
+            failed=data.get("Failed", 0),
+            failures=[FileDeleteFailure.from_wire(failure) for failure in data.get("Failures") or []],
+            error=data.get("Error"),
+            created_utc=_parse_datetime(data.get("CreatedUtc")),
+            completed_utc=_parse_optional_datetime(data.get("CompletedUtc")),
         )
 
 

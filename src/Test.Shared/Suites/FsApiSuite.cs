@@ -28,7 +28,11 @@ namespace Test.Shared.Suites
         /// <summary>
         /// Cases skipped in Memory mode, with the reason.
         /// </summary>
-        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal);
+        public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["T-FSAPI-28"] = "Memory mode deletes 6,000 names within the 2 seconds the call waits; FsDelete stops one there",
+            ["T-FSAPI-31"] = "Memory mode has no files to break"
+        };
 
         #endregion
 
@@ -392,6 +396,9 @@ namespace Test.Shared.Suites
                             "/v1.0/containers/{container}/fs/objects/{id}/data",
                             "/v1.0/containers/{container}/fs/objects/{id}/commit",
                             "/v1.0/containers/{container}/fs/rename",
+                            "/v1.0/containers/{container}/fs/delete",
+                            "/v1.0/containers/{container}/fs/delete/{jobId}",
+                            "/v1.0/containers/{container}/fs/zip",
                             "/v1.0/containers/{container}/fs/link",
                             "/v1.0/containers/{container}/fs/state/locks",
                             "/v1.0/containers/{container}/fs/state/locks/{lockId}"
@@ -430,6 +437,7 @@ namespace Test.Shared.Suites
             };
 
             cases.InsertRange(7, ListingCases());
+            cases.AddRange(BatchCases());
             return new TestSuiteDescriptor(SuiteId, "Node filesystem REST API (FP6)", cases);
         }
 

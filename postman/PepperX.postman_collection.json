@@ -485,6 +485,11 @@
       "description": "A file object ID (Files folder)."
     },
     {
+      "key": "fsDeleteJobId",
+      "value": "",
+      "description": "The job of a delete (Files folder)."
+    },
+    {
       "key": "fsOpenId",
       "value": "",
       "description": "A file object ID (Files folder)."
@@ -35350,6 +35355,55 @@
               "id": "a6d9bb12-64b8-5ef7-b510-4ee8d829eabc"
             },
             {
+              "name": "Download a folder as a zip",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"A zip archive\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/zip\"); pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.include(\"archive.zip\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "zip"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/zip"
+                },
+                "description": "Files and folders as one zip archive, written while it is sent. An empty Path is the whole container. What an archive cannot hold is listed in its NOT INCLUDED.txt.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Entries\": [\n    {\n      \"Path\": \"archive\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "b2f95d31-cb12-5047-8d0e-5e8ab885d6a5"
+            },
+            {
               "name": "List the snapshots of a folder",
               "event": [
                 {
@@ -36684,6 +36738,176 @@
               },
               "response": [],
               "id": "f12f18a4-7ae7-5fe6-a823-a0be903c20b9"
+            },
+            {
+              "name": "Delete folders with everything in them",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200 or 202\", function () { pm.expect(pm.response.code).to.be.oneOf([200, 202]); });",
+                      "const d = pm.response.json();",
+                      "pm.collectionVariables.set(\"fsDeleteJobId\", d.JobId);",
+                      "pm.test(\"What was not there is reported\", function () { pm.expect(d.Failed).to.eql(1); pm.expect(d.Failures[0].Error).to.eql(\"NotFound\"); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "delete"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/delete"
+                },
+                "description": "Delete up to 1000 files, links, and folders. 200 when the delete ended within 2 seconds, 202 while it goes on; then read it by its JobId. A name that cannot be deleted is in Failures and everything else goes.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Entries\": [\n    {\n      \"Path\": \"archive\",\n      \"ExpectKind\": \"Directory\"\n    },\n    {\n      \"Path\": \"page\"\n    },\n    {\n      \"Path\": \"nothing-here\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "723fc68e-cf94-5639-8315-c7029a7cd7c5"
+            },
+            {
+              "name": "Read a delete",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });",
+                      "pm.test(\"The same delete\", function () { pm.expect(pm.response.json().JobId).to.eql(pm.collectionVariables.get(\"fsDeleteJobId\")); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "delete",
+                    "{{fsDeleteJobId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/delete/{{fsDeleteJobId}}"
+                },
+                "description": "How far a delete is: State, Deleted, Failed, and the first 100 Failures."
+              },
+              "response": [],
+              "id": "7a0d785a-f785-5b7f-a1e7-4801c2f8863a"
+            },
+            {
+              "name": "Stop a delete",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () { pm.expect(pm.response.code).to.eql(200); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "delete",
+                    "{{fsDeleteJobId}}"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/delete/{{fsDeleteJobId}}"
+                },
+                "description": "Stop a delete. What is gone stays gone. One that has ended is answered as it is."
+              },
+              "response": [],
+              "id": "b5ff553c-d78c-5ddb-a7f0-7397ef8f8556"
+            },
+            {
+              "name": "Delete the root folder (BadRequest)",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () { pm.expect(pm.response.code).to.eql(400); });"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "v1.0",
+                    "containers",
+                    "{{container}}-files",
+                    "fs",
+                    "delete"
+                  ],
+                  "raw": "{{baseUrl}}/v1.0/containers/{{container}}-files/fs/delete"
+                },
+                "description": "The root folder cannot be deleted, and a request with a malformed entry deletes nothing.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"Entries\": [\n    {\n      \"Path\": \"\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "id": "a7fa06c4-94c0-54b6-8a59-b88387e4f8e7"
             },
             {
               "name": "Delete the files container",

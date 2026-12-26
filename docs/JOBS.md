@@ -86,6 +86,7 @@ A job has:
 | Kind | Scope | Unit | Cancellable | What it does |
 |---|---|---|---|---|
 | `Rename` | container, folder's object ID | keys | no | Rewrites the stored keys under a renamed folder (F25). Durable mode only: Memory mode renames in place. [STORAGE.md](STORAGE.md#folder-renames-and-rename-jobs) |
+| `FileDelete` | container | names | yes | Deletes files and folders with everything in them. [FILESYSTEM_API.md](FILESYSTEM_API.md#deleting-folders-and-many-files) |
 | `DeferredDelete` | container, object ID | objects | no | Frees an object unlinked while a file client held it open, once no live handle holds it (F26). [STORAGE.md](STORAGE.md#unlink-while-open) |
 | `ExpirySweep` | none | objects | yes | One pass of the expiry sweep: expired objects, hash fields, set members, and time series samples outside retention. Durable mode only. |
 | `Backup` | container, or none | objects | yes | Takes a backup. [BACKUPS.md](BACKUPS.md) |
@@ -141,6 +142,8 @@ How each kind fills its fields:
   - `UnitsDone` counts the keys deleted and restored; a key is counted in the transaction that changes it.
   - `PurposeKey` of a rollback is the container's and the snapshot's identifiers: asking again while it is open waits for it. A
     restore has none: every request is a job of its own.
+- **`FileDelete`.** `Payload`: `Entries` (what was asked for, each with its path, `ObjectId`, and `Folder`), `Failed`, and `Failures` (the
+  first 100 names that were left, and why). The controller that takes the call starts the job.
 - **`ContainerDelete`.** `Payload`: `Container` (its name) and `Force`. A delete without `Force` that is taken over after somebody
   wrote to the container ends `Failed` and deletes nothing.
 - **`SnapshotSchedule`.** `Payload`: `Schedule` and `Name`, the snapshot's name, so that there is one snapshot however often the run is

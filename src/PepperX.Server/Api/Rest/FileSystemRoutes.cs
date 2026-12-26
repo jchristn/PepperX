@@ -154,6 +154,8 @@ namespace PepperX.Server.Api.Rest
                 .WithResponse(404, DataTypeOpenApi.Error("Container or folder not found (NotFound), or the ID names nothing (StaleObject)"))
                 .WithResponse(409, DataTypeOpenApi.Error("The name exists (AlreadyExists), the object is a folder (IsADirectory) or not a file (NotAFile), or it has the most names it may have (TooManyLinks)")));
 
+            RegisterBatch(server);
+
             server.Get(_Object + "/data", request => RouteHelpers.HandleAsync(request, () => ReadDataAsync(request)), openApi => openApi
                 .WithTag(_Tag).WithDescription("Read bytes of a file. The query form (offset, count) never fails at the end of a file: 200 with up to count bytes and x-pepperx-eof: true when the read reached the end. The Range header form (bytes=first-last) answers 206, and 416 past the end. Holes read as zeros. On the controller that buffered them, reads include writes not yet committed; elsewhere they are seen at commit. ETag and x-pepperx-change-counter describe the committed content. A folder is 409 IsADirectory.")
                 .WithParameter(OpenApiParameterMetadata.Path("container", "Container name"))

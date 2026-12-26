@@ -12,6 +12,7 @@ namespace PepperX.Sdk
     /// <summary>
     /// The node filesystem over WebSockets: the <c>FileResolve</c>, <c>FileObjectRead</c>, <c>FileAttributesUpdate</c>,
     /// <c>FileEntryList</c>, <c>FileEntryCreate</c>, <c>FileEntryDelete</c>, <c>FileRename</c>, <c>FileLink</c>,
+    /// <c>FileDelete</c>, <c>FileDeleteRead</c>, <c>FileDeleteCancel</c>,
     /// <c>FileDataRead</c>, <c>FileDataWrite</c>, and <c>FileCommit</c> operations, and the same helpers as the REST client.
     /// The envelope's <c>Container</c> names the container; IDs and names go in <c>Body</c>, and bytes travel in
     /// <c>DataBase64</c>, bounded by the server's <c>Websocket.MaxMessageBytes</c>. See the Node filesystem section of
@@ -197,6 +198,70 @@ namespace PepperX.Sdk
             if (sourcePath == null) throw new ArgumentNullException(nameof(sourcePath));
             if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
             return RenameAsync(container, new FileRenameRequest { SourcePath = sourcePath, TargetPath = targetPath, Replace = replace }, token);
+        }
+
+        /// <summary>
+        /// Delete files, links, and folders with everything in them (<c>FileDelete</c>). The delete goes on in
+        /// the server by itself. The answer comes when it has ended, or after 2 seconds while <see cref="FileDeleteStatus.State"/>
+        /// is Queued or Running: then use <see cref="WaitForFileDeleteAsync"/>. A name that cannot be deleted is left and listed in
+        /// <see cref="FileDeleteStatus.Failures"/>, without an exception, and everything else goes.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="entries">What to delete, 1 to 1000 entries.</param>
+        /// <param name="token">Cancellation token for the call; it does not stop the delete.</param>
+        /// <returns>How far the delete is.</returns>
+        /// <exception cref="PepperXException">An entry is malformed, or is the root folder (400). Nothing is deleted.</exception>
+        public async Task<FileDeleteStatus> DeleteFilesAsync(string container, IEnumerable<FileEntryReference> entries, CancellationToken token = default)
+        {
+            WsResponseEnvelope response = await SendFileAsync(WsOperationEnum.FileDelete, container, FileDeleteHelper.Body(entries), null, token).ConfigureAwait(false);
+            return Require<FileDeleteStatus>(response);
+        }
+
+        /// <summary>
+        /// How far a delete is (<c>FileDeleteRead</c>).
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="jobId"><see cref="FileDeleteStatus.JobId"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The status, or null when the container has no such delete (404).</returns>
+        public async Task<FileDeleteStatus?> ReadFileDeleteAsync(string container, string jobId, CancellationToken token = default)
+        {
+            WsResponseEnvelope response = await SendFileAsync(WsOperationEnum.FileDeleteRead, container, new Dictionary<string, object?> { { "JobId", FileDeleteHelper.JobId(jobId) } }, null, token).ConfigureAwait(false);
+            if (IsAbsent(response)) return null;
+            return Require<FileDeleteStatus>(response);
+        }
+
+        /// <summary>
+        /// Stop a delete (<c>FileDeleteCancel</c>). What is deleted stays deleted, and the rest stays. It stops
+        /// within about a second; one that has ended is returned as it is.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="jobId"><see cref="FileDeleteStatus.JobId"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The status.</returns>
+        /// <exception cref="PepperXException">The container has no such delete (404).</exception>
+        public async Task<FileDeleteStatus> CancelFileDeleteAsync(string container, string jobId, CancellationToken token = default)
+        {
+            WsResponseEnvelope response = await SendFileAsync(WsOperationEnum.FileDeleteCancel, container, new Dictionary<string, object?> { { "JobId", FileDeleteHelper.JobId(jobId) } }, null, token).ConfigureAwait(false);
+            return Require<FileDeleteStatus>(response);
+        }
+
+        /// <summary>
+        /// Read a delete until it has ended: Completed, Cancelled, or Failed. Check <see cref="FileDeleteStatus.State"/> and
+        /// <see cref="FileDeleteStatus.Failed"/>.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="jobId"><see cref="FileDeleteStatus.JobId"/>.</param>
+        /// <param name="timeout">How long to wait, or null to wait as long as it takes.</param>
+        /// <param name="pollInterval">Time between two reads. Default 1 second.</param>
+        /// <param name="progress">Receives the status after every read.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The status as it ended.</returns>
+        /// <exception cref="TimeoutException">The delete has not ended in time. It goes on.</exception>
+        /// <exception cref="PepperXException">The container has no such delete (404).</exception>
+        public Task<FileDeleteStatus> WaitForFileDeleteAsync(string container, string jobId, TimeSpan? timeout = null, TimeSpan? pollInterval = null, IProgress<FileDeleteStatus>? progress = null, CancellationToken token = default)
+        {
+            return FileDeleteHelper.WaitAsync(ReadFileDeleteAsync, container, jobId, timeout, pollInterval, progress, token);
         }
 
         /// <summary>

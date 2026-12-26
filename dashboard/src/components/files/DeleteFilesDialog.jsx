@@ -1,7 +1,7 @@
 /**
  * Delete files and folders (design/files/UX.md U12). A folder is counted first, so the dialog says what goes before it
- * asks; above a thousand entries it asks for the name to be typed. The server removes only empty folders, so the
- * browser goes through them, shows how far it is, and can be stopped. Closing the dialog while it deletes is off.
+ * asks; above a thousand entries it asks for the name to be typed. The server deletes (`POST .../fs/delete`); the dialog
+ * shows how far it is and what could not be deleted, and can stop it. Closing the dialog while it deletes is off.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -11,11 +11,14 @@ import useFormatters from '@hooks/useFormatters.js';
 import FileName from '@components/files/FileName.jsx';
 import KeepFocusButton from '@components/KeepFocusButton.jsx';
 import Modal from '@components/Modal.jsx';
-import { TYPED_DELETE_ABOVE, countEntries, deleteEntries, entryId, isFolder, isTypeable, joinPath, nameRef, rootedPath } from '@utils/files.js';
+import { TYPED_DELETE_ABOVE, countEntries, deleteFiles, entryId, isFolder, isTypeable, nameRef, rootedPath } from '@utils/files.js';
 import { errorText } from '@utils/storage.js';
 
 /** Names listed in the dialog; the rest are a number. */
 const NAMES_SHOWN = 5;
+
+/** Names that could not be deleted that are listed. */
+const FAILURES_SHOWN = 50;
 
 export default function DeleteFilesDialog({ client, container, folder, entries, versioned = false, onClose, onDeleted }) {
   const { t } = useTranslation();
@@ -28,7 +31,7 @@ export default function DeleteFilesDialog({ client, container, folder, entries, 
   const [countError, setCountError] = useState(null);
   const [typed, setTyped] = useState('');
   const [progress, setProgress] = useState(null);
-  const [stopped, setStopped] = useState(null);
+  const [ended, setEnded] = useState(null);
   const stop = useRef(null);
 
   useEffect(() => {
@@ -44,32 +47,26 @@ export default function DeleteFilesDialog({ client, container, folder, entries, 
   // A name with spaces at its ends, or not made of text, cannot be typed with confidence: the number is asked for then.
   const word = single && isTypeable(nameRef(single)) ? single.Name : String(total);
   const needsTyping = Boolean(count) && (count.isMore || total > TYPED_DELETE_ABOVE);
-  const ready = Boolean(count) && (!needsTyping || typed === word) && !progress && !stopped;
+  const ready = Boolean(count) && (!needsTyping || typed === word) && !progress && !ended;
 
   const run = async () => {
     if (!ready) return;
     stop.current = new AbortController();
     setProgress({ done: 0 });
-    let last = 0;
-    try {
-      const done = await deleteEntries(client, container, folder, entries, {
-        signal: stop.current.signal,
-        onProgress: (value) => {
-          // At most once a second, so a screen reader can follow.
-          if (Date.now() - last < 1000) return;
-          last = Date.now();
-          setProgress({ done: value });
-        },
-      });
-      await onDeleted(done);
-    } catch (error) {
-      setProgress(null);
-      setStopped(error);
+    const result = await deleteFiles(client, container, folder, entries, {
+      signal: stop.current.signal,
+      onProgress: (done) => setProgress((previous) => ({ ...previous, done })),
+    });
+    if (result.failed === 0 && !result.isStopped && !result.error) {
+      await onDeleted(result.deleted);
+      return;
     }
+    setProgress(null);
+    setEnded(result);
   };
 
   const close = () => {
-    if (stopped) void onDeleted(stopped.done ?? 0, true);
+    if (ended) void onDeleted(ended.deleted, true);
     else onClose();
   };
 
@@ -90,12 +87,20 @@ export default function DeleteFilesDialog({ client, container, folder, entries, 
       size="small"
       title={title}
       footer={
-        stopped ? (
+        ended ? (
           <button type="button" className="button-secondary" onClick={close}>
             {t('common.close')}
           </button>
         ) : progress ? (
-          <button type="button" className="button-secondary" onClick={() => stop.current.abort()}>
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={progress.isStopping}
+            onClick={() => {
+              setProgress((previous) => ({ ...previous, isStopping: true }));
+              stop.current.abort();
+            }}
+          >
             {t('files.deleteStop')}
           </button>
         ) : (
@@ -136,7 +141,7 @@ export default function DeleteFilesDialog({ client, container, folder, entries, 
 
       <p>{versioned ? t('files.deleteVersioned') : t('files.deleteText', { count: hasFolder ? 2 : entries.length })}</p>
 
-      {needsTyping && !progress && !stopped ? (
+      {needsTyping && !progress && !ended ? (
         <div className="form-field">
           <label htmlFor="delete-files-word" className="as-typed">
             {t('files.deleteTypeToConfirm', { name: word })}
@@ -159,18 +164,31 @@ export default function DeleteFilesDialog({ client, container, folder, entries, 
         <div role="status">
           <progress className="file-progress" max={count.isMore ? undefined : total} value={count.isMore ? undefined : progress.done} aria-label={t('files.deleting')} />
           <p>{count.isMore ? t('files.deleteProgressMore', { done: formatters.number(progress.done) }) : t('files.deleteProgress', { done: formatters.number(progress.done), total: formatters.number(total) })}</p>
+          <p className="muted">{t('files.deleteGoesOn')}</p>
         </div>
       ) : null}
 
-      {stopped ? (
-        <div className={`banner ${stopped.cause ? 'banner-danger' : 'banner-warning'}`} role="alert">
+      {ended ? (
+        <div className={`banner ${ended.isStopped && ended.failed === 0 ? 'banner-warning' : 'banner-danger'}`} role="alert">
           <span className="break-all">
-            {stopped.cause
-              ? t('files.deleteStopped', { path: rootedPath(stopped.path ?? joinPath(folder.path, '')), reason: errorText(t, stopped.cause) })
-              : t('files.deleteStoppedByYou')}{' '}
-            {t('files.deleteDone', { count: stopped.done ?? 0 })}
+            {ended.isStopped ? `${t('files.deleteStoppedByYou')} ` : null}
+            {ended.error ? `${t('files.deleteEndedEarly', { reason: errorText(t, ended.error) })} ` : null}
+            {t('files.deleteDone', { count: ended.deleted })} {ended.failed > 0 ? t('files.deleteFailed', { count: ended.failed }) : null}
           </span>
         </div>
+      ) : null}
+      {ended?.failures.length > 0 ? (
+        <ul className="upload-failures">
+          {ended.failures.slice(0, FAILURES_SHOWN).map((failure) => (
+            <li key={failure.PathBase64 ?? failure.Path}>
+              <span className="mono break-all" dir="ltr">
+                {rootedPath(failure.Path)}
+              </span>
+              <span className="muted">{errorText(t, { errorType: failure.Error, message: failure.Message })}</span>
+            </li>
+          ))}
+          {ended.failed > Math.min(ended.failures.length, FAILURES_SHOWN) ? <li className="muted">{t('files.andMore', { count: ended.failed - Math.min(ended.failures.length, FAILURES_SHOWN) })}</li> : null}
+        </ul>
       ) : null}
     </Modal>
   );

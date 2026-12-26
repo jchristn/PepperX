@@ -546,6 +546,12 @@ namespace PepperX.Server
             }
             // FP4.8: the namespace operations the file protocols use, over the same services as every object protocol.
             Namespace = new FsNamespaceService(_Db, writes, deletes, _Settings) { KeyEngine = _DataTypes, Events = _Events, Jobs = StorageAdmin.JobHost, Reclaimer = deletes, Logging = _Logging };
+            // FP6: the filesystem API over the namespace by reference (FP3) and the file data path (FP2). A Memory-mode rename
+            // moves keys through the engine.
+            FileSystem = new FileSystemApiService(_Db, Namespace, _FileData, _Settings, FileState, _NodeId) { Reads = reads };
+            if (_Db.Snapshots != null) FileSystem.SnapshotTree = new SnapshotTreeService(_Db, ContainerSnapshots, _Settings);
+            // FP28: deletes of folders with everything in them are jobs.
+            FileSystem.UseJobs(StorageAdmin.JobAdmin);
             // FP12.2: a name the object protocols add to a folder or take away moves the folder's times, which file clients check.
             if (_Db.Namespace != null) _FolderTimes = new FolderTimeService(_Events, _Db.Namespace, _Logging, _Liveness);
             SnapshotService snapshotsForJanitor = ContainerSnapshots;
@@ -591,11 +597,6 @@ namespace PepperX.Server
             DataTypeService? dataTypeService = _DataTypes != null ? new DataTypeService(_DataTypes, _Db, containers, writes, _Settings) : null;
             // Restoring a structured version (D10, V25) goes through the engine.
             writes.ValueEngine = _DataTypes;
-            // FP6: the filesystem API over the namespace by reference (FP3) and the file data path (FP2). A Memory-mode rename
-            // moves keys through the engine.
-            // One namespace service for the whole node (FP4.8 above).
-            FileSystem = new FileSystemApiService(_Db, Namespace, _FileData, _Settings, FileState, _NodeId);
-            if (_Db.Snapshots != null) FileSystem.SnapshotTree = new SnapshotTreeService(_Db, ContainerSnapshots, _Settings);
             FileState.Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
             NfsExports = new NfsExportService(_Db, FileSystem, _Settings);
             if (_Settings.Nfs.Enabled)

@@ -8,11 +8,13 @@
  * not valid UTF-8.
  */
 
-import { bytesToBase64 } from './base64.js';
+import { base64ToBytes, bytesToBase64 } from './base64.js';
 import { PepperXDataTypeClient } from './datatypes.js';
+import { createPepperXError } from './errors.js';
 import { assertTextKey, keyToWire, readKey } from './keys.js';
 import { toFileAttributes, toPage, toWireTime } from './mappers.js';
-import type { EnumerationResult, FileAttributes, FileAttributesUpdate } from './types.js';
+import type { JobState } from './storage.js';
+import type { ApiError, EnumerationResult, FileAttributes, FileAttributesUpdate } from './types.js';
 import type { ValueType } from './values.js';
 
 // ---------------------------------------------------------------------- types
@@ -191,6 +193,62 @@ export interface FileRenameResult {
   path: string;
   /** Object ID of the object the rename replaced, or null. */
   replacedObjectId: number | null;
+}
+
+/** A file, link, or folder, by path, or by folder ID and name. A plain {@link FileName} is a path. */
+export interface FileEntryReference {
+  /** Folder that holds `name`. Default the root. */
+  parentId?: FileObjectId;
+  /** Name in `parentId`. */
+  name?: FileName;
+  /** Path from the root, in place of `parentId` and `name`. */
+  path?: FileName;
+  /** Take it only if it is a file (anything but a folder) or a folder. */
+  expectKind?: 'File' | 'Directory' | null;
+}
+
+/** A name that a delete left, and why. */
+export interface FileDeleteFailure {
+  /** Its path. */
+  path: string;
+  /** The path's bytes when it is not valid UTF-8, or null. */
+  pathBytes: Uint8Array | null;
+  /** Why: `ShareModeConflict`, `NotFound`, `StaleObject` (moved or replaced meanwhile), `NotEmpty`, and others. */
+  error: ApiError;
+  /** The same in words. */
+  message: string;
+}
+
+/** How far a delete of files and folders is. */
+export interface FileDeleteStatus {
+  /** The delete's job, for `readFileDelete` and `cancelFileDelete`. */
+  jobId: string;
+  /** `Queued` and `Running`: it goes on by itself. `Completed`: it went through everything; see `failed`. */
+  state: JobState;
+  /** Whether it was asked to stop and has not yet. */
+  cancelRequested: boolean;
+  /** Names deleted so far: files, links, and folders. */
+  deleted: number;
+  /** Names that were left. */
+  failed: number;
+  /** The first 100 of them. */
+  failures: FileDeleteFailure[];
+  /** Why the last attempt of a step failed, or null. */
+  error: string | null;
+  /** When it was asked for. */
+  createdUtc: Date;
+  /** When it ended, or null. */
+  completedUtc: Date | null;
+}
+
+/** Options of {@link PepperXFileClient.waitForFileDelete}. */
+export interface WaitForFileDeleteOptions {
+  /** How long to wait, in milliseconds. Absent: as long as it takes. */
+  timeoutMs?: number;
+  /** Time between two reads, in milliseconds. Default 1000. */
+  pollIntervalMs?: number;
+  /** Called with the status after every read. */
+  onProgress?: (status: FileDeleteStatus) => void;
 }
 
 /** Give a file another name (a hard link). */
@@ -476,6 +534,26 @@ export function toFileRenameResult(data: Record<string, any>): FileRenameResult 
   };
 }
 
+/** Map a `FileDeleteStatus`. */
+export function toFileDeleteStatus(data: Record<string, any>): FileDeleteStatus {
+  return {
+    jobId: data.JobId ?? '',
+    state: (data.State ?? 'Queued') as JobState,
+    cancelRequested: data.CancelRequested ?? false,
+    deleted: data.Deleted ?? 0,
+    failed: data.Failed ?? 0,
+    failures: (data.Failures ?? []).map((failure: Record<string, any>) => ({
+      path: failure.Path ?? '',
+      pathBytes: failure.PathBase64 ? base64ToBytes(failure.PathBase64) : null,
+      error: failure.Error as ApiError,
+      message: failure.Message ?? '',
+    })),
+    error: data.Error ?? null,
+    createdUtc: new Date(data.CreatedUtc),
+    completedUtc: data.CompletedUtc ? new Date(data.CompletedUtc) : null,
+  };
+}
+
 /** Map a `FileWriteResult`. */
 export function toFileWriteResult(data: Record<string, any>): FileWriteResult {
   return {
@@ -590,6 +668,20 @@ export function fileRenameToWire(request: FileRenameRequest): Record<string, unk
   if (request.targetPath != null) body.TargetPath = request.targetPath;
   body.Replace = request.replace ?? false;
   return body;
+}
+
+/** The wire body of a delete or a zip archive: `{ Entries: [...] }`. */
+export function fileEntriesToWire(entries: readonly (FileName | FileEntryReference)[]): Record<string, unknown> {
+  return {
+    Entries: entries.map((entry) => {
+      if (typeof entry === 'string' || entry instanceof Uint8Array) return keyToWire(entry, 'Path');
+      const body: Record<string, unknown> = {};
+      if (entry.parentId != null && entry.parentId !== 'root') body.ParentId = entry.parentId;
+      Object.assign(body, keyToWire(entry.name, 'Name'), keyToWire(entry.path, 'Path'));
+      if (entry.expectKind != null) body.ExpectKind = entry.expectKind;
+      return body;
+    }),
+  };
 }
 
 /** The wire body of a {@link FileLinkRequest}. */
@@ -815,6 +907,78 @@ export abstract class PepperXFileClient extends PepperXDataTypeClient {
   /** Rename or move by path: `rename` with `sourcePath` and `targetPath`. */
   renamePath(container: string, sourcePath: string, targetPath: string, replace = false): Promise<FileRenameResult> {
     return this.rename(container, { sourcePath, targetPath, replace });
+  }
+
+  /**
+   * Delete files, links, and folders with everything in them (`POST .../fs/delete`). The delete goes on in the server by
+   * itself; the answer comes when it has ended, or after 2 seconds with `state` `Queued` or `Running`: then use
+   * {@link waitForFileDelete}. A name that cannot be deleted is left and listed in `failures`, and everything else goes.
+   * @param entries 1 to 1000 paths, or references by folder and name.
+   * @throws {PepperXError} When an entry is malformed or is the root folder. Nothing is deleted.
+   */
+  async deleteFiles(container: string, entries: readonly (FileName | FileEntryReference)[]): Promise<FileDeleteStatus> {
+    const body = fileEntriesToWire(entries);
+    const response = await this.sendFile({
+      method: 'POST',
+      path: `${fsPath(container)}/delete`,
+      operation: 'FileDelete',
+      container,
+      body,
+      websocketBody: body,
+    });
+    return toFileDeleteStatus(response!.result);
+  }
+
+  /** How far a delete is (`GET .../fs/delete/{jobId}`), or null when the container has no such delete. */
+  async readFileDelete(container: string, jobId: string): Promise<FileDeleteStatus | null> {
+    const response = await this.sendFile({
+      method: 'GET',
+      path: `${fsPath(container)}/delete/${encodeURIComponent(jobId)}`,
+      operation: 'FileDeleteRead',
+      container,
+      websocketBody: { JobId: jobId },
+    }, true);
+    return response ? toFileDeleteStatus(response.result) : null;
+  }
+
+  /**
+   * Stop a delete (`DELETE .../fs/delete/{jobId}`), within about a second. What is deleted stays deleted, and the rest
+   * stays. One that has ended is returned as it is.
+   */
+  async cancelFileDelete(container: string, jobId: string): Promise<FileDeleteStatus> {
+    const response = await this.sendFile({
+      method: 'DELETE',
+      path: `${fsPath(container)}/delete/${encodeURIComponent(jobId)}`,
+      operation: 'FileDeleteCancel',
+      container,
+      websocketBody: { JobId: jobId },
+    });
+    return toFileDeleteStatus(response!.result);
+  }
+
+  /**
+   * Read a delete until it has ended: `Completed`, `Cancelled`, or `Failed`. Check `state` and `failed`.
+   * @throws {Error} With `name` `TimeoutError` when the delete has not ended in time. It goes on.
+   * @throws {PepperXError} With status 404 when the container has no such delete.
+   */
+  async waitForFileDelete(container: string, jobId: string, options: WaitForFileDeleteOptions = {}): Promise<FileDeleteStatus> {
+    const interval = options.pollIntervalMs ?? 1000;
+    if (!(interval > 0)) throw new RangeError('pollIntervalMs must be positive.');
+    if (options.timeoutMs != null && !(options.timeoutMs >= 0)) throw new RangeError('timeoutMs must not be negative.');
+    const deadline = options.timeoutMs == null ? Infinity : Date.now() + options.timeoutMs;
+    for (;;) {
+      const status = await this.readFileDelete(container, jobId);
+      if (!status) throw createPepperXError('NotFound', 404, `The container has no delete '${jobId}'.`);
+      options.onProgress?.(status);
+      if (status.state !== 'Queued' && status.state !== 'Running') return status;
+      const left = deadline - Date.now();
+      if (left <= 0) {
+        const error = new Error(`Delete '${jobId}' is still ${status.state} after ${options.timeoutMs} ms.`);
+        error.name = 'TimeoutError';
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(interval, left)));
+    }
   }
 
   /**

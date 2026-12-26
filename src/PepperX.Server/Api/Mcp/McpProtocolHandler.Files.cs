@@ -14,7 +14,7 @@ namespace PepperX.Server.Api.Mcp
 
     /// <summary>
     /// The MCP file tools (FILE_PROTOCOLS_PLAN.md FP6.5, design/files/DX.md "MCP tools"): list a folder by page, stat a path,
-    /// read a file by range, write a small file, and list the 0.7.0 key renames. Paths, not object IDs, because an agent
+    /// read a file by range, write a small file, delete files and folders, and list the 0.7.0 key renames. Paths, not object IDs, because an agent
     /// reasons in paths. Results are the REST bodies.
     /// </summary>
     public sealed partial class McpProtocolHandler
@@ -107,6 +107,19 @@ namespace PepperX.Server.Api.Mcp
                 }
                 return Ok(await files.ReadObjectAsync(container, objectId, ct).ConfigureAwait(false));
             });
+
+            Reg("pepperx_file_delete", "Delete files and folders by path, 1 to 1000 at once. A folder goes with everything in it, however much that is, and nothing asks again: list it with pepperx_file_list first. In a container without versioning the content is gone for good. Links are deleted, not followed. Answers when the delete has ended, or after 2 seconds with State Running and a JobId: then ask pepperx_file_delete_read until State is Completed, Cancelled, or Failed. Failures lists the names that were left and why (not found, open in another client, moved meanwhile); everything else goes.", SchemaFileDelete(), async (a, ct) =>
+            {
+                FileDeleteRequest request = new FileDeleteRequest();
+                foreach (string path in a.Paths ?? throw new ArgumentException("paths is required.")) request.Entries.Add(new FileEntryReference { Path = path ?? String.Empty });
+                return Ok(await RequireFiles().DeleteAsync(RequireArg(a.Container, "container"), request, ct).ConfigureAwait(false));
+            });
+
+            Reg("pepperx_file_delete_read", "How far a delete that pepperx_file_delete started is: State, the names Deleted and Failed so far, and the first 100 Failures.", SchemaFileDeleteJob(), async (a, ct) =>
+                Ok(await RequireFiles().ReadDeleteAsync(RequireArg(a.Container, "container"), RequireArg(a.JobId, "jobId"), ct).ConfigureAwait(false)));
+
+            Reg("pepperx_file_delete_cancel", "Stop a delete that pepperx_file_delete started. What is deleted stays deleted, the rest stays.", SchemaFileDeleteJob(), async (a, ct) =>
+                Ok(await RequireFiles().CancelDeleteAsync(RequireArg(a.Container, "container"), RequireArg(a.JobId, "jobId"), ct).ConfigureAwait(false)));
 
             Reg("pepperx_key_renames", "List keys the 0.7.0 upgrade renamed so that every key is a valid file path (empty parts, '.' or '..' parts, NUL bytes, parts over 255 bytes, a key that was both a file and a folder). Each row has the container, oldKey, newKey, and rule. Use it when a client reports 404 for a key that used to exist.", SchemaKeyRenames(), async (a, ct) =>
             {
@@ -215,6 +228,28 @@ namespace PepperX.Server.Api.Mcp
                     followSymlinks = Prop("boolean", "Follow links in the path. Defaults to false.")
                 },
                 "container", "path");
+        }
+
+        private static object SchemaFileDelete()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    paths = new { type = "array", items = new { type = "string" }, minItems = 1, maxItems = FileSystemApiService.MaxBatchEntries, description = "Paths of files and folders, relative to the container root." }
+                },
+                "container", "paths");
+        }
+
+        private static object SchemaFileDeleteJob()
+        {
+            return Schema(
+                new
+                {
+                    container = Prop("string", "Container name."),
+                    jobId = Prop("string", "JobId from pepperx_file_delete.")
+                },
+                "container", "jobId");
         }
 
         private static object SchemaFileRead()

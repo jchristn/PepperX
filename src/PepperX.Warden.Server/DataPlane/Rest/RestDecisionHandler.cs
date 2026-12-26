@@ -470,7 +470,7 @@ namespace PepperX.Warden.Server.DataPlane.Rest
 
             string method = gateway.Method.ToUpperInvariant();
             if (method == "HEAD" || scope.RequestType == "ObjectRead") state.Mode = RestRewriteModeEnum.Headers;
-            else if (scope.IsPayloadDependent) state.Mode = RestRewriteModeEnum.ErrorsOnly;
+            else if (scope.IsPayloadDependent || scope.RequestType == OperationScopeMap.FileZipRequestType) state.Mode = RestRewriteModeEnum.ErrorsOnly;
             else state.Mode = RestRewriteModeEnum.Json;
 
             Stopwatch rewrite = Stopwatch.StartNew();

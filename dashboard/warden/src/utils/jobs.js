@@ -6,6 +6,7 @@
 /** Kinds the controller knows today. The page asks the server for its list and falls back to this one. */
 export const ALL_JOB_KINDS = [
   'Rename',
+  'FileDelete',
   'DeferredDelete',
   'ExpirySweep',
   'Backup',

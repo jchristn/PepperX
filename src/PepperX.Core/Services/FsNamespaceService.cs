@@ -217,16 +217,36 @@ namespace PepperX.Core.Services
             path = Trim(path);
             FsEntry entry = await Names.LookupAsync(container.Id, path, token).ConfigureAwait(false) ?? throw NotFound(path);
             if (entry.Kind == FsEntryKindEnum.Directory) throw IsADirectory(path);
-            if (await Names.UnlinkNameAsync(container.Id, path, token).ConfigureAwait(false))
-            {
-                // FP4.4: one name of an object with others went; the key is gone for every protocol, so it is announced.
-                Extent? row = entry.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false) : null;
-                _Writes.AnnounceName(ObjectEventTypeEnum.Deleted, container, path, row);
-                await LeaveFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
-                return;
-            }
-            if (!await _Deletes.DeleteAsync(containerName, path, token).ConfigureAwait(false)) throw NotFound(path);
+            if (!await RemoveNameAsync(container, entry, token).ConfigureAwait(false)) throw NotFound(path);
             await LeaveFolderAsync(container, ParentOf(path), token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Remove a name that a listing or a lookup just returned, anything but a folder, as <see cref="RemoveAsync"/> does, but
+        /// leave its folder's times to the caller, who removes many and then calls <see cref="LeaveFoldersAsync"/> once (FP28).
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="entry">Entry.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when the name was gone already.</returns>
+        internal async Task<bool> RemoveListedAsync(Container container, FsEntry entry, CancellationToken token)
+        {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
+            return await RemoveNameAsync(container, entry, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Names left these folders: move their times, and give one that is implicit and empty its key.
+        /// </summary>
+        /// <param name="container">Container.</param>
+        /// <param name="folders">Folder paths, each once.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task LeaveFoldersAsync(Container container, IReadOnlyCollection<string> folders, CancellationToken token)
+        {
+            using ChangeOrigin origin = ChangeOrigin.Begin(null, true);
+            await Names.TouchFoldersAsync(container.Id, folders, false, DateTime.UtcNow, token).ConfigureAwait(false);
+            foreach (string folder in folders) await KeepFolderAsync(container, folder, token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -471,6 +491,16 @@ namespace PepperX.Core.Services
                 await engine.KeyRenameAsync(context, new KeyRenameRequest { Source = key, Destination = moved, OnlyIfDestinationMissing = true }, token).ConfigureAwait(false);
             }
             (Names as MemoryNamespaceMethods)?.MoveFolders(container.Id, sourcePath, targetPath);
+        }
+
+        private async Task<bool> RemoveNameAsync(Container container, FsEntry entry, CancellationToken token)
+        {
+            if (!await Names.UnlinkNameAsync(container.Id, entry.Path, token).ConfigureAwait(false))
+                return await _Deletes.DeleteAsync(container.Name, entry.Path, token).ConfigureAwait(false);
+            // FP4.4: one name of an object with others went; the key is gone for every protocol, so it is announced.
+            Extent? row = entry.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false) : null;
+            _Writes.AnnounceName(ObjectEventTypeEnum.Deleted, container, entry.Path, row);
+            return true;
         }
 
         // POSIX: creating, linking, removing, or renaming a name changes its folder's mtime and ctime, which NFS and SMB clients

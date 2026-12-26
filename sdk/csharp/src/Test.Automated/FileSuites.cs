@@ -52,6 +52,8 @@ namespace PepperX.Sdk.Test.Automated
                 Unit("CreateDirectories", "CreateDirectories creates with Path and CreateParents, not exclusive, and reads the folder", CreateDirectoriesAsync),
                 Unit("RemoveEntry", "RemoveEntry sends name and expectKind, is true on 204, false on 404, and throws IsADirectory and NotEmpty", RemoveEntryAsync),
                 Unit("Rename", "Rename and RenamePath post the body, map the result, and throw RenameCycle and ShareModeConflict", RenameAsync),
+                Unit("Delete", "DeleteFiles, ReadFileDelete, CancelFileDelete, and WaitForFileDelete send their requests and map the status", DeleteAsync),
+                Unit("Zip", "OpenZip posts the entries and returns the body as a stream; a missing entry throws", ZipAsync),
                 Unit("Link", "Link posts the body, reads 201, and throws TooManyLinks", LinkAsync),
                 Unit("ReadFile", "ReadFile sends offset and count and reads the bytes, eof, ETag, and change counter; null on 404", ReadFileAsync),
                 Unit("OpenFile", "OpenFile returns a seekable read-only stream that reads by range", OpenFileAsync),
@@ -62,7 +64,7 @@ namespace PepperX.Sdk.Test.Automated
                 Unit("ReadByPath", "ReadFileByPath resolves following links, reads, and is null when the path is missing", ReadByPathAsync),
                 Unit("ErrorCodes", "Every fixture error is classified as itself and throws its own exception", ErrorCodesAsync),
                 Unit("ErrorContext", "StaleObject carries ObjectId and LockConflict carries Holder, tolerating a missing Context", ErrorContextAsync),
-                Unit("Websocket", "The eleven WebSocket operations send their bodies and read their results", WebsocketAsync),
+                Unit("Websocket", "The fourteen WebSocket operations send their bodies and read their results", WebsocketAsync),
                 Unit("WebsocketMissing", "WebSocket reads are null and removes false on 404; errors throw typed exceptions", WebsocketMissingAsync),
                 Unit("SnapshotFiles", "Snapshots of a folder, and entries, pages, and bytes of a snapshot by path or NodeId; null on 404", SnapshotFilesAsync)
             });
@@ -457,6 +459,62 @@ namespace PepperX.Sdk.Test.Automated
             {
                 await ExpectAsync<ShareModeConflictException>(() => client.RenamePathAsync("shop", "reports", "archive"), "share mode").ConfigureAwait(false);
             }
+        }
+
+        private static async Task DeleteAsync()
+        {
+            const string job = "job_mz1m2b3c_Hq7Wn4KxR2d";
+            JsonObject running = _Fixture["deleteStatus"]!.DeepClone().AsObject();
+            running["State"] = "Running";
+            running["CompletedUtc"] = null;
+            ByteExchangeHandler handler = Always(202, running.ToJsonString());
+            using (PepperXRestClient client = FakeRest(handler))
+            {
+                FileDeleteStatus started = await client.DeleteFilesAsync("shop", new[] { new FileEntryReference("reports/2025", FileKindEnum.Directory), new FileEntryReference { ParentId = 9, NameBase64 = "Y2Fm6Q==" } }).ConfigureAwait(false);
+                SdkSuites.AssertEqual("POST " + Fs + "/delete", handler.Lines[0], "request line");
+                JsonArray entries = BodyJson(handler, 0)!["Entries"]!.AsArray();
+                SdkSuites.AssertEqual("{\"Path\":\"reports/2025\",\"ExpectKind\":\"Directory\"}", entries[0]!.ToJsonString(), "by path");
+                SdkSuites.AssertEqual("{\"ParentId\":9,\"NameBase64\":\"Y2Fm6Q==\"}", entries[1]!.ToJsonString().Replace("\\u002B", "+", StringComparison.Ordinal), "by folder and name");
+                SdkSuites.AssertEqual(JobStateEnum.Running, started.State, "State");
+                SdkSuites.Assert(started.CompletedUtc == null, "goes on");
+                await ExpectAsync<TimeoutException>(() => client.WaitForFileDeleteAsync("shop", job, TimeSpan.Zero), "not ended in time").ConfigureAwait(false);
+            }
+
+            handler = Always(200, Sample("deleteStatus"));
+            using (PepperXRestClient client = FakeRest(handler))
+            {
+                FileDeleteStatus ended = await client.WaitForFileDeleteAsync("shop", job).ConfigureAwait(false);
+                await client.CancelFileDeleteAsync("shop", job).ConfigureAwait(false);
+                SdkSuites.AssertEqual("GET " + Fs + "/delete/" + job, handler.Lines[0], "read");
+                SdkSuites.AssertEqual("DELETE " + Fs + "/delete/" + job, handler.Lines[1], "cancel");
+                SdkSuites.AssertEqual(job, ended.JobId, "JobId");
+                SdkSuites.AssertEqual(JobStateEnum.Completed, ended.State, "State");
+                SdkSuites.AssertEqual(18500L, ended.Deleted, "Deleted");
+                SdkSuites.AssertEqual(2L, ended.Failed, "Failed");
+                SdkSuites.AssertEqual(ApiErrorEnum.ShareModeConflict, ended.Failures[0].Error, "Failures");
+                SdkSuites.AssertEqual("cmVwb3J0cy9jYWbp", ended.Failures[1].PathBase64, "a path that is not text");
+            }
+
+            using (PepperXRestClient client = FakeRest(Always(404, Error("StaleObject"))))
+            {
+                SdkSuites.Assert(await client.ReadFileDeleteAsync("shop", job).ConfigureAwait(false) == null, "null when there is none");
+                await ExpectAsync<PepperXException>(() => client.WaitForFileDeleteAsync("shop", job), "waiting for none").ConfigureAwait(false);
+            }
+        }
+
+        private static async Task ZipAsync()
+        {
+            ByteExchangeHandler handler = Always(200, "PK");
+            using (PepperXRestClient client = FakeRest(handler))
+            {
+                using (Stream zip = await client.OpenZipAsync("shop", new[] { new FileEntryReference(String.Empty) }).ConfigureAwait(false))
+                using (StreamReader reader = new StreamReader(zip)) SdkSuites.AssertEqual("PK", await reader.ReadToEndAsync().ConfigureAwait(false), "the body");
+                SdkSuites.AssertEqual("POST " + Fs + "/zip", handler.Lines[0], "request line");
+                SdkSuites.AssertEqual("{\"Entries\":[{\"Path\":\"\"}]}", BodyJson(handler, 0)!.ToJsonString(), "the whole container");
+            }
+
+            using (PepperXRestClient client = FakeRest(Always(404, Error("StaleObject"))))
+                await ExpectAsync<StaleObjectException>(() => client.OpenZipAsync("shop", new[] { new FileEntryReference("gone") }), "missing").ConfigureAwait(false);
         }
 
         private static async Task LinkAsync()
@@ -931,6 +989,9 @@ namespace PepperX.Sdk.Test.Automated
                 case "FileLink": return WsOk(request, _Fixture["fileEntryLastPage"]!["Objects"]![0]);
                 case "FileEntryDelete": return WsOk(request, null);
                 case "FileRename": return WsOk(request, _Fixture["renameResult"]);
+                case "FileDelete":
+                case "FileDeleteRead":
+                case "FileDeleteCancel": return WsOk(request, _Fixture["deleteStatus"]);
                 case "FileDataRead":
                     return WsOk(request, new JsonObject
                     {
@@ -1007,6 +1068,14 @@ namespace PepperX.Sdk.Test.Automated
                 FileCommitResponse committed = await client.CommitFileAsync("shop", 4182).ConfigureAwait(false);
                 SdkSuites.AssertEqual(45L, committed.ChangeCounter, "committed");
                 CheckEnvelope(sent[10], "FileCommit", new JsonObject { ["ObjectId"] = 4182 });
+
+                FileDeleteStatus deleted = await client.DeleteFilesAsync("shop", new[] { new FileEntryReference("reports/2025") }).ConfigureAwait(false);
+                SdkSuites.AssertEqual(18500L, deleted.Deleted, "deleted");
+                SdkSuites.AssertEqual("reports/2025", sent[11]["Body"]!["Entries"]![0]!["Path"]!.GetValue<string>(), "the path");
+                await client.WaitForFileDeleteAsync("shop", deleted.JobId).ConfigureAwait(false);
+                CheckEnvelope(sent[12], "FileDeleteRead", new JsonObject { ["JobId"] = deleted.JobId });
+                await client.CancelFileDeleteAsync("shop", deleted.JobId).ConfigureAwait(false);
+                CheckEnvelope(sent[13], "FileDeleteCancel", new JsonObject { ["JobId"] = deleted.JobId });
 
                 SdkSuites.Assert(sent[0]["DataBase64"] == null, "no DataBase64 on other operations");
                 SdkSuites.Assert(sent[0]["Key"] == null, "no Key on file operations");
@@ -1168,6 +1237,19 @@ namespace PepperX.Sdk.Test.Automated
                     SdkSuites.AssertEqual(ApiErrorEnum.NotEmpty, notEmpty.ErrorType, "NotEmpty");
                     SdkSuites.Assert(await client.RemoveEntryAsync(container, folder.ObjectId, "n0", FileKindEnum.File, token).ConfigureAwait(false), "removed");
                     SdkSuites.Assert(!await client.RemoveEntryAsync(container, folder.ObjectId, "n0", null, token).ConfigureAwait(false), "false when gone");
+
+                    using (Stream body = await client.OpenZipAsync(container, new[] { new FileEntryReference("notes") }, token).ConfigureAwait(false))
+                    using (MemoryStream zip = new MemoryStream())
+                    {
+                        await body.CopyToAsync(zip, token).ConfigureAwait(false);
+                        using (System.IO.Compression.ZipArchive archive = new System.IO.Compression.ZipArchive(zip))
+                            SdkSuites.AssertEqual("notes/|notes/a.txt", String.Join("|", archive.Entries.Select(e => e.FullName)), "a folder as an archive");
+                    }
+                    FileDeleteStatus deleted = await client.DeleteFilesAsync(container, new[] { new FileEntryReference("archive"), new FileEntryReference("none") }, token).ConfigureAwait(false);
+                    deleted = await client.WaitForFileDeleteAsync(container, deleted.JobId, TimeSpan.FromMinutes(1), null, null, token).ConfigureAwait(false);
+                    SdkSuites.AssertEqual(JobStateEnum.Completed, deleted.State, "a delete that has ended");
+                    SdkSuites.AssertEqual(ApiErrorEnum.NotFound, deleted.Failures[0].Error, "what was not there");
+                    SdkSuites.Assert(await client.ResolvePathAsync(container, "archive", false, token).ConfigureAwait(false) == null, "a folder with everything in it");
                 }
                 finally
                 {

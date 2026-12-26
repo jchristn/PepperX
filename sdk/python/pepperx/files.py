@@ -8,10 +8,13 @@ container's root folder. Resolve a path to an ID with :meth:`FileMethods.resolve
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import inspect
 import io
 import os
-from collections.abc import AsyncIterator, Iterator, Mapping
+import time
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Union
 from urllib.parse import quote
@@ -23,9 +26,11 @@ from .models import (
     EnumerationResult,
     FileAttributesUpdate,
     FileCommitResponse,
+    FileDeleteStatus,
     FileEntry,
     FileEntryCreateRequest,
     FileEntryQuery,
+    FileEntryReference,
     FileKind,
     FileLinkRequest,
     FileObject,
@@ -34,6 +39,7 @@ from .models import (
     FileRenameResult,
     FileResolution,
     FileWriteResult,
+    StorageJobState,
 )
 from .storage import _page
 
@@ -192,6 +198,67 @@ def _rename(container: str, request: FileRenameRequest) -> _FileRequest:
 def _link(container: str, request: FileLinkRequest) -> _FileRequest:
     body = request.to_wire()
     return _FileRequest("POST", _fs(container, "/link"), "FileLink", container, dict(body), body=body)
+
+
+def entries_body(entries: Iterable[KeyLike | FileEntryReference]) -> dict[str, Any]:
+    """The body of a delete or a zip archive; a plain str or bytes is a path."""
+    if isinstance(entries, (str, bytes, bytearray, FileEntryReference)):
+        raise TypeError("entries is a list of paths or FileEntryReference objects, not one of them.")
+    return {
+        "Entries": [
+            (entry if isinstance(entry, FileEntryReference) else FileEntryReference(path=entry)).to_wire()
+            for entry in entries
+        ]
+    }
+
+
+def zip_path(container: str) -> str:
+    """The route of a zip archive."""
+    return _fs(container, "/zip")
+
+
+def _delete_files(container: str, entries: Iterable[KeyLike | FileEntryReference]) -> _FileRequest:
+    body = entries_body(entries)
+    return _FileRequest("POST", _fs(container, "/delete"), "FileDelete", container, dict(body), body=body)
+
+
+def _file_delete(method: str, operation: str, container: str, job_id: str) -> _FileRequest:
+    if not job_id:
+        raise ValueError("job_id is required.")
+    return _FileRequest(
+        method, _fs(container, "/delete/" + quote(job_id, safe="")), operation, container, {"JobId": job_id}
+    )
+
+
+class _DeleteWait:
+    """When to read a delete again, and when to give up."""
+
+    def __init__(self, job_id: str, timeout: float | None, poll_interval: float) -> None:
+        if poll_interval <= 0:
+            raise ValueError("poll_interval must be positive.")
+        if timeout is not None and timeout < 0:
+            raise ValueError("timeout must not be negative.")
+        self._job_id = job_id
+        self._timeout = timeout
+        self._interval = poll_interval
+        self._deadline = None if timeout is None else time.monotonic() + timeout
+
+    def found(self, status: FileDeleteStatus | None) -> FileDeleteStatus:
+        """The status, or the not-found error."""
+        if status is None:
+            raise create_error(ApiError.NOT_FOUND, 404, f"The container has no delete '{self._job_id}'.")
+        return status
+
+    def delay(self, status: FileDeleteStatus) -> float | None:
+        """Seconds until the next read, None when the delete has ended, or :class:`TimeoutError`."""
+        if status.state not in (StorageJobState.QUEUED, StorageJobState.RUNNING):
+            return None
+        if self._deadline is None:
+            return self._interval
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"Delete '{self._job_id}' has not ended after {self._timeout} s. It goes on.")
+        return min(self._interval, left)
 
 
 def _read_data(container: str, object_id: ObjectRef, offset: int, count: int | None) -> _FileRequest:
@@ -542,6 +609,47 @@ class FileMethods:
             container, FileRenameRequest(source_path=source_path, target_path=target_path, replace=replace)
         )
 
+    def delete_files(self, container: str, entries: Iterable[KeyLike | FileEntryReference]) -> FileDeleteStatus:
+        """Delete files, links, and folders with everything in them (``POST .../fs/delete``): 1 to 1000 paths, or
+        :class:`~pepperx.FileEntryReference` objects. The delete goes on in the server by itself. The answer comes when
+        it has ended, or after 2 seconds with ``state`` ``QUEUED`` or ``RUNNING``: then use
+        :meth:`wait_for_file_delete`. A name that cannot be deleted is left and listed in ``failures``, and everything
+        else goes. A malformed entry raises :class:`~pepperx.PepperXError` and nothing is deleted."""
+        return FileDeleteStatus.from_wire(self._must(_delete_files(container, entries)).payload)
+
+    def read_file_delete(self, container: str, job_id: str) -> FileDeleteStatus | None:
+        """How far a delete is (``GET .../fs/delete/{jobId}``), or None when the container has no such delete."""
+        response = self._file(_file_delete("GET", "FileDeleteRead", container, job_id), missing=True)
+        return None if response is None else FileDeleteStatus.from_wire(response.payload)
+
+    def cancel_file_delete(self, container: str, job_id: str) -> FileDeleteStatus:
+        """Stop a delete (``DELETE .../fs/delete/{jobId}``), within about a second. What is deleted stays deleted, and
+        the rest stays. One that has ended is returned as it is."""
+        request = _file_delete("DELETE", "FileDeleteCancel", container, job_id)
+        return FileDeleteStatus.from_wire(self._must(request).payload)
+
+    def wait_for_file_delete(
+        self,
+        container: str,
+        job_id: str,
+        timeout: float | None = None,
+        poll_interval: float = 1.0,
+        on_progress: Callable[[FileDeleteStatus], Any] | None = None,
+    ) -> FileDeleteStatus:
+        """Read a delete until it has ended: ``COMPLETED``, ``CANCELLED``, or ``FAILED``; check ``state`` and
+        ``failed``. Times are in seconds; without ``timeout`` it waits as long as it takes. ``on_progress`` is called
+        with the status after every read. Raises :class:`TimeoutError` when the delete has not ended in time (it goes
+        on), and :class:`~pepperx.PepperXError` with status 404 when the container has no such delete."""
+        wait = _DeleteWait(job_id, timeout, poll_interval)
+        while True:
+            status = wait.found(self.read_file_delete(container, job_id))
+            if on_progress is not None:
+                on_progress(status)
+            delay = wait.delay(status)
+            if delay is None:
+                return status
+            time.sleep(delay)
+
     def link(self, container: str, request: FileLinkRequest) -> FileEntry:
         """Give a file another name (``POST .../fs/link``) and return the new entry."""
         return FileEntry.from_wire(self._must(_link(container, request)).payload)
@@ -690,6 +798,42 @@ class AsyncFileMethods:
         return await self.rename(
             container, FileRenameRequest(source_path=source_path, target_path=target_path, replace=replace)
         )
+
+    async def delete_files(self, container: str, entries: Iterable[KeyLike | FileEntryReference]) -> FileDeleteStatus:
+        """Delete files, links, and folders with everything in them; as :meth:`FileMethods.delete_files`."""
+        return FileDeleteStatus.from_wire((await self._must(_delete_files(container, entries))).payload)
+
+    async def read_file_delete(self, container: str, job_id: str) -> FileDeleteStatus | None:
+        """How far a delete is, or None when the container has no such delete."""
+        response = await self._file(_file_delete("GET", "FileDeleteRead", container, job_id), missing=True)
+        return None if response is None else FileDeleteStatus.from_wire(response.payload)
+
+    async def cancel_file_delete(self, container: str, job_id: str) -> FileDeleteStatus:
+        """Stop a delete; what is deleted stays deleted."""
+        request = _file_delete("DELETE", "FileDeleteCancel", container, job_id)
+        return FileDeleteStatus.from_wire((await self._must(request)).payload)
+
+    async def wait_for_file_delete(
+        self,
+        container: str,
+        job_id: str,
+        timeout: float | None = None,
+        poll_interval: float = 1.0,
+        on_progress: Callable[[FileDeleteStatus], Any] | None = None,
+    ) -> FileDeleteStatus:
+        """Read a delete until it has ended; as :meth:`FileMethods.wait_for_file_delete`. ``on_progress`` is awaited
+        when it returns an awaitable."""
+        wait = _DeleteWait(job_id, timeout, poll_interval)
+        while True:
+            status = wait.found(await self.read_file_delete(container, job_id))
+            if on_progress is not None:
+                reported = on_progress(status)
+                if inspect.isawaitable(reported):
+                    await reported
+            delay = wait.delay(status)
+            if delay is None:
+                return status
+            await asyncio.sleep(delay)
 
     async def link(self, container: str, request: FileLinkRequest) -> FileEntry:
         """Give a file another name and return the new entry."""
