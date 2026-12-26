@@ -52,14 +52,17 @@ COPY --from=build /publish ./
 # PostgreSQL and console logging, so it needs neither.
 RUN mkdir -p /app/data /app/logs
 
-# Run unprivileged. Nothing Warden does needs root: every listener port is above 1024.
+# Run unprivileged. Nothing Warden does needs root. The ports below 1024 (SMB's 445 and rpcbind's 111, both off
+# by default) can be bound in a container because Docker sets net.ipv4.ip_unprivileged_port_start to 0; elsewhere,
+# move the ports or grant the right.
 RUN addgroup -S warden && adduser -S warden -G warden && chown -R warden:warden /app
 USER warden
 
 # Management API (9000); data planes: REST (8000), S3 (8001), WebSockets (8002), MCP over HTTP (8003),
-# MCP over TCP (8004), RESP (6379). Ports come from the settings file; these are the defaults, and
-# EXPOSE is documentation rather than enforcement.
-EXPOSE 9000 8000 8001 8002 8003 8004 6379
+# MCP over TCP (8004), RESP (6379); and, off by default, NFS (2049), its v3 services MOUNT (20048), NLM (32803),
+# and rpcbind (111), and SMB (445). Ports come from the settings file; these are the defaults, and EXPOSE is
+# documentation rather than enforcement.
+EXPOSE 9000 8000 8001 8002 8003 8004 6379 2049 20048 32803 111 445
 
 # Liveness: the process is up and its database is reachable. Compose checks readiness instead.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

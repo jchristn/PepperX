@@ -5,7 +5,7 @@ sit behind something that decides who may call it. Without that something, anyon
 `FLUSHALL`, delete a container, or read the controller's raw settings.
 
 PepperX.Warden is that something. It is a separate .NET server that takes over every port a PepperX deployment
-exposes (REST, S3, WebSockets, MCP over HTTP, MCP over TCP, and RESP), embeds Switchboard to relay traffic to the
+exposes (REST, S3, WebSockets, MCP over HTTP, MCP over TCP, and RESP, and since 0.7.0 NFS and SMB when turned on), embeds Switchboard to relay traffic to the
 controllers, and puts authentication, tenant resolution, role-based access control, name rewriting, and accounting in
 the middle of every call. The design gives each tenant its own container namespace, so two tenants can each own a
 container called `images` and never see each other's data.
@@ -60,6 +60,7 @@ Warden is optional. PepperX alone, and PepperX behind a vanilla Switchboard (`do
 | RESP data plane (W12) | Built: see [Through Warden](RESP_API.md#through-warden) in `RESP_API.md` |
 | MCP over HTTP data plane (W10) | Built: see [Through Warden](MCP_API.md#through-warden) in `MCP_API.md`. A session's controller is shared between replicas through the shared state store (W10.5), and replies the controller streams are rewritten event by event |
 | MCP over TCP data plane (W13) | Built: see [MCP over TCP through Warden](MCP_API.md#mcp-over-tcp-through-warden) in `MCP_API.md` |
+| Files over NFS and SMB | Off by default: see [`FILES.md`](FILES.md#through-warden) for both |
 | NFS data plane (FP9) | Built with client certificates, off by default: see [`WARDEN_NFS.md`](WARDEN_NFS.md). Kerberos tickets wait for OpenNFS 0.4.0 |
 | SMB data plane (FP10) | Built with access keys and SMB passwords, off by default: see [`WARDEN_SMB.md`](WARDEN_SMB.md). Kerberos waits for OpenCIFS 0.4.0 |
 | Management API: accounts, administrators, tenants (with delete and nuke), users (with the admin flags and user nuke), credentials, sessions, roles, permissions, assignments, audit, request history, the container registry, settings, and restart (W15) | Built: see [`WARDEN_REST_API.md`](WARDEN_REST_API.md) |
@@ -88,11 +89,12 @@ replicas behind it, and two or more PepperX controllers behind those:
                       clients, browsers, operators
                                   │
    8000 REST  8001 S3  8002 WS  8003 MCP  8004 MCP/TCP  6379 RESP
+   2049 NFS (20048, 32803, 111 for v3)  445 SMB   (off by default)
    9000 Warden management   3000 Warden dashboard   3001 Grafana   3002 edge UI
                                   │
                       ┌───────────┴───────────┐
                       │    edge (Switchboard) │  vanilla image: L7 pass-through for HTTP,
-                      │                       │  L4 with PROXY v2 for RESP and MCP/TCP
+                      │                       │  L4 with PROXY v2 for RESP, MCP/TCP, NFS
                       └───────────┬───────────┘
                    ┌──────────────┴──────────────┐
              warden-1                       warden-2         PepperX.Warden (embeds Switchboard):
@@ -110,8 +112,8 @@ services, ports, and default credentials.
 
 | Component | Role |
 |---|---|
-| **Edge Switchboard** | The standalone Switchboard image and the only container that publishes ports. HTTP is passed through to the `warden` service, health-checked at `/v1.0/api/ready`. RESP and MCP over TCP are passed through at layer 4 with a PROXY protocol v2 header, so Warden learns the client's address. Configured in `docker/warden/edge/sb.json`. |
-| **Warden replica** | One `PepperX.Warden` process. It runs a Watson server for the management API (port 9000) and one embedded `SwitchboardDaemon` for the six data-plane listeners. Replicas are interchangeable: anything they must agree on lives in the Warden database or the shared state container. |
+| **Edge Switchboard** | The standalone Switchboard image and the only container that publishes ports. HTTP is passed through to the `warden` service, health-checked at `/v1.0/api/ready`. RESP and MCP over TCP are passed through at layer 4 with a PROXY protocol v2 header, so Warden learns the client's address; so is NFS, and SMB without the header. Configured in `docker/warden/edge/sb.json`. |
+| **Warden replica** | One `PepperX.Warden` process. It runs a Watson server for the management API (port 9000) and one embedded `SwitchboardDaemon` for the six data-plane listeners, and serves NFS and SMB itself when they are turned on. Replicas are interchangeable: anything they must agree on lives in the Warden database or the shared state container. |
 | **PepperX controllers** | Ordinary PepperX controllers in Durable mode. In the Warden stack they publish no port (decision D12), so the only way in is through Warden. A controller that is reachable directly is exactly as open as it is without Warden. |
 | **Warden database** | Warden's own database, separate from PepperX's: identity, sessions, signed-request nonces, roles and grants, audit records, request history, leases, and the authorization version counters. SQLite by default; MySQL, PostgreSQL, and SQL Server are supported. Every replica must point at the same server database. |
 | **`wx-system-state`** | A reserved PepperX container that holds hot shared state: rate-limit counters and the authorization change channel. Warden reaches it directly over RESP, not through its own data plane. |
@@ -122,7 +124,10 @@ for each listed controller; see [A static controller list](#a-static-controller-
 (`GET /v1.0/api/health` every `Backend.HealthCheckIntervalMs`); the other five take their health from it, so a controller
 leaves and rejoins every surface together. Only that health check takes a controller out of rotation: a controller that passes it but fails
 requests keeps receiving traffic until you [drain](#draining-a-controller) it. Switchboard's own management API, request history, and analytics are
-turned off, and its configuration lives in an in-memory store, so Warden needs no second database for it. Warden
+turned off, and its configuration lives in an in-memory store, so Warden needs no second database for it. HTTP requests are balanced
+round robin. RESP and MCP over TCP connections go to the controller with the fewest open ones (since 0.7.0; before, round robin). NFS and SMB do not
+pass through the embedded Switchboard: a replica sends its NFS calls to one controller, and its SMB calls to one, until that one cannot be reached
+([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#behind-warden)). Warden
 sends a PROXY v2 header to the controllers' RESP and MCP over TCP ports when `Backend.ProxyProtocol` is true (the default),
 so a controller that accepts the header records the real client address rather than Warden's
 ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)).
@@ -1482,6 +1487,7 @@ and use any data port: REST, S3, WebSockets, MCP over HTTP, RESP, or MCP over TC
 ## See also
 
 - [`WARDEN_REST_API.md`](WARDEN_REST_API.md): every management route, with examples
+- [`FILES.md`](FILES.md): files over NFS and SMB, with and without Warden
 - [`WARDEN_NFS.md`](WARDEN_NFS.md): NFS through Warden
 - [`WARDEN_SMB.md`](WARDEN_SMB.md): SMB through Warden
 - [`archive/WARDEN_PLAN.md`](../archive/WARDEN_PLAN.md): decisions D1 to D18, every work item, and the progress logs

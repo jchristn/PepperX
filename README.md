@@ -57,7 +57,7 @@ holds whatever else your application needs, without a schema change.
 
 Objects live in containers, which map one-to-one onto S3 buckets and onto RESP databases. The same
 data is reachable over five protocols at once, against one namespace: every protocol sees the same
-copy, so there is nothing to synchronize.
+copy, so there is nothing to synchronize. NFS and SMB can be turned on as well, and show each container as a folder tree.
 
 | Protocol | Port | Use it for |
 |---|---|---|
@@ -66,6 +66,7 @@ copy, so there is nothing to synchronize.
 | [**Redis RESP**](docs/RESP_API.md) | 6379 | Code that already speaks Redis: strings, every core and Redis 8 data type, the Query Engine, transactions, Lua scripts and functions, pub/sub, keyspace notifications, and blocking commands. |
 | [**WebSockets**](docs/WEBSOCKETS_API.md) | 8002 | REST-equivalent operations over one long-lived connection, plus change notifications, for services doing high request volume without per-call HTTP overhead. |
 | [**MCP**](docs/MCP_API.md) | 8003 (HTTP), 8004 (TCP) | Tool access for LLM agents: store, read, search, and run data-type commands as discoverable tool calls, each with a full JSON Schema. |
+| [**NFS** and **SMB**](docs/FILES.md) | 2049, 445 | Mounting containers as network drives on Linux, macOS, and Windows. From 0.7.0, off by default. |
 
 ### Two modes
 
@@ -261,7 +262,7 @@ the loss of a storage node loses no data while the protection policy is met.
 
 ```mermaid
 flowchart TB
-    clients["Clients: REST, S3, RESP, WebSockets, MCP"]
+    clients["Clients: REST, S3, RESP, WebSockets, MCP,<br/>and NFS and SMB when turned on"]
     lb["Load balancer (Switchboard)"]
     c1["controller 1"]
     c2["controller N"]
@@ -287,7 +288,7 @@ flowchart TB
 - **Memory** is one controller that keeps everything in RAM, without PostgreSQL.
 
 PepperX.Warden can stand in front of each. [Architecture](docs/ARCHITECTURE.md) has a diagram of every shape with its ports and volumes, and of how
-container snapshots are captured, cloned, rolled back, and rebuilt, and [Storage](docs/STORAGE.md) explains copies, erasure coding, and repair.
+files are stored and locked and container snapshots are captured, cloned, rolled back, and rebuilt, and [Storage](docs/STORAGE.md) explains copies, erasure coding, and repair.
 
 ---
 
@@ -387,7 +388,7 @@ access control and business logic. PepperX.Warden is that layer, built in this r
 | **Query Engine** | `FT.CREATE`, `FT.SEARCH`, `FT.AGGREGATE`, and the rest of `FT.*` over hashes and JSON documents: text, tag, numeric, geo, and vector fields. The index is updated in the same atomic step as the write that changes a key, on every protocol. See [SEARCH.md](docs/SEARCH.md). |
 | **Server features** | `MULTI`/`EXEC`/`WATCH` transactions, pub/sub, keyspace notifications (also fired by REST, S3, WebSocket, and MCP writes, expiry, and eviction), and blocking commands. In Durable mode all four work across controllers. |
 | **Lua scripts and functions** | `EVAL`, `EVALSHA`, `SCRIPT`, `FCALL`, and `FUNCTION` as in Redis 8.12, in both modes, with limits for time and memory. BullMQ, Redisson, asynq, Sidekiq, redis-py's locks, and node-redlock are tested against it. In Durable mode a script is atomic across controllers, and one that is stopped is undone. On by default over RESP, off over REST, WebSockets, and MCP. See [SCRIPTING.md](docs/SCRIPTING.md). |
-| **Binary-safe keys** | A key is a byte string, as in Redis: keys that are not valid UTF-8 and the empty key work over RESP and the command interface in both modes, and the JSON protocols carry such keys as `KeyBase64`. See [RESP_API.md](docs/RESP_API.md#keys-and-values). |
+| **Binary-safe keys** | A key is a byte string, as in Redis: keys that are not valid UTF-8 work over RESP and the command interface in both modes, and the JSON protocols carry such keys as `KeyBase64`. See [RESP_API.md](docs/RESP_API.md#keys-and-values). |
 | **JSON on every protocol** | REST, S3, WebSockets, and MCP read any structured value as a JSON envelope and write one by sending the same envelope. REST, WebSockets, and MCP also run single commands and atomic transactions through a command interface. |
 | **Memory mode** | One controller, everything in memory, with `Storage.Memory.MaxMemoryBytes` and Redis's eviction policies (`noeviction`, `allkeys-lru`, `allkeys-lfu`, `allkeys-random`, `volatile-lru`, `volatile-lfu`, `volatile-random`, `volatile-ttl`), changeable without a restart. |
 | **Object versioning** | Per container and off by default: an overwrite, or any command that changes a hash, list, or other structured value, keeps the previous value as a noncurrent version, and a delete leaves a delete marker, so anything can be read back or restored by version ID. It follows Amazon S3's model on S3 (the AWS CLI's version commands and `ListObjectVersions` work unchanged) and applies on every other protocol too, with retention rules, also settable as S3 lifecycle rules, to bound the history. See [VERSIONING.md](docs/VERSIONING.md). |
@@ -406,7 +407,8 @@ access control and business logic. PepperX.Warden is that layer, built in this r
 | **Integrity** | SHA-256 and MD5 on every string payload. On S3, `Content-MD5` and the flexible checksums (CRC32, CRC32C, CRC64NVME, SHA-1, SHA-256, whole-object and multipart) are verified as the body streams, stored, and returned for SDKs to validate; a mismatch stores nothing. A write without one gets CRC64NVME, as on Amazon S3 (`S3.DefaultChecksumAlgorithm`). With `S3.AllowAnonymous` false a controller also verifies chunk and trailer signatures. See [S3_API.md](docs/S3_API.md#flexible-checksums). |
 | **Observability** | OpenTelemetry metrics, traces, and logs with provisioned Grafana dashboards, including Memory and Data Types dashboards. See [TELEMETRY.md](docs/TELEMETRY.md). Every request is also captured with timing, headers, and bodies. |
 | **Analytics** | Built in, with no telemetry stack needed: request counts, errors, throughput, and latency split into time to first byte and total (p50 to p99.9) for every protocol and operation, plus connections, multipart uploads, capacity, slow requests, and top keys, from the last hour to the last 90 days, optionally narrowed to a list of containers. Merged across controllers in Durable mode, bounded in memory in Memory mode. See [ANALYTICS.md](docs/ANALYTICS.md). |
-| **NFS** | Off by default: export a container's folder to the clients in a list of networks and mount it with NFS v3, v4.0, v4.1, or v4.2. A file written over NFS is an object over S3 and REST once committed or closed, and S3 writes show up over NFS at once. POSIX mode bits from AUTH_SYS, root squash, read-only exports, and locks that conflict across every node of a cluster, with grace and reclaim when a node fails. See [NFS.md](docs/NFS.md). |
+| **NFS** | Off by default: export a container's folder to the clients in a list of networks and mount it with NFS v3, v4.0, v4.1, or v4.2. A file written over NFS is an object over S3 and REST once committed or closed, and S3 writes show up over NFS at once. POSIX mode bits from AUTH_SYS, root squash, read-only exports, and locks that conflict across every node of a cluster, with grace and reclaim when a node fails. See [FILES.md](docs/FILES.md) and [NFS.md](docs/NFS.md). |
+| **SMB** | Off by default: share a container with Windows, macOS, and Linux clients over SMB 2.0.2 to 3.1.1, with accounts, signing, and encryption on SMB 3. Locks and share modes hold across controllers and against NFS clients. See [FILES.md](docs/FILES.md) and [SMB.md](docs/SMB.md). |
 | **Admin dashboard** | React console in six languages (English, Spanish, French, German, Chinese, Japanese), with light and dark themes, a viewer and editor for every data type, a command console, a Query Engine view, backups, and multi-select delete on every table. |
 | **PepperX.Warden** | Optional: multi-tenant authentication, role-based access control, audit, and its own dashboard in front of the controllers, on every protocol. See [PepperX.Warden](#pepperxwarden). |
 
@@ -761,6 +763,7 @@ through: an unknown REST route is a `404`, an S3 operation PepperX does not impl
 | What | State |
 |---|---|
 | All six data planes (REST, S3, WebSockets, MCP over HTTP, MCP over TCP, RESP), authentication, RBAC, audit, request history | Built; the suites run with Warden's database on SQLite, PostgreSQL, MySQL, and SQL Server |
+| NFS and SMB for tenants ([FILES.md](docs/FILES.md#through-warden)) | Built, off by default. Kerberos is not available yet |
 | Management API, OpenAPI, controller status and drain, rolling restarts, listener TLS | Built |
 | Warden dashboard (`dashboard/warden`) | Built |
 | Docker stack, factory reset and seed data, `smoke.py --warden` with breach checks | Built |
@@ -800,7 +803,9 @@ private network behind a service that does its own access control.
   upload are checked as it arrives.
 - **RESP has no password.** It behaves like Redis's `default` user with `nopass`: `AUTH default <anything>` succeeds,
   `AUTH <password>` alone gets Redis's "no password configured" error, and any other user gets `WRONGPASS`.
-- **TLS** is not terminated by a controller: every listener is plain text, and a controller has no certificate setting (`Ssl` true is refused at startup). Terminate TLS at a load balancer or at Warden's edge.
+- **TLS** is not terminated by a controller: every HTTP, RESP, and MCP listener is plain text (`Ssl` true is refused at startup). Terminate TLS at a load balancer or at Warden's edge.
+- **NFS trusts its clients.** An export admits clients by network address and believes the user IDs they send. SMB has accounts. Both are off by
+  default ([FILES.md](docs/FILES.md#security)). TLS for NFS is the one certificate a controller can have (`Nfs.Tls`).
 - **Storage nodes answer only requests signed with the cluster key.** Change the key that the Docker stack comes with, and let only controllers
   reach their port, 8010. Who has the key can read and delete everything ([threat model](docs/STORAGE.md#threat-model)).
 - **Do not publish a controller's ports to the internet** or to any network you do not trust. Bind them to a private
@@ -836,6 +841,7 @@ See [WARDEN.md](docs/WARDEN.md#authentication) and [Operations: Security](docs/O
 | | |
 |---|---|
 | [REST API](docs/REST_API.md) | The complete surface |
+| [Files](docs/FILES.md) | Files over NFS and SMB: the model, turning them on, what each protocol sees, limits, clients, security. Start here |
 | [Filesystem API](docs/FILESYSTEM_API.md) | A container as folders, files and symlinks over REST, WebSockets, MCP and the SDKs |
 | [NFS](docs/NFS.md) | Containers over NFS v3, v4.0, v4.1 and v4.2: exports, mounting, squash, mode bits, locks across nodes, settings |
 | [SMB](docs/SMB.md) | Containers as SMB shares for Windows, macOS and Linux clients: shares, accounts, durability, and several controllers |
