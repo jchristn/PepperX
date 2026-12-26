@@ -523,6 +523,9 @@ All notable changes to PepperX are documented here. The format follows
   this version still restore one name of each file. A file renamed before a manifest checkpoint, a file whose old name another file
   took, and files that swapped names now come back under their own names too, and segments written after a rebuild are numbered above
   the older ones, so a second rebuild reads them in order.
+- **A rebuild lost or misnamed a value that a backup restore had put back in place** (FP4.10). Such a value shares the file of the row it
+  replaced. Renamed since, it came back under its old key; with its attributes changed, it came back without content and the
+  rebuild removed the file. Both come back as they were now.
 - **`Files.MaxLinkCount` holds for links made at the same moment** (FP6.8), on any controller. Such links could pass it by a few.
 - **A folder keeps its place the same way in Durable and Memory mode** (FP19). A folder that exists only through its files stays, as
   the same object and with a key `path/`, when a file protocol removes its last file; before, a Durable node dropped it. An object delete

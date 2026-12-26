@@ -52,6 +52,7 @@ namespace PepperX.Core.Database.Postgresql
                     EXECUTE FUNCTION pepperx_manifest_renamed();",
                 BatchFunction,
                 LinkFunction,
+                RenameRecordFunction,
                 // FP6.8: whether an open denies anything, asked by every read, write, and delete over an object protocol.
                 @"CREATE INDEX IF NOT EXISTS ix_fs_share_reservations_deny ON fs_share_reservations (container_id, object_id) WHERE deny_read OR deny_write OR deny_delete;",
                 // A controller of an earlier build calls this one while the cluster is upgraded: no limit in the transaction, as before.
@@ -117,6 +118,20 @@ namespace PepperX.Core.Database.Postgresql
             BEGIN
                 NEW.manifested := true;
                 RETURN NEW;
+            END;
+            $$;";
+
+        // As in migration 29, and the file a restore from a backup shares with the object's earlier row: a rebuild reads that file's
+        // header, which has neither the row's ID nor its key.
+        private const string RenameRecordFunction =
+            @"CREATE OR REPLACE FUNCTION pepperx_manifest_rename() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                DELETE FROM manifest_queue q WHERE q.object_id = NEW.object_id AND q.xid = pg_current_xact_id() AND q.record->>'Kind' = 'Rename';
+                INSERT INTO manifest_queue (container_id, object_id, record) VALUES (NEW.container_id, NEW.object_id,
+                    jsonb_build_object('Kind', 'Rename', 'ObjectId', NEW.object_id, 'ContainerId', NEW.container_id, 'VersionRowId', NEW.id,
+                        'ChangeCounter', NEW.version, 'KeyBase64', translate(encode(NEW.object_key, 'base64'), E'\n', ''))
+                    || CASE WHEN NEW.file_extent_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('FileExtentId', NEW.file_extent_id) END);
+                RETURN NULL;
             END;
             $$;";
 

@@ -34,16 +34,27 @@ namespace PepperX.Core.Services
             foreach (ManifestRecord record in state.Keys.Values)
             {
                 if (!String.IsNullOrEmpty(record.VersionRowId)) _RecordedKeys[record.VersionRowId] = RedisKeyCodec.FromBase64(record.KeyBase64!);
+                // A row restored from a backup shares the file of the object's earlier row, whose ID the header has.
+                if (!String.IsNullOrEmpty(record.FileExtentId)
+                    && !(state.Releases.TryGetValue(record.ObjectId, out ManifestRecord? gone) && gone.Deleted && gone.ChangeCounter >= record.ChangeCounter)) _RecordedKeys[SharedFile(record.FileExtentId, record.ContainerId, record.ObjectId)] = RedisKeyCodec.FromBase64(record.KeyBase64!);
             }
         }
 
         // The header of a file with the key its object has now.
         private void ApplyRecordedKey(ExtentHeader header, RehydrationReport report)
         {
-            if (header.ValueType != ValueTypeEnum.String || !_RecordedKeys.TryGetValue(header.ExtentId, out string? key)) return;
+            if (header.ValueType != ValueTypeEnum.String) return;
+            string? key;
+            if (!_RecordedKeys.TryGetValue(header.ExtentId, out key) && !_RecordedKeys.TryGetValue(SharedFile(header.ExtentId, header.ContainerId, header.ObjectId), out key)) return;
             if (String.Equals(header.Key, key, StringComparison.Ordinal)) return;
             header.Key = key;
             report.ManifestRenamesApplied++;
+        }
+
+        // Another object may share the file as well (a restore under another key), so the object is part of the name.
+        private static string SharedFile(string fileExtentId, string containerId, long objectId)
+        {
+            return fileExtentId + "|" + containerId + "|" + objectId;
         }
 
         private async Task<ManifestState> ReadManifestStateAsync(bool mutate, RehydrationReport report, bool count, CancellationToken token)
@@ -138,6 +149,17 @@ namespace PepperX.Core.Services
                     bool current = topCurrent && ReferenceEquals(record, top);
                     if (!current && !isVersioned) continue;
                     Extent? present = await _Db.Extents.ReadByIdAsync(record.VersionRowId!, token).ConfigureAwait(false);
+                    if (present == null && record.ContentForm == ContentFormEnum.Extent && !String.IsNullOrEmpty(record.FileExtentId)
+                        && !String.Equals(record.FileExtentId, record.VersionRowId, StringComparison.Ordinal))
+                    {
+                        // Restored from a backup, the version shares the file of an earlier row, and the header brought it back with that row's ID.
+                        present = await _Db.Extents.ReadByIdAsync(record.FileExtentId, token).ConfigureAwait(false);
+                        if (present == null || present.State == ExtentStateEnum.Piece || !String.Equals(present.ContainerId, record.ContainerId, StringComparison.Ordinal))
+                        {
+                            report.Drift.Add("Object version " + record.VersionRowId + " (" + RedisKeyCodec.Display(key) + ") has its content in extent " + record.FileExtentId + ", which was not restored; neither is the version.");
+                            continue;
+                        }
+                    }
                     if (present != null)
                     {
                         // An attribute change to a version its header restored: the record knows the newer attributes.

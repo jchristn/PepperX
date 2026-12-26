@@ -728,7 +728,8 @@ rebuild from them brings a hard-linked file back under one name; the file is lis
 Migration 43 queues a `Links` record for every hard-linked file there is, so the names are in the segments
 `Storage.StructuredSnapshotDelaySeconds` after the upgrade at the latest. An object that takes another key is also in every later
 checkpoint with that key; before migration 43 a checkpoint could drop the rename of a file stored whole, and a rebuild then restored it
-under its old key.
+under its old key. A rename recorded before migration 43 of a value that a backup restore had put back in place does not name the file
+the value shares, so a rebuild gives that value its old key until the next checkpoint.
 
 Inline and multi-piece content is written only once every live controller and storage node runs a version that reads it (see the
 upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRequired`.
