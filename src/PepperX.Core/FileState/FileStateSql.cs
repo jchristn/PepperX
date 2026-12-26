@@ -5,6 +5,7 @@ namespace PepperX.Core.FileState
     using System.Threading.Tasks;
     using Npgsql;
     using NpgsqlTypes;
+    using OpenCIFS.Server;
 
     /// <summary>
     /// Shared helpers of the PostgreSQL file protocol state stores: key forms, advisory locks, and typed parameters.
@@ -52,6 +53,28 @@ namespace PepperX.Core.FileState
         {
             if (fileKey == null) throw new ArgumentNullException(nameof(fileKey));
             return fileKey.StartsWith("id|", StringComparison.Ordinal) ? fileKey : fileKey.ToUpperInvariant();
+        }
+
+        /// <summary>
+        /// Name of the lock that keeps changes of a file's state apart. NFS and SMB name a file in different ways; the object both
+        /// mean gives them one lock.
+        /// </summary>
+        /// <param name="target">The object, or null when the key names none.</param>
+        /// <param name="fileMatch">The key in the form it is compared in.</param>
+        /// <returns>Lock name.</returns>
+        internal static string LockName(FileStateObjectReference? target, string fileMatch)
+        {
+            return target == null ? fileMatch : SmbMatch(target);
+        }
+
+        /// <summary>
+        /// The form SMB keys are compared in, for an object.
+        /// </summary>
+        /// <param name="target">The object.</param>
+        /// <returns>Match form.</returns>
+        internal static string SmbMatch(FileStateObjectReference target)
+        {
+            return new OpenCifsSharedFileKey(target.ContainerId, unchecked((ulong)target.ObjectId)).ToString();
         }
 
         /// <summary>

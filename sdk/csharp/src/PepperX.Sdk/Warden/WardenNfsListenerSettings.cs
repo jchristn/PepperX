@@ -115,6 +115,12 @@ namespace PepperX.Sdk.Warden
         public int? NodeConnections { get; set; } = null;
 
         /// <summary>
+        /// Silence in seconds after which an NFSv3 client that holds locks is checked, and its locks released when its host does not
+        /// answer: 0 (never) or 30 to 86400 (default 600), or null.
+        /// </summary>
+        public int? LockClientTimeoutSeconds { get; set; } = null;
+
+        /// <summary>
         /// PROXY protocol settings, or null.
         /// </summary>
         public WardenProxyProtocolSettings? ProxyProtocol { get; set; } = null;

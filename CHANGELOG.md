@@ -15,6 +15,10 @@ All notable changes to PepperX are documented here. The format follows
 - **Migration 25 (file protocol state) adds tables and moves no data**: `fs_state_instances`, `fs_clients`, `fs_opens`,
   `fs_share_reservations`, `fs_locks`, `fs_lock_owners`, `fs_caching_grants`, `fs_smb_files`, `fs_break_requests`, `fs_grace`,
   `fs_reclaims`, and two sequences.
+- **Migration 40 (file protocol state of other servers) adds tables and moves no data**: `fs_state_owners`, `fs_state_sequences`, and
+  a column each on `fs_locks` and `fs_smb_files`.
+- **Upgrade every controller before relying on locks between NFS and SMB.** A controller of an earlier version does not check the
+  other protocol's locks.
 - **Inline and multi-piece content waits for the whole cluster.** Until every live controller reports the `content-forms-1` capability in
   its heartbeat and every storage node runs this version or later, a write that would store inline or multi-piece content is refused with
   `409 ClusterUpgradeRequired` naming the older node (whole-object writes are unaffected). Once they all do, the cluster records the
@@ -70,6 +74,10 @@ All notable changes to PepperX are documented here. The format follows
   Server: `tenantfileprotocols`, `posixidcounters`, `clientcertificates`, `kerberosrealms`, `kerberosprincipalmaps`, and
   `posixuid` and `posixgid` on `users` and `credentials`. Users and credentials created before it get their POSIX ids on first use.
   Every tenant starts with NFS off.
+- **Warden schema migration 7 (NFS server names) adds the table `fileinstances` and moves no data**, in SQLite, MySQL, PostgreSQL,
+  and SQL Server. Warden's NFS server keeps its name on the nodes there, with an encrypted secret.
+- **Upgrade the nodes before Warden** when Warden serves NFS or SMB: it needs their `/v1.0/fs/state/instances` routes. Without
+  them NFS does not listen and SMB refuses every open.
 - **Warden schema migration 6 (SMB) adds columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL Server: the tenant SMB
   settings on `tenantfileprotocols`, and the SMB password hash (encrypted) and when it was set on `users`. Every tenant starts
   with SMB off.
@@ -115,12 +123,24 @@ All notable changes to PepperX are documented here. The format follows
 - **`NfsHostname` and `NfsProxyProtocolHeaderTimeoutMs` in `PUT /v1.0/admin/settings`** (FP7.7): the address the NFS listeners bind and
   the time a PROXY header may take to arrive, 100 to 60000 ms. Both apply at the next start. The NFS filehandle secret stays off the
   API and is set only with `PEPPERX_NFS_FILE_HANDLE_SECRET`.
+- **NFS and SMB locks and share modes hold against each other** (FP9.8, FP10.6). An NFS or NLM lock and an SMB lock on the same
+  bytes conflict, on any controller, and so do NFSv4 share reservations and SMB share modes.
+- **File protocol state of servers outside the cluster** (FP9.8): the internal routes `/v1.0/fs/state/instances/{instanceId}`
+  (`PUT`, `DELETE`, `POST .../renew`, `.../nfs`, `.../smb`) let Warden keep its NFS and SMB state in the cluster's. Each server has a
+  secret, a token, and a lease, and can change only what it holds. Warden refuses the routes to every tenant principal, and the SDKs
+  do not offer them. New suite `FsStateInstances` (Durable and Memory).
+- **Locks and opens through Warden are held by the nodes** (Warden, FP9.8, FP10.6). NFSv4 opens and locks, NLM locks, SMB opens,
+  share modes, locks, and pending deletes hold between Wardens and against NFS and SMB on the nodes. They survive the loss of a
+  node; clients of a restarted Warden reclaim NFS state in the grace period; a dead Warden's state goes with its lease. While no
+  node answers, nothing is granted. New suites `WardenNfsState` and `WardenSmbState`.
+- **NLM locks of a client that is gone are released** (Warden, FP9.8): when it restarts, loses its access, or is silent for
+  `DataPlane.Nfs.LockClientTimeoutSeconds` (new, default 600) and does not answer. The setting is in the SDKs.
+- **SMB change notifications through Warden from every protocol, connection, and Warden** (FP12.1).
 - **SMB through Warden** (FP10, [docs/WARDEN_SMB.md](docs/WARDEN_SMB.md)). `DataPlane.Smb` serves a tenant's containers as shares
   over SMB 2.0.2 to 3.1.1 (OpenCIFS) in front of the nodes' filesystem API. A caller signs in with an access key and its secret
   key, or a user ID and an SMB password; guests, anonymous sessions, and SMB 1 are refused. Every session is signed, and SMB 3
   sessions are encrypted unless the tenant relaxes it; SMB 2 sessions cannot be encrypted. Every request is authorized through
-  RBAC and refusals are audited. Locks need `Object:Update`, and a reader's share modes block nobody. Locks and share modes are
-  kept per Warden. Settings: `DataPlane.Smb` with `PEPPERX_WARDEN_SMB_*`.
+  RBAC and refusals are audited. Locks need `Object:Update`, and a reader's share modes block nobody. Settings: `DataPlane.Smb` with `PEPPERX_WARDEN_SMB_*`.
 - **Tenant SMB settings and SMB passwords** (Warden, FP10.2a, FP10.2c): `smb` on `PUT /v1.0/tenants/{tenantGuid}/file-protocols`
   (methods and encryption policy, capped by `Files.AllowedSmbMethods`), and `PUT` and `DELETE`
   `/v1.0/tenants/{tenantGuid}/users/{userGuid}/smb-password`, in the C#, JavaScript, and Python SDKs, Postman, and the dashboard
@@ -459,6 +479,8 @@ All notable changes to PepperX are documented here. The format follows
   reclaims; spans for each operation with its namespace transaction and chunk I/O. Labels hold no paths, names, addresses, or users.
 - **Grafana dashboard `PepperX - Files`** and three alerts: the lock table keeps growing, a write-back buffer is nearly full, and NFS
   grace periods follow one another. `PepperX.Warden - Protocols` shows NFS and SMB (FP14).
+- **Opens and locks through Warden in telemetry**: each is counted once by Warden and once by the node that holds it, and the nodes'
+  conflicts, reclaims, grace periods, and gauges include them (FP9.8, FP10.6, FP14).
 - **NFS and SMB as analytics protocols** in the C#, JavaScript, and Python SDKs and in the protocol filter of both dashboards (FP14).
 - **Warden counts and times NFS and SMB operations** (`warden_requests_total`, `warden_file_operation_duration_seconds`, stage
   durations, spans), exports the OpenNFS and OpenCIFS meters, and writes one request history entry per NFS connection (FP14).

@@ -17,19 +17,16 @@ namespace PepperX.Core.FileState
         #region Public-Methods
 
         /// <inheritdoc />
-        public async Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
+        public Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(open);
-            string match = FileStateSql.Match(open.FileKey);
-            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
-            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
-            {
-                await FileStateSql.LockFileAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
-                NfsStateOpenResult result = await CheckOpenCoreAsync(connection, tx, open, match, scope, now, true, cancellationToken).ConfigureAwait(false);
-                if (result.Succeeded) await WriteOpenAsync(connection, tx, open, match, cancellationToken).ConfigureAwait(false);
-                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
-                return result;
-            }
+            return AddOpenAsync(open, scope, now, null, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(guard);
+            return AddOpenAsync(open, scope, now, guard, token);
         }
 
         /// <inheritdoc />
@@ -44,32 +41,29 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
-        public async Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, CancellationToken cancellationToken)
+        public Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, CancellationToken cancellationToken)
         {
-            if (String.IsNullOrWhiteSpace(openKey)) throw new ArgumentException("The open key must contain a non-empty value.", nameof(openKey));
-            if (shareAccess < 1U || shareAccess > 3U) throw new ArgumentOutOfRangeException(nameof(shareAccess), shareAccess, "The share access must be 1 (read), 2 (write), or 3 (both).");
-            if (shareDeny > 3U) throw new ArgumentOutOfRangeException(nameof(shareDeny), shareDeny, "The share deny must be between 0 (none) and 3 (both).");
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "UPDATE fs_share_reservations s SET share_access = @a, share_deny = @d, access_read = @ar, access_write = @aw, deny_read = @dr, deny_write = @dw " +
-                "FROM fs_opens o WHERE s.open_id = o.id AND o.protocol = @p AND o.open_key = @k;"))
-            {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
-                FileStateSql.AddText(cmd, "k", openKey);
-                AddShareBits(cmd, shareAccess, shareDeny);
-                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
+            return ChangeOpenAsync(openKey, shareAccess, shareDeny, null, cancellationToken);
         }
 
         /// <inheritdoc />
-        public async Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken)
+        public Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, FileStateGuard guard, CancellationToken token)
         {
-            if (String.IsNullOrWhiteSpace(openKey)) throw new ArgumentException("The open key must contain a non-empty value.", nameof(openKey));
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("DELETE FROM fs_opens WHERE protocol = @p AND open_key = @k;"))
-            {
-                FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
-                FileStateSql.AddText(cmd, "k", openKey);
-                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
+            ArgumentNullException.ThrowIfNull(guard);
+            return ChangeOpenAsync(openKey, shareAccess, shareDeny, guard, token);
+        }
+
+        /// <inheritdoc />
+        public Task RemoveOpenAsync(string openKey, CancellationToken cancellationToken)
+        {
+            return DropOpenAsync(openKey, null, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task RemoveOpenAsync(string openKey, FileStateGuard guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(guard);
+            return DropOpenAsync(openKey, guard, token);
         }
 
         /// <inheritdoc />
@@ -80,7 +74,7 @@ namespace PepperX.Core.FileState
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
             {
-                await FileStateSql.LockFileAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
+                await FileStateSql.LockFileAsync(connection, tx, FileStateSql.LockName(Resolve(delegation.FileKey), match), cancellationToken).ConfigureAwait(false);
                 List<NfsStateOpen> opens = await ReadOpensAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
                 List<NfsStateLock> locks = await ReadLocksAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
                 List<NfsStateDelegation> delegations = await ReadDelegationsAsync(connection, tx, match, cancellationToken).ConfigureAwait(false);
@@ -176,7 +170,7 @@ namespace PepperX.Core.FileState
             await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
             await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
             {
-                await FileStateSql.LockFileAsync(connection, tx, match, token).ConfigureAwait(false);
+                await FileStateSql.LockFileAsync(connection, tx, FileStateSql.LockName(Resolve(fileKey), match), token).ConfigureAwait(false);
                 List<NfsStateDelegation> delegations = await ReadDelegationsAsync(connection, tx, match, token).ConfigureAwait(false);
                 HashSet<string> keys = new HashSet<string>(StringComparer.Ordinal);
                 foreach (NfsStateDelegation d in delegations) keys.Add(d.ClientKey);
@@ -196,6 +190,60 @@ namespace PepperX.Core.FileState
         #endregion
 
         #region Private-Methods
+
+        private async Task<NfsStateOpenResult> AddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard? guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(open);
+            string match = FileStateSql.Match(open.FileKey);
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await PostgresqlFileStateOwnerStore.EnterAsync(connection, tx, FileStateSql.Nfs, FileStateSql.LockName(Resolve(open.FileKey), match), guard, now, token).ConfigureAwait(false);
+                NfsStateOpenResult result = await CheckOpenCoreAsync(connection, tx, open, match, scope, now, true, token).ConfigureAwait(false);
+                if (result.Succeeded) await WriteOpenAsync(connection, tx, open, match, token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
+                return result;
+            }
+        }
+
+        private async Task ChangeOpenAsync(string openKey, uint shareAccess, uint shareDeny, FileStateGuard? guard, CancellationToken token)
+        {
+            if (String.IsNullOrWhiteSpace(openKey)) throw new ArgumentException("The open key must contain a non-empty value.", nameof(openKey));
+            if (shareAccess < 1U || shareAccess > 3U) throw new ArgumentOutOfRangeException(nameof(shareAccess), shareAccess, "The share access must be 1 (read), 2 (write), or 3 (both).");
+            if (shareDeny > 3U) throw new ArgumentOutOfRangeException(nameof(shareDeny), shareDeny, "The share deny must be between 0 (none) and 3 (both).");
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await PostgresqlFileStateOwnerStore.EnterAsync(connection, tx, FileStateSql.Nfs, null, guard, _Clock.GetUtcNow(), token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "UPDATE fs_share_reservations s SET share_access = @a, share_deny = @d, access_read = @ar, access_write = @aw, deny_read = @dr, deny_write = @dw " +
+                    "FROM fs_opens o WHERE s.open_id = o.id AND o.protocol = @p AND o.open_key = @k;", connection, tx))
+                {
+                    FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                    FileStateSql.AddText(cmd, "k", openKey);
+                    AddShareBits(cmd, shareAccess, shareDeny);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private async Task DropOpenAsync(string openKey, FileStateGuard? guard, CancellationToken token)
+        {
+            if (String.IsNullOrWhiteSpace(openKey)) throw new ArgumentException("The open key must contain a non-empty value.", nameof(openKey));
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await PostgresqlFileStateOwnerStore.EnterAsync(connection, tx, FileStateSql.Nfs, null, guard, _Clock.GetUtcNow(), token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand("DELETE FROM fs_opens WHERE protocol = @p AND open_key = @k;", connection, tx))
+                {
+                    FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
+                    FileStateSql.AddText(cmd, "k", openKey);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+        }
 
         private async Task<NfsStateOpenResult> CheckOpenCoreAsync(NpgsqlConnection connection, NpgsqlTransaction? tx, NfsStateOpen open, string match, NfsStateConflictScope scope, DateTimeOffset now, bool markRecall, CancellationToken token)
         {
@@ -231,6 +279,11 @@ namespace PepperX.Core.FileState
 
                 if (existing.ConflictsWith(open.ShareAccess, open.ShareDeny)) return NfsStateOpenResult.ShareConflict(existing);
             }
+
+            FileStateObjectReference? target = Resolve(open.FileKey);
+            FileShareHolder? smb = target == null ? null
+                : await FileStateAcrossProtocols.FindShareAsync(connection, tx, target, FileStateSql.Smb, open.ShareAccess, open.ShareDeny, now, token).ConfigureAwait(false);
+            if (smb != null) return NfsStateOpenResult.ShareConflict(SmbOpen(open.FileKey, smb));
 
             return NfsStateOpenResult.Allowed;
         }
@@ -278,6 +331,13 @@ namespace PepperX.Core.FileState
                 AddShareBits(cmd, open.ShareAccess, open.ShareDeny);
                 await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
             }
+        }
+
+        // The SMB open a refused NFS client is told of.
+        internal static NfsStateOpen SmbOpen(string fileKey, FileShareHolder holder)
+        {
+            string client = "smb:" + (holder.ClientId.Length > 0 ? holder.ClientId : "client");
+            return new NfsStateOpen(client, fileKey, client, client, FileStateSql.Smb, 1U, 3U);
         }
 
         private static void AddShareBits(NpgsqlCommand cmd, uint shareAccess, uint shareDeny)

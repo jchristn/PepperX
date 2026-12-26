@@ -11,7 +11,7 @@ namespace PepperX.Core.FileState
     /// <summary>
     /// <see cref="INfsStateStore"/> on PostgreSQL (FILE_PROTOCOLS_PLAN.md F11, FP5.3): client records, opens with their share
     /// reservations, byte-range locks, lock owners, delegations, reclaim records, and the grace period, shared by every
-    /// controller of a cluster. Every check-and-record (<see cref="TryAddOpenAsync"/>, <see cref="TryAcquireLockAsync"/>,
+    /// controller of a cluster. Every check-and-record (<c>TryAddOpenAsync</c>, <c>TryAcquireLockAsync</c>,
     /// <see cref="TryAddDelegationAsync"/>) runs in one transaction under the file's advisory lock, so of two conflicting
     /// requests on two controllers exactly one succeeds.
     /// </summary>
@@ -187,23 +187,16 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
-        public async Task UpsertClientAsync(NfsStateClient client, CancellationToken cancellationToken)
+        public Task UpsertClientAsync(NfsStateClient client, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(client);
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
-                "INSERT INTO fs_clients (client_key, identity, instance_id, node_id, client_protocol, expires_utc, updated_utc) VALUES (@k, @id, @i, @n, @cp, @exp, @now) " +
-                "ON CONFLICT (client_key) DO UPDATE SET identity = EXCLUDED.identity, instance_id = EXCLUDED.instance_id, node_id = EXCLUDED.node_id, " +
-                "client_protocol = EXCLUDED.client_protocol, expires_utc = EXCLUDED.expires_utc, updated_utc = EXCLUDED.updated_utc;"))
-            {
-                FileStateSql.AddText(cmd, "k", client.ClientKey);
-                FileStateSql.AddText(cmd, "id", client.Identity);
-                FileStateSql.AddText(cmd, "i", client.InstanceId);
-                FileStateSql.AddText(cmd, "n", NodeId);
-                FileStateSql.AddText(cmd, "cp", client.Protocol);
-                FileStateSql.AddTime(cmd, "exp", client.ExpiresUtc);
-                FileStateSql.AddTime(cmd, "now", _Clock.GetUtcNow());
-                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
+            return WriteClientAsync(client, null, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task UpsertClientAsync(NfsStateClient client, FileStateGuard guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(guard);
+            return WriteClientAsync(client, guard, token);
         }
 
         /// <inheritdoc />
@@ -223,15 +216,16 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
-        public async Task RemoveClientAsync(string clientKey, CancellationToken cancellationToken)
+        public Task RemoveClientAsync(string clientKey, CancellationToken cancellationToken)
         {
-            if (String.IsNullOrWhiteSpace(clientKey)) throw new ArgumentException("The client key must contain a non-empty value.", nameof(clientKey));
-            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
-            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
-            {
-                await DeleteClientStateAsync(connection, tx, new string[] { clientKey }, cancellationToken).ConfigureAwait(false);
-                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
-            }
+            return DropClientAsync(clientKey, null, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task RemoveClientAsync(string clientKey, FileStateGuard guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(guard);
+            return DropClientAsync(clientKey, guard, token);
         }
 
         /// <inheritdoc />
@@ -356,6 +350,44 @@ namespace PepperX.Core.FileState
         #endregion
 
         #region Private-Methods
+
+        private async Task WriteClientAsync(NfsStateClient client, FileStateGuard? guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(client);
+            DateTimeOffset now = _Clock.GetUtcNow();
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await PostgresqlFileStateOwnerStore.EnterAsync(connection, tx, FileStateSql.Nfs, null, guard, now, token).ConfigureAwait(false);
+                await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                    "INSERT INTO fs_clients (client_key, identity, instance_id, node_id, client_protocol, expires_utc, updated_utc) VALUES (@k, @id, @i, @n, @cp, @exp, @now) " +
+                    "ON CONFLICT (client_key) DO UPDATE SET identity = EXCLUDED.identity, instance_id = EXCLUDED.instance_id, node_id = EXCLUDED.node_id, " +
+                    "client_protocol = EXCLUDED.client_protocol, expires_utc = EXCLUDED.expires_utc, updated_utc = EXCLUDED.updated_utc;", connection, tx))
+                {
+                    FileStateSql.AddText(cmd, "k", client.ClientKey);
+                    FileStateSql.AddText(cmd, "id", client.Identity);
+                    FileStateSql.AddText(cmd, "i", client.InstanceId);
+                    FileStateSql.AddText(cmd, "n", NodeId);
+                    FileStateSql.AddText(cmd, "cp", client.Protocol);
+                    FileStateSql.AddTime(cmd, "exp", client.ExpiresUtc);
+                    FileStateSql.AddTime(cmd, "now", now);
+                    await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                }
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        private async Task DropClientAsync(string clientKey, FileStateGuard? guard, CancellationToken token)
+        {
+            if (String.IsNullOrWhiteSpace(clientKey)) throw new ArgumentException("The client key must contain a non-empty value.", nameof(clientKey));
+            await using (NpgsqlConnection connection = await _DataSource.OpenConnectionAsync(token).ConfigureAwait(false))
+            await using (NpgsqlTransaction tx = await connection.BeginTransactionAsync(token).ConfigureAwait(false))
+            {
+                await PostgresqlFileStateOwnerStore.EnterAsync(connection, tx, FileStateSql.Nfs, null, guard, _Clock.GetUtcNow(), token).ConfigureAwait(false);
+                await DeleteClientStateAsync(connection, tx, new string[] { clientKey }, token).ConfigureAwait(false);
+                await tx.CommitAsync(token).ConfigureAwait(false);
+            }
+        }
 
         private static void ValidateInstanceId(string instanceId)
         {

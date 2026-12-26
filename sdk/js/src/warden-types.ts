@@ -1139,6 +1139,8 @@ export interface WardenNfsSettings {
   nodeTimeoutMs: number;
   /** Default 64. */
   nodeConnections: number;
+  /** Silence after which an NFSv3 client that holds locks is checked: 0 (never) or 30 to 86400 seconds. Default 600. */
+  lockClientTimeoutSeconds: number;
   proxyProtocol: WardenProxyProtocolSettings;
 }
 

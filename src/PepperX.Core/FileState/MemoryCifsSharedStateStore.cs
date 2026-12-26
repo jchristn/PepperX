@@ -5,7 +5,9 @@ namespace PepperX.Core.FileState
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Server;
+    using OpenNFS.Server.State;
     using PepperX.Core.Enums;
+    using PepperX.Core.Services;
 
     /// <summary>
     /// <see cref="IClusterCifsStateStore"/> for Memory mode (FILE_PROTOCOLS_PLAN.md F6): the OpenCIFS
@@ -32,6 +34,9 @@ namespace PepperX.Core.FileState
         private readonly OpenCifsInMemorySharedStateStore _Inner;
         private readonly TimeProvider _Clock;
         private readonly object _Lock = new object();
+        private readonly Dictionary<string, string> _DeleteBy = new Dictionary<string, string>(StringComparer.Ordinal);
+        private MemoryNfsStateStore? _Nfs = null;
+        private MemoryFileStateOwnerStore? _Owners = null;
         private readonly Dictionary<string, FileStateInstanceLease> _Instances = new Dictionary<string, FileStateInstanceLease>(StringComparer.Ordinal);
 
         #endregion
@@ -119,13 +124,78 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public Task<OpenCifsSharedFileState> GetFileStateAsync(OpenCifsSharedFileKey file, CancellationToken cancellationToken)
         {
-            return _Inner.GetFileStateAsync(file, cancellationToken);
+            // Not asynchronous itself: the mark of the flow must stay with the caller.
+            ArgumentNullException.ThrowIfNull(file);
+            OpenCifsSharedFileState? refused = CifsStateFlow.Read(file);
+            return refused != null ? Task.FromResult(refused) : ReadCompositeAsync(file, cancellationToken);
         }
 
         /// <inheritdoc />
-        public Task<bool> TryReplaceFileStateAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken cancellationToken)
+        public async Task<CifsFileView> ReadAsync(OpenCifsSharedFileKey file, CancellationToken token)
         {
-            return _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken);
+            ArgumentNullException.ThrowIfNull(file);
+            OpenCifsSharedFileState state = await ReadCompositeAsync(file, token).ConfigureAwait(false);
+            lock (_Lock)
+            {
+                string? by;
+                return new CifsFileView(state, state.IsDeletePending && _DeleteBy.TryGetValue(file.ToString(), out by) ? by : null);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<CifsReplaceOutcomeEnum> ReplaceOwnAsync(OpenCifsSharedFileKey file, CifsOwnState own, FileStateGuard guard, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(file);
+            ArgumentNullException.ThrowIfNull(own);
+            ArgumentNullException.ThrowIfNull(guard);
+            if (_Owners == null) throw new FileStateRefusedException(FileStateRefusalEnum.Fenced);
+            SemaphoreSlim gate = _Nfs!.Gate;
+            await gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                _Owners.Enter(FileStateSql.Smb, guard, 0L);
+                OpenCifsSharedFileState current = await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false);
+                if (current.Version != own.Version) return CifsReplaceOutcomeEnum.Changed;
+                OpenCifsSharedFileState next = own.Over(current, guard.InstanceId);
+                if (CifsOwnState.Overreaches(current, next)) return CifsReplaceOutcomeEnum.Changed;
+                CifsReplaceOutcomeEnum outcome = await ReplaceAsync(current, next, token).ConfigureAwait(false);
+                if (outcome != CifsReplaceOutcomeEnum.Replaced) return outcome;
+                lock (_Lock)
+                {
+                    if (!next.IsDeletePending) _DeleteBy.Remove(file.ToString());
+                    else if (!current.IsDeletePending && own.DeleteBy != null) _DeleteBy[file.ToString()] = own.DeleteBy;
+                }
+                return outcome;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        /// <inheritdoc />
+        public Task ReleaseAsync(string instanceId, CancellationToken token)
+        {
+            return _Inner.UnregisterInstanceAsync(instanceId, token);
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> TryReplaceFileStateAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(expected);
+            ArgumentNullException.ThrowIfNull(replacement);
+            if (_Nfs == null) return await _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+            await _Nfs.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                CifsReplaceOutcomeEnum outcome = await ReplaceAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+                if (outcome == CifsReplaceOutcomeEnum.ShareConflict) CifsStateFlow.Refuse(expected.Key);
+                return outcome == CifsReplaceOutcomeEnum.Replaced;
+            }
+            finally
+            {
+                _Nfs.Gate.Release();
+            }
         }
 
         /// <inheritdoc />
@@ -182,6 +252,132 @@ namespace PepperX.Core.FileState
         public ValueTask DisposeAsync()
         {
             return ValueTask.CompletedTask;
+        }
+
+        #endregion
+
+        #region Internal-Methods
+
+        /// <summary>
+        /// Name the NFS state of the same files and the instances of servers outside the cluster.
+        /// </summary>
+        /// <param name="nfs">NFS state.</param>
+        /// <param name="owners">Instances.</param>
+        internal void Join(MemoryNfsStateStore nfs, MemoryFileStateOwnerStore owners)
+        {
+            _Nfs = nfs;
+            _Owners = owners;
+        }
+
+        /// <summary>
+        /// Start or extend the lease of an instance of a server outside the cluster.
+        /// </summary>
+        /// <param name="instanceId">Instance.</param>
+        /// <param name="lease">Length of the lease.</param>
+        /// <param name="start">True to start it.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when the lease ended before.</returns>
+        internal async Task<bool> LeaseRemoteAsync(string instanceId, TimeSpan lease, bool start, CancellationToken token)
+        {
+            // Such an instance grants no oplock or lease, so nothing is ever broken there.
+            if (!start) return await _Inner.RenewInstanceAsync(instanceId, token).ConfigureAwait(false);
+            await _Inner.RegisterInstanceAsync(instanceId, lease, new NoBreakHandler(), token).ConfigureAwait(false);
+            return true;
+        }
+
+        /// <summary>
+        /// The SMB lock that conflicts with an NFS one.
+        /// </summary>
+        /// <param name="target">The object.</param>
+        /// <param name="wanted">The NFS lock.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The holder, or null.</returns>
+        internal async Task<NfsStateLock?> FindConflictingLockAsync(FileStateObjectReference target, NfsStateLock wanted, CancellationToken token)
+        {
+            OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(KeyOf(target), token).ConfigureAwait(false);
+            foreach (OpenCifsSharedByteRangeLock held in state.Locks)
+            {
+                if (held.Length == 0UL || (!held.IsExclusive && !wanted.Exclusive)) continue;
+                ulong last = unchecked(held.Offset + held.Length - 1UL);
+                if (last < held.Offset) last = UInt64.MaxValue;
+                if (held.Offset <= wanted.LastByte && last >= wanted.FirstByte)
+                    return FileStateAcrossProtocols.SmbHolder(wanted.FileKey, held.OwnerOpenId, state.FindOpen(held.OwnerOpenId)?.InstanceId ?? String.Empty, held.Offset, last, held.IsExclusive);
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The SMB open whose share modes do not allow an NFS one, or that uses the file in a way the NFS open denies.
+        /// </summary>
+        /// <param name="target">The object.</param>
+        /// <param name="access">What the NFS open does: 1 read, 2 write.</param>
+        /// <param name="deny">What it denies.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The holder, or null.</returns>
+        internal async Task<FileShareHolder?> FindConflictingOpenAsync(FileStateObjectReference target, uint access, uint deny, CancellationToken token)
+        {
+            OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(KeyOf(target), token).ConfigureAwait(false);
+            foreach (OpenCifsSharedOpen open in state.Opens)
+            {
+                uint uses = FileStateAcrossProtocols.AccessOf(open);
+                if (uses != 0U && ((access & ~open.ShareAccess & 7U) != 0U || (uses & deny) != 0U)) return new FileShareHolder(FileStateSql.Smb, open.ClientGuid.ToString("N"));
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Wake SMB clients that wait for bytes of an object an NFS client released.
+        /// </summary>
+        /// <param name="target">The object.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal async Task WakeAsync(FileStateObjectReference target, CancellationToken token)
+        {
+            OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(KeyOf(target), token).ConfigureAwait(false);
+            // The same state again gets a new version, which ends every wait.
+            if (!state.IsEmpty) await _Inner.TryReplaceFileStateAsync(state, state, token).ConfigureAwait(false);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private static OpenCifsSharedFileKey KeyOf(FileStateObjectReference target)
+        {
+            return new OpenCifsSharedFileKey(target.ContainerId, unchecked((ulong)target.ObjectId));
+        }
+
+        private static FileStateObjectReference? TargetOf(OpenCifsSharedFileKey file)
+        {
+            return file.FileId > Int64.MaxValue ? null : new FileStateObjectReference(file.VolumeId, (long)file.FileId);
+        }
+
+        private async Task<OpenCifsSharedFileState> ReadCompositeAsync(OpenCifsSharedFileKey file, CancellationToken token)
+        {
+            OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false);
+            FileStateObjectReference? target = _Nfs == null ? null : TargetOf(file);
+            return target == null ? state : FileStateAcrossProtocols.WithForeign(state, _Nfs!.LocksForSmb(target));
+        }
+
+        // The caller holds the gate.
+        private async Task<CifsReplaceOutcomeEnum> ReplaceAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken token)
+        {
+            OpenCifsSharedFileState next = FileStateAcrossProtocols.WithoutForeign(replacement);
+            FileStateObjectReference? target = TargetOf(expected.Key);
+            if (target != null)
+            {
+                List<OpenCifsSharedByteRangeLock> locks = new List<OpenCifsSharedByteRangeLock>();
+                List<OpenCifsSharedOpen> opens = new List<OpenCifsSharedOpen>();
+                FileStateAcrossProtocols.Added(expected, next, locks, opens);
+                string fileKey = FileSystemApiService.StateFileKey(target.ContainerId, target.ObjectId);
+                foreach (OpenCifsSharedOpen open in opens)
+                {
+                    uint access = FileStateAcrossProtocols.AccessOf(open);
+                    if (access != 0U && await _Nfs!.RefusesSmbOpenAsync(fileKey, access, ~open.ShareAccess & 7U, token).ConfigureAwait(false)) return CifsReplaceOutcomeEnum.ShareConflict;
+                }
+                if (locks.Count > 0 && FileStateAcrossProtocols.Conflicts(locks, _Nfs!.LocksForSmb(target))) return CifsReplaceOutcomeEnum.Changed;
+            }
+            return await _Inner.TryReplaceFileStateAsync(expected, next, token).ConfigureAwait(false) ? CifsReplaceOutcomeEnum.Replaced : CifsReplaceOutcomeEnum.Changed;
         }
 
         #endregion

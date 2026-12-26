@@ -133,5 +133,87 @@ namespace PepperX.Core.FileState
         /// <param name="token">Cancellation token.</param>
         /// <returns>Counts.</returns>
         Task<FileStateStatistics> ReadStatisticsAsync(DateTimeOffset now, CancellationToken token);
+
+        /// <summary>
+        /// Take a byte-range lock for a server outside the cluster.
+        /// </summary>
+        /// <param name="lockRequest">The lock.</param>
+        /// <param name="identity">Who may reclaim an NLM lock after a failure; null for a client with a record.</param>
+        /// <param name="reclaimKey">The NFSv4 lock owner to record with the lock, so it can be reclaimed; null for NLM.</param>
+        /// <param name="now">Current time.</param>
+        /// <param name="guard">What must hold.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        /// <exception cref="FileStateRefusedException">When the guard does not hold.</exception>
+        Task<NfsStateLockResult> TryAcquireLockAsync(NfsStateLock lockRequest, string? identity, string? reclaimKey, DateTimeOffset now, FileStateGuard guard, CancellationToken token);
+
+        /// <summary>
+        /// Set the ranges a lock owner of a server outside the cluster holds on a file: after an unlock, and after a lock whose
+        /// answer was lost. When another owner holds any of them by now, the owner is left with none.
+        /// </summary>
+        /// <param name="owner">A lock that names the file, the client, and the owner; its range is not used.</param>
+        /// <param name="identity">Who may reclaim an NLM lock after a failure; null for a client with a record.</param>
+        /// <param name="ranges">All the owner holds; empty releases everything.</param>
+        /// <param name="reclaimKey">The NFSv4 lock owner recorded with the locks; null for NLM.</param>
+        /// <param name="now">Current time.</param>
+        /// <param name="guard">What must hold.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>False when the ranges were lost to another owner.</returns>
+        /// <exception cref="FileStateRefusedException">When the guard does not hold.</exception>
+        Task<bool> SetLocksAsync(NfsStateLock owner, string? identity, IReadOnlyList<NfsStateLock> ranges, string? reclaimKey, DateTimeOffset now, FileStateGuard guard, CancellationToken token);
+
+        /// <summary>
+        /// Add an open for a server outside the cluster.
+        /// </summary>
+        /// <param name="open">The open.</param>
+        /// <param name="scope">Which opens may conflict.</param>
+        /// <param name="now">Current time.</param>
+        /// <param name="guard">What must hold.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Result.</returns>
+        /// <exception cref="FileStateRefusedException">When the guard does not hold.</exception>
+        Task<NfsStateOpenResult> TryAddOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, FileStateGuard guard, CancellationToken token);
+
+        /// <summary>
+        /// Change the share modes of an open of a server outside the cluster.
+        /// </summary>
+        /// <param name="openKey">The open.</param>
+        /// <param name="shareAccess">Access: 1 read, 2 write, 3 both.</param>
+        /// <param name="shareDeny">Denied to others: 0 none to 3 both.</param>
+        /// <param name="guard">What must hold.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="FileStateRefusedException">When the guard does not hold.</exception>
+        Task UpdateOpenAsync(string openKey, uint shareAccess, uint shareDeny, FileStateGuard guard, CancellationToken token);
+
+        /// <summary>
+        /// Remove an open of a server outside the cluster.
+        /// </summary>
+        /// <param name="openKey">The open.</param>
+        /// <param name="guard">What must hold.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="FileStateRefusedException">When the guard does not hold.</exception>
+        Task RemoveOpenAsync(string openKey, FileStateGuard guard, CancellationToken token);
+
+        /// <summary>
+        /// Register or renew a client of a server outside the cluster.
+        /// </summary>
+        /// <param name="client">The client.</param>
+        /// <param name="guard">What must hold.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="FileStateRefusedException">When the guard does not hold.</exception>
+        Task UpsertClientAsync(NfsStateClient client, FileStateGuard guard, CancellationToken token);
+
+        /// <summary>
+        /// Remove a client of a server outside the cluster, with its state.
+        /// </summary>
+        /// <param name="clientKey">The client.</param>
+        /// <param name="guard">What must hold.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        /// <exception cref="FileStateRefusedException">When the guard does not hold.</exception>
+        Task RemoveClientAsync(string clientKey, FileStateGuard guard, CancellationToken token);
     }
 }

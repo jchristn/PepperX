@@ -61,5 +61,33 @@ namespace PepperX.Core.FileState
         /// <param name="token">Cancellation token.</param>
         /// <returns>Counts.</returns>
         Task<FileStateStatistics> ReadStatisticsAsync(CancellationToken token);
+
+        /// <summary>
+        /// Read the state of a file for a server outside the cluster.
+        /// </summary>
+        /// <param name="file">The file.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The state.</returns>
+        Task<CifsFileView> ReadAsync(OpenCifsSharedFileKey file, CancellationToken token);
+
+        /// <summary>
+        /// Replace what a server outside the cluster holds on a file. What others hold stays, and an addition that conflicts with it
+        /// is refused.
+        /// </summary>
+        /// <param name="file">The file.</param>
+        /// <param name="own">What the instance holds from now on.</param>
+        /// <param name="guard">What must hold; names the instance.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Outcome.</returns>
+        /// <exception cref="FileStateRefusedException">When the guard does not hold.</exception>
+        Task<CifsReplaceOutcomeEnum> ReplaceOwnAsync(OpenCifsSharedFileKey file, CifsOwnState own, FileStateGuard guard, CancellationToken token);
+
+        /// <summary>
+        /// Release everything an instance holds and end its lease.
+        /// </summary>
+        /// <param name="instanceId">The instance.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task ReleaseAsync(string instanceId, CancellationToken token);
     }
 }

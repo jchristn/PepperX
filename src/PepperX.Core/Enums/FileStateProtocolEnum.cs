@@ -1,18 +1,20 @@
 namespace PepperX.Core.Enums
 {
+    using System.Text.Json.Serialization;
+
     /// <summary>
-    /// The file protocol a row of file protocol state belongs to. Stored by name in the <c>protocol</c> column of the
-    /// <c>fs_*</c> tables.
+    /// Protocol of an instance that keeps its file protocol state on the controllers.
     /// </summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
     public enum FileStateProtocolEnum
     {
         /// <summary>
-        /// NFSv3 (NLM), NFSv4.0, NFSv4.1, and NFSv4.2, through OpenNFS.
+        /// NFS and NLM.
         /// </summary>
         Nfs,
 
         /// <summary>
-        /// SMB 2 and SMB 3, through OpenCIFS.
+        /// SMB.
         /// </summary>
         Smb
     }

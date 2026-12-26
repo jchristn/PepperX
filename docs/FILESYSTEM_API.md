@@ -78,6 +78,17 @@ The `/state/*` routes (clients, locks, opens, grants, and `GET /state/grants?cli
 hosts in the cluster's shared state, Warden refuses them to every tenant principal, and the SDKs do not offer them.
 They are documented in `/openapi.json`.
 
+Warden's NFS and SMB servers use `/v1.0/fs/state/instances/{instanceId}` (`PUT`, `DELETE`, `POST /renew`, `/nfs`, `/smb`), which is
+internal in the same way:
+
+- **An instance** is one NFS or SMB server outside the cluster. Its ID starts with `warden-`. The first `PUT` sets its secret; a later
+  one must present the same secret. Each `PUT` answers a new token (header `x-pepperx-state-token`), and earlier tokens stop working.
+- **Every change is checked with the token and the lease in one database transaction.** `412 PreconditionFailed` means another process
+  took the instance over, or its lease ended. An instance can change only its own clients, opens, and locks.
+- **A change carries a sequence number.** One that arrives after a later one changes nothing (`Outcome: Stale`).
+- **When the lease ends,** SMB state is released. NFS state is held for reclaim in a grace period, as for a node that died. A `PUT` with
+  the secret does the same at once.
+
 ## Resolve a path
 
 ```

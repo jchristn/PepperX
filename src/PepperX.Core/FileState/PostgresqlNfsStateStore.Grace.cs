@@ -307,13 +307,18 @@ namespace PepperX.Core.FileState
             }
 
             List<NfsStateLock> locks = new List<NfsStateLock>();
-            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + _LockColumns + " FROM fs_locks l WHERE l.protocol = @p AND l.instance_id = ANY(@ids);", connection, tx))
+            List<string?> lockIdentities = new List<string?>();
+            await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT " + _LockColumns + ", l.identity FROM fs_locks l WHERE l.protocol = @p AND l.instance_id = ANY(@ids);", connection, tx))
             {
                 FileStateSql.AddText(cmd, "p", FileStateSql.Nfs);
                 FileStateSql.AddTextArray(cmd, "ids", ids);
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(token).ConfigureAwait(false)) locks.Add(ReadLock(reader));
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        locks.Add(ReadLock(reader));
+                        lockIdentities.Add(FileStateSql.ReadNullableText(reader, 9));
+                    }
                 }
             }
 
@@ -327,14 +332,15 @@ namespace PepperX.Core.FileState
                     await InsertReclaimAsync(connection, tx, _KindLockOwner, identity, owner.OwnerKey, owner.FileKey, 0U, 0U, 0UL, 0UL, false, token).ConfigureAwait(false);
             }
 
-            foreach (NfsStateLock held in locks)
+            for (int i = 0; i < locks.Count; i++)
             {
+                NfsStateLock held = locks[i];
                 string? identity;
                 if (!identityByClient.TryGetValue(held.ClientKey, out identity))
                 {
                     // A lock of a captured client that was no longer live is not reclaimable; a lock with no client record is NLM.
                     if (capturedClients.Contains(held.ClientKey)) continue;
-                    identity = NfsStateClientIdentities.CreateNlm(held.Owner.CallerName);
+                    identity = lockIdentities[i] ?? NfsStateClientIdentities.CreateNlm(held.Owner.CallerName);
                 }
                 await InsertReclaimAsync(connection, tx, _KindLockRange, identity, held.OwnerKey, held.FileKey, 0U, 0U, held.FirstByte, held.LastByte, held.Exclusive, token).ConfigureAwait(false);
             }

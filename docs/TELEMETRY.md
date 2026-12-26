@@ -405,6 +405,10 @@ configuration) on the containers that grow.
 The time is what PepperX spends, without the protocol library and the network. A `LOOKUP` that finds nothing is `ok`: the
 answer is that there is no such name. A refusal or a conflict is `client_error`.
 
+Opens and locks of clients that come through Warden are counted here too, because the controllers hold them: `OPEN`, `CLOSE`,
+`LOCK`, `LOCKT`, and `LOCKU` for NFS, and `LOCK` for SMB. They are also in the conflicts, reclaims, grace periods, and gauges
+below. What else those clients do reaches a controller over REST and counts there as REST.
+
 **Data path**
 
 | Metric | Type | Labels |

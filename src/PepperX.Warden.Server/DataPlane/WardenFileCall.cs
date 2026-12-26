@@ -24,11 +24,11 @@ namespace PepperX.Warden.Server.DataPlane
         private readonly long _Started;
         private readonly Activity? _Span;
 
-        private WardenFileCall(ProtocolEnum protocol, string operation)
+        private WardenFileCall(ProtocolEnum protocol, string operation, long started)
         {
             _Protocol = protocol;
             _Operation = operation;
-            _Started = Stopwatch.GetTimestamp();
+            _Started = started;
             _Span = WardenTelemetry.StartFileOperation(protocol, operation);
         }
 
@@ -40,7 +40,19 @@ namespace PepperX.Warden.Server.DataPlane
         /// <returns>The call; end it with <see cref="End"/>.</returns>
         internal static WardenFileCall Start(ProtocolEnum protocol, string operation)
         {
-            return new WardenFileCall(protocol, operation);
+            return new WardenFileCall(protocol, operation, Stopwatch.GetTimestamp());
+        }
+
+        /// <summary>
+        /// Start measuring an operation that began before.
+        /// </summary>
+        /// <param name="protocol">Protocol.</param>
+        /// <param name="operation">Operation name from the protocol's fixed set.</param>
+        /// <param name="started">Timestamp the operation began at.</param>
+        /// <returns>The call; end it with <see cref="End"/>.</returns>
+        internal static WardenFileCall StartedAt(ProtocolEnum protocol, string operation, long started)
+        {
+            return new WardenFileCall(protocol, operation, started);
         }
 
         /// <summary>

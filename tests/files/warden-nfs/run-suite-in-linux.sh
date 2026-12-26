@@ -17,6 +17,8 @@
 #   PX_TEST_IMAGE     SDK image. Default: mcr.microsoft.com/dotnet/sdk:10.0
 #   PEPPERX_TEST_DB_* Passed on when set, for suites that need PostgreSQL (use
 #                     host.docker.internal for a database on this host).
+#   PEPPERX_BENCH     Passed on when set: run the measurement suites, such as
+#                     WardenStateBench.
 #   PX_RESULTS        Results JSON written on the host.
 #                     Default: ./warden-nfs-suite-results.json
 # Exits with the test run's exit code (0 when every case passed).
@@ -48,6 +50,7 @@ results_file=$(basename "$results")
 
 docker run --name "$name" --add-host host.docker.internal:host-gateway \
   --env PEPPERX_TEST_DB_HOST --env PEPPERX_TEST_DB_PORT --env PEPPERX_TEST_DB_USER --env PEPPERX_TEST_DB_PASSWORD --env PEPPERX_TEST_DB_NAME \
+  --env PEPPERX_BENCH --env PEPPERX_BENCH_STATE_CALLS \
   --volume "$repo_root/src:/repo/src:ro" \
   --volume "$repo_root/sdk/csharp:/repo/sdk/csharp:ro" \
   --volume "$volume:/root/.nuget/packages" \

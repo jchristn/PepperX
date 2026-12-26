@@ -214,7 +214,8 @@ background by the controller's write-back (`Files.WriteBackMaxAgeMs`, `Files.Wri
 Share modes, byte-range locks, delete-on-close and delete-pending, oplocks (Level II, exclusive, batch), and file leases
 work as on a Windows server. Their state lives in the file protocol state store every controller shares (PostgreSQL in
 Durable mode), so they hold across controllers: an open that denies writes on controller A refuses a writer on
-controller B, and a batch oplock held through A is broken when B opens the file.
+controller B, and a batch oplock held through A is broken when B opens the file. Share modes and byte-range locks also hold
+against NFS clients, and against clients of [Warden's](WARDEN_SMB.md) SMB and NFS servers.
 
 A write over S3, REST, or the filesystem API does not yet break an SMB client's read or write cache; it is seen at the
 client's next uncached read.
