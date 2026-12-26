@@ -56,9 +56,11 @@ RUN mkdir -p /app/data/storage
 RUN addgroup -S pepperx && adduser -S pepperx -G pepperx && chown -R pepperx:pepperx /app
 USER pepperx
 
-# REST, S3, WebSockets, MCP (HTTP), MCP (TCP), RESP. Ports come from the mounted settings file; these
-# are the defaults, and EXPOSE is documentation rather than enforcement.
-EXPOSE 8000 8001 8002 8003 8004 6379
+# REST, S3, WebSockets, MCP (HTTP), MCP (TCP), RESP; and, off by default, NFS (2049), its v3 services MOUNT
+# (20048), NLM (32803), and rpcbind (111), and SMB (445). Docker lets an unprivileged user bind ports below 1024
+# in a container (net.ipv4.ip_unprivileged_port_start is 0); elsewhere, move the ports or grant the right. Ports
+# come from the mounted settings file; these are the defaults, and EXPOSE is documentation rather than enforcement.
+EXPOSE 8000 8001 8002 8003 8004 6379 2049 20048 32803 111 445
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl --fail --silent http://127.0.0.1:8000/v1.0/api/health || exit 1

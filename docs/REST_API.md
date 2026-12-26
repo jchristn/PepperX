@@ -2745,6 +2745,8 @@ database to rebuild from.
 
 ## Filesystem
 
+[FILES.md](FILES.md) introduces files, NFS, and SMB as a whole.
+
 Every container is also a folder tree, and `/v1.0/containers/{container}/fs` addresses it by path and by object ID:
 resolve a path, read and change attributes, list a folder by page, create, remove, rename, and link names, read and write
 bytes at an offset, and commit buffered writes. [FILESYSTEM_API.md](FILESYSTEM_API.md) is the full reference.

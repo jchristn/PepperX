@@ -972,7 +972,7 @@ namespace PepperX.Warden.Server
             if (!nfs.TlsConfigured) _Logging.Warn(_Header + "NFS is on without DataPlane.Nfs.PemCertificateFile: callers cannot present client certificates, and AUTH_SYS is never accepted, so only Kerberos callers can mount");
             KerberosRealmService kerberos = new KerberosRealmService(Database, new SecretProtector(secretKey));
             WardenNfsAuthenticator auth = new WardenNfsAuthenticator(Database, Authentication, FileProtocols, PosixIds, kerberos, Audit, _AuthzMonitor, () => _Settings.DataPlane.Nfs.RequireTls, _Logging);
-            _NfsNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), nfs.NodeConnections, TimeSpan.FromMilliseconds(nfs.NodeTimeoutMs));
+            _NfsNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), nfs.NodeConnections, TimeSpan.FromMilliseconds(nfs.NodeTimeoutMs), connectTimeoutMs: _Settings.Backend.ConnectTimeoutMs);
             WardenNfsFileSystem fileSystem = new WardenNfsFileSystem(auth, Authorization, Database, _NfsNode, new WardenNfsHandleCodec(secretKey), () => _Settings.DataPlane.Nfs, () => _Settings.Files, _AuthzMonitor, _Logging, _NodeEvents);
             _NfsConnections = new WardenNfsConnections(() => RequestHistory, auth.AddressOf);
             fileSystem.Connections = _NfsConnections;
@@ -1009,7 +1009,7 @@ namespace PepperX.Warden.Server
             if (Database == null || Authentication == null || Authorization == null || FileProtocols == null || PosixIds == null)
                 throw new WardenConfigurationException("DataPlane.Smb.Enabled needs the database, authentication, and authorization to be running.");
             SmbListenerSettings smb = _Settings.DataPlane.Smb;
-            _SmbNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), smb.NodeConnections, TimeSpan.FromMilliseconds(smb.NodeTimeoutMs), "smb", true);
+            _SmbNode = new NfsNodeClient(_Settings.Backend.RestEndpoints(), smb.NodeConnections, TimeSpan.FromMilliseconds(smb.NodeTimeoutMs), "smb", true, _Settings.Backend.ConnectTimeoutMs);
             _SmbState = NewStateClient(smb.NodeTimeoutMs, "smb");
             WardenSmbFrontend frontend = new WardenSmbFrontend(smb, Database, Authentication, Authorization, FileProtocols, PosixIds, _SmbNode, _SmbState, _NodeEvents, Audit, _AuthzMonitor, () => RequestHistory, _Logging);
             frontend.Start();
@@ -1019,7 +1019,7 @@ namespace PepperX.Warden.Server
         // Locks that wait keep a connection each, and must not take those that file data goes over.
         private NfsNodeClient NewStateClient(int timeoutMs, string surface)
         {
-            return new NfsNodeClient(_Settings.Backend.RestEndpoints(), _StateConnections, TimeSpan.FromMilliseconds(Math.Min(timeoutMs, _MaxStateTimeoutMs)), surface);
+            return new NfsNodeClient(_Settings.Backend.RestEndpoints(), _StateConnections, TimeSpan.FromMilliseconds(Math.Min(timeoutMs, _MaxStateTimeoutMs)), surface, connectTimeoutMs: _Settings.Backend.ConnectTimeoutMs);
         }
 
         private async ValueTask StopSmbAsync()

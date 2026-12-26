@@ -3,7 +3,7 @@
 PepperX.Warden serves a tenant's containers to Windows, macOS, and Linux as SMB shares, with authentication, roles, and
 audit (FILE_PROTOCOLS_PLAN.md FP10). It hosts the [OpenCIFS](https://github.com/jchristn/OpenCIFS) 0.3.1 server itself
 (SMB 2.0.2 to 3.1.1) and reaches files through the nodes' [filesystem API](FILESYSTEM_API.md). SMB on a node, without
-Warden, is in [SMB.md](SMB.md).
+Warden, is in [SMB.md](SMB.md), and [FILES.md](FILES.md#through-warden) has the steps for the Docker stack.
 
 SMB is off in two places until someone turns it on: the listener (`dataPlane.smb.enabled`, the system administrator)
 and each tenant (`smb.enabled`, the tenant administrator).
@@ -209,6 +209,10 @@ Settings are under `dataPlane.smb` in `warden.json` and take effect at the next 
 
 `files.allowedSmbMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_SMB_METHODS`, Live) caps the methods tenants may turn on:
 `accessKey` and `password` by default. Removing one refuses it for every tenant.
+
+Warden sends its SMB calls to one node until that one cannot be reached, because a file's buffered writes and their commit must meet on
+the same node. `backend.nodeHostname` therefore has to resolve to the nodes' own addresses. Where it names a load balancer in
+front of several nodes, list the nodes in `backend.nodes` instead.
 
 ## Known gaps
 

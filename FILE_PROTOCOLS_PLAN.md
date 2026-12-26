@@ -109,13 +109,13 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP15 | Dashboards: file browser, exports and shares, connect snippets | FP6, FP9, FP10, FP20 | L | Done on branch (2026-12-25; FP15.5 open) |
 | FP16 | Conformance and interoperability testing | FP7 to FP10 | L | Done on branch (2026-12-25; FP16.4 needs people) |
 | FP17 | Benchmarks | FP7, FP8 | M | Not started |
-| FP18 | Compose, load balancing, documentation, rollout | all others | M | Not started |
+| FP18 | Compose, load balancing, documentation, rollout | all others | M | In progress (FP18.1 to FP18.3 done on branch 2026-12-25; FP18.4 and FP18.5 open) |
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
 | FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
 | FP21 | DX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP21.3 and FP21.4 open) |
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
-| FP24 | Architecture document and block diagrams | FP0 | M | In progress (FP24.1 to FP24.3 and FP24.5 done 2026-12-23; FP24.4 and FP24.6 follow the milestones) |
+| FP24 | Architecture document and block diagrams | FP0 | M | Done on branch (2026-12-25; FP24.4 and FP24.6 repeat when FP13 or Kerberos ships) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-25; Windows restore needs L14) |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | In progress (draft merged 2026-12-23) |
 | FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25) |
@@ -1411,13 +1411,13 @@ Log:
 
 ### FP18. Compose, load balancing, documentation, rollout
 
-Status: Not started · Depends on: all others · Size: M
+Status: In progress · Depends on: all others · Size: M
 
-- [ ] FP18.1 Ports in `docker/compose.yaml` and `compose.warden.yaml` (commented out by default), Switchboard listeners
+- [x] FP18.1 Ports in `docker/compose.yaml` and `compose.warden.yaml` (commented out by default), Switchboard listeners
       with source-hash (NFS) and least connections (SMB); healthchecks unchanged (HTTP).
-- [ ] FP18.2 Set `LoadBalancing` explicitly on every Warden TCP endpoint (fixes the RESP and MCP over TCP round-robin
+- [x] FP18.2 Set `LoadBalancing` explicitly on every Warden TCP endpoint (fixes the RESP and MCP over TCP round-robin
       default too).
-- [ ] FP18.3 `docs/FILES.md` (model, semantics, limits, clients, security); updates to `README.md`, both
+- [x] FP18.3 `docs/FILES.md` (model, semantics, limits, clients, security); updates to `README.md`, both
       `DOCKERHUB_README.md` files, `WARDEN.md`, `HIGH_AVAILABILITY.md`, `REST_API.md`.
 - [ ] FP18.4 CHANGELOG `[0.7.0]` entries; version 0.7.0 in `src/Directory.Build.props`, the SDKs, and the dashboards
       (the branch is `feature/v0.7.0`), set when the release is cut.
@@ -1427,7 +1427,16 @@ Acceptance: an operator enables NFS from the docs alone and mounts from a client
 
 Log:
 
-- (none yet)
+- 2026-12-25: FP18.1. Switchboard 7.6.1 has no mode called source-hash. `Hash` does it: on a TCP endpoint its key is the client's address. The
+  file protocols follow a health origin of their own (`pepperx-files`, `warden-files`, `MaxFailures` 0), because refused connections to a protocol that is
+  off otherwise ejected every controller from REST. Checked by hand on both stacks with Linux kernel clients: NFS 3, 4.0, 4.1, and 4.2 and SMB 3.1.1
+  through Switchboard, and locks between controllers. NFSv4 locks do not survive a controller failure through Switchboard: it moves clients at once, before
+  the grace period, and has no setting to wait. `compose.memory.yaml` and `compose.single.yaml` have no lines for the ports.
+- 2026-12-25: FP18.2. RESP and MCP over TCP use least connections. NFS and SMB have no endpoint in Warden's embedded Switchboard, because Warden
+  serves them itself. Found on the way: behind a host name with several nodes, Warden spread one file's writes and its commit over them, and 39 of 40
+  files written over SMB in parallel failed. Warden now stays on one address until it cannot be reached; 0 of 80 failed after that.
+- 2026-12-25: FP18.3. `docs/FILES.md`, with a marked section for the results of FP17. Its steps for `compose.yaml` were followed on a fresh stack, with an NFS
+  mount and an SMB mount at the end. Not checked: Windows, SMB from the Finder, and in-kernel RPC-with-TLS (the kernel at hand has none; a relay was used).
 
 ### FP19. Memory mode
 
@@ -1521,7 +1530,7 @@ Log:
 
 ### FP24. Architecture document and block diagrams
 
-Status: Not started · Depends on: FP0 · Size: M
+Status: Done on branch (2026-12-25) · Depends on: FP0 · Size: M
 
 `docs/ARCHITECTURE.md` is the one place that shows how PepperX fits together, with a block diagram for every deployment
 mode. Diagrams are Mermaid blocks in the document, so they render on GitHub and change in reviewable diffs. Whichever
@@ -1537,12 +1546,12 @@ Deployment modes this plan draws or changes: every mode gains NFS and SMB listen
 - [x] FP24.2 Draw the target block diagrams for every mode this plan changes in `design/files/ARCHITECTURE.md`, before
       the UX and DX design passes close, so both reviews work from them.
 - [x] FP24.3 Add diagrams for the unified storage model (object rows, piece lists, and the entry tree in PostgreSQL; extents and manifest records on storage nodes), a partial write through the write-back buffer to a committed piece list, lock state across controllers, and the Warden NFS and SMB path with identity, authorization, and tenant mapping.
-- [ ] FP24.4 At each milestone, move what shipped from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
+- [x] FP24.4 At each milestone, move what shipped from the target diagrams into `docs/ARCHITECTURE.md`, redraw every
       mode it changed, and remove what no longer exists. The document never describes something that is not built.
 - [x] FP24.5 `README.md` has an Architecture section that explains the deployment modes in a few paragraphs, shows the
       default mode's diagram, and links to `docs/ARCHITECTURE.md`; `docs/README.md` lists it; both
       `DOCKERHUB_README.md` files link to it by its GitHub URL. Updated whenever FP24.4 changes a mode.
-- [ ] FP24.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
+- [x] FP24.6 The DX validation reviewer checks each diagram against the shipped compose files and settings: every
       service, port, and volume in a compose file appears in its mode's diagram, and nothing appears that is not there.
 
 Acceptance: `docs/ARCHITECTURE.md` has a current block diagram for every deployment mode, matches what is built, and is
@@ -1553,6 +1562,9 @@ Log:
 - 2026-12-23: `docs/ARCHITECTURE.md` checked against compose files and code and brought up to date with FP1; target
   diagrams in `design/files/ARCHITECTURE.md`. Open: file-protocol host ports in the memory and single compose stacks,
   edge balancing behind Warden (FP18.2), NFSv3 NLM and rpcbind, recall delivery to Warden.
+- 2026-12-25: FP24.4: what is built moved to `docs/ARCHITECTURE.md`; `design/files/ARCHITECTURE.md` keeps caching grants (FP13), Kerberos, and the
+  open points. FP24.6: a script compared every service, published or commented-out port, and named volume of the four compose files with the
+  diagrams, both ways: no difference. The implementer did this check, not a separate reviewer. Every Mermaid block parses.
 
 ### FP25. Snapshots over NFS and SMB
 

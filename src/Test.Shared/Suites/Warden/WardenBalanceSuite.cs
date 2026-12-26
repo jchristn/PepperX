@@ -2,16 +2,23 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.IO;
+    using System.Net;
     using System.Net.Http;
+    using System.Net.Sockets;
     using System.Text;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
+    using PepperX.Core.Models;
+    using PepperX.Core.Responses;
+    using PepperX.Warden.Core.Backend;
     using PepperX.Warden.Core.Models;
     using PepperX.Warden.Core.Security;
     using PepperX.Warden.Core.Services;
     using PepperX.Warden.Server.DataPlane;
+    using PepperX.Warden.Server.DataPlane.Nfs;
     using PepperX.Warden.Server.Settings;
     using Switchboard.Core;
     using Switchboard.Core.Settings;
@@ -53,6 +60,8 @@ namespace Test.Shared.Suites.Warden
                 {
                     new TestCaseDescriptor(_SuiteId, "Configuration", "Backend.Nodes builds one origin per node and surface with per-node ports and health; an empty list keeps the DNS hostname; invalid lists are refused", ct => ConfigurationAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Balance", "Requests through Warden are balanced across both nodes, by each node's own request count", ct => BalanceAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "TcpLeastConnections", "RESP and MCP over TCP sessions go to the node with the fewest open ones: after one node's sessions close, the next ones go there", ct => TcpLeastConnectionsAsync(ct)),
+                    new TestCaseDescriptor(_SuiteId, "FileCalls", "NFS and SMB calls to a node host name with several addresses stay on one of them, so a file's writes and commit meet; they move when it cannot be reached", ct => FileCallsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "AnyNode", "A container written through Warden is readable whichever node serves the read", ct => AnyNodeAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "NodeStops", "A node stopped mid-run: traffic fails over to the other node and readiness reports degraded", ct => NodeStopsAsync(ct)),
                     new TestCaseDescriptor(_SuiteId, "Drain", "Draining a node through the proxy API moves new traffic to the other node; undrain brings it back", ct => DrainAsync(ct))
@@ -73,6 +82,7 @@ namespace Test.Shared.Suites.Warden
             Check.Equal(DataPlaneIds.RestOrigin, Find(byName, DataPlaneIds.S3Origin).HealthFrom, "S3 follows the REST origin");
             Check.Equal(6, byName.Origins.Count, "one origin per surface");
             Check.Equal("node", hostname.Backend.RestEndpoints().Current.Host, "direct calls go to the hostname");
+            CheckTcpBalancing(byName);
 
             // A list: one origin per node and surface, each node on its own ports.
             WardenSettings listed = new WardenSettings();
@@ -84,6 +94,7 @@ namespace Test.Shared.Suites.Warden
             Check.True(listed.Backend.HasNodeList(), "a node list");
             SwitchboardConfiguration byList = SwitchboardSettingsBuilder.Configuration(listed);
             Check.Equal(12, byList.Origins.Count, "two nodes times six surfaces");
+            CheckTcpBalancing(byList);
             OriginServer restA = Find(byList, DataPlaneIds.NodeOrigin(DataPlaneIds.RestOrigin, "node-a"));
             OriginServer restB = Find(byList, DataPlaneIds.NodeOrigin(DataPlaneIds.RestOrigin, "node-b"));
             Check.Equal("10.0.0.7", restA.Hostname, "node-a's host");
@@ -164,6 +175,174 @@ namespace Test.Shared.Suites.Warden
                 }
 
                 Check.False(await DegradedAsync(h, ct).ConfigureAwait(false), "readiness is not degraded with both nodes in rotation");
+            }
+        }
+
+        /// <summary>
+        /// Both TCP surfaces, one after the other: four sessions leave two on each node, the two on one node close, and the
+        /// next two both go to that node. Round robin would send one of them to each.
+        /// </summary>
+        private static async Task TcpLeastConnectionsAsync(CancellationToken ct)
+        {
+            await using (WardenHarness h = await StartAsync(ct).ConfigureAwait(false))
+            {
+                BalanceScope s = await ScopeAsync(h, "tcpleast", ct).ConfigureAwait(false);
+                await TcpLeastAsync(h, DataPlaneIds.RespOrigin, () => RespSessionAsync(h, s, ct), ct).ConfigureAwait(false);
+                await TcpLeastAsync(h, DataPlaneIds.McpTcpOrigin, () => McpTcpSessionAsync(h, s, ct), ct).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task TcpLeastAsync(WardenHarness h, string surface, Func<Task<IDisposable>> open, CancellationToken ct)
+        {
+            List<IDisposable>[] sessions = new List<IDisposable>[] { new List<IDisposable>(), new List<IDisposable>() };
+            try
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    long[] before = await TcpCountsAsync(h, surface, ct).ConfigureAwait(false);
+                    IDisposable session = await open().ConfigureAwait(false);
+                    long[] after = await TcpCountsAsync(h, surface, ct).ConfigureAwait(false);
+                    Check.Equal(before[0] + before[1] + 1, after[0] + after[1], surface + ": session " + i + " has one connection to a node");
+                    sessions[after[0] > before[0] ? 0 : 1].Add(session);
+                }
+
+                Check.Equal(2, sessions[0].Count, surface + ": four sessions leave two on each node");
+                foreach (IDisposable session in sessions[1]) session.Dispose();
+                sessions[1].Clear();
+                await WaitTcpAsync(h, surface, 2, 0, ct).ConfigureAwait(false);
+
+                sessions[1].Add(await open().ConfigureAwait(false));
+                sessions[1].Add(await open().ConfigureAwait(false));
+                await WaitTcpAsync(h, surface, 2, 2, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                foreach (List<IDisposable> list in sessions)
+                {
+                    foreach (IDisposable session in list) session.Dispose();
+                }
+            }
+        }
+
+        private static async Task<IDisposable> RespSessionAsync(WardenHarness h, BalanceScope s, CancellationToken ct)
+        {
+            RespPushClient client = await h.RespAsync(ct).ConfigureAwait(false);
+            Check.Equal("+OK\r\n", await client.CommandAsync("AUTH", s.Secret.Credential.AccessKey, s.Secret.SecretKey).ConfigureAwait(false), "RESP sign-in");
+            Check.Equal("+PONG\r\n", await client.CommandAsync("PING").ConfigureAwait(false), "RESP ping");
+            return client;
+        }
+
+        private static async Task<IDisposable> McpTcpSessionAsync(WardenHarness h, BalanceScope s, CancellationToken ct)
+        {
+            McpTcpTestClient client = await h.McpTcpAsync(false, ct).ConfigureAwait(false);
+            string auth = await client.CallAsync(WardenMcpHttpClient.Request(1, "warden/authenticate", "{\"accessKey\":\"" + s.Secret.Credential.AccessKey + "\",\"secretKey\":\"" + s.Secret.SecretKey + "\"}"), "1", ct).ConfigureAwait(false);
+            Check.True(auth.Contains("\"authenticated\":true", StringComparison.Ordinal), "MCP over TCP sign-in: " + auth);
+            string init = await client.CallAsync(WardenMcpHttpClient.Request(2, "initialize", "{\"protocolVersion\":\"" + WardenMcpHttpClient.ProtocolVersion + "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"balance\",\"version\":\"1\"}}"), "2", ct).ConfigureAwait(false);
+            Check.True(init.Contains("\"result\"", StringComparison.Ordinal), "MCP over TCP initializes: " + init);
+            return client;
+        }
+
+        private static async Task<long[]> TcpCountsAsync(WardenHarness h, string surface, CancellationToken ct)
+        {
+            JsonElement nodes = await ProxyNodesAsync(h, ct).ConfigureAwait(false);
+            long[] counts = new long[h.Nodes.Count];
+            for (int i = 0; i < counts.Length; i++)
+            {
+                string origin = DataPlaneIds.NodeOrigin(surface, WardenHarness.NodeName(i));
+                bool found = false;
+                foreach (JsonElement entry in Node(nodes, WardenHarness.NodeName(i)).GetProperty("surfaces").EnumerateArray())
+                {
+                    if (entry.GetProperty("origin").GetString() != origin && entry.GetProperty("instance").GetString() != origin) continue;
+                    counts[i] = entry.GetProperty("tcpConnections").GetInt64();
+                    found = true;
+                }
+
+                Check.True(found, "the proxy API lists " + origin + ": " + nodes);
+            }
+
+            return counts;
+        }
+
+        private static async Task WaitTcpAsync(WardenHarness h, string surface, long first, long second, CancellationToken ct)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (true)
+            {
+                long[] counts = await TcpCountsAsync(h, surface, ct).ConfigureAwait(false);
+                if (counts[0] == first && counts[1] == second) return;
+                if (DateTime.UtcNow > deadline) throw new Exception("Assertion failed: " + surface + " has " + counts[0] + " and " + counts[1] + " sessions, expected " + first + " and " + second);
+                await Task.Delay(100, ct).ConfigureAwait(false);
+            }
+        }
+
+        private static void CheckTcpBalancing(SwitchboardConfiguration config)
+        {
+            Check.Equal(2, config.TcpEndpoints.Count, "RESP and MCP over TCP");
+            foreach (TcpEndpoint endpoint in config.TcpEndpoints) Check.Equal(LoadBalancingMode.LeastConnections, endpoint.LoadBalancing, "TCP endpoint " + endpoint.Identifier + " balances by open connections");
+        }
+
+        private static async Task FileCallsAsync(CancellationToken ct)
+        {
+            // Two nodes behind one name, on one port: DNS answers their addresses in another order each time.
+            if (!Socket.OSSupportsIPv6) return;
+            int port = WardenTestPorts.Free();
+            IPAddress[] both = new[] { IPAddress.Loopback, IPAddress.IPv6Loopback };
+            int lookups = 0;
+            Task<IPAddress[]> Rotating(string host, CancellationToken token)
+            {
+                return Task.FromResult(Interlocked.Increment(ref lookups) % 2 == 1 ? new[] { both[0], both[1] } : new[] { both[1], both[0] });
+            }
+
+            using (FakeFileNode first = new FakeFileNode(both[0], port, "first"))
+            using (FakeFileNode second = new FakeFileNode(both[1], port, "second"))
+            using (NfsNodeClient client = new NfsNodeClient(NodeEndpointList.Single("nodes.test", port), 64, TimeSpan.FromSeconds(10), resolve: Rotating))
+            {
+                List<Task<FileWriteResult>> writes = new List<Task<FileWriteResult>>();
+                for (int i = 0; i < 40; i++) writes.Add(client.WriteAsync("c", 1, i, new byte[] { 1 }, false, ct));
+                HashSet<string?> verifiers = new HashSet<string?>();
+                foreach (FileWriteResult written in await Task.WhenAll(writes).ConfigureAwait(false)) verifiers.Add(written.WriteVerifier);
+                Check.Equal(1, verifiers.Count, "parallel writes reach one node");
+                string? used = (await client.CommitAsync("c", 1, ct).ConfigureAwait(false)).WriteVerifier;
+                Check.True(verifiers.Contains(used), "and the commit reaches the same one");
+                Check.Equal("nodes.test:" + port, used == "first" ? first.LastHost : second.LastHost, "the node sees the configured name");
+
+                (used == "first" ? first : second).Dispose();
+                string? next = null;
+                for (int i = 0; i < 50 && next == null; i++)
+                {
+                    try
+                    {
+                        next = (await client.CommitAsync("c", 1, ct).ConfigureAwait(false)).WriteVerifier;
+                    }
+                    catch (System.IO.IOException)
+                    {
+                        // A connection that was open when the node stopped.
+                    }
+                }
+
+                Check.Equal(used == "first" ? "second" : "first", next, "calls move to the other node when the first is gone");
+            }
+
+            // A node that came back on another address is found by a new lookup, within the call that missed it.
+            IPAddress[] answer = new[] { both[1] };
+            using (FakeFileNode moved = new FakeFileNode(both[0], port, "moved"))
+            using (NfsNodeClient client = new NfsNodeClient(NodeEndpointList.Single("nodes.test", port), 4, TimeSpan.FromSeconds(10), connectTimeoutMs: 500, resolve: (host, token) =>
+            {
+                IPAddress[] now = answer;
+                answer = new[] { both[0] };
+                return Task.FromResult(now);
+            }))
+            {
+                Check.Equal("moved", (await client.CommitAsync("c", 1, ct).ConfigureAwait(false)).WriteVerifier, "a node that moved");
+            }
+
+            // An address nothing answers on (RFC 5737) is passed over after the connect timeout, not after the call's own.
+            using (FakeFileNode live = new FakeFileNode(both[0], port, "live"))
+            using (NfsNodeClient client = new NfsNodeClient(NodeEndpointList.Single("nodes.test", port), 4, TimeSpan.FromSeconds(30), connectTimeoutMs: 500, resolve: (host, token) => Task.FromResult(new[] { IPAddress.Parse("192.0.2.1"), both[0] })))
+            {
+                Stopwatch watch = Stopwatch.StartNew();
+                Check.Equal("live", (await client.CommitAsync("c", 1, ct).ConfigureAwait(false)).WriteVerifier, "the node that answers");
+                Check.True(watch.Elapsed < TimeSpan.FromSeconds(10), "within the connect timeout, not " + watch.Elapsed);
             }
         }
 

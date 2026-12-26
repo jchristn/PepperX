@@ -3,7 +3,7 @@
 | Document | What it covers |
 |---|---|
 | **Running PepperX** | |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | The processes, where data lives, the deployment shapes in diagrams, and what happens on a write and a read |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The processes, where data lives, the deployment shapes in diagrams, how files are stored and locked, and what happens on a write and a read |
 | [STORAGE.md](STORAGE.md) | How objects are stored and protected: storage nodes, protection policies, failures, drains, repair, sizing, threat model, key rotation |
 | [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md) | Controllers behind Switchboard: topology, how each protocol is balanced, failover, PROXY protocol, single points of failure, validation |
 | [OPERATIONS.md](OPERATIONS.md) | Deployment shapes, configuration and environment variables, health, scaling, rolling restarts, upgrades, converting the storage of earlier versions, backups, monitoring, troubleshooting, security |
@@ -22,8 +22,10 @@
 | [WARDEN_REST_API.md](WARDEN_REST_API.md) | Warden's management API, route by route |
 | **APIs** | |
 | [REST_API.md](REST_API.md) | The native REST surface; every capability is reachable here |
+| [FILES.md](FILES.md) | Files over NFS and SMB, the place to start: the model, turning the protocols on, what each protocol sees and when, limits, clients, balancing, security |
 | [FILESYSTEM_API.md](FILESYSTEM_API.md) | A container as folders, files and symlinks over REST, WebSockets and MCP: paths, attributes, listings, rename, links, ranged reads and writes |
 | [NFS.md](NFS.md) | NFS v3 and v4.x on a node: exports, mounting, rpcbind, squash, mode bits, COMMIT, locks and grace, filehandles, TLS, PROXY protocol, settings, known gaps |
+| [SMB.md](SMB.md) | SMB 2.0.2 to 3.1.1 on a controller: accounts, shares, connecting, durability, attributes, locks, previous versions, settings, known gaps |
 | [S3_API.md](S3_API.md) | The S3-compatible surface |
 | [S3_COMPATIBILITY.md](S3_COMPATIBILITY.md) | Every S3 operation and how far PepperX supports it, the differences, and every extension beyond S3 (`x-pepperx-snapshot`, structured values, expiry metadata) |
 | [RESP_API.md](RESP_API.md) | Redis protocol (RESP2 and RESP3) |

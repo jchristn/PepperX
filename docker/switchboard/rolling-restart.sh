@@ -4,15 +4,16 @@
 # "Rolling restart"; PepperX's docs/HIGH_AVAILABILITY.md).
 # The nodes are replicas of the compose service "node", and every origin expands the host name "node" into one
 # instance per node (Connection.ExpandAddresses). For each running replica the script drains its REST instance,
-# pepperx-rest@<address>; the node's other instances (S3, WebSockets, MCP over HTTP and TCP, RESP) are paired
-# with it by address through HealthFrom and drain with it.
+# pepperx-rest@<address>; the node's S3, WebSockets, MCP over HTTP and TCP, and RESP instances are paired with it
+# by address through HealthFrom and drain with it. The NFS and SMB instances follow pepperx-files instead, so the
+# script drains pepperx-files@<address> as well.
 #
 #   ./rolling-restart.sh                      # defaults: management on 127.0.0.1:9000, compose project pepperx
 #   SB=http://127.0.0.1:19000 PROJECT=pepperx-test ./rolling-restart.sh
 #
 # Waits until no HTTP request or WebSocket is in flight and affinity pins have moved (or MAX_WAIT seconds), then
-# restarts the container. Long-lived TCP connections (RESP subscribers, BLPOP, MCP over TCP) are cut by the
-# restart and reconnect to another node; set MAX_WAIT to the endpoints' DrainTimeoutMs to wait for them instead.
+# restarts the container. Long-lived TCP connections (RESP subscribers, BLPOP, MCP over TCP, NFS, SMB) are cut by the
+# restart and reconnect to another node, which costs NFS and SMB clients their locks (docs/FILES.md); set MAX_WAIT to the endpoints' DrainTimeoutMs to wait for them instead.
 # An instance drain is held by this Switchboard instance only (instances are never stored), so with several
 # Switchboard instances run the drain against each of them.
 #
@@ -34,7 +35,9 @@ for container in $containers; do
   address=$(address_of "$container")
   instance="pepperx-rest@${address}"
   encoded="pepperx-rest%40${address}"
+  files="pepperx-files%40${address}"
   curl -fsS -X POST -H "$AUTH" "$SB/origins/$encoded/drain" > /dev/null
+  curl -fsS -X POST -H "$AUTH" "$SB/origins/$files/drain" > /dev/null
   echo "$(date +%T) $instance ($container): draining"
 
   for _ in $(seq 1 "$MAX_WAIT"); do
@@ -66,6 +69,7 @@ for container in $containers; do
 
   if [ "$new_address" = "$address" ]; then
     curl -fsS -X POST -H "$AUTH" "$SB/origins/$encoded/undrain" > /dev/null
+    curl -fsS -X POST -H "$AUTH" "$SB/origins/$files/undrain" > /dev/null
   else
     echo "$(date +%T) $container moved from $address to $new_address; the new instance was never drained"
   fi

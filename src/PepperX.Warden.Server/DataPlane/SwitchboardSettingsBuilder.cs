@@ -302,6 +302,10 @@ namespace PepperX.Warden.Server.DataPlane
             endpoint.Listener = listener;
             endpoint.OriginServers = origins;
             endpoint.Handler = handler;
+
+            // A session keeps its node until it closes, so a new one goes to the node with the fewest open. Switchboard's default,
+            // round robin, counts sessions as they start and leaves the nodes uneven once some have ended or a node has returned.
+            endpoint.LoadBalancing = LoadBalancingMode.LeastConnections;
             endpoint.ConnectTimeoutMs = backend.ConnectTimeoutMs;
             endpoint.ProxyProtocol = backend.ProxyProtocol ? TcpProxyProtocolEnum.V2 : TcpProxyProtocolEnum.None;
             return endpoint;

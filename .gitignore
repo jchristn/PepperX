@@ -49,6 +49,8 @@ Thumbs.db
 .env.*
 # The compose defaults are documentation, not secrets: ship them.
 !docker/.env
+# Warden's NFS server certificate and key (docs/FILES.md)
+docker/warden/certs/
 perf-baseline.json
 
 # Playwright QA output (dashboard/qa/*.mjs write screenshots and a report here)

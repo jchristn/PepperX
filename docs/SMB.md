@@ -9,7 +9,7 @@ The listener is OpenCIFS (SMB 2.0.2 to 3.1.1, NTLMv2 sign-in, signing, and SMB 3
 Shares and accounts are managed over REST, WebSockets, the SDKs, and the dashboard (System > File sharing) whether or not
 the listener runs, so they can be prepared before it is turned on.
 
-SMB for tenants, with Warden's authentication and roles, is in [WARDEN_SMB.md](WARDEN_SMB.md).
+[FILES.md](FILES.md) is the overview, with the steps for the Docker stacks. SMB for tenants, with Warden's authentication and roles, is in [WARDEN_SMB.md](WARDEN_SMB.md).
 
 ## Contents
 
@@ -385,7 +385,7 @@ source (connections, sessions, commands, storage calls) are exported with the co
 - Opening a previous version from Windows Explorer ([above](#previous-versions)).
 - SMB 1.
 - The PROXY protocol in front of SMB (so `Smb.ProxyProtocol` is not offered); put SMB behind a TCP load balancer that
-  keeps the client address, or allow the balancer's network in `ClientNetworks`.
+  keeps the client address, or allow the balancer's network in `ClientNetworks`, as the Docker stack needs ([FILES.md](FILES.md#turn-it-on)).
 
 ## Testing
 

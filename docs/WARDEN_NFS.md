@@ -2,7 +2,8 @@
 
 PepperX.Warden serves a tenant's containers over NFSv3, NFSv4.0, v4.1, and v4.2, with authentication, roles, and audit
 (FILE_PROTOCOLS_PLAN.md FP9). It hosts the [OpenNFS](https://github.com/jchristn/OpenNFS) 0.3.1 server itself and reaches
-files through the nodes' [filesystem API](FILESYSTEM_API.md). NFS on a node, without Warden, is in [NFS.md](NFS.md).
+files through the nodes' [filesystem API](FILESYSTEM_API.md). NFS on a node, without Warden, is in [NFS.md](NFS.md),
+and [FILES.md](FILES.md#through-warden) has the steps for the Docker stack.
 
 NFS is off in two places until someone turns it on: the listener (`dataPlane.nfs.enabled`, the system administrator)
 and each tenant (`nfs.enabled`, the tenant administrator).
@@ -198,6 +199,10 @@ Settings are under `dataPlane.nfs` in `warden.json` and take effect at the next 
 | `proxyProtocol` | | off |
 
 `files.allowedNfsMethods` (`PEPPERX_WARDEN_FILES_ALLOWED_NFS_METHODS`) caps what tenants may enable.
+
+Warden sends its NFS calls to one node until that one cannot be reached, because a file's buffered writes and their commit must meet on
+the same node. `backend.nodeHostname` therefore has to resolve to the nodes' own addresses. Where it names a load balancer in
+front of several nodes, list the nodes in `backend.nodes` instead.
 
 Warden subscribes to the nodes' object events (the nodes' WebSocket port, `backend.websocketsPort`) and drops cached attributes
 when an object changes, so a change made through another Warden or another protocol shows at once, and in a folder's times

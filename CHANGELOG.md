@@ -95,6 +95,11 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **NFS and SMB in the Docker stacks** (FP18.1): `compose.yaml` and `compose.warden.yaml` have the ports, commented out, and variables that turn
+  the protocols on (`PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED`, `WARDEN_NFS_ENABLED`, `WARDEN_SMB_ENABLED`, and others in `docker/.env`).
+  Switchboard balances NFS by the client's address and SMB by the fewest connections, and passes the client's address on for NFS. The file
+  protocols have a health origin of their own, so connections to a protocol that is off do not take a controller out of REST. Nothing changes until
+  the ports are uncommented. [docs/FILES.md](docs/FILES.md#turn-it-on) has the steps.
 - **Snapshots over NFS and SMB** (FP25), on a node and through Warden, in Durable and Memory mode:
   - NFS: every folder has a hidden, read-only `.snapshot/{name}/` ([docs/NFS.md](docs/NFS.md#snapshots)).
   - SMB: snapshots are previous versions, listed on request and opened with `@GMT-YYYY.MM.DD-HH.MM.SS` in the path. Opening one from
@@ -535,6 +540,12 @@ All notable changes to PepperX are documented here. The format follows
   controller has buffered, as reads there do.
 - **Asking for the size of a file while it was written or flushed could fail** (FP16.5): the filesystem API answered `400` ("Index was
   out of range"), and an NFS client an error. The size could also be too small for a moment.
+- **Writes over SMB through Warden could fail with an I/O error, with several nodes behind one host name** (FP18), as in
+  `compose.warden.yaml`. Parallel calls could reach different nodes, and a file's writes and its commit have to meet on one. In a test with eight
+  parallel writers 39 of 40 files failed. Warden now sends its NFS calls to one address of the name, and its SMB calls to one, until that one cannot be reached,
+  and gives up on an address after `Backend.ConnectTimeoutMs`.
+- **Warden sent RESP and MCP over TCP connections to the nodes in turn, whatever they had open** (FP18.2). They now go to the node with the fewest
+  open connections.
 - **A snapshot rollback raises a `Deleted` event for a hard link name it removes** (FP4.10). Before, the name went without one, so
   subscribers and SMB folder watches did not hear of it.
 - **A rebuild from storage alone restores every name of a hard-linked file** (FP4.10). It restored one. Manifests carry the names of
@@ -725,6 +736,11 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Documentation
 
+- **[docs/FILES.md](docs/FILES.md) is the entry point for files** (FP18.3): the model, turning NFS and SMB on with and without Warden, what each
+  protocol sees and when, limits, clients, balancing, and security. The README, the Docker Hub pages, and the documents on Warden, high availability, and
+  the REST API refer to it.
+- **`docs/ARCHITECTURE.md` shows the file protocols as built** (FP24.4): listeners, storage model, a partial write, locks across controllers, and the way
+  through Warden. `design/files/ARCHITECTURE.md` keeps only what is not built.
 - **One command runs any file protocol harness** (FP16): `tests/files/run.sh HARNESS` builds the images, starts the nodes in
   Durable and Memory mode, runs, and removes everything. New are pynfs for NFSv4.0, 4.1, and 4.2 (`tests/files/pynfs`) and node
   failover with real NFS and SMB clients (`tests/files/failover`); `linux-nfs` also runs `fio` and builds from a git clone, and

@@ -8,6 +8,8 @@ The server is [OpenNFS](https://github.com/jchristn/OpenNFS) 0.3.1 over PepperX'
 services. NFS works in both modes. In Durable mode every node of a cluster serves the same exports, filehandles, and
 locks.
 
+[FILES.md](FILES.md) is the overview, with the steps for the Docker stacks.
+
 ## Contents
 
 - [Turn it on](#turn-it-on)
@@ -282,7 +284,8 @@ their own address, and no header from them is trusted. The relay covers the NFS,
 Every node serves every export with the same handles, so a client whose address leads to another node goes on where it was.
 Give clients a floating address: a virtual IP, or a TCP proxy, that leads all four ports (2049, 20048, 32803, and 111) to one
 node, and to another one when that node is dead. `tests/files/failover/haproxy.cfg` is a working example that the failover
-harness tests.
+harness tests. The Switchboard of the Docker stack also works, and moves clients at once, so it does not keep their locks
+([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#nfs-and-smb)).
 
 **Move NFS clients late.** A client gets its locks back only during the grace period, and grace begins when the dead node's
 lease has lapsed. A v4 client that arrives earlier is told `NFS4ERR_NO_GRACE` and loses its locks: on Linux, reads and writes
