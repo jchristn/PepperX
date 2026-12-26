@@ -8,7 +8,7 @@
   <ItemGroup>
     <PackageReference Include="Caching" Version="5.1.5" />
     <PackageReference Include="Npgsql" Version="11.0.0" />
-    <PackageReference Include="OpenCIFS.Server" Version="0.3.1" />
+    <PackageReference Include="OpenCIFS.Server" Version="0.4.0" />
     <PackageReference Include="OpenNFS.Server" Version="0.3.1" />
     <PackageReference Include="ParityKit" Version="1.0.0" />
     <PackageReference Include="PrettyId" Version="2.0.3" />

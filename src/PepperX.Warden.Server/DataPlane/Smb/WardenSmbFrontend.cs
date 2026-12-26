@@ -446,6 +446,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 AllowAnonymous = false,
                 MapUnknownUsersToGuest = false,
                 EnableSmb1 = false,
+                EnableDirectoryLeasing = false,
                 MaximumConnections = _Settings.MaxConnections
             };
         }

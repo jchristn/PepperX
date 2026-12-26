@@ -25,7 +25,7 @@ namespace PepperX.Core.Smb
     /// <see cref="SmbFileSystem"/> per share, accounts from <see cref="SmbAccountService"/>, and opens, share modes,
     /// byte-range locks, oplocks, leases, and delete-pending state in the cluster file state store (FP5), so two controllers
     /// over one database see each other's opens. Each connection gets its own OpenCIFS host with the shares and settings of
-    /// the moment it connects: a share created later is visible to new connections (OpenCIFS 0.3.1 registers shares per host),
+    /// the moment it connects: a share created later is visible to new connections (OpenCIFS 0.4.0 registers shares per host),
     /// while a change or delete applies to existing connections at their next request.
     /// </summary>
     public sealed class SmbFrontend : IAsyncDisposable, IFileHoldReleaser
@@ -521,6 +521,9 @@ namespace PepperX.Core.Smb
                 SharedStateStore = _Store,
                 InstanceId = InstanceId,
                 InstanceLeaseDuration = _State.InstanceLease,
+                // Changes made through other protocols do not break a directory lease, so a client that held one would show an old
+                // listing. They come with FP13.
+                EnableDirectoryLeasing = false,
                 // The store refuses opens that conflict with NFS opens in the flow of the CREATE.
                 RequestCallbacks = new OpenCifsServerRequestCallbacks { CreateCallback = BeginCreate, IoctlCallback = OnIoctl },
                 DiagnosticLogger = message => _Logging?.Debug(_Header + message)
@@ -591,8 +594,8 @@ namespace PepperX.Core.Smb
 
             _State.AddReleaser(InstanceId, this);
             if (Events != null && internals.Available) _Notifier = new SmbChangeNotifier(this, internals, Events, _Logging, Liveness);
-            // OpenCIFS ends every connection when the instance lease lapses, and goes on accepting new ones that it ends at once
-            // (L13): only a new server serves clients again.
+            // OpenCIFS ends every connection when the instance lease lapses, and since 0.4.0 serves new ones under the same name (L13).
+            // A new server takes a new name, so nothing it does can meet the release of what the lapsed one held.
             sharedState.FencedToken.Register(() => _ = Task.Run(() => RestartLapsedAsync(sharedState)));
         }
 

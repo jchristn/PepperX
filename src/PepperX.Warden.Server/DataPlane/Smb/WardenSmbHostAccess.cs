@@ -7,7 +7,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
     using OpenCIFS.Server;
 
     /// <summary>
-    /// The client's address of an OpenCIFS host. OpenCIFS 0.3.1 knows it but gives it to callers only once a session is signed
+    /// The client's address of an OpenCIFS host. OpenCIFS 0.4.0 knows it but gives it to callers only once a session is signed
     /// in, and Warden needs it for the sign-in itself: for the rate limit, and to audit a refused one. This reads the internal
     /// property. When a new OpenCIFS drops it, the address is unknown until then, sign-ins are limited per user name instead,
     /// and WardenSmbSuite fails.
