@@ -16,6 +16,7 @@ import CopyButton from '@components/CopyButton.jsx';
 import NfsConnectCard from '@components/files/NfsConnectCard.jsx';
 import SmbConnectCard from '@components/smb/SmbConnectCard.jsx';
 import { CURL_TOPICS, SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '@utils/snippets.js';
+import { publicPortOf } from '@utils/objectUrls.js';
 import { S3_SNIPPET_LANGUAGES, S3_SNIPPET_TOPICS, s3Endpoint, s3Snippets } from '@utils/s3Snippets.js';
 
 function hostOf(endpoint) {
@@ -82,14 +83,14 @@ export default function ClientsView() {
   const snippets = clientSnippets({
     host: hostOf(endpoint),
     restUrl: endpoint,
-    respPort: resp?.Port ?? 6379,
+    respPort: publicPortOf(resp) || 6379,
     container: container || 'demo',
   });
   const topics = language === 'curl' ? CURL_TOPICS : SNIPPET_TOPICS;
 
   // S23.5: S3 snippets for this node's S3 listener and settings (virtual-hosted when it has base domains).
   const s3Protocol = settings?.Protocols?.find((protocol) => protocol.Name === 'S3');
-  const s3Url = s3Protocol ? `${s3Protocol.Scheme}://${listenerHost(s3Protocol.Hostname, endpoint)}:${s3Protocol.Port}` : null;
+  const s3Url = s3Protocol ? `${s3Protocol.Scheme}://${listenerHost(s3Protocol.Hostname, endpoint)}:${publicPortOf(s3Protocol)}` : null;
   const s3 = settings?.S3;
   const s3Code = s3Snippets({
     s3Url: s3Url ?? 'http://localhost:8001',
@@ -115,7 +116,7 @@ export default function ClientsView() {
             <React.Fragment key={protocol.Name}>
               <dt>{protocol.Name}</dt>
               <dd>
-                <code>{`${protocol.Scheme}://${protocol.Hostname === '*' ? hostOf(endpoint) : protocol.Hostname}:${protocol.Port}`}</code>
+                <code>{`${protocol.Scheme}://${protocol.Hostname === '*' ? hostOf(endpoint) : protocol.Hostname}:${publicPortOf(protocol)}`}</code>
                 {protocol.Enabled ? null : <span className="muted"> ({t('clients.disabled')})</span>}
               </dd>
             </React.Fragment>

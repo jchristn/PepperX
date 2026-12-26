@@ -15,7 +15,7 @@ import ContainerNameInput from '@components/ContainerNameInput.jsx';
 import { LoadingState } from '@components/EmptyState.jsx';
 import { Card } from '@components/PageHeader.jsx';
 import { enumLabel } from '../format.js';
-import { DEFAULT_NFS_PORT, KERBEROS_FLAVORS, mountCommand, mountHosts, normalizeMode } from '../fileProtocols.js';
+import { KERBEROS_FLAVORS, mountCommand, mountHosts, normalizeMode, publicPort } from '../fileProtocols.js';
 import { pathFor } from '../navigation.js';
 
 /** Makes the client's key and certificate, and prints the certificate to register. The key never leaves the client. */
@@ -84,7 +84,7 @@ export default function NfsConnect({ api, tenantId, allows, initialContainer = '
   const system = answer?.system;
   const hosts = mountHosts(system, api.baseUrl);
   const chosenHost = hosts.includes(host) ? host : hosts[0];
-  const port = system?.nfsPort || DEFAULT_NFS_PORT;
+  const port = publicPort('nfs', system);
   // Without the settings (no tenant, or not readable) both methods are shown.
   const tls = nfs ? normalizeMode(nfs.tls) : 'allowed';
   const kerberos = nfs ? normalizeMode(nfs.kerberos) : 'allowed';

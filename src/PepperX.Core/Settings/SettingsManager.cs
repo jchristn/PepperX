@@ -201,6 +201,14 @@ namespace PepperX.Core.Settings
             if (!String.IsNullOrWhiteSpace(mcpHostname)) settings.Mcp.Hostname = mcpHostname.Trim();
             settings.Mcp.HttpPort = OverridePort("PEPPERX_MCP_HTTP_PORT", settings.Mcp.HttpPort);
             settings.Mcp.TcpPort = OverridePort("PEPPERX_MCP_TCP_PORT", settings.Mcp.TcpPort);
+            settings.PublicPorts.Rest = (int)OverrideStrict("PEPPERX_PUBLIC_REST_PORT", settings.PublicPorts.Rest, 0, 65535);
+            settings.PublicPorts.S3 = (int)OverrideStrict("PEPPERX_PUBLIC_S3_PORT", settings.PublicPorts.S3, 0, 65535);
+            settings.PublicPorts.Resp = (int)OverrideStrict("PEPPERX_PUBLIC_RESP_PORT", settings.PublicPorts.Resp, 0, 65535);
+            settings.PublicPorts.Websocket = (int)OverrideStrict("PEPPERX_PUBLIC_WS_PORT", settings.PublicPorts.Websocket, 0, 65535);
+            settings.PublicPorts.McpHttp = (int)OverrideStrict("PEPPERX_PUBLIC_MCP_HTTP_PORT", settings.PublicPorts.McpHttp, 0, 65535);
+            settings.PublicPorts.Nfs = (int)OverrideStrict("PEPPERX_PUBLIC_NFS_PORT", settings.PublicPorts.Nfs, 0, 65535);
+            settings.PublicPorts.NfsMount = (int)OverrideStrict("PEPPERX_PUBLIC_NFS_MOUNT_PORT", settings.PublicPorts.NfsMount, 0, 65535);
+            settings.PublicPorts.Smb = (int)OverrideStrict("PEPPERX_PUBLIC_SMB_PORT", settings.PublicPorts.Smb, 0, 65535);
 
             string? telemetryEnabled = Environment.GetEnvironmentVariable("PEPPERX_TELEMETRY_ENABLED");
             if (!String.IsNullOrEmpty(telemetryEnabled)) settings.Telemetry.Enabled = IsTruthy(telemetryEnabled);

@@ -21,7 +21,7 @@ import { useApp } from '@context/AppContext.jsx';
 import { filesPath } from '@utils/files.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { dataPlanePage } from '../../components/DataPlane.jsx';
-import { mountHosts, nfsAddress, smbAddress, smbHosts } from '../../fileProtocols.js';
+import { mountHosts, nfsAddress, publicPort, smbAddress, smbHosts } from '../../fileProtocols.js';
 import { pathFor } from '../../navigation.js';
 
 /**
@@ -104,8 +104,8 @@ export function WardenSharesView() {
         </Link>
       ),
     },
-    { key: 'Nfs', label: t('warden.shares.nfsExport'), render: (item) => addressOr(nfs, nfsAddress(nfsHost, item.Name)) },
-    { key: 'Smb', label: t('warden.shares.smbShare'), render: (item) => addressOr(smb, smbAddress(smbHost, item.Name)) },
+    { key: 'Nfs', label: t('warden.shares.nfsExport'), render: (item) => addressOr(nfs, nfsAddress(nfsHost, item.Name, publicPort('nfs', answer?.system))) },
+    { key: 'Smb', label: t('warden.shares.smbShare'), render: (item) => addressOr(smb, smbAddress(smbHost, item.Name, publicPort('smb', answer?.system))) },
     {
       key: 'actions',
       label: '',

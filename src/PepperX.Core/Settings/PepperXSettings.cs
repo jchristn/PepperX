@@ -214,6 +214,21 @@ namespace PepperX.Core.Settings
         }
 
         /// <summary>
+        /// The ports clients connect to, where they differ from the listeners' own (<see cref="PublicPortSettings"/>). Never null.
+        /// </summary>
+        public PublicPortSettings PublicPorts
+        {
+            get
+            {
+                return _PublicPorts;
+            }
+            set
+            {
+                _PublicPorts = value ?? new PublicPortSettings();
+            }
+        }
+
+        /// <summary>
         /// S3 listener settings. Never null.
         /// </summary>
         public S3Settings S3
@@ -337,6 +352,7 @@ namespace PepperX.Core.Settings
         private SmbSettings _Smb = new SmbSettings();
         private NotificationSettings _Notifications = new NotificationSettings();
         private RestSettings _Rest = new RestSettings();
+        private PublicPortSettings _PublicPorts = new PublicPortSettings();
         private S3Settings _S3 = new S3Settings();
         private RespSettings _Resp = new RespSettings();
         private WebsocketSettings _Websocket = new WebsocketSettings();

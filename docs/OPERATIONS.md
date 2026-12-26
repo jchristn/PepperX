@@ -103,6 +103,7 @@ change settings in it by hand. Storage nodes have their own file and variables
 | The other `PEPPERX_STORAGE_*` variables | `Storage.Distributed`: timeouts, failure detection, repair, and whether this controller runs storage jobs ([the full list](STORAGE.md#settings)) |
 | `PEPPERX_STORAGE_ROOT` | `Storage.Disk.RootDirectory`: the old files that `convert-storage` reads. Nothing else uses it |
 | `PEPPERX_REST_PORT`, `PEPPERX_S3_PORT`, `PEPPERX_WS_PORT`, `PEPPERX_MCP_HTTP_PORT`, `PEPPERX_MCP_TCP_PORT`, `PEPPERX_RESP_PORT` | Listener ports |
+| `PEPPERX_PUBLIC_REST_PORT`, `PEPPERX_PUBLIC_S3_PORT`, `PEPPERX_PUBLIC_WS_PORT`, `PEPPERX_PUBLIC_MCP_HTTP_PORT`, `PEPPERX_PUBLIC_RESP_PORT`, `PEPPERX_PUBLIC_NFS_PORT`, `PEPPERX_PUBLIC_NFS_MOUNT_PORT`, `PEPPERX_PUBLIC_SMB_PORT` | `PublicPorts.*`: the ports clients connect to when a container or load balancer publishes others. Used only for the addresses the dashboard's Connect page and `Protocols` of the settings response show; no listener binds them. 0 (the default) means the listener's own port. The compose files set them from the host ports |
 | `PEPPERX_RESP_PROXY_PROTOCOL`, `PEPPERX_RESP_TRUSTED_PROXIES` | `Resp.ProxyProtocol` ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md#proxy-protocol)) |
 | `PEPPERX_MCP_HOSTNAME` | `Mcp.Hostname`: `127.0.0.1` (the default), or `*` for all interfaces ([MCP_API.md](MCP_API.md#binding)) |
 | `PEPPERX_MCP_TCP_PROXY_PROTOCOL`, `PEPPERX_MCP_TCP_TRUSTED_PROXIES` | `Mcp.ProxyProtocol` |

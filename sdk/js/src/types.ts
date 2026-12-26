@@ -1180,6 +1180,8 @@ export interface ProtocolSettings {
   hostname: string;
   /** Port the listener binds to. */
   port: number;
+  /** Port clients connect to, for example a container's published port. Absent from a server that does not report it. */
+  publicPort?: number;
   /** URL scheme, for example `http` or `redis`. */
   scheme: string;
 }

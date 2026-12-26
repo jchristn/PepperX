@@ -105,6 +105,9 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **Connect shows the ports clients use.** When a container or load balancer publishes a listener on another port, `PublicPorts`
+  (`PEPPERX_PUBLIC_*_PORT`) names it, and `WARDEN_NFS_PUBLIC_PORT` and `WARDEN_SMB_PUBLIC_PORT` do so for the Warden dashboard. The compose files set them
+  from their host ports. `Protocols` of `GET /v1.0/admin/settings` has `PublicPort`, also in the SDKs.
 - **How every protocol's data is stored, read back, and protected** (FP26): `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` follows each kind of
   write to its rows, pieces, manifest records, and shard files, with a worked example and what happens in each failure. The walkthroughs
   can be repeated against a running node with `tests/files/storage-layout/run.sh`, which checks every fact.

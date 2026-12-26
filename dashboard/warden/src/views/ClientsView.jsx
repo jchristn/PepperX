@@ -11,6 +11,7 @@ import { useApp } from '@context/AppContext.jsx';
 import PageHeader, { Card } from '@components/PageHeader.jsx';
 import CopyButton from '@components/CopyButton.jsx';
 import { CURL_TOPICS, SNIPPET_LANGUAGES, SNIPPET_TOPICS, clientSnippets } from '@utils/snippets.js';
+import { publicPortOf } from '@utils/objectUrls.js';
 
 function hostOf(endpoint) {
   try {
@@ -45,7 +46,7 @@ export default function ClientsView() {
   const snippets = clientSnippets({
     host: hostOf(endpoint),
     restUrl: endpoint,
-    respPort: resp?.Port ?? 6379,
+    respPort: publicPortOf(resp) || 6379,
     container: container || 'demo',
   });
   const topics = language === 'curl' ? CURL_TOPICS : SNIPPET_TOPICS;
@@ -64,7 +65,7 @@ export default function ClientsView() {
             <React.Fragment key={protocol.Name}>
               <dt>{protocol.Name}</dt>
               <dd>
-                <code>{`${protocol.Scheme}://${protocol.Hostname === '*' ? hostOf(endpoint) : protocol.Hostname}:${protocol.Port}`}</code>
+                <code>{`${protocol.Scheme}://${protocol.Hostname === '*' ? hostOf(endpoint) : protocol.Hostname}:${publicPortOf(protocol)}`}</code>
                 {protocol.Enabled ? null : <span className="muted"> ({t('clients.disabled')})</span>}
               </dd>
             </React.Fragment>

@@ -19,6 +19,7 @@ namespace Test.Shared.Suites
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
+    using PepperX.Core.Responses;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
     using PepperX.Core.Smb;
@@ -407,7 +408,7 @@ namespace Test.Shared.Suites
             Check.Equal(SmbSettings.MaxCreditsCeiling, smb.MaxCredits, "the credit ceiling");
             Check.Equal("PEPPERX_SMB_ACCOUNT_PASSWORD_SCAN_DEPT", SmbSettings.PasswordVariable("scan.dept"), "the password variable name");
 
-            string[] names = new string[] { "PEPPERX_SMB_ENABLED", "PEPPERX_SMB_PORT", "PEPPERX_SMB_MAX_DIALECT", "PEPPERX_SMB_ALLOW_GUEST", "PEPPERX_SMB_MAX_CREDITS", "PEPPERX_SMB_ACCOUNTS" };
+            string[] names = new string[] { "PEPPERX_SMB_ENABLED", "PEPPERX_SMB_PORT", "PEPPERX_PUBLIC_SMB_PORT", "PEPPERX_SMB_MAX_DIALECT", "PEPPERX_SMB_ALLOW_GUEST", "PEPPERX_SMB_MAX_CREDITS", "PEPPERX_SMB_ACCOUNTS" };
             Dictionary<string, string?> previous = names.ToDictionary(n => n, Environment.GetEnvironmentVariable);
             try
             {
@@ -427,6 +428,15 @@ namespace Test.Shared.Suites
                 Check.Equal(1, settings.Smb.Accounts.Count, "PEPPERX_SMB_ACCOUNTS");
                 Check.Equal(1500L, settings.Smb.Accounts[0].Uid, "account uid");
                 Check.Equal(2, settings.Smb.Accounts[0].Groups.Count, "account groups");
+                Check.Equal(24245, ServerSettingsResponse.FromSettings(settings, "n").Protocols.Single(p => p.Name == "SMB").PublicPort, "the listener's port when no public port is set");
+                Environment.SetEnvironmentVariable("PEPPERX_PUBLIC_SMB_PORT", "10445");
+                SettingsManager.ApplyEnvironmentOverrides(settings);
+                ProtocolEndpoint endpoint = ServerSettingsResponse.FromSettings(settings, "n").Protocols.Single(p => p.Name == "SMB");
+                Check.Equal(24245, endpoint.Port, "the listener keeps its port");
+                Check.Equal(10445, endpoint.PublicPort, "PEPPERX_PUBLIC_SMB_PORT");
+                Environment.SetEnvironmentVariable("PEPPERX_PUBLIC_SMB_PORT", "70000");
+                Check.Throws<ArgumentException>(() => SettingsManager.ApplyEnvironmentOverrides(new PepperXSettings()), "an out-of-range public port is refused");
+                Environment.SetEnvironmentVariable("PEPPERX_PUBLIC_SMB_PORT", null);
                 Environment.SetEnvironmentVariable("PEPPERX_SMB_PORT", "70000");
                 Check.Throws<ArgumentException>(() => SettingsManager.ApplyEnvironmentOverrides(new PepperXSettings()), "an out-of-range port in the environment is refused");
             }

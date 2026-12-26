@@ -378,14 +378,14 @@ namespace PepperX.Core.Responses
                 Analytics = AnalyticsSettingsView.FromSettings(settings.Analytics)
             };
 
-            ret.Protocols.Add(new ProtocolEndpoint("REST", settings.Rest.Enabled, settings.Rest.Hostname, settings.Rest.Port, settings.Rest.Ssl ? "https" : "http"));
-            ret.Protocols.Add(new ProtocolEndpoint("S3", settings.S3.Enabled, settings.S3.Hostname, settings.S3.Port, settings.S3.Ssl ? "https" : "http"));
-            ret.Protocols.Add(new ProtocolEndpoint("RESP", settings.Resp.Enabled, settings.Rest.Hostname, settings.Resp.Port, "redis"));
-            ret.Protocols.Add(new ProtocolEndpoint("WebSockets", settings.Websocket.Enabled, settings.Websocket.Hostname, settings.Websocket.Port, "ws"));
-            ret.Protocols.Add(new ProtocolEndpoint("MCP", settings.Mcp.Enabled, settings.Mcp.Hostname, settings.Mcp.HttpPort, "http"));
-            ret.Protocols.Add(new ProtocolEndpoint("NFS", settings.Nfs.Enabled, settings.Nfs.Hostname, settings.Nfs.Port, "nfs"));
-            ret.Protocols.Add(new ProtocolEndpoint("MOUNT", settings.Nfs.Enabled && settings.Nfs.EnableV3, settings.Nfs.Hostname, settings.Nfs.MountPort, "mount"));
-            ret.Protocols.Add(new ProtocolEndpoint("SMB", settings.Smb.Enabled, settings.Smb.Hostname, settings.Smb.Port, "smb"));
+            ret.Protocols.Add(new ProtocolEndpoint("REST", settings.Rest.Enabled, settings.Rest.Hostname, settings.Rest.Port, settings.Rest.Ssl ? "https" : "http", settings.PublicPorts.Rest));
+            ret.Protocols.Add(new ProtocolEndpoint("S3", settings.S3.Enabled, settings.S3.Hostname, settings.S3.Port, settings.S3.Ssl ? "https" : "http", settings.PublicPorts.S3));
+            ret.Protocols.Add(new ProtocolEndpoint("RESP", settings.Resp.Enabled, settings.Rest.Hostname, settings.Resp.Port, "redis", settings.PublicPorts.Resp));
+            ret.Protocols.Add(new ProtocolEndpoint("WebSockets", settings.Websocket.Enabled, settings.Websocket.Hostname, settings.Websocket.Port, "ws", settings.PublicPorts.Websocket));
+            ret.Protocols.Add(new ProtocolEndpoint("MCP", settings.Mcp.Enabled, settings.Mcp.Hostname, settings.Mcp.HttpPort, "http", settings.PublicPorts.McpHttp));
+            ret.Protocols.Add(new ProtocolEndpoint("NFS", settings.Nfs.Enabled, settings.Nfs.Hostname, settings.Nfs.Port, "nfs", settings.PublicPorts.Nfs));
+            ret.Protocols.Add(new ProtocolEndpoint("MOUNT", settings.Nfs.Enabled && settings.Nfs.EnableV3, settings.Nfs.Hostname, settings.Nfs.MountPort, "mount", settings.PublicPorts.NfsMount));
+            ret.Protocols.Add(new ProtocolEndpoint("SMB", settings.Smb.Enabled, settings.Smb.Hostname, settings.Smb.Port, "smb", settings.PublicPorts.Smb));
 
             return ret;
         }

@@ -115,8 +115,8 @@ server images of version 0.7.0 or later, or [a local build](../docker/README.md#
   appeared as `192.168.65.1`, so an export has to admit that address.
 
 **Other host ports.** `docker/.env` can move the host side of each port. NFSv4 and SMB clients then name the port (`-o port=`). NFSv3
-clients ask rpcbind, which answers with the ports inside the stack, so keep the standard numbers for NFSv3. Windows and the macOS
-Finder use only 445 for SMB.
+clients ask rpcbind, which answers with the ports inside the stack, so keep the standard numbers for NFSv3. Windows before
+Windows 11 24H2 uses only 445 for SMB; the macOS Finder takes `smb://host:port/share`. The dashboards' Connect pages show the host ports.
 
 **The other stacks.** `compose.memory.yaml` and `compose.single.yaml` have no lines for these ports. Add the ports and `PEPPERX_NFS_ENABLED` or
 `PEPPERX_SMB_ENABLED` to their `node` service. There is no Switchboard in them, so shares name the clients' own networks. Without Docker, set

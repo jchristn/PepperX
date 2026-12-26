@@ -23,7 +23,8 @@ The app is static and talks to Warden from the browser: the management API (defa
 the data plane (default `http://127.0.0.1:8000`). Both come from `config.json` in the web root, which the container
 writes at start (`docker/warden/dashboard/`); `public/config.json` serves the dev server. `s3Url` (default
 `http://127.0.0.1:8001`, `WARDEN_S3_URL` in the container) is Warden's S3 port as clients reach it, used only for the
-snippets on Data > Connect.
+snippets on Data > Connect. `nfsPort` and `smbPort` (`WARDEN_NFS_PUBLIC_PORT` and `WARDEN_SMB_PUBLIC_PORT`) are the ports clients reach
+NFS and SMB on, for Data > Connect and Data > Shares; without them the pages show the listeners' own.
 
 S3 through Warden (S22): Data > Connect lists the active tenant's S3 endpoints (path-style, and virtual-hosted for the
 tenant's `s3BaseDomain` and the shared base domains) with AWS CLI, boto3, JavaScript v3, and AWSSDK.S3 snippets,

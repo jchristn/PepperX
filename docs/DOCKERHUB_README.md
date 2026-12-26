@@ -427,7 +427,7 @@ writes it to `/app/data/bootstrap-admin.txt`; the log says where and never print
 `jchristn77/pepperx-warden-dashboard` serves the Warden dashboard. It reads `WARDEN_MANAGEMENT_URL` and
 `WARDEN_DATA_URL` at start (the addresses the browser should use for the management API and the REST data port),
 and `WARDEN_S3_URL` (Warden's S3 port as clients reach it, default `http://127.0.0.1:8001`, for the Connect page's
-snippets), and answers `/health` for probes.
+snippets), `WARDEN_NFS_PUBLIC_PORT` and `WARDEN_SMB_PUBLIC_PORT` (the ports clients reach NFS and SMB on; empty shows Warden's own), and answers `/health` for probes.
 
 Neither image is published as native AOT; both are multi-architecture like the others.
 
