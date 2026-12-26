@@ -28,6 +28,16 @@ namespace PepperX.Sdk.Models
         /// </summary>
         public ValueTypeEnum? ValueType { get; set; } = null;
 
+        /// <summary>
+        /// Major number of a device; null otherwise.
+        /// </summary>
+        public long? DeviceMajor { get; set; } = null;
+
+        /// <summary>
+        /// Minor number of a device; null otherwise.
+        /// </summary>
+        public long? DeviceMinor { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

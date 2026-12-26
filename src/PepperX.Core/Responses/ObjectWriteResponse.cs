@@ -4,6 +4,7 @@ namespace PepperX.Core.Responses
     using System.Text.Json.Serialization;
     using PepperX.Core.Serialization;
     using PepperX.Core.Enums;
+    using PepperX.Core.Models;
 
     /// <summary>
     /// Result of writing (creating or replacing) an object.
@@ -96,6 +97,12 @@ namespace PepperX.Core.Responses
         /// keeps an empty hash, list, set, or sorted set (D12).
         /// </summary>
         public bool Deleted { get; set; } = false;
+
+        /// <summary>
+        /// The object's file attributes after the write (object ID, mode, owner, group, link count, times, change counter, Windows
+        /// attributes), or null for a structured value.
+        /// </summary>
+        public FileAttributes? FileAttributes { get; set; } = null;
 
         /// <summary>
         /// The version ID of the version the write created (D6): a generated 32-character ID in a container with

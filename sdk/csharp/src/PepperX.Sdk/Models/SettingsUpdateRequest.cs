@@ -266,6 +266,69 @@ namespace PepperX.Sdk.Models
         /// <summary><c>Smb.MaxCredits</c>, 1 to 65535. Live, for new connections.</summary>
         public int? SmbMaxCredits { get; set; } = null;
 
+        /// <summary><c>Files.MaxLinkCount</c>: most names a file can have, 2 to 4294967294. Live.</summary>
+        public long? FilesMaxLinkCount { get; set; } = null;
+
+        /// <summary><c>Files.MaxSymlinkDepth</c>: links one path may pass through, 1 to 255. Live.</summary>
+        public int? FilesMaxSymlinkDepth { get; set; } = null;
+
+        /// <summary><c>Nfs.Enabled</c>: run the NFS listeners. At the next start.</summary>
+        public bool? NfsEnabled { get; set; } = null;
+
+        /// <summary><c>Nfs.Hostname</c>: <c>*</c> (or an empty string) for every IPv4 address, an IP address, or a host name. At the next start.</summary>
+        public string? NfsHostname { get; set; } = null;
+
+        /// <summary><c>Nfs.Port</c>, 1 to 65535. At the next start.</summary>
+        public int? NfsPort { get; set; } = null;
+
+        /// <summary><c>Nfs.MountPort</c>, 1 to 65535. At the next start.</summary>
+        public int? NfsMountPort { get; set; } = null;
+
+        /// <summary><c>Nfs.LockManagerPort</c>, 1 to 65535. At the next start.</summary>
+        public int? NfsLockManagerPort { get; set; } = null;
+
+        /// <summary><c>Nfs.RpcBindPort</c>, 0 (off) to 65535. At the next start.</summary>
+        public int? NfsRpcBindPort { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableV3</c>. At the next start.</summary>
+        public bool? NfsEnableV3 { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableV40</c>. At the next start.</summary>
+        public bool? NfsEnableV40 { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableV41</c>. At the next start.</summary>
+        public bool? NfsEnableV41 { get; set; } = null;
+
+        /// <summary><c>Nfs.EnableV42</c>. At the next start.</summary>
+        public bool? NfsEnableV42 { get; set; } = null;
+
+        /// <summary><c>Nfs.Tls.PemCertificateFile</c>: a PEM file the controller can read; an empty string clears it. At the next start.</summary>
+        public string? NfsTlsPemCertificateFile { get; set; } = null;
+
+        /// <summary><c>Nfs.Tls.PemPrivateKeyFile</c>: a PEM file the controller can read; an empty string clears it. At the next start.</summary>
+        public string? NfsTlsPemPrivateKeyFile { get; set; } = null;
+
+        /// <summary><c>Nfs.Tls.Required</c>; needs a certificate. At the next start.</summary>
+        public bool? NfsTlsRequired { get; set; } = null;
+
+        /// <summary><c>Nfs.GracePeriodSeconds</c>, 15 to 600. Live, for grace periods begun afterwards.</summary>
+        public int? NfsGracePeriodSeconds { get; set; } = null;
+
+        /// <summary><c>Nfs.ProxyProtocol.Enabled</c>; needs trusted proxies. At the next start.</summary>
+        public bool? NfsProxyProtocolEnabled { get; set; } = null;
+
+        /// <summary><c>Nfs.ProxyProtocol.TrustedProxies</c>: addresses or CIDR ranges. At the next start.</summary>
+        public List<string>? NfsTrustedProxies { get; set; } = null;
+
+        /// <summary><c>Nfs.ProxyProtocol.HeaderTimeoutMs</c>, 100 to 60000. At the next start.</summary>
+        public int? NfsProxyProtocolHeaderTimeoutMs { get; set; } = null;
+
+        /// <summary><c>Nfs.MaxConnections</c>, 1 to 65536. At the next start.</summary>
+        public int? NfsMaxConnections { get; set; } = null;
+
+        /// <summary><c>Nfs.MaxIoBytes</c>, 65536 to 4194304. At the next start.</summary>
+        public int? NfsMaxIoBytes { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

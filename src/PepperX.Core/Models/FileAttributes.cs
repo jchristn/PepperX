@@ -125,7 +125,7 @@ namespace PepperX.Core.Models
             return new FileAttributes
             {
                 ObjectId = extent.ObjectId,
-                Kind = _KindFile,
+                Kind = Helpers.SpecialFiles.KindOf(extent.ContentType, extent.SizeBytes)?.ToString() ?? _KindFile,
                 Mode = FormatMode(posix.Mode),
                 Uid = posix.Uid,
                 Gid = posix.Gid,

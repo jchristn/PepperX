@@ -13,6 +13,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.DataTypes.Envelopes;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
     using PepperX.Core.Storage;
@@ -283,12 +284,11 @@ namespace PepperX.Core.Services
                     if (version == null) return null;
                     ObjectMetadata described = ToMetadata(version, container.Name);
                     described.IsLatest = version.IsLatest;
-                    if (version.HasMetadataObject && !version.IsDeleteMarker && !String.IsNullOrEmpty(version.StorageLocation))
+                    if (version.HasMetadataObject && !version.IsDeleteMarker)
                     {
                         try
                         {
-                            ExtentHeader header = await _Storage.For(version).ReadHeaderAsync(version.StorageLocation, token).ConfigureAwait(false);
-                            described.Object = header.Object;
+                            described.Object = await MetadataObjectCodec.ReadAsync(_Storage.For(version), version, token).ConfigureAwait(false);
                         }
                         catch (ExtentCorruptException)
                         {
@@ -462,8 +462,7 @@ namespace PepperX.Core.Services
             {
                 try
                 {
-                    ExtentHeader header = await _Storage.For(extent).ReadHeaderAsync(extent.StorageLocation, token).ConfigureAwait(false);
-                    metadata.Object = header.Object;
+                    metadata.Object = await MetadataObjectCodec.ReadAsync(_Storage.For(extent), extent, token).ConfigureAwait(false);
                 }
                 catch (ExtentCorruptException)
                 {

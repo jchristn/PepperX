@@ -438,6 +438,7 @@ namespace PepperX.Core.Services
                     {
                         if (obj.ValueType == ValueTypeEnum.String)
                         {
+                            await new HardLinkRestorer(_Db, _Deletes, target).SeparateAsync(obj, token).ConfigureAwait(false);
                             await RestoreStringAsync(backups, obj, target, token).ConfigureAwait(false);
                             if (obj.Links != null && obj.Links.Count > 0 && obj.State == ExtentStateEnum.Active) linked.Add(new KeyValuePair<Container, BackupObjectRecord>(target, obj));
                         }
@@ -864,6 +865,16 @@ namespace PepperX.Core.Services
             return obj.StorageDriver.HasValue ? _Storage.For(obj.StorageDriver.Value) : _Storage;
         }
 
+        // FP4.9: the metadata object of an inline or piece-list version is in its record; a record made before it was carried there
+        // is asked for through its row, which the backup holds. (A backup taken before 0.7.0 has no such version.)
+        private async Task<object?> MetadataObjectOfAsync(BackupObjectRecord obj, CancellationToken token)
+        {
+            if (!obj.HasMetadataObject) return null;
+            if (obj.MetadataObjectJson != null) return MetadataObjectCodec.Decode(obj.MetadataObjectJson);
+            Extent? row = await _Db.Extents.ReadByIdAsync(obj.ExtentId, token).ConfigureAwait(false);
+            return row != null ? MetadataObjectCodec.Decode(row.MetadataObjectJson) : null;
+        }
+
         private async Task RestoreStringAsync(IBackupMethods backups, BackupObjectRecord obj, Container target, CancellationToken token)
         {
             Extent restored = new Extent
@@ -897,6 +908,9 @@ namespace PepperX.Core.Services
                 ObjectId = obj.ObjectId
             };
 
+            // The link count is the number of names the object has here, not the number it had: a link that is restored after it counts itself.
+            if (restored.Posix.LinkCount != 1) restored.Posix.LinkCount = (await _Db.Extents.ReadActiveAsync(target.Id, obj.Key, token).ConfigureAwait(false))?.Posix?.LinkCount ?? 1;
+
             // V5.2: in an enabled target a restored version keeps its version ID unless the key already has it.
             if (target.VersioningState == ContainerVersioningStateEnum.Enabled && VersionIdGenerator.IsValid(obj.VersionId)
                 && await _Db.Extents.ReadVersionAsync(target.Id, obj.Key, obj.VersionId, token).ConfigureAwait(false) == null)
@@ -910,7 +924,7 @@ namespace PepperX.Core.Services
             bool hasFile = !obj.ContentForm.HasValue || obj.ContentForm.Value == ContentFormEnum.Extent;
             ExtentHeader source = hasFile
                 ? await DriverOf(obj).ReadHeaderAsync(obj.StorageLocation, token).ConfigureAwait(false)
-                : new ExtentHeader { ExtentId = obj.ExtentId, ContainerId = obj.ContainerId, Key = obj.Key };
+                : new ExtentHeader { ExtentId = obj.ExtentId, ContainerId = obj.ContainerId, Key = obj.Key, Object = await MetadataObjectOfAsync(obj, token).ConfigureAwait(false) };
             bool shares = hasFile && String.Equals(source.ContainerId, target.Id, StringComparison.Ordinal) && String.Equals(source.Key, obj.Key, StringComparison.Ordinal)
                 && await backups.CanShareFileAsync(restored.FileExtentId, target.Id, obj.Key, target.IsVersioned, token).ConfigureAwait(false);
 
@@ -956,22 +970,14 @@ namespace PepperX.Core.Services
             if (_Db.Namespace == null) return;
             foreach (KeyValuePair<Container, BackupObjectRecord> pair in linked)
             {
+                HardLinkRestorer links = new HardLinkRestorer(_Db, _Deletes, pair.Key);
                 foreach (string name in pair.Value.Links ?? new List<string>())
                 {
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        FsEntry? existing = await _Db.Namespace.LookupAsync(pair.Key.Id, name, token).ConfigureAwait(false);
-                        FsEntry? source = await _Db.Namespace.LookupAsync(pair.Key.Id, pair.Value.Key, token).ConfigureAwait(false);
-                        if (source == null) continue;
-                        if (existing != null)
-                        {
-                            if (existing.ObjectId == source.ObjectId) continue;
-                            // A restore without ClearTarget replaces what the backup names: the name goes back to the restored object.
-                            if (existing.Kind != FsEntryKindEnum.File) throw new InvalidOperationException("the name is a " + existing.Kind + ".");
-                            await _Deletes.DeleteAsync(pair.Key.Name, name, token).ConfigureAwait(false);
-                        }
-                        await _Db.Namespace.LinkAsync(pair.Key.Id, pair.Value.Key, name, token).ConfigureAwait(false);
+                        // A restore without ClearTarget replaces what the backup names: the name goes back to the restored object.
+                        await links.LinkNameAsync(pair.Value.Key, name, token).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {

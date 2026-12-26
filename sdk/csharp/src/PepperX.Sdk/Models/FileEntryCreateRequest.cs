@@ -35,15 +35,25 @@ namespace PepperX.Sdk.Models
         public bool CreateParents { get; set; } = false;
 
         /// <summary>
-        /// <see cref="FileKindEnum.File"/> (empty), <see cref="FileKindEnum.Directory"/>, or
-        /// <see cref="FileKindEnum.Symlink"/>.
+        /// <see cref="FileKindEnum.File"/> (empty), <see cref="FileKindEnum.Directory"/>, <see cref="FileKindEnum.Symlink"/>,
+        /// or a FIFO, device, or socket.
         /// </summary>
         public FileKindEnum Kind { get; set; } = FileKindEnum.File;
 
         /// <summary>
-        /// The link target; required for a <see cref="FileKindEnum.Symlink"/>. Stored as given, not resolved.
+        /// The link target; required for a <see cref="FileKindEnum.Symlink"/>. Stored as given, not resolved; at most 4096 bytes.
         /// </summary>
         public string? SymlinkTarget { get; set; } = null;
+
+        /// <summary>
+        /// Major number of a device, 0 to 4294967295; only for a device.
+        /// </summary>
+        public long? DeviceMajor { get; set; } = null;
+
+        /// <summary>
+        /// Minor number of a device, 0 to 4294967295; only for a device.
+        /// </summary>
+        public long? DeviceMinor { get; set; } = null;
 
         /// <summary>
         /// Permission bits as octal digits in a string, for example <c>"0750"</c>. Null uses the container default.

@@ -4,6 +4,7 @@ namespace PepperX.Core.FileState
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Server;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// The OpenCIFS shared state store a PepperX controller gives its SMB servers (FILE_PROTOCOLS_PLAN.md F11, FP5): share modes,
@@ -42,6 +43,17 @@ namespace PepperX.Core.FileState
         /// <param name="token">Cancellation token.</param>
         /// <returns>Requests removed.</returns>
         Task<int> PurgeBreakRequestsAsync(TimeSpan olderThan, CancellationToken token);
+
+        /// <summary>
+        /// An open of the file by another client whose share mode does not allow an access, or null.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="access">What is wanted.</param>
+        /// <param name="clientId">The client that asks, whose own opens do not count; empty for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The open that refuses, or null. In Durable mode the NFS store answers for both protocols and this is null.</returns>
+        Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, FileShareAccessEnum access, string clientId, CancellationToken token);
 
         /// <summary>
         /// Count the state held.

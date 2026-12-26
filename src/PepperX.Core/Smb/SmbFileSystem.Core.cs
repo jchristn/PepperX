@@ -212,9 +212,9 @@ namespace PepperX.Core.Smb
                 FileAttributes = SmbAttributeMapper.AttributesOf(attributes, directory),
                 NumberOfLinks = (uint)Math.Max(1, attributes?.LinkCount ?? 1)
             };
-            if (kind == FileKindEnum.Symlink || kind == FileKindEnum.StructuredValue)
+            if (!directory && kind != FileKindEnum.File)
             {
-                // Links and structured values read as small read-only files over SMB.
+                // Links, structured values, and special files read as small read-only files over SMB.
                 information.FileAttributes = (information.FileAttributes & ~ProtocolFileAttributes.Normal) | ProtocolFileAttributes.ReadOnly;
             }
             SmbAttributeMapper.ApplyTimes(attributes, _ContainerCreatedUtc, information);

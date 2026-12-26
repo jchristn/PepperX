@@ -23,6 +23,6 @@ ARG LUA_SHA256=7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88
 RUN curl -fsSL -o /opt/lua.tgz https://www.lua.org/ftp/lua-5.4.6.tar.gz \
  && echo "${LUA_SHA256}  /opt/lua.tgz" | sha256sum -c -
 
-COPY linux-nfs/run-inside.sh linux-nfs/cross_protocol.py pjdfstest/summarize.py /opt/pxnfs/
+COPY linux-nfs/run-inside.sh linux-nfs/cross_protocol.py pjdfstest/summarize.py warden-nfs/tls_relay.py /opt/pxnfs/
 RUN chmod 0755 /opt/pxnfs/run-inside.sh
 ENTRYPOINT ["/opt/pxnfs/run-inside.sh"]

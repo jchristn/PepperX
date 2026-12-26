@@ -1084,7 +1084,7 @@ namespace PepperX.Server
         }
 
         private const string FixedAllowedHeaders = "Content-Type, Authorization, Range, X-Api-Key, x-pepperx-labels, x-pepperx-tags, x-pepperx-object, "
-            + Constants.TtlSecondsHeader + ", " + Constants.ExpiresUtcHeader + ", " + Constants.NoExpiryHeader;
+            + Constants.TtlSecondsHeader + ", " + Constants.ExpiresUtcHeader + ", " + Constants.NoExpiryHeader + ", " + Constants.FileClientHeader;
 
         /// <summary>
         /// The preflight's allowed headers: PepperX's own, plus any header the browser asks for, so a

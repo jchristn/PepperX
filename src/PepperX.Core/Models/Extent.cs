@@ -398,6 +398,13 @@ namespace PepperX.Core.Models
         public byte[]? InlineContent { get; set; } = null;
 
         /// <summary>
+        /// The freeform metadata object as UTF-8 JSON, for a version whose content is inline or a piece list: it has no file whose
+        /// header could hold it (FILE_PROTOCOLS_PLAN.md FP4.9). Null for any other version and when there is none.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal byte[]? MetadataObjectJson { get; set; } = null;
+
+        /// <summary>
         /// POSIX attributes, or null for <see cref="PosixAttributes.Defaults"/>. Replaced, never changed in place, once the
         /// extent is stored.
         /// </summary>

@@ -33,6 +33,7 @@ from pepperx import (
     FileAttributes,
     NoSuchVersionError,
     ObjectMetadata,
+    ObjectWriteResult,
     PepperXClient,
     PepperXError,
     PreconditionFailedError,
@@ -138,6 +139,14 @@ def test_file_attributes_to_wire_sends_only_fields_set() -> None:
         "ModifiedUtc": "2026-12-23T10:00:00Z",
     }
     assert FileAttributes(dos_attributes=[]).to_wire() == {"DosAttributes": []}
+
+
+def test_write_result_carries_file_attributes() -> None:
+    block = {"ObjectId": 4182, "Mode": "0640", "LinkCount": 2}
+    wire = {"ExtentId": "ext_1", "Key": "k", "FileAttributes": block}
+    attributes = ObjectWriteResult.from_wire(wire).file_attributes
+    assert attributes is not None and (attributes.object_id, attributes.mode, attributes.link_count) == (4182, "0640", 2)
+    assert ObjectWriteResult.from_wire({"ExtentId": "ext_1", "Key": "k"}).file_attributes is None
 
 
 def test_precondition_failed_is_typed() -> None:

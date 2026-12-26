@@ -1014,6 +1014,18 @@ only) says when NFS is off on the controller, when `0.0.0.0/0` or `::/0` lets an
 `NotFound` (404), a taken name or `RequireTls` without an `Nfs.Tls` certificate `Conflict` (409), and a `Path` that names a file
 `NotADirectoryException` (409).
 
+### NFS settings
+
+`ServerSettings.Nfs` is the `Nfs` block of the settings: hostname, ports, versions, `Tls`, grace period, limits, and
+`ProxyProtocol`. It never holds the file handle secret, which is set only in the controller's environment
+(`PEPPERX_NFS_FILE_HANDLE_SECRET`). `Protocols` lists `NFS` with scheme `nfs`. `SettingsUpdateRequest` takes the fields below.
+`NfsGracePeriodSeconds` applies at once, the others at the next start; an empty string clears a TLS file.
+
+`NfsEnabled`, `NfsHostname`, `NfsPort`, `NfsMountPort`, `NfsLockManagerPort`, `NfsRpcBindPort`, `NfsEnableV3`,
+`NfsEnableV40`, `NfsEnableV41`, `NfsEnableV42`, `NfsTlsPemCertificateFile`, `NfsTlsPemPrivateKeyFile`,
+`NfsTlsRequired`, `NfsGracePeriodSeconds`, `NfsProxyProtocolEnabled`, `NfsTrustedProxies`,
+`NfsProxyProtocolHeaderTimeoutMs`, `NfsMaxConnections`, `NfsMaxIoBytes`.
+
 ## File sharing
 
 SMB shares and SMB accounts of the controller (`/v1.0/admin/smb/shares` and `/v1.0/admin/smb/accounts`, see
@@ -1566,7 +1578,7 @@ the versioning engine. The `SdkObjectAttributes` suite (user metadata, content h
 settings, from the shared fixtures) needs no controller; `SdkObjectAttributesLive` runs against the controller, its per-version
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
 nothing answers there. The `SdkSnapshotUnit` suite (snapshots and clones, from the shared fixture) needs no controller; `SdkSnapshot`
-runs against the controller. The `SdkNfsExportsUnit` suite (NFS exports, from the shared fixture) needs no controller;
+runs against the controller. The `SdkNfsExportsUnit` and `SdkNfsSettingsUnit` suites (NFS exports and settings, from the shared fixtures) need no controller;
 `SdkNfsExports` runs against a bare controller (it skips through Warden). The `SdkStorageUnit` suite (storage
 administration, from the shared fixture) needs no controller; `SdkStorage` runs against the controller, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable controller with at least four
 storage nodes whose data may be lost. `SdkClusterSettingsUnit` (settings for the whole cluster, from the shared fixture) needs

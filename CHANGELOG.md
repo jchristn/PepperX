@@ -54,6 +54,9 @@ All notable changes to PepperX are documented here. The format follows
   whose root folder's attributes changed, deleted with the container.
 - **Migration 33 (folder times) adds a table and a function and moves no data**: `fs_folder_changes`, the last change of the names in
   a folder that has no key of its own, and `pepperx_fs_touch_folders`.
+- **Migration 38 (metadata objects and hard links of files) adds a column and an index, replaces two functions, and moves no data**:
+  `extents.metadata_object` (null for existing rows), `ix_extents_linked`, `pepperx_fs_link`, and `pepperx_fs_unlink_name`.
+- **Migration 39 (names in any case) adds a function and moves no data**: `pepperx_fs_spelling`.
 - **Warden with NFS connects to the nodes' WebSocket port** (`backend.websocketsPort`) for object events. When a firewall closes it,
   NFS works as before and cached attributes last their full age.
 - **Warden schema migration 5 (file protocols) adds tables and columns and moves no data**, in SQLite, MySQL, PostgreSQL, and SQL
@@ -66,6 +69,21 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **NFS over TLS tested with a real certificate** (FP7.7): NFSv3, MOUNT, and NLM in the `NfsNode` suite, and v4.0, v4.1, and v4.2
+  with the Linux kernel client (`tests/files/linux-nfs/run.sh --tls-ca`).
+- **Filesystem API rules** (FP6.7, [docs/FILESYSTEM_API.md](docs/FILESYSTEM_API.md)):
+  - `Kind` takes `Fifo`, `CharacterDevice`, `BlockDevice`, and `Socket`, with `DeviceMajor` and `DeviceMinor` for devices. They hold
+    no data. Snapshots, copies, and backups keep them.
+  - Folders carry `EntryCount`, and `409 NotEmpty` carries it in `Context`.
+  - `409 ShareModeConflict` when a file is open over NFS or SMB without sharing the access, for reads, writes, truncates, removes, and
+    renames over REST, WebSockets, and MCP. The request header `x-pepperx-fs-client` names the caller.
+  - `409 TooManyLinks` past `Files.MaxLinkCount` names (default 65000), and `503 WriteBufferFull` with `Retry-After` when buffered
+    writes pass `Files.WriteBackMaxBytes` and cannot be flushed (metric `pepperx.files.writes_refused`).
+  - Settings `Files.MaxLinkCount` and `Files.MaxSymlinkDepth` (live), in the API, SDKs, and the dashboard's NFS settings.
+  - `GET /v1.0/containers/{container}/fs/state/grants?clientId=` (internal) lists the caching grants held.
+- **`NfsHostname` and `NfsProxyProtocolHeaderTimeoutMs` in `PUT /v1.0/admin/settings`** (FP7.7): the address the NFS listeners bind and
+  the time a PROXY header may take to arrive, 100 to 60000 ms. Both apply at the next start. The NFS filehandle secret stays off the
+  API and is set only with `PEPPERX_NFS_FILE_HANDLE_SECRET`.
 - **SMB through Warden** (FP10, [docs/WARDEN_SMB.md](docs/WARDEN_SMB.md)). `DataPlane.Smb` serves a tenant's containers as shares
   over SMB 2.0.2 to 3.1.1 (OpenCIFS) in front of the nodes' filesystem API. A caller signs in with an access key and its secret
   key, or a user ID and an SMB password; guests, anonymous sessions, and SMB 1 are refused. Every session is signed, and SMB 3
@@ -397,9 +415,25 @@ All notable changes to PepperX are documented here. The format follows
   read-only, squash, mode bits, folder times, handles across two nodes, NLM locks on one node and across two, and grace and reclaim
   after a node dies. An NFS writer is registered with `FileTreeWriters`, so the object view, protocol parity, and S3 client matrix
   cases also run over trees written through NFS.
+- **Write responses carry `FileAttributes`** (REST, WebSocket, and MCP): object ID, mode, owner, group, link count, times, and change
+  counter after the write. The C#, JavaScript, and Python SDKs read them (FP4.9).
+- **The object view of both dashboards shows a file's times and Windows attributes.** Warden's also shows the link count and change
+  counter (FP4.9).
+- **The C#, JavaScript, and Python SDKs read the `Nfs` settings and send every `Nfs*` field of a settings update**, including
+  `NfsRpcBindPort`, `NfsHostname`, and `NfsProxyProtocolHeaderTimeoutMs` (FP7.7).
+- **The NFS export editor has a folder picker**, and the NFS settings card edits the hostname and the PROXY header timeout and says how
+  the file handle secret is set (FP7.7).
 
 ### Fixed
 
+- **Filesystem API and file clients** (FP6.7):
+  - A folder lists in the byte order of its names in both modes, `TotalRecords` and `RecordsRemaining` are real, and any `Ordering` but
+    `KeyAscending` is refused. In Memory mode a folder (`docs`) beside a file whose name continues it (`docs.txt`) could be missing from a
+    paged listing, over NFS and SMB too.
+  - In a case-insensitive container the filesystem API and NFS find names in any case.
+  - In Memory mode a file with a hole is charged for the bytes it holds, so a write far past the end is no longer refused, and changing
+    attributes moves the change counter NFS clients revalidate against.
+  - A symbolic link's target is limited to 4096 bytes (`413 TooLarge`).
 - **SMB in Durable mode** (FP8.6): a durable handle can be claimed after a broken connection, a failed multi-range `LOCK` releases the
   ranges it took, and creating, writing, and deleting a file takes fewer round trips to PostgreSQL.
 - **SMB write times and allocation sizes** (FP8.6): the first write to an open file moves its last write time after about a second, as on
@@ -418,6 +452,23 @@ All notable changes to PepperX are documented here. The format follows
   read the content (FP4.1).
 - **Memory mode: snapshots of content written in place** left inline and piece-list objects out of the snapshot with a
   warning; they now hold them, sharing the pieces' payloads (FP4.5).
+- **Deleting one name of a hard-linked file by S3, REST, WebSocket, MCP, or a command deleted the file under every name** in Durable
+  mode. Only that name goes now, on every protocol and in both modes; a versioned container keeps a delete marker for it (FP4.9).
+- **A write to part of a file lost its metadata object.** It is kept now, through writes, truncation, appends, snapshots, backups, and
+  a rebuild from storage (FP4.9).
+- **`SET`, `APPEND`, `INCR`, and the other string commands reset a file's mode, owner, and link count**, and in Memory mode its object
+  ID, and changed only one name of a hard-linked file there. They now make a new version of the same object, as a write by S3 or REST
+  does (FP4.9).
+- **Memory mode: a write to part of a file that `SET` had written, or that was reached through another hard link, could fail** with "the
+  bytes of a piece are gone" on every try (FP4.9).
+- **Snapshots recorded one name of a hard-linked file.** Restores, rollbacks, and clones now bring back every name as one object, and
+  never write through to a name that was a separate file at the snapshot (FP4.9).
+- **`ListObjectVersions` and REST listings in creation order, or in key order with `Skip`, left out the other names of a hard-linked
+  file**, and a listing in key order showed labels and tags under one of its names only (FP4.9).
+- **After the name a hard-linked file was created under was removed, a snapshot recorded that name.** The file's rows now take a name
+  it still has (FP4.9).
+- **A rebuild from storage left a wrong link count on a file with hard links.** It now corrects the count and reports the file, since
+  storage names one key of an object (FP4.9).
 - **Rollback deleted a hard link's second name** of an object the snapshot holds; it now keeps it (FP4.5).
 - **Writes inside a long transaction (a script, MULTI) slowed down with every key they wrote** (regression in this release): a
   statement that finds a key's object compared each candidate row with the namespace lookup. The lookup now runs once per statement.

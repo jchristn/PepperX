@@ -8,6 +8,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.Memory;
+    using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Storage;
     using PepperX.Core.Storage.Format;
@@ -118,6 +119,7 @@ namespace PepperX.Core.Services
                     SizeBytes = record.SizeBytes,
                     ContentForm = record.ContentForm.Value,
                     InlineContent = record.InlineContent,
+                    MetadataObjectJson = record.MetadataObjectJson,
                     StoredPieces = record.HeldPieces ?? record.Pieces?.ConvertAll(p => p.ToContentPiece())
                 };
                 return await OpenAsync(carried, offset, count, verify, token).ConfigureAwait(false);
@@ -165,6 +167,7 @@ namespace PepperX.Core.Services
                 Version = extent.Version,
                 VersionId = extent.VersionId,
                 Attributes = extent.Attributes,
+                Object = MetadataObjectCodec.Decode(extent.MetadataObjectJson),
                 ObjectId = extent.ObjectId,
                 Posix = extent.Posix
             };

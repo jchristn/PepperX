@@ -105,7 +105,7 @@ namespace PepperX.Server.Api.Websockets
                     long id = ObjectIdOf(body);
                     string? ifMatch = Take(body, "IfMatch");
                     FileAttributesUpdate update = Bind<FileAttributesUpdate>(body) ?? new FileAttributesUpdate();
-                    return Ok(request, await _Files.UpdateAttributesAsync(container, id, update, ifMatch, token).ConfigureAwait(false));
+                    return Ok(request, await _Files.UpdateAttributesAsync(container, id, update, ifMatch, token, String.Empty).ConfigureAwait(false));
                 }
 
                 case WsOperationEnum.FileEntryList:
@@ -136,12 +136,12 @@ namespace PepperX.Server.Api.Websockets
                             throw new ArgumentException("ExpectKind must be File or Directory.");
                         expect = parsed;
                     }
-                    await _Files.RemoveEntryAsync(container, id, name, expect, token).ConfigureAwait(false);
+                    await _Files.RemoveEntryAsync(container, id, name, expect, token, String.Empty).ConfigureAwait(false);
                     return Ok(request, new { Deleted = true }, 204);
                 }
 
                 case WsOperationEnum.FileRename:
-                    return Ok(request, await _Files.RenameAsync(container, Bind<FileRenameRequest>(body) ?? throw new ArgumentException("Body is required."), token).ConfigureAwait(false));
+                    return Ok(request, await _Files.RenameAsync(container, Bind<FileRenameRequest>(body) ?? throw new ArgumentException("Body is required."), token, String.Empty).ConfigureAwait(false));
 
                 case WsOperationEnum.FileLink:
                     return Ok(request, await _Files.LinkAsync(container, Bind<FileLinkRequest>(body) ?? throw new ArgumentException("Body is required."), token).ConfigureAwait(false), 201);
@@ -153,7 +153,7 @@ namespace PepperX.Server.Api.Websockets
                     int limit = (int)Math.Min(FileSystemApiService.MaxRangeBytes, _MaxMessageBytes / 4 * 3);
                     long count = Number(body, "Count") ?? limit;
                     if (count < 0 || count > limit) throw new ArgumentException("Count must be 0 to " + limit.ToString(CultureInfo.InvariantCulture) + " (Websocket.MaxMessageBytes bounds a read).");
-                    FileDataRead read = await _Files.ReadDataAsync(container, id, offset, (int)count, token).ConfigureAwait(false);
+                    FileDataRead read = await _Files.ReadDataAsync(container, id, offset, (int)count, token, String.Empty).ConfigureAwait(false);
                     WsResponseEnvelope response = Ok(request, read);
                     response.DataBase64 = Convert.ToBase64String(read.Data);
                     return response;
@@ -175,7 +175,7 @@ namespace PepperX.Server.Api.Websockets
                     {
                         throw new ArgumentException("DataBase64 is not valid base64.", ex);
                     }
-                    return Ok(request, await _Files.WriteDataAsync(container, id, offset, bytes, stable, ifMatch, token).ConfigureAwait(false));
+                    return Ok(request, await _Files.WriteDataAsync(container, id, offset, bytes, stable, ifMatch, token, String.Empty).ConfigureAwait(false));
                 }
 
                 case WsOperationEnum.FileCommit:

@@ -21,7 +21,7 @@
 #   --image TAG     Image tag to build and run. Default: px-pjdfstest:local
 #   --name NAME     Container name. Default: px-pjdfstest-<pid>
 #   --special-as-file
-#                   Diagnostic: mkfifo, mknod, and bind make a regular file
+#                   For an older node: mkfifo, mknod, and bind make a file
 #                   instead of failing, so tests that loop over file types
 #                   keep going. Not for reported numbers.
 #

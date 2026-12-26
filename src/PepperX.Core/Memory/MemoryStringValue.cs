@@ -168,9 +168,38 @@ namespace PepperX.Core.Memory
         /// <param name="length">Length in bytes.</param>
         /// <param name="content">Builds the payload.</param>
         public MemoryStringValue(long length, Func<MemoryPayload> content)
-            : this(length)
+            : this(length, length, content)
         {
+        }
+
+        /// <summary>
+        /// A value whose bytes are read from elsewhere when asked for, some of them holes that take no memory.
+        /// </summary>
+        /// <param name="length">Length in bytes, holes included.</param>
+        /// <param name="storedBytes">Bytes the value holds, which are what it is charged for.</param>
+        /// <param name="content">Builds the payload.</param>
+        public MemoryStringValue(long length, long storedBytes, Func<MemoryPayload> content)
+        {
+            _Length = length < 0 ? 0 : length;
+            _ValueBytes = MemoryAccountant.StringValueBytes(Math.Max(0, storedBytes));
             _Content = content ?? throw new ArgumentNullException(nameof(content));
+        }
+
+        /// <summary>
+        /// A value of another name of the same object: the same payload, or the same content read when asked for.
+        /// </summary>
+        /// <returns>The value.</returns>
+        internal MemoryStringValue Shared()
+        {
+            if (_Content != null) return new MemoryStringValue(this);
+            return _Payload != null ? new MemoryStringValue(_Payload) : new MemoryStringValue(_Length);
+        }
+
+        private MemoryStringValue(MemoryStringValue source)
+        {
+            _Length = source._Length;
+            _ValueBytes = source._ValueBytes;
+            _Content = source._Content;
         }
 
         #endregion

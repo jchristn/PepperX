@@ -31,7 +31,7 @@ tests\files\pjdfstest\run.bat --url http://host.docker.internal:8000 --label Mem
 
 Options: `--dirs "mkdir rename"` limits the directories, `--jobs N` runs N test files at once (default 4; 6 was used
 for the numbers below), `--timeout S` bounds each file, `--image` and `--name` set the image tag and container name,
-and `--special-as-file` is the diagnostic mode described below. A full run takes about 2.5 minutes. Each run creates
+and `--special-as-file` makes regular files instead of special files, for an older node. A full run takes about 2.5 minutes. Each run creates
 a new PepperX container named `pjdfs-<time>-<pid>` and leaves it in place for inspection.
 
 The results directory gets `summary.txt` (the table below), `results.tsv`, `failures.tsv`, and `tap/<dir>_<file>.tap`.
@@ -69,8 +69,10 @@ For debugging one call, run the shim by hand with `PX_SHIM_LOG=/tmp/shim.log`, w
   `_PC_NAME_MAX` 255, `_PC_PATH_MAX` 1024 (the server's key limit), `_PC_LINK_MAX` 65000.
 * **utimensat.** `UTIME_NOW` for mtime is `ModifiedToServerTime`; for atime it sends the client clock. `UTIME_OMIT`
   leaves the field out. Times are sent with 100 ns precision, which is what the server keeps.
-* **Not offered.** `mkfifo`, `mknod` (other than `d` and `o`), and `bind` answer `EPERM`: the API has no FIFO, device,
-  or socket kind. `lchmod` and `chflags` do not exist in a Linux build of pjdfstest either.
+* **Special files.** `mkfifo`, `mknod`, and `bind` create the kinds `Fifo`, `CharacterDevice`, `BlockDevice`, and `Socket`
+  with their mode and device numbers. The kernel's own rules are the shim's: opening a socket is `ENXIO`, and so is
+  opening a FIFO without a reader for writing with `O_NONBLOCK`.
+* **Not offered.** `lchmod` and `chflags` do not exist in a Linux build of pjdfstest either.
 
 ## What is covered and what is not
 
@@ -87,54 +89,51 @@ layer NFS and SMB in Warden are built on.
 
 ## Results
 
-PepperX 0.7.0 development build (branch `fp/fp6`, Release), Linux container on Docker Desktop, 6 files at once.
+PepperX 0.7.0 development build (branch `fp/fpgaps`, Release), Linux container on Docker Desktop, 6 files at once.
 Memory mode with a 1 GiB limit; Durable mode on PostgreSQL 17 and a local disk root.
 
 | Directory | Files | Skipped | Points | Memory passed | Memory failed | Durable passed | Durable failed |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| chmod | 13 | 2 | 325 | 176 | 149 | 176 | 149 |
-| chown | 11 | 2 | 1495 | 572 | 896 | 572 | 896 |
+| chmod | 13 | 2 | 325 | 296 | 29 | 296 | 29 |
+| chown | 11 | 2 | 1495 | 1252 | 216 | 1252 | 216 |
 | ftruncate | 15 | 3 | 86 | 81 | 5 | 81 | 5 |
 | granular | 7 | 7 | 0 | 0 | 0 | 0 | 0 |
-| link | 18 | 6 | 353 | 140 | 213 | 174 | 179 |
-| mkdir | 13 | 3 | 115 | 86 | 29 | 86 | 29 |
-| mkfifo | 13 | 3 | 117 | 45 | 72 | 45 | 72 |
-| mknod | 12 | 0 | 186 | 60 | 126 | 60 | 126 |
-| open | 27 | 8 | 329 | 194 | 135 | 196 | 133 |
-| rename | 25 | 5 | 4852 | 2736 | 2116 | 2746 | 2106 |
-| rmdir | 16 | 4 | 141 | 109 | 32 | 109 | 32 |
-| symlink | 13 | 3 | 92 | 76 | 16 | 76 | 16 |
+| link | 18 | 6 | 353 | 330 | 23 | 330 | 23 |
+| mkdir | 13 | 3 | 115 | 111 | 4 | 111 | 4 |
+| mkfifo | 13 | 3 | 117 | 112 | 5 | 112 | 5 |
+| mknod | 12 | 0 | 186 | 179 | 7 | 179 | 7 |
+| open | 27 | 8 | 329 | 262 | 67 | 262 | 67 |
+| rename | 25 | 5 | 4852 | 4406 | 446 | 4406 | 446 |
+| rmdir | 16 | 4 | 141 | 130 | 11 | 130 | 11 |
+| symlink | 13 | 3 | 92 | 86 | 6 | 86 | 6 |
 | truncate | 15 | 3 | 81 | 74 | 7 | 74 | 7 |
-| unlink | 15 | 3 | 437 | 212 | 224 | 218 | 218 |
-| utimensat | 10 | 0 | 122 | 95 | 27 | 95 | 27 |
-| **total** | **223** | **52** | **8731** | **4656 (53.3%)** | **4047** | **4708 (53.9%)** | **3995** |
+| unlink | 15 | 3 | 437 | 378 | 58 | 378 | 58 |
+| utimensat | 10 | 0 | 122 | 115 | 7 | 115 | 7 |
+| **total** | **223** | **52** | **8731** | **7812 (89.5%)** | **891** | **7812 (89.5%)** | **891** |
 
 28 more points are pjdfstest's own `# TODO` marks for Linux (27 in `chown/00.t`, 1 in `unlink/00.t`) and are counted
 as neither. No file stopped early or timed out.
 
-The raw pass rate is dominated by two things the API does not offer: special files and permission checks. pjdfstest
-scripts loop over file types and keep going after a failure, so one missing FIFO fails every check that uses it. A
-diagnostic run with `--special-as-file` (FIFOs, devices, and sockets made as regular files, so `lstat` says `regular`)
-passes 7509 points in Memory mode and 7625 in Durable mode (86.0% and 87.3%); those numbers only locate the other
-failures and are not results.
+The first run (FP6) passed 53.3% in Memory mode and 53.9% in Durable mode. Since then the API gained FIFOs, devices, and
+sockets, which most scripts loop over, Memory mode gained hard links, parent folder times move, and Memory mode keeps
+holes. Most of what is left is permission checks. pjdfstest scripts keep going after a failure, so one call that
+succeeds where it should be refused fails the checks after it.
 
 ### Failures by cause
 
 Every failed point is attributed in `expected-failures.txt`. Points after a failure that depend on it carry its cause.
 
-| Cause | Category | Memory | Durable | Example |
-|---|---|---:|---:|---|
-| No FIFO, device, or socket kind | (b) | 2973 | 2969 | `mkfifo/00.t` 2 and 3: `mkfifo N 0755` expected 0, got EPERM; then `lstat N type,mode` expected `fifo,0755`, got ENOENT |
-| No permission enforcement | (b) | 951 | 959 | `open/06.t` 18: `-u 65534 -g 65534 open N O_WRONLY` on a file whose mode forbids it expected EACCES, got 0; `rename/09.t` sticky-folder renames by another uid succeed |
-| No hard links in Memory mode | (b) | 63 | 0 | `link/00.t`: `link N N` expected 0, got EPERM (409 NotSupportedInMode) |
-| setuid and setgid kept where POSIX clears them | (b) | 15 | 15 | `chown/00.t` 599: after `-u 65534 -g 65533,65532 chown N 65534 65532` on a 06555 file, expected `0555,65534,65532`, got `06555,65534,65532`; `chmod/12.t`: a write by a non-owner keeps 04777 |
-| Parent folder mtime and ctime not updated | (a) | 20 | 30 | `mkdir/00.t` 33 and 34: after `mkdir N`, `stat . mtime` and `stat . ctime` are unchanged; same for create, symlink, link, unlink, and rmdir |
-| A path over `_PC_PATH_MAX` whose folders could not be created | (b) | 11 | 7 | `chmod/03.t` 5: `chmod <path over 1024 bytes> 0642` expected ENAMETOOLONG, got ENOENT: the folders above it are each over the key limit, so they were never made and the lookup stops at the first one (the shim checks only the 4096-byte kernel `PATH_MAX`) |
-| Key limit is 1024 bytes for a file, 1023 for a folder | (b) | 5 | 8 | `open/03.t` 4: a 1024-byte path is created where `_PC_PATH_MAX` 1024 says ENAMETOOLONG (a folder of the same length is refused, so no single PATH_MAX fits both) |
-| Folder LinkCount always 1 | (b) | 4 | 4 | `rename/24.t` 4: `lstat N nlink` expected 3 (a folder with one subfolder), got 1 |
-| Unlinked open file not readable | (a) | 2 | 2 | `unlink/14.t` 6: `open N O_RDWR : write 0 Hello,_World! : unlink N : pread 0 13 0` expected `Hello,_World!`, got ENOENT (404 StaleObject even with the open recorded in `/fs/state/opens`) |
-| Symlink target length unchecked | (b) | 1 | 1 | `symlink/03.t` 6: a 1024-byte target is stored where ENAMETOOLONG is expected |
-| Sparse write at 2 GiB in Memory mode | (a) | 2 | 0 | `open/25.t` 2: `pwrite 0 a 2147483649` fails 507 InsufficientStorage ("OOM command not allowed"): the hole is allocated |
+| Cause | Category | Points | Example |
+|---|---|---:|---|
+| No permission enforcement | (b) | 818 | `open/06.t` 18: `-u 65534 -g 65534 open N O_WRONLY` on a file whose mode forbids it expected EACCES, got 0; `rename/09.t` sticky-folder renames by another uid succeed |
+| setuid and setgid kept where POSIX clears them | (b) | 47 | `chown/00.t` 621: after a chown by the owner of a 06555 file, expected `0555,65534,65533`, got `06555,65534,65533`; `chmod/12.t`: a write by a non-owner keeps 04777 |
+| Key limit is 1024 bytes for a file, 1023 for a folder | (b) | 12 | `open/03.t` 4: a 1024-byte path is created where `_PC_PATH_MAX` 1024 says ENAMETOOLONG (a folder of the same length is refused, so no single PATH_MAX fits both) |
+| A path over `_PC_PATH_MAX` whose folders could not be created | (b) | 7 | `chmod/03.t` 5: `chmod <path over 1024 bytes> 0642` expected ENAMETOOLONG, got ENOENT: the folders above it are each over the key limit, so they were never made and the lookup stops at the first one (the shim checks only the 4096-byte kernel `PATH_MAX`) |
+| Folder LinkCount always 1 | (b) | 4 | `rename/24.t` 4: `lstat N nlink` expected 3 (a folder with one subfolder), got 1 |
+| Unlinked open file not readable | (a) | 2 | `unlink/14.t` 6: `open N O_RDWR : write 0 Hello,_World! : unlink N : pread 0 13 0` expected `Hello,_World!`, got ENOENT (404 StaleObject even with the open recorded in `/fs/state/opens`) |
+| Symlink target of 1024 bytes stored | (b) | 1 | `symlink/03.t` 6: ENAMETOOLONG expected at `_PC_PATH_MAX`; the API takes 4096 bytes, as Linux does |
+
+The same points fail in both modes.
 
 Categories: (a) PepperX server behavior a POSIX filesystem would not show; (b) semantics the REST API does not offer;
 (c) shim limitations. No failure remains in (c): the shim gaps found while building this (`--` and empty open flags in
@@ -142,19 +141,16 @@ the helper's arguments, a file written by shell redirection, long paths through 
 
 ### Server findings worth a decision
 
-1. **Parent folder times** (a). Creating, linking, or removing an entry leaves the parent folder's `ModifiedUtc` and
-   `ChangedUtc` alone in both modes. NFS clients revalidate cached directory listings from the directory's mtime and
-   change attribute, so a client can keep a stale listing after another client adds or removes a name.
+1. **Parent folder times** (fixed in FP6.7). Creating, linking, renaming, or removing an entry moves the parent folder's
+   `ModifiedUtc` and `ChangedUtc` in both modes.
 2. **Over-long names** (fixed). Lookups (`GET /fs/resolve`, `DELETE .../entries?name=`, a rename source) of a name
    with a part over 255 bytes or a key over 1024 bytes answered 404 NotFound, and `POST /fs/rename` and `POST /fs/link`
-   accepted a target over the key limit. The first run found both; the API now answers 400 InvalidKey or 413 TooLarge
-   before any lookup (T-FSAPI-25), which removed 13 failures in each mode.
-3. **Open-unlinked files** (a). DX.md says an object that loses its last name while a file client holds it open keeps
-   its content until the open ends. Over REST, `GET /objects/{id}` and `/data` answer 404 StaleObject right after the
-   unlink, even with the open recorded in `/fs/state/opens`, so a REST client (and anything built on these routes)
-   cannot reach that content.
-4. **Sparse files in Memory mode** (a). A 1-byte write at offset 2 GiB + 1 fails 507 with a 1 GiB limit; Durable mode
-   keeps the hole (`SizeBytes` 2147483650).
+   accepted a target over the key limit. The API now answers 400 InvalidKey or 413 TooLarge before any lookup
+   (T-FSAPI-25).
+3. **Open-unlinked files** (a). Over REST, `GET /objects/{id}` and `/data` answer 404 StaleObject right after the last
+   name is removed, even with the open recorded in `/fs/state/opens`, so a REST client cannot reach that content.
+4. **Sparse files in Memory mode** (fixed in FP6.7). A 1-byte write at offset 2 GiB + 1 failed 507 with a 1 GiB limit; a
+   hole now costs no memory.
 5. **Folder key length** (b). A folder's key limit is one byte shorter than a file's because folder keys end in `/`.
 6. **Smaller gaps** (b): folders always report `LinkCount` 1; symlinks report mode `0644` (Linux reports `0777`; no
    pjdfstest point checks it); setuid and setgid bits are never cleared by the server.

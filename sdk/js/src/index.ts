@@ -433,6 +433,10 @@ export type {
   WaitForStorageJobOptions,
 } from './storage.js';
 
+// The NFS settings
+export { nfsSettingsUpdateNames } from './nfs-settings.js';
+export type { NfsSettings, NfsSettingsUpdate, NfsTlsSettings, ProxyProtocolSettings } from './nfs-settings.js';
+
 // File sharing: SMB shares and accounts
 export {
   PepperXSmbClient,

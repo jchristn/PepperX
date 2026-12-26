@@ -44,7 +44,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
             PostgresqlObjectAttributes.Columns + ", " + PostgresqlContentColumns.Columns + ") " +
             "SELECT @id, @cid, @key, @state, @size, @sha, @md5, @etag, @ct, @driver, @loc, @hasobj, @cu, @lu, @exp, @vt, @ver, @mc, @mb, @snap, @hint, @src, @file, @vid, @dm, @ncs, " +
             PostgresqlObjectAttributes.Parameters + ", " + PostgresqlContentColumns.ObjectIdForRow + ", " +
-            "@cform, @inline, @pmode, @puid, @pgid, @pnlink, @patime, @pmtime, @pctime, @pbirth, @pdos, @manifested " +
+            "@cform, @inline, @pmode, @puid, @pgid, @pnlink, @patime, @pmtime, @pctime, @pbirth, @pdos, @manifested, @mobj " +
             "WHERE @state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE) RETURNING version_seq, object_id;";
 
         /// <summary>
@@ -77,7 +77,7 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "member_bytes = @mb, snapshot_utc = @snap, encoding_hint = @hint, source_extent_id = @src, file_extent_id = @file, version_id = @vid, is_delete_marker = @dm, " +
             "noncurrent_since_utc = @ncs, version_seq = nextval('extents_version_seq'), (" + PostgresqlObjectAttributes.Columns + ") = (" + PostgresqlObjectAttributes.Parameters + "), " +
             "object_id = " + PostgresqlContentColumns.ObjectIdForRow + ", content_form = @cform, inline_content = @inline, mode = @pmode, uid = @puid, gid = @pgid, nlink = @pnlink, " +
-            "atime_utc = @patime, mtime_utc = @pmtime, ctime_utc = @pctime, birth_utc = @pbirth, dos_attributes = @pdos, manifested = @manifested " +
+            "atime_utc = @patime, mtime_utc = @pmtime, ctime_utc = @pctime, birth_utc = @pbirth, dos_attributes = @pdos, manifested = @manifested, metadata_object = @mobj " +
             "WHERE id = @id AND state = 'Pending' AND (@state::text <> 'Active' OR EXISTS (SELECT 1 FROM containers WHERE id = @cid FOR KEY SHARE)) RETURNING version_seq, object_id;";
 
         /// <summary>

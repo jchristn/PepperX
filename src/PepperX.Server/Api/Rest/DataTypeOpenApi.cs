@@ -184,7 +184,9 @@ namespace PepperX.Server.Api.Rest
                 P("Version", Int("Version after the write")),
                 P("ExpiresUtc", Str("Expiry, or null")),
                 P("MemberCount", Int("Members of a structured value")),
-                P("Deleted", Bool("True when an empty envelope deleted the key")));
+                P("Deleted", Bool("True when an empty envelope deleted the key")),
+                P("VersionId", Str("The version the write created, or \"null\" in an unversioned or suspended container")),
+                P("FileAttributes", OpenApiSchemaMetadata.CreateRef("FileAttributes")));
 
             // FP4.7: the file attributes every object carries, and the metadata block that holds them.
             s["FileAttributes"] = Obj("An object's file attributes (FILE_PROTOCOLS_PLAN.md FP1.6, FP4.7), the same on every protocol. In a response every property is set; in a metadata update only Mode, Uid, Gid, AccessedUtc, ModifiedUtc, and DosAttributes may be, and a property left out keeps its value. Attributes belong to the object, not to one version; changing them changes neither the ETag nor the version ID. Null for a structured value.", null,

@@ -936,12 +936,7 @@ namespace PepperX.Core.Services
                 // object it read: without this, an INCR, a MULTI, or a script that committed meanwhile would be undone.
                 ObjectWriteCondition unchanged = ObjectWriteCondition.Current(existing.Id, existing.Version);
 
-                object? existingObject = null;
-                if (existing.HasMetadataObject)
-                {
-                    ExtentHeader oldHeader = await _Storage.For(existing).ReadHeaderAsync(existing.StorageLocation, token).ConfigureAwait(false);
-                    existingObject = oldHeader.Object;
-                }
+                object? existingObject = await MetadataObjectCodec.ReadAsync(_Storage.For(existing), existing, token).ConfigureAwait(false);
 
                 List<string> labels = NormalizeLabels(request.Labels ?? existing.Labels);
                 Dictionary<string, string> tags = request.Tags ?? existing.Tags;
@@ -1405,7 +1400,8 @@ namespace PepperX.Core.Services
                 ExpiresUtc = extent.ExpiresUtc,
                 ValueType = extent.ValueType,
                 Version = extent.Version,
-                VersionId = extent.VersionId
+                VersionId = extent.VersionId,
+                FileAttributes = PepperX.Core.Models.FileAttributes.From(extent)
             };
         }
 

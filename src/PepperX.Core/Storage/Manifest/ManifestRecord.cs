@@ -103,6 +103,13 @@ namespace PepperX.Core.Storage.Manifest
         public string? InlineBase64 { get; set; } = null;
 
         /// <summary>
+        /// Base64 of the freeform metadata object's JSON, for inline content and a piece list; the file of a whole extent has it in
+        /// its header.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? MetadataObjectBase64 { get; set; } = null;
+
+        /// <summary>
         /// The piece list, or null.
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -185,6 +192,7 @@ namespace PepperX.Core.Storage.Manifest
                 Md5 = extent.Md5,
                 Etag = extent.Etag,
                 InlineBase64 = extent.InlineContent != null ? Convert.ToBase64String(extent.InlineContent) : null,
+                MetadataObjectBase64 = extent.MetadataObjectJson != null ? Convert.ToBase64String(extent.MetadataObjectJson) : null,
                 FileExtentId = extent.ContentForm == ContentFormEnum.Extent ? (extent.FileExtentId ?? extent.Id) : null,
                 Posix = PosixAttributes.CloneOrNull(extent.Posix),
                 Attributes = ObjectAttributes.CloneOrNull(extent.Attributes),

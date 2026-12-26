@@ -7,6 +7,7 @@ namespace PepperX.Core.FileState
     using OpenNFS.Server.State;
     using PepperX.Core.Database;
     using PepperX.Core.Database.Postgresql;
+    using PepperX.Core.Enums;
     using PepperX.Core.Settings;
     using SyslogLogging;
 
@@ -159,6 +160,22 @@ namespace PepperX.Core.FileState
         public Task RegisterNfsInstanceAsync(string instanceId, CancellationToken token = default)
         {
             return Nfs.RegisterInstanceAsync(instanceId, InstanceLease, token);
+        }
+
+        /// <summary>
+        /// An open of a file by another client, over any protocol, whose share mode does not allow an access (FP6.7).
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="fileKey">The file's NFS state key.</param>
+        /// <param name="access">What is wanted.</param>
+        /// <param name="clientId">The client that asks, whose own opens do not count; empty for none.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The open that refuses, or null.</returns>
+        public async Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, string fileKey, FileShareAccessEnum access, string clientId, CancellationToken token = default)
+        {
+            return await Nfs.FindShareHolderAsync(containerId, objectId, fileKey, access, clientId, _Clock.GetUtcNow(), token).ConfigureAwait(false)
+                ?? await Smb.FindShareHolderAsync(containerId, objectId, access, clientId, token).ConfigureAwait(false);
         }
 
         /// <summary>

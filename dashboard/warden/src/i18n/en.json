@@ -2407,7 +2407,22 @@
     "mode": "Mode",
     "owner": "Owner (uid)",
     "group": "Group (gid)",
-    "modified": "Modified"
+    "modified": "Modified",
+    "linkCount": "Links",
+    "changeCounter": "Change counter",
+    "accessed": "Accessed",
+    "changed": "Last content or attribute change",
+    "created": "First created",
+    "windowsAttributes": "Windows attributes",
+    "windows": {
+      "ReadOnly": "Read-only",
+      "Hidden": "Hidden",
+      "System": "System",
+      "Archive": "Archive",
+      "Temporary": "Temporary",
+      "Offline": "Offline",
+      "NotContentIndexed": "Not indexed"
+    }
   },
   "jobs": {
     "title": "Jobs",

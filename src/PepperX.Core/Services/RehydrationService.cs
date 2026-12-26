@@ -264,6 +264,14 @@ namespace PepperX.Core.Services
                 List<ManifestRecord> renames = await RestoreManifestsAsync(dataFiles, versioned, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
                 if (mutate && _Db.Manifests != null) report.ObjectIdsRepaired += await _Db.Manifests.RepairObjectIdsAsync(_AllocatedObjectIds, token).ConfigureAwait(false);
                 await ApplyManifestRenamesAsync(renames, mutate, report, token).ConfigureAwait(false);
+                if (_Db.Manifests != null)
+                {
+                    foreach (Extent linked in await _Db.Manifests.FindMissingLinksAsync(mutate, token).ConfigureAwait(false))
+                    {
+                        report.Drift.Add("Object " + linked.ObjectId + " (" + RedisKeyCodec.Display(linked.Key) + ") had " + linked.Posix!.LinkCount +
+                            " names (hard links) and came back with fewer: storage names one key of an object. Restore a backup or snapshot to bring the other names back.");
+                    }
+                }
 
                 // SN8: snapshots come back once the live objects are, so a file a live object has is shared with them
                 // and a file only snapshots hold (marked as deleted when it stopped being live) gets a Retained row.
@@ -694,6 +702,7 @@ namespace PepperX.Core.Services
         private async Task RemoveOrphansAsync(bool mutate, RehydrationReport report, Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
         {
             string? continuation = null;
+            string? previous = null;
             while (true)
             {
                 token.ThrowIfCancellationRequested();
@@ -702,6 +711,9 @@ namespace PepperX.Core.Services
 
                 foreach (Extent extent in page.Objects)
                 {
+                    // The names of a hard-linked file follow each other in this order; its row is looked at once.
+                    if (String.Equals(extent.Id, previous, StringComparison.Ordinal)) continue;
+                    previous = extent.Id;
                     if (extent.ValueType != ValueTypeEnum.String)
                     {
                         // A noncurrent structured version (D10, V25) lives in its member rows and has no snapshot of

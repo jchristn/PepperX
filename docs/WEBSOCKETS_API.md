@@ -320,7 +320,7 @@ names are stored lowercase, the `pepperx-` prefix is reserved, user metadata is 
 them is `400` with nothing written. `ObjectRead` of a string and `ObjectReadMetadata` return them, each
 version its own; `ObjectRead` of a string also returns `Etag` (the value S3 reports, see
 [S3_API.md, A note on ETags](S3_API.md#a-note-on-etags)) and `FileAttributes` (object ID, mode, owner, group, link
-count, times, change counter), as `ObjectReadMetadata` does; `ObjectReadMetadata` also returns `ChecksumAlgorithm`, `ChecksumValue`,
+count, times, change counter), as `ObjectReadMetadata`, `ObjectWrite`, and `ObjectUpdateMetadata` do; `ObjectReadMetadata` also returns `ChecksumAlgorithm`, `ChecksumValue`,
 and `ChecksumType` (a string `ObjectWrite` stores a full-object CRC64NVME of its bytes, as an S3
 `PutObject` does; `S3.DefaultChecksumAlgorithm` `None` turns it off), and `PartCount` for an object
 assembled from a multipart upload. Each is omitted when unset.

@@ -70,6 +70,12 @@ namespace PepperX.Sdk.Models
         /// </summary>
         public bool Deleted { get; set; } = false;
 
+        /// <summary>
+        /// The object's file attributes after the write (object ID, mode, owner, group, link count, times, change counter,
+        /// Windows attributes); null for a structured value or a server that does not report them.
+        /// </summary>
+        public FileAttributes? FileAttributes { get; set; } = null;
+
         #endregion
 
         #region Constructors-and-Factories

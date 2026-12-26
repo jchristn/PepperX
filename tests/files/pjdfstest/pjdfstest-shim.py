@@ -24,8 +24,8 @@ open(). Everything else is the server's answer, translated to an errno.
 Environment: PX_URL (default http://host.docker.internal:8000), PX_CONTAINER (default pjdfstest), PX_MOUNT (default
 /mnt/px), PX_SHIM_BIN (the directory holding the multi-call links, skipped when looking for the real commands),
 PX_SHIM_LOG (optional file that gets one line per REST call, for debugging), PX_SHIM_SPECIAL_AS_FILE (1: diagnostic
-mode in which mkfifo, mknod, and bind create a regular file instead of failing with EPERM, so a test that loops over
-file types keeps going; never use it for the reported numbers).
+mode in which mkfifo, mknod, and bind create a regular file instead of a special file, for a node older than the
+special kinds; never use it for the reported numbers).
 
 Python 3 standard library only.
 """
@@ -439,7 +439,8 @@ def stat_field(obj, what):
     a = obj.get("FileAttributes") or obj.get("Attributes") or {}
     kind = obj.get("Kind") or a.get("Kind")
     if what == "type":
-        return {"File": "regular", "Directory": "dir", "Symlink": "symlink", "StructuredValue": "regular"}.get(kind, "unknown")
+        return {"File": "regular", "Directory": "dir", "Symlink": "symlink", "StructuredValue": "regular",
+                "Fifo": "fifo", "CharacterDevice": "char", "BlockDevice": "block", "Socket": "socket"}.get(kind, "unknown")
     if what == "mode":
         return "0%o" % (int(a.get("Mode") or "0", 8) & 0o7777)
     if what == "inode":
@@ -466,7 +467,8 @@ def stat_field(obj, what):
                 return "unknown"
             return str(parse_time(a.get(field))[1])
     if what in ("major", "minor"):
-        return "0"
+        field = "DeviceMajor" if what == "major" else "DeviceMinor"
+        return str(obj.get(field) or a.get(field) or 0)
     if what == "flags":
         return "unknown"
     return "unknown"
@@ -489,8 +491,10 @@ def creation_ids():
     return State.euid, State.egid
 
 
-def create_entry(folder, name, kind, mode=None, target=None, exclusive=True):
+def create_entry(folder, name, kind, mode=None, target=None, exclusive=True, device=None):
     body = {"Name": name, "Kind": kind, "Exclusive": exclusive}
+    if device is not None:
+        body["DeviceMajor"], body["DeviceMinor"] = device
     uid, gid = creation_ids()
     body["Uid"] = uid
     body["Gid"] = gid
@@ -624,13 +628,16 @@ def sys_rename(src, dst, sbase=None, dbase=None):
     return "0"
 
 
-def sys_mknod_like(path, kind, base=None):
-    """mkfifo, mknod, bind: the API has no FIFO, device, or socket kind."""
+SPECIAL_KINDS = {"f": "Fifo", "c": "CharacterDevice", "b": "BlockDevice", "s": "Socket"}
+
+
+def sys_mknod_like(path, kind, base=None, mode=0o777, major=0, minor=0):
+    """mkfifo, mknod, bind: an entry of a special kind, with device numbers for a device."""
     t = split_target(path, base)
     if t.last in (".", ".."):
         folder_of(t)
         raise SysError("EEXIST")
-    folder_of(t)
+    folder, _ = folder_of(t)
     if try_lookup(Target(t.folder, t.last, False), False) is not None:
         raise SysError("EEXIST")
     if kind == "d":
@@ -641,7 +648,13 @@ def sys_mknod_like(path, kind, base=None):
         # Diagnostic only (PX_SHIM_SPECIAL_AS_FILE=1): stand a regular file in for the FIFO, device, or socket, so
         # the rest of a test that loops over file types still runs. lstat reports it as "regular".
         return sys_open(path, "O_CREAT,O_EXCL", 0o644, base, record=False)
-    raise SysError("EPERM", "the filesystem API has no FIFO, device, or socket kind")
+    if kind not in SPECIAL_KINDS:
+        raise SysError("EINVAL")
+    if t.trailing:
+        raise SysError("ENOENT")
+    device = (int(major), int(minor)) if kind in ("c", "b") else None
+    create_entry(folder, t.last, SPECIAL_KINDS[kind], mode & 0o7777 & ~State.umask, device=device)
+    return "0"
 
 
 def patch(obj_id, body):
@@ -742,6 +755,10 @@ def sys_open(path, flags_s, mode, base=None, record=True):
                 raise SysError("EISDIR")
         elif flags & F["O_DIRECTORY"]:
             raise SysError("ENOTDIR")
+        if kind == "Socket" or (kind == "Fifo" and acc == O_WRONLY and flags & F["O_NONBLOCK"]):
+            # The kernel's own answer, whatever the filesystem: a socket is not opened, and a FIFO without a reader is
+            # not opened for writing without waiting.
+            raise SysError("ENXIO")
         obj = existing["Object"]
         key = existing["Path"]
         if (flags & F["O_TRUNC"]) and kind == "File" and acc in (O_WRONLY, O_RDWR):
@@ -1024,13 +1041,13 @@ def call(name, a):
     if name == "renameat":
         return sys_rename(a[1], a[3], dir_base(a[0]), dir_base(a[2]))
     if name == "mkfifo":
-        return sys_mknod_like(a[0], "f")
+        return sys_mknod_like(a[0], "f", mode=a[1])
     if name == "mkfifoat":
-        return sys_mknod_like(a[1], "f", dir_base(a[0]))
+        return sys_mknod_like(a[1], "f", dir_base(a[0]), mode=a[2])
     if name == "mknod":
-        return sys_mknod_like(a[0], a[1])
+        return sys_mknod_like(a[0], a[1], None, a[2], a[3], a[4])
     if name == "mknodat":
-        return sys_mknod_like(a[1], a[2], dir_base(a[0]))
+        return sys_mknod_like(a[1], a[2], dir_base(a[0]), a[3], a[4], a[5])
     if name in ("bind", "connect"):
         if name == "connect":
             lookup(split_target(a[0]), True)

@@ -2,6 +2,7 @@ namespace PepperX.Core.Database.Memory
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
     using PepperX.Core.DataTypes;
@@ -87,7 +88,7 @@ namespace PepperX.Core.Database.Memory
             {
                 RequirePresent(container);
                 MemoryEntry source = _Store.GetEntryForWrite(container, sourcePath) ?? throw FsNamespaceService.NotFound(sourcePath);
-                if (KindOf(source) != FsEntryKindEnum.File)
+                if (KindOf(source) != FsEntryKindEnum.File && !SpecialFiles.IsSpecial(KindOf(source)))
                     throw new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' is not a file, so it cannot have another name.");
                 if (LookupLocked(container, targetPath) != null) throw FsNamespaceService.AlreadyExists(targetPath);
                 _Store.CheckName(container, targetPath, true, null);
@@ -178,7 +179,7 @@ namespace PepperX.Core.Database.Memory
                         if (target.Kind != FsEntryKindEnum.Directory) throw FsNamespaceService.NotADirectory(targetPath);
                         foreach (string key in container.KeysUnder(targetPath + "/", null, 2))
                         {
-                            if (key.Length > targetPath.Length + 1) throw FsNamespaceService.NotEmpty(targetPath);
+                            if (key.Length > targetPath.Length + 1) throw FsNamespaceService.NotEmpty(targetPath, WalkNames(container, targetPath + "/", null, null, false).LongCount());
                         }
                         MemoryEntry? explicitFolder = _Store.GetEntryIncludingExpired(container, targetPath + "/");
                         if (explicitFolder != null) _Store.DeleteEntry(container, explicitFolder, MemoryRemovalReasonEnum.Deleted);
@@ -229,11 +230,65 @@ namespace PepperX.Core.Database.Memory
         }
 
         /// <inheritdoc />
-        public Task<List<string>> NamesOfAsync(string containerId, long objectId, CancellationToken token = default)
+        public Task<List<FsEntry>> ReadNamesAsync(string containerId, string path, string? afterName, string? prefix, long skip, int maxResults, CancellationToken token = default)
         {
-            // Memory mode keeps one name per object (no hard links), and the backups that ask are a Durable-mode feature.
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            if (skip < 0) throw new ArgumentOutOfRangeException(nameof(skip));
+            if (maxResults < 1) throw new ArgumentOutOfRangeException(nameof(maxResults));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return Task.FromResult(new List<FsEntry>());
+            return UnderGateAsync(container, () => NamesOf(container, path, afterName, prefix, skip, maxResults), token);
+        }
+
+        /// <inheritdoc />
+        public Task<FsEntryCount> CountNamesAsync(string containerId, string path, string? prefix, string? afterName, CancellationToken token = default)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null) return Task.FromResult(new FsEntryCount());
+            return UnderGateAsync(container, () =>
+            {
+                FsEntryCount count = new FsEntryCount();
+                foreach (KeyValuePair<string, bool> found in WalkNames(container, path.Length == 0 ? String.Empty : path + "/", null, prefix, false))
+                {
+                    count.Total++;
+                    if (afterName == null || RedisKeyComparer.Instance.Compare(found.Key, afterName) > 0) count.After++;
+                }
+                return count;
+            }, token);
+        }
+
+        /// <inheritdoc />
+        public Task<string> SpellingOfAsync(string containerId, string path, CancellationToken token = default)
+        {
+            if (path == null) throw new ArgumentNullException(nameof(path));
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (container == null || path.Length == 0) return Task.FromResult(path);
+            bool folder = path.EndsWith('/');
+            return UnderGateAsync(container, () => container.SpellingOf(folder ? path.Substring(0, path.Length - 1) : path) + (folder ? "/" : String.Empty), token);
+        }
+
+        /// <inheritdoc />
+        public async Task<List<string>> NamesOfAsync(string containerId, long objectId, CancellationToken token = default)
+        {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            return Task.FromResult(new List<string>());
+            MemoryContainer? container = _Store.GetContainer(containerId);
+            if (objectId <= 0 || container == null) return new List<string>();
+            if (container.HasLinks)
+            {
+                List<string>? linked;
+                lock (container.SyncRoot)
+                {
+                    linked = container.NamesOfLinkedLocked(objectId);
+                }
+                if (linked != null)
+                {
+                    linked.Sort(RedisKeyComparer.Instance);
+                    return linked;
+                }
+            }
+            string? only = await PathOfAsync(containerId, objectId, token).ConfigureAwait(false);
+            return String.IsNullOrEmpty(only) ? new List<string>() : new List<string> { only };
         }
 
         /// <inheritdoc />
@@ -362,7 +417,7 @@ namespace PepperX.Core.Database.Memory
         {
             if (entry.ValueType != ValueTypeEnum.String) return FsEntryKindEnum.Structured;
             if (String.Equals(entry.Metadata.ContentType, SymlinkContentType, StringComparison.Ordinal)) return FsEntryKindEnum.Symlink;
-            return FsEntryKindEnum.File;
+            return SpecialFiles.KindOf(entry.Metadata.ContentType, entry.Metadata.SizeBytes) ?? FsEntryKindEnum.File;
         }
 
         /// <summary>
@@ -402,44 +457,16 @@ namespace PepperX.Core.Database.Memory
                 posix.ChangedUtc = Later(posix.ChangedUtc, nowUtc);
                 if (!posix.BirthUtc.HasValue) posix.BirthUtc = entry.Metadata.CreatedUtc;
                 entry.Metadata.Posix = posix;
+                entry.SetVersion(_Store.NextVersion());
                 return posix.BirthUtc;
             }
         }
 
-        // One page of a folder's names; the caller holds the container's gate on the read side.
+        // One page of a folder's names; the caller holds the container's gate on the read side. The cookie is the last name.
         private EnumerationResult<FsEntry> ReadDirectoryPage(MemoryContainer container, string path, string? continuationToken, int maxResults)
         {
             EnumerationResult<FsEntry> result = new EnumerationResult<FsEntry> { MaxResults = maxResults };
-            string prefix = path.Length == 0 ? String.Empty : path + "/";
-            // The names are the next part of each key under the folder, in byte order; the cookie is the last name returned.
-            string? after = continuationToken != null ? prefix + continuationToken : (prefix.Length == 0 ? null : prefix);
-            string? last = null;
-            while (result.Objects.Count <= maxResults)
-            {
-                List<string> keys = container.KeysUnder(prefix, after, _KeyBatch);
-                if (keys.Count == 0) break;
-                foreach (string key in keys)
-                {
-                    after = key;
-                    if (key.Length == prefix.Length) continue;
-                    int slash = key.IndexOf('/', prefix.Length);
-                    string name = slash < 0 ? key.Substring(prefix.Length) : key.Substring(prefix.Length, slash - prefix.Length);
-                    if (last != null && String.Equals(name, last, StringComparison.Ordinal)) continue;
-                    if (continuationToken != null && RedisKeyComparer.Instance.Compare(name, continuationToken) <= 0) continue;
-                    last = name;
-                    string childPath = prefix + name;
-                    MemoryEntry? entry = slash < 0 ? _Store.GetEntryForWrite(container, key) : _Store.GetEntryForWrite(container, childPath + "/");
-                    result.Objects.Add(new FsEntry
-                    {
-                        ObjectId = entry?.Metadata.ObjectId ?? 0,
-                        Name = name,
-                        Path = childPath,
-                        Kind = slash < 0 && entry != null ? KindOf(entry) : FsEntryKindEnum.Directory
-                    });
-                    if (result.Objects.Count > maxResults) break;
-                }
-                if (keys.Count < _KeyBatch) break;
-            }
+            result.Objects.AddRange(NamesOf(container, path, continuationToken, null, 0, maxResults + 1));
             result.EndOfResults = result.Objects.Count <= maxResults;
             if (!result.EndOfResults)
             {
@@ -450,6 +477,92 @@ namespace PepperX.Core.Database.Memory
             result.RecordsRemaining = result.EndOfResults ? 0 : 1;
             result.EndUtc = DateTime.UtcNow;
             return result;
+        }
+
+        private List<FsEntry> NamesOf(MemoryContainer container, string path, string? afterName, string? prefix, long skip, int maxResults)
+        {
+            string under = path.Length == 0 ? String.Empty : path + "/";
+            List<FsEntry> names = new List<FsEntry>();
+            foreach (KeyValuePair<string, bool> found in WalkNames(container, under, afterName, prefix, true))
+            {
+                if (skip > 0)
+                {
+                    skip--;
+                    continue;
+                }
+                string childPath = under + found.Key;
+                MemoryEntry? entry = _Store.GetEntryForWrite(container, found.Value ? childPath + "/" : childPath);
+                // An expired value waiting for its removal is not a name.
+                if (entry == null && !found.Value) continue;
+                names.Add(new FsEntry
+                {
+                    ObjectId = entry?.Metadata.ObjectId ?? 0,
+                    Name = found.Key,
+                    Path = childPath,
+                    Kind = found.Value ? FsEntryKindEnum.Directory : KindOf(entry!)
+                });
+                if (names.Count >= maxResults) break;
+            }
+            return names;
+        }
+
+        // The names of a folder (true for a folder) after a name and with a prefix, in byte order of the names. The key index
+        // holds a folder as its keys, which sort as 'name/': a folder 'a' comes after 'a.txt' there and before it by name. So
+        // before each name, the folders whose names it starts with are looked for (only those whose next byte sorts before '/').
+        private static IEnumerable<KeyValuePair<string, bool>> WalkNames(MemoryContainer container, string under, string? afterName, string? prefix, bool ordered)
+        {
+            RedisKeyComparer order = RedisKeyComparer.Instance;
+            HashSet<string> looked = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> early = new HashSet<string>(StringComparer.Ordinal);
+            bool fromPrefix = !String.IsNullOrEmpty(prefix) && (afterName == null || order.Compare(prefix, afterName) > 0);
+            string? start = fromPrefix ? under + prefix : (afterName != null ? under + afterName : (under.Length == 0 ? null : under));
+            bool inclusive = fromPrefix;
+            while (true)
+            {
+                List<string> keys = container.KeysUnder(under, start, _KeyBatch, inclusive);
+                inclusive = false;
+                string? inside = null;
+                foreach (string key in keys)
+                {
+                    start = key;
+                    if (key.Length == under.Length) continue;
+                    if (inside != null && key.StartsWith(inside, StringComparison.Ordinal)) continue;
+                    inside = null;
+                    int slash = key.IndexOf('/', under.Length);
+                    bool folder = slash >= 0;
+                    string name = folder ? key.Substring(under.Length, slash - under.Length) : key.Substring(under.Length);
+                    if (!String.IsNullOrEmpty(prefix) && !RedisKeyCodec.StartsWith(name, prefix))
+                    {
+                        if (order.Compare(name, prefix) > 0) yield break;
+                        continue;
+                    }
+                    if (ordered)
+                    {
+                        for (int i = 1; i < name.Length; i++)
+                        {
+                            if (name[i] >= '/') continue;
+                            string shorter = name.Substring(0, i);
+                            if (!looked.Add(shorter)) continue;
+                            if (afterName != null && order.Compare(shorter, afterName) <= 0) continue;
+                            if (!String.IsNullOrEmpty(prefix) && !RedisKeyCodec.StartsWith(shorter, prefix)) continue;
+                            if (container.KeysUnder(under + shorter + "/", null, 1).Count == 0) continue;
+                            early.Add(shorter);
+                            yield return new KeyValuePair<string, bool>(shorter, true);
+                        }
+                    }
+                    if (folder) inside = under + name + "/";
+                    if (afterName != null && order.Compare(name, afterName) <= 0) continue;
+                    if (folder && early.Contains(name)) continue;
+                    yield return new KeyValuePair<string, bool>(name, folder);
+                }
+                if (keys.Count < _KeyBatch) yield break;
+                if (inside != null)
+                {
+                    // The rest of the folder's keys are passed over: '0' is the byte after '/'.
+                    start = inside.Substring(0, inside.Length - 1) + "0";
+                    inclusive = true;
+                }
+            }
         }
 
         // Run a read of the key index under the container's gate on the read side.

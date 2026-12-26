@@ -42,9 +42,9 @@ namespace PepperX.Server.Api.Rest
             AdminOpenApi.Add(s, typeof(FileEntry), "A name in a folder.", entry);
             AdminOpenApi.Add(s, typeof(FileEntryAttributes), "An entry's attributes when includeAttributes is true.", null);
             AdminOpenApi.Add(s, typeof(FileResolution), "A resolved path (GET /fs/resolve).", new { Path = "reports/2026/q1.csv", ParentId = 4700, Name = "q1.csv", Object = file });
-            AdminOpenApi.Add(s, typeof(EnumerationResult<FileEntry>), "A page of a folder's names.", new { Success = true, MaxResults = 100, Skip = 0, ContinuationToken = "MTI4", EndOfResults = false, TotalRecords = 100, RecordsRemaining = 1, Objects = new object[] { entry } }, "FileEntryList");
-            AdminOpenApi.Add(s, typeof(FileEntryQuery), "Listing query (POST .../entries/enumerate); every field is optional.", new { MaxResults = 100, ContinuationToken = (string?)null, Prefix = "q", IncludeAttributes = true });
-            AdminOpenApi.Add(s, typeof(FileEntryCreateRequest), "Create a file, folder, or link.", new { Path = "reports/2026", CreateParents = true, Kind = "Directory", Mode = "0755" });
+            AdminOpenApi.Add(s, typeof(EnumerationResult<FileEntry>), "A page of a folder's names.", new { Success = true, MaxResults = 100, Skip = 0, ContinuationToken = "cTEuY3N2", EndOfResults = false, TotalRecords = 250, RecordsRemaining = 150, Objects = new object[] { entry } }, "FileEntryList");
+            AdminOpenApi.Add(s, typeof(FileEntryQuery), "Listing query (POST .../entries/enumerate); every field is optional.", new { MaxResults = 100, ContinuationToken = (string?)null, Prefix = "q", Ordering = "KeyAscending", IncludeAttributes = true });
+            AdminOpenApi.Add(s, typeof(FileEntryCreateRequest), "Create a file, folder, link, FIFO, device, or socket.", new { Path = "reports/2026", CreateParents = true, Kind = "Directory", Mode = "0755" });
             AdminOpenApi.Add(s, typeof(FileAttributesUpdate), "Attributes to change; a property left out keeps its value.", new { Mode = "0600", SizeBytes = 0 });
             AdminOpenApi.Add(s, typeof(FileRenameRequest), "Rename or move a name.", new { SourcePath = "reports/2026/q1.csv", TargetPath = "archive/q1.csv", Replace = false });
             AdminOpenApi.Add(s, typeof(FileRenameResult), "Where a renamed object is now.", new { ObjectId = 4711, ParentId = 4800, Name = "q1.csv", Path = "archive/q1.csv", ReplacedObjectId = (long?)null });

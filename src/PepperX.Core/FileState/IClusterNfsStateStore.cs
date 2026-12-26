@@ -5,6 +5,7 @@ namespace PepperX.Core.FileState
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server.State;
+    using PepperX.Core.Enums;
 
     /// <summary>
     /// The OpenNFS state store a PepperX controller gives its NFS servers (FILE_PROTOCOLS_PLAN.md F11, FP5): everything
@@ -101,6 +102,29 @@ namespace PepperX.Core.FileState
         /// <param name="token">Cancellation token.</param>
         /// <returns>The conflicting delegations, each now with a recall request.</returns>
         Task<IReadOnlyList<NfsStateDelegation>> RequestDelegationRecallAsync(string fileKey, string instanceId, NfsStateIoKind kind, DateTimeOffset now, CancellationToken token);
+
+        /// <summary>
+        /// An open of the file by another client whose share mode does not allow an access, or null.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="fileKey">The file's NFS state key.</param>
+        /// <param name="access">What is wanted.</param>
+        /// <param name="clientId">The client that asks, whose own opens do not count; empty for none.</param>
+        /// <param name="now">Current time.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The open that refuses, or null. In Durable mode SMB opens count too; in Memory mode the SMB store knows those.</returns>
+        Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, string fileKey, FileShareAccessEnum access, string clientId, DateTimeOffset now, CancellationToken token);
+
+        /// <summary>
+        /// The delegations held on the files of a container, oldest first.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="clientKey">Only this client's, or null.</param>
+        /// <param name="maxResults">Most delegations.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The delegations.</returns>
+        Task<IReadOnlyList<NfsStateDelegation>> ListDelegationsAsync(string containerId, string? clientKey, int maxResults, CancellationToken token);
 
         /// <summary>
         /// Count the state held.

@@ -281,6 +281,11 @@ JavaScript), plus an every-page helper (`AllNfsExportsAsync`, `iterate_nfs_expor
 replace; create and update answers carry `Warnings`. The offline tests in each SDK share
 [fixtures/files/nfs-exports.json](fixtures/files/nfs-exports.json).
 
+The NFS settings are `ServerSettings.Nfs` in C# and `ServerSettings.nfs` in Python and JavaScript. Settings updates take
+`NfsEnabled`, `NfsRpcBindPort`, and the other `Nfs*` fields (`nfs_enabled`, ... in Python, `nfsEnabled`, ... in JavaScript).
+The file handle secret is never in them. The tests share
+[fixtures/settings/nfs-settings.json](fixtures/settings/nfs-settings.json).
+
 ## File sharing
 
 Every SDK manages the controller's SMB shares and SMB accounts over REST and WebSocket

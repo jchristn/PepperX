@@ -342,6 +342,13 @@ namespace PepperX.Core.FileState
         }
 
         /// <inheritdoc />
+        public Task<FileShareHolder?> FindShareHolderAsync(string containerId, long objectId, FileShareAccessEnum access, string clientId, CancellationToken token)
+        {
+            // Opens of both protocols are in one table; the NFS store reads them together.
+            return Task.FromResult<FileShareHolder?>(null);
+        }
+
+        /// <inheritdoc />
         public async Task<FileStateStatistics> ReadStatisticsAsync(CancellationToken token)
         {
             FileStateStatistics stats = new FileStateStatistics();
