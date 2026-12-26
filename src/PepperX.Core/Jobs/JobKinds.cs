@@ -69,6 +69,11 @@ namespace PepperX.Core.Jobs
         public const string ContainerDelete = "ContainerDelete";
 
         /// <summary>
+        /// Deletes files and folders of a container with everything in them (FP28).
+        /// </summary>
+        public const string FileDelete = "FileDelete";
+
+        /// <summary>
         /// Destroys deleted extents in batches: after FLUSHDB and FLUSHALL, and what a stopped controller left.
         /// </summary>
         public const string TombstoneSweep = "TombstoneSweep";

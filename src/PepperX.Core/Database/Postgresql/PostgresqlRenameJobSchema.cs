@@ -187,7 +187,7 @@ namespace PepperX.Core.Database.Postgresql
         // to the folder (a folder's own key before its names), after the relative key after, at most n. Each folder is share-locked
         // (without waiting) before its names are read, so no rename, link, or remove changes a folder the walk has read until the
         // batch commits; when one is held by a namespace change the walk stops there and sets pepperx.rename_busy.
-        private const string WalkFunction =
+        internal const string WalkFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_rename_walk(cid varchar, base bigint, base_path bytea, after bytea, n int)
                 RETURNS TABLE (oid bigint, k bytea, suffix bytea, marker boolean) LANGUAGE plpgsql VOLATILE SET enable_seqscan = off AS $$
             DECLARE
@@ -218,7 +218,7 @@ namespace PepperX.Core.Database.Postgresql
                         curm[depth] := NULL;
                         d := NULL;
                         SELECT e.object_id INTO d FROM entries e WHERE e.container_id = cid AND e.parent_id = dirs[depth] AND e.name = aparts[i]
-                            AND NOT e.is_marker AND e.kind = 2;
+                            AND e.kind = 2 ORDER BY e.is_marker LIMIT 1;
                         IF d IS NULL THEN
                             ok := false;
                             EXIT;
@@ -257,7 +257,8 @@ namespace PepperX.Core.Database.Postgresql
                     k := base_path || suffix;
                     RETURN NEXT;
                     remaining := remaining - 1;
-                    IF r.kind = 2 AND NOT r.is_marker THEN
+                    -- Also a removed folder, which holds the histories of what was in it (migration 47).
+                    IF r.kind = 2 THEN
                         IF NOT pg_try_advisory_xact_lock_shared(" + "1349412430" + @", pepperx_ns_lock_key(r.object_id)) THEN
                             PERFORM set_config('pepperx.rename_busy', 'on', true);
                             RETURN;
@@ -492,7 +493,7 @@ namespace PepperX.Core.Database.Postgresql
         // refuses a move into the moved folder itself (RenameCycle) and an existing target (AlreadyExists), unless replace is set:
         // then a target whose object this transaction already removed (a file the caller deleted, so it has no current row) or an
         // empty folder gives up its name, in the same transaction (FP3.12, atomic replace).
-        private const string RenameFunction =
+        internal const string RenameFunction =
             @"CREATE OR REPLACE FUNCTION pepperx_fs_rename(cid varchar, src bytea, dst bytea, replace boolean) RETURNS bigint LANGUAGE plpgsql SET enable_seqscan = off AS $$
             DECLARE
                 sid bigint;
@@ -583,6 +584,9 @@ namespace PepperX.Core.Database.Postgresql
                         -- The caller removes the target's current object first, in this transaction.
                         RAISE EXCEPTION 'AlreadyExists' USING ERRCODE = 'PX018', HINT = encode(dst, 'hex');
                     END IF;
+                    IF is_dir THEN
+                        PERFORM pepperx_entry_histories_move(cid, dparent, dname, s.object_id);
+                    END IF;
                     -- The target's name goes now, not at commit: a target with a history keeps it as a delete-marker name.
                     IF EXISTS (SELECT 1 FROM extents x WHERE x.object_id = t.object_id AND x.state IN ('Noncurrent', 'DeleteMarker')) THEN
                         DELETE FROM entries m WHERE m.container_id = cid AND m.parent_id = dparent AND m.name = dname AND m.is_marker
@@ -595,6 +599,9 @@ namespace PepperX.Core.Database.Postgresql
                 IF insensitive AND EXISTS (SELECT 1 FROM entries e WHERE e.container_id = cid AND e.parent_id = dparent
                     AND e.folded_name = pepperx_fold(dname) AND NOT e.is_marker AND e.entry_id <> sid) THEN
                     RAISE EXCEPTION 'NameCase' USING ERRCODE = 'PX014', HINT = encode(dst, 'hex');
+                END IF;
+                IF is_dir THEN
+                    PERFORM pepperx_entry_histories_move(cid, dparent, dname, s.object_id);
                 END IF;
                 DELETE FROM entries e WHERE e.container_id = cid AND e.parent_id = dparent AND e.name = dname AND e.is_marker AND (e.kind = 2) = is_dir;
                 UPDATE entries SET parent_id = dparent, name = dname, folded_name = CASE WHEN insensitive THEN pepperx_fold(dname) END
