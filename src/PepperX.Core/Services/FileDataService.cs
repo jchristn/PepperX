@@ -78,6 +78,9 @@ namespace PepperX.Core.Services
         private readonly string _WriteVerifier;
         private readonly byte[] _WriteVerifierBytes;
         private readonly ConcurrentDictionary<long, FileDirtyObject> _Dirty = new ConcurrentDictionary<long, FileDirtyObject>();
+        // How often a size is read again because the file was committed meanwhile.
+        private const int _MaxSizeReads = 4;
+        private readonly FileCommitLog _Commits = new FileCommitLog();
         private readonly ConcurrentDictionary<long, FileWriteSession> _Sessions = new ConcurrentDictionary<long, FileWriteSession>();
         private readonly SemaphoreSlim _Pressure = new SemaphoreSlim(1, 1);
         private long _BufferedBytes = 0;
@@ -294,10 +297,36 @@ namespace PepperX.Core.Services
         public async Task<long> GetSizeAsync(long objectId, CancellationToken token = default)
         {
             ThrowIfDisposed();
-            Extent current = await _Writes.RequireObjectAsync(objectId, token).ConfigureAwait(false);
-            FileDirtyObject? dirty;
-            if (_Dirty.TryGetValue(objectId, out dirty)) return Math.Max(current.SizeBytes, dirty.Ranges.End);
-            return current.SizeBytes;
+            for (int attempt = 0; ; attempt++)
+            {
+                long mark = _Commits.Mark;
+                Extent current = await _Writes.RequireObjectAsync(objectId, token).ConfigureAwait(false);
+                FileDirtyObject? dirty;
+                long size = _Dirty.TryGetValue(objectId, out dirty) ? Math.Max(current.SizeBytes, dirty.Ranges.End) : current.SizeBytes;
+                // A flush that ended in between emptied the buffer after the row was read.
+                if (attempt >= _MaxSizeReads || !_Commits.Since(objectId, mark)) return size;
+            }
+        }
+
+        /// <summary>
+        /// The number of this controller's last commit. Take it before reading the rows of files, for <see cref="CommittedSince"/>.
+        /// </summary>
+        /// <returns>Mark.</returns>
+        internal long CommitMark()
+        {
+            return _Commits.Mark;
+        }
+
+        /// <summary>
+        /// Whether this controller committed writes to an object after a mark. A row read in between can be from before the commit,
+        /// and the buffer that had the writes is empty by now: read the row again.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="mark">What <see cref="CommitMark"/> returned before the row was read.</param>
+        /// <returns>True when it did.</returns>
+        internal bool CommittedSince(long objectId, long mark)
+        {
+            return _Commits.Since(objectId, mark);
         }
 
         /// <summary>
@@ -449,6 +478,7 @@ namespace PepperX.Core.Services
             span?.SetTag("pepperx.trigger", trigger);
             span?.SetTag("pepperx.bytes", bytes);
             ContentCommitResult committed = await _Writes.CommitObjectAsync(dirty.ObjectId, change, CommitOptions(dirty), token).ConfigureAwait(false);
+            _Commits.Note(dirty.ObjectId);
 
             Interlocked.Add(ref _BufferedBytes, -bytes);
             Interlocked.Increment(ref _Flushes);

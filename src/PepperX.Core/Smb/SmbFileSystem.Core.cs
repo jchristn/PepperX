@@ -210,19 +210,41 @@ namespace PepperX.Core.Smb
             }
         }
 
-        private async Task<OpenCifsFileInformation> InformationOfAsync(FileObject value, CancellationToken token)
+        // The mark is CommitMark() from before the value was read. A close can commit a file's writes after its row was read and
+        // before its open is looked at; the size would then be the one from before the writes.
+        private async Task<OpenCifsFileInformation> InformationOfAsync(FileObject value, long mark, CancellationToken token)
         {
+            for (int attempt = 0; attempt < _MaxReadsAgain && value.Kind == FileKindEnum.File; attempt++)
+            {
+                OpenCifsFileInformation read = NewInformation(value.ObjectId, value.Kind, value.FileAttributes);
+                await SizeAsync(read, value.ObjectId, value.SizeBytes, token).ConfigureAwait(false);
+                if (!_Frontend.Data.CommittedSince(value.ObjectId, mark)) return read;
+                mark = _Frontend.Data.CommitMark();
+                value = await _Frontend.FileSystem.ReadObjectAsync(_ContainerName, value.ObjectId, token).ConfigureAwait(false);
+            }
             bool directory = value.Kind == FileKindEnum.Directory;
             OpenCifsFileInformation information = NewInformation(value.ObjectId, value.Kind, value.FileAttributes);
             if (!directory) await SizeAsync(information, value.ObjectId, value.SizeBytes, token).ConfigureAwait(false);
             return information;
         }
 
-        private async Task<OpenCifsFileInformation> InformationOfAsync(FileEntry entry, CancellationToken token)
+        private async Task<OpenCifsFileInformation> InformationOfAsync(FileEntry entry, long mark, CancellationToken token)
         {
             OpenCifsFileInformation information = NewInformation(entry.ObjectId, entry.Kind, entry.Attributes);
-            if (entry.Kind != FileKindEnum.Directory) await SizeAsync(information, entry.ObjectId, entry.Attributes?.SizeBytes ?? 0, token).ConfigureAwait(false);
-            return information;
+            if (entry.Kind == FileKindEnum.Directory) return information;
+            await SizeAsync(information, entry.ObjectId, entry.Attributes?.SizeBytes ?? 0, token).ConfigureAwait(false);
+            if (entry.Kind != FileKindEnum.File || !_Frontend.Data.CommittedSince(entry.ObjectId, mark)) return information;
+            try
+            {
+                mark = _Frontend.Data.CommitMark();
+                FileObject current = await _Frontend.FileSystem.ReadObjectAsync(_ContainerName, entry.ObjectId, token).ConfigureAwait(false);
+                return await InformationOfAsync(current, mark, token).ConfigureAwait(false);
+            }
+            catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.NotFound || ex.ErrorType == ApiErrorEnum.StaleObject)
+            {
+                // Removed since the page was read: the page is still a true answer.
+                return information;
+            }
         }
 
         private OpenCifsFileInformation NewInformation(long objectId, FileKindEnum kind, Models.FileAttributes? attributes)
@@ -320,6 +342,7 @@ namespace PepperX.Core.Smb
         private async Task<OpenCifsFileSystemCreateResult> CreateCoreAsync(OpenCifsServerCallerContext context, OpenCifsFileSystemCreateRequest request, CancellationToken token)
         {
             string target = await ContainerPathAsync(request.Path, false, token).ConfigureAwait(false);
+            long mark = _Frontend.Data.CommitMark();
             FileObject? existing = await TryResolveAsync(target, token).ConfigureAwait(false);
             bool isRoot = request.Path.Replace('\\', '/').Trim('/').Length == 0;
             string parent = ParentOf(target);
@@ -357,7 +380,7 @@ namespace PepperX.Core.Smb
                     if (existing == null) return OpenCifsFileSystemCreateResult.Failure(NtStatus.ObjectNameCollision);
                 }
                 SmbFileHandle folderHandle = new SmbFileHandle(existing.ObjectId, true);
-                return OpenCifsFileSystemCreateResult.Success(folderHandle, action, await InformationOfAsync(existing, token).ConfigureAwait(false));
+                return OpenCifsFileSystemCreateResult.Success(folderHandle, action, await InformationOfAsync(existing, mark, token).ConfigureAwait(false));
             }
 
             if (existing != null && existing.Kind == FileKindEnum.Directory) return OpenCifsFileSystemCreateResult.Failure(NtStatus.FileIsADirectory);
@@ -406,6 +429,7 @@ namespace PepperX.Core.Smb
             {
                 RequireWritable();
                 await _Frontend.Data.SetSizeAsync(existing.ObjectId, 0, token).ConfigureAwait(false);
+                mark = _Frontend.Data.CommitMark();
                 FileAttributesUpdate attributes = new FileAttributesUpdate { DosAttributes = SmbAttributeMapper.NamesOf(request.FileAttributes) };
                 existing = await _Frontend.FileSystem.UpdateAttributesAsync(_ContainerName, existing.ObjectId, attributes, null, token).ConfigureAwait(false);
             }
@@ -414,7 +438,7 @@ namespace PepperX.Core.Smb
             _Frontend.Data.Open(existing.ObjectId);
             _Frontend.OpenFile(existing.ObjectId);
             handle.DataOpened = true;
-            return OpenCifsFileSystemCreateResult.Success(handle, action, await InformationOfAsync(existing, token).ConfigureAwait(false));
+            return OpenCifsFileSystemCreateResult.Success(handle, action, await InformationOfAsync(existing, mark, token).ConfigureAwait(false));
         }
 
         // Create a file or folder owned by the session's account; null when another client created the name first.

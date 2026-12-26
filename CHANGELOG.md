@@ -500,6 +500,11 @@ All notable changes to PepperX are documented here. The format follows
 - **Creating a folder or a symbolic link whose name is taken, over NFSv4.0,** (FP16) is `NFS4ERR_EXIST`, not `NFS4ERR_IO`, so
   `mkdir` says "File exists" and not "Input/output error". A hard link to a symbolic link is `NFS4ERR_NOTSUPP`, not
   `NFS4ERR_IO`.
+- **A Linux SMB client could read zeros from a small file it had just written** (FP16), in Durable mode, until its cache went: the
+  stored bytes were right. A folder listing, an open, or a query that ran while a CLOSE committed the file gave the size from before
+  the writes (0 for a new file). They now give the size with the writes.
+- **The last write time SMB shows before a commit is the one it shows after it** (FP16). It had 100 nanosecond digits that PostgreSQL
+  does not keep, so on Linux nodes it changed at the commit and clients dropped what they had cached.
 - **A file removed or replaced by a rename while an NFSv4 client holds it open** (FP16) stays readable and writable by its handle
   until the last close, when a client of the same node removes it. Until now every request, `CLOSE` included, got
   `NFS4ERR_STALE`.

@@ -92,6 +92,7 @@ namespace PepperX.Core.Smb
         /// <returns>The write time the buffered bytes get when they are committed without anybody asking, or null when frozen.</returns>
         internal DateTime? NoteWrite(DateTime nowUtc, bool movesTime)
         {
+            nowUtc = Storable(nowUtc);
             lock (_Lock)
             {
                 _Dirty = true;
@@ -129,6 +130,7 @@ namespace PepperX.Core.Smb
         /// <returns>The commit; give it to <see cref="EndCommit"/> when it succeeded.</returns>
         internal SmbWriteCommit BeginCommit(DateTime nowUtc)
         {
+            nowUtc = Storable(nowUtc);
             lock (_Lock)
             {
                 DateTime? time = _FirstWriteUtc.HasValue && _WroteAfterShown ? nowUtc : _FirstWriteUtc;
@@ -149,6 +151,17 @@ namespace PepperX.Core.Smb
                 _FirstWriteUtc = null;
                 _WroteAfterShown = false;
             }
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        // PostgreSQL keeps microseconds. A time shown before the commit with more digits would change with it, and a client that
+        // sees the write time change drops what it has cached.
+        private static DateTime Storable(DateTime utc)
+        {
+            return new DateTime(utc.Ticks - utc.Ticks % TimeSpan.TicksPerMicrosecond, DateTimeKind.Utc);
         }
 
         #endregion
