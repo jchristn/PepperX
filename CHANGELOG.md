@@ -59,6 +59,8 @@ All notable changes to PepperX are documented here. The format follows
 - **Migration 38 (metadata objects and hard links of files) adds a column and an index, replaces two functions, and moves no data**:
   `extents.metadata_object` (null for existing rows), `ix_extents_linked`, `pepperx_fs_link`, and `pepperx_fs_unlink_name`.
 - **Migration 39 (names in any case) adds a function and moves no data**: `pepperx_fs_spelling`.
+- **Migration 43 (hard link names in the object manifests) adds functions and triggers, replaces `pepperx_rename_job_batch`, and moves
+  no data.** It queues one manifest record for each file that has more than one name, so a rebuild from storage knows them all.
 - **Warden with NFS connects to the nodes' WebSocket port** (`backend.websocketsPort`) for object events. When a firewall closes it,
   NFS works as before and cached attributes last their full age.
 - **Work in progress during the upgrade.** A backup that the old version was taking has no job; it is marked `Failed` after
@@ -455,6 +457,12 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **A rebuild from storage alone restores every name of a hard-linked file** (FP4.10). It restored one. Manifests carry the names of
+  each such file (`Links` records), `RehydrationReport.HardLinksRestored` counts the names given back, and manifests written before
+  this version still restore one name of each file. A file renamed before a manifest checkpoint, a file whose old name another file
+  took, and files that swapped names now come back under their own names too, and segments written after a rebuild are numbered above
+  the older ones, so a second rebuild reads them in order.
+- **`Files.MaxLinkCount` holds for links made at the same moment** (FP6.8), on any controller. Such links could pass it by a few.
 - **Filesystem API and file clients** (FP6.7):
   - A folder lists in the byte order of its names in both modes, `TotalRecords` and `RecordsRemaining` are real, and any `Ordering` but
     `KeyAscending` is refused. In Memory mode a folder (`docs`) beside a file whose name continues it (`docs.txt`) could be missing from a

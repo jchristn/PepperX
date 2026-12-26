@@ -91,6 +91,8 @@ namespace PepperX.Core.Database.Postgresql
                     return new PepperXException(ApiErrorEnum.RenameCycle, 409, "Cannot move a folder into '" + shown + "', which is inside it.", inner);
                 case "PX022":
                     return new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + shown + "' is not a file.", inner);
+                case "PX023":
+                    return new PepperXException(ApiErrorEnum.TooManyLinks, 409, "'" + shown + "' already has as many names as Files.MaxLinkCount allows.", inner);
                 default:
                     return null;
             }

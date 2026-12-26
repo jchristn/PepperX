@@ -2723,6 +2723,10 @@ last snapshot, which is at most `Storage.StructuredSnapshotDelaySeconds` behind 
 }
 ```
 
+The body also counts what the object manifests brought back: `ManifestSegmentsRead`, `ManifestVersionsRestored`,
+`ManifestRenamesApplied`, `HardLinksRestored` (names given back to hard-linked files, beside the first name of each), and
+`ObjectIdsRepaired` ([STORAGE.md](STORAGE.md)).
+
 Run `Verify` first. `Rebuild` on a large deployment reads every extent header on disk. A storage-only
 `Rebuild` does not recover `Retained` objects; restore those with `FromBackup`.
 

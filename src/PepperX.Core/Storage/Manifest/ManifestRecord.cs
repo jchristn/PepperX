@@ -56,6 +56,12 @@ namespace PepperX.Core.Storage.Manifest
         public string? KeyBase64 { get; set; } = null;
 
         /// <summary>
+        /// Links only: every live name of the object, each the base64 of the key's bytes, in byte order; else null.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? NamesBase64 { get; set; } = null;
+
+        /// <summary>
         /// Version ID (<c>"null"</c> outside an enabled container).
         /// </summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

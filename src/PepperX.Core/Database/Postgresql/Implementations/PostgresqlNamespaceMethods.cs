@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using System.Threading;
     using System.Threading.Tasks;
     using Npgsql;
+    using NpgsqlTypes;
     using PepperX.Core.DataTypes;
     using PepperX.Core.Enumeration;
     using PepperX.Core.Enums;
@@ -94,7 +95,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<long> LinkAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default)
+        public async Task<long> LinkAsync(string containerId, string sourcePath, string targetPath, long? maxNames, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
             if (sourcePath == null) throw new ArgumentNullException(nameof(sourcePath));
@@ -102,11 +103,12 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             try
             {
                 // In a job the link is a record's write: the job's progress is saved with it.
-                return Convert.ToInt64(await ScalarAsync("SELECT pepperx_fs_link(@cid, @src, @dst);", cmd =>
+                return Convert.ToInt64(await ScalarAsync("SELECT pepperx_fs_link(@cid, @src, @dst, @max);", cmd =>
                 {
                     cmd.Parameters.AddWithValue("cid", containerId);
                     cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
                     cmd.Parameters.Add(PostgresqlKeys.Param("dst", targetPath));
+                    cmd.Parameters.Add(new NpgsqlParameter("max", NpgsqlDbType.Bigint) { Value = maxNames.HasValue ? maxNames.Value : DBNull.Value });
                 }, Jobs.JobFence.CommitAsync, token).ConfigureAwait(false), CultureInfo.InvariantCulture);
             }
             catch (PostgresException ex) when (PostgresqlNamespaceErrors.IsNamespaceError(ex))

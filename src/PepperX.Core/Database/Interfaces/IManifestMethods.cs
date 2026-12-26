@@ -97,13 +97,22 @@ namespace PepperX.Core.Database.Interfaces
         Task<bool> ApplyRenameAsync(string containerId, long objectId, string key, CancellationToken token = default);
 
         /// <summary>
-        /// Rebuild: the files whose link count is above the number of names they came back with (FP4.9). Extent files and manifest
-        /// records name one key of an object, so the other names of a hard-linked file exist only in the database and its backups.
+        /// Rebuild: the files whose link count is above the number of names they came back with (FP4.9), after the names in the
+        /// manifests were given back (FP4.10): the manifests of an earlier build name one key of an object.
         /// </summary>
         /// <param name="mutate">Set each link count to the names the file has.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The files, with the link counts they had.</returns>
         Task<IReadOnlyList<Extent>> FindMissingLinksAsync(bool mutate, CancellationToken token = default);
+
+        /// <summary>
+        /// Rebuild: number the segments written from now on above those already in storage. A database made anew counts from 1, and
+        /// a later rebuild reads the segments in the order of their numbers.
+        /// </summary>
+        /// <param name="highest">Highest segment number in storage.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        Task AdvanceSegmentsAsync(long highest, CancellationToken token = default);
 
         /// <summary>
         /// Rebuild: move the object ID sequence past every object ID in use, and give rows whose object ID was allocated

@@ -118,6 +118,12 @@ namespace PepperX.Core.Responses
         public long ManifestRenamesApplied { get; set; } = 0;
 
         /// <summary>
+        /// Names given back to hard-linked files from their manifest records (FILE_PROTOCOLS_PLAN.md FP4.10). The first name of a
+        /// file, which comes back with the file, is not counted.
+        /// </summary>
+        public long HardLinksRestored { get; set; } = 0;
+
+        /// <summary>
         /// Rows given new object IDs because a file written before 0.7.0 got an ID another object's file names.
         /// </summary>
         public long ObjectIdsRepaired { get; set; } = 0;

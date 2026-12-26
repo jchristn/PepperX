@@ -175,13 +175,17 @@ namespace PepperX.Core.Services
             if (source.Kind != FsEntryKindEnum.File && !SpecialFiles.IsSpecial(source.Kind))
                 throw new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' is not a file, so it cannot have another name.");
             if (await Names.LookupAsync(container.Id, targetPath, token).ConfigureAwait(false) != null) throw AlreadyExists(targetPath);
-            // The limit is checked before the link, not in its transaction: links made at the same moment can pass it by a few.
+            // The link's own transaction counts the names, so links made at the same moment cannot pass the limit together.
             long limit = _Settings.Files.MaxLinkCount;
-            Extent? linking = source.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(source.ObjectId, token).ConfigureAwait(false) : null;
-            if ((linking?.Posix?.LinkCount ?? 1) >= limit)
+            try
+            {
+                await Names.LinkAsync(container.Id, sourcePath, targetPath, limit, token).ConfigureAwait(false);
+            }
+            catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.TooManyLinks)
+            {
                 throw new FileSystemException(ApiErrorEnum.TooManyLinks, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' already has " + limit.ToString(CultureInfo.InvariantCulture) + " names (Files.MaxLinkCount).",
                     new Dictionary<string, object> { { "MaxLinkCount", limit } });
-            await Names.LinkAsync(container.Id, sourcePath, targetPath, token).ConfigureAwait(false);
+            }
             // FP4.4: the new key is announced as a write of the object it names.
             _Writes.AnnounceName(ObjectEventTypeEnum.Written, container, targetPath, await _Db.Extents.ReadActiveAsync(container.Id, targetPath, token).ConfigureAwait(false));
             await TouchFolderAsync(container, ParentOf(targetPath), token).ConfigureAwait(false);

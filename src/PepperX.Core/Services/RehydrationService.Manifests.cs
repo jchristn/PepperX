@@ -22,29 +22,61 @@ namespace PepperX.Core.Services
     {
         #region Private-Methods
 
-        private async Task<List<ManifestRecord>> RestoreManifestsAsync(Dictionary<string, RehydrationVersionFile> dataFiles, Dictionary<string, bool> versioned, bool mutate, RehydrationReport report,
-            Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        /// <summary>
+        /// The key each version row has now, from the queued records and the segments, read before the scan of the extent files. A
+        /// file's header has the key the object had when the file was written. An object that took another key since is restored
+        /// under that one at once, so it does not compete for its old key with an object that was written there afterwards.
+        /// </summary>
+        private async Task ReadRecordedKeysAsync(RehydrationReport report, CancellationToken token)
         {
-            HashSet<string> usedData = new HashSet<string>(StringComparer.Ordinal);
+            _RecordedKeys.Clear();
+            ManifestState state = await ReadManifestStateAsync(true, report, false, token).ConfigureAwait(false);
+            foreach (ManifestRecord record in state.Keys.Values)
+            {
+                if (!String.IsNullOrEmpty(record.VersionRowId)) _RecordedKeys[record.VersionRowId] = RedisKeyCodec.FromBase64(record.KeyBase64!);
+            }
+        }
+
+        // The header of a file with the key its object has now.
+        private void ApplyRecordedKey(ExtentHeader header, RehydrationReport report)
+        {
+            if (header.ValueType != ValueTypeEnum.String || !_RecordedKeys.TryGetValue(header.ExtentId, out string? key)) return;
+            if (String.Equals(header.Key, key, StringComparison.Ordinal)) return;
+            header.Key = key;
+            report.ManifestRenamesApplied++;
+        }
+
+        private async Task<ManifestState> ReadManifestStateAsync(bool mutate, RehydrationReport report, bool count, CancellationToken token)
+        {
             // FP1.9: records still queued are newer than every segment. They are read before the segments, so a record that a
             // writer moves from the queue to a segment meanwhile is seen in one or the other (both is harmless).
             List<ManifestRecord> queued = mutate && _Db.Manifests != null
                 ? await _Db.Manifests.ReadQueuedAsync(null, token).ConfigureAwait(false)
                 : new List<ManifestRecord>();
-            IReadOnlyList<ManifestSegment> segments = await _Storage.ReadObjectManifestsAsync(report.Drift, token).ConfigureAwait(false);
-            report.ManifestSegmentsRead += segments.Count;
+            IReadOnlyList<ManifestSegment> segments = await _Storage.ReadObjectManifestsAsync(count ? report.Drift : new List<string>(), token).ConfigureAwait(false);
+            if (count) report.ManifestSegmentsRead += segments.Count;
 
             List<ManifestSegment> ordered = new List<ManifestSegment>(segments);
             ordered.Sort((a, b) => a.Segment.CompareTo(b.Segment));
-            Dictionary<string, ManifestRecord> versions = new Dictionary<string, ManifestRecord>(StringComparer.Ordinal);
-            Dictionary<long, ManifestRecord> releases = new Dictionary<long, ManifestRecord>();
-            HashSet<string> purged = new HashSet<string>(StringComparer.Ordinal);
-            Dictionary<long, ManifestRecord> renames = new Dictionary<long, ManifestRecord>();
+            ManifestState state = new ManifestState();
             foreach (ManifestSegment segment in ordered)
             {
-                foreach (ManifestRecord record in segment.Records) Absorb(record, versions, releases, purged, renames);
+                state.HighestSegment = segment.Segment;
+                foreach (ManifestRecord record in segment.Records) state.Absorb(record);
             }
-            foreach (ManifestRecord record in queued) Absorb(record, versions, releases, purged, renames);
+            foreach (ManifestRecord record in queued) state.Absorb(record);
+            return state;
+        }
+
+        private async Task<ManifestState> RestoreManifestsAsync(Dictionary<string, RehydrationVersionFile> dataFiles, Dictionary<string, bool> versioned, bool mutate, RehydrationReport report,
+            Dictionary<string, long> targetCount, Dictionary<string, long> targetBytes, HashSet<string> counted, CancellationToken token)
+        {
+            HashSet<string> usedData = new HashSet<string>(StringComparer.Ordinal);
+            ManifestState state = await ReadManifestStateAsync(mutate, report, true, token).ConfigureAwait(false);
+            if (mutate && _Db.Manifests != null) await _Db.Manifests.AdvanceSegmentsAsync(state.HighestSegment, token).ConfigureAwait(false);
+            Dictionary<string, ManifestRecord> versions = state.Versions;
+            Dictionary<long, ManifestRecord> releases = state.Releases;
+            HashSet<string> purged = state.Purged;
 
             Dictionary<long, List<ManifestRecord>> byObject = new Dictionary<long, List<ManifestRecord>>();
             foreach (ManifestRecord record in versions.Values)
@@ -74,6 +106,20 @@ namespace PepperX.Core.Services
                 }
                 bool isVersioned = await IsVersionedAsync(containerId, versioned, token).ConfigureAwait(false);
                 Extent? headerRow = await _Db.Extents.ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+
+                // The object may have another key since its record, and its old key may be another object's by now. A version that
+                // this one replaced (an older file at the key that no record gives to another object) still gives way to it there.
+                string finalKey = RedisKeyCodec.FromBase64(state.Keys[top.VersionRowId!].KeyBase64!);
+                if (!isVersioned && !String.Equals(finalKey, key, StringComparison.Ordinal))
+                {
+                    bool another = headerRow != null && headerRow.ObjectId != entry.Key && (headerRow.CreatedUtc > top.CreatedUtc
+                        || (state.Keys.TryGetValue(headerRow.Id, out ManifestRecord? placed) && placed.ObjectId != entry.Key));
+                    if (headerRow == null || another)
+                    {
+                        key = finalKey;
+                        headerRow = await _Db.Extents.ReadActiveAsync(containerId, key, token).ConfigureAwait(false);
+                    }
+                }
                 ManifestRecord? release;
                 releases.TryGetValue(entry.Key, out release);
 
@@ -115,6 +161,8 @@ namespace PepperX.Core.Services
                     Extent? replaced = await _Db.Manifests!.RestoreVersionAsync(row, data, current, isVersioned, token).ConfigureAwait(false);
                     report.ManifestVersionsRestored++;
                     report.RowsAdded++;
+                    if (current && !String.Equals(top.KeyBase64, RedisKeyCodec.ToBase64(key), StringComparison.Ordinal)) report.ManifestRenamesApplied++;
+                    _RestoredRows.Add(row.Id);
                     if (current)
                     {
                         if (headerRow != null && counted.Remove(headerRow.Id))
@@ -151,7 +199,7 @@ namespace PepperX.Core.Services
             {
                 if (!usedData.Contains(file.Key)) AddUnreferenced(report, file.Value.Location, file.Value.Header.SizeBytes);
             }
-            return new List<ManifestRecord>(renames.Values);
+            return state;
         }
 
         /// <summary>
@@ -159,7 +207,7 @@ namespace PepperX.Core.Services
         /// IDs are made unique: a rename record names the version row it was queued for, which finds the object even when its header
         /// carried no object ID. A record whose row is no longer the current one is passed over (a later version knows its key).
         /// </summary>
-        private async Task ApplyManifestRenamesAsync(List<ManifestRecord> renames, bool mutate, RehydrationReport report, CancellationToken token)
+        private async Task ApplyManifestRenamesAsync(IEnumerable<ManifestRecord> renames, bool mutate, RehydrationReport report, CancellationToken token)
         {
             foreach (ManifestRecord rename in renames)
             {
@@ -190,32 +238,59 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Fold one manifest record into what a rebuild knows: a purge, the newest release of an object, or the newest record
-        /// of a version row, and the last rename of an object (a later record of the object knows its key).
+        /// FP4.10: give every hard-linked file this run restored exactly the names of its last <c>Links</c> record. Runs after the
+        /// renames, so the file is under one of them already. A name another object holds is left to that object and reported. A file
+        /// the database already had keeps the names the database gives it, and names the manifests have beyond those are reported.
         /// </summary>
-        private static void Absorb(ManifestRecord record, Dictionary<string, ManifestRecord> versions, Dictionary<long, ManifestRecord> releases, HashSet<string> purged,
-            Dictionary<long, ManifestRecord> renames)
+        private async Task ApplyManifestLinksAsync(IEnumerable<ManifestRecord> records, bool mutate, RehydrationReport report, CancellationToken token)
         {
-            if (record.Kind == ManifestRecordKindEnum.Rename)
+            if (_Db.Namespace == null || _Db.Manifests == null) return;
+            foreach (ManifestRecord links in records)
             {
-                renames[record.ObjectId] = record;
-                return;
+                token.ThrowIfCancellationRequested();
+                Extent? current = String.IsNullOrEmpty(links.VersionRowId) ? null : await _Db.Extents.ReadByIdAsync(links.VersionRowId, token).ConfigureAwait(false);
+                if (current == null || current.State != ExtentStateEnum.Active)
+                {
+                    // Written again since the record: the version that is current now has the object's ID, unless this run made the ID up.
+                    current = await _Db.Extents.ReadCurrentByObjectIdAsync(links.ObjectId, token).ConfigureAwait(false);
+                    if (current == null || _AllocatedObjectIds.Contains(current.Id)) continue;
+                }
+                if (!String.Equals(current.ContainerId, links.ContainerId, StringComparison.Ordinal)) continue;
+
+                List<string> has = await _Db.Namespace.NamesOfAsync(current.ContainerId, current.ObjectId, token).ConfigureAwait(false);
+                if (has.Count == 0) continue;
+                HashSet<string> held = new HashSet<string>(has, StringComparer.Ordinal);
+                HashSet<string> recorded = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string name in links.NamesBase64!) recorded.Add(RedisKeyCodec.FromBase64(name));
+
+                bool restored = mutate && _RestoredRows.Contains(current.Id);
+                string linkTo = has[0];
+                foreach (string name in recorded)
+                {
+                    if (held.Contains(name)) continue;
+                    if (!restored)
+                    {
+                        report.Drift.Add("Object " + current.ObjectId + " (" + RedisKeyCodec.Display(current.Key) + ") has the name " + RedisKeyCodec.Display(name) + " (a hard link) in the manifests and not in the database; the database is kept as it is.");
+                        continue;
+                    }
+                    try
+                    {
+                        await _Db.Namespace.LinkAsync(current.ContainerId, linkTo, name, null, token).ConfigureAwait(false);
+                        held.Add(name);
+                        report.HardLinksRestored++;
+                    }
+                    catch (PepperX.Core.Exceptions.PepperXException ex)
+                    {
+                        report.Drift.Add("Object " + current.ObjectId + " (" + RedisKeyCodec.Display(current.Key) + ") did not get its name " + RedisKeyCodec.Display(name) + " (a hard link) back: " + ex.Message);
+                    }
+                }
+                if (!restored) continue;
+                foreach (string name in has)
+                {
+                    // The file's header has a name that was removed since; the object has others now.
+                    if (!recorded.Contains(name)) await _Db.Namespace.UnlinkNameAsync(current.ContainerId, name, token).ConfigureAwait(false);
+                }
             }
-            if (record.Kind == ManifestRecordKindEnum.Purge)
-            {
-                if (!String.IsNullOrEmpty(record.VersionRowId)) purged.Add(record.VersionRowId);
-                return;
-            }
-            if (record.Kind == ManifestRecordKindEnum.Release)
-            {
-                ManifestRecord? prior;
-                if (!releases.TryGetValue(record.ObjectId, out prior) || prior.ChangeCounter <= record.ChangeCounter) releases[record.ObjectId] = record;
-                return;
-            }
-            if (String.IsNullOrEmpty(record.VersionRowId) || String.IsNullOrEmpty(record.KeyBase64)) return;
-            renames.Remove(record.ObjectId);
-            ManifestRecord? known;
-            if (!versions.TryGetValue(record.VersionRowId, out known) || known.ChangeCounter <= record.ChangeCounter) versions[record.VersionRowId] = record;
         }
 
         /// <summary>

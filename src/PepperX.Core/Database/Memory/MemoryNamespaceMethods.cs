@@ -78,7 +78,7 @@ namespace PepperX.Core.Database.Memory
         }
 
         /// <inheritdoc />
-        public async Task<long> LinkAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default)
+        public async Task<long> LinkAsync(string containerId, string sourcePath, string targetPath, long? maxNames, CancellationToken token = default)
         {
             if (sourcePath == null) throw new ArgumentNullException(nameof(sourcePath));
             if (targetPath == null) throw new ArgumentNullException(nameof(targetPath));
@@ -91,6 +91,11 @@ namespace PepperX.Core.Database.Memory
                 if (KindOf(source) != FsEntryKindEnum.File && !SpecialFiles.IsSpecial(KindOf(source)))
                     throw new PepperXException(ApiErrorEnum.NotAFile, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' is not a file, so it cannot have another name.");
                 if (LookupLocked(container, targetPath) != null) throw FsNamespaceService.AlreadyExists(targetPath);
+                // Under the gate's write side, so links made at the same moment count each other.
+                int has;
+                lock (container.SyncRoot) has = container.NamesOfLinkedLocked(source.Metadata.ObjectId)?.Count ?? 1;
+                if (maxNames.HasValue && has >= maxNames.Value)
+                    throw new PepperXException(ApiErrorEnum.TooManyLinks, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' already has as many names as Files.MaxLinkCount allows.");
                 _Store.CheckName(container, targetPath, true, null);
                 return _Store.AddName(container, source, targetPath).Metadata.ObjectId;
             }

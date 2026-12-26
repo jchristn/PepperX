@@ -277,7 +277,11 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlMetadataObjectSchema.MigrationVersion, "Metadata object of inline and multi-piece versions", PostgresqlMetadataObjectSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md FP6.7. A function: names in any case. Moves no data.
-                new SchemaMigration(PostgresqlDirectorySchema.MigrationVersion, "Case-insensitive names in the filesystem API", PostgresqlDirectorySchema.Migration())
+                new SchemaMigration(PostgresqlDirectorySchema.MigrationVersion, "Case-insensitive names in the filesystem API", PostgresqlDirectorySchema.Migration()),
+
+                // FILE_PROTOCOLS_PLAN.md FP4.10 and FP6.8. Triggers and functions: the names of hard-linked files in the object manifests.
+                // Queues one record for each file that has more than one name.
+                new SchemaMigration(PostgresqlLinkManifestSchema.MigrationVersion, "Hard link names in the object manifests", PostgresqlLinkManifestSchema.Migration())
             };
         }
 

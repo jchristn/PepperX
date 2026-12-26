@@ -705,7 +705,7 @@ the error's `Context`: the record is written in the background, and a client mus
 `Files.ManifestCheckpointEvery` segments a container gets a checkpoint segment with its whole state, and earlier segments are deleted. A
 rebuild (`POST /v1.0/admin/rehydrate`) reads the segments after the extent headers and restores piece lists, inline content, attribute
 changes, and object IDs; for each object the newer of the record and the header (by change counter) wins. The report counts
-`ManifestSegmentsRead`, `ManifestVersionsRestored`, `ManifestRenamesApplied`, and `ObjectIdsRepaired`. A `Repair` over a live database also reads the records
+`ManifestSegmentsRead`, `ManifestVersionsRestored`, `ManifestRenamesApplied`, `HardLinksRestored`, and `ObjectIdsRepaired`. A `Repair` over a live database also reads the records
 still waiting in the queue, which are newer than every segment, so a delete that is committed but not yet in a segment is not undone.
 
 Renames are recorded too. Whenever a current file row takes another key in its container (a namespace rename or move, a RESP
@@ -715,9 +715,20 @@ object the key of its last rename record (found by the version row, after object
 the object's current one) and counts it in `ManifestRenamesApplied`; an object whose last recorded key another object already holds keeps its
 key, and the report lists it under `Drift`. A `Verify` pass changes nothing and lists the renames it would apply.
 
-Extent files and manifest records name one key of an object. The other names of a file with hard links are only in the database and in
-its backups and snapshots, so a rebuild brings such a file back under one name, sets its link count to the names it has, and lists it
-under `Drift`.
+**Hard links.** Whenever the names of a file that has, or had, more than one change (a link, a removed name, a rename of one name, a
+[rename job](#folder-renames-and-rename-jobs) that moves one with its folder), the database queues a manifest record of kind `Links`
+with every name of the file, and a checkpoint has one for each such file. A rebuild gives a file it restores exactly the names of its
+last `Links` record and counts the names it adds to the first in `HardLinksRestored`. A name that another object holds stays with that
+object and is listed under `Drift`. A file the database already has keeps the names the database gives it: names the manifests have
+beyond those are listed under `Drift`, and nothing changes. For that reason, if a `Rebuild` into an empty database is interrupted,
+start it again with an empty database.
+
+**What older manifests restore.** Extent headers, and manifests written before migration 43 (0.7.0), name one key of an object. A
+rebuild from them brings a hard-linked file back under one name; the file is listed under `Drift` when a record says that it had more.
+Migration 43 queues a `Links` record for every hard-linked file there is, so the names are in the segments
+`Storage.StructuredSnapshotDelaySeconds` after the upgrade at the latest. An object that takes another key is also in every later
+checkpoint with that key; before migration 43 a checkpoint could drop the rename of a file stored whole, and a rebuild then restored it
+under its old key.
 
 Inline and multi-piece content is written only once every live controller and storage node runs a version that reads it (see the
 upgrade note in the changelog); until then such a write is `409 ClusterUpgradeRequired`.
@@ -819,7 +830,7 @@ acknowledged byte of either is lost elsewhere.
 | `Files.DeferredDeleteBatchSize` | 100 | 1 to 10000 objects per batch of an on-demand reaper pass | yes | `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE` |
 | `Files.DeferredDeleteWorkers` | 1 | 0 to 16 `DeferredDelete` job workers on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_DEFERRED_DELETE_WORKERS` |
 | `Nfs.GracePeriodSeconds` | 90 | 15 to 600 | yes | `PEPPERX_NFS_GRACE_PERIOD_SECONDS` |
-| `Files.MaxLinkCount` | 65000 | 2 to 4294967294 names (hard links) per file; one more is `409 TooManyLinks` | yes | `PEPPERX_FILES_MAX_LINK_COUNT` |
+| `Files.MaxLinkCount` | 65000 | 2 to 4294967294 names (hard links) per file; one more is `409 TooManyLinks`, also for links made at the same moment | yes | `PEPPERX_FILES_MAX_LINK_COUNT` |
 | `Files.MaxSymlinkDepth` | 40 | 1 to 255 links one path may pass through | yes | `PEPPERX_FILES_MAX_SYMLINK_DEPTH` |
 | `Files.RenameBatchKeys` | 1000 | 10 to 100000 names per batch of a folder rename job | yes | `PEPPERX_FILES_RENAME_BATCH_KEYS` |
 | `Files.RenameWorkers` | 2 | 0 to 16 rename jobs run at once on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_RENAME_WORKERS` |

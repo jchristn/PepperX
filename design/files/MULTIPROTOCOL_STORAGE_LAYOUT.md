@@ -552,6 +552,12 @@ As built (FP3.12), a rebuild gives each object the key of its last `Rename` reco
 `RehydrationReport.ManifestRenamesApplied`, beside `ManifestVersionsRestored`. An object whose recorded key another object
 holds keeps its key and is reported as drift.
 
+As built (FP4.10), a `Links` record carries every name of an object that has, or had, more than one. It is queued by deferred
+triggers in the transaction that changes the names, under a lock per object that is held to the commit, so the last record of an
+object always has all of its names. A checkpoint has one for each hard-linked file, and an `Object` record for each file whose key
+changed. A rebuild reads the records twice: before the scan of the extent headers, for the key each version row has now, and after
+it. New segments are numbered above those in storage after a rebuild.
+
 ### 4.11 Reference accounting
 
 An extent is reclaimed only when nothing references it. Today the reference check is the predicate in

@@ -133,7 +133,7 @@ namespace PepperX.Core.Services
                 await JobFence.BeforeRecordAsync(() => RemoveNameAsync(name, token)).ConfigureAwait(false);
                 if (removed != null) await removed().ConfigureAwait(false);
             }
-            await _Db.Namespace.LinkAsync(_Target.Id, source, name, token).ConfigureAwait(false);
+            await _Db.Namespace.LinkAsync(_Target.Id, source, name, null, token).ConfigureAwait(false);
             return true;
         }
 

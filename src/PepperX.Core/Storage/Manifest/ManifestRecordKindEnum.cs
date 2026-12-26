@@ -26,6 +26,13 @@ namespace PepperX.Core.Storage.Manifest
         /// rename job rewriting the stored key of a name under a moved folder). <see cref="ManifestRecord.KeyBase64"/> is the new
         /// key; a rebuild gives the object that key unless a later record of the object names one.
         /// </summary>
-        Rename
+        Rename,
+
+        /// <summary>
+        /// Every name of an object that has, or had, more than one (hard links, FILE_PROTOCOLS_PLAN.md FP4.10), in
+        /// <see cref="ManifestRecord.NamesBase64"/>. The last record of an object wins: a rebuild gives the object exactly those
+        /// names. Manifests written before 0.7.0 have none, and a rebuild from them restores one name.
+        /// </summary>
+        Links
     }
 }

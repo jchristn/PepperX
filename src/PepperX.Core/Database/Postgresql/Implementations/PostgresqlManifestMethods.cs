@@ -8,6 +8,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
     using Npgsql;
     using NpgsqlTypes;
     using PepperX.Core.Database.Interfaces;
+    using PepperX.Core.DataTypes;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
     using PepperX.Core.Serialization;
@@ -159,6 +160,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         pieces.TryGetValue(row.Id, out list);
                         segment.Records.Add(ManifestRecord.ForVersion(row, list));
                     }
+                    await AddLinksAsync(connection, tx, segment, token).ConfigureAwait(false);
                     await write(segment, token).ConfigureAwait(false);
 
                     List<long> retired = new List<long>();
@@ -299,6 +301,18 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task AdvanceSegmentsAsync(long highest, CancellationToken token = default)
+        {
+            if (highest < 1) return;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT setval('manifest_segment_seq', @n) FROM manifest_segment_seq s WHERE s.last_value < @n;"))
+            {
+                cmd.Parameters.AddWithValue("n", highest);
+                await cmd.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<int> RepairObjectIdsAsync(IReadOnlyCollection<string> allocatedRowIds, CancellationToken token = default)
         {
             if (allocatedRowIds == null) throw new ArgumentNullException(nameof(allocatedRowIds));
@@ -340,6 +354,40 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT nextval('manifest_segment_seq');", connection, tx))
             {
                 return Convert.ToInt64(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false));
+            }
+        }
+
+        // FP4.10: the segments before the checkpoint go, and with them the Links records, so it has one for every hard-linked file.
+        private static async Task AddLinksAsync(NpgsqlConnection connection, NpgsqlTransaction tx, ManifestSegment segment, CancellationToken token)
+        {
+            await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                "SELECT x.object_id, x.id, x.version, p.path FROM extents x JOIN entries e ON e.object_id = x.object_id AND NOT e.is_marker " +
+                "CROSS JOIN LATERAL (SELECT pepperx_entry_path(e.entry_id) AS path) p " +
+                "WHERE x.container_id = @cid AND x.nlink > 1 AND x.state = 'Active' AND x.value_type = 0 AND p.path IS NOT NULL ORDER BY x.object_id, p.path;", connection, tx))
+            {
+                cmd.Parameters.AddWithValue("cid", segment.ContainerId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    ManifestRecord? links = null;
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        long objectId = reader.GetInt64(0);
+                        if (links == null || links.ObjectId != objectId)
+                        {
+                            links = new ManifestRecord
+                            {
+                                Kind = ManifestRecordKindEnum.Links,
+                                ObjectId = objectId,
+                                ContainerId = segment.ContainerId,
+                                VersionRowId = reader.GetString(1),
+                                ChangeCounter = reader.GetInt64(2),
+                                NamesBase64 = new List<string>()
+                            };
+                            segment.Records.Add(links);
+                        }
+                        links.NamesBase64!.Add(RedisKeyCodec.ToBase64(PostgresqlKeys.Read(reader, 3)));
+                    }
+                }
             }
         }
 

@@ -42,6 +42,8 @@ namespace PepperX.Core.Services
         private const int _MaxUnreferencedLocations = 1000;
         private readonly ExtentReclaimer _Reclaimer;
         private readonly HashSet<string> _AllocatedObjectIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _RestoredRows = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _RecordedKeys = new Dictionary<string, string>(StringComparer.Ordinal);
 
         #endregion
 
@@ -106,6 +108,9 @@ namespace PepperX.Core.Services
                 Dictionary<string, List<RehydrationVersionFile>> structuredFiles = new Dictionary<string, List<RehydrationVersionFile>>(StringComparer.Ordinal);
                 Dictionary<string, RehydrationVersionFile> dataFiles = new Dictionary<string, RehydrationVersionFile>(StringComparer.Ordinal);
                 _AllocatedObjectIds.Clear();
+                _RestoredRows.Clear();
+                _RecordedKeys.Clear();
+                if (mutate) await ReadRecordedKeysAsync(report, token).ConfigureAwait(false);
                 foreach (ContainerManifest manifest in manifests)
                 {
                     await EnsureContainerAsync(manifest.Id, manifest.Name, manifest.Tags, manifest.Cache, manifest.RespDatabaseIndex, manifest.MultipartUploadExpiryDays, manifest.DefaultTtlSeconds, manifest, mutate, report, token).ConfigureAwait(false);
@@ -216,6 +221,7 @@ namespace PepperX.Core.Services
                     {
                         if (mutate)
                         {
+                            ApplyRecordedKey(header, report);
                             Extent rebuilt = BuildExtent(header, location);
                             rebuilt.ExpiresUtc = expiresUtc;
                             try
@@ -224,6 +230,7 @@ namespace PepperX.Core.Services
                                 await _Db.Extents.CreateAsync(rebuilt, token).ConfigureAwait(false);
                                 report.RowsAdded++;
                                 restored[rebuilt.Id] = new RehydrationRestored(header, location, null, header.SizeBytes);
+                                _RestoredRows.Add(rebuilt.Id);
                             }
                             catch (Exception ex) when (ex is not OperationCanceledException)
                             {
@@ -261,15 +268,16 @@ namespace PepperX.Core.Services
 
                 // FP1.5: inline content, piece lists, and attribute changes come back from the manifest records, over what the
                 // headers said; then object IDs are made unique and the sequence moved past them.
-                List<ManifestRecord> renames = await RestoreManifestsAsync(dataFiles, versioned, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
+                ManifestState state = await RestoreManifestsAsync(dataFiles, versioned, mutate, report, targetCount, targetBytes, counted, token).ConfigureAwait(false);
                 if (mutate && _Db.Manifests != null) report.ObjectIdsRepaired += await _Db.Manifests.RepairObjectIdsAsync(_AllocatedObjectIds, token).ConfigureAwait(false);
-                await ApplyManifestRenamesAsync(renames, mutate, report, token).ConfigureAwait(false);
+                await ApplyManifestRenamesAsync(state.Keys.Values, mutate, report, token).ConfigureAwait(false);
+                await ApplyManifestLinksAsync(state.Links.Values, mutate, report, token).ConfigureAwait(false);
                 if (_Db.Manifests != null)
                 {
                     foreach (Extent linked in await _Db.Manifests.FindMissingLinksAsync(mutate, token).ConfigureAwait(false))
                     {
                         report.Drift.Add("Object " + linked.ObjectId + " (" + RedisKeyCodec.Display(linked.Key) + ") had " + linked.Posix!.LinkCount +
-                            " names (hard links) and came back with fewer: storage names one key of an object. Restore a backup or snapshot to bring the other names back.");
+                            " names (hard links) and came back with fewer: the manifests do not have the others. Restore a backup or snapshot to bring them back.");
                     }
                 }
 
@@ -432,6 +440,7 @@ namespace PepperX.Core.Services
                     await _Db.Extents.CreateAsync(newest, token).ConfigureAwait(false);
                     report.RowsAdded++;
                     counted.Add(newest.Id);
+                    _RestoredRows.Add(newest.Id);
                     AddTarget(targetCount, targetBytes, containerId, newest.SizeBytes);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

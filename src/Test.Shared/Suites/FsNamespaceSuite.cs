@@ -40,6 +40,7 @@ namespace Test.Shared.Suites
         /// </summary>
         public static readonly IReadOnlyDictionary<string, string> MemorySkips = new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            { "LinkLimitTwoNodes", "Memory mode is one node; LinkLimit covers concurrent callers there" },
             { "EntriesFollowKeys", "Memory mode has no entry table: its key index is the namespace" },
             { "KeyRenamePlan", "Memory mode keeps nothing to migrate" },
             { "KeyRenameApply", "Memory mode keeps nothing to migrate" },
@@ -300,6 +301,9 @@ namespace Test.Shared.Suites
                         await stack.Namespace.RemoveAsync(c, "i/j", ct).ConfigureAwait(false);
                         Check.True(await stack.Namespace.LookupAsync(c, "i", ct).ConfigureAwait(false) == null, "the implicit folder went with its last name");
                     }),
+
+                    DbTest.StackCase(SuiteId, "LinkLimit", "FP6.8: Files.MaxLinkCount holds for links made at the same moment", (stack, ct) => LinkLimitAsync(new ServiceStack[] { stack }, ct)),
+                    DurableNodePair.Case(SuiteId, "LinkLimitTwoNodes", "FP6.8: Files.MaxLinkCount holds for links made at the same moment on two controllers", (n, ct) => LinkLimitAsync(new ServiceStack[] { n.Stack1, n.Stack2 }, ct)),
 
                     DbTest.StackCase(SuiteId, "HardLinks", "A hard link is one more name of the same object; removing one name keeps the other (FP3.5)", async (stack, ct) =>
                     {
@@ -694,6 +698,44 @@ namespace Test.Shared.Suites
         #endregion
 
         #region Private-Methods
+
+        // Many callers link one file to as many new names at once; exactly the names the limit leaves room for are made.
+        private static async Task LinkLimitAsync(ServiceStack[] nodes, CancellationToken ct)
+        {
+            const int limit = 10;
+            const int callers = 40;
+            string c = await UnifiedStorageSuite.NewContainerAsync(nodes[0], null, ct).ConfigureAwait(false);
+            foreach (ServiceStack node in nodes) node.Settings.Files.MaxLinkCount = limit;
+            await UnifiedStorageSuite.WriteAsync(nodes[0], c, "f", "limited", ct).ConfigureAwait(false);
+            TaskCompletionSource go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            List<Task<bool>> links = new List<Task<bool>>();
+            for (int i = 0; i < callers; i++)
+            {
+                ServiceStack node = nodes[i % nodes.Length];
+                string name = "l" + i;
+                links.Add(Task.Run(async () =>
+                {
+                    await go.Task.ConfigureAwait(false);
+                    try
+                    {
+                        await node.Namespace.LinkAsync(c, "f", name, ct).ConfigureAwait(false);
+                        return true;
+                    }
+                    catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.TooManyLinks)
+                    {
+                        return false;
+                    }
+                }, ct));
+            }
+            go.SetResult();
+            int made = 0;
+            foreach (bool linked in await Task.WhenAll(links).ConfigureAwait(false)) made += linked ? 1 : 0;
+            Check.Equal(limit - 1, made, "links made beside the first name");
+            Check.Equal(limit, await LinkCountAsync(nodes[0], c, "f", ct).ConfigureAwait(false), "the link count");
+            FsEntry entry = (await nodes[0].Namespace.LookupAsync(c, "f", ct).ConfigureAwait(false))!;
+            string cid = await UnifiedStorageSuite.ContainerIdAsync(nodes[0], c, ct).ConfigureAwait(false);
+            Check.Equal(limit, (await nodes[0].Db.Namespace!.NamesOfAsync(cid, entry.ObjectId, ct).ConfigureAwait(false)).Count, "the names");
+        }
 
         private static async Task RefusedAsync(ServiceStack stack, string container, string key, InvalidKeyReasonEnum reason, CancellationToken ct, string content = "x")
         {

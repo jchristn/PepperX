@@ -37,9 +37,12 @@ namespace PepperX.Core.Database
         /// <param name="containerId">Container ID.</param>
         /// <param name="sourcePath">Path of the file.</param>
         /// <param name="targetPath">New name; its folder must exist.</param>
+        /// <param name="maxNames">Most names the object may have with this one, or null for no limit. Checked in the link's own
+        /// transaction, so links made at the same moment, on any controller, cannot pass it together (FP6.8).</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>The object ID.</returns>
-        Task<long> LinkAsync(string containerId, string sourcePath, string targetPath, CancellationToken token = default);
+        /// <exception cref="PepperX.Core.Exceptions.PepperXException"><c>TooManyLinks</c>: the object already has <paramref name="maxNames"/> names.</exception>
+        Task<long> LinkAsync(string containerId, string sourcePath, string targetPath, long? maxNames, CancellationToken token = default);
 
         /// <summary>
         /// Remove one name of an object that has other names.

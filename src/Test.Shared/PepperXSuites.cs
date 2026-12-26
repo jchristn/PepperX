@@ -181,6 +181,7 @@ namespace Test.Shared
                     ContentReferenceSuite.Build(),
                     TestTarget.Retarget(ContentReferenceSuite.Build(), TestTargetEnum.Memory),
                     ManifestRehydrationSuite.Build(),
+                    LinkManifestSuite.Build(),
                     UnifiedStorageFollowUpSuite.Build(),
                     TestTarget.Retarget(UnifiedStorageFollowUpSuite.Build(), TestTargetEnum.Memory),
                     FsDataSuite.Build(),

@@ -77,7 +77,7 @@ namespace Test.Shared.Suites
             }
             foreach (string[] names in new string[][] { _Shared, _Second })
             {
-                for (int i = 1; i < names.Length; i++) await a.Stack.Db.Namespace!.LinkAsync(id, names[0], names[i], ct).ConfigureAwait(false);
+                for (int i = 1; i < names.Length; i++) await a.Stack.Db.Namespace!.LinkAsync(id, names[0], names[i], null, ct).ConfigureAwait(false);
             }
             await ExpectNothingHeldAsync(a, ct).ConfigureAwait(false);
             await ExpectLinksAsync(a, container, ct).ConfigureAwait(false);
@@ -268,7 +268,7 @@ namespace Test.Shared.Suites
             string c = await NewContainerAsync(a, false, ct).ConfigureAwait(false);
             string id = await IdOfAsync(a, c, ct).ConfigureAwait(false);
             long oid = await PiecedWithMetadataAsync(a, c, ct).ConfigureAwait(false);
-            await a.Stack.Db.Namespace!.LinkAsync(id, "f", "folder/other", ct).ConfigureAwait(false);
+            await a.Stack.Db.Namespace!.LinkAsync(id, "f", "folder/other", null, ct).ConfigureAwait(false);
             await QuietAsync(a, ct).ConfigureAwait(false);
             JobKiller killer = new JobKiller(a.Host, point);
             Task<int> compacting = a.Stack.Compactor.CompactDueAsync(ct);

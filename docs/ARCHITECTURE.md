@@ -698,7 +698,7 @@ flowchart TB
 A clone needs no step of its own: its files name it in their headers, so step 2 rebuilds it as an ordinary container.
 An entry whose file is missing from storage is left out with a warning, and the report counts registered snapshots in
 `SnapshotsRestored`; manifest segments are counted in `ManifestSegmentsRead`, `ManifestVersionsRestored`,
-`ManifestRenamesApplied`, and `ObjectIdsRepaired`.
+`ManifestRenamesApplied`, `HardLinksRestored` (the names of hard-linked files), and `ObjectIdsRepaired`.
 
 ## Telemetry
 
