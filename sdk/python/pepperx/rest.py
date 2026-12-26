@@ -12,7 +12,7 @@ import binascii
 import email.utils
 import json
 import re
-from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, TypeVar
@@ -45,7 +45,15 @@ from .errors import (
     error_type_for_status,
 )
 from .file_holds import AsyncFileHoldMethods, FileHoldMethods
-from .files import AsyncFileMethods, FileMethods, _FileRequest, _FileResponse, rest_read_payload
+from .files import (
+    AsyncFileMethods,
+    FileMethods,
+    _FileRequest,
+    _FileResponse,
+    entries_body,
+    rest_read_payload,
+    zip_path,
+)
 from .key_renames import AsyncKeyRenameMethods, KeyRenameMethods
 from .keys import KeyLike, key_query, key_text, key_to_bytes
 from .models import (
@@ -62,6 +70,7 @@ from .models import (
     EnumerationResult,
     ExpiryCondition,
     FileAttributes,
+    FileEntryReference,
     HealthInfo,
     MemoryStatistics,
     MemoryUpdateRequest,
@@ -1044,6 +1053,18 @@ class PepperXClient(
                 return response, response.content
             return response, b"".join(response.iter_raw())
 
+    def iterate_zip(self, container: str, entries: Iterable[KeyLike | FileEntryReference]) -> Iterator[bytes]:
+        """Read files and folders, with everything in them, as one zip archive (``POST .../fs/zip``), in chunks that
+        arrive while the server writes them. ``entries`` is 1 to 1000 paths or :class:`~pepperx.FileEntryReference`
+        objects; an empty path is the whole container. Links that leave the archive, structured values, and files that
+        cannot be read are listed in its ``NOT INCLUDED.txt``. The iterator raises when the server could not finish the
+        archive; what came until then is not one."""
+        with self._http.stream("POST", zip_path(container), json=entries_body(entries)) as response:
+            if not response.is_success:
+                response.read()
+                _raise_for_status(response)
+            yield from response.iter_raw()
+
     def read_object(
         self,
         container: str,
@@ -1761,6 +1782,21 @@ class AsyncPepperXClient(
             if response.is_stream_consumed:  # a transport that read the body already (httpx.MockTransport)
                 return response, response.content
             return response, b"".join([chunk async for chunk in response.aiter_raw()])
+
+    async def iterate_zip(
+        self, container: str, entries: Iterable[KeyLike | FileEntryReference]
+    ) -> AsyncIterator[bytes]:
+        """Read files and folders, with everything in them, as one zip archive (``POST .../fs/zip``), in chunks that
+        arrive while the server writes them. ``entries`` is 1 to 1000 paths or :class:`~pepperx.FileEntryReference`
+        objects; an empty path is the whole container. Links that leave the archive, structured values, and files that
+        cannot be read are listed in its ``NOT INCLUDED.txt``. The iterator raises when the server could not finish the
+        archive; what came until then is not one."""
+        async with self._http.stream("POST", zip_path(container), json=entries_body(entries)) as response:
+            if not response.is_success:
+                await response.aread()
+                _raise_for_status(response)
+            async for chunk in response.aiter_raw():
+                yield chunk
 
     async def read_object(
         self,

@@ -296,6 +296,7 @@ export type {
 // Node filesystem API (FP6)
 export {
   PepperXFileClient,
+  fileEntriesToWire,
   fileEntryCreateToWire,
   fileEntryQueryToWire,
   fileLinkToWire,
@@ -307,6 +308,7 @@ export {
   restDataReadResult,
   snapshotFsPath,
   toFileCommitResponse,
+  toFileDeleteStatus,
   toFileEntry,
   toFileEntryAttributes,
   toFileObject,
@@ -320,10 +322,13 @@ export {
 } from './files.js';
 export type {
   FileCommitResponse,
+  FileDeleteFailure,
+  FileDeleteStatus,
   FileEntry,
   FileEntryAttributes,
   FileEntryCreateRequest,
   FileEntryQuery,
+  FileEntryReference,
   FileKind,
   FileLinkRequest,
   FileName,
@@ -344,6 +349,7 @@ export type {
   SnapshotFile,
   SnapshotFileList,
   SnapshotFileRef,
+  WaitForFileDeleteOptions,
 } from './files.js';
 
 // Storage administration

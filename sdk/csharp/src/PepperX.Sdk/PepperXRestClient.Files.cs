@@ -247,6 +247,104 @@ namespace PepperX.Sdk
         }
 
         /// <summary>
+        /// Delete files, links, and folders with everything in them (<c>POST .../fs/delete</c>). The delete goes on in
+        /// the server by itself. The answer comes when it has ended, or after 2 seconds while <see cref="FileDeleteStatus.State"/>
+        /// is Queued or Running: then use <see cref="WaitForFileDeleteAsync"/>. A name that cannot be deleted is left and listed in
+        /// <see cref="FileDeleteStatus.Failures"/>, without an exception, and everything else goes.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="entries">What to delete, 1 to 1000 entries.</param>
+        /// <param name="token">Cancellation token for the call; it does not stop the delete.</param>
+        /// <returns>How far the delete is.</returns>
+        /// <exception cref="PepperXException">An entry is malformed, or is the root folder (400). Nothing is deleted.</exception>
+        public async Task<FileDeleteStatus> DeleteFilesAsync(string container, IEnumerable<FileEntryReference> entries, CancellationToken token = default)
+        {
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Post, FsPath(container, "/delete")) { Content = JsonBody(FileDeleteHelper.Body(entries)) })
+            {
+                return await SendAsync<FileDeleteStatus>(message, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// How far a delete is (<c>GET .../fs/delete/{jobId}</c>).
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="jobId"><see cref="FileDeleteStatus.JobId"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The status, or null when the container has no such delete (404).</returns>
+        public async Task<FileDeleteStatus?> ReadFileDeleteAsync(string container, string jobId, CancellationToken token = default)
+        {
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Get, FsPath(container, "/delete/" + Uri.EscapeDataString(FileDeleteHelper.JobId(jobId)))))
+            {
+                return await SendOrNullAsync<FileDeleteStatus>(message, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Stop a delete (<c>DELETE .../fs/delete/{jobId}</c>). What is deleted stays deleted, and the rest stays. It stops
+        /// within about a second; one that has ended is returned as it is.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="jobId"><see cref="FileDeleteStatus.JobId"/>.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The status.</returns>
+        /// <exception cref="PepperXException">The container has no such delete (404).</exception>
+        public async Task<FileDeleteStatus> CancelFileDeleteAsync(string container, string jobId, CancellationToken token = default)
+        {
+            using (HttpRequestMessage message = new HttpRequestMessage(HttpMethod.Delete, FsPath(container, "/delete/" + Uri.EscapeDataString(FileDeleteHelper.JobId(jobId)))))
+            {
+                return await SendAsync<FileDeleteStatus>(message, token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Read a delete until it has ended: Completed, Cancelled, or Failed. Check <see cref="FileDeleteStatus.State"/> and
+        /// <see cref="FileDeleteStatus.Failed"/>.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="jobId"><see cref="FileDeleteStatus.JobId"/>.</param>
+        /// <param name="timeout">How long to wait, or null to wait as long as it takes.</param>
+        /// <param name="pollInterval">Time between two reads. Default 1 second.</param>
+        /// <param name="progress">Receives the status after every read.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The status as it ended.</returns>
+        /// <exception cref="TimeoutException">The delete has not ended in time. It goes on.</exception>
+        /// <exception cref="PepperXException">The container has no such delete (404).</exception>
+        public Task<FileDeleteStatus> WaitForFileDeleteAsync(string container, string jobId, TimeSpan? timeout = null, TimeSpan? pollInterval = null, IProgress<FileDeleteStatus>? progress = null, CancellationToken token = default)
+        {
+            return FileDeleteHelper.WaitAsync(ReadFileDeleteAsync, container, jobId, timeout, pollInterval, progress, token);
+        }
+
+        /// <summary>
+        /// Read files and folders, with everything in them, as one zip archive (<c>POST .../fs/zip</c>), as a stream that the
+        /// server writes while it is read. The caller disposes the stream. Links that leave the archive, structured values, and files
+        /// that cannot be read are listed in its <c>NOT INCLUDED.txt</c>. A read throws when the server could not finish the
+        /// archive; what was read until then is not one.
+        /// </summary>
+        /// <param name="container">Container name.</param>
+        /// <param name="entries">What to read, 1 to 1000 entries. An empty path is the whole container.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>The archive.</returns>
+        /// <exception cref="PepperXException">An entry is malformed (400) or does not exist (404).</exception>
+        public async Task<Stream> OpenZipAsync(string container, IEnumerable<FileEntryReference> entries, CancellationToken token = default)
+        {
+            HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, FsPath(container, "/zip")) { Content = JsonBody(FileDeleteHelper.Body(entries)) };
+            HttpResponseMessage? response = null;
+            try
+            {
+                response = await SendRawAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                await EnsureSuccessAsync(response, token).ConfigureAwait(false);
+                return await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                response?.Dispose();
+                request.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
         /// Add a hard link: another name for an object (<c>POST .../fs/link</c>).
         /// </summary>
         /// <param name="container">Container name.</param>

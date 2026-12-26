@@ -126,6 +126,29 @@
     "Path": "archive",
     "ReplacedObjectId": null
   },
+  "deleteStatus": {
+    "JobId": "job_mz1m2b3c_Hq7Wn4KxR2d",
+    "State": "Completed",
+    "CancelRequested": false,
+    "Deleted": 18500,
+    "Failed": 2,
+    "Failures": [
+      {
+        "Path": "reports/2025/open.xlsx",
+        "Error": "ShareModeConflict",
+        "Message": "'reports/2025/open.xlsx' is open in another client."
+      },
+      {
+        "Path": "reports/caf\\xE9",
+        "PathBase64": "cmVwb3J0cy9jYWbp",
+        "Error": "StaleObject",
+        "Message": "It was moved while the delete ran."
+      }
+    ],
+    "Error": null,
+    "CreatedUtc": "2026-12-26T10:00:00.000000Z",
+    "CompletedUtc": "2026-12-26T10:00:41.250000Z"
+  },
   "writeResult": {
     "ObjectId": 4182,
     "Offset": 8192,
