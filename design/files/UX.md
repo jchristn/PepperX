@@ -874,7 +874,7 @@ alice@corp.example." A principal of another realm: "bob@OTHER.EXAMPLE is not in 
 addresses, then a tab each for SMB and NFS (and Redis on the node) with that container's own shares and exports only. They are in
 the container's details, under **How to connect** in its menu, and behind a button of the same name on the Objects page. A
 container that is not shared or exported says so and offers to do it. The container details dialog takes 95% of the window in both
-directions: the figures on top, then the sections side by side, and the uploads under them.
+directions: the figures on top, a list of sections on the left, and one section at a time at full width.
 
 Both dashboards build the same cards from a shared helper, `utils/fileSnippets.js` (node) and its copy in Warden, with
 unit tests per client, port, and option. Inputs: host, ports, export or share, account or user name, method, TLS. The host

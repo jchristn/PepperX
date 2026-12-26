@@ -831,7 +831,7 @@
   max-height: 100%;
 }
 
-/* A container's details: the figures in one strip, then sections side by side, each in its own frame. */
+/* A container's details: the figures in one strip, then a list of sections and the chosen one at full width. */
 .detail-facts {
   display: flex;
   flex-wrap: wrap;
@@ -851,50 +851,84 @@
   font-weight: 600;
 }
 
-.detail-columns {
+.detail-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr);
-  align-items: start;
-  gap: var(--spacing-md);
-  margin-bottom: var(--spacing-md);
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--spacing-lg);
 }
 
-.detail-columns > div {
+.detail-nav {
+  position: sticky;
+  top: 0;
+  align-self: start;
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-md);
-  min-width: 0;
+  gap: 2px;
 }
 
-@media (max-width: 1280px) {
-  .detail-columns {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.detail-nav-item {
+  justify-content: flex-start;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-md);
+  text-align: start;
+  color: var(--color-text-secondary);
+}
 
-  .detail-columns > div:first-child {
-    grid-column: 1 / -1;
-  }
+.detail-nav-item:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.detail-nav-item.is-active {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.detail-panel {
+  min-width: 0;
+  padding-inline-start: var(--spacing-lg);
+  border-inline-start: 1px solid var(--color-border);
+}
+
+/* One field per line, so its hint has the width of the dialog; the control itself stays a readable size. */
+.detail-panel .settings-form,
+.detail-panel .form-grid {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--spacing-md);
+  padding-inline: 0;
+}
+
+.detail-panel .settings-form .form-field,
+.detail-panel .form-grid .form-field {
+  max-width: none;
+  margin: 0;
+}
+
+.detail-panel .form-field input:not([type='checkbox'], [type='radio']) {
+  max-width: 420px;
+}
+
+.detail-panel > section > .detail-heading:first-child {
+  margin-top: 0;
 }
 
 @media (max-width: 800px) {
-  .detail-columns {
+  .detail-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-}
 
-.detail-section {
-  min-width: 0;
-  padding: var(--spacing-md);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
+  .detail-nav {
+    position: static;
+    flex-flow: row wrap;
+  }
 
-.detail-section:empty {
-  display: none;
-}
-
-.detail-section > .detail-heading:first-child {
-  margin-top: 0;
+  .detail-panel {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
 }
 
 /* The instructions of one protocol inside a dialog, which has its own padding. */

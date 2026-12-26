@@ -374,6 +374,7 @@ export default function ContainersView() {
   // One modal renders both View and Edit; `detailMode` decides whether the tags are editable.
   const [detailTarget, setDetailTarget] = useState(null);
   const [detailMode, setDetailMode] = useState('view');
+  const [detailSection, setDetailSection] = useState('connect');
   const choices = useProtectionChoices();
   const [jsonTarget, setJsonTarget] = useState(null);
   const [connectTarget, setConnectTarget] = useState(null);
@@ -526,7 +527,8 @@ export default function ContainersView() {
     }
   };
 
-  const openDetail = (item, mode) => {
+  const openDetail = (item, mode, section = 'connect') => {
+    setDetailSection(section);
     setDetailMode(mode);
     setDetailTarget(item);
   };
@@ -624,7 +626,7 @@ export default function ContainersView() {
           label={t('containers.actionsFor', { name: item.Name })}
           items={[
             { key: 'view', label: t('common.view'), onClick: () => openDetail(item, 'view') },
-            { key: 'edit', label: t('common.edit'), onClick: () => openDetail(item, 'edit') },
+            { key: 'edit', label: t('common.edit'), onClick: () => openDetail(item, 'edit', 'settings') },
             { key: 'json', label: t('common.viewJson'), onClick: () => setJsonTarget(item) },
             { key: 'browse', label: t('containers.browse'), onClick: () => navigate(`/data/containers/${encodeURIComponent(item.Name)}`) },
             { key: 'browseFiles', label: t('containers.browseFiles'), onClick: () => navigate(filesPath(item.Name)) },
@@ -846,6 +848,7 @@ export default function ContainersView() {
       <ContainerDetailModal
         container={detailTarget}
         mode={detailMode}
+        initialSection={detailSection}
         choices={choices}
         onClose={() => setDetailTarget(null)}
         onSaved={async () => {
@@ -893,17 +896,18 @@ export default function ContainersView() {
 /**
  * Container details in view or edit mode.
  *
- * Nearly the whole window: the figures on top, then how to connect, what the container holds, and its settings side by side,
- * and its uploads under them. View and Edit are the same layout; edit mode makes tags writable and shows a Save button. Name,
+ * Nearly the whole window: the figures on top, a list of sections, and one section at a time at full width. Every section
+ * stays mounted, so an edit survives a look at another one, and Save opens the section of a field it refuses. View and Edit are the same layout; edit mode makes tags writable and shows a Save button. Name,
  * ID, counts, and dates are derived or immutable, so they are read-only in both; the only thing a
  * container has that can change is its tags.
  */
-function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onChanged = null }) {
+function ContainerDetailModal({ container, mode, initialSection = 'connect', choices, onClose, onSaved, onChanged = null }) {
   const { t } = useTranslation();
   const { client, notify, mode: serverMode, mayDelete } = useApp();
   const formatters = useFormatters();
 
   const editable = mode === 'edit';
+  const [section, setSection] = useState('connect');
   const [tags, setTags] = useState({});
   const [busy, setBusy] = useState(false);
 
@@ -978,6 +982,8 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
 
   useEffect(() => {
     if (!container) return undefined;
+    // Edit in the menu is for the settings; a look at the container starts with how to reach it.
+    setSection(initialSection);
     setTags({ ...(container.Tags ?? {}) });
     setRespIndexDraft(respIndexToDraft(container.RespDatabaseIndex));
     setRespError(null);
@@ -1010,7 +1016,7 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
     return () => {
       active = false;
     };
-  }, [container, client]);
+  }, [container, client, initialSection]);
 
   if (!container) return null;
 
@@ -1018,24 +1024,28 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
     const cacheValidation = validateCacheDraft(cacheDraft, t);
     if (cacheValidation) {
       setCacheError(cacheValidation);
+      setSection('cache');
       return;
     }
 
     const respValidation = validateRespIndexDraft(respIndexDraft, t);
     if (respValidation) {
       setRespError(respValidation);
+      setSection('settings');
       return;
     }
 
     const expiryValidation = validateExpiryDraft(expiryDraft, t);
     if (expiryValidation) {
       setExpiryError(expiryValidation);
+      setSection('settings');
       return;
     }
 
     const ttlValidation = validateDefaultTtlDraft(ttlDraft, t);
     if (ttlValidation) {
       setTtlError(ttlValidation);
+      setSection('settings');
       return;
     }
 
@@ -1078,6 +1088,8 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
       notify(t('cache.saved'), 'success');
       await onSaved();
     } catch (caught) {
+      const isCacheError = stage === 'other' && caught.status === 400;
+      if (stage === 'policy' || caught.status === 409 || caught.status === 400) setSection(isCacheError ? 'cache' : 'settings');
       if (stage === 'policy') setPolicyError(errorText(t, caught, { conflict: t('storage.reason.conflict') }));
       // Of the rest, only the RESP-index update can 409 (its index is unique across containers).
       else if (caught.status === 409) setRespError(caught.message || t('resp.conflict'));
@@ -1099,6 +1111,15 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
       notify(caught.message, 'danger');
     }
   };
+
+  const sections = [
+    { key: 'connect', label: t('clients.howToConnect') },
+    { key: 'settings', label: t('nav.settings') },
+    { key: 'files', label: t('containers.filesSection') },
+    { key: 'cache', label: t('cache.settings') },
+    ...(container.VersioningState === undefined ? [] : [{ key: 'versioning', label: t('versioning.section') }]),
+    { key: 'uploads', label: t('nav.uploads') },
+  ];
 
   const uploadColumns = [
     {
@@ -1190,39 +1211,38 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
         </div>
       </dl>
 
-      <div className="detail-columns">
-        <div>
-          <section className="detail-section">
+      <div className="detail-layout">
+        <div className="detail-nav" role="tablist" aria-orientation="vertical" aria-label={t('common.typeDetails', { type: t('common.typeContainer') })}>
+          {sections.map(({ key, label }, index) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              id={`container-tab-${key}`}
+              aria-selected={section === key}
+              aria-controls={`container-section-${key}`}
+              tabIndex={section === key ? 0 : -1}
+              className={`detail-nav-item${section === key ? ' is-active' : ''}`}
+              onClick={() => setSection(key)}
+              onKeyDown={(event) => {
+                const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+                if (!step) return;
+                event.preventDefault();
+                const next = sections[(index + step + sections.length) % sections.length].key;
+                setSection(next);
+                document.getElementById(`container-tab-${next}`)?.focus();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="detail-panel">
+          <section role="tabpanel" id="container-section-connect" aria-labelledby="container-tab-connect" hidden={section !== 'connect'}>
             <h3 className="detail-heading">{t('clients.howToConnect')}</h3>
             <ContainerConnect container={container.Name} respIndex={container.RespDatabaseIndex} />
           </section>
-        </div>
-        <div>
-          <section className="detail-section">
-            <ContainerFilesDetails key={container.Id} container={container} client={client} />
-          </section>
-          {choices && protection ? (
-            <section className="detail-section">
-              <h3 className="detail-heading">{t('containers.protection')}</h3>
-              {editable && hasProtectionChoice(choices, protection) ? (
-                <ProtectionFields
-                  idPrefix="edit"
-                  choices={choices}
-                  protection={protection}
-                  draft={protectionDraft}
-                  error={policyError}
-                  onChange={(next) => {
-                    setPolicyError(null);
-                    if (next.Volatile && !protectionDraft.Volatile && container.ObjectCount > 0) setConfirmVolatile(true);
-                    else setProtectionDraft(next);
-                  }}
-                />
-              ) : (
-                <ProtectionDetails protection={protection} choices={choices} />
-              )}
-            </section>
-          ) : null}
-          <section className="detail-section">
+          <section role="tabpanel" id="container-section-settings" aria-labelledby="container-tab-settings" hidden={section !== 'settings'}>
             <h3 className="detail-heading">{t('containers.tags')}</h3>
             {editable ? (
               <TagEditor
@@ -1243,8 +1263,27 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
             ) : (
               <p className="muted">{t('common.none')}</p>
             )}
-          </section>
-          <section className="detail-section">
+            {choices && protection ? (
+              <>
+                <h3 className="detail-heading">{t('containers.protection')}</h3>
+                {editable && hasProtectionChoice(choices, protection) ? (
+                  <ProtectionFields
+                    idPrefix="edit"
+                    choices={choices}
+                    protection={protection}
+                    draft={protectionDraft}
+                    error={policyError}
+                    onChange={(next) => {
+                      setPolicyError(null);
+                      if (next.Volatile && !protectionDraft.Volatile && container.ObjectCount > 0) setConfirmVolatile(true);
+                      else setProtectionDraft(next);
+                    }}
+                  />
+                ) : (
+                  <ProtectionDetails protection={protection} choices={choices} />
+                )}
+              </>
+            ) : null}
             <h3 className="detail-heading">{t('resp.section')}</h3>
             {editable ? (
               <RespIndexField
@@ -1307,9 +1346,10 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
               </dl>
             )}
           </section>
-        </div>
-        <div>
-          <section className="detail-section">
+          <section role="tabpanel" id="container-section-files" aria-labelledby="container-tab-files" hidden={section !== 'files'}>
+            <ContainerFilesDetails key={container.Id} container={container} client={client} />
+          </section>
+          <section role="tabpanel" id="container-section-cache" aria-labelledby="container-tab-cache" hidden={section !== 'cache'}>
             <h3 className="detail-heading">{t('cache.settings')}</h3>
             {serverMode === 'Memory' || cache?.Applicable === false ? (
               <CacheMemoryNote />
@@ -1374,35 +1414,34 @@ function ContainerDetailModal({ container, mode, choices, onClose, onSaved, onCh
               </>
             )}
           </section>
-          <section className="detail-section">
+          <section role="tabpanel" id="container-section-versioning" aria-labelledby="container-tab-versioning" hidden={section !== 'versioning'}>
             <ContainerVersioningSection container={container} editable={editable} onChanged={onChanged} />
+          </section>
+          <section role="tabpanel" id="container-section-uploads" aria-labelledby="container-tab-uploads" hidden={section !== 'uploads'}>
+            <h3 className="detail-heading">{t('multipart.section')}</h3>
+            <p className="muted">{t('multipart.hint')}</p>
+            {uploadsLoading ? (
+              <p className="muted">{t('common.loading')}</p>
+            ) : (
+              <DataTable
+                columns={uploadColumns}
+                items={uploads}
+                rowId={(item) => item.UploadId}
+                emptyMessage={t('multipart.empty')}
+                bulkDelete={{
+                  enabled: mayDelete ? mayDelete('Object') : true,
+                  deleteOne: (item) => client.abortMultipartUpload(container.Name, item.UploadId),
+                  rowLabel: (item) => item.Key,
+                  actionLabel: t('multipart.abortSelected'),
+                  confirmMessage: (count) => t('multipart.bulkAbortConfirm', { count }),
+                  successMessage: (count) => t('multipart.bulkAborted', { count }),
+                  onDone: () => loadUploads(),
+                }}
+              />
+            )}
           </section>
         </div>
       </div>
-
-      <section className="detail-section">
-        <h3 className="detail-heading">{t('multipart.section')}</h3>
-        <p className="muted">{t('multipart.hint')}</p>
-        {uploadsLoading ? (
-          <p className="muted">{t('common.loading')}</p>
-        ) : (
-          <DataTable
-            columns={uploadColumns}
-            items={uploads}
-            rowId={(item) => item.UploadId}
-            emptyMessage={t('multipart.empty')}
-            bulkDelete={{
-              enabled: mayDelete ? mayDelete('Object') : true,
-              deleteOne: (item) => client.abortMultipartUpload(container.Name, item.UploadId),
-              rowLabel: (item) => item.Key,
-              actionLabel: t('multipart.abortSelected'),
-              confirmMessage: (count) => t('multipart.bulkAbortConfirm', { count }),
-              successMessage: (count) => t('multipart.bulkAborted', { count }),
-              onDone: () => loadUploads(),
-            }}
-          />
-        )}
-      </section>
     </Modal>
 
     <ConfirmModal

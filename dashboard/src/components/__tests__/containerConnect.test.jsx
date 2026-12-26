@@ -102,6 +102,20 @@ describe('How to connect to a container', () => {
     expect(await within(dialog).findByRole('tab', { name: 'macOS' })).toBeInTheDocument();
   });
 
+  it('keeps an edit while another section is open, and Save opens the section of a field it refuses', async () => {
+    show(<ContainersView />);
+    const dialog = await openMenu('team', 'Edit');
+    expect(within(dialog).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
+    const expiry = within(dialog).getByLabelText('Multipart upload expiry (days)');
+    fireEvent.change(expiry, { target: { value: '9999' } });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Uploads' }));
+    expect(expiry).not.toBeVisible();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(within(dialog).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true');
+    expect(expiry).toBeVisible();
+    expect(expiry).toHaveValue(9999);
+  });
+
   it('opens from the Objects page', async () => {
     show(<ObjectsView />, '/data/containers/team', '/data/containers/:container');
     fireEvent.click(await screen.findByRole('button', { name: 'How to connect' }));
