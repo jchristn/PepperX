@@ -264,6 +264,9 @@ this with a pending-request map keyed by `RequestId`, which is the pattern to co
 | `FileEntryList` | yes | | `{ ObjectId, ...listing query }` | `POST .../fs/objects/{id}/entries/enumerate` |
 | `FileEntryCreate` | yes | | `{ ObjectId, ...create fields }` | `POST .../fs/objects/{id}/entries` |
 | `FileEntryDelete` | yes | | `{ ObjectId, Name, NameBase64, ExpectKind }` | `DELETE .../fs/objects/{id}/entries` |
+| `FileDelete` | yes | | `{ Entries }`; `202` while it goes on | `POST .../fs/delete` |
+| `FileDeleteRead` | yes | | `{ JobId }` | `GET .../fs/delete/{jobId}` |
+| `FileDeleteCancel` | yes | | `{ JobId }` | `DELETE .../fs/delete/{jobId}` |
 | `FileRename` | yes | | the rename body | `POST .../fs/rename` |
 | `FileLink` | yes | | the link body | `POST .../fs/link` |
 | `FileDataRead` | yes | | `{ ObjectId, Offset, Count }`; the bytes come back in `DataBase64` | `GET .../fs/objects/{id}/data` |

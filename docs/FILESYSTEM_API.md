@@ -19,6 +19,8 @@ included.
 - [Listing a folder](#listing-a-folder)
 - [Creating names](#creating-names)
 - [Removing names](#removing-names)
+- [Deleting folders and many files](#deleting-folders-and-many-files)
+- [Downloading a zip](#downloading-a-zip)
 - [Rename and link](#rename-and-link)
 - [Reading and writing bytes](#reading-and-writing-bytes)
 - [Snapshots](#snapshots)
@@ -74,6 +76,10 @@ All paths are relative to `/v1.0/containers/{container}/fs`. `{id}` is an object
 | `POST` | `/objects/{id}/entries/enumerate` | List a folder (query in the body) | 200 page of `FileEntry` |
 | `POST` | `/objects/{id}/entries` | Create a file, folder, or link | 201 `FileEntry` (200 for an existing entry when not exclusive) |
 | `DELETE` | `/objects/{id}/entries?name=&nameBase64=&expectKind=` | Remove a name | 204 |
+| `POST` | `/delete` | Delete files, links, and folders with everything in them | 200 `FileDeleteStatus` when it has ended, 202 while it goes on |
+| `GET` | `/delete/{jobId}` | How far a delete is | 200 `FileDeleteStatus` |
+| `DELETE` | `/delete/{jobId}` | Stop a delete | 200 `FileDeleteStatus` |
+| `POST` | `/zip` | Files and folders as one zip archive | 200 `application/zip` |
 | `POST` | `/rename` | Rename or move a name | 200 `FileRenameResult` |
 | `POST` | `/link` | Give a file another name | 201 `FileEntry` |
 | `GET` | `/objects/{id}/data?offset=&count=` | Read bytes (or a `Range` header) | 200 bytes (206 with `Range`) |
@@ -208,6 +214,70 @@ S3, and RESP still need the exact key.
 (`409 NotEmpty`, with `Context.EntryCount`). `expectKind=File` or `expectKind=Directory` refuses the other kind (`409 IsADirectory` or
 `NotADirectory`), as `unlink` and `rmdir` do. In a versioned container the name keeps its history behind a delete marker.
 Removing one name of a hard-linked file leaves the others.
+
+## Deleting folders and many files
+
+`POST /delete` deletes files, links, and folders with everything in them:
+
+```json
+{ "Entries": [ { "Path": "reports/2025" }, { "ParentId": 4700, "Name": "q1.csv", "ExpectKind": "File" } ] }
+```
+
+`Entries` names 1 to 1000 of them, each by `Path` (or `PathBase64`), or by its folder's `ParentId` and its `Name` (or `NameBase64`).
+`ExpectKind` (`File` for anything but a folder, or `Directory`) leaves an entry that is of the other kind. The answer:
+
+```json
+{
+  "JobId": "job_mz1m2b3c_Hq7Wn4KxR2d", "State": "Running", "CancelRequested": false, "Deleted": 18500, "Failed": 1,
+  "Failures": [ { "Path": "reports/2025/open.xlsx", "Error": "ShareModeConflict", "Message": "..." } ],
+  "Error": null, "CreatedUtc": "2026-12-26T10:00:00Z", "CompletedUtc": null
+}
+```
+
+Every delete is a `FileDelete` [job](JOBS.md). The call waits up to 2 seconds for it. A small one has ended by then (`200`). A larger one
+goes on by itself (`202`), whether or not the caller stays: read it with `GET /delete/{jobId}` until `State` is `Completed`, `Cancelled`,
+or `Failed`. Names go in small transactions, so other work in the container goes on. If the controller stops, another one goes on from
+where it was; `Deleted` may then be short by the names of the last moment. In Memory mode a delete ends with the process, as the data does.
+
+What to expect:
+
+- **It is not all or nothing.** Names go one after another, and readers see them go. `DELETE /delete/{jobId}` stops the delete within
+  about a second: what is gone stays gone, the rest stays.
+- **A name that cannot be deleted is left, and everything else goes.** `Failed` counts such names and `Failures` lists the first 100:
+  `ShareModeConflict` (open in a client that does not share deletes), `NotFound` (an entry of the request that is not there),
+  `NotADirectory` or `IsADirectory` (`ExpectKind`), `StaleObject` (see below), `NotEmpty`. A folder that stays only because something in
+  it stays is not listed. So `Completed` with `Failed` above 0 means that something is left.
+- **A malformed entry is `400`, and nothing is deleted.** So is the root folder. Overlapping entries count once.
+- **Files written into a folder while it is deleted go too**, if the delete comes to them. It goes through a folder that is not empty at
+  the end once more. If there is still something new in it, the folder stays with `NotEmpty`.
+- **An entry of the request that is renamed or replaced after the call is left**, with `StaleObject`, also in the middle of a folder. A
+  new folder that takes its name is not touched.
+- **Links are deleted, not followed**, so nothing outside the folder goes. Another name of a hard-linked file stays.
+- **In a versioned container** each file gets a delete marker and keeps its versions; `Deleted` counts names.
+- **A file that a client has open** loses its name, and its content stays until the close, as with a single removal.
+- The folder an entry was in stays, even when nothing is left in it.
+
+## Downloading a zip
+
+`POST /zip` takes the same `Entries` and answers one zip archive, written while it is sent: nothing is stored first, and any size works
+(Zip64). An empty `Path` is the whole container.
+
+```sh
+curl -X POST "http://127.0.0.1:8000/v1.0/containers/shop/fs/zip" -H 'Content-Type: application/json' \
+  -d '{"Entries":[{"Path":"reports/2026"}]}' -o 2026.zip
+```
+
+- Each entry is at the top of the archive under its own name, with everything below it, empty folders included. Two entries of the same
+  name become `a.txt` and `a (2).txt`. Times, permission bits, and relative links that stay inside the archive are kept.
+- **What an archive cannot hold is left out and listed in a file `NOT INCLUDED.txt` at its end**: links that are absolute or lead out of the
+  archive, structured values, special files, and files a client has open without sharing reads.
+- **Names are safe to unpack.** None is absolute or has a `..` part. Control characters, backslashes, and bytes that are not UTF-8 are
+  written as `%XX`. If that makes two names equal, the later one ends in `~` and its object ID.
+- An entry that is not there is `404`, and one of the other kind than `ExpectKind` `409`, before anything is sent. After that an error can
+  only end the connection, so a client sees a broken download and never a short archive that looks complete.
+- Files are read as they are saved when the archive comes to them. It is not a snapshot: for one moment in time, read a
+  [snapshot](#snapshots) instead. Buffered writes that are not committed are not in it.
+- The length is not known before the end (`Transfer-Encoding: chunked`). The zip is REST only.
 
 ## Rename and link
 
@@ -356,7 +426,7 @@ Every error answer is the usual `{ "Error", "Message", "StatusCode", "Context" }
 
 ## WebSockets
 
-Eleven operations in `WsOperationEnum` mirror the routes. The envelope's `Container` names the container; object IDs and
+Fourteen operations in `WsOperationEnum` mirror the routes. The envelope's `Container` names the container; object IDs and
 names go in `Body`; `Result` is the REST body. Bytes travel as base64: in the request envelope's `DataBase64` for a
 write, and in the response's `DataBase64` for a read. A read answers at most three quarters of
 `Websocket.MaxMessageBytes`.
@@ -369,6 +439,9 @@ write, and in the response's `DataBase64` for a read. A read answers at most thr
 | `FileEntryList` | `{ ObjectId, ...query }` | `POST .../entries/enumerate` |
 | `FileEntryCreate` | `{ ObjectId, ...create fields }` | `POST .../entries` |
 | `FileEntryDelete` | `{ ObjectId, Name, NameBase64, ExpectKind }` | `DELETE .../entries` |
+| `FileDelete` | `{ Entries }` | `POST .../fs/delete` |
+| `FileDeleteRead` | `{ JobId }` | `GET .../fs/delete/{jobId}` |
+| `FileDeleteCancel` | `{ JobId }` | `DELETE .../fs/delete/{jobId}` |
 | `FileRename` | the rename body | `POST .../fs/rename` |
 | `FileLink` | the link body | `POST .../fs/link` |
 | `FileDataRead` | `{ ObjectId, Offset, Count }` | `GET .../data` |
@@ -387,21 +460,23 @@ write, and in the response's `DataBase64` for a read. A read answers at most thr
 
 ## MCP
 
-Five tools, by path: `pepperx_file_list` (a folder by page, with attributes by default), `pepperx_file_stat` (one
+Eight tools, by path: `pepperx_file_list` (a folder by page, with attributes by default), `pepperx_file_stat` (one
 path's attributes), `pepperx_file_read` (bytes by offset and count, at most `Mcp.MaxInlineBytes`, as text when they are
 UTF-8 and as `DataBase64` otherwise), `pepperx_file_write` (a small file, replacing it or writing at an offset, creating
-folders with `createParents`), and `pepperx_key_renames` (the keys the 0.7.0 upgrade renamed). See
+folders with `createParents`), `pepperx_file_delete` (files and folders with everything in them), `pepperx_file_delete_read` and
+`pepperx_file_delete_cancel` (how far a delete is, and stopping it), and `pepperx_key_renames` (the keys the 0.7.0 upgrade renamed). See
 [MCP_API.md](MCP_API.md#file-tools).
 
 ## Through Warden
 
-Warden classifies every route: resolve, stat, listing, and reads are `Read` on `Object`; creating a name and linking are
-`Create`; writing bytes, commit, attributes, and rename are `Update`; removing a name is `Delete`. A rename with
+Warden classifies every route: resolve, stat, listing, reads, and the zip are `Read` on `Object`; creating a name and linking are
+`Create`; writing bytes, commit, attributes, and rename are `Update`; removing a name is `Delete`, and so is starting, reading, or
+stopping a delete. A rename with
 `Replace: true` also needs `Delete`. The `/state/*` routes are system-only. Container names in bodies and answers are
 rewritten for tenants as on every other route.
 
 ## Testing
 
-`FsApiSuite` (T-FSAPI-01 to T-FSAPI-25), `FsApiRulesSuite` (T-FSRULE-01 to T-FSRULE-14), `FsApiWebsocketSuite` (T-FSWS-01 to T-FSWS-06), and `FsApiMcpSuite`
-(T-FSMCP-01 to T-FSMCP-05) in `src/Test.Shared` run in Durable and Memory mode under all three runners. The Postman node
+`FsApiSuite` (T-FSAPI-01 to T-FSAPI-31), `FsApiRulesSuite` (T-FSRULE-01 to T-FSRULE-14), `FsApiWebsocketSuite` (T-FSWS-01 to T-FSWS-07), and `FsApiMcpSuite`
+(T-FSMCP-01 to T-FSMCP-06), `FsDeleteSuite`, and `FsZipSuite` in `src/Test.Shared` run in Durable and Memory mode under all three runners. The Postman node
 collection has a **Files** folder, and `tests/files/pjdfstest` runs pjdfstest through this API.

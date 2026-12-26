@@ -848,6 +848,13 @@ with client.open_file("shop", file.object_id) as f:                            #
     print(f.read())
 client.remove_entry("shop", folder.object_id, "q1.csv", FileKind.FILE)        # False when the name does not exist
 
+with open("archive.zip", "wb") as out:
+    for chunk in client.iterate_zip("shop", ["archive"]):                     # raises when the server could not finish it
+        out.write(chunk)
+status = client.delete_files("shop", ["archive"])                              # a folder with everything in it
+status = client.wait_for_file_delete("shop", status.job_id)
+print(status.deleted, [(left.path, left.error) for left in status.failures])
+
 client.write_file_by_path("shop", "logs/today.txt", b"hello\n")              # create (with parents) and replace
 print(client.read_file_by_path("shop", "logs/today.txt").data)
 ```
@@ -859,6 +866,8 @@ print(client.read_file_by_path("shop", "logs/today.txt").data)
 | `enumerate_entries`, `iterate_entries` | One page of a folder's `FileEntry` names, or every name across pages |
 | `create_entry`, `create_directories` | Create a file, folder, or link (`FileEntryCreateRequest`, `exclusive=False` to accept an existing one); `mkdir -p` |
 | `remove_entry(container, parent_id, name, expect_kind=None)` | Remove a name; False when it does not exist. A folder must be empty |
+| `delete_files(container, entries)`, `read_file_delete`, `cancel_file_delete`, `wait_for_file_delete` | Delete up to 1000 paths or `FileEntryReference` objects, folders with everything in them. A large delete goes on after the call: wait for it by its `job_id`. `failures` says what was left |
+| `iterate_zip(container, entries)` | Files and folders as one zip archive, in chunks (REST only) |
 | `rename`, `rename_path`, `link` | Rename or move inside the container (`replace=True` to rename over a name); give a file another name |
 | `read_file(container, object_id, offset, count)` | A `FileReadResult` with `data`, `eof`, and `etag`; past the end it is empty with `eof` True; None when the ID is stale |
 | `open_file(container, object_id)` | A seekable, read-only file-like object (`FileReader`; `AsyncFileReader` with `await read()` on the async clients) |

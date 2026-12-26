@@ -206,6 +206,8 @@ Base: `/v1.0/containers/{container}/fs`. Examples use `PX=http://127.0.0.1:8000`
 | `GET /fs/objects/{id}/entries`, `POST .../entries/enumerate` | List a folder |
 | `POST /fs/objects/{id}/entries` | Create a file, folder, or link |
 | `DELETE /fs/objects/{id}/entries?name=` | Remove a name |
+| `POST /fs/delete`, `GET` and `DELETE /fs/delete/{jobId}` | Delete files and folders with everything in them; how far it is; stop (FP28) |
+| `POST /fs/zip` | Files and folders as one zip archive (FP28) |
 | `POST /fs/rename` | Rename or move, with replace |
 | `POST /fs/link` | Add a hard link |
 | `GET /fs/objects/{id}/data` | Read bytes |
@@ -822,7 +824,8 @@ operation (`NFS WRITE`, `SMB SET_INFO`), and the path in the resource field.
 | `POST .../entries` | `Create` on `Object` |
 | `PATCH .../fs/objects/{id}`, `PUT .../data`, `POST .../commit`, `POST .../fs/rename` | `Update` on `Object` (rename with `Replace` also needs `Delete`) |
 | `POST .../fs/link` | `Create` on `Object` |
-| `DELETE .../entries` | `Delete` on `Object` |
+| `POST .../fs/zip` | `Read` on `Object` |
+| `DELETE .../entries`, `POST .../fs/delete`, `GET` and `DELETE .../fs/delete/{jobId}` | `Delete` on `Object` |
 | `.../fs/state/...` | Denied to every tenant principal (internal) |
 | `/v1.0/admin/nfs/...`, `/v1.0/admin/smb/...` | System administrators only, as other node admin routes |
 | `/v1.0/admin/key-renames` | System administrators; a tenant's `?container=` for its own containers with `Container:Read`, names rewritten |
@@ -951,6 +954,7 @@ go in `Body`. Bytes travel in `DataBase64` (WebSocket messages are JSON), bounde
 | `FileEntryList` | `{ ObjectId, ...query, IncludeAttributes }` | `POST .../entries/enumerate` |
 | `FileEntryCreate` | `{ ObjectId, ...create fields }` | `POST .../entries` |
 | `FileEntryDelete` | `{ ObjectId, Name, NameBase64, ExpectKind }` | `DELETE .../entries` |
+| `FileDelete`, `FileDeleteRead`, `FileDeleteCancel` | `{ Entries }`; `{ JobId }` | `POST .../fs/delete`, `GET` and `DELETE .../fs/delete/{jobId}` |
 | `FileRename` | rename body | `POST .../fs/rename` |
 | `FileLink` | link body | `POST .../fs/link` |
 | `FileDataRead` | `{ ObjectId, Offset, Count }`; the bytes come back in the response's `DataBase64` with `Eof` | `GET .../data?offset=&count=` |
@@ -1079,6 +1083,7 @@ in `PepperXWebsocketClient.Files.cs`; Python's `AsyncPepperXClient` mirrors `Pep
 | List a folder | `EnumerateEntriesAsync(container, folderId, FileEntryQuery?)`, `AllEntriesAsync(container, folderId, query)` (`IAsyncEnumerable<FileEntry>`) | `enumerate_entries`, `iterate_entries` | `enumerateEntries`, `allEntries` (async generator) |
 | Create | `CreateEntryAsync(container, parentId, FileEntryCreateRequest)`, `CreateDirectoriesAsync(container, path)` | `create_entry`, `create_directories` | `createEntry`, `createDirectories` |
 | Remove | `RemoveEntryAsync(container, parentId, name, FileKindEnum? expectKind)` returns `bool` (false on 404) | `remove_entry` | `removeEntry` |
+| Delete many, zip | `DeleteFilesAsync(container, entries)`, `ReadFileDeleteAsync`, `CancelFileDeleteAsync`, `WaitForFileDeleteAsync`; `OpenZipAsync(container, entries)` returns a `Stream` | `delete_files`, `read_file_delete`, `cancel_file_delete`, `wait_for_file_delete`, `iterate_zip` | `deleteFiles`, `readFileDelete`, `cancelFileDelete`, `waitForFileDelete`, `openZip` |
 | Rename, link | `RenameAsync(container, FileRenameRequest)`, `RenamePathAsync(container, sourcePath, targetPath, replace)`, `LinkAsync(container, FileLinkRequest)` | `rename`, `rename_path`, `link` | `rename`, `renamePath`, `link` |
 | Read bytes | `ReadFileAsync(container, objectId, offset, count)` returns `FileReadResult` (`Data`, `Eof`, `ETag`); `OpenFileAsync(container, objectId)` returns a seekable read-only `Stream` | `read_file` returns `FileReadResult`; `open_file` returns a file-like object | `readFile` returns `{ data: Uint8Array, eof, etag }` |
 | Write bytes | `WriteFileAsync(container, objectId, offset, data, stable = true)`, `CommitFileAsync(container, objectId)` | `write_file(..., stable=True)`, `commit_file` | `writeFile(..., { stable: true })`, `commitFile` |

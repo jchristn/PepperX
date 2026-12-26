@@ -951,17 +951,27 @@ await client.WriteFileByPathAsync("shop", "notes/todo.txt", Encoding.UTF8.GetByt
 | `EnumerateEntriesAsync(container, folderId, FileEntryQuery?)`, `AllEntriesAsync` | `POST .../entries/enumerate`; `AllEntriesAsync` follows `ContinuationToken` |
 | `CreateEntryAsync(container, parentId, FileEntryCreateRequest)`, `CreateDirectoriesAsync(container, path)` | `POST .../entries` |
 | `RemoveEntryAsync(container, parentId, name, expectKind)` | `DELETE .../entries?name=`; false on 404 |
+| `DeleteFilesAsync(container, entries)`, `ReadFileDeleteAsync`, `CancelFileDeleteAsync`, `WaitForFileDeleteAsync(container, jobId, timeout, pollInterval, progress)` | `POST .../fs/delete`, `GET` and `DELETE .../fs/delete/{jobId}`; folders go with everything in them |
+| `OpenZipAsync(container, entries)` | `POST .../fs/zip`; a `Stream` that arrives while the server writes it (REST only) |
 | `RenameAsync`, `RenamePathAsync(container, source, target, replace)`, `LinkAsync` | `POST .../fs/rename`, `POST .../fs/link` |
 | `ReadFileAsync(container, id, offset, count)`, `OpenFileAsync(container, id)` | `GET .../data?offset=&count=`; null on 404 |
 | `WriteFileAsync(container, id, offset, data, stable = true, ifMatch)`, `CommitFileAsync` | `PUT .../data`, `POST .../commit` |
 | `WriteFileByPathAsync(container, path, data, createParents)`, `ReadFileByPathAsync(container, path, offset, count)` | create, write at 0, truncate; resolve, read |
+
+A large delete goes on after the call. Wait for it, and look at what was left:
+
+```csharp
+FileDeleteStatus status = await client.DeleteFilesAsync("shop", new[] { new FileEntryReference("reports/2025") });
+status = await client.WaitForFileDeleteAsync("shop", status.JobId);
+foreach (FileDeleteFailure left in status.Failures) Console.WriteLine(left.Path + ": " + left.Message);
+```
 
 `WriteFileAsync` commits before it answers by default. `stable: false` buffers the write on the controller that took it and
 answers `Committed: false`; call `CommitFileAsync` on the same controller, and send the writes again when the commit's
 `WriteVerifier` differs from theirs. Behind a balancer that spreads requests, keep `stable: true`.
 
 The WebSocket client has the same methods over the `FileResolve`, `FileObjectRead`, `FileAttributesUpdate`, `FileEntryList`,
-`FileEntryCreate`, `FileEntryDelete`, `FileRename`, `FileLink`, `FileDataRead`, `FileDataWrite`, and `FileCommit` operations; bytes
+`FileEntryCreate`, `FileEntryDelete`, `FileDelete`, `FileDeleteRead`, `FileDeleteCancel`, `FileRename`, `FileLink`, `FileDataRead`, `FileDataWrite`, and `FileCommit` operations; bytes
 travel in `DataBase64`, bounded by the server's message size.
 
 Errors, all `PepperXException`: `StaleObjectException` (404, the ID no longer names anything; `ObjectId`), `LockConflictException`
