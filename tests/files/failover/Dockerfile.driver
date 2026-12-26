@@ -1,0 +1,6 @@
+# The failover driver: docker CLI to kill, pause, and start the nodes and to run commands in the clients.
+FROM docker:27-cli
+RUN apk add --no-cache python3
+COPY driver.py /opt/pxfailover/
+ENTRYPOINT ["python3", "/opt/pxfailover/driver.py"]
+COPY expected-failures.txt /opt/pxfailover/

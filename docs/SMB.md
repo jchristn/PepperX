@@ -240,6 +240,14 @@ one controller (SMB is one long TCP connection). Each listener registers an inst
 it every third of `Files.LockLeaseSeconds`. When a controller dies its opens, locks, oplocks, and leases stay until that
 lease lapses, then the `cluster-cleanup` schedule releases them, and clients reconnecting elsewhere can open the files.
 
+**When a controller dies,** its clients lose their open files. SMB has no way to reclaim opens and locks on another server without
+persistent handles, which PepperX does not offer, so an application that had a file open or locked gets an error at its next
+request and has to open the file again. Everything that was flushed is there. Others can open the files 60 to 90 seconds after
+the death with the default lease, and the schedule's interval (60 seconds) later at most. Unlike NFS clients
+([docs/NFS.md](NFS.md#several-nodes-and-failover)), move SMB clients to another controller at once: waiting gains nothing.
+Behind a proxy, turn on TCP keepalive towards the clients (`option clitcpka` in HAProxy): the opens of a client that vanished
+without closing its connection stay until the proxy closes it.
+
 A controller that runs but cannot reach the database for as long as the lease loses it the same way. When it notices, it logs
 a warning, closes its SMB connections (their opens and locks are no longer protected), and starts its listener again within
 seconds. Clients reconnect and open their files again.
@@ -334,6 +342,8 @@ source (connections, sessions, commands, storage calls) are exported with the co
   (share modes, oplock breaks, and a killed controller's opens released after its lease).
 - The SMB file tree writer (`smb` in `FileTreeWriters`) seeds containers for the object-view and client-matrix suites
   through an SMB client.
-- `tests/files/smb/` runs smbtorture, `mount.cifs` with pjdfstest, `smbclient`, and cross-protocol checks in Docker
+- `tests/files/failover/` kills and pauses one of two controllers under a Linux client that holds a lock and writes, and
+  `tests/files/MANUAL.md` lists the checks for Windows and macOS.
+- `tests/files/smb/` runs smbtorture, `mount.cifs` with pjdfstest, `smbclient`, Python `smbprotocol`, and cross-protocol checks in Docker
   against a controller, with the expected failures and their reasons. Its README lists the latest results and the known
   gaps (no SMB2 replay flag in OpenCIFS 0.3.1, no security descriptors, no named streams).
