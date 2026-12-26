@@ -320,19 +320,23 @@ namespace Test.Shared.Suites.Warden
                     Check.True(!await IsGrantedAsync(() => a.LockAsync(s.Handle, "host-a", 1, 6, 1, true, false, ct)).ConfigureAwait(false), "a lock under the lost registration");
                 }
 
+                string last = "nothing";
                 bool served = await TestWait.UntilAsync(async () =>
                 {
                     try
                     {
                         await using NfsLockClient again = await s.LocksAsync(0, s.AdminCertificate, ct).ConfigureAwait(false);
-                        return await again.LockAsync(s.Handle, "host-c", 1, 0, 1, true, false, ct).ConfigureAwait(false) == OpenNfsNlmV4Status.Granted;
+                        OpenNfsNlmV4Status answer = await again.LockAsync(s.Handle, "host-c", 1, 0, 1, true, false, ct).ConfigureAwait(false);
+                        last = answer.ToString();
+                        return answer == OpenNfsNlmV4Status.Granted;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+                        last = ex.Message;
                         return false;
                     }
                 }, ct, TimeSpan.FromSeconds(90)).ConfigureAwait(false);
-                Check.True(served, "new clients are served, and the lost locks are released");
+                Check.True(served, "new clients are served, and the lost locks are released (last answer: " + last + ")");
             }
         }
 

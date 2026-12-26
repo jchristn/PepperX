@@ -515,6 +515,9 @@ All notable changes to PepperX are documented here. The format follows
 - **Durable mode: the object kind follows the key's type after `SET` or a `PUT` over a structured value** (FP19).
 - **Durable mode: removing one hard link can empty its folder** (FP19); the folder now goes as it does with any object delete.
 - **Durable mode: a delete that met a folder time update in the database could answer 500** (FP19, a deadlock); both now try again.
+- **Memory mode: NFSv3 locks of a server that registered again could stay for good** (FP19). A server with only NFSv3 locks (a Warden, or the
+  node itself after its lease lapsed) got no grace period, and its old locks were held until the process ended. A second server failing
+  during a grace period no longer drops what the first one's clients may reclaim. The SMB instance gauge counts Wardens.
 - **Memory mode: `pepperx.files.reclaims_pending` reports the locks held for reclaim** (FP19).
 - **Memory mode: the SMB gauges for opens, locks, and oplocks read their real values** (FP19), and delete marks an SMB server left behind
   when it stopped in the middle of a delete are removed after a minute, as in Durable mode.

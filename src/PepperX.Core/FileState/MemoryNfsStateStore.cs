@@ -134,7 +134,8 @@ namespace PepperX.Core.FileState
             if (String.IsNullOrEmpty(instanceId)) throw new ArgumentNullException(nameof(instanceId));
             lock (_Lock)
             {
-                return Task.FromResult(ClientsOf(instanceId).Count > 0);
+                // Locks of NFSv3 clients have no client record.
+                return Task.FromResult(ClientsOf(instanceId).Count > 0 || LocksOf(instanceId).Count > 0);
             }
         }
 
@@ -151,6 +152,12 @@ namespace PepperX.Core.FileState
                 clients = ClientsOf(instanceId);
             }
             foreach (string client in clients) await RemoveClientAsync(client, token).ConfigureAwait(false);
+            List<NfsStateLock> locks;
+            lock (_Lock)
+            {
+                locks = LocksOf(instanceId);
+            }
+            foreach (NfsStateLock range in locks) await ReleaseAsync(range, token).ConfigureAwait(false);
             lock (_Lock)
             {
                 _Instances.Remove(instanceId);
@@ -528,10 +535,12 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public async Task<NfsGracePeriod> BeginGraceAsync(NfsGraceRequest request, CancellationToken cancellationToken)
         {
+            // A period that still runs is extended under a new generation, and what it holds for reclaim stays held.
+            NfsGracePeriod? running = await _Inner.GetGracePeriodAsync(cancellationToken).ConfigureAwait(false);
             NfsGracePeriod grace = await _Inner.BeginGraceAsync(request, cancellationToken).ConfigureAwait(false);
             lock (_Lock)
             {
-                if (_ReclaimGeneration != grace.Generation) _Reclaimable.Clear();
+                if (running == null || !running.IsActive(request.StartsUtc) || running.Generation != _ReclaimGeneration) _Reclaimable.Clear();
                 _ReclaimGeneration = grace.Generation;
                 foreach (string id in request.InstanceIds)
                 {
@@ -734,6 +743,20 @@ namespace PepperX.Core.FileState
                 if (key.StartsWith(instanceId + "|", StringComparison.Ordinal)) clients.Add(key);
             }
             return clients;
+        }
+
+        // The caller holds the lock.
+        private List<NfsStateLock> LocksOf(string instanceId)
+        {
+            List<NfsStateLock> locks = new List<NfsStateLock>();
+            foreach (List<NfsStateLock> held in _Held.Values)
+            {
+                foreach (NfsStateLock range in held)
+                {
+                    if (String.Equals(range.InstanceId, instanceId, StringComparison.Ordinal)) locks.Add(range);
+                }
+            }
+            return locks;
         }
 
         private async Task GuardedAsync(FileStateGuard guard, Func<Task> change, CancellationToken token)
