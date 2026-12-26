@@ -47,7 +47,7 @@ docker build -q -t "${IMAGE}" "${HERE}" >/dev/null || { echo "image build failed
 docker volume create "${VOLUME}" >/dev/null
 
 # --privileged lets the container mount CIFS; it is removed when it exits.
-docker run --rm --privileged --name "${NAME}" \
+docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 --privileged --name "${NAME}" \
   -v "${ROOT}/src:/repo/src:ro" -v "${ROOT}/sdk/csharp:/repo/sdk/csharp:ro" \
   -v "${VOLUME}:/root/.nuget/packages" -v "${RESULTS}:/results" \
   "${IMAGE}"

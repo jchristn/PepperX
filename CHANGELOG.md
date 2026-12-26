@@ -618,6 +618,13 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Documentation
 
+- **One command runs any file protocol harness** (FP16): `tests/files/run.sh HARNESS` builds the images, starts the nodes in
+  Durable and Memory mode, runs, and removes everything. New are pynfs for NFSv4.0, 4.1, and 4.2 (`tests/files/pynfs`) and node
+  failover with real NFS and SMB clients (`tests/files/failover`); `linux-nfs` also runs `fio` and builds from a git clone, and
+  `smb` adds Python `smbprotocol`. Lists in the repository give a reason for every expected failure, and a listed test that
+  passes fails the run. `tests/files/MANUAL.md` is the checklist for Windows and macOS.
+- **What to do when a node dies** (FP16): `docs/NFS.md` and `docs/SMB.md` say when to move clients to another node, which locks
+  survive, and that NFSv3 locks do not.
 - **`docs/TELEMETRY.md`** has a section on NFS and SMB (metrics, spans, write amplification, and which numbers of the protocol
   libraries to trust), and `docs/WARDEN_NFS.md` one on audit, history, and telemetry (FP14).
 - **`docs/NFS.md`**: enabling NFS, exports, mounting v3 and v4 (with and without rpcbind), squash and mode bits, COMMIT, locks and

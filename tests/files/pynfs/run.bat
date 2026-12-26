@@ -87,7 +87,7 @@ if errorlevel 1 ( echo image build failed& exit /b 3 )
 
 set "NET_ARGS=--add-host host.docker.internal:host-gateway"
 if not "%NETWORK%"=="" set "NET_ARGS=--network %NETWORK%"
-docker run --rm --init --name "%NAME%" %NET_ARGS% ^
+docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 --name "%NAME%" %NET_ARGS% ^
   -e PX_HOST="%HOST%" -e PX_REST_PORT="%REST_PORT%" -e PX_NFS_PORT="%NFS_PORT%" -e PX_MODE="%MODE%" ^
   -e MINORS="%MINORS%" -e CODES="%CODES%" -e KEEP="%KEEP%" ^
   -v "%RESULTS%:/results" ^
