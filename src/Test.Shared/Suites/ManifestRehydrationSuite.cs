@@ -172,6 +172,44 @@ namespace Test.Shared.Suites
                         }, ct).ConfigureAwait(false);
                     }),
 
+                    Case("RebuildBeforeCopyRecord", "FP26: files whose whole content was replaced, by a write or by a copy of a file that is deleted since, come back with the content before or after it, and nothing else comes back", async ct =>
+                    {
+                        await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
+                        {
+                            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+                            string cid = await UnifiedStorageSuite.ContainerIdAsync(stack, c, ct).ConfigureAwait(false);
+                            foreach (string key in new string[] { "rewritten", "target", "source", "file-target", "file-source" }) await UnifiedStorageSuite.WriteAsync(stack, c, key, key + " before", ct).ConfigureAwait(false);
+                            foreach (string key in new string[] { "file-target", "file-source" }) await UnifiedStorageSuite.WriteRangeAsync(stack, c, key, 0, "FILE", null, ct).ConfigureAwait(false);
+                            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                            Dictionary<string, string> before = new Dictionary<string, string> { { "rewritten", "rewritten before" }, { "target", "target before" }, { "file-target", "FILE-target before" } };
+                            Dictionary<string, string> after = new Dictionary<string, string> { { "rewritten", "rewritten later." }, { "target", "source before" }, { "file-target", "FILE-source before" } };
+
+                            await UnifiedStorageSuite.WriteRangeAsync(stack, c, "rewritten", 0, "rewritten later.", null, ct).ConfigureAwait(false);
+                            foreach (string kind in new string[] { "", "file-" })
+                            {
+                                long from = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, kind + "source", ct).ConfigureAwait(false);
+                                long to = await UnifiedStorageSuite.ObjectIdAsync(stack, cid, kind + "target", ct).ConfigureAwait(false);
+                                await stack.FileData.CopyAsync(from, 0, to, 0, 0, ct).ConfigureAwait(false);
+                                Check.Equal(after[kind + "target"], await UnifiedStorageSuite.ReadAllAsync(stack, c, kind + "target", ct).ConfigureAwait(false), "copied");
+                                await stack.Deletes.DeleteAsync(c, kind + "source", ct).ConfigureAwait(false);
+                            }
+                            for (int i = 0; i < 2; i++) await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                            Check.True(Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM manifest_queue;", ct).ConfigureAwait(false)) >= 3, "the records are still queued");
+                            await ExpectAfterLossAsync(root, cid, before, new string[] { "source" }, "while the records are queued", ct).ConfigureAwait(false);
+
+                            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                            await ExpectAfterLossAsync(root, cid, after, new string[] { "source", "file-source" }, "once the records are written", ct).ConfigureAwait(false);
+                            for (int i = 0; i < 2; i++) await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+                            Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM extents e WHERE state = 'Retained' AND NOT EXISTS (SELECT 1 FROM content_pieces p WHERE p.extent_id = e.id);", ct).ConfigureAwait(false)), "the replaced files are destroyed then");
+
+                            // The files are deleted and a checkpoint retires what said so; no header may bring them back.
+                            foreach (string key in after.Keys) await stack.Deletes.DeleteAsync(c, key, ct).ConfigureAwait(false);
+                            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+                            await stack.ManifestWriter!.CheckpointAsync(cid, ct).ConfigureAwait(false);
+                            await ExpectAfterLossAsync(root, cid, new Dictionary<string, string>(), new string[] { "source", "file-source", "rewritten", "target", "file-target" }, "once all are deleted", ct).ConfigureAwait(false);
+                        }, ct).ConfigureAwait(false);
+                    }),
+
                     Case("MarkFollowsRecord", "FP26: the file under a piece list is marked as replaced once the record that replaces it is in storage", async ct =>
                     {
                         await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
@@ -402,6 +440,23 @@ namespace Test.Shared.Suites
         #endregion
 
         #region Private-Methods
+
+        private static Task ExpectAfterLossAsync(string root, string cid, Dictionary<string, string> contents, string[] deleted, string when, CancellationToken ct)
+        {
+            return DurableTestHelper.WithFreshDriverAsync(async target =>
+            {
+                TestStorage.Close(root);
+                await using DistributedExtentStorageDriver storage = await TestStorage.StartDriverAsync(target, root, "rebuild", null, ct).ConfigureAwait(false);
+                RehydrationReport report = await new RehydrationService(target, storage).RehydrateAsync(RehydrationModeEnum.Rebuild, ct).ConfigureAwait(false);
+                foreach (KeyValuePair<string, string> pair in contents)
+                {
+                    Check.NotNull(await target.Extents.ReadActiveAsync(cid, pair.Key, ct).ConfigureAwait(false), pair.Key + " is restored " + when + ": " + String.Join("; ", report.Drift));
+                    await using (PepperX.Core.Storage.ExtentPayloadStream s = await OpenAsync(target, storage, cid, pair.Key, ct).ConfigureAwait(false))
+                        Check.Equal(pair.Value, await UnifiedStorageSuite.DrainAsync(s, ct).ConfigureAwait(false), pair.Key + " " + when);
+                }
+                foreach (string key in deleted) Check.True(await target.Extents.ReadActiveAsync(cid, key, ct).ConfigureAwait(false) == null, key + " stays deleted " + when);
+            }, ct);
+        }
 
         private static TestCaseDescriptor Case(string caseId, string name, Func<CancellationToken, Task> body)
         {

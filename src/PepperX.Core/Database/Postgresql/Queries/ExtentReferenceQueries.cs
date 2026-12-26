@@ -16,7 +16,8 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// backup or a snapshot holds it, when a restored row shares its file, and while a capture of its container (a snapshot
         /// being taken, or a backup being taken of it or of the whole node) is running: the capture's point in time can include
         /// the extent before the capture has recorded its reference, so the extent is kept, and released by the janitor once the
-        /// capture is over and nothing holds it.
+        /// capture is over and nothing holds it. A replaced file is also kept while its object's piece list has a queued manifest
+        /// record (<see cref="AwaitsRecord"/>).
         /// </summary>
         /// <param name="idExpression">SQL expression naming the extent id.</param>
         /// <returns>The predicate.</returns>
@@ -28,7 +29,23 @@ namespace PepperX.Core.Database.Postgresql.Queries
                 " OR EXISTS (SELECT 1 FROM content_pieces pr WHERE pr.extent_id = " + idExpression + ")" +
                 " OR EXISTS (SELECT 1 FROM multipart_parts mr WHERE mr.extent_id = " + idExpression + ")" +
                 " OR EXISTS (SELECT 1 FROM extents cx WHERE cx.id = " + idExpression + " AND (EXISTS (SELECT 1 FROM snapshots cs WHERE cs.container_id = cx.container_id AND cs.state = 'Capturing')" +
-                " OR EXISTS (SELECT 1 FROM backups cb WHERE cb.state = 'Creating' AND (cb.container_id IS NULL OR cb.container_id = cx.container_id)))))";
+                " OR EXISTS (SELECT 1 FROM backups cb WHERE cb.state = 'Creating' AND (cb.container_id IS NULL OR cb.container_id = cx.container_id))" +
+                " OR " + AwaitsRecord("cx") + ")))";
+        }
+
+        /// <summary>
+        /// Whether a row that is no longer live holds the file that a rebuild from storage would give its object: the object is a piece
+        /// list now, and a manifest record of it is still queued. Until that record is in storage, the replaced file's own header is all
+        /// that brings the object back.
+        /// </summary>
+        /// <param name="row">Alias of the row in <c>extents</c>.</param>
+        /// <returns>The predicate.</returns>
+        internal static string AwaitsRecord(string row)
+        {
+            return "(" + row + ".state IN ('Deleting', 'Retained') AND " + row + ".content_form = 0 AND " + row + ".value_type = 0" +
+                " AND EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = " + row + ".object_id AND q.container_id = " + row + ".container_id)" +
+                " AND EXISTS (SELECT 1 FROM extents v WHERE v.object_id = " + row + ".object_id AND v.container_id = " + row + ".container_id" +
+                " AND v.content_form = 2 AND v.state IN ('Active', 'Noncurrent')))";
         }
 
         /// <summary>
@@ -200,15 +217,17 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string LockRetainedWhere = " FROM extents WHERE id = ANY(@ids) AND state = 'Retained' ORDER BY id FOR UPDATE;";
 
         /// <summary>
-        /// Those of <c>@ids</c> whose files a rebuild from storage alone may still need: files that rows share, and the file under the
-        /// piece list of the same object while the manifest record of that piece list is queued. Until the record is in storage, the
-        /// file's own header is all that brings the object back.
+        /// Those of <c>@ids</c> whose files a rebuild from storage alone may still need: files that rows share, and files that a piece
+        /// list replaced while its manifest record is queued (<see cref="AwaitsRecord"/>).
         /// </summary>
-        internal const string SharedAmong =
+        internal static readonly string SharedAmong =
             "SELECT file_extent_id FROM extents WHERE file_extent_id = ANY(@ids) UNION " +
-            "SELECT p.extent_id FROM content_pieces p JOIN extents v ON v.id = p.version_row_id JOIN extents f ON f.id = p.extent_id " +
-            "WHERE p.extent_id = ANY(@ids) AND v.container_id = f.container_id AND v.object_id = f.object_id " +
-            "AND EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = v.object_id AND q.container_id = v.container_id);";
+            "SELECT f.id FROM extents f WHERE f.id = ANY(@ids) AND " + AwaitsRecord("f") + ";";
+
+        /// <summary>
+        /// Retained rows of objects. Parameters <c>@cid</c>, <c>@oids</c>.
+        /// </summary>
+        internal const string RetainedOfObjects = "SELECT id FROM extents WHERE object_id = ANY(@oids) AND container_id = @cid AND state = 'Retained';";
 
         /// <summary>
         /// Whether a restored object may share the file of an extent. A rebuild orders the versions of a key by the identifiers of

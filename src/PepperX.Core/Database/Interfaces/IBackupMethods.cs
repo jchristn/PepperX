@@ -79,6 +79,18 @@ namespace PepperX.Core.Database.Interfaces
         Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> markFile, CancellationToken token = default);
 
         /// <summary>
+        /// List the retained extents of objects.
+        /// </summary>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="objectIds">Object IDs.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Extent identifiers.</returns>
+        Task<List<string>> ListRetainedOfObjectsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default)
+        {
+            return Task.FromResult(new List<string>());
+        }
+
+        /// <summary>
         /// Whether an object that is restored may share the file of an extent, so that a rebuild from storage alone finds the object in
         /// that file: at the same key, with no row of another key on the file, and in a versioned container with no version that was
         /// written later or is that extent itself.

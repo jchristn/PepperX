@@ -196,15 +196,27 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Mark the retained files that manifest records just written name as pieces, unless they have the mark. While the record of a
-        /// piece list is queued, <see cref="MarkForBackupsOnlyAsync"/> leaves the file under it without one.
+        /// Mark the retained files of objects whose manifest records were just written, unless they have the mark. While the record of a
+        /// piece list is queued, <see cref="MarkForBackupsOnlyAsync"/> leaves the file it replaced without one.
         /// </summary>
-        /// <param name="extentIds">Extent identifiers.</param>
+        /// <param name="containerId">Container identifier.</param>
+        /// <param name="objectIds">Object IDs of the records.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        internal Task MarkReplacedAsync(IReadOnlyCollection<string> extentIds, CancellationToken token)
+        internal async Task MarkReplacedAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token)
         {
-            return MarkAsync(extentIds, true, token);
+            if (objectIds.Count == 0 || _Db.Backups == null) return;
+            List<string> retained;
+            try
+            {
+                retained = await _Db.Backups.ListRetainedOfObjectsAsync(containerId, objectIds, token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                _Logging?.Debug(_Header + "could not list the retained extents of " + objectIds.Count + " object(s): " + ex.Message);
+                return;
+            }
+            await MarkAsync(retained, true, token).ConfigureAwait(false);
         }
 
         /// <summary>
