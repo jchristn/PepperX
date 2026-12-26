@@ -35,7 +35,7 @@ namespace Test.Shared.Suites
 
         // PEPPERX_DELETE_SIZE times a larger folder.
         private static readonly int _BigFolder = Int32.TryParse(Environment.GetEnvironmentVariable("PEPPERX_DELETE_SIZE"), out int size) ? size : 2100;
-        private static readonly TimeSpan _Wait = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan _Wait = TimeSpan.FromSeconds(60 + (_BigFolder / 50));
 
         #endregion
 

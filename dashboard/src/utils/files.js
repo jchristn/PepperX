@@ -1,6 +1,6 @@
 /**
  * The file browser's logic (FILE_PROTOCOLS_PLAN.md FP15.2, design/files/UX.md "Files tab"): paths, name rules,
- * permission bits, upload plans, and the walks that count and delete a folder. No React in here.
+ * permission bits, upload plans, and the count and the batch calls of a folder. No React in here.
  *
  * A "path reference" is a string, or a `Uint8Array` when a part of it is not text (a Linux client can store any bytes).
  * Names are never trimmed or changed: ` a.txt` and `a.txt` are two files.
@@ -22,7 +22,7 @@ export const TYPED_DELETE_ABOVE = 1000;
 /** Counting before a delete stops here: beyond it the exact number no longer helps the decision. */
 export const COUNT_LIMIT = 100000;
 
-/** Calls in flight at once while files are uploaded or deleted. */
+/** Calls in flight at once while files are uploaded. */
 export const FILE_CONCURRENCY = 4;
 
 // ------------------------------------------------------------------ paths
@@ -281,67 +281,86 @@ export async function countEntries(client, container, entries, { onProgress, sig
   return count;
 }
 
-/** The delete stopped before it was done: `path` is where, `cause` why (null when the person stopped it). */
-export class DeleteStopped extends Error {
-  constructor(path, cause) {
-    super(cause?.message ?? 'Stopped');
-    this.name = 'DeleteStopped';
-    this.path = path;
-    this.cause = cause;
-  }
+/** The most entries of one delete or zip call. */
+export const BATCH_LIMIT = 1000;
+
+/** Reads of a delete that may fail in a row before the page gives up on it. */
+const READS_FAILED = 5;
+
+/** `entries` of the folder `{ id, path }` as a batch call names them: exactly these names, and only while each is still what it was. */
+export function batchEntries(folder, entries) {
+  return entries.map((entry) => ({
+    ParentId: folder.id,
+    ...(entry.NameBase64 ? { NameBase64: entry.NameBase64 } : { Name: entry.Name }),
+    ExpectKind: isFolder(entry) ? 'Directory' : 'File',
+  }));
 }
 
-/** Whether a name was gone already when it was to be deleted, which is what the delete wanted. */
-function isGone(error) {
-  return error?.errorType === 'NotFound' || error?.errorType === 'StaleObject';
+/** Whether a delete still goes on. */
+function goesOn(status) {
+  return status.State === 'Queued' || status.State === 'Running';
+}
+
+/** Read a delete until it has ended. `signal` stops the delete; a read that fails is tried again, as the server goes on. */
+async function followDelete(client, container, first, { onProgress, signal, pauseMs }) {
+  let status = first;
+  let asked = false;
+  let failed = 0;
+  while (goesOn(status)) {
+    onProgress?.(status);
+    try {
+      if (signal?.aborted && !asked) {
+        status = await client.cancelFileDelete(container, status.JobId);
+        asked = true;
+      } else {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, pauseMs);
+          if (!asked) signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+        });
+        if (signal?.aborted && !asked) continue;
+        status = await client.readFileDelete(container, status.JobId);
+      }
+      failed = 0;
+    } catch (error) {
+      failed += 1;
+      if ((error.status > 0 && error.status < 500) || failed >= READS_FAILED) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    }
+  }
+  return status;
 }
 
 /**
- * Delete `entries` of a folder, and everything in them. The server removes only empty folders, so this goes down each
- * one and removes what is in it first. Every name is removed from the folder it was listed in, by that folder's ID, and
- * only as the kind it was shown as: a path that changes hands meanwhile is never followed. Stops at the first failure
- * with a `DeleteStopped`. Answers how many entries were deleted.
+ * Delete `entries` of the folder `{ id, path }`, folders with everything in them: `{ deleted, failed, failures, isStopped,
+ * error }`. The server does it, so it goes on when the page is closed; `signal` stops it. `failures` are the names it left
+ * (the first ones, `failed` counts all); one that was already gone is none. `error` is what ended it early.
  */
-export async function deleteEntries(client, container, folder, entries, { onProgress, signal } = {}) {
-  let done = 0;
-
-  const removeOne = async (parentId, parentPathRef, entry) => {
-    const path = joinPath(parentPathRef, nameRef(entry));
-    if (signal?.aborted) throw new DeleteStopped(path, null);
-    try {
-      await client.deleteFolderEntry(container, parentId, entry);
-    } catch (error) {
-      if (!isGone(error)) throw new DeleteStopped(path, error);
+export async function deleteFiles(client, container, folder, entries, { onProgress, signal, pauseMs = 1000 } = {}) {
+  const result = { deleted: 0, failed: 0, failures: [], isStopped: false, error: null };
+  for (let from = 0; from < entries.length && !result.isStopped && !result.error; from += BATCH_LIMIT) {
+    if (signal?.aborted) {
+      result.isStopped = true;
+      break;
     }
-    done += 1;
-    onProgress?.(done);
-  };
-
-  const removeTree = async (parentId, parentPathRef, entry) => {
-    const path = joinPath(parentPathRef, nameRef(entry));
+    const before = result.deleted;
+    const seen = (status) => {
+      result.deleted = before + status.Deleted;
+      onProgress?.(result.deleted);
+    };
     try {
-      for await (const items of pagesOf(client, container, entry.ObjectId, { includeAttributes: false })) {
-        await removeAll(entry.ObjectId, path, items);
-      }
+      const started = await client.deleteFiles(container, batchEntries(folder, entries.slice(from, from + BATCH_LIMIT)));
+      const ended = await followDelete(client, container, started, { onProgress: seen, signal, pauseMs });
+      seen(ended);
+      const gone = ended.Failures.filter((failure) => failure.Error === 'NotFound').length;
+      result.failed += ended.Failed - gone;
+      result.failures.push(...ended.Failures.filter((failure) => failure.Error !== 'NotFound'));
+      if (ended.State === 'Cancelled') result.isStopped = true;
+      else if (ended.State !== 'Completed') result.error = new Error(ended.Error || ended.State);
     } catch (error) {
-      if (error instanceof DeleteStopped) throw error;
-      if (!isGone(error)) throw new DeleteStopped(path, error);
+      result.error = error;
     }
-    await removeOne(parentId, parentPathRef, entry);
-  };
-
-  const removeAll = async (parentId, parentPathRef, items) => {
-    await eachOf(items.filter((entry) => !isFolder(entry)), (entry) => removeOne(parentId, parentPathRef, entry));
-    for (const entry of items.filter(isFolder)) await removeTree(parentId, parentPathRef, entry);
-  };
-
-  try {
-    await removeAll(folder.id, folder.path, entries);
-  } catch (error) {
-    error.done = done;
-    throw error;
   }
-  return done;
+  return result;
 }
 
 // ------------------------------------------------------------------ uploads

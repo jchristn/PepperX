@@ -152,7 +152,7 @@ node qa/downloads.mjs ./qa-output-dl
 The Files tab against a running node. It makes two containers of its own and deletes them. It checks that names with
 spaces at the ends, Unicode, quotes, HTML, `%`, `{{ }}`, and backslashes are shown as stored, and that rename and delete
 act on exactly the chosen one, by reading the folder back over REST after each. Also upload with each answer to a taken
-name, folder upload, download (bytes compared), move, a folder that is not empty, a folder of 450 files (page by page),
+name, folder upload, download (bytes compared), zip download (read with `python3`), move, a folder that is not empty, a folder of 450 files (page by page),
 permissions, the empty and missing states, and three widths in both themes.
 
 ```bash

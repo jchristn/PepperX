@@ -1,5 +1,5 @@
 /**
- * The Files tab and the file parts of the other pages (FP15.2): path and name rules, permission bits, the delete walk,
+ * The Files tab and the file parts of the other pages (FP15.2): path and name rules, permission bits, deleting and zip downloads,
  * where uploads go, a container's file settings, the Files settings, and the NFS commands of the Connect page. The
  * whole path in a browser against a running server is `qa/files.mjs` and `qa/mount.mjs`.
  */
@@ -17,12 +17,12 @@ import FilesSettings from '../FilesSettings.jsx';
 import NfsConnectCard from '../files/NfsConnectCard.jsx';
 import ContainersView from '../../views/ContainersView.jsx';
 import FilesView from '../../views/FilesView.jsx';
+import { saveZip } from '../../utils/download.js';
 import { filesDraft, filesRequest, isFilesDraftValid } from '../../utils/containerFiles.js';
 import {
-  DeleteStopped,
   bitOf,
   countEntries,
-  deleteEntries,
+  deleteFiles,
   filesPath,
   foldersFirst,
   freeName,
@@ -52,6 +52,9 @@ afterEach(() => {
 });
 
 const refused = (errorType, status = 409, context = {}) => Object.assign(new Error(errorType), { errorType, status, context });
+
+/** What the server answers about a delete. */
+const status = (State, Deleted, Failures = [], Failed = Failures.length) => ({ JobId: 'job_1', State, Deleted, Failed, Failures, Error: null });
 
 /**
  * A filesystem in memory behind the client's methods. `tree` maps a path to its text, or to null for a folder. Every
@@ -102,11 +105,19 @@ function fakeFiles(tree, { pageSize = 1000 } = {}) {
       const endOfResults = rest.length <= pageSize;
       return { items, totalCount: all.length, endOfResults, continuationToken: endOfResults ? null : items[items.length - 1].Name };
     }),
-    deleteFolderEntry: vi.fn(async (container, parentId, entry) => {
-      const { children } = nodes.get(parentId);
-      if (nodes.get(children.get(entry.Name))?.children?.size) throw refused('NotEmpty');
-      calls.push(['delete', parentId, entry.Name]);
-      if (!children.delete(entry.Name)) throw refused('NotFound', 404);
+    deleteFiles: vi.fn(async (container, wanted) => {
+      let deleted = 0;
+      const drop = (id) => {
+        for (const child of nodes.get(id).children?.values() ?? []) drop(child);
+        deleted += 1;
+      };
+      for (const { ParentId, Name, ExpectKind } of wanted) {
+        const { children } = nodes.get(ParentId);
+        calls.push(['delete', ParentId, Name, ExpectKind]);
+        drop(children.get(Name));
+        children.delete(Name);
+      }
+      return status('Completed', deleted);
     }),
     renameFolderEntry: vi.fn(async (container, { sourceId, entry, targetId = sourceId, name = entry.Name, replace }) => {
       const from = nodes.get(sourceId).children;
@@ -212,38 +223,60 @@ describe('counting and deleting a folder', () => {
     expect((await countEntries(client, 'shop', chosen, { limit: 2 })).isMore).toBe(true);
   });
 
-  it('removes what is in a folder before the folder, and nothing beside it', async () => {
-    const client = fakeFiles(TREE);
-    const chosen = (await listed(client)).filter((entry) => entry.Name === 'd');
-    expect(await deleteEntries(client, 'shop', { id: 1, path: '' }, chosen)).toBe(5);
-    expect(client.has('d')).toBe(false);
-    expect(client.has('d /stay')).toBe(true);
-    expect(client.has('e')).toBe(true);
-    expect(client.calls[client.calls.length - 1]).toEqual(['delete', 1, 'd']);
+  const folder = { id: 1, path: '' };
+  const file = (Name) => ({ Name, Kind: 'File' });
+
+  it('names exactly what was chosen, and what it was', async () => {
+    const client = { deleteFiles: vi.fn(async () => status('Completed', 3)) };
+    const entries = [{ Name: ' d ', Kind: 'Directory' }, { Name: 'l', Kind: 'Symlink' }, { Name: 'caf\ufffd', NameBase64: 'Y2Fm6Q==', Kind: 'File' }];
+    expect(await deleteFiles(client, 'shop', { id: 7, path: 'x' }, entries)).toEqual({ deleted: 3, failed: 0, failures: [], isStopped: false, error: null });
+    expect(client.deleteFiles).toHaveBeenCalledWith('shop', [
+      { ParentId: 7, Name: ' d ', ExpectKind: 'Directory' },
+      { ParentId: 7, Name: 'l', ExpectKind: 'File' },
+      { ParentId: 7, NameBase64: 'Y2Fm6Q==', ExpectKind: 'File' },
+    ]);
   });
 
-  it('stops at the first refusal and says where, and counts a name that was gone as deleted', async () => {
-    const client = fakeFiles({ 'd/1': 'x', 'd/2': 'x' });
-    const real = client.deleteFolderEntry.getMockImplementation();
-    client.deleteFolderEntry.mockImplementation(async (container, parentId, entry) => {
-      if (entry.Name === '1') throw refused('NotFound', 404);
-      if (entry.Name === '2') throw refused('ShareModeConflict');
-      return real(container, parentId, entry);
-    });
-    const error = await deleteEntries(client, 'shop', { id: 1, path: '' }, (await listed(client)).slice()).catch((caught) => caught);
-    expect(error).toBeInstanceOf(DeleteStopped);
-    expect(error.path).toBe('d/2');
-    expect(error.done).toBe(1);
-    expect(client.has('d')).toBe(true);
+  it('follows a long delete through a failed read, and tells what was left; a name that was gone is no failure', async () => {
+    const left = { Path: 'd/2', Error: 'ShareModeConflict', Message: 'open' };
+    const answers = [status('Running', 10), refused('Unreachable', 0), status('Running', 20), status('Completed', 30, [left, { Path: 'x', Error: 'NotFound' }])];
+    const client = {
+      deleteFiles: vi.fn(async () => status('Queued', 0)),
+      readFileDelete: vi.fn(async () => {
+        const answer = answers.shift();
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }),
+    };
+    const seen = [];
+    const result = await deleteFiles(client, 'shop', folder, [file('d')], { pauseMs: 1, onProgress: (done) => seen.push(done) });
+    expect(result).toEqual({ deleted: 30, failed: 1, failures: [left], isStopped: false, error: null });
+    expect(seen).toEqual([0, 10, 10, 20, 30]);
   });
 
-  it('stops when asked', async () => {
-    const client = fakeFiles(TREE);
+  it('stops the delete on the server when asked, and keeps what it answered', async () => {
     const stop = new AbortController();
+    const client = {
+      deleteFiles: vi.fn(async () => status('Running', 1)),
+      cancelFileDelete: vi.fn(async () => status('Running', 5)),
+      readFileDelete: vi.fn(async () => status('Cancelled', 6)),
+    };
+    const wait = deleteFiles(client, 'shop', folder, Array.from({ length: 1500 }, (_, index) => file(`${index}`)), { signal: stop.signal, pauseMs: 20 });
     stop.abort();
-    const error = await deleteEntries(client, 'shop', { id: 1, path: '' }, await listed(client), { signal: stop.signal }).catch((caught) => caught);
-    expect(error.cause).toBeNull();
-    expect(client.calls).toEqual([]);
+    expect(await wait).toMatchObject({ deleted: 6, isStopped: true, error: null });
+    expect(client.cancelFileDelete).toHaveBeenCalledTimes(1);
+    expect(client.deleteFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends more than a call takes in several, and ends at the first that fails', async () => {
+    const answers = [status('Completed', 1000), { ...status('Failed', 3), Error: 'disk' }];
+    const client = { deleteFiles: vi.fn(async () => answers.shift()) };
+    const result = await deleteFiles(client, 'shop', folder, Array.from({ length: 2500 }, (_, index) => file(`${index}`)));
+    expect(client.deleteFiles.mock.calls.map((call) => call[1].length)).toEqual([1000, 1000]);
+    expect(result.deleted).toBe(1003);
+    expect(result.error.message).toBe('disk');
+    const gone = await deleteFiles({ deleteFiles: vi.fn(async () => Promise.reject(refused('Forbidden', 403))) }, 'shop', folder, [file('a')]);
+    expect(gone.error.errorType).toBe('Forbidden');
   });
 
   it('asks once for a new folder, however many files go into it', async () => {
@@ -306,6 +339,36 @@ describe('the Files tab', () => {
     expect(client.has('keep')).toBe(true);
   });
 
+  it('shows what could not be deleted, and reads the folder again on Close', async () => {
+    const client = fakeFiles({ a: '1' });
+    client.deleteFiles.mockResolvedValue(status('Completed', 0, [{ Path: 'a', Error: 'ShareModeConflict', Message: 'open' }]));
+    openFiles(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for a' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete a?' });
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(await within(dialog).findByText(/1 item could not be deleted\./)).toBeInTheDocument();
+    expect(dialog.querySelector('.upload-failures')).toHaveTextContent('/a');
+    const reads = client.listFolderEntries.mock.calls.length;
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' }).pop());
+    await waitFor(() => expect(client.listFolderEntries.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it('downloads a folder, or what is selected, as a zip', async () => {
+    const client = fakeFiles({ 'd/1': 'x', e: 'x' });
+    client.openZip = vi.fn(async () => Promise.reject(refused('StaleObject', 404)));
+    const notify = openFiles(client, '', { mayDo: (resource, operation) => operation === 'Read' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for d' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Download as zip' }));
+    await waitFor(() => expect(client.openZip).toHaveBeenCalledWith('shop', [{ ParentId: 1, Name: 'd', ExpectKind: 'Directory' }], expect.anything()));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringMatching(/^d\.zip was not downloaded/), 'danger'));
+    fireEvent.click(screen.getAllByRole('checkbox')[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download as zip' }));
+    await waitFor(() => expect(client.openZip.mock.calls[1]?.[1]).toHaveLength(2));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringMatching(/^shop\.zip was not downloaded/), 'danger'));
+  });
+
   it('asks for the name when more than a thousand entries go', async () => {
     const tree = Object.fromEntries(Array.from({ length: 1001 }, (_, index) => [`d/${index}`, 'x']));
     openFiles(fakeFiles(tree));
@@ -325,7 +388,10 @@ describe('the Files tab', () => {
     expect(items).toContain('Download');
     for (const item of ['Rename', 'Move', 'Delete']) expect(items).not.toContain(item);
     for (const name of ['New folder', 'Upload files', 'Upload folder']) expect(screen.queryByRole('button', { name })).toBeNull();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    // A row can be selected for a zip download, not for a change.
+    fireEvent.click(screen.getAllByRole('checkbox')[0]);
+    expect(await screen.findByRole('button', { name: 'Download as zip' })).toBeInTheDocument();
+    for (const name of ['Move', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
   it('says why a change was refused and keeps the name that was typed', async () => {
@@ -349,6 +415,52 @@ describe('the Files tab', () => {
 });
 
 // ------------------------------------------------------------------------------------------------ containers
+
+describe('saving a zip', () => {
+  const body = (...chunks) =>
+    new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) {
+          if (chunk instanceof Error) controller.error(chunk);
+          else controller.enqueue(new TextEncoder().encode(chunk));
+        }
+        if (!(chunks[chunks.length - 1] instanceof Error)) controller.close();
+      },
+    });
+  const pick = () => {
+    const written = [];
+    const file = { remove: vi.fn(async () => {}), createWritable: async () => new WritableStream({ write: (chunk) => void written.push(new TextDecoder().decode(chunk)) }) };
+    vi.stubGlobal('showSaveFilePicker', vi.fn(async () => file));
+    return { file, written };
+  };
+
+  it('writes into the file that was picked as it arrives', async () => {
+    const { file, written } = pick();
+    const seen = [];
+    expect(await saveZip({ openZip: async () => ({ body: body('PK', 'end') }) }, 'shop', [], 'd.zip', { onProgress: (bytes) => seen.push(bytes) })).toBe(true);
+    expect(written).toEqual(['PK', 'end']);
+    expect(seen).toEqual([0, 2, 5]);
+    expect(file.remove).not.toHaveBeenCalled();
+  });
+
+  it('leaves no file behind when it breaks or is refused', async () => {
+    const { file } = pick();
+    await expect(saveZip({ openZip: async () => Promise.reject(refused('StaleObject', 404)) }, 'shop', [], 'd.zip')).rejects.toMatchObject({ status: 404 });
+    expect(file.remove).toHaveBeenCalledTimes(1);
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await expect(saveZip({ openZip: async () => ({ body: body('PK', new Error('cut')) }) }, 'shop', [], 'd.zip')).rejects.toThrow('cut');
+    expect(click).not.toHaveBeenCalled();
+    click.mockRestore();
+  });
+
+  it('asks for nothing when no file is picked', async () => {
+    vi.stubGlobal('showSaveFilePicker', vi.fn(async () => Promise.reject(Object.assign(new Error('x'), { name: 'AbortError' }))));
+    const client = { openZip: vi.fn() };
+    expect(await saveZip(client, 'shop', [], 'd.zip')).toBe(false);
+    expect(client.openZip).not.toHaveBeenCalled();
+  });
+});
 
 describe('a container\u2019s file settings', () => {
   const SETTINGS = { Files: { PieceBytes: 8388608, DefaultUid: 5, DefaultGid: 6, DefaultFileMode: 416, DefaultDirectoryMode: 488 } };
@@ -393,10 +505,15 @@ describe('a container\u2019s file settings', () => {
     const client = new ApiClient('http://node:8000');
     await client.renameFolderEntry('shop', { sourceId: 7, entry: { Name: ' a ' }, name: 'b ' });
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ SourceParentId: 7, TargetParentId: 7, Replace: false, SourceName: ' a ', TargetName: 'b ' });
-    await client.deleteFolderEntry('shop', 7, { Name: ' a+b ', Kind: 'Symlink' });
-    const url = new URL(fetchMock.mock.calls[1][0]);
-    expect(url.pathname).toBe('/v1.0/containers/shop/fs/objects/7/entries');
-    expect(Object.fromEntries(url.searchParams)).toEqual({ name: ' a+b ', expectKind: 'File' });
+    await client.deleteFiles('shop', [{ ParentId: 7, Name: ' a+b ' }]);
+    await client.cancelFileDelete('shop', 'job_1');
+    await client.openZip('shop', [{ Path: '' }]);
+    expect(fetchMock.mock.calls.slice(1).map(([url, init]) => `${init.method} ${new URL(url).pathname}`)).toEqual([
+      'POST /v1.0/containers/shop/fs/delete',
+      'DELETE /v1.0/containers/shop/fs/delete/job_1',
+      'POST /v1.0/containers/shop/fs/zip',
+    ]);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ Entries: [{ ParentId: 7, Name: ' a+b ' }] });
   });
 });
 
