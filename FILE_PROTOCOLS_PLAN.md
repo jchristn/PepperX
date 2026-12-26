@@ -119,6 +119,8 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-26; FP25.4 needs a Windows check) |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Done on branch (2026-12-26), except the FP23 check |
 | FP27 | All background work on the unified job architecture (F27): every existing job, sweep, and recurring task in PepperX | FP3.10 | L | Done on branch (2026-12-25) |
+| FP28 | Batch delete and zip download | FP3, FP15 | M | In progress |
+| FP29 | Warden: sharing per container, and what the review changed | FP9, FP10, FP15 | M | In progress |
 
 **Milestones.** M1: FP0, FP26 (design draft), L8, FP1 to FP7, FP12 and FP13 (NFS part), FP19 (NFS part), FP14 (NFS on a node, Durable and Memory modes). M2: L9, FP8, FP12 and FP13 (SMB part) (SMB on a
 node). M3: L10, L11, FP9, FP10 (Warden). M4: FP15 to FP18. Each milestone ships alone behind its own enable flag,
@@ -219,7 +221,7 @@ interactive questions on 2026-12-23.
 | F2 | Where file content lives | **Answered 2026-12-23: as piece lists over ordinary immutable extents**, for every object; metadata in the database (authoritative) and manifest records in the extent store (for rebuilds). ~~As extent rows with a new value type `FileChunk` and a reserved key namespace hidden from every key enumeration.~~ Struck with F1. | FP1, FP2 |
 | F3 | Chunk size | **Answered 2026-12-23: 4 MiB default**, chosen per container at creation (1 MiB to 64 MiB). | FP2 |
 | F4 | NFS versions | **Answered 2026-12-23: NFSv3, NFSv4.0, NFSv4.1, and NFSv4.2**, on nodes and through Warden. ~~NFSv4.1 primary, NFSv4.0 supported, NFSv3 on nodes only.~~ NFSv3 through Warden carries MOUNT and NLM, and authenticates with the tenant's NFS methods (TLS or Kerberos, F7), never AUTH_SYS alone. | L2, FP7, FP9 |
-| F5 | SMB dialects | **Answered 2026-12-23: SMB 2.0.2 and later, on nodes and through Warden.** ~~3.0.2 and 3.1.1 through Warden; 2.1 and up on nodes.~~ Through Warden, signing is always required, and encryption is required on 3.0 and later; 2.x sessions are signed but not encrypted, which the docs and the Connect page say plainly. | FP8, FP10 |
+| F5 | SMB dialects | **Answered 2026-12-23: SMB 2.0.2 and later, on nodes and through Warden.** ~~3.0.2 and 3.1.1 through Warden; 2.1 and up on nodes.~~ Through Warden, signing is always required, ~~and encryption is required on 3.0 and later~~ (**changed by the maintainer 2026-12-26: encryption is not required; a tenant chooses Off, Preferred, or Required, and the default is Preferred**, FP29.1); 2.x sessions are signed but not encrypted, which the docs and the Connect page say plainly. | FP8, FP10 |
 | F6 | Memory mode | **Answered 2026-12-23: yes, from the first release.** ~~Not in the first release.~~ Memory nodes hold piece lists, the entry tree, and attributes in memory under the container gate and key stripes, counted against the memory limit, and run the same suites. | FP1, FP19 |
 | F7 | NFS authentication through Warden | **Answered 2026-12-23: mutual-TLS client certificates (RFC 9289) and RPCSEC_GSS Kerberos (krb5, krb5i, krb5p), both from the first release, each enabled or required per tenant by the tenant administrator**, who also decides whether the tenant offers NFS at all. AUTH_SYS is never accepted as authentication by Warden. ~~Mutual TLS first, Kerberos later.~~ See [File protocol authentication through Warden](#file-protocol-authentication-through-warden). | L2, L11, FP9 |
 | F8 | SMB authentication through Warden | **Answered 2026-12-23: all three, NTLMv2 with access keys, NTLMv2 with a per-user SMB password, and Kerberos, each enabled per tenant by the tenant administrator**, who also decides whether the tenant offers SMB at all. ~~NTLMv2 with access keys only; Kerberos later.~~ Kerberos needs OpenCIFS library work (L10). | L6, L10, FP10 |
@@ -231,13 +233,13 @@ interactive questions on 2026-12-23.
 | F14 | Name case | **Answered 2026-12-23: chosen per container at creation**, case-sensitive (default) or case-insensitive and case-preserving, and fixed afterwards. | FP1, FP3, FP8 |
 | F15 | Keys that are not valid paths | **Answered 2026-12-23: rejected at write, on every protocol and in every container** ([Namespace by reference](#namespace-by-reference)). ~~Hidden from the file view and counted.~~ Existing keys are renamed by the migration (F20). | FP3, FP4 **Confirmed 2026-12-23 for RESP too**: the empty key, NUL bytes, empty, `.` and `..` segments, and components over 255 bytes are refused over RESP, a documented Redis incompatibility. |
 | F16 | When file-protocol writes become visible to the object protocols | **Answered 2026-12-23: at NFS `COMMIT` or close and SMB `FLUSH` or close**, as one new version. | FP2, FP4 |
-| F17 | Inline small files | **Answered 2026-12-23: inline up to 4 KiB** (`Files.InlineMaxBytes`). | FP1, FP2 |
+| F17 | Inline small files | ~~**Answered 2026-12-23: inline up to 4 KiB** (`Files.InlineMaxBytes`).~~ **Changed by the maintainer 2026-12-26: 0.7.0 keeps small files on storage nodes.** The inline form stays in the schema and no protocol writes it. | FP1, FP2 |
 | F18 | Directory rename cost | **Answered 2026-12-23: names are references by ID and paths are built from them**, so any rename is one row. ~~Accept a rename that rewrites every key beneath it.~~ | FP3 |
 | F20 | Keys written before 0.7.0 that are not valid paths | **Answered 2026-12-23: renamed automatically by the migration.** ~~Refuse to migrate until they are fixed.~~ Each key is rewritten to a valid path by fixed rules (an empty segment becomes `_`; `.` and `..` become `%2E` and `%2E%2E`; NUL becomes `%00`; a component over 255 bytes is cut and given a short hash suffix; a file that clashes with a directory gets a `.file` suffix). Every rename is recorded in a `key_renames` table and the log, shown per container in the dashboard, and exported by `GET /v1.0/admin/key-renames`, so clients can be fixed. | FP1, Rollout |
-| F21 | Inline content and protection | **Answered 2026-12-23: inline rows, with the manifest record written to the extent store before the write is acknowledged**, so protection and rebuild guarantees are exactly those of 0.6.0. ~~Inline only, with the manifest delay as the rebuild bound.~~ | FP1, FP2 |
+| F21 | Inline content and protection | **Not in use in 0.7.0 (F17, 2026-12-26).** Answered 2026-12-23: inline rows, with the manifest record written to the extent store before the write is acknowledged**, so protection and rebuild guarantees are exactly those of 0.6.0. ~~Inline only, with the manifest delay as the rebuild bound.~~ | FP1, FP2 |
 | F22 | SMB write durability | **Answered 2026-12-23: like Windows Server.** Buffered, with WRITE_THROUGH, FLUSH, and close committed before replying; a per-share `WriteThroughAlways` setting. | FP2, FP8 |
 | F23 | Clones | **Answered 2026-12-23: full, independent copies, exactly as today.** ~~A clone shares pieces.~~ | FP4 |
-| F24 | Open design questions from the FP26 draft (OQ1 to OQ29) and the FP20 and FP21 design passes | Open for the FP0.3 review. Until then the drafts' choices are the working design, and items build to them. | FP0.3 |
+| F24 | Open design questions from the FP26 draft (OQ1 to OQ29) and the FP20 and FP21 design passes | **Answered 2026-12-26.** The answers in the appendix of `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` stand; the maintainer was asked about the ones a user notices and confirmed them: one version from open to close (OQ14), object readers see a write when it is saved (OQ13), and clones are full copies (OQ28). From UX.md: recursive delete moves to the server (FP28), per-container sharing and grouped audit denials (FP29) and zip download (FP28) are in 0.7.0, and Viewers see only the NFS methods their tenant allows (FP29). | FP0.3 |
 | F25 | Folder rename cost: rewriting descendants' stored keys in the rename's transaction misses H-F5 | **Partly asynchronous** (2026-12-25): the authoritative entry update is synchronous; a durable, monitored background job renames descendants and completes after a restart. Readers resolve through entries meanwhile. | FP3.10 |
 | F26 | Unlink while open | **Deferred-delete table** (2026-12-25) keyed by object ID, released at last close or lease lapse by a reaper. | FP3.11 |
 | F27 | Tracking long-running and background backend work | **One unified job architecture for all background work** (2026-12-25). Every piece of work that outlives its request is a job: kinds from a registry, typed payloads, resumable cursors, progress, leases with takeover and fencing, restart recovery, retries, cancel, dedupe, parent and child jobs, one admin API, telemetry, one dashboard jobs page. Recurring maintenance is a schedule that enqueues job runs. Only sub-second liveness loops (heartbeats, lease renewal, event delivery, eviction, telemetry flushing) stay hosted services, registered in one place with health and telemetry. FP3.10 builds it; FP27 moves everything onto it. | FP3.10, FP27 |
@@ -768,9 +770,9 @@ struck out. Validation runs alongside, not instead of, the simulated user sessio
 
 Status: In progress · Depends on: none · Size: S
 
-- [ ] FP0.1 [HUMAN] Answer F1 to F13.
-- [ ] FP0.2 Rewrite sections the answers change; strike out what they replace.
-- [ ] FP0.3 Review the storage model (schema, piece lists, manifests, reference accounting, the entry tree) and the
+- [x] FP0.1 [HUMAN] Answer F1 to F13.
+- [x] FP0.2 Rewrite sections the answers change; strike out what they replace.
+- [x] FP0.3 Review the storage model (schema, piece lists, manifests, reference accounting, the entry tree) and the
       write path, from the FP26 draft, with someone who did not write them; record it in the Log.
 - [ ] FP0.4 Open the improvement files `~/Code/OpenNFS/PEPPERX_REQUIREMENTS.md` and
       `~/Code/OpenCIFS/PEPPERX_REQUIREMENTS.md` listing L1 to L7 with acceptance criteria.
@@ -785,6 +787,9 @@ Log:
   protocol (F1, F2). Later the same day F15, F16, and F18 were answered, and F18 changed the namespace to references by
   ID. F5, F6, F10, and F20 were then answered, and then F7, F8, F9, and F11 (with F13's caching part); that added
   library gates L8 to L11. F13's ports were adopted as the standard defaults. Every decision is now answered. FP0.4 superseded: the library work shipped in 0.3.0.
+
+- 2026-12-26: FP0.1 to FP0.3: the maintainer answered the open decisions (F5, F17, F24). The review of the storage model was by
+  question, on the behavior users notice; the maintainer was told that the remaining appendix answers are internal and stand.
 
 ### L1. OpenNFS: caller identity in every request
 
@@ -1518,13 +1523,13 @@ Status: Not started · Depends on: FP0 · Size: M
 - [x] FP20.1 [HUMAN] Assign the UX designer; record who in the Log. (Agent reviewer, 2026-12-23.)
 - [x] FP20.2 Walk the journeys in [Design reviews](#design-reviews) against the current product and the plan.
 - [x] FP20.3 Write `design/files/UX.md` with the contents listed in [Design reviews](#design-reviews).
-- [ ] FP20.4 Review with the maintainer; fold changes into this plan, striking out what they replace.
+- [x] FP20.4 Review with the maintainer; fold changes into this plan, striking out what they replace.
 
 Acceptance: every journey has a design, every new page and dialog has a wireframe and all its states, and the plan agrees with the design.
 
 Log:
 
-- (none yet)
+- 2026-12-26: FP20.4: the maintainer reviewed the running dashboards and decided the open items; see F24, FP28, and FP29.
 
 ### FP21. DX design pass
 
@@ -1761,6 +1766,36 @@ Log:
 - 2026-12-25: FP27.8 merged (fp/fpgaps2). Rollback and in-place restore run as the jobs `SnapshotRollback` and `SnapshotRestore`
   behind the same routes; another controller goes on after a stop, with kill tests. Asking for the same rollback while it runs joins
   it. A restore can be cancelled, a rollback cannot. In Memory mode a rollback is lost with the process.
+
+### FP28. Batch delete and zip download
+
+Status: In progress · Depends on: FP3, FP15 · Size: M
+
+- [ ] FP28.1 One call deletes files, links, and folders with everything in them, on the server, on REST, WebSockets, and MCP, through
+      Warden (with its permission checks and audit), and in the three SDKs, OpenAPI, Postman, and docs. Large folders must not hold
+      one long transaction or time out; progress can be read, the work can be cancelled, and it survives a restart.
+- [ ] FP28.2 Both dashboards use it in place of the walk of U12. The count, the typed name above a thousand entries, progress, and Stop stay.
+- [ ] FP28.3 Download several files or a folder as one zip, streamed, from both dashboards, with an API for it.
+- [ ] FP28.4 Tests: versioning, open files and locks, holds, name case, names that are not text, permissions through Warden, restart.
+
+Log:
+
+- 2026-12-26: Added by the maintainer ("make a batch backend call"; zip download chosen for 0.7.0).
+
+### FP29. Warden: sharing per container, and what the review changed
+
+Status: In progress · Depends on: FP9, FP10, FP15 · Size: M
+
+- [ ] FP29.1 SMB encryption is not required by default: a tenant's default is Preferred; Off and Required stay choices. A client that
+      cannot encrypt connects, signed.
+- [ ] FP29.2 A tenant administrator offers or withdraws one container over NFS and SMB, or makes it read-only there (UX.md, "File
+      access"): enforced for new and existing sessions, on the API, SDKs, dashboard, docs, and audit.
+- [ ] FP29.3 The Audit page shows identical denials within 10 seconds as one row with a count; each stays recorded.
+- [ ] FP29.4 How to connect and the Connect page show a Viewer only the methods the tenant allows, without `Tenant:Read`.
+
+Log:
+
+- 2026-12-26: Added by the maintainer's answers of the same day.
 
 ## Rollout
 
