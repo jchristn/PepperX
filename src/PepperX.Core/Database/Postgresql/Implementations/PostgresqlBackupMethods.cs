@@ -264,16 +264,13 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
-        public async Task<List<string>> ListRetainedOfObjectsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default)
+        public async Task<List<string>> EndManifestWaitsAsync(string containerId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
-            if (objectIds == null) throw new ArgumentNullException(nameof(objectIds));
             List<string> ids = new List<string>();
-            if (objectIds.Count == 0) return ids;
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(ExtentReferenceQueries.RetainedOfObjects))
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(ExtentReferenceQueries.EndWaits))
             {
                 cmd.Parameters.AddWithValue("cid", containerId);
-                cmd.Parameters.AddWithValue("oids", new List<long>(objectIds).ToArray());
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
                 {
                     while (await reader.ReadAsync(token).ConfigureAwait(false)) ids.Add(reader.GetString(0));

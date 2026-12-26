@@ -197,13 +197,21 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                     await PostgresqlExtentMethods.LockKeyAsync(connection, tx, containerId, targetKey, token).ConfigureAwait(false);
                     ContainerVersioningStateEnum versioning = await PostgresqlVersioning.ReadStateAsync(connection, tx, containerId, token).ConfigureAwait(false);
                     bool unlinked = false;
+                    List<string> replaced = new List<string>();
                     if (!targetIsDirectory)
                     {
-                        await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pepperx_fs_unlink_name(@cid, @key);", connection, tx))
+                        await using (NpgsqlCommand cmd = new NpgsqlCommand(
+                            "SELECT (SELECT e.id FROM extents e WHERE e.object_id = " + NamespaceSql.LiveObject + " AND e.state = 'Active' AND e.nlink > 1), pepperx_fs_unlink_name(@cid, @key);", connection, tx))
                         {
                             cmd.Parameters.AddWithValue("cid", containerId);
                             cmd.Parameters.Add(PostgresqlKeys.Param("key", targetPath));
-                            unlinked = (bool)(await cmd.ExecuteScalarAsync(token).ConfigureAwait(false))!;
+                            await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                            {
+                                await reader.ReadAsync(token).ConfigureAwait(false);
+                                unlinked = reader.GetBoolean(1);
+                                // It lives on under its other names. If they go too, its content is still what this name had.
+                                if (unlinked && !reader.IsDBNull(0)) replaced.Add(reader.GetString(0));
+                            }
                         }
                     }
 
@@ -222,6 +230,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         }
                         if (removed != null)
                         {
+                            replaced.Add(removed.Id);
                             result.Found = true;
                             result.Deferred = removed.State == ExtentStateEnum.Unlinked;
                             if (!result.Deferred) result.Reclaimed.Add(removed);
@@ -235,6 +244,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         if (outcome.ActiveCount > 0)
                             await PostgresqlExtentMethods.AdjustCountersAsync(connection, tx, containerId, -outcome.ActiveCount, -outcome.ActiveBytes, token).ConfigureAwait(false);
                         PostgresqlVersioning.Record(outcome, versioning);
+                        replaced.AddRange(outcome.Replaced());
                         result.Found = outcome.ActiveCount > 0;
                         result.Noncurrent = outcome.Retired.Count > 0 ? outcome.Retired[0] : null;
                         result.Reclaimed = outcome.AllReclaimed();
@@ -245,8 +255,10 @@ namespace PepperX.Core.Database.Postgresql.Implementations
                         result.Found = true;
                     }
 
-                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pepperx_fs_rename(@cid, @src, @dst, true);", connection, tx))
+                    await using (NpgsqlCommand cmd = new NpgsqlCommand("SELECT pepperx_fs_rename(@cid, @src, @dst, true);" +
+                        (replaced.Count == 0 ? "" : " SELECT pepperx_manifest_wait(@ids::varchar[], pepperx_resolve(@cid, @dst, 0::smallint, false), false);"), connection, tx))
                     {
+                        if (replaced.Count > 0) cmd.Parameters.AddWithValue("ids", replaced.ToArray());
                         cmd.Parameters.AddWithValue("cid", containerId);
                         cmd.Parameters.Add(PostgresqlKeys.Param("src", sourcePath));
                         cmd.Parameters.Add(PostgresqlKeys.Param("dst", targetPath));

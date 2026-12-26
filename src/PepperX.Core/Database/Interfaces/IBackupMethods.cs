@@ -79,13 +79,12 @@ namespace PepperX.Core.Database.Interfaces
         Task MarkForBackupsOnlyAsync(IReadOnlyCollection<string> extentIds, Func<Extent, CancellationToken, Task> markFile, CancellationToken token = default);
 
         /// <summary>
-        /// List the retained extents of objects.
+        /// End the waits of a container's replaced extents whose replacement has its manifest records in storage now.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>
-        /// <param name="objectIds">Object IDs.</param>
         /// <param name="token">Cancellation token.</param>
-        /// <returns>Extent identifiers.</returns>
-        Task<List<string>> ListRetainedOfObjectsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default)
+        /// <returns>The extents that waited and are still kept.</returns>
+        Task<List<string>> EndManifestWaitsAsync(string containerId, CancellationToken token = default)
         {
             return Task.FromResult(new List<string>());
         }

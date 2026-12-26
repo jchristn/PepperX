@@ -86,5 +86,16 @@ namespace PepperX.Core.Database.Postgresql
             all.AddRange(ReclaimedVersions);
             return all;
         }
+
+        /// <summary>
+        /// The IDs of every row that is no longer what it was: superseded, or moved to <c>Deleting</c>.
+        /// </summary>
+        /// <returns>Version row IDs.</returns>
+        internal List<string> Replaced()
+        {
+            List<string> ids = Retired.ConvertAll(e => e.Id);
+            foreach (Extent e in AllReclaimed()) ids.Add(e.Id);
+            return ids;
+        }
     }
 }

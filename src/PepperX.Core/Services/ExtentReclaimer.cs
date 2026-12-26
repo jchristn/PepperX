@@ -197,25 +197,24 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
-        /// Settle the retained files of objects whose manifest records were just written. While the record of a piece list is queued, the
-        /// file it replaced is kept without a mark. Now it is destroyed when nothing references it, and marked, unless it is, when
+        /// Settle the replaced files of a container whose manifest records were just written. While a record of what replaced a file is
+        /// queued, the file is kept without a mark. Now it is destroyed when nothing references it, and marked, unless it is, when
         /// something does.
         /// </summary>
         /// <param name="containerId">Container identifier.</param>
-        /// <param name="objectIds">Object IDs of the records.</param>
         /// <param name="token">Cancellation token.</param>
         /// <returns>Task.</returns>
-        internal async Task SettleReplacedAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token)
+        internal async Task SettleReplacedAsync(string containerId, CancellationToken token)
         {
-            if (objectIds.Count == 0 || _Db.Backups == null) return;
+            if (_Db.Backups == null) return;
             List<string> retained;
             try
             {
-                retained = await _Db.Backups.ListRetainedOfObjectsAsync(containerId, objectIds, token).ConfigureAwait(false);
+                retained = await _Db.Backups.EndManifestWaitsAsync(containerId, token).ConfigureAwait(false);
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
             {
-                _Logging?.Debug(_Header + "could not list the retained extents of " + objectIds.Count + " object(s): " + ex.Message);
+                _Logging?.Debug(_Header + "could not end the waits of container " + containerId + ": " + ex.Message);
                 return;
             }
             // The rows are locked while their files are marked, so a few at a time.

@@ -16,8 +16,8 @@ namespace PepperX.Core.Database.Postgresql.Queries
         /// backup or a snapshot holds it, when a restored row shares its file, and while a capture of its container (a snapshot
         /// being taken, or a backup being taken of it or of the whole node) is running: the capture's point in time can include
         /// the extent before the capture has recorded its reference, so the extent is kept, and released by the janitor once the
-        /// capture is over and nothing holds it. A replaced file is also kept while its object's piece list has a queued manifest
-        /// record (<see cref="AwaitsRecord"/>).
+        /// capture is over and nothing holds it. A replaced file is also kept while a manifest record of its replacement is
+        /// queued (<see cref="Waits"/>).
         /// </summary>
         /// <param name="idExpression">SQL expression naming the extent id.</param>
         /// <returns>The predicate.</returns>
@@ -30,22 +30,20 @@ namespace PepperX.Core.Database.Postgresql.Queries
                 " OR EXISTS (SELECT 1 FROM multipart_parts mr WHERE mr.extent_id = " + idExpression + ")" +
                 " OR EXISTS (SELECT 1 FROM extents cx WHERE cx.id = " + idExpression + " AND (EXISTS (SELECT 1 FROM snapshots cs WHERE cs.container_id = cx.container_id AND cs.state = 'Capturing')" +
                 " OR EXISTS (SELECT 1 FROM backups cb WHERE cb.state = 'Creating' AND (cb.container_id IS NULL OR cb.container_id = cx.container_id))" +
-                " OR " + AwaitsRecord("cx") + ")))";
+                ")) OR " + Waits(idExpression) + ")";
         }
 
         /// <summary>
-        /// Whether a row that is no longer live holds the file that a rebuild from storage would give its object: the object is a piece
-        /// list now, and a manifest record of it is still queued. Until that record is in storage, the replaced file's own header is all
-        /// that brings the object back.
+        /// Whether an extent is a file that a rebuild from storage alone may still need, because a manifest record of what replaced it is
+        /// queued (<c>manifest_waits</c>). Until that record is in storage, storage describes the object as it was before. The row of a
+        /// replaced piece list does not wait itself: its data extents do (<c>pepperx_manifest_wait_pieces</c>).
         /// </summary>
-        /// <param name="row">Alias of the row in <c>extents</c>.</param>
+        /// <param name="idExpression">SQL expression naming the extent id.</param>
         /// <returns>The predicate.</returns>
-        internal static string AwaitsRecord(string row)
+        internal static string Waits(string idExpression)
         {
-            return "(" + row + ".state IN ('Deleting', 'Retained') AND " + row + ".content_form = 0 AND " + row + ".value_type = 0" +
-                " AND EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = " + row + ".object_id AND q.container_id = " + row + ".container_id)" +
-                " AND EXISTS (SELECT 1 FROM extents v WHERE v.object_id = " + row + ".object_id AND v.container_id = " + row + ".container_id" +
-                " AND v.content_form = 2 AND v.state IN ('Active', 'Noncurrent')))";
+            return "EXISTS (SELECT 1 FROM manifest_waits mw JOIN manifest_queue mq ON mq.object_id = mw.object_id AND mq.xid = mw.xid" +
+                " JOIN extents me ON me.id = mw.extent_id WHERE mw.extent_id = " + idExpression + " AND me.content_form <> 2)";
         }
 
         /// <summary>
@@ -217,17 +215,25 @@ namespace PepperX.Core.Database.Postgresql.Queries
         internal const string LockRetainedWhere = " FROM extents WHERE id = ANY(@ids) AND state = 'Retained' ORDER BY id FOR UPDATE;";
 
         /// <summary>
-        /// Those of <c>@ids</c> whose files a rebuild from storage alone may still need: files that rows share, and files that a piece
-        /// list replaced while its manifest record is queued (<see cref="AwaitsRecord"/>).
+        /// Those of <c>@ids</c> whose files a rebuild from storage alone may still need: files that rows share, and replaced files while a
+        /// manifest record of their replacement is queued (<see cref="Waits"/>).
         /// </summary>
         internal static readonly string SharedAmong =
             "SELECT file_extent_id FROM extents WHERE file_extent_id = ANY(@ids) UNION " +
-            "SELECT f.id FROM extents f WHERE f.id = ANY(@ids) AND " + AwaitsRecord("f") + ";";
+            "SELECT f.id FROM extents f WHERE f.id = ANY(@ids) AND " + Waits("f.id") + ";";
 
         /// <summary>
-        /// Retained rows of objects. Parameters <c>@cid</c>, <c>@oids</c>.
+        /// End the waits of a container whose manifest records are written, and return the kept extents that had one. Parameter <c>@cid</c>.
         /// </summary>
-        internal const string RetainedOfObjects = "SELECT id FROM extents WHERE object_id = ANY(@oids) AND container_id = @cid AND state = 'Retained';";
+        internal const string EndWaits =
+            "WITH ended AS (DELETE FROM manifest_waits w WHERE w.container_id = @cid AND NOT EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = w.object_id AND q.xid = w.xid) RETURNING w.extent_id) " +
+            "SELECT DISTINCT e.id FROM ended JOIN extents e ON e.id = ended.extent_id WHERE e.state IN ('Retained', 'Piece');";
+
+        /// <summary>
+        /// Make the version rows <c>@ids</c>, which this transaction replaced, wait for the manifest record that it queues with the content of
+        /// object <c>@oid</c>.
+        /// </summary>
+        internal const string WaitForContent = "SELECT pepperx_manifest_wait(@ids::varchar[], @oid, true);";
 
         /// <summary>
         /// Whether a restored object may share the file of an extent. A rebuild orders the versions of a key by the identifiers of
@@ -246,13 +252,11 @@ namespace PepperX.Core.Database.Postgresql.Queries
             "UPDATE extents SET state = 'Deleting', last_update_utc = now() WHERE id = @id AND state IN ('Retained', 'Piece') AND NOT " + Referenced("@id") + " RETURNING ";
 
         /// <summary>
-        /// Retained extents and data extents (state Piece) no longer referenced, up to <c>@limit</c>. Those of a piece list
-        /// with queued manifest records wait: the newest record in storage may still name them, and a rebuild would need them.
+        /// Retained extents and data extents (state Piece) no longer referenced, up to <c>@limit</c>.
         /// </summary>
         internal static readonly string ListUnreferencedRetained =
             "SELECT e.id FROM extents e WHERE e.state IN ('Retained', 'Piece') AND NOT " + Referenced("e.id") +
-            " AND NOT EXISTS (SELECT 1 FROM manifest_queue q JOIN extents v ON v.object_id = q.object_id AND v.container_id = q.container_id" +
-            " WHERE q.object_id = e.object_id AND q.container_id = e.container_id AND v.content_form = 2 AND v.state IN ('Active', 'Noncurrent')) ORDER BY e.id LIMIT @limit;";
+            " ORDER BY e.id LIMIT @limit;";
 
         /// <summary>
         /// Counts for statistics and telemetry: retained extents and bytes, intent rows, snapshot extents.

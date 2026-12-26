@@ -5,7 +5,8 @@ namespace PepperX.Core.Database.Postgresql
     /// <summary>
     /// Migration 46 (FILE_PROTOCOLS_PLAN.md FP26): which format the manifest of a snapshot in storage has. Format 2 has the pieces of
     /// piece-list objects, without which a rebuild from storage cannot give them back to the snapshot. And purge records for deleted
-    /// versions that only a snapshot or a backup keeps.
+    /// versions that only a snapshot or a backup keeps. And <c>manifest_waits</c>: replaced data that a rebuild from storage needs until
+    /// the manifest records of its replacement are in storage.
     /// </summary>
     internal static class PostgresqlSnapshotManifestSchema
     {
@@ -48,7 +49,53 @@ namespace PepperX.Core.Database.Postgresql
                     FOR EACH ROW WHEN (NEW.manifested AND NEW.state = 'Retained' AND OLD.state <> 'Retained') EXECUTE FUNCTION pepperx_manifest_retained();",
                 @"INSERT INTO manifest_queue (container_id, object_id, record)
                     SELECT container_id, object_id, jsonb_build_object('Kind', 'Purge', 'ObjectId', object_id, 'ContainerId', container_id, 'VersionRowId', id, 'ChangeCounter', version)
-                    FROM extents WHERE state = 'Retained' AND manifested;"
+                    FROM extents WHERE state = 'Retained' AND manifested;",
+
+                // The extent waits while a record that transaction xid queued for object_id (the replacement) is in manifest_queue. The
+                // transaction, not the ID of the record: a rename queues its record at the commit, and one transaction can queue it twice.
+                // Rows of an extent that is gone are removed with the others of the container, once their records are written.
+                @"CREATE TABLE IF NOT EXISTS manifest_waits (
+                    extent_id varchar(64) NOT NULL,
+                    object_id bigint NOT NULL,
+                    xid xid8 NOT NULL,
+                    container_id varchar(64) NOT NULL,
+                    PRIMARY KEY (extent_id, object_id, xid)
+                );",
+                @"CREATE INDEX IF NOT EXISTS ix_manifest_waits_container ON manifest_waits (container_id);",
+
+                // The version rows replaced wait for the records that this transaction queues for object oid. A record of its content says all
+                // there is to know. A rename's does not (whole = false): what was renamed may have its last content record still queued.
+                @"CREATE OR REPLACE FUNCTION pepperx_manifest_wait(replaced varchar[], oid bigint, whole boolean) RETURNS void LANGUAGE plpgsql SET enable_seqscan = off AS $$
+                BEGIN
+                    INSERT INTO manifest_waits (extent_id, object_id, xid, container_id)
+                        SELECT r.id, oid, w.xid, r.container_id FROM extents r CROSS JOIN (
+                            SELECT pg_current_xact_id() AS xid
+                            UNION
+                            (SELECT q.xid FROM manifest_queue q WHERE NOT whole AND q.object_id = oid AND q.record->>'Kind' = 'Object' ORDER BY q.id DESC LIMIT 1)) w
+                        WHERE r.id = ANY(replaced) AND r.value_type = 0 AND r.content_form IN (0, 2) AND oid IS NOT NULL
+                        ON CONFLICT DO NOTHING;
+                END;
+                $$;",
+
+                // The row of a replaced piece list need not stay: its data extents wait in its place, except those that the live version of the
+                // replacement names itself. They may have been written for another object, which is gone (a copy).
+                @"CREATE OR REPLACE FUNCTION pepperx_manifest_wait_pieces() RETURNS trigger LANGUAGE plpgsql SET enable_seqscan = off AS $$
+                BEGIN
+                    INSERT INTO manifest_waits (extent_id, object_id, xid, container_id)
+                        SELECT DISTINCT p.extent_id, w.object_id, w.xid, w.container_id
+                        FROM manifest_waits w
+                        JOIN content_pieces p ON p.version_row_id = w.extent_id
+                        LEFT JOIN extents v ON v.object_id = w.object_id AND v.state = 'Active'
+                        WHERE w.extent_id = OLD.id
+                            AND EXISTS (SELECT 1 FROM manifest_queue q WHERE q.object_id = w.object_id AND q.xid = w.xid)
+                            AND NOT EXISTS (SELECT 1 FROM content_pieces n WHERE n.extent_id = p.extent_id AND n.version_row_id = v.id)
+                        ON CONFLICT DO NOTHING;
+                    RETURN OLD;
+                END;
+                $$;",
+                @"DROP TRIGGER IF EXISTS trg_extents_manifest_wait ON extents;",
+                @"CREATE TRIGGER trg_extents_manifest_wait BEFORE DELETE ON extents
+                    FOR EACH ROW WHEN (OLD.content_form = 2) EXECUTE FUNCTION pepperx_manifest_wait_pieces();"
             };
         }
 

@@ -20,7 +20,7 @@ namespace Test.Shared.Suites
     /// checkpoints retire earlier segments, and a database lost and rebuilt from the storage nodes restores inline content
     /// and multi-piece objects byte for byte, with their object IDs. Durable mode only (Memory mode has no rebuild).
     /// </summary>
-    public static class ManifestRehydrationSuite
+    public static partial class ManifestRehydrationSuite
     {
         #region Public-Methods
 
@@ -210,8 +210,7 @@ namespace Test.Shared.Suites
                         }, ct).ConfigureAwait(false);
                     }),
 
-                    // FP26: fails. The replaced file is another object, so nothing keeps it while the record of the new one is queued, and a
-                    // rebuild in that time finds neither.
+                    // The replaced file is another object than the one that takes its name.
                     Case("RebuildBeforeReplaceRecord", "FP26: files saved under another name and renamed over the old ones come back with the content before or after that, and the old ones do not come back later", async ct =>
                     {
                         await DurableTestHelper.WithFreshStackAsync(async (stack, root) =>
@@ -239,6 +238,12 @@ namespace Test.Shared.Suites
                             Check.Equal(0L, Convert.ToInt64(await DurableTestHelper.ScalarAsync(stack.Db, "SELECT count(*) FROM extents e WHERE state IN ('Retained', 'Piece', 'Deleting') AND NOT EXISTS (SELECT 1 FROM content_pieces p WHERE p.extent_id = e.id);", ct).ConfigureAwait(false)), "the replaced files are destroyed then");
                         }, ct).ConfigureAwait(false);
                     }),
+
+                    Case("ReplaceLinkedTarget", "FP26: a file renamed over one of two names of another file, whose other name stays or is deleted, comes back with the content before or after that", ReplaceLinkedAsync),
+                    Case("ReplaceChain", "FP26: two files renamed one after the other over a third come back as the third until the records are written, also after a drain that failed", ReplaceChainAsync),
+                    Case("ReplaceByRespRename", "FP26: a key renamed over another with RENAME comes back with the content before or after that", ReplaceByRespAsync),
+                    Case("ReplaceCopied", "FP26: a copy of a file that is deleted since, written again or renamed over, comes back with the copied content until the records are written", ReplaceCopiedAsync),
+                    Case("ReplaceWaitEnds", "FP26: a delete and a rename to a free name wait for nothing, and what waits is destroyed with the container", ReplaceWaitEndsAsync),
 
                     Case("MarkFollowsRecord", "FP26: the file under a piece list is marked as replaced once the record that replaces it is in storage", async ct =>
                     {
@@ -471,7 +476,7 @@ namespace Test.Shared.Suites
 
         #region Private-Methods
 
-        private static Task ExpectAfterLossAsync(string root, string cid, Dictionary<string, string> contents, string[] deleted, string when, CancellationToken ct)
+        internal static Task ExpectAfterLossAsync(string root, string cid, Dictionary<string, string> contents, string[] deleted, string when, CancellationToken ct)
         {
             return DurableTestHelper.WithFreshDriverAsync(async target =>
             {

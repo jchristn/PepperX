@@ -192,19 +192,14 @@ namespace PepperX.Core.Services
         private async Task<int> DrainContainerAsync(string containerId, CancellationToken token)
         {
             int written = 0;
-            HashSet<long> recorded = new HashSet<long>();
             while (true)
             {
-                int n = await _Manifests.DrainAsync(containerId, FilesSettings.ManifestSegmentRecords, async (segment, ct) =>
-                {
-                    await WriteAsync(segment, ct).ConfigureAwait(false);
-                    foreach (ManifestRecord record in segment.Records) recorded.Add(record.ObjectId);
-                }, token).ConfigureAwait(false);
+                int n = await _Manifests.DrainAsync(containerId, FilesSettings.ManifestSegmentRecords, WriteAsync, token).ConfigureAwait(false);
                 written += n;
                 if (n < FilesSettings.ManifestSegmentRecords) break;
             }
-            // The records now say what the objects are, so the headers of the files that piece lists replaced no longer have to.
-            if (_Reclaimer != null) await _Reclaimer.SettleReplacedAsync(containerId, recorded, token).ConfigureAwait(false);
+            // The records now say what the objects are, so the files that were replaced no longer have to.
+            if (_Reclaimer != null) await _Reclaimer.SettleReplacedAsync(containerId, token).ConfigureAwait(false);
             if (written > 0 && await _Manifests.SegmentsSinceCheckpointAsync(containerId, token).ConfigureAwait(false) >= _Settings.Files.ManifestCheckpointEvery)
             {
                 await CheckpointAsync(containerId, token).ConfigureAwait(false);

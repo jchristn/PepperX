@@ -50,6 +50,7 @@ namespace Test.Shared.Suites
                     Case("ContainerGone", "A snapshot of files outlives its container and the database", ContainerGoneAsync),
                     Case("CopiedOut", "Clone, restore, and rollback after a rebuild copy the files of a snapshot", CopiedOutAsync),
                     Case("LiveRowShared", "Deleting the live files of a rebuilt database leaves the snapshot's, and the other way round", LiveRowSharedAsync),
+                    Case("ReplacedByRename", "A file renamed over one that a snapshot holds comes back with the content before or after that, and the snapshot has its own", ReplacedByRenameAsync),
                     Case("OldFormat", "The job writes manifests of the first format again, once each, and a rebuild then has every file", OldFormatAsync),
                     Case("OldFormatRebuild", "A manifest of the first format gives back what the object manifests still have, and the report names the rest", OldFormatRebuildAsync),
                     Case("LeftOutEarlier", "Writing an old manifest again keeps the names of objects an earlier rebuild left out", LeftOutEarlierAsync),
@@ -103,6 +104,67 @@ namespace Test.Shared.Suites
                     TestStorage.FilesOf(after.Root).Select(path => Path.GetFileName(path).Split('.')[0]).Distinct().LongCount(), "and their shards");
                 Check.Equal("changed", await UnifiedStorageSuite.ReadAllAsync(after.Stack, c, "pieces", ct).ConfigureAwait(false), "live data stays");
             }, ct).ConfigureAwait(false);
+        }
+
+        private static async Task ReplacedByRenameAsync(Rig rig, CancellationToken ct)
+        {
+            ServiceStack stack = rig.Stack;
+            string c = await UnifiedStorageSuite.NewContainerAsync(stack, null, ct).ConfigureAwait(false);
+            string[] keys = new string[] { "whole", "edited", "whole-released", "edited-released" };
+            foreach (string key in keys)
+            {
+                await UnifiedStorageSuite.WriteAsync(stack, c, key, key + " before", ct).ConfigureAwait(false);
+                if (key.StartsWith("edited", StringComparison.Ordinal)) await UnifiedStorageSuite.WriteRangeAsync(stack, c, key, key.Length, " BEFORE", null, ct).ConfigureAwait(false);
+            }
+            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+            await rig.Snapshots.CreateAsync(c, new SnapshotCreateRequest { Name = "released" }, ct).ConfigureAwait(false);
+            Dictionary<string, string> held = await ShownAsync(rig, c, "released", ct).ConfigureAwait(false);
+
+            // The second pair loses its snapshot while the records are queued.
+            foreach (string key in new string[] { "whole-released", "edited-released" }) await ReplaceAsync(key).ConfigureAwait(false);
+            await JanitorAsync().ConfigureAwait(false);
+            await ExpectAsync("before", "while the records are queued", true).ConfigureAwait(false);
+            await rig.Snapshots.DeleteAsync(c, "released", ct).ConfigureAwait(false);
+            await JanitorAsync().ConfigureAwait(false);
+            await ExpectAsync("before", "after the snapshot is deleted", false).ConfigureAwait(false);
+
+            await rig.Snapshots.CreateAsync(c, new SnapshotCreateRequest { Name = "released" }, ct).ConfigureAwait(false);
+            held = await ShownAsync(rig, c, "released", ct).ConfigureAwait(false);
+            foreach (string key in new string[] { "whole", "edited" }) await ReplaceAsync(key).ConfigureAwait(false);
+            await JanitorAsync().ConfigureAwait(false);
+            await stack.ManifestWriter!.RunOnceAsync(ct).ConfigureAwait(false);
+            await ExpectAsync("after", "once the records are written", true).ConfigureAwait(false);
+            await rig.Snapshots.DeleteAsync(c, "released", ct).ConfigureAwait(false);
+            await CleanAsync(rig, ct).ConfigureAwait(false);
+            Check.Equal(0L, await UnusedAsync(rig, ct).ConfigureAwait(false), "nothing is kept once the snapshot is gone");
+
+            // Without the manifest writer.
+            async Task JanitorAsync()
+            {
+                for (int i = 0; i < 2; i++) await stack.Janitor.RunOnceAsync(ct).ConfigureAwait(false);
+            }
+
+            async Task ReplaceAsync(string key)
+            {
+                await UnifiedStorageSuite.WriteRangeAsync(stack, c, key + ".tmp", 0, key + " after", null, ct).ConfigureAwait(false);
+                await stack.Namespace.RenameAsync(c, key + ".tmp", key, true, ct).ConfigureAwait(false);
+            }
+
+            Task ExpectAsync(string content, string when, bool snapshot)
+            {
+                return RebuildAsync(rig, async (after, report) =>
+                {
+                    string cid = await UnifiedStorageSuite.ContainerIdAsync(after.Stack, c, ct).ConfigureAwait(false);
+                    foreach (string key in keys)
+                    {
+                        string expected = key + " " + (content == "before" && key.StartsWith("edited", StringComparison.Ordinal) ? "BEFORE" : content);
+                        Check.NotNull(await after.Stack.Db.Extents.ReadActiveAsync(cid, key, ct).ConfigureAwait(false), key + " is there " + when + ": " + String.Join("; ", report.Drift));
+                        Check.Equal(expected, await UnifiedStorageSuite.ReadAllAsync(after.Stack, c, key, ct).ConfigureAwait(false), key + " " + when);
+                        Check.True(await after.Stack.Db.Extents.ReadActiveAsync(cid, key + ".tmp", ct).ConfigureAwait(false) == null, "no temporary name " + when);
+                    }
+                    if (snapshot) Same(held, await ShownAsync(after, c, "released", ct).ConfigureAwait(false), "the snapshot " + when);
+                }, ct);
+            }
         }
 
         private static async Task VersionsAsync(Rig rig, CancellationToken ct)

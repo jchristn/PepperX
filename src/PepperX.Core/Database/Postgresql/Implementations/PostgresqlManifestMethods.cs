@@ -45,7 +45,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         public async Task<List<string>> ListQueuedContainersAsync(int limit, CancellationToken token = default)
         {
             List<string> containers = new List<string>();
-            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT DISTINCT container_id FROM manifest_queue LIMIT @limit;"))
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand("SELECT container_id FROM manifest_queue UNION SELECT container_id FROM manifest_waits LIMIT @limit;"))
             {
                 cmd.Parameters.AddWithValue("limit", Math.Max(1, limit));
                 await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
