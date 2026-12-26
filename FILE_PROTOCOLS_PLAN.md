@@ -1794,7 +1794,7 @@ Log:
   case, bytes, writers meanwhile), `FsZip`, the `FsApi` suites, `WardenFileBatch`, and `WardenAuthorization` 114 passed and 2 skipped (cases
   that Memory mode cannot show), external clients 103 of 103, jobs and storage 61 passed and 1 skipped, dashboards 642 and 790, C# SDK 346 of 358
   (one script case needs RESP on the test node, 11 skipped), JavaScript SDK 563 and Python SDK 592 passed. `qa/files.mjs` 69 of 69 in a browser on a Memory node, the Postman Files
-  folder 100 assertions. 102,001 names went in 251 s on a loaded machine (about 400 a second) with no call over 2 seconds.
+  folder 100 assertions. 102,001 names went in 251 s on a loaded machine (about 400 a second); how long each HTTP call took was not measured.
 - 2026-12-26: Not tested: Warden's dashboard in a browser (its unit tests and Warden's API are), the file picker of Chrome with a real file, and a delete
   on several real nodes (the takeover is tested in one process).
 
