@@ -192,7 +192,17 @@ namespace PepperX.Core.Services
                 Path = entry.Path,
                 Kind = KindOf(entry.Kind)
             };
-            Extent? extent = entry.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false) : null;
+            Extent? extent = null;
+            long buffered = 0;
+            for (int attempt = 0; entry.ObjectId > 0; attempt++)
+            {
+                long mark = _Data.CommitMark();
+                extent = await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false);
+                if (entry.Kind != FsEntryKindEnum.File) break;
+                buffered = _Data.BufferedEnd(entry.ObjectId);
+                // A commit that ended in between emptied the buffer after the row was read: the row is the old one.
+                if (attempt >= _MaxObjectReads || !_Data.CommittedSince(entry.ObjectId, mark)) break;
+            }
             if (extent != null && !String.Equals(extent.ContainerId, container.Id, StringComparison.Ordinal)) extent = null;
             if (extent == null)
             {
@@ -218,7 +228,9 @@ namespace PepperX.Core.Services
                 result.EntryCount = await EntryCountAsync(container, entry, token).ConfigureAwait(false);
                 return result;
             }
-            result.SizeBytes = extent.SizeBytes;
+            // The size with this controller's buffered writes, as a read returns them; the ETag and the change counter are the
+            // committed content's.
+            result.SizeBytes = Math.Max(extent.SizeBytes, buffered);
             if (entry.Kind == FsEntryKindEnum.Symlink) result.SymlinkTarget = await SymlinkTargetAsync(entry, token).ConfigureAwait(false);
             else result.ContentType = extent.ContentType;
             if (SpecialFiles.IsDevice(entry.Kind))

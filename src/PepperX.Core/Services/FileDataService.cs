@@ -339,6 +339,16 @@ namespace PepperX.Core.Services
         }
 
         /// <summary>
+        /// The end of the furthest write to an object that this controller has buffered and not committed, or 0.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>End in bytes.</returns>
+        internal long BufferedEnd(long objectId)
+        {
+            return _Dirty.TryGetValue(objectId, out FileDirtyObject? dirty) ? dirty.Ranges.End : 0;
+        }
+
+        /// <summary>
         /// Whether this controller holds writes to an object that are not committed yet.
         /// </summary>
         /// <param name="objectId">Object ID.</param>

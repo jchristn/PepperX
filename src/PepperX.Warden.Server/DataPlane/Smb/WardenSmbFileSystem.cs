@@ -231,7 +231,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                     FileWriteResult written = await _Frontend.Node.WriteAsync(_Container.BackendName, smb.ObjectId, offset + done, data.Slice(done, count), false, cancellationToken).ConfigureAwait(false);
                     if (!smb.Dirty) smb.Verifier = written.WriteVerifier;
                     smb.Dirty = true;
-                    _Frontend.NoteSize(_Container.Id, smb.ObjectId, written.SizeBytes);
                     RequireVerifier(smb, written.WriteVerifier);
                     done += count;
                 }
@@ -308,7 +307,7 @@ namespace PepperX.Warden.Server.DataPlane.Smb
                 RequireFile(smb);
                 // [MS-FSA] 2.1.5.15.1: an allocation below the end of file truncates it; a larger one reserves nothing here.
                 FileObject current = await ReadObjectAsync(smb, cancellationToken).ConfigureAwait(false);
-                if (allocationSize < SizeOf(current)) await SetSizeAsync(smb.ObjectId, allocationSize, cancellationToken).ConfigureAwait(false);
+                if (allocationSize < current.SizeBytes) await SetSizeAsync(smb.ObjectId, allocationSize, cancellationToken).ConfigureAwait(false);
                 return true;
             }, cancellationToken);
         }

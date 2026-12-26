@@ -1347,7 +1347,7 @@ Status: Done on branch (merged 2026-12-25; FP16.4 open) · Depends on: FP7 to FP
 - [x] FP16.2 pynfs and `smbtorture` expected-failure lists, each failure explained or fixed.
 - [x] FP16.3 Node failover: client moves to another node, reclaims locks in grace.
 - [ ] FP16.4 [HUMAN] Manual Windows and macOS matrix. The checklist is `tests/files/MANUAL.md`.
-- [ ] FP16.5 Sizes through Warden: look for the race FP16 found on a node (a row read before a commit, the buffer after it), and
+- [x] FP16.5 Sizes through Warden: look for the race FP16 found on a node (a row read before a commit, the buffer after it), and
       test it.
 - [ ] FP16.6 Locks of a client that vanished: NFSv3 locks on a live node are never released, and SMB opens stay behind a proxy
       without keepalive. Decide on a release by an administrator or a time limit.
@@ -1374,6 +1374,11 @@ Log:
   CLOSE answers attributes from before the close; an all-zero FileBasicInformation is not passed on; MaxTransactSize 64 KiB.
 - 2026-12-25: For FP17: synchronous 4 KiB random writes reached only 26 to 74 a second in Durable mode on a loaded machine. ALLOCATE,
   SEEK, COPY, and CLONE over NFSv4.2 answer NOTSUPP although the storage can do them (FP2.4, FP2.7).
+- 2026-12-25: FP16.5: the race was in the filesystem API (by path, by object ID, listings), and so in Warden's NFS and SMB. Worse,
+  the API never counted uncommitted writes in a size, so a client of Warden could see 0 until the commit (T-FSRULE-17, WardenNfs
+  SizesDuringCommit, WardenSmbState SizesDuringFlush; each failed before). `ObjectOfAsync` now reads as the node's NFS does. Warden's
+  NFS attribute cache no longer replaces a newer size with an older answer, and its SMB no longer keeps sizes of its own. Not affected:
+  data reads and ranges (`GetSizeAsync` already used the mark) and the node's SMB server (it uses the mark wherever it reads a size).
 
 ### FP17. Benchmarks
 

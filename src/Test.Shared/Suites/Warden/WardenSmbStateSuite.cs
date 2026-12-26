@@ -2,7 +2,9 @@ namespace Test.Shared.Suites.Warden
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Net.Http;
+    using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenCIFS.Client;
@@ -60,7 +62,8 @@ namespace Test.Shared.Suites.Warden
                     new TestCaseDescriptor(_SuiteId, "NodesDown", "While no node answers, opens, locks, and reads are refused; closing and unlocking work", NodesDownAsync, null, durable),
                     new TestCaseDescriptor(_SuiteId, "LeaseLost", "A Warden whose lease ended closes its SMB connections, registers under a new name, and serves again", LeaseLostAsync, null, durable),
                     new TestCaseDescriptor(_SuiteId, "Notifications", "A client that watches a folder hears of changes made over REST, by another connection, through another Warden, and at a node; clients of another tenant or without the right to read do not", NotificationsAsync, null, durable),
-                    new TestCaseDescriptor(_SuiteId, "RecordedOnce", "A lock, a refused lock, and an unlock through Warden are recorded once by Warden and once by the node, and the node's gauges count what Warden's clients hold", RecordedOnceAsync, null, durable)
+                    new TestCaseDescriptor(_SuiteId, "RecordedOnce", "A lock, a refused lock, and an unlock through Warden are recorded once by Warden and once by the node, and the node's gauges count what Warden's clients hold", RecordedOnceAsync, null, durable),
+                    new TestCaseDescriptor(_SuiteId, "SizesDuringFlush", "Asking either Warden for a file while a client's writes are being committed gives the size with the writes, never the one before", SizesDuringFlushAsync)
                 });
         }
 
@@ -97,6 +100,70 @@ namespace Test.Shared.Suites.Warden
             {
                 await f.DisposeAsync().ConfigureAwait(false);
                 throw;
+            }
+        }
+
+        private static async Task SizesDuringFlushAsync(CancellationToken ct)
+        {
+            // One node: writes that are not committed show only on the node that took them.
+            await using (WardenSmbStateSetup s = await SetupAsync(ct, 1).ConfigureAwait(false))
+            {
+                byte[] content = Encoding.ASCII.GetBytes("content");
+                const int files = 24;
+                List<SmbTestClient> readers = new List<SmbTestClient>();
+                await using SmbTestClient writer = await s.FirstAsync(s.Admin, ct).ConfigureAwait(false);
+                try
+                {
+                    for (int i = 0; i < 6; i++) readers.Add(i < 4 ? await s.FirstAsync(s.Admin, ct).ConfigureAwait(false) : await s.SecondAsync(s.Admin, ct).ConfigureAwait(false));
+                    for (int round = 0; round < 6; round++)
+                    {
+                        string folder = "round" + round;
+                        await writer.Share.Directories.CreateAsync(folder, ct).ConfigureAwait(false);
+                        OpenCifsClientOpenHandle[] open = new OpenCifsClientOpenHandle[files];
+                        for (int i = 0; i < files; i++)
+                        {
+                            open[i] = await writer.OpenAsync(folder + "/f" + i, SmbTestClient.ReadWrite, SmbTestClient.ShareAll, Smb2CreateDisposition.Create, ct).ConfigureAwait(false);
+                            await writer.Connection.WriteAsync(open[i], content, 0, ct).ConfigureAwait(false);
+                        }
+
+                        int file = 0;
+                        Task flushing = Task.Run(async () =>
+                        {
+                            for (int i = 0; i < files; i++)
+                            {
+                                Volatile.Write(ref file, i);
+                                await writer.Connection.FlushAsync(open[i], ct).ConfigureAwait(false);
+                            }
+                        }, ct);
+                        await Task.WhenAll(readers.Select((reader, index) => Task.Run(async () =>
+                        {
+                            string through = " through Warden " + (index < 4 ? "A" : "B");
+                            do
+                            {
+                                if (index % 2 == 0)
+                                {
+                                    string name = "f" + Volatile.Read(ref file);
+                                    OpenCifsClientOpenHandle asked = await reader.OpenAsync(folder + "/" + name, SmbTestClient.ReadOnly, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct).ConfigureAwait(false);
+                                    byte[] standard = await reader.Connection.QueryInfoAsync(asked, FileInformationClass.StandardInformation, cancellationToken: ct).ConfigureAwait(false);
+                                    Check.Equal((long)content.Length, BitConverter.ToInt64(standard, 8), "the size of " + name + " by its handle" + through);
+                                    await reader.Connection.CloseAsync(asked, false, ct).ConfigureAwait(false);
+                                }
+                                else
+                                {
+                                    foreach (OpenCifsClientDirectoryEntry entry in await reader.Share.Directories.EnumerateAsync(folder, "f*", ct).ConfigureAwait(false))
+                                        Check.Equal((ulong)content.Length, (ulong)entry.EndOfFile, "the size of " + entry.FileName + " in a listing" + through);
+                                }
+                            }
+                            while (!flushing.IsCompleted);
+                        }, ct))).ConfigureAwait(false);
+                        await flushing.ConfigureAwait(false);
+                        foreach (OpenCifsClientOpenHandle handle in open) await writer.Connection.CloseAsync(handle, false, ct).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    foreach (SmbTestClient reader in readers) await reader.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
 

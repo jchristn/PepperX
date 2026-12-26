@@ -254,8 +254,9 @@ hole. The body is at most 64 MiB (`413 TooLarge`).
 
 - `stable=true` (the default) commits before answering.
 - `stable=false` buffers the bytes on the controller that took the request until `POST .../commit` on the same
-  controller, buffer pressure, or `Files.WriteBackMaxAgeMs`. Reads on that controller include the buffered bytes; others
-  see them at commit. Behind a balancer that spreads requests across controllers, keep `stable=true`.
+  controller, buffer pressure, or `Files.WriteBackMaxAgeMs`. Reads on that controller include the buffered bytes, and so does
+  `SizeBytes` in every answer about the file (by path, by object ID, and in listings), before, during, and after the commit.
+  Other controllers see both at commit. `ETag`, the change counter, and the times are those of the committed content. Behind a balancer that spreads requests across controllers, keep `stable=true`.
 - `If-Match` refuses the write when the file's ETag differs (`412 PreconditionFailed`).
 
 - While storage refuses commits, buffered writes stay in memory. When they pass `Files.WriteBackMaxBytes` and cannot be

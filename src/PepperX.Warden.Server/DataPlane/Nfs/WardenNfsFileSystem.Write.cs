@@ -327,7 +327,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 ContentType = obj.ContentType,
                 FileAttributes = copy
             };
-            Remember(target.Container, after, started);
+            if (_Settings().AttributeCacheMs > 0) _Objects.PutWritten(target.Container.Id, target.ObjectId, after, started);
             return after;
         }
 
@@ -384,10 +384,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                 await _Node.CommitAsync(backend, target.Object.ObjectId, token).ConfigureAwait(false);
             }
 
-            long started = _Objects.Begin(target.Container.Id, target.Container.BackendName);
             FileObject after = await _Node.UpdateAsync(target.Container.BackendName, target.Object.ObjectId, update, token).ConfigureAwait(false);
+            // The answer is not kept: a read or a write that overlapped the change cannot be put in order with it.
             Forget(target.Container.Id, target.ObjectId);
-            Remember(target.Container, after, started);
             return after;
         }
 

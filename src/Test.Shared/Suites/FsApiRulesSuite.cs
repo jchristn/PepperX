@@ -69,7 +69,8 @@ namespace Test.Shared.Suites
                 Case("T-FSRULE-13", "A snapshot restore brings back a device with its numbers", SpecialSnapshotAsync),
                 new TestCaseDescriptor(SuiteId, "T-FSRULE-14", "T-FSRULE-14 A write-back buffer that cannot drain answers 503 WriteBufferFull with Retry-After, and drains later", WriteBufferFullAsync),
                 Case("T-FSRULE-16", "A file whose last name is removed while a client has it open answers by its object ID until the open is closed", UnlinkedAsync),
-                Case("T-FSRULE-15", "A change of names moves a folder's times once, whether the filesystem API or an object write made it", MovesOnceAsync)
+                Case("T-FSRULE-15", "A change of names moves a folder's times once, whether the filesystem API or an object write made it", MovesOnceAsync),
+                Case("T-FSRULE-17", "A file's size includes the writes this controller buffers, in every answer, also while they are being committed", SizeDuringCommitAsync)
             };
             return new TestSuiteDescriptor(SuiteId, "Node filesystem API rules (FP6.7)", cases);
         }
@@ -517,6 +518,49 @@ namespace Test.Shared.Suites
                 }
                 Check.True(refused != null, "a write past the memory limit is refused");
                 refused!.ExpectError(507, "InsufficientStorage", "the memory limit");
+            }
+        }
+
+        // An answer made from a row read before the commit and a buffer looked at after it would have the size from before the writes.
+        private static async Task SizeDuringCommitAsync(FsApiClient fs, RestTestServer server, CancellationToken ct)
+        {
+            const int files = 24;
+            byte[] data = Encoding.ASCII.GetBytes("content");
+            for (int round = 0; round < 6; round++)
+            {
+                string folder = "sizes" + round;
+                long folderId = await fs.NewFolderAsync(folder, ct).ConfigureAwait(false);
+                long[] ids = new long[files];
+                for (int i = 0; i < files; i++)
+                {
+                    ids[i] = await fs.NewFileAsync(folder + "/f" + i.ToString("00"), ct).ConfigureAwait(false);
+                    Check.Equal((long)data.Length, (await fs.WriteAsync(ids[i], 0, data, false, ct).ConfigureAwait(false)).Expect(200, "write").Long("SizeBytes"), "the size a buffered write answers");
+                }
+
+                int file = 0;
+                Task committing = Task.Run(async () =>
+                {
+                    for (int i = 0; i < files; i++)
+                    {
+                        Volatile.Write(ref file, i);
+                        (await fs.PostAsync("/objects/" + ids[i] + "/commit", String.Empty, ct).ConfigureAwait(false)).Expect(200, "commit");
+                    }
+                }, ct);
+                await Task.WhenAll(Enumerable.Range(0, 6).Select(reader => Task.Run(async () =>
+                {
+                    do
+                    {
+                        int at = Volatile.Read(ref file);
+                        string name = "f" + at.ToString("00");
+                        long size;
+                        if (reader % 3 == 0) size = (await fs.GetAsync("/objects/" + ids[at], ct).ConfigureAwait(false)).Expect(200, "stat").Long("SizeBytes");
+                        else if (reader % 3 == 1) size = (await fs.GetAsync("/resolve?path=" + folder + "/" + name, ct).ConfigureAwait(false)).Expect(200, "resolve").Json.GetProperty("Object").GetProperty("SizeBytes").GetInt64();
+                        else size = (await fs.GetAsync("/objects/" + folderId + "/entries?includeAttributes=true&prefix=" + name, ct).ConfigureAwait(false)).Expect(200, "list").Json.GetProperty("Objects")[0].GetProperty("Attributes").GetProperty("SizeBytes").GetInt64();
+                        Check.Equal((long)data.Length, size, "the size of " + name + " by " + new[] { "object ID", "path", "listing" }[reader % 3]);
+                    }
+                    while (!committing.IsCompleted);
+                }, ct))).ConfigureAwait(false);
+                await committing.ConfigureAwait(false);
             }
         }
 

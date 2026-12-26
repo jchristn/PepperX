@@ -14,20 +14,27 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public FileObject Object { get; }
 
         /// <summary>
-        /// When it was read, in <see cref="Environment.TickCount64"/> milliseconds.
+        /// When its read began, in <see cref="Environment.TickCount64"/> milliseconds.
         /// </summary>
         public long ReadMs { get; }
+
+        /// <summary>
+        /// When it was kept, which is after the node answered, in the same milliseconds.
+        /// </summary>
+        public long KeptMs { get; }
 
         /// <summary>
         /// Instantiate.
         /// </summary>
         /// <param name="obj">Object.</param>
-        /// <param name="readMs">When it was read.</param>
+        /// <param name="readMs">When its read began.</param>
+        /// <param name="keptMs">When it was kept.</param>
         /// <exception cref="ArgumentNullException"><paramref name="obj"/> is null.</exception>
-        public WardenNfsCachedObject(FileObject obj, long readMs)
+        public WardenNfsCachedObject(FileObject obj, long readMs, long keptMs)
         {
             Object = obj ?? throw new ArgumentNullException(nameof(obj));
             ReadMs = readMs;
+            KeptMs = keptMs;
         }
     }
 }

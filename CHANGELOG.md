@@ -516,6 +516,11 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **The size of a file counts writes that are not committed yet, wherever it is asked for** (FP16.5). The filesystem API answered the
+  committed size until the commit, though the write had answered the new one, so NFS clients of Warden, and SMB clients of a second
+  Warden, could see a file they had just written as empty. During a commit, SMB clients of the same Warden could see the old size as
+  well, and Warden's NFS attribute cache could keep it. `SizeBytes` by path, by object ID, and in listings now includes the writes the
+  controller has buffered, as reads there do.
 - **A snapshot rollback raises a `Deleted` event for a hard link name it removes** (FP4.10). Before, the name went without one, so
   subscribers and SMB folder watches did not hear of it.
 - **A rebuild from storage alone restores every name of a hard-linked file** (FP4.10). It restored one. Manifests carry the names of

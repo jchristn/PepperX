@@ -120,7 +120,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
         private readonly LoggingModule? _Logging;
         private readonly ConcurrentDictionary<string, WardenSmbConnection> _Connections = new ConcurrentDictionary<string, WardenSmbConnection>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, WardenNfsCachedContainer> _Containers = new ConcurrentDictionary<string, WardenNfsCachedContainer>(StringComparer.Ordinal);
-        private readonly ConcurrentDictionary<string, long> _Sizes = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
         private readonly FileStateInstanceClient _Instance;
         private readonly NodeEventFeed? _Events;
         private OpenCifsDirectTcpServer? _Server = null;
@@ -296,25 +295,6 @@ namespace PepperX.Warden.Server.DataPlane.Smb
             if (auth.User == null) throw new InvalidOperationException("The session is neither a credential nor a user.");
             if (auth.User.PosixUid.HasValue && auth.User.PosixGid.HasValue) return new PosixIdentity(auth.User.PosixUid.Value, auth.User.PosixGid.Value);
             return await _Posix.EnsureUserAsync(session.TenantId, auth.User.Id, token).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Remember the size of a file with uncommitted writes; the node's records show the committed one.
-        /// </summary>
-        internal void NoteSize(string containerId, long objectId, long size)
-        {
-            if (_Sizes.Count >= _MaxCached) _Sizes.Clear();
-            _Sizes[containerId + ":" + objectId] = size;
-        }
-
-        internal void ForgetSize(string containerId, long objectId)
-        {
-            _Sizes.TryRemove(containerId + ":" + objectId, out _);
-        }
-
-        internal long? PendingSize(string containerId, long objectId)
-        {
-            return _Sizes.TryGetValue(containerId + ":" + objectId, out long size) ? size : null;
         }
 
         /// <summary>
