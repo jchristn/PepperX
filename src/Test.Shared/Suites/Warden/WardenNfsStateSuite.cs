@@ -93,6 +93,12 @@ namespace Test.Shared.Suites.Warden
                 Check.Equal(OpenNfsV40Status.ShareDenied, (await ca.OpenAsync("k", OpenNfsV40ShareAccess.Read, OpenNfsV40ShareDeny.None, ct).ConfigureAwait(false)).Status, "a reader at Warden A against an open that denies all");
                 Check.Equal(OpenNfsV40Status.Ok, await cb.CloseAsync(s.Handle, ob, ct).ConfigureAwait(false), "CLOSE");
 
+                (OpenNfsV40Status Status, OpenNfsV40StateId? State) made = await ca.OpenAsync("new.txt", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.Both, ct, true).ConfigureAwait(false);
+                Check.Equal(OpenNfsV40Status.Ok, made.Status, "an open that creates its file");
+                byte[] created = (await ma.HandleAsync("new.txt", ct).ConfigureAwait(false)).Handle!;
+                Check.Equal(OpenNfsV40Status.ShareDenied, (await cb.OpenAsync("new.txt", OpenNfsV40ShareAccess.Both, OpenNfsV40ShareDeny.None, ct, true).ConfigureAwait(false)).Status, "Warden B against it");
+                Check.Equal(OpenNfsV40Status.Ok, await ca.CloseAsync(created, made.State!, ct).ConfigureAwait(false), "CLOSE");
+
                 for (int round = 0; round < 25; round++)
                 {
                     OpenNfsNlmV4Status[] got = await Task.WhenAll(a.LockAsync(s.Handle, "host-a", 1, 0, 1, true, false, ct), b.LockAsync(s.Handle, "host-b", 1, 0, 1, true, false, ct)).ConfigureAwait(false);

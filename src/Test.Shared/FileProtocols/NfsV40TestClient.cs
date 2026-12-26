@@ -57,10 +57,13 @@ namespace Test.Shared.FileProtocols
         /// <param name="access">Access.</param>
         /// <param name="deny">Deny.</param>
         /// <param name="token">Cancellation token.</param>
+        /// <param name="create">Create the file when there is none.</param>
         /// <returns>Status, and the open's state when it is one.</returns>
-        public async Task<(OpenNfsV40Status Status, OpenNfsV40StateId? State)> OpenAsync(string name, OpenNfsV40ShareAccess access, OpenNfsV40ShareDeny deny, CancellationToken token)
+        public async Task<(OpenNfsV40Status Status, OpenNfsV40StateId? State)> OpenAsync(string name, OpenNfsV40ShareAccess access, OpenNfsV40ShareDeny deny, CancellationToken token, bool create = false)
         {
-            OpenNfsV40OpenResult opened = await _Client.Files.OpenExistingV40Async(Folder, _Id, _Owner, name, access, deny, _Sequence++, token).ConfigureAwait(false);
+            OpenNfsV40OpenResult opened = create
+                ? await _Client.Files.CreateAndOpenV40Async(Folder, _Id, _Owner, name, access, deny, _Sequence++, false, token).ConfigureAwait(false)
+                : await _Client.Files.OpenExistingV40Async(Folder, _Id, _Owner, name, access, deny, _Sequence++, token).ConfigureAwait(false);
             if (!opened.IsSuccess) return (opened.Status, null);
             if (!opened.RequiresConfirmation) return (opened.Status, opened.StateId);
             byte[] file = (await _Client.Directories.LookupV40Async(Folder, name, token).ConfigureAwait(false)).ObjectFileHandle.ToArray();

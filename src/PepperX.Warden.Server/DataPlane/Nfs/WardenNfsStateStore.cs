@@ -44,6 +44,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         }
 
         private const string _Header = "[WardenNfsState] ";
+        private const string _PendingFile = "pending|";
         private const string _NlmTag = "nlm";
         private const int _NfsV4 = 4;
         private const int _ReclaimKeySkip = 8;
@@ -280,6 +281,8 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
         public async Task<NfsStateOpenResult> CheckOpenAsync(NfsStateOpen open, NfsStateConflictScope scope, DateTimeOffset now, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(open);
+            // OpenNFS checks before it creates a file, with a key nothing else has. TryAddOpenAsync decides once there is a file.
+            if (open.FileKey.StartsWith(_PendingFile, StringComparison.Ordinal)) return NfsStateOpenResult.Allowed;
             NfsStateFile? file = FileOf(open.FileKey);
             FileNfsStateRequest? request = file == null ? null : await OpenRequestAsync(file, open, scope).ConfigureAwait(false);
             if (request == null) return Delayed(open);
