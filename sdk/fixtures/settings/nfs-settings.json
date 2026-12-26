@@ -28,6 +28,7 @@
         "Configured": true
       },
       "GracePeriodSeconds": 120,
+      "SnapshotDirectory": false,
       "MaxConnections": 2048,
       "MaxIoBytes": 262144,
       "ProxyProtocol": {
@@ -55,6 +56,7 @@
     "NfsTlsPemPrivateKeyFile": "",
     "NfsTlsRequired": true,
     "NfsGracePeriodSeconds": 120,
+    "NfsSnapshotDirectory": false,
     "NfsProxyProtocolEnabled": true,
     "NfsTrustedProxies": [
       "10.0.0.5",

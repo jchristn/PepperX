@@ -323,6 +323,8 @@ describe('Settings SMB fields', () => {
     expect(validateSmbDraft({ ...draft, MaxConnections: '1000001' }).MaxConnections).toEqual({ code: 'settings.storageErrors.max', params: { max: 1000000 } });
     expect(validateSmbDraft({ ...draft, MaxCredits: '65536' }).MaxCredits).toEqual({ code: 'settings.storageErrors.max', params: { max: 65535 } });
     expect(smbUpdate(settings, { ...toSmbDraft(settings), MaxCredits: '512' })).toEqual({ SmbMaxCredits: 512 });
+    const versions = settingsWith({ PreviousVersions: true });
+    expect(smbUpdate(versions, { ...toSmbDraft(versions), PreviousVersions: false })).toEqual({ SmbPreviousVersions: false });
   });
 
   it('shows each field with Live or Restart and saves the change', async () => {

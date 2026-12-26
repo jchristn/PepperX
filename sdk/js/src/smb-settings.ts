@@ -21,6 +21,8 @@ export interface SmbSettings {
   effectiveServerName: string;
   /** Whether guest sessions are accepted (`Smb.AllowGuest`). */
   allowGuest: boolean;
+  /** Whether snapshots are offered as previous versions (`Smb.PreviousVersions`). */
+  previousVersions: boolean;
   /** POSIX user ID of guests (`Smb.GuestUid`). */
   guestUid: number;
   /** POSIX group ID of guests (`Smb.GuestGid`). */
@@ -49,6 +51,7 @@ export function toSmbSettings(data: Record<string, any> | null | undefined): Smb
     serverName: d.ServerName ?? null,
     effectiveServerName: d.EffectiveServerName ?? '',
     allowGuest: d.AllowGuest ?? false,
+    previousVersions: d.PreviousVersions ?? true,
     guestUid: d.GuestUid ?? 65534,
     guestGid: d.GuestGid ?? 65534,
     minAccountPasswordLength: d.MinAccountPasswordLength ?? 12,
@@ -67,6 +70,7 @@ export const smbSettingsUpdateNames = {
   smbMaxDialect: 'SmbMaxDialect',
   smbServerName: 'SmbServerName',
   smbAllowGuest: 'SmbAllowGuest',
+  smbPreviousVersions: 'SmbPreviousVersions',
   smbGuestUid: 'SmbGuestUid',
   smbGuestGid: 'SmbGuestGid',
   smbMinAccountPasswordLength: 'SmbMinAccountPasswordLength',
@@ -88,6 +92,8 @@ export interface SmbSettingsUpdate {
   smbServerName?: string;
   /** `Smb.AllowGuest`: accept guest sessions. Live, for new connections. */
   smbAllowGuest?: boolean;
+  /** `Smb.PreviousVersions`: offer snapshots as previous versions. Live. */
+  smbPreviousVersions?: boolean;
   /** `Smb.GuestUid`, 0 to 4294967294. Live. */
   smbGuestUid?: number;
   /** `Smb.GuestGid`, 0 to 4294967294. Live. */

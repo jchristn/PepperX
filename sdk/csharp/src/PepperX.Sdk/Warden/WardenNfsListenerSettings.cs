@@ -121,6 +121,12 @@ namespace PepperX.Sdk.Warden
         public int? LockClientTimeoutSeconds { get; set; } = null;
 
         /// <summary>
+        /// Whether every folder has a hidden <c>.snapshot</c> with the container's snapshots, for callers with
+        /// <c>Snapshot:Read</c> (default true), or null.
+        /// </summary>
+        public bool? SnapshotDirectory { get; set; } = null;
+
+        /// <summary>
         /// PROXY protocol settings, or null.
         /// </summary>
         public WardenProxyProtocolSettings? ProxyProtocol { get; set; } = null;

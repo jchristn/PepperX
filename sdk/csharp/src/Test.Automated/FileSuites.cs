@@ -63,7 +63,8 @@ namespace PepperX.Sdk.Test.Automated
                 Unit("ErrorCodes", "Every fixture error is classified as itself and throws its own exception", ErrorCodesAsync),
                 Unit("ErrorContext", "StaleObject carries ObjectId and LockConflict carries Holder, tolerating a missing Context", ErrorContextAsync),
                 Unit("Websocket", "The eleven WebSocket operations send their bodies and read their results", WebsocketAsync),
-                Unit("WebsocketMissing", "WebSocket reads are null and removes false on 404; errors throw typed exceptions", WebsocketMissingAsync)
+                Unit("WebsocketMissing", "WebSocket reads are null and removes false on 404; errors throw typed exceptions", WebsocketMissingAsync),
+                Unit("SnapshotFiles", "Snapshots of a folder, and entries, pages, and bytes of a snapshot by path or NodeId; null on 404", SnapshotFilesAsync)
             });
         }
 
@@ -754,6 +755,69 @@ namespace PepperX.Sdk.Test.Automated
             {
                 SdkSuites.Assert(await client.ReadFileByPathAsync("shop", "nope", 0, 6).ConfigureAwait(false) == null, "null when missing");
                 SdkSuites.AssertEqual(1, none.Lines.Count, "no read after a missing path");
+            }
+        }
+
+        private static async Task SnapshotFilesAsync()
+        {
+            const string name = "nightly-2026-12-23";
+            const string snap = "GET /v1.0/containers/shop/snapshots/" + name + "/fs";
+            ByteExchangeHandler handler = Always(200, Sample("folderSnapshots"));
+            using (PepperXRestClient client = FakeRest(handler))
+            {
+                List<FolderSnapshot> found = await client.ListFolderSnapshotsAsync("shop", 77).ConfigureAwait(false);
+                SdkSuites.AssertEqual("GET " + Fs + "/objects/77/snapshots", handler.Lines[0], "folder snapshots");
+                SdkSuites.AssertEqual(2, found.Count, "Count");
+                SdkSuites.AssertEqual("snp_01kd8t3v5n9q", found[0].SnapshotId, "SnapshotId");
+                SdkSuites.AssertEqual(name, found[0].Name, "Name");
+                SdkSuites.AssertEqual(new DateTime(2026, 12, 23, 1, 0, 0, 421, DateTimeKind.Utc), found[0].AsOfUtc.ToUniversalTime(), "AsOfUtc");
+                SdkSuites.AssertEqual("reports/old", found[1].Path, "Path");
+                SdkSuites.Assert(found[0].ExpiresUtc != null && found[1].ExpiresUtc == null, "ExpiresUtc");
+            }
+
+            handler = Always(200, Sample("snapshotFile"));
+            using (PepperXRestClient client = FakeRest(handler))
+            {
+                SnapshotFile file = (await client.ReadSnapshotFileAsync("shop", name, "reports/2026/latest").ConfigureAwait(false))!;
+                SdkSuites.AssertEqual(snap + "/entry?path=reports%2F2026%2Flatest", handler.Lines[0], "entry by path");
+                SdkSuites.AssertEqual(FileKindEnum.Symlink, file.Kind, "Kind");
+                SdkSuites.AssertEqual("q1.csv", file.Attributes.SymlinkTarget, "SymlinkTarget");
+                SdkSuites.AssertEqual(4190L, file.ObjectId, "ObjectId");
+                await client.ReadSnapshotFileAsync("shop", name, String.Empty, file.NodeId).ConfigureAwait(false);
+                SdkSuites.AssertEqual(snap + "/entry?node=" + file.NodeId, handler.Lines[1], "entry by NodeId");
+                await ExpectAsync<ArgumentException>(() => client.ReadSnapshotFileAsync("shop", name, "a", file.NodeId), "both path and NodeId").ConfigureAwait(false);
+            }
+
+            handler = Always(200, Sample("snapshotFileList"));
+            using (PepperXRestClient client = FakeRest(handler))
+            {
+                SnapshotFileList page = await client.ListSnapshotFilesAsync("shop", name, "reports/2026", null, 1, "a b").ConfigureAwait(false);
+                SdkSuites.AssertEqual(snap + "/entries?path=reports%2F2026&maxResults=1&continuationToken=a%20b", handler.Lines[0], "entries");
+                SdkSuites.Assert(!page.EndOfResults && page.ContinuationToken == "czpxMS5jc3Y", "paging");
+                SdkSuites.AssertEqual("q1.csv", page.Objects.Single().Name, "Name");
+                SdkSuites.AssertEqual((long?)18, page.Objects[0].Attributes.SizeBytes, "SizeBytes");
+                SdkSuites.Assert(page.Objects[0].ExpiresUtc != null, "ExpiresUtc");
+            }
+
+            handler = new ByteExchangeHandler((_, _) => Bytes(new byte[] { 1, 2, 3 }, true, "", 0, 0));
+            using (PepperXRestClient client = FakeRest(handler))
+            {
+                FileReadResult read = (await client.ReadSnapshotFileDataAsync("shop", name, "reports/2026/q1.csv", 15, 100).ConfigureAwait(false))!;
+                SdkSuites.AssertEqual(snap + "/data?path=reports%2F2026%2Fq1.csv&offset=15&count=100", handler.Lines[0], "data");
+                SdkSuites.Assert(read.Eof && read.Data.Length == 3 && read.BytesRead == 3 && read.Offset == 15, "the read");
+                await ExpectAsync<ArgumentOutOfRangeException>(() => client.ReadSnapshotFileDataAsync("shop", name, "x", -1, 1), "a negative offset").ConfigureAwait(false);
+            }
+
+            using (PepperXRestClient client = FakeRest(Always(404, Error("StaleObject"))))
+            {
+                SdkSuites.Assert(await client.ReadSnapshotFileAsync("shop", name, "gone").ConfigureAwait(false) == null, "entry null on 404");
+                SdkSuites.Assert(await client.ReadSnapshotFileDataAsync("shop", name, "gone", 0, 1).ConfigureAwait(false) == null, "data null on 404");
+                await ExpectAsync<StaleObjectException>(() => client.ListFolderSnapshotsAsync("shop", 77), "a folder that is gone").ConfigureAwait(false);
+            }
+
+            using (PepperXRestClient client = FakeRest(Always(409, Error("NotADirectory"))))
+            {
+                await ExpectAsync<NotADirectoryException>(() => client.ListSnapshotFilesAsync("shop", name, "q1.csv"), "a file listed").ConfigureAwait(false);
             }
         }
 

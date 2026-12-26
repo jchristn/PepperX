@@ -50,6 +50,8 @@ export interface NfsSettings {
   tls: NfsTlsSettings;
   /** Seconds clients have to reclaim their locks after a controller fails (`Nfs.GracePeriodSeconds`). */
   gracePeriodSeconds: number;
+  /** Whether every folder has a hidden `.snapshot` with the container's snapshots (`Nfs.SnapshotDirectory`). */
+  snapshotDirectory: boolean;
   /** Most connections at once (`Nfs.MaxConnections`). */
   maxConnections: number;
   /** Largest read and write offered to clients, in bytes (`Nfs.MaxIoBytes`). */
@@ -81,6 +83,7 @@ export function toNfsSettings(data: Record<string, any> | null | undefined): Nfs
       configured: tls.Configured ?? false,
     },
     gracePeriodSeconds: d.GracePeriodSeconds ?? 90,
+    snapshotDirectory: d.SnapshotDirectory ?? true,
     maxConnections: d.MaxConnections ?? 1024,
     maxIoBytes: d.MaxIoBytes ?? 1048576,
     proxyProtocol: {
@@ -107,6 +110,7 @@ export const nfsSettingsUpdateNames = {
   nfsTlsPemPrivateKeyFile: 'NfsTlsPemPrivateKeyFile',
   nfsTlsRequired: 'NfsTlsRequired',
   nfsGracePeriodSeconds: 'NfsGracePeriodSeconds',
+  nfsSnapshotDirectory: 'NfsSnapshotDirectory',
   nfsProxyProtocolEnabled: 'NfsProxyProtocolEnabled',
   nfsTrustedProxies: 'NfsTrustedProxies',
   nfsProxyProtocolHeaderTimeoutMs: 'NfsProxyProtocolHeaderTimeoutMs',
@@ -144,6 +148,8 @@ export interface NfsSettingsUpdate {
   nfsTlsRequired?: boolean;
   /** `Nfs.GracePeriodSeconds`, 15 to 600. Live, for grace periods begun afterwards. */
   nfsGracePeriodSeconds?: number;
+  /** `Nfs.SnapshotDirectory`: a hidden `.snapshot` in every folder. Live. */
+  nfsSnapshotDirectory?: boolean;
   /** `Nfs.ProxyProtocol.Enabled`; needs trusted proxies. At the next start. */
   nfsProxyProtocolEnabled?: boolean;
   /** `Nfs.ProxyProtocol.TrustedProxies`: addresses or CIDR ranges. At the next start. */

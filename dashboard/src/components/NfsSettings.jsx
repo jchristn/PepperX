@@ -34,6 +34,7 @@ const LABELS = {
   LockManagerPort: 'fileSettings.lockManagerPort',
   RpcBindPort: 'fileSettings.rpcBindPort',
   GracePeriodSeconds: 'fileSettings.gracePeriod',
+  SnapshotDirectory: 'fileSettings.snapshotDirectory',
   TlsPemCertificateFile: 'fileSettings.tlsCertificate',
   TlsPemPrivateKeyFile: 'fileSettings.tlsPrivateKey',
   TlsRequired: 'fileSettings.tlsRequired',
@@ -178,6 +179,7 @@ export default function NfsSettings({ settings, onSaved }) {
           </fieldset>
 
           {numberField('GracePeriodSeconds', t('fileSettings.gracePeriodHint'))}
+          {checkField('SnapshotDirectory', t('fileSettings.snapshotDirectoryHint'))}
 
           <fieldset className="form-field plain-fieldset">
             <legend>{t('fileSettings.tls')}</legend>

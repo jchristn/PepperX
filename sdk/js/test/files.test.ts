@@ -38,6 +38,9 @@ import type { FileEntry, FileObject, WebSocketLike } from '../src/index.js';
 const FIXTURE = JSON.parse(readFileSync(new URL('../../fixtures/files/filesystem.json', import.meta.url), 'utf-8')) as {
   fileObject: Record<string, any>;
   fileEntryPage: Record<string, any>;
+  folderSnapshots: Record<string, any>[];
+  snapshotFile: Record<string, any>;
+  snapshotFileList: Record<string, any>;
   fileEntryLastPage: Record<string, any>;
   resolution: Record<string, any>;
   renameResult: Record<string, any>;
@@ -757,5 +760,69 @@ describe('filesystem mappers', () => {
     expect(fileNameToQuery('name', 'a&b')).toBe('name=a%26b');
     expect(fileNameToQuery('path', new Uint8Array())).toBe('path=');
     expect(() => fileNameToQuery('name', '\uD800')).toThrow(TypeError);
+  });
+});
+
+describe('snapshots as folders and files', () => {
+  const SNAP = '/v1.0/containers/shop/snapshots/nightly-2026-12-23/fs';
+
+  it('lists the snapshots that hold a folder', async () => {
+    const captured: Captured[] = [];
+    const client = restClient(captured, () => json(FIXTURE.folderSnapshots));
+    const found = await client.listFolderSnapshots('shop', 77);
+    expect(captured[0]).toMatchObject({ method: 'GET', path: '/v1.0/containers/shop/fs/objects/77/snapshots' });
+    expect(found.map((s) => [s.snapshotId, s.name, s.path])).toEqual([
+      ['snp_01kd8t3v5n9q', 'nightly-2026-12-23', 'reports/2026'],
+      ['snp_01kd5m7c2r4w', 'before-rename', 'reports/old'],
+    ]);
+    expect(found[0].asOfUtc.toISOString()).toBe('2026-12-23T01:00:00.421Z');
+    expect(found[0].expiresUtc?.toISOString()).toBe('2026-12-30T01:00:00.000Z');
+    expect(found[1].expiresUtc).toBeNull();
+    const stale = restClient([], () => errorResponse('StaleObject'));
+    await expect(stale.listFolderSnapshots('shop', 77)).rejects.toBeInstanceOf(StaleObjectError);
+  });
+
+  it('reads an entry by path, by bytes, and by nodeId', async () => {
+    const captured: Captured[] = [];
+    const client = restClient(captured, () => json(FIXTURE.snapshotFile));
+    const file = await client.readSnapshotFile('shop', 'nightly-2026-12-23', 'reports/2026/latest');
+    expect(file).toMatchObject({ nodeId: FIXTURE.snapshotFile.NodeId, name: 'latest', path: 'reports/2026/latest', kind: 'Symlink', objectId: 4190, expiresUtc: null });
+    expect(file!.attributes).toMatchObject({ symlinkTarget: 'q1.csv', mode: '0777' });
+    await client.readSnapshotFile('shop', 'nightly-2026-12-23');
+    await client.readSnapshotFile('shop', 'nightly-2026-12-23', { nodeId: file!.nodeId });
+    await client.readSnapshotFile('shop', 'nightly-2026-12-23', new Uint8Array([0x61, 0xff]));
+    expect(captured.map((c) => c.path)).toEqual([
+      `${SNAP}/entry?path=reports%2F2026%2Flatest`,
+      `${SNAP}/entry?path=`,
+      `${SNAP}/entry?node=${file!.nodeId}`,
+      `${SNAP}/entry?pathBase64=Yf8%3D`,
+    ]);
+    const missing = restClient([], () => errorResponse('StaleObject'));
+    expect(await missing.readSnapshotFile('shop', 'nightly-2026-12-23', 'gone')).toBeNull();
+  });
+
+  it('lists a folder by page', async () => {
+    const captured: Captured[] = [];
+    const client = restClient(captured, () => json(FIXTURE.snapshotFileList));
+    const page = await client.listSnapshotFiles('shop', 'nightly-2026-12-23', 'reports/2026', { maxResults: 1, continuationToken: 'a b' });
+    expect(captured[0].path).toBe(`${SNAP}/entries?path=reports%2F2026&maxResults=1&continuationToken=a%20b`);
+    expect(page).toMatchObject({ snapshotId: 'snp_01kd8t3v5n9q', path: 'reports/2026', maxResults: 1, continuationToken: 'czpxMS5jc3Y', endOfResults: false });
+    expect(page.objects[0]).toMatchObject({ name: 'q1.csv', objectId: 4182, attributes: { mode: '0640', sizeBytes: 18 } });
+    expect(page.objects[0].expiresUtc?.toISOString()).toBe('2027-01-01T00:00:00.000Z');
+    const file = restClient([], () => errorResponse('NotADirectory'));
+    await expect(file.listSnapshotFiles('shop', 'nightly-2026-12-23', 'a')).rejects.toBeInstanceOf(NotADirectoryError);
+  });
+
+  it('reads bytes by offset', async () => {
+    const captured: Captured[] = [];
+    const client = restClient(captured, () => bytesResponse(new Uint8Array([1, 2, 3]), { 'x-pepperx-eof': 'true' }));
+    const read = await client.readSnapshotFileData('shop', 'nightly-2026-12-23', 'reports/2026/q1.csv', 15, 100);
+    expect(captured[0].path).toBe(`${SNAP}/data?path=reports%2F2026%2Fq1.csv&offset=15&count=100`);
+    expect(read).toMatchObject({ eof: true, offset: 15, etag: null, objectId: 0, changeCounter: null });
+    expect(Array.from(read!.data)).toEqual([1, 2, 3]);
+    const folder = restClient([], () => errorResponse('IsADirectory'));
+    await expect(folder.readSnapshotFileData('shop', 'nightly-2026-12-23', '')).rejects.toBeInstanceOf(IsADirectoryError);
+    const missing = restClient([], () => errorResponse('StaleObject'));
+    expect(await missing.readSnapshotFileData('shop', 'nightly-2026-12-23', 'gone')).toBeNull();
   });
 });

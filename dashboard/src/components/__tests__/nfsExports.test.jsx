@@ -695,6 +695,8 @@ describe('NFS settings', () => {
     expect(document.getElementById('nfs-settings')).not.toBeNull();
     const grace = screen.getByLabelText(/Grace period/);
     expect(grace.closest('.form-field')).toHaveTextContent('Applies now');
+    expect(screen.getByText('Snapshots in .snapshot').closest('.form-field')).toHaveTextContent('Applies now');
+    expect(nfsUpdate({ Nfs: { SnapshotDirectory: true } }, { ...toNfsDraft({ Nfs: { SnapshotDirectory: true } }), SnapshotDirectory: false })).toEqual({ NfsSnapshotDirectory: false });
     expect(screen.getByLabelText(/^Port/).closest('.form-field')).toHaveTextContent('Needs restart');
     expect(screen.getByText('Enforce permission bits').closest('.form-field')).toHaveTextContent('Applies now');
 
