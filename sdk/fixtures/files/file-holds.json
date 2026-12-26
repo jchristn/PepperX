@@ -1,0 +1,700 @@
+{
+  "Description": "Open files and byte-range locks of NFS and SMB clients, and their release. Calls: every SDK method with the REST request and the WebSocket envelope it sends, and the answer: a page with an NFSv3 lock (one range to the end of the file, one that needs 64 bits unsigned), an SMB open with every field set, and an NFSv4 open whose optional fields are null, which the server leaves out; one release; and the release of a client with one item of each outcome. Refusals: releases the server refuses. WardenCalls: the same routes of Warden's management API for one tenant, in Warden's camelCase form; the GET list takes one container.",
+  "Calls": [
+    {
+      "Case": "List",
+      "Name": "EnumerateFileHolds",
+      "Type": "FileHoldQuery",
+      "Request": {
+        "MaxResults": 25,
+        "Skip": 50,
+        "Ordering": "CreatedAscending",
+        "CaseInsensitive": false,
+        "Containers": [
+          "shop",
+          "archive"
+        ],
+        "Kind": "Lock",
+        "Protocol": "Nfs",
+        "ClientId": "nlm:build-07",
+        "NodeId": "nod_mz9k3c4d_a1"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/files/holds/enumerate"
+      },
+      "Websocket": {
+        "Operation": "FileHoldEnumerate"
+      },
+      "Status": 200,
+      "Answer": {
+        "Success": true,
+        "StartUtc": "2026-12-23T12:22:00Z",
+        "EndUtc": "2026-12-23T12:22:00.25Z",
+        "MaxResults": 25,
+        "EndOfResults": true,
+        "TotalRecords": 53,
+        "RecordsRemaining": 0,
+        "Objects": [
+          {
+            "Id": "5b1f0a9c3d7e4f62a8c1b0d9e2f34756",
+            "Kind": "Lock",
+            "Protocol": "Nfs",
+            "ClientProtocol": "nfs3",
+            "ClientId": "nlm:build-07",
+            "ClientName": "build-07",
+            "Container": "shop",
+            "ObjectId": 4182,
+            "Path": "reports/2026/q1.csv",
+            "Owner": "4711",
+            "Access": "None",
+            "Deny": "None",
+            "Ranges": [
+              {
+                "Offset": 0,
+                "Length": 0,
+                "Exclusive": true
+              },
+              {
+                "Offset": 18446744073709551614,
+                "Length": 1,
+                "Exclusive": false
+              }
+            ],
+            "InstanceId": "nod_mz9k3c4d_a1",
+            "NodeId": "nod_mz9k3c4d_a1",
+            "InstanceLive": true,
+            "SinceUtc": "2026-12-23T10:22:00.123456Z",
+            "AgeSeconds": 7200,
+            "Detached": false
+          },
+          {
+            "Id": "c3784ff6389d9880089e75e52f38ff89",
+            "Kind": "Open",
+            "Protocol": "Smb",
+            "ClientProtocol": "smb",
+            "ClientId": "0f8fad5bd9cb469fa16570867728950e",
+            "ClientName": "alice at 10.0.4.17",
+            "Container": "shop",
+            "ObjectId": 4183,
+            "Path": "reports/2026/q2.xlsx",
+            "Owner": "alice",
+            "Access": "Both",
+            "Deny": "Write",
+            "Ranges": [],
+            "InstanceId": "warden-files-1",
+            "NodeId": "nod_mz9k3c4d_b2",
+            "InstanceLive": false,
+            "SinceUtc": "2026-12-23T11:00:00Z",
+            "AgeSeconds": 4920,
+            "LastSeenUtc": "2026-12-23T11:59:30Z",
+            "ExpiresUtc": "2026-12-23T12:01:00Z",
+            "Detached": true
+          },
+          {
+            "Id": "9d2c7be04a514f0f8e6b3a1c5d7f9e02",
+            "Kind": "Open",
+            "Protocol": "Nfs",
+            "ClientProtocol": "nfs4.1",
+            "ClientId": "6701a5d300000001",
+            "Access": "Read",
+            "Deny": "None",
+            "Ranges": [],
+            "InstanceId": "nod_mz9k3c4d_a1",
+            "NodeId": "nod_mz9k3c4d_a1",
+            "InstanceLive": true,
+            "SinceUtc": "2026-12-23T12:21:59Z",
+            "AgeSeconds": 1,
+            "Detached": false
+          }
+        ]
+      }
+    },
+    {
+      "Case": "ReleaseOne",
+      "Name": "ReleaseFileHolds",
+      "Type": "FileHoldReleaseRequest",
+      "Request": {
+        "Id": "5b1f0a9c3d7e4f62a8c1b0d9e2f34756",
+        "Reason": "build-07 was replaced"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/files/holds/release"
+      },
+      "Websocket": {
+        "Operation": "FileHoldRelease"
+      },
+      "Status": 200,
+      "Answer": {
+        "Released": 1,
+        "Pending": 0,
+        "Failed": 0,
+        "Items": [
+          {
+            "Hold": {
+              "Id": "5b1f0a9c3d7e4f62a8c1b0d9e2f34756",
+              "Kind": "Lock",
+              "Protocol": "Nfs",
+              "ClientProtocol": "nfs3",
+              "ClientId": "nlm:build-07",
+              "ClientName": "build-07",
+              "Container": "shop",
+              "ObjectId": 4182,
+              "Path": "reports/2026/q1.csv",
+              "Owner": "4711",
+              "Access": "None",
+              "Deny": "None",
+              "Ranges": [
+                {
+                  "Offset": 0,
+                  "Length": 0,
+                  "Exclusive": true
+                },
+                {
+                  "Offset": 18446744073709551614,
+                  "Length": 1,
+                  "Exclusive": false
+                }
+              ],
+              "InstanceId": "nod_mz9k3c4d_a1",
+              "NodeId": "nod_mz9k3c4d_a1",
+              "InstanceLive": true,
+              "SinceUtc": "2026-12-23T10:22:00.123456Z",
+              "AgeSeconds": 7200,
+              "Detached": false
+            },
+            "Outcome": "Released"
+          }
+        ]
+      }
+    },
+    {
+      "Case": "ReleaseClient",
+      "Name": "ReleaseFileHolds",
+      "Type": "FileHoldReleaseRequest",
+      "Request": {
+        "ClientId": "0f8fad5bd9cb469fa16570867728950e",
+        "Containers": [
+          "shop"
+        ],
+        "Reason": "laptop lost, ticket 1182"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/admin/files/holds/release"
+      },
+      "Websocket": {
+        "Operation": "FileHoldRelease"
+      },
+      "Status": 200,
+      "Answer": {
+        "Released": 1,
+        "Pending": 1,
+        "Failed": 1,
+        "Items": [
+          {
+            "Hold": {
+              "Id": "c3784ff6389d9880089e75e52f38ff89",
+              "Kind": "Open",
+              "Protocol": "Smb",
+              "ClientProtocol": "smb",
+              "ClientId": "0f8fad5bd9cb469fa16570867728950e",
+              "ClientName": "alice at 10.0.4.17",
+              "Container": "shop",
+              "ObjectId": 4183,
+              "Path": "reports/2026/q2.xlsx",
+              "Owner": "alice",
+              "Access": "Both",
+              "Deny": "Write",
+              "Ranges": [],
+              "InstanceId": "warden-files-1",
+              "NodeId": "nod_mz9k3c4d_b2",
+              "InstanceLive": false,
+              "SinceUtc": "2026-12-23T11:00:00Z",
+              "AgeSeconds": 4920,
+              "LastSeenUtc": "2026-12-23T11:59:30Z",
+              "ExpiresUtc": "2026-12-23T12:01:00Z",
+              "Detached": true
+            },
+            "Outcome": "Released"
+          },
+          {
+            "Hold": {
+              "Id": "77aa0c1e5f2b4d3c9e8f7a6b5c4d3e21",
+              "Kind": "Lock",
+              "Protocol": "Smb",
+              "ClientProtocol": "smb",
+              "ClientId": "0f8fad5bd9cb469fa16570867728950e",
+              "ClientName": "alice at 10.0.4.17",
+              "Container": "shop",
+              "ObjectId": 4183,
+              "Path": "reports/2026/q2.xlsx",
+              "Owner": "alice",
+              "Access": "None",
+              "Deny": "None",
+              "Ranges": [
+                {
+                  "Offset": 4096,
+                  "Length": 512,
+                  "Exclusive": true
+                }
+              ],
+              "InstanceId": "nod_mz9k3c4d_a1",
+              "NodeId": "nod_mz9k3c4d_a1",
+              "InstanceLive": true,
+              "SinceUtc": "2026-12-23T10:22:00.123456Z",
+              "AgeSeconds": 7200,
+              "Detached": false
+            },
+            "Outcome": "Pending",
+            "Message": "The server that serves the client has not answered yet."
+          },
+          {
+            "Hold": {
+              "Id": "e0b1c2d3f4a5968778695a4b3c2d1e0f",
+              "Kind": "Open",
+              "Protocol": "Smb",
+              "ClientProtocol": "smb",
+              "ClientId": "0f8fad5bd9cb469fa16570867728950e",
+              "ClientName": "alice at 10.0.4.17",
+              "Container": "shop",
+              "ObjectId": 4190,
+              "Path": "notes.docx",
+              "Owner": "alice",
+              "Access": "Both",
+              "Deny": "Write",
+              "Ranges": [],
+              "InstanceId": "warden-files-1",
+              "NodeId": "nod_mz9k3c4d_b2",
+              "InstanceLive": false,
+              "SinceUtc": "2026-12-23T11:00:00Z",
+              "AgeSeconds": 4920,
+              "LastSeenUtc": "2026-12-23T11:59:30Z",
+              "ExpiresUtc": "2026-12-23T12:01:00Z",
+              "Detached": false
+            },
+            "Outcome": "Failed",
+            "Message": "The server that serves the client did not release it."
+          }
+        ]
+      }
+    }
+  ],
+  "Refusals": [
+    {
+      "Case": "Gone",
+      "Request": {
+        "Id": "5b1f0a9c3d7e4f62a8c1b0d9e2f34756"
+      },
+      "Status": 404,
+      "Error": {
+        "Error": "NotFound",
+        "Message": "No client holds '5b1f0a9c3d7e4f62a8c1b0d9e2f34756' any more.",
+        "StatusCode": 404
+      }
+    },
+    {
+      "Case": "NeitherIdNorClient",
+      "Request": {
+        "Reason": "cleanup"
+      },
+      "Status": 400,
+      "Error": {
+        "Error": "BadRequest",
+        "Message": "Give either Id, for one open or lock, or ClientId, for everything a client holds.",
+        "StatusCode": 400
+      }
+    },
+    {
+      "Case": "ClientWithoutId",
+      "Request": {
+        "ClientId": "00000000000000000000000000000000"
+      },
+      "Status": 400,
+      "Error": {
+        "Error": "BadRequest",
+        "Message": "Every SMB client that sends no client ID has this one. Release by Id.",
+        "StatusCode": 400
+      }
+    }
+  ],
+  "WardenCalls": [
+    {
+      "Case": "List",
+      "Method": "list",
+      "Request": {
+        "maxResults": 25,
+        "skip": 50,
+        "kind": "lock",
+        "protocol": "nfs",
+        "clientId": "nlm:build-07",
+        "nodeId": "nod_mz9k3c4d_a1",
+        "containers": [
+          "shop"
+        ]
+      },
+      "Rest": {
+        "Method": "GET",
+        "Path": "/v1.0/tenants/ten_1/file-protocols/holds",
+        "Query": {
+          "maxResults": "25",
+          "skip": "50",
+          "kind": "lock",
+          "protocol": "nfs",
+          "clientId": "nlm:build-07",
+          "nodeId": "nod_mz9k3c4d_a1",
+          "container": "shop"
+        }
+      },
+      "Status": 200,
+      "Answer": {
+        "success": true,
+        "startUtc": "2026-12-23T12:22:00Z",
+        "endUtc": "2026-12-23T12:22:00.25Z",
+        "maxResults": 25,
+        "endOfResults": true,
+        "totalRecords": 53,
+        "recordsRemaining": 0,
+        "objects": [
+          {
+            "id": "5b1f0a9c3d7e4f62a8c1b0d9e2f34756",
+            "kind": "lock",
+            "protocol": "nfs",
+            "clientProtocol": "nfs3",
+            "clientId": "nlm:build-07",
+            "clientName": "build-07",
+            "container": "shop",
+            "objectId": 4182,
+            "path": "reports/2026/q1.csv",
+            "owner": "4711",
+            "access": "none",
+            "deny": "none",
+            "ranges": [
+              {
+                "offset": 0,
+                "length": 0,
+                "exclusive": true
+              },
+              {
+                "offset": 18446744073709551614,
+                "length": 1,
+                "exclusive": false
+              }
+            ],
+            "instanceId": "nod_mz9k3c4d_a1",
+            "nodeId": "nod_mz9k3c4d_a1",
+            "instanceLive": true,
+            "sinceUtc": "2026-12-23T10:22:00.123456Z",
+            "ageSeconds": 7200,
+            "detached": false
+          },
+          {
+            "id": "c3784ff6389d9880089e75e52f38ff89",
+            "kind": "open",
+            "protocol": "smb",
+            "clientProtocol": "smb",
+            "clientId": "0f8fad5bd9cb469fa16570867728950e",
+            "clientName": "alice at 10.0.4.17",
+            "container": "shop",
+            "objectId": 4183,
+            "path": "reports/2026/q2.xlsx",
+            "owner": "alice",
+            "access": "both",
+            "deny": "write",
+            "ranges": [],
+            "instanceId": "warden-files-1",
+            "nodeId": "nod_mz9k3c4d_b2",
+            "instanceLive": false,
+            "sinceUtc": "2026-12-23T11:00:00Z",
+            "ageSeconds": 4920,
+            "lastSeenUtc": "2026-12-23T11:59:30Z",
+            "expiresUtc": "2026-12-23T12:01:00Z",
+            "detached": true
+          },
+          {
+            "id": "9d2c7be04a514f0f8e6b3a1c5d7f9e02",
+            "kind": "open",
+            "protocol": "nfs",
+            "clientProtocol": "nfs4.1",
+            "clientId": "6701a5d300000001",
+            "access": "read",
+            "deny": "none",
+            "ranges": [],
+            "instanceId": "nod_mz9k3c4d_a1",
+            "nodeId": "nod_mz9k3c4d_a1",
+            "instanceLive": true,
+            "sinceUtc": "2026-12-23T12:21:59Z",
+            "ageSeconds": 1,
+            "detached": false
+          }
+        ]
+      }
+    },
+    {
+      "Case": "Enumerate",
+      "Method": "enumerate",
+      "Request": {
+        "maxResults": 25,
+        "skip": 50,
+        "kind": "lock",
+        "protocol": "nfs",
+        "clientId": "nlm:build-07",
+        "nodeId": "nod_mz9k3c4d_a1",
+        "containers": [
+          "shop",
+          "archive"
+        ]
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/tenants/ten_1/file-protocols/holds/enumerate"
+      },
+      "Status": 200,
+      "Answer": {
+        "success": true,
+        "startUtc": "2026-12-23T12:22:00Z",
+        "endUtc": "2026-12-23T12:22:00.25Z",
+        "maxResults": 25,
+        "endOfResults": true,
+        "totalRecords": 53,
+        "recordsRemaining": 0,
+        "objects": [
+          {
+            "id": "5b1f0a9c3d7e4f62a8c1b0d9e2f34756",
+            "kind": "lock",
+            "protocol": "nfs",
+            "clientProtocol": "nfs3",
+            "clientId": "nlm:build-07",
+            "clientName": "build-07",
+            "container": "shop",
+            "objectId": 4182,
+            "path": "reports/2026/q1.csv",
+            "owner": "4711",
+            "access": "none",
+            "deny": "none",
+            "ranges": [
+              {
+                "offset": 0,
+                "length": 0,
+                "exclusive": true
+              },
+              {
+                "offset": 18446744073709551614,
+                "length": 1,
+                "exclusive": false
+              }
+            ],
+            "instanceId": "nod_mz9k3c4d_a1",
+            "nodeId": "nod_mz9k3c4d_a1",
+            "instanceLive": true,
+            "sinceUtc": "2026-12-23T10:22:00.123456Z",
+            "ageSeconds": 7200,
+            "detached": false
+          },
+          {
+            "id": "c3784ff6389d9880089e75e52f38ff89",
+            "kind": "open",
+            "protocol": "smb",
+            "clientProtocol": "smb",
+            "clientId": "0f8fad5bd9cb469fa16570867728950e",
+            "clientName": "alice at 10.0.4.17",
+            "container": "shop",
+            "objectId": 4183,
+            "path": "reports/2026/q2.xlsx",
+            "owner": "alice",
+            "access": "both",
+            "deny": "write",
+            "ranges": [],
+            "instanceId": "warden-files-1",
+            "nodeId": "nod_mz9k3c4d_b2",
+            "instanceLive": false,
+            "sinceUtc": "2026-12-23T11:00:00Z",
+            "ageSeconds": 4920,
+            "lastSeenUtc": "2026-12-23T11:59:30Z",
+            "expiresUtc": "2026-12-23T12:01:00Z",
+            "detached": true
+          },
+          {
+            "id": "9d2c7be04a514f0f8e6b3a1c5d7f9e02",
+            "kind": "open",
+            "protocol": "nfs",
+            "clientProtocol": "nfs4.1",
+            "clientId": "6701a5d300000001",
+            "access": "read",
+            "deny": "none",
+            "ranges": [],
+            "instanceId": "nod_mz9k3c4d_a1",
+            "nodeId": "nod_mz9k3c4d_a1",
+            "instanceLive": true,
+            "sinceUtc": "2026-12-23T12:21:59Z",
+            "ageSeconds": 1,
+            "detached": false
+          }
+        ]
+      }
+    },
+    {
+      "Case": "ReleaseOne",
+      "Method": "release",
+      "Request": {
+        "id": "5b1f0a9c3d7e4f62a8c1b0d9e2f34756",
+        "reason": "build-07 was replaced"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/tenants/ten_1/file-protocols/holds/release"
+      },
+      "Status": 200,
+      "Answer": {
+        "released": 1,
+        "pending": 0,
+        "failed": 0,
+        "items": [
+          {
+            "hold": {
+              "id": "5b1f0a9c3d7e4f62a8c1b0d9e2f34756",
+              "kind": "lock",
+              "protocol": "nfs",
+              "clientProtocol": "nfs3",
+              "clientId": "nlm:build-07",
+              "clientName": "build-07",
+              "container": "shop",
+              "objectId": 4182,
+              "path": "reports/2026/q1.csv",
+              "owner": "4711",
+              "access": "none",
+              "deny": "none",
+              "ranges": [
+                {
+                  "offset": 0,
+                  "length": 0,
+                  "exclusive": true
+                },
+                {
+                  "offset": 18446744073709551614,
+                  "length": 1,
+                  "exclusive": false
+                }
+              ],
+              "instanceId": "nod_mz9k3c4d_a1",
+              "nodeId": "nod_mz9k3c4d_a1",
+              "instanceLive": true,
+              "sinceUtc": "2026-12-23T10:22:00.123456Z",
+              "ageSeconds": 7200,
+              "detached": false
+            },
+            "outcome": "released"
+          }
+        ]
+      }
+    },
+    {
+      "Case": "ReleaseClient",
+      "Method": "release",
+      "Request": {
+        "clientId": "0f8fad5bd9cb469fa16570867728950e",
+        "containers": [
+          "shop"
+        ],
+        "reason": "laptop lost, ticket 1182"
+      },
+      "Rest": {
+        "Method": "POST",
+        "Path": "/v1.0/tenants/ten_1/file-protocols/holds/release"
+      },
+      "Status": 200,
+      "Answer": {
+        "released": 1,
+        "pending": 1,
+        "failed": 1,
+        "items": [
+          {
+            "hold": {
+              "id": "c3784ff6389d9880089e75e52f38ff89",
+              "kind": "open",
+              "protocol": "smb",
+              "clientProtocol": "smb",
+              "clientId": "0f8fad5bd9cb469fa16570867728950e",
+              "clientName": "alice at 10.0.4.17",
+              "container": "shop",
+              "objectId": 4183,
+              "path": "reports/2026/q2.xlsx",
+              "owner": "alice",
+              "access": "both",
+              "deny": "write",
+              "ranges": [],
+              "instanceId": "warden-files-1",
+              "nodeId": "nod_mz9k3c4d_b2",
+              "instanceLive": false,
+              "sinceUtc": "2026-12-23T11:00:00Z",
+              "ageSeconds": 4920,
+              "lastSeenUtc": "2026-12-23T11:59:30Z",
+              "expiresUtc": "2026-12-23T12:01:00Z",
+              "detached": true
+            },
+            "outcome": "released"
+          },
+          {
+            "hold": {
+              "id": "77aa0c1e5f2b4d3c9e8f7a6b5c4d3e21",
+              "kind": "lock",
+              "protocol": "smb",
+              "clientProtocol": "smb",
+              "clientId": "0f8fad5bd9cb469fa16570867728950e",
+              "clientName": "alice at 10.0.4.17",
+              "container": "shop",
+              "objectId": 4183,
+              "path": "reports/2026/q2.xlsx",
+              "owner": "alice",
+              "access": "none",
+              "deny": "none",
+              "ranges": [
+                {
+                  "offset": 4096,
+                  "length": 512,
+                  "exclusive": true
+                }
+              ],
+              "instanceId": "nod_mz9k3c4d_a1",
+              "nodeId": "nod_mz9k3c4d_a1",
+              "instanceLive": true,
+              "sinceUtc": "2026-12-23T10:22:00.123456Z",
+              "ageSeconds": 7200,
+              "detached": false
+            },
+            "outcome": "pending",
+            "message": "The server that serves the client has not answered yet."
+          },
+          {
+            "hold": {
+              "id": "e0b1c2d3f4a5968778695a4b3c2d1e0f",
+              "kind": "open",
+              "protocol": "smb",
+              "clientProtocol": "smb",
+              "clientId": "0f8fad5bd9cb469fa16570867728950e",
+              "clientName": "alice at 10.0.4.17",
+              "container": "shop",
+              "objectId": 4190,
+              "path": "notes.docx",
+              "owner": "alice",
+              "access": "both",
+              "deny": "write",
+              "ranges": [],
+              "instanceId": "warden-files-1",
+              "nodeId": "nod_mz9k3c4d_b2",
+              "instanceLive": false,
+              "sinceUtc": "2026-12-23T11:00:00Z",
+              "ageSeconds": 4920,
+              "lastSeenUtc": "2026-12-23T11:59:30Z",
+              "expiresUtc": "2026-12-23T12:01:00Z",
+              "detached": false
+            },
+            "outcome": "failed",
+            "message": "The server that serves the client did not release it."
+          }
+        ]
+      }
+    }
+  ]
+}

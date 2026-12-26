@@ -19,6 +19,12 @@ namespace PepperX.Sdk.Warden
         /// </summary>
         public string Path { get; }
 
+        /// <summary>
+        /// The files that NFS and SMB clients have open in the tenant's containers and the byte ranges they have locked, with
+        /// their release.
+        /// </summary>
+        public WardenFileHoldCollection Holds { get; }
+
         #endregion
 
         #region Private-Members
@@ -33,6 +39,7 @@ namespace PepperX.Sdk.Warden
         {
             _Transport = transport ?? throw new ArgumentNullException(nameof(transport));
             Path = tenantPath + "/file-protocols";
+            Holds = new WardenFileHoldCollection(transport, Path + "/holds");
         }
 
         #endregion

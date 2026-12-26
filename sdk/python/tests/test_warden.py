@@ -901,6 +901,7 @@ def test_fp9_enum_members() -> None:
     assert WardenAuthScheme("Kerberos") == WardenAuthScheme.KERBEROS
     names = [
         "fileProtocolsUpdated",
+        "fileHoldsReleased",
         "clientCertificateRegistered",
         "clientCertificateUpdated",
         "clientCertificateRemoved",

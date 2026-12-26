@@ -7,6 +7,8 @@
  * but any other string is accepted so a newer server never breaks parsing.
  */
 
+import type { FileStateRange } from './file-holds.js';
+
 // ------------------------------------------------------------------------------------- enumerations
 
 /** Sort order of an enumeration. */
@@ -176,6 +178,7 @@ export type WardenAuditEventType =
   | 'protectionPolicyPublished'
   | 'storageNodeStateChanged'
   | 'fileProtocolsUpdated'
+  | 'fileHoldsReleased'
   | 'clientCertificateRegistered'
   | 'clientCertificateUpdated'
   | 'clientCertificateRemoved'
@@ -773,6 +776,127 @@ export type WardenSmbTenantSettingsRequest = Partial<WardenSmbTenantSettings>;
 export interface WardenTenantFileProtocolsRequest {
   nfs?: WardenNfsTenantSettingsRequest;
   smb?: WardenSmbTenantSettingsRequest;
+}
+
+/** What an NFS or SMB client holds: a file it has open, or the byte ranges one lock owner of it has locked in one file. */
+export type WardenFileHoldKind = 'open' | 'lock' | (string & {});
+
+/** File protocol that an open file or a lock belongs to. */
+export type WardenFileStateProtocol = 'nfs' | 'smb' | (string & {});
+
+/** What an open does with a file, or does not let others do with it. */
+export type WardenFileShareMode = 'none' | 'read' | 'write' | 'both' | (string & {});
+
+/**
+ * What became of an open file or lock an administrator released: gone, still to be done by the server that serves the
+ * client (which has the order), or still held.
+ */
+export type WardenFileHoldReleaseOutcome = 'released' | 'pending' | 'failed' | (string & {});
+
+/**
+ * An open file, or the locks of one lock owner in one file, that an NFS or SMB client holds in a tenant's container.
+ * Warden leaves out a field that is null.
+ */
+export interface WardenFileHold {
+  /** Identifier, to release it with. It stays the same while the client holds the file. */
+  id: string;
+  kind: WardenFileHoldKind;
+  protocol: WardenFileStateProtocol;
+  /** `nfs3`, `nfs4.0`, `nfs4.1`, `smb`, or the name a client of the state routes gave. */
+  clientProtocol: string;
+  /**
+   * The client, to release everything it holds with. SMB clients before SMB 2.1 send none and share the ID of 32
+   * zeros, which cannot be released by client.
+   */
+  clientId: string;
+  /** Host name, address, or account, as far as the server knows it. */
+  clientName?: string | null;
+  /** Container, by its name in the tenant. */
+  container?: string | null;
+  /** The file's object ID; null for a file in a snapshot. */
+  objectId?: number | null;
+  /** The file's current path. */
+  path?: string | null;
+  /** The lock owner, or the user who opened the file. */
+  owner?: string | null;
+  /** What an open may do; `none` for a lock. */
+  access: WardenFileShareMode;
+  /** What an open keeps others from doing; `none` for a lock. */
+  deny: WardenFileShareMode;
+  /** The locked ranges; empty for an open. */
+  ranges: FileStateRange[];
+  /** The server that serves the client: a node, or a Warden. */
+  instanceId: string;
+  /** The node that recorded it. */
+  nodeId: string;
+  /** Whether that server still reports. */
+  instanceLive: boolean;
+  /** When the client took it. */
+  sinceUtc: Date;
+  /** How long ago that was, in seconds. */
+  ageSeconds: number;
+  /** When the client last renewed, where the protocol does that. */
+  lastSeenUtc?: Date | null;
+  /** When it goes away unless the client renews. */
+  expiresUtc?: Date | null;
+  /** The client lost its connection and may still come back for the file. */
+  detached: boolean;
+}
+
+/** Filters and paging for `GET .../file-protocols/holds`, which lists the oldest first. */
+export interface WardenFileHoldListQuery {
+  maxResults?: number;
+  skip?: number;
+  continuationToken?: string;
+  /** Only opens, or only locks. */
+  kind?: WardenFileHoldKind;
+  /** Only this protocol. */
+  protocol?: WardenFileStateProtocol;
+  /** Only what this client holds. */
+  clientId?: string;
+  /** Only what this node recorded. */
+  nodeId?: string;
+  /** Only files in this container of the tenant. */
+  container?: string;
+}
+
+/** Filters and paging for `POST .../file-protocols/holds/enumerate`, which lists the oldest first. */
+export interface WardenFileHoldQuery extends Omit<WardenFileHoldListQuery, 'container'> {
+  /** Only files in these containers of the tenant. */
+  containers?: string[];
+}
+
+/**
+ * Release one open file or lock (`id`), or everything a client holds in the tenant's containers (`clientId`). Exactly
+ * one of the two. Meant for a client that is known to be gone: nothing checks that it is. A client that is still there
+ * loses its lock or open file without being asked.
+ */
+export interface WardenFileHoldReleaseRequest {
+  /** The `id` of the open or lock to release. */
+  id?: string;
+  /** The `clientId` of the client whose opens and locks to release. The ID of 32 zeros is refused (400). */
+  clientId?: string;
+  /** Only in these containers of the tenant; left out, in all of the tenant's. An empty list is sent as it is. */
+  containers?: string[];
+  /** Why, for the log; up to 256 characters. */
+  reason?: string;
+}
+
+/** What became of one open file or lock. */
+export interface WardenFileHoldReleaseItem {
+  /** The open or lock, as it was before the release. */
+  hold: WardenFileHold;
+  outcome: WardenFileHoldReleaseOutcome;
+  /** Why it is pending or failed. */
+  message?: string | null;
+}
+
+/** The answer to a release: how many opens and locks were released, are pending, or failed, and each of them. */
+export interface WardenFileHoldReleaseResult {
+  released: number;
+  pending: number;
+  failed: number;
+  items: WardenFileHoldReleaseItem[];
 }
 
 /** A TLS client certificate registered on a credential, for NFS over RPC-with-TLS. */

@@ -323,6 +323,12 @@ namespace PepperX.Sdk.Warden
         FileProtocolsUpdated,
 
         /// <summary>
+        /// An administrator released open files or locks of NFS or SMB clients in the tenant's containers. The record's
+        /// resource is the tenant.
+        /// </summary>
+        FileHoldsReleased,
+
+        /// <summary>
         /// A TLS client certificate was registered on a credential. The record's resource is the credential.
         /// </summary>
         ClientCertificateRegistered,

@@ -1014,6 +1014,34 @@ the share ID or account name in `Key`.
 and `smb_max_connections` (at the next start) and `smb_allow_guest`, `smb_previous_versions`, `smb_guest_uid`, `smb_guest_gid`,
 `smb_max_credits`, and `smb_min_account_password_length` (live).
 
+## Open files and locks
+
+The files that NFS and SMB clients have open and the byte ranges they have locked (`/v1.0/admin/files/holds`), on every
+controller and on Warden's file servers. Release what a client left behind when it is gone for good: nothing checks that
+it is, and a client that is still there loses its lock or open file without being asked.
+
+```python
+from pepperx import FileHoldKind, FileHoldQuery, FileHoldReleaseRequest
+
+for hold in client.iterate_file_holds(FileHoldQuery(kind=FileHoldKind.LOCK, containers=["shop"])):
+    print(hold.path, "locked by", hold.client_name, "since", hold.since_utc, hold.id)
+
+result = client.release_file_holds(FileHoldReleaseRequest(id=hold_id, reason="build-07 was replaced"))
+for item in result.items:
+    print(item.hold.path, item.outcome, item.message)
+
+client.release_file_holds(FileHoldReleaseRequest(client_id=client_id))   # everything it holds; containers= limits it
+```
+
+| Method | Purpose |
+|---|---|
+| `enumerate_file_holds`, `iterate_file_holds` | One page, or all; `FileHoldQuery(kind=, protocol=, client_id=, node_id=, containers=)`, the oldest first |
+| `release_file_holds(request)` | A `FileHoldReleaseResult`; exactly one of `id` and `client_id`; raises `PepperXError` on 404 |
+
+A release takes up to about 10 seconds when another controller or a Warden serves the client. An item that is still
+`PENDING` then is released by that server when it can. `AsyncPepperXClient` and `AsyncPepperXWebsocketClient` have the same
+methods; over WebSockets they are the `FileHoldEnumerate` and `FileHoldRelease` operations.
+
 ## Server mode and memory
 
 A controller runs in Durable mode (PostgreSQL and storage nodes) or Memory mode (process memory only; data
@@ -1419,6 +1447,20 @@ acme.users.remove_smb_password(user.id)
 
 The SMB password is never returned; `smb_password_set_utc` on the user says when it was set. Changing or removing it ends
 the SMB sessions made with it. `WardenFilesSettings.allowed_smb_methods` limits what tenants may turn on.
+
+### Open files and locks through Warden
+
+`acme.file_protocols.holds` lists and releases what NFS and SMB clients hold in the tenant's containers, by their names in
+the tenant. It needs Admin on Tenant. `release` is meant for a client that is known to be gone, as
+[above](#open-files-and-locks), and is audited as `WardenAuditEventType.FILE_HOLDS_RELEASED`.
+
+```python
+from pepperx import WardenFileHoldQuery, WardenFileHoldReleaseRequest
+
+for hold in acme.file_protocols.holds.all(WardenFileHoldQuery(protocol="smb")):
+    print(hold.container, hold.path, hold.client_name)
+acme.file_protocols.holds.release(WardenFileHoldReleaseRequest(client_id=client_id, reason="laptop lost"))
+```
 
 The client also covers `audit` (`delete_matching`, `prune`), `request_history` (`summary`,
 `delete_matching`), `container_findings`, `get_settings`, `update_settings`, `restart`, and the

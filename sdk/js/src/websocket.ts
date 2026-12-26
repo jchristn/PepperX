@@ -80,7 +80,7 @@ import {
   toWriteResult,
   updateMetadataToWire,
 } from './mappers.js';
-import { PepperXSmbClient } from './smb.js';
+import { PepperXFileHoldClient } from './file-holds.js';
 import type { StorageRequest } from './storage.js';
 import type {
   Backup,
@@ -213,7 +213,7 @@ function isEnvelopeLike(value: unknown): value is ValueEnvelope {
 /**
  * Typed client for the PepperX WebSocket surface. Call {@link connect} before issuing operations.
  */
-export class PepperXWebsocketClient extends PepperXSmbClient {
+export class PepperXWebsocketClient extends PepperXFileHoldClient {
   /** WebSocket URL of the target node. */
   readonly url: string;
 

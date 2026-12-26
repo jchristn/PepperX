@@ -1091,6 +1091,34 @@ The WebSocket client has the same methods over the `SmbShareList`, `SmbShareCrea
 `SmbPort`, `SmbMinDialect`, `SmbMaxDialect`, `SmbServerName`, and `SmbMaxConnections` (at the next start) and `SmbAllowGuest`, `SmbPreviousVersions`,
 `SmbGuestUid`, `SmbGuestGid`, `SmbMaxCredits`, and `SmbMinAccountPasswordLength` (live).
 
+## Open files and locks
+
+The files that NFS and SMB clients have open and the byte ranges they have locked (`/v1.0/admin/files/holds`), on every
+controller and on Warden's file servers. Release what a client left behind when it is gone for good: nothing checks that it
+is, and a client that is still there loses its lock or open file without being asked.
+
+```csharp
+await foreach (FileHold hold in client.AllFileHoldsAsync(new FileHoldQuery { Kind = FileHoldKindEnum.Lock, Containers = new List<string> { "shop" } }))
+{
+    Console.WriteLine(hold.Path + " locked by " + hold.ClientName + " since " + hold.SinceUtc + ", id " + hold.Id);
+}
+
+FileHoldReleaseResult result = await client.ReleaseFileHoldsAsync(new FileHoldReleaseRequest { Id = holdId, Reason = "build-07 was replaced" });
+foreach (FileHoldReleaseItem item in result.Items) Console.WriteLine(item.Hold.Path + ": " + item.Outcome + " " + item.Message);
+
+// Everything one client holds; Containers limits it.
+await client.ReleaseFileHoldsAsync(new FileHoldReleaseRequest { ClientId = clientId });
+```
+
+| Method | Route |
+|---|---|
+| `EnumerateFileHoldsAsync(FileHoldQuery?)`, `AllFileHoldsAsync` | `POST /v1.0/admin/files/holds/enumerate`; filters `Kind`, `Protocol`, `ClientId`, `NodeId`, `Containers`; the oldest first |
+| `ReleaseFileHoldsAsync(FileHoldReleaseRequest)` | `POST /v1.0/admin/files/holds/release`; exactly one of `Id` and `ClientId`; throws on 404 |
+
+A release takes up to about 10 seconds when another controller or a Warden serves the client. An item that is still
+`Pending` then is released by that server when it can. The WebSocket client has the same methods over the `FileHoldEnumerate`
+and `FileHoldRelease` operations.
+
 ## Server mode and memory
 
 A controller runs in Durable mode (PostgreSQL and disk) or Memory mode (RAM only, nothing survives a
@@ -1428,6 +1456,17 @@ await acme.Users.RemoveSmbPasswordAsync(user.Id);
 The SMB password is never returned; `WardenUser.SmbPasswordSetUtc` says when it was set. Changing or removing it ends the SMB
 sessions made with it. `WardenFilesSettings.AllowedSmbMethods` limits what tenants may turn on.
 
+### Open files and locks through Warden
+
+`acme.FileProtocols.Holds` lists and releases what NFS and SMB clients hold in the tenant's containers, by their names in the
+tenant. It needs Admin on Tenant. `ReleaseAsync` is meant for a client that is known to be gone, as
+[above](#open-files-and-locks), and is audited as `WardenAuditEventTypeEnum.FileHoldsReleased`.
+
+```csharp
+await foreach (FileHold hold in acme.FileProtocols.Holds.AllAsync(new WardenFileHoldQuery { Protocol = FileStateProtocolEnum.Smb })) Console.WriteLine(hold.Path);
+FileHoldReleaseResult released = await acme.FileProtocols.Holds.ReleaseAsync(new FileHoldReleaseRequest { ClientId = clientId, Reason = "laptop lost" });
+```
+
 ### Credentials
 
 Creating or rotating a credential returns its secret key once; afterwards only `SecretKeyLast4` is
@@ -1582,7 +1621,8 @@ settings, from the shared fixtures) needs no controller; `SdkObjectAttributesLiv
 case only with `PEPPERX_VERSIONING=1`. `SdkS3Live` runs the S3 example against `PEPPERX_S3_URL` and skips when
 nothing answers there. The `SdkSnapshotUnit` suite (snapshots and clones, from the shared fixture) needs no controller; `SdkSnapshot`
 runs against the controller. The `SdkNfsExportsUnit` and `SdkNfsSettingsUnit` suites (NFS exports and settings, from the shared fixtures) need no controller;
-`SdkNfsExports` runs against a bare controller (it skips through Warden). The `SdkStorageUnit` suite (storage
+`SdkNfsExports` runs against a bare controller (it skips through Warden). The `SdkFileHoldsUnit` suite (open files and locks, from the
+shared fixture) needs no controller; `SdkFileHolds` runs against a bare one, and opens its file through the internal state routes. The `SdkStorageUnit` suite (storage
 administration, from the shared fixture) needs no controller; `SdkStorage` runs against the controller, and its drain case runs only when `PEPPERX_STORAGE_CLUSTER=1` is set, against a Durable controller with at least four
 storage nodes whose data may be lost. `SdkClusterSettingsUnit` (settings for the whole cluster, from the shared fixture) needs
 no controller; `SdkClusterSettings` needs a Durable one, and releases what it sets. Run the live suites once

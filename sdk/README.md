@@ -113,7 +113,8 @@ For NFS through Warden, the management clients also read and update a tenant's f
 (`/v1.0/tenants/{tenantGuid}/file-protocols`), manage TLS client certificates on credentials, Kerberos realms with
 their keytabs (given as bytes, sent base64) and principal mappings, carry `posixUid` and `posixGid` on users and
 credentials, and type the `files` and `dataPlane.nfs` settings sections. For SMB through Warden they set the tenant's SMB
-settings, set and remove users' SMB passwords, and type `dataPlane.smb`.
+settings, set and remove users' SMB passwords, and type `dataPlane.smb`. For both they list and release the open files and
+locks of a tenant (see [Open files and locks](#open-files-and-locks)).
 
 ## Analytics
 
@@ -314,6 +315,31 @@ Every SDK manages the controller's SMB shares and SMB accounts over REST and Web
 
 The offline tests in each SDK share [`fixtures/files/smb.json`](fixtures/files/smb.json): every call with its REST
 request, its WebSocket message, and a record of each type.
+
+### Open files and locks
+
+Every SDK lists the files that NFS and SMB clients have open and the byte ranges they have locked, on every controller
+and on Warden's file servers, and releases them.
+
+| Capability | C# | Python | JavaScript |
+|---|---|---|---|
+| List, the oldest first | `EnumerateFileHoldsAsync`, `AllFileHoldsAsync` | `enumerate_file_holds`, `iterate_file_holds` | `enumerateFileHolds`, `allFileHolds` |
+| Release one, or all of a client | `ReleaseFileHoldsAsync` | `release_file_holds` | `releaseFileHolds` |
+| Through Warden, for one tenant | `Tenant(id).FileProtocols.Holds`: `ListAsync`, `EnumerateAsync`, `AllAsync`, `ReleaseAsync` | `tenant(id).file_protocols.holds`: `list`, `enumerate`, `all`, `release` | `tenant(id).fileProtocols.holds`: `list`, `enumerate`, `all`, `release` |
+
+- **Releasing is for a client that is known to be gone.** Nothing checks that it is. A client that is still there loses
+  its lock or open file without being asked, and another client may change the file.
+- A release names exactly one of `Id` (one open or lock) and `ClientId` (everything the client holds), and takes
+  `Containers` and a `Reason` of up to 256 characters. An open takes its locks along. The client ID of 32 zeros, which SMB
+  clients before SMB 2.1 share, is refused (400).
+- The call takes up to about 10 seconds when another controller or a Warden serves the client. Each item of the answer is
+  `Released`, `Pending` (that server has not answered yet, and does it when it can), or `Failed`.
+- A release that finds nothing throws a 404: the client let go, or somebody released it before.
+- Filter the list by kind, protocol, client, node, and containers. The other fields of the general enumeration query
+  (prefix, ordering, creation time) have no effect on it.
+- Over WebSocket the operations are `FileHoldEnumerate` and `FileHoldRelease`, with the REST body in `Body`.
+
+The offline tests share [`fixtures/files/file-holds.json`](fixtures/files/file-holds.json).
 
 ## Running the SDK tests
 

@@ -339,6 +339,12 @@ namespace PepperX.Sdk.Models
         SmbAccountDelete,
 
         /// <summary>Set or generate the password of SMB account <c>Key</c> (its name); the body is <c>{ Password }</c> or <c>{ Generate: true }</c>.</summary>
-        SmbAccountSetPassword
+        SmbAccountSetPassword,
+
+        /// <summary>List the open files and locks of NFS and SMB clients; the body is the query.</summary>
+        FileHoldEnumerate,
+
+        /// <summary>Release an open file or lock, or everything a client holds; the body is the release request.</summary>
+        FileHoldRelease
     }
 }

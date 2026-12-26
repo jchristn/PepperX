@@ -473,6 +473,27 @@ export type {
   SmbShareRequest,
 } from './smb.js';
 
+// Open files and locks of NFS and SMB clients
+export {
+  PepperXFileHoldClient,
+  fileHoldQueryToWire,
+  fileHoldReleaseRequestToWire,
+  toFileHold,
+  toFileHoldReleaseResult,
+} from './file-holds.js';
+export type {
+  FileHold,
+  FileHoldKind,
+  FileHoldQuery,
+  FileHoldReleaseItem,
+  FileHoldReleaseOutcome,
+  FileHoldReleaseRequest,
+  FileHoldReleaseResult,
+  FileShareMode,
+  FileStateProtocol,
+  FileStateRange,
+} from './file-holds.js';
+
 // Analytics (M25)
 export {
   analyticsParams,
@@ -547,6 +568,7 @@ export {
   WardenProtectionPolicyCollection,
   WardenManagementClient,
   WardenClientCertificateCollection,
+  WardenFileHoldCollection,
   WardenFileProtocols,
   WardenKerberosPrincipalMapCollection,
   WardenKerberosRealmCollection,
@@ -582,9 +604,19 @@ export type {
   WardenClientCertificate,
   WardenClientCertificateRequest,
   WardenFileAuthMode,
+  WardenFileHold,
+  WardenFileHoldKind,
+  WardenFileHoldListQuery,
+  WardenFileHoldQuery,
+  WardenFileHoldReleaseItem,
+  WardenFileHoldReleaseOutcome,
+  WardenFileHoldReleaseRequest,
+  WardenFileHoldReleaseResult,
   WardenFileProtocolLimits,
   WardenFilesSettings,
   WardenFilesSettingsUpdate,
+  WardenFileShareMode,
+  WardenFileStateProtocol,
   WardenKerberosFlavor,
   WardenKerberosKeytabEntry,
   WardenKerberosPrincipalMap,
