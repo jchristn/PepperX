@@ -18,6 +18,7 @@ locks.
 - [Users, squash, and mode bits](#users-squash-and-mode-bits)
 - [Data and COMMIT](#data-and-commit)
 - [Locks, opens, and grace](#locks-opens-and-grace)
+- [Delegations](#delegations)
 - [Snapshots](#snapshots)
 - [Filehandles](#filehandles)
 - [TLS](#tls)
@@ -220,6 +221,45 @@ administrator releases the locks. There is no time limit, because a server canno
 
 What clients see and how it works: [REST_API.md](REST_API.md#open-files-and-locks).
 
+## Delegations
+
+A read delegation lets an NFSv4 client read and reopen a file from its own cache without asking the node. A client gets one when it opens a
+file to read and nobody, on any node and over any protocol, has the file open to write, denies others to read it, caches writes to it
+(an SMB lease or oplock), or holds an exclusive lock on it. There is nothing to turn on. NFSv3 has no delegations.
+
+The node must be able to call the client back, and checks that before it gives out the first one:
+
+- **v4.1 and v4.2** use the connection the client made, so NAT and load balancers do not matter.
+- **v4.0** has the node connect to the address the client names. Behind NAT, a firewall, or a load balancer that address often leads nowhere. The
+  client then gets no delegations and works as without them.
+
+### What takes a delegation back
+
+Before one of these is answered, the client is asked to return its delegation, whichever node it is connected to:
+
+- a write, truncation, delete, or rename of the file, or a change of its attributes or metadata, over NFS, SMB, S3, REST, RESP (`MULTI` and scripts
+  included), WebSockets, MCP, or the filesystem API; a restore or rollback. A renamed or removed folder counts for every file in it;
+- an open to write or one that denies reads, and an exclusive lock, over NFS, SMB, or the filesystem API;
+- a change or removal of the export, in the background.
+
+Reads take nothing back. The change waits for `Files.RecallTimeoutSeconds` (15) at most. After that the node revokes the delegation, logs
+`Revoked delegation on object ...`, and goes on. So once a change is answered, no client that follows the protocol reads the old data from its cache.
+
+- **An unresponsive client.** One that is alive and does not answer may show old data until its own node ends the delegation too, one client lease
+  after the recall: `Files.LockLeaseSeconds` (90) for v4.1 and v4.2, 300 seconds for v4.0. A client that is cut off stops trusting its delegations when its
+  lease ends.
+- **Two NFSv4 clients of one node.** An open to write is answered `NFS4ERR_DELAY`, and the client tries again, until the delegation is back.
+  If its holder does not answer, that lasts until the holder's lease ends, not `Files.RecallTimeoutSeconds`.
+- **Expiry.** A file that expires is gone before its client can answer, so the client is told and nothing waits.
+- **UNSTABLE writes** take back the delegations of the writer's own node at once, and those of other nodes when they are committed, which is when
+  others can see them.
+- **A node that dies** takes its delegations with it when its lease ends. A client that reclaims its open on another node returns the
+  delegation that came with it, because the file may have changed meanwhile.
+- **A new export** gives out none in its first 2 seconds, until every node has learned of it (Durable mode).
+- **What it costs.** A write to a container without an export or share sends nothing more to the database. In a container with either, or both,
+  it sends two more statements.
+- **Rolling upgrades.** A node of an earlier version takes nothing back. Upgrade every node before relying on it.
+
 ## Snapshots
 
 Every folder has a `.snapshot` folder with the container's [snapshots](SNAPSHOTS.md), by name, read-only:
@@ -417,7 +457,7 @@ These come from OpenNFS 0.4.0 or are not built yet.
 - **Space.** `df` shows the size and free space of the storage, which every container shares, not a container's quota. The number of
   files is reported as 0.
 - **Long reads and writes over v4.0** do not keep the client's 300 second lease alive ([Locks](#locks-opens-and-grace)). Use v4.1 or v4.2.
-- **Delegations** are off.
+- **Write delegations** are not given out, only [read delegations](#delegations).
 - **Kerberos** (RPCSEC_GSS) is offered by [Warden](WARDEN_NFS.md#kerberos), not by a node.
 - **A waiting NFSv3 lock is not called back** when it becomes free. The client asks again, after up to 30 seconds on Linux.
 - **Export root attributes.** OpenNFS checks every export's folder before it answers MOUNT, so a client outside an

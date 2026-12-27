@@ -439,7 +439,7 @@ namespace PepperX.Core.Services
         {
             CachingGrantService? caching = _Db.CachingGrants;
             if (caching == null || options.KeepIdentity || options.EventCommand != null) return new ValueTask<CachingChange?>((CachingChange?)null);
-            return objectId > 0 ? caching.BeginCommitAsync(container.Id, objectId, options.WrittenBy, token) : caching.BeginAsync(container.Id, key, token);
+            return objectId > 0 ? caching.BeginCommitAsync(container.Id, objectId, options.WrittenBy, options.IsBuffered, token) : caching.BeginAsync(container.Id, key, token);
         }
 
         private static ContentCommitResult CommitResult(Extent row, WrittenSpans? written, Dictionary<string, Extent> materialized, string key, Container container)

@@ -37,6 +37,9 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public Func<string, FileStateObjectReference?>? FileKeyResolver { get; set; } = null;
 
+        /// <inheritdoc />
+        public NfsCachingGrantHolder? Delegations { get; set; } = null;
+
         /// <summary>
         /// Most byte ranges one lock owner may hold on one file before a lock is refused with <c>NFS4ERR_RESOURCE</c>. 1 to
         /// 1048576, default 4096 (<see cref="NfsStateLimits.DefaultMaximumLockRangesPerOwner"/>).
@@ -61,11 +64,17 @@ namespace PepperX.Core.FileState
         private const int _MaxInstanceIdLength = 256;
         private readonly NpgsqlDataSource _DataSource;
         private readonly TimeProvider _Clock;
+        private readonly DelegationsHere _Here = new DelegationsHere();
         private int _MaximumLockRangesPerOwner = NfsStateLimits.DefaultMaximumLockRangesPerOwner;
 
         private const string _OpenColumns = "o.open_key, o.file_key, o.client_key, o.owner_key, o.instance_id, s.share_access, s.share_deny";
         private const string _LockColumns = "l.file_key, l.client_key, l.instance_id, l.owner_caller, l.owner_handle, l.owner_pid, l.range_offset, l.range_length, l.exclusive";
         private const string _DelegationColumns = "g.grant_key, g.file_key, g.client_key, g.instance_id, g.kind";
+        // Then: whether it was asked for, and whether nobody is left to return it.
+        private static readonly string _SelectForRecall =
+            "SELECT " + _DelegationColumns + ", g.recall_requested_utc IS NOT NULL, COALESCE(g.recall_requested_utc <= @stale, false) OR NOT (" + String.Format(System.Globalization.CultureInfo.InvariantCulture, FileStateAcrossProtocols.LiveNfsClient, "g") + ") " +
+            "OR EXISTS (SELECT 1 FROM fs_state_instances s WHERE s.protocol = @p AND s.instance_id = g.instance_id AND s.expires_utc <= @now) " +
+            "FROM fs_caching_grants g WHERE g.protocol = @p AND g.open_id IS NULL AND g.container_id = @cid AND g.object_id = @oid ORDER BY g.id;";
 
         #endregion
 

@@ -47,6 +47,9 @@ All notable changes to PepperX are documented here. The format follows
   is cached for `Files.FeatureCheckIntervalSeconds`.
 - **Migration 48 (NFSv3 clients to tell of a failure) adds two tables and moves no data**: `fs_monitored_clients` and
   `fs_client_notifications`.
+- **Migration 49 (caching grants by container) adds an index and moves no data**: `ix_fs_caching_grants_container` on `fs_caching_grants`.
+- **NFSv4 clients get read delegations from this version on.** A node of an earlier version does not recall them for a change made through it:
+  upgrade every controller before NFSv4 clients rely on what they read ([NFS.md](docs/NFS.md#delegations)).
 - **Migration 23 (namespace by reference) renames keys that cannot be file paths, then builds the entry tree from the keys.** No payload
   moves. Run `dotnet PepperX.Server.dll check-keys` against the 0.6.x database first: it lists, read-only, every key the migration would
   rename, with the rule (`LeadingSlash`, `EmptySegment`, `DotSegment`, `NulByte`, `LongComponent`, `FileDirectoryClash`, `TargetTaken`),
@@ -112,12 +115,19 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **NFSv4 read delegations, cluster-wide** (FP13; [NFS.md](docs/NFS.md#delegations)). An NFSv4 client that opens a file to read may keep and reopen
+  it in its cache while nobody on any node writes it over any protocol, and every client whose server can call it back gets one. A
+  write, delete, rename, or change of attributes over NFS, SMB, S3, REST, RESP, WebSockets, MCP, or the filesystem API on any node, an open to write, or
+  an exclusive lock recalls it first and waits up to `Files.RecallTimeoutSeconds`. After that it is revoked. A changed or deleted export takes its
+  delegations back. Writes to a container without an export or share send nothing more to the database, and an export adds nothing to a
+  container that is shared already. Write delegations are not given out, and NFS through Warden grants none
+  ([why](docs/WARDEN_NFS.md#no-delegations)). There is no new setting.
 - **SMB oplocks and leases hold against every protocol and node, and directory leases are on** (FP13, SMB part;
   [docs/SMB.md](docs/SMB.md#what-breaks-a-clients-cache)). A write, delete, or rename over S3, REST, RESP, WebSockets, MCP, NFS, or the
   filesystem API, on any controller, first breaks what SMB clients cache of the file, so no client goes on reading old data after the change
   is answered. Expiry, restores, and rollbacks do too. The change waits up to the new `Files.RecallTimeoutSeconds` (15, 1 to 90;
   `PEPPERX_FILES_RECALL_TIMEOUT_SECONDS`, `FilesRecallTimeoutSeconds`, and in the dashboard's settings) for a client to send its cached writes,
-  then revokes its grant. Before, only other SMB clients broke them. A container without an SMB share pays nothing for it; in one with a share a
+  then revokes its grant. Before, only other SMB clients broke them. A container without an SMB share or NFS export pays nothing for it; in one with either a
   write sends two more statements. A new share grants no oplock, lease, or durable handle for its first 2 seconds. The metric
   `pepperx_files_recalls` has the kinds `oplock` and `lease`. SMB through Warden still grants none
   ([why](docs/WARDEN_SMB.md#locks-and-share-modes)). Upgrade every controller before relying on it: an older one breaks nothing.

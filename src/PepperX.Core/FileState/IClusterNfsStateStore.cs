@@ -33,6 +33,31 @@ namespace PepperX.Core.FileState
         Func<string, FileStateObjectReference?>? FileKeyResolver { get; set; }
 
         /// <summary>
+        /// Asked before state is given that a delegation of another client is in the way of. Null when nothing changes files but NFS.
+        /// </summary>
+        NfsCachingGrantHolder? Delegations { get; set; }
+
+        /// <summary>
+        /// Whether a client of this controller has a delegation of an object. Answers from memory; it may say yes when the delegation
+        /// has just gone.
+        /// </summary>
+        /// <param name="objectId">Object ID.</param>
+        /// <returns>True if so.</returns>
+        bool HasDelegationHere(long objectId);
+
+        /// <summary>
+        /// Ask for the delegations of an object, on every controller, and drop those that nobody can return any more: their client or
+        /// instance is gone, or they were asked for long ago (<see cref="NfsCachingGrantHolder.RevokeAfter"/>). Asking again is harmless.
+        /// </summary>
+        /// <param name="containerId">Container ID.</param>
+        /// <param name="objectId">Object ID.</param>
+        /// <param name="sparedInstance">Instance whose delegations stay, or null.</param>
+        /// <param name="sparedClient">Client whose delegations stay, or null.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Those still held, without the spared ones.</returns>
+        Task<IReadOnlyList<NfsStateDelegation>> RecallDelegationsAsync(string containerId, long objectId, string? sparedInstance, string? sparedClient, CancellationToken token);
+
+        /// <summary>
         /// Register an NFS server instance owned by <see cref="NodeId"/> and start its lease, or restart the lease of one already
         /// registered.
         /// </summary>

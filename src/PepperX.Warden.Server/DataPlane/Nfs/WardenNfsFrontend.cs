@@ -12,6 +12,7 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
     using OpenNFS.Rpc.Security.Kerberos;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.State;
     using PepperX.Core.Enums;
     using PepperX.Core.Models;
@@ -331,6 +332,9 @@ namespace PepperX.Warden.Server.DataPlane.Nfs
                         // Told of it in SEQUENCE, a Linux client gives up every lock it holds, not only the released one.
                         ReportRevokedState = false
                     })
+                    // None, on purpose: a client reads and opens a delegated file without asking Warden, past permissions, audit, and the
+                    // withdrawal of its container, and a node has no way to recall one from here (docs/WARDEN_NFS.md, FP13).
+                    .UseDelegationSettings(new NfsDelegationSettings { Enabled = false })
                     // Each Warden has a replay cache of its own: a ticket copied to another Warden starts a context there, but every
                     // call in it is signed with a key that only the ticket's owner and the server know.
                     .UseManagedKerberos(new OpenNfsManagedKerberosMechanismOptions(_Kerberos) { DiagnosticLogger = _Kerberos.OnRefused })

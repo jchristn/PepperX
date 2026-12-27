@@ -1679,6 +1679,8 @@ Log:
 - 2026-12-25: FP24.4: what is built moved to `docs/ARCHITECTURE.md`; `design/files/ARCHITECTURE.md` keeps caching grants (FP13), Kerberos, and the
   open points. FP24.6: a script compared every service, published or commented-out port, and named volume of the four compose files with the
   diagrams, both ways: no difference. The implementer did this check, not a separate reviewer. Every Mermaid block parses.
+- 2026-12-26: FP24.4 again: caching grants with NFS delegations (FP13) are in `docs/ARCHITECTURE.md`, and Kerberos was there already (FP9.2a, FP10.2b).
+  `design/files/ARCHITECTURE.md` keeps only its open points.
 
 ### FP25. Snapshots over NFS and SMB
 

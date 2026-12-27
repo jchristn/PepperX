@@ -190,8 +190,8 @@ A caller who may only read cannot hold up a writer:
 
 - A caller without `Object:Update` cannot lock a byte range.
 - Its share modes block nobody. A viewer that opens a file with "deny write" still reads, and others still write.
-- Nobody gets an oplock or a lease, so no write waits for a client of Warden to answer. A write through Warden does take back what SMB clients
-  of the nodes themselves cache ([SMB.md](SMB.md#what-breaks-a-clients-cache)).
+- Nobody gets an oplock or a lease, so no write waits for a client of Warden to answer. A write through Warden does take back what SMB and NFS
+  clients of the nodes themselves cache ([SMB.md](SMB.md#what-breaks-a-clients-cache)).
 
 Oplocks and leases stay off on purpose, because a client that caches does not ask Warden any more:
 

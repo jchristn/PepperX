@@ -38,6 +38,8 @@ namespace Test.Shared
                     TestTarget.Retarget(NfsMonitorSuite.Build(), TestTargetEnum.Memory),
                     SmbNodeSuite.Build(),
                     TestTarget.Retarget(SmbNodeSuite.Build(), TestTargetEnum.Memory, SmbNodeSuite.MemorySkips),
+                    NfsDelegationSuite.Build(),
+                    TestTarget.Retarget(NfsDelegationSuite.Build(), TestTargetEnum.Memory, NfsDelegationSuite.MemorySkips),
                     SmbCachingSuite.Build(),
                     TestTarget.Retarget(SmbCachingSuite.Build(), TestTargetEnum.Memory, SmbCachingSuite.MemorySkips),
                     ModelValidationSuite.Build(),

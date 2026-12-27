@@ -13,6 +13,7 @@ namespace PepperX.Core.Nfs
     using OpenNFS.Server.Abstractions;
     using OpenNFS.Server.Abstractions.Capabilities;
     using PepperX.Core.Enums;
+    using PepperX.Core.Events;
     using PepperX.Core.Models;
     using PepperX.Core.Services;
     using PepperX.Core.Settings;
@@ -56,6 +57,7 @@ namespace PepperX.Core.Nfs
         // How often a file is read again because it was committed meanwhile.
         private const int _MaxReadsAgain = 4;
         private const int _OkStatus = 200;
+        private const int _DelegatingVersion = 4;
         private const int _RefusedStatus = 403;
         private const int _NotFoundStatus = 404;
         private const int _BadRequestStatus = 400;
@@ -151,6 +153,8 @@ namespace PepperX.Core.Nfs
             int status = _OkStatus;
             Exception? error = null;
             Activity? span = caller != null ? FileOperationTelemetry.Start(FileOperationTelemetry.Nfs, operation) : null;
+            // NFSv3 has no part in delegations, so its changes count as those of any other protocol.
+            using ChangeOrigin? origin = caller?.ProtocolVersion == _DelegatingVersion ? ChangeOrigin.BeginNfsV4() : null;
             try
             {
                 return await body(scope).ConfigureAwait(false);

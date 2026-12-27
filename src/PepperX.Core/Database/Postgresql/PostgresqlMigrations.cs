@@ -299,7 +299,8 @@ namespace PepperX.Core.Database.Postgresql
                 new SchemaMigration(PostgresqlRemovedNameSchema.MigrationVersion, "Names of files deleted in versioned containers", PostgresqlRemovedNameSchema.Migration()),
 
                 // FILE_PROTOCOLS_PLAN.md L12. Two new tables and a sequence: NFSv3 clients that are told when their locks are lost.
-                new SchemaMigration(PostgresqlNfsMonitorSchema.MigrationVersion, "NFSv3 clients to notify after a failure", PostgresqlNfsMonitorSchema.Migration())
+                new SchemaMigration(PostgresqlNfsMonitorSchema.MigrationVersion, "NFSv3 clients to notify after a failure", PostgresqlNfsMonitorSchema.Migration()),
+                new SchemaMigration(PostgresqlCachingIndexSchema.MigrationVersion, "Containers with caching grants by protocol", PostgresqlCachingIndexSchema.Migration())
             };
         }
 

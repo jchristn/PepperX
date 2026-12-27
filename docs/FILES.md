@@ -178,7 +178,7 @@ macOS and Windows.
 | Uncommitted writes on one controller | 256 MiB, then writers wait | `Files.WriteBackMaxBytes` |
 | Connections to one controller | 1024 for each protocol | `Nfs.MaxConnections`, `Smb.MaxConnections` |
 
-Not supported: Kerberos (except through Warden, over [NFS](WARDEN_NFS.md#kerberos) and [SMB](WARDEN_SMB.md#kerberos)), NFS delegations, extended attributes, Windows named streams and access control lists, and SMB 1. The references list every gap: [NFS](NFS.md#known-gaps), [SMB](SMB.md#what-is-not-supported).
+Not supported: Kerberos (except through Warden, over [NFS](WARDEN_NFS.md#kerberos) and [SMB](WARDEN_SMB.md#kerberos)), NFS write delegations, extended attributes, Windows named streams and access control lists, and SMB 1. The references list every gap: [NFS](NFS.md#known-gaps), [SMB](SMB.md#what-is-not-supported).
 
 ## Clients
 

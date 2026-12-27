@@ -3,15 +3,16 @@
 # run.sh - node failover with real clients: two PepperX nodes on one database,
 # two Linux clients (NFS v3 with NLM, 4.0, 4.1, and SMB 3.1.1), and a floating
 # address (HAProxy). Kills or pauses a node under a client that holds a lock
-# and writes, while another client asks for the same lock.
+# and writes, while another client asks for the same lock. Checks before that
+# that no client reads old data from its cache.
 #
 # Usage:
-#   run.sh [--scenarios "kill client-died short-pause long-pause"]
+#   run.sh [--scenarios "coherence kill client-died short-pause long-pause"]
 #          [--protocols "3 4.0 4.1 smb"] [--lease S] [--grace S]
 #          [--move-after S] [--results DIR] [--project NAME] [--keep]
 #
 # Arguments (all optional):
-#   --scenarios LIST  Default: all four; driver.py describes them.
+#   --scenarios LIST  Default: all five; driver.py describes them.
 #   --protocols LIST  Run at the same time, each on its own file.
 #                     Default: "3 4.0 4.1 smb"
 #   --lease S         Files.LockLeaseSeconds, 15 to 600. Default: 90
@@ -24,14 +25,14 @@
 #   --project NAME    Compose project. Default: px-files-failover-<pid>
 #   --keep            Leave the cluster running.
 #
-# The whole set takes about 25 minutes with the default lease and grace.
+# The whole set takes about 28 minutes with the default lease and grace.
 # Exits 0 when only the checks of expected-failures.txt failed, 1 when another
 # failed or a listed one passed, 2 on bad arguments, 3 when docker or the
 # cluster is unavailable.
 #=============================================================================
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-SCENARIOS="kill client-died short-pause long-pause"
+SCENARIOS="coherence kill client-died short-pause long-pause"
 PROTOCOLS="3 4.0 4.1 smb"
 LEASE=90
 GRACE=90
@@ -55,7 +56,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1"; usage ;;
   esac
 done
-for s in ${SCENARIOS}; do case "${s}" in kill|client-died|short-pause|long-pause) ;; *) echo "unknown scenario: ${s}"; exit 2 ;; esac; done
+for s in ${SCENARIOS}; do case "${s}" in coherence|kill|client-died|short-pause|long-pause) ;; *) echo "unknown scenario: ${s}"; exit 2 ;; esac; done
 for p in ${PROTOCOLS}; do case "${p}" in 3|4.0|4.1|smb) ;; *) echo "unknown protocol: ${p}"; exit 2 ;; esac; done
 [ "${LEASE}" -ge 15 ] 2>/dev/null && [ "${GRACE}" -ge 1 ] 2>/dev/null || { echo "--lease is 15 to 600 seconds, --grace a number of seconds"; exit 2; }
 [ -n "${MOVE}" ] || MOVE=$(( LEASE * 4 / 3 + 5 ))

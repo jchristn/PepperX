@@ -598,7 +598,7 @@ namespace PepperX.Server
             // Restoring a structured version (D10, V25) goes through the engine.
             writes.ValueEngine = _DataTypes;
             FileState.Nfs.FileKeyResolver ??= NfsFrontend.ResolveStateFileKey;
-            NfsExports = new NfsExportService(_Db, FileSystem, _Settings);
+            NfsExports = new NfsExportService(_Db, FileSystem, _Settings) { Delegations = FileState.NfsCaching };
             if (_Settings.Nfs.Enabled)
             {
                 NfsRequestRecorder recorder = (operation, status, start, end, bytesIn, bytesOut, container, client) =>

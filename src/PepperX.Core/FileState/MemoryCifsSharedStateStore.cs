@@ -30,6 +30,9 @@ namespace PepperX.Core.FileState
         /// <inheritdoc />
         public Func<OpenCifsSharedFileKey, FileStateObjectReference?>? FileKeyResolver { get; set; } = null;
 
+        /// <inheritdoc />
+        public NfsCachingGrantHolder? Delegations { get; set; } = null;
+
         #endregion
 
         #region Private-Members
@@ -169,8 +172,12 @@ namespace PepperX.Core.FileState
             ArgumentNullException.ThrowIfNull(own);
             ArgumentNullException.ThrowIfNull(guard);
             if (_Owners == null) throw new FileStateRefusedException(FileStateRefusalEnum.Fenced);
+            await EnterAsync(file, async () =>
+            {
+                OpenCifsSharedFileState now = await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false);
+                return now.Version == own.Version && FileStateAcrossProtocols.AddsWriter(now, own.Over(now, guard.InstanceId));
+            }, token).ConfigureAwait(false);
             SemaphoreSlim gate = _Nfs!.Gate;
-            await gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 _Owners.Enter(FileStateSql.Smb, guard, 0L);
@@ -210,7 +217,8 @@ namespace PepperX.Core.FileState
             ArgumentNullException.ThrowIfNull(expected);
             ArgumentNullException.ThrowIfNull(replacement);
             if (_Nfs == null) return await StoreAsync(expected, replacement, null, cancellationToken).ConfigureAwait(false);
-            await _Nfs.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            bool adds = FileStateAcrossProtocols.AddsWriter(expected, FileStateAcrossProtocols.WithoutForeign(replacement));
+            await EnterAsync(expected.Key, () => Task.FromResult(adds), cancellationToken).ConfigureAwait(false);
             try
             {
                 CifsReplaceOutcomeEnum outcome = await ReplaceAsync(expected, replacement, null, cancellationToken).ConfigureAwait(false);
@@ -515,11 +523,44 @@ namespace PepperX.Core.FileState
             return file.FileId > Int64.MaxValue ? null : new FileStateObjectReference(file.VolumeId, (long)file.FileId);
         }
 
+        /// <summary>
+        /// Whether SMB clients use a file in a way that keeps it from being delegated. The caller holds the gate.
+        /// </summary>
+        /// <param name="target">File.</param>
+        /// <param name="write">A write delegation.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>True if so.</returns>
+        internal async Task<bool> ForbidsDelegationAsync(FileStateObjectReference target, bool write, CancellationToken token)
+        {
+            return FileStateAcrossProtocols.ForbidsDelegation(await _Inner.GetFileStateAsync(new OpenCifsSharedFileKey(target.ContainerId, (ulong)target.ObjectId), token).ConfigureAwait(false), write);
+        }
+
         private async Task<OpenCifsSharedFileState> ReadCompositeAsync(OpenCifsSharedFileKey file, CancellationToken token)
         {
             OpenCifsSharedFileState state = await _Inner.GetFileStateAsync(file, token).ConfigureAwait(false);
             FileStateObjectReference? target = _Nfs == null ? null : TargetOf(file);
             return target == null ? state : FileStateAcrossProtocols.WithForeign(state, _Nfs!.LocksForSmb(target));
+        }
+
+        // Take the gate; when the change adds something a delegation is in the way of, with the file's delegations taken back first.
+        private async Task EnterAsync(OpenCifsSharedFileKey file, Func<Task<bool>> adds, CancellationToken token)
+        {
+            FileStateObjectReference? target = TargetOf(file);
+            while (true)
+            {
+                await _Nfs!.Gate.WaitAsync(token).ConfigureAwait(false);
+                bool blocked = true;
+                try
+                {
+                    blocked = Delegations != null && target != null && _Nfs.HasDelegationHere(target.ObjectId) && await adds().ConfigureAwait(false);
+                    if (!blocked) return;
+                }
+                finally
+                {
+                    if (blocked) _Nfs.Gate.Release();
+                }
+                await Delegations!.RecallForStateAsync(target!, null, token).ConfigureAwait(false);
+            }
         }
 
         // The caller holds the gate.

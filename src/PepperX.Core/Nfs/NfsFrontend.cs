@@ -11,6 +11,7 @@ namespace PepperX.Core.Nfs
     using System.Threading.Tasks;
     using OpenNFS.Rpc.Transport.Tls;
     using OpenNFS.Server;
+    using OpenNFS.Server.Delegations;
     using OpenNFS.Server.State;
     using PepperX.Core.Database;
     using PepperX.Core.Database.Interfaces;
@@ -92,6 +93,8 @@ namespace PepperX.Core.Nfs
         private const string _AnyAddress = "0.0.0.0";
         private const int _MinLeaseSeconds = 10;
         private const int _MaxLeaseSeconds = 3600;
+        // Recalls are sent at once (NfsCachingGrantHolder); this finds one whose notification was lost.
+        private static readonly TimeSpan _RecallPollInterval = TimeSpan.FromSeconds(5);
         private const string _ServerScope = "pepperx";
         private const ulong _ServerMinorId = 1;
         private readonly PepperXSettings _Settings;
@@ -274,6 +277,7 @@ namespace PepperX.Core.Nfs
         private async Task StopListenersAsync()
         {
             _FileState.RemoveReleaser(_NodeId);
+            _FileState.NfsCaching.SendHere = null;
             RpcBindPort = 0;
             if (_App != null)
             {
@@ -354,6 +358,15 @@ namespace PepperX.Core.Nfs
                     .UseWriteVerifierProvider(FileSystem)
                     .UseStateStoreLocking()
                     .UseStateSettings(state)
+                    // Read delegations only. OpenNFS cannot revoke one delegation at a time of ours, which is what bounds how long a
+                    // write waits, and answers for a file somebody else writes only within one server.
+                    .UseDelegationSettings(new NfsDelegationSettings
+                    {
+                        Enabled = true,
+                        AllowReadDelegations = true,
+                        AllowWriteDelegations = false,
+                        RemoteRecallPollInterval = _RecallPollInterval
+                    })
                     .WithServerIdentity(new OpenNfsServerIdentity(Constants.ProductName + "-" + _NodeId, _ServerMinorId, _ServerScope));
                 if (nfs.ProxyProtocol.Enabled) builder.UseProxyProtocol(NfsListeners.ProxyProtocolOf(nfs.ProxyProtocol));
                 if (nfs.Tls.Configured)
@@ -388,6 +401,9 @@ namespace PepperX.Core.Nfs
             _App = await NfsListeners.StartAsync(Build, nfs.EnableV3 && nfs.RpcBindPort != 0, ex => _Logging?.Warn(_Header + "rpcbind could not listen on port " + nfs.RpcBindPort
                 + " (" + ex.SocketErrorCode + "); NFSv3 clients must mount with port=" + nfs.Port + ",mountport=" + nfs.MountPort + " and use nolock, or set Nfs.RpcBindPort to 0 to silence this when the host runs rpcbind"), token).ConfigureAwait(false);
             _FileState.AddReleaser(_NodeId, this);
+            OpenNfsServer server = _App.Server;
+            _FileState.NfsCaching.InstanceHere = _NodeId;
+            _FileState.NfsCaching.SendHere = server.ProcessDelegationRecallRequestsAsync;
 
             Port = nfs.Port;
             MountPort = nfs.EnableV3 ? nfs.MountPort : 0;

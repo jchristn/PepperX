@@ -19,6 +19,11 @@ namespace PepperX.Core.FileState
     public interface IClusterCifsStateStore : IOpenCifsSharedStateStore, IAsyncDisposable
     {
         /// <summary>
+        /// Takes NFSv4 delegations back before an open or lock that they are in the way of. Null when there are none.
+        /// </summary>
+        NfsCachingGrantHolder? Delegations { get; set; }
+
+        /// <summary>
         /// The controller this store object writes for. Instances registered through it name this node as their owner.
         /// </summary>
         string NodeId { get; }
