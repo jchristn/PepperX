@@ -114,7 +114,7 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
 | FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
 | FP21 | DX design pass | FP0 | M | Done on branch (2026-12-26, agent reviewer) |
-| FP22 | UX validation against the implementation | FP15, FP16 | M | Fixed on branch (2026-12-26; the refused NFSv4 mount is walked again on the redeployed stack) |
+| FP22 | UX validation against the implementation | FP15, FP16 | M | Done (2026-12-27) |
 | FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Done on branch (2026-12-26) |
 | FP24 | Architecture document and block diagrams | FP0 | M | Done on branch (2026-12-25; FP24.4 and FP24.6 repeat when FP13 or Kerberos ships) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-26; FP25.4 needs a Windows check) |
@@ -1670,10 +1670,10 @@ Log:
 
 ### FP22. UX validation against the implementation
 
-Status: Fixed on branch (2026-12-26; SUF-02 is walked again on the redeployed stack) · Depends on: FP15, FP16 · Size: M
+Status: Done (2026-12-27; FP22.3 applies to later releases) · Depends on: FP15, FP16 · Size: M
 
 - [x] FP22.1 Walk every journey on the running product; write `user-testing/{date}-files-ux.md`.
-- [ ] FP22.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
+- [x] FP22.2 File every Blocker and Major as a task in the item it belongs to; fix; re-run the affected journeys.
 - [ ] FP22.3 Repeat for each milestone that ships new UI.
 
 Acceptance: a report exists for each milestone, and no Blocker or Major is open.
@@ -1682,7 +1682,8 @@ Log:
 
 - 2026-12-26: FP22.1, `user-testing/2026-12-26-files-ux.md`, by an agent that did not write the code: 1 Blocker, 4 Major, 25 Minor. The Blocker, the Majors,
   and 13 Minors are fixed and walked again. The Blocker: Warden accepted the same port for NFS and SMB and could not start again. FP22.2 stays open for SUF-02 of
-  the FP18.5 session (a refused NFSv4 mount is not logged). ~~Open~~ Fixed the same day with FP13 (`120d709e`); its journey is still to be walked again. Not checked: Windows, the Finder, several controllers, and `xprtsec=mtls` in the kernel.
+  the FP18.5 session (a refused NFSv4 mount is not logged). ~~Open~~ Fixed the same day with FP13 (`120d709e`), and walked again on the redeployed stack on 2026-12-27: the log names
+  the client that the export refused. Not checked: Windows, the Finder, several controllers, and `xprtsec=mtls` in the kernel.
 
 ### FP23. DX validation against the implementation
 
