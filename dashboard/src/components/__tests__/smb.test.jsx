@@ -400,7 +400,7 @@ describe('SMB waiting for a restart', () => {
 });
 
 describe('File sharing > SMB shares', () => {
-  it('lists shares with their container, folder, networks, access, accounts, guest, encryption, and last client', async () => {
+  it('lists shares with their container, folder, networks, access, accounts, guest, and last client', async () => {
     renderAt('/files/shares', '/files/shares', <SmbSharesView />);
     const table = await screen.findByRole('table');
     const shop = (await within(table).findByRole('button', { name: 'shop' })).closest('tr');
@@ -413,7 +413,7 @@ describe('File sharing > SMB shares', () => {
     expect(within(media).getByText('Any address')).toBeInTheDocument();
     expect(within(media).getByText('alice and bob')).toBeInTheDocument();
     expect(within(media).getAllByText('Read only')).toHaveLength(2);
-    expect(within(media).getByText('Required')).toBeInTheDocument();
+    expect(within(table).queryByText('Encryption')).toBeNull();
     // media wants guests, but guests are off on the controller.
     expect(screen.getByText(/1 share allows guest access, but guest access is off/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'SMB shares' })).toBeInTheDocument();
