@@ -1042,7 +1042,9 @@
     "role": "Role of the credential",
     "roleNone": "No role yet",
     "roleHelp": "Without a role the access key signs in and can do nothing. Viewer reads, Editor also writes and deletes. Neither can do more than the owner.",
-    "roleFailed": "The credential was made, but its role was not assigned: {{message}} Assign it under Access > Assignments."
+    "roleFailed": "The credential was made, but its role was not assigned: {{message}} Assign it under Access > Assignments.",
+    "userRoleHelp": "Without a role the user can do nothing in the tenant's containers, and neither can a credential the user owns. Viewer reads, Editor also writes and deletes.",
+    "userRoleFailed": "The user was made, but the role was not assigned: {{message}} Assign it under Access > Assignments."
   },
   "tour": {
     "take": "Take the tour",

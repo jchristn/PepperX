@@ -1042,7 +1042,9 @@
     "role": "Rolle der Anmeldedaten",
     "roleNone": "Noch keine Rolle",
     "roleHelp": "Ohne Rolle kann sich der Zugriffsschlüssel anmelden, aber nichts tun. Viewer liest, Editor schreibt und löscht auch. Keine Rolle erlaubt mehr, als der Besitzer darf.",
-    "roleFailed": "Die Anmeldedaten wurden erstellt, aber die Rolle wurde nicht zugewiesen: {{message}} Weisen Sie sie unter Zugriff > Zuweisungen zu."
+    "roleFailed": "Die Anmeldedaten wurden erstellt, aber die Rolle wurde nicht zugewiesen: {{message}} Weisen Sie sie unter Zugriff > Zuweisungen zu.",
+    "userRoleHelp": "Ohne Rolle kann der Benutzer in den Containern des Mandanten nichts tun, und Anmeldedaten, die ihm gehören, auch nicht. Viewer liest, Editor schreibt und löscht auch.",
+    "userRoleFailed": "Der Benutzer wurde erstellt, aber die Rolle wurde nicht zugewiesen: {{message}} Weisen Sie sie unter Zugriff > Zuweisungen zu."
   },
   "tour": {
     "take": "Rundgang starten",

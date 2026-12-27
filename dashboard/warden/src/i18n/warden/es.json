@@ -1042,7 +1042,9 @@
     "role": "Rol de la credencial",
     "roleNone": "Sin rol todavía",
     "roleHelp": "Sin rol, la clave de acceso inicia sesión pero no puede hacer nada. Viewer lee; Editor también escribe y elimina. Ninguno puede hacer más que el propietario.",
-    "roleFailed": "La credencial se creó, pero no se asignó su rol: {{message}} Asígnalo en Acceso > Asignaciones."
+    "roleFailed": "La credencial se creó, pero no se asignó su rol: {{message}} Asígnalo en Acceso > Asignaciones.",
+    "userRoleHelp": "Sin rol, el usuario no puede hacer nada en los contenedores del inquilino, y tampoco una credencial suya. Viewer lee; Editor también escribe y elimina.",
+    "userRoleFailed": "El usuario se creó, pero no se asignó el rol: {{message}} Asígnalo en Acceso > Asignaciones."
   },
   "tour": {
     "take": "Hacer el recorrido",

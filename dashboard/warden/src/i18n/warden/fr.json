@@ -1042,7 +1042,9 @@
     "role": "Rôle de l'identifiant",
     "roleNone": "Aucun rôle pour le moment",
     "roleHelp": "Sans rôle, la clé d'accès se connecte mais ne peut rien faire. Viewer lit, Editor écrit et supprime aussi. Aucun ne peut faire plus que le propriétaire.",
-    "roleFailed": "L'identifiant a été créé, mais son rôle n'a pas été attribué : {{message}} Attribuez-le dans Accès > Attributions."
+    "roleFailed": "L'identifiant a été créé, mais son rôle n'a pas été attribué : {{message}} Attribuez-le dans Accès > Attributions.",
+    "userRoleHelp": "Sans rôle, l'utilisateur ne peut rien faire dans les conteneurs du locataire, et un identifiant qui lui appartient non plus. Viewer lit, Editor écrit et supprime aussi.",
+    "userRoleFailed": "L'utilisateur a été créé, mais le rôle n'a pas été attribué : {{message}} Attribuez-le dans Accès > Attributions."
   },
   "tour": {
     "take": "Faire la visite",
