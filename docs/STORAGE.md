@@ -830,6 +830,7 @@ acknowledged byte of either is lost elsewhere.
 | `Files.WriteBackMaxAgeMs` | 5000 | 100 to 60000 | yes | `PEPPERX_FILES_WRITE_BACK_MAX_AGE_MS` |
 | `Files.CompactionMaxBytesPerSecond` | 67108864 (64 MiB/s) | 0 (off) to 4294967296 | yes | `PEPPERX_FILES_COMPACTION_MAX_BYTES_PER_SECOND` |
 | `Files.LockLeaseSeconds` | 90 | 15 to 600 | yes, for instances registered after the change | `PEPPERX_FILES_LOCK_LEASE_SECONDS` |
+| `Files.RecallTimeoutSeconds` | 15 | 1 to 90; how long a change waits for an SMB client to give up its oplock or lease before it is revoked ([SMB.md](SMB.md#what-breaks-a-clients-cache)) | yes; between SMB clients when the SMB server starts again | `PEPPERX_FILES_RECALL_TIMEOUT_SECONDS` |
 | `Files.DeferredDeleteIntervalSeconds` | 10 | 1 to 3600; how long a `DeferredDelete` job waits before it looks at a still-open object again | yes, at the job's next look | `PEPPERX_FILES_DEFERRED_DELETE_INTERVAL_SECONDS` |
 | `Files.DeferredDeleteBatchSize` | 100 | 1 to 10000 objects per batch of an on-demand reaper pass | yes | `PEPPERX_FILES_DEFERRED_DELETE_BATCH_SIZE` |
 | `Files.DeferredDeleteWorkers` | 1 | 0 to 16 `DeferredDelete` job workers on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_DEFERRED_DELETE_WORKERS` |

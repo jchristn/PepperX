@@ -66,6 +66,8 @@ namespace Test.Shared.Suites
         private const string _Password = "correct-horse-battery";
         private const string _Json = "application/json";
         private const int _MinimumLeaseSeconds = 15;
+        // DELETE, READ_ATTRIBUTES, and SYNCHRONIZE.
+        private const uint _RenameAccess = 0x00110080U;
         private const int _ShortRecallSeconds = 2;
         private const int _SettleMs = 25;
         private const int _CostRuns = 50;
@@ -96,6 +98,7 @@ namespace Test.Shared.Suites
                     Case("Nfs", "NFS writes, renames, and removals break a lease", NfsAsync),
                     Case("Oplocks", "Batch, exclusive, and level II oplocks are broken by an object write", OplocksAsync),
                     Case("WriteCachingFlushes", "A client's cached writes arrive before the write that broke its lease", WriteCachingFlushesAsync),
+                    Case("OwnWrites", "What a client writes, closes, and flushes itself does not take its own lease away", OwnWritesAsync),
                     Case("FolderRename", "A folder renamed or removed over REST breaks the leases of the files in it", FolderRenameAsync),
                     Case("Background", "Expiry and a snapshot rollback break leases", BackgroundAsync),
                     Case("Directory", "A directory lease is broken by every protocol's changes in the folder, and by no other", DirectoryAsync),
@@ -452,6 +455,34 @@ namespace Test.Shared.Suites
             Check.Equal("rest", await GetAsync(http, container, "f.txt", ct).ConfigureAwait(false), "the later write wins, whole");
         }
 
+        private static async Task OwnWritesAsync(CancellationToken ct)
+        {
+            await using RestTestServer server = await StartAsync(ct).ConfigureAwait(false);
+            string container = await ShareAsync(server.Server, server.Client, ct).ConfigureAwait(false);
+            await PutAsync(server.Client, container, "docs/own.txt", "v1", ct).ConfigureAwait(false);
+            await using SmbLeaseHolder a = await HoldAsync(server.Server, server.Settings!, container, ct).ConfigureAwait(false);
+            OpenCifsClientOpenHandle open = await a.OpenAsync("docs/own.txt", _Rwh, ct).ConfigureAwait(false);
+            long id = await a.ObjectIdAsync("docs/own.txt", ct).ConfigureAwait(false);
+            List<string> lost = new List<string>();
+            async Task KeptAsync(string what)
+            {
+                Smb2LeaseState left = await a.CachingAsync(id, ct).ConfigureAwait(false);
+                if (left != _Rwh) lost.Add(what + " left " + left);
+            }
+            await a.Client.Connection.WriteAsync(open, Bytes("v2"), 0, ct).ConfigureAwait(false);
+            await KeptAsync("a write").ConfigureAwait(false);
+            // The write time is recorded about a second later, and the data by the age flusher.
+            await Task.Delay(3000, ct).ConfigureAwait(false);
+            await KeptAsync("the write time").ConfigureAwait(false);
+            await Task.Delay(4000, ct).ConfigureAwait(false);
+            await KeptAsync("the age flush").ConfigureAwait(false);
+            await a.Client.Connection.WriteAsync(open, Bytes("v3"), 0, ct).ConfigureAwait(false);
+            await a.Client.Connection.FlushAsync(open, ct).ConfigureAwait(false);
+            await KeptAsync("a flush").ConfigureAwait(false);
+            None(lost);
+            await a.CloseAsync(open, ct).ConfigureAwait(false);
+        }
+
         private static async Task FolderRenameAsync(CancellationToken ct)
         {
             await using RestTestServer server = await StartAsync(ct).ConfigureAwait(false);
@@ -515,6 +546,14 @@ namespace Test.Shared.Suites
             await TryAsync("a data-type command", "docs", () => CommandAsync(http, container, "docs/tags", "SADD", ct, "m")).ConfigureAwait(false);
             await TryAsync("another SMB client's create", "docs", () => b.Share.Files.WriteAllBytesAsync("docs\\smb.txt", Bytes("1"), ct)).ConfigureAwait(false);
             await TryAsync("another SMB client's delete", "docs", () => b.Share.Files.DeleteAsync("docs\\smb.txt", ct)).ConfigureAwait(false);
+            // OpenCIFS refuses the rename while a handle in the folder is open: one that a client only caches must be asked for first.
+            await PutAsync(http, container, "tree/a/b/f.txt", "1", ct).ConfigureAwait(false);
+            await TryAsync("another SMB client's rename of the folder above", "tree/a/b", async () =>
+            {
+                OpenCifsClientOpenHandle folder = await b.OpenAsync("tree/a", _RenameAccess, SmbTestClient.ShareAll, Smb2CreateDisposition.Open, ct, Smb2OplockLevel.None, Smb2CreateOptions.DirectoryFile).ConfigureAwait(false);
+                await b.Connection.SetRenameAsync(folder, "tree\\moved", false, ct).ConfigureAwait(false);
+                await b.Connection.CloseAsync(folder, false, ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
             NfsExport export = await server.Server.NfsExports!.CreateAsync(new NfsExportRequest { Name = container, ContainerName = container, ClientNetworks = new List<string> { "127.0.0.1" }, Squash = NfsSquashEnum.None }, ct).ConfigureAwait(false);
             await using (NfsTestMount nfs = await NfsTestMount.MountAsync("127.0.0.1", server.Settings!.Nfs.Port, server.Settings!.Nfs.MountPort, "/" + export.Name, 0, 0, ct).ConfigureAwait(false))
             {

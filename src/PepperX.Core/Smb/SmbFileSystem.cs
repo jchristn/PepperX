@@ -176,8 +176,10 @@ namespace PepperX.Core.Smb
         {
             ArgumentNullException.ThrowIfNull(path);
             CifsStateFlow.NameClient(context?.Identity?.Principal ?? context?.UserName, context?.ClientEndPoint?.Address);
+            string? renamed = CifsStateFlow.TakeRename();
             return RunAsync<OpenCifsFileInformation?>("QUERY_INFO", 0, async () =>
             {
+                if (renamed != null) await PrepareRenameAsync(renamed, cancellationToken).ConfigureAwait(false);
                 VersionLookup? version = await VersionOfAsync(path, cancellationToken).ConfigureAwait(false);
                 if (version != null) return version.Handle == null ? null : InformationOf(version.Handle.Folder.Snapshot, version.Handle.Node);
                 string target = await ContainerPathAsync(path, false, cancellationToken).ConfigureAwait(false);

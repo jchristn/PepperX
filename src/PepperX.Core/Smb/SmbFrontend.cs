@@ -379,6 +379,18 @@ namespace PepperX.Core.Smb
         }
 
         /// <summary>
+        /// Take back what clients cache of everything in a folder that is about to be renamed.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <param name="folderId">Object ID of the folder.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        internal Task RecallFolderAsync(string containerId, long folderId, CancellationToken token)
+        {
+            return _State.Caching?.RecallFolderAsync(containerId, folderId, token) ?? Task.CompletedTask;
+        }
+
+        /// <summary>
         /// The file systems of the shares the listener serves now.
         /// </summary>
         internal IEnumerable<SmbFileSystem> FileSystems
@@ -525,6 +537,13 @@ namespace PepperX.Core.Smb
             return contexts.AsSpan().IndexOf("DHnC"u8) >= 0 || contexts.AsSpan().IndexOf("DH2C"u8) >= 0;
         }
 
+        // The callback cannot wait: the lookup of the new name, which comes next, does (SmbFileSystem.PrepareRenameAsync).
+        private static NtStatus? BeginSetInfo(OpenCifsServerSetInfoContext context)
+        {
+            if (context.Request.InfoType == Smb2InfoType.File && context.Request.FileInfoClass == FileInformationClass.RenameInformation) CifsStateFlow.BeginRename(context.Path);
+            return null;
+        }
+
         private NtStatus? BeginCreate(OpenCifsServerCreateContext context)
         {
             CifsStateFlow.Begin();
@@ -568,7 +587,7 @@ namespace PepperX.Core.Smb
                 EnableDirectoryLeasing = true,
                 BreakAcknowledgmentTimeout = TimeSpan.FromSeconds(Settings.Files.RecallTimeoutSeconds),
                 // The store refuses opens that conflict with NFS opens in the flow of the CREATE.
-                RequestCallbacks = new OpenCifsServerRequestCallbacks { CreateCallback = BeginCreate },
+                RequestCallbacks = new OpenCifsServerRequestCallbacks { CreateCallback = BeginCreate, SetInfoCallback = BeginSetInfo },
                 DiagnosticLogger = message => _Logging?.Debug(_Header + message)
             };
         }

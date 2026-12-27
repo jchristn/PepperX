@@ -504,6 +504,14 @@ namespace PepperX.Core.Smb
             return created;
         }
 
+        // OpenCIFS refuses to rename a folder while anything in it is open, and does not ask for handles that a client only keeps in its cache, as
+        // Linux keeps the folders it listed: they are asked for here ([MS-FSA] 2.1.5.15.12).
+        private async Task PrepareRenameAsync(string path, CancellationToken token)
+        {
+            FileObject? renamed = await TryResolveAsync(await ContainerPathAsync(path, false, token).ConfigureAwait(false), token).ConfigureAwait(false);
+            if (renamed?.Kind == FileKindEnum.Directory) await _Frontend.RecallFolderAsync(_ContainerId, renamed.ObjectId, token).ConfigureAwait(false);
+        }
+
         private async Task<bool> RenameCoreAsync(SmbFileHandle handle, string destinationPath, bool replace, CancellationToken token)
         {
             RequireWritable();

@@ -103,6 +103,7 @@ fi
 record "setup" success "containers${CREATED_CONTAINERS}, account ${ACCOUNT}"
 echo "setup: containers${CREATED_CONTAINERS}; account ${ACCOUNT}; SMB at ${SMB_HOST}:${SMB_PORT}; parts ${PARTS}; label ${LABEL}"
 
+sleep 3  # a new share grants no oplock, lease, or durable handle for its first two seconds
 if has_part torture; then
   echo "== torture"
   # shellcheck disable=SC2086

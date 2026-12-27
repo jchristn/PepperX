@@ -215,7 +215,7 @@ background by the controller's write-back (`Files.WriteBackMaxAgeMs`, `Files.Wri
 
 ## Opens, locks, oplocks, and leases
 
-Share modes, byte-range locks, delete-on-close and delete-pending, oplocks (Level II, exclusive, batch), and file leases
+Share modes, byte-range locks, delete-on-close and delete-pending, oplocks (Level II, exclusive, batch), and file and directory leases
 work as on a Windows server. Their state lives in the file protocol state store every controller shares (PostgreSQL in
 Durable mode), so they hold across controllers: an open that denies writes on controller A refuses a writer on
 controller B, and a batch oplock held through A is broken when B opens the file. Share modes and byte-range locks also hold
@@ -226,8 +226,36 @@ That is true of the locks a client sends. The Linux client (`mount.cifs`) keeps 
 that lets it cache the file, so an NFS client can be granted the same range at the same time. Where Linux SMB clients and NFS
 clients lock the same files, mount with `cache=none`, or reach the files over one protocol only.
 
-A write over S3, REST, or the filesystem API does not yet break an SMB client's read or write cache; it is seen at the
-client's next uncached read.
+### What breaks a client's cache
+
+An oplock or a lease lets a client keep a file's data, its writes, or its open handle to itself. Before anything else changes the file,
+the client is told to give that up, whichever controller it is connected to:
+
+| Change | What is taken back |
+|--------|--------------------|
+| A write, truncation, delete, or rename of the file, over SMB, NFS, S3, REST, RESP (`MULTI` and scripts included), WebSockets, MCP, or the filesystem API; a change of its metadata; its expiry; a restore or rollback | Everything cached of the file. For a renamed or removed folder: of every file in it |
+| A read over NFS or the filesystem API | Cached writes, which the client sends first. Whether a client of another controller caches writes is asked once a second per file |
+| A name added to, removed from, or changed in a folder, or the size of a file in it | The folder's directory lease |
+
+The change waits until the client has answered and its cached writes are stored, for `Files.RecallTimeoutSeconds` (15) at most. After
+that the grant is revoked, the controller that holds it logs `Revoked ... did not return it` with the client's address, and the change goes on.
+When the change is answered, no client holds a grant from before it, so none that follows the protocol reads the old data from its cache.
+Directory leases, Level II oplocks, and leases that only cache reads are taken back without waiting for an answer: the protocol has none, or needs none.
+
+- **Reads over S3, REST, and RESP take nothing back.** They return what is stored. Writes that a client still keeps to itself are not in
+  it, as writes in a [write-back buffer](#durability) are not. Mount with `cache=none`, or share with
+  `WriteThroughAlways` and flush, where that matters.
+- **Unstable NFS writes** are not visible on other controllers before they are committed, and break the leases there when they are.
+- **An unresponsive client loses its cache.** It may still show old data to its programs until it hears of the break, and cached
+  writes it did not send within the time are lost if the file changed meanwhile. A longer timeout gives slow clients more time, and
+  makes writers wait longer for dead ones.
+- **Renaming a folder over SMB** first asks every client to close the files and folders in it that it only keeps open in its cache. One that a
+  program still has open refuses the rename, as on Windows.
+- **A new share grants no oplock, lease, or durable handle for its first 2 seconds**, until every controller has learned of it (Durable mode).
+- **What it costs.** A write to a container that has no SMB share sends nothing more to the database. In a container with a share a write
+  sends two more statements, one before it and one after.
+- **Rolling upgrades.** A controller of an earlier version breaks nothing for changes over the other protocols. Upgrade every
+  controller before relying on it.
 
 ## Previous versions
 
@@ -334,8 +362,9 @@ fit under the memory limit answers `STATUS_DISK_FULL`. See [Files and eviction](
 
 `GET /v1.0/admin/settings` shows the `Smb` section (without the key; `AccountKeySet` says whether it is set) and a
 `Protocols` entry `{ "Name": "SMB", "Scheme": "smb", "Hostname": "*", "Port": 445, "PublicPort": 445, "Enabled": true }`. The instance
-lease, the write-back buffer, and the largest read and write come from `Files` (`LockLeaseSeconds`, `WriteBack*`,
-`MaxRangeIoBytes`).
+lease, the time a client gets to answer an oplock or lease break, the write-back buffer, and the largest read and write come from
+`Files` (`LockLeaseSeconds`, `RecallTimeoutSeconds`, `WriteBack*`, `MaxRangeIoBytes`). A changed `RecallTimeoutSeconds` applies at once
+to changes over other protocols, and between SMB clients when the SMB server starts again.
 
 The controller refuses to start with a message naming the fix when `Smb.MinDialect` is above `Smb.MaxDialect`
 (`Smb.MinDialect 3.1.1 is above Smb.MaxDialect 3.0. Set the lowest version at or below the highest.`), a dialect is not
@@ -386,7 +415,7 @@ source (connections, sessions, commands, storage calls) are exported with the co
   drop it.
 - Setting creation and change times; security descriptors beyond the defaults; hard links and symbolic links over SMB;
   extended attributes.
-- Directory leases (a later release). Kerberos sign-in on a node; [Warden](WARDEN_SMB.md#kerberos) has it.
+- Kerberos sign-in on a node; [Warden](WARDEN_SMB.md#kerberos) has it.
 - SMB 1.
 - The PROXY protocol in front of SMB (so `Smb.ProxyProtocol` is not offered); put SMB behind a TCP load balancer that
   keeps the client address, or allow the balancer's network in `ClientNetworks`, as the Docker stack needs ([FILES.md](FILES.md#turn-it-on)).

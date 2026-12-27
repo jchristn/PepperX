@@ -511,6 +511,7 @@ flowchart TB
     c2 --> opens
     c2 --> grants
     c3 -->|"share modes"| opens
+    c3 -->|"a write asks who caches the object"| grants
     c1 -.->|"renew"| inst
     c2 -.->|"renew"| inst
     inst -.->|"an NFS lease lapsed"| grace
@@ -518,6 +519,34 @@ flowchart TB
 
 When a controller stops renewing for `Files.LockLeaseSeconds` (90), its SMB state is released. Its NFS state is held for reclaim during a
 grace period of `Nfs.GracePeriodSeconds` (90). In Memory mode the same state is in the one controller's memory.
+
+A change over any protocol takes back what SMB clients cache of the object, on every controller, before it is made. It looks again when it is
+committed, because a grant may have been given meanwhile:
+
+```mermaid
+sequenceDiagram
+    participant Z as S3 client
+    participant C3 as Controller 3
+    participant P as PostgreSQL
+    participant C2 as Controller 2
+    participant Y as SMB client Y
+    Z->>C3: PUT build/out.log
+    C3->>P: Who caches object 3002, or the listing of build/?
+    P-->>C3: Y holds a lease through controller 2
+    C3->>P: Break request, NOTIFY
+    P-->>C2: Break the lease on 3002
+    C2->>Y: Lease break
+    Y->>C2: Cached writes, then the acknowledgment
+    C2->>P: Commit Y's writes, lower the grant
+    P-->>C3: Given up (or Files.RecallTimeoutSeconds passed: revoked)
+    C3->>P: Commit the PUT under the object's lock
+    C3->>P: Who caches object 3002 now? Nobody
+    C3-->>Z: 200
+```
+
+`CachingGrantService` does this for every service that changes objects. It asks an `ICachingGrantIndex` who may hold a grant and each protocol's
+`ICachingGrantHolder` to take it back. Only SMB has one. Containers without a share are known from memory (read once a second), so a
+write in one asks nothing. A dead controller's grants end with its lease, or at the recall timeout when a change comes first.
 
 ### Balancing NFS and SMB
 

@@ -157,7 +157,7 @@ Every line of `expected-failures.txt` has a reason. The causes:
   passes today; each is a candidate for a fix, after which its line is removed.
 * **(b) Not offered by design**: named streams (alternate data streams) are refused (`STATUS_OBJECT_NAME_INVALID`);
   creation time and change time cannot be set (only last write and last access); security descriptors beyond the
-  defaults (`SMB2_CREATE_SD_BUFFER`, `SMB2_0_INFO_SECURITY` are `STATUS_INVALID_DEVICE_REQUEST`); directory leases;
+  defaults (`SMB2_CREATE_SD_BUFFER`, `SMB2_0_INFO_SECURITY` are `STATUS_INVALID_DEVICE_REQUEST`);
   quotas; object IDs; resilient handles; multichannel; anonymous sessions; sizes over `Storage.MaxObjectBytes`.
 * **(c) Client, test, or environment limits**: Samba-only test FSCTLs and share options, smbd-only behavior
   (`FilePositionInformation` after READ), and the Linux client's own rules: it shows `file_mode`/`dir_mode` instead of

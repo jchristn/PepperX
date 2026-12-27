@@ -110,6 +110,15 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Added
 
+- **SMB oplocks and leases hold against every protocol and node, and directory leases are on** (FP13, SMB part;
+  [docs/SMB.md](docs/SMB.md#what-breaks-a-clients-cache)). A write, delete, or rename over S3, REST, RESP, WebSockets, MCP, NFS, or the
+  filesystem API, on any controller, first breaks what SMB clients cache of the file, so no client goes on reading old data after the change
+  is answered. Expiry, restores, and rollbacks do too. The change waits up to the new `Files.RecallTimeoutSeconds` (15, 1 to 90;
+  `PEPPERX_FILES_RECALL_TIMEOUT_SECONDS`, `FilesRecallTimeoutSeconds`, and in the dashboard's settings) for a client to send its cached writes,
+  then revokes its grant. Before, only other SMB clients broke them. A container without an SMB share pays nothing for it; in one with a share a
+  write sends two more statements. A new share grants no oplock, lease, or durable handle for its first 2 seconds. The metric
+  `pepperx_files_recalls` has the kinds `oplock` and `lease`. SMB through Warden still grants none
+  ([why](docs/WARDEN_SMB.md#locks-and-share-modes)). Upgrade every controller before relying on it: an older one breaks nothing.
 - **Which containers Warden offers over NFS and SMB** (FP29.2). An administrator of the tenant or of a container can withdraw it from
   NFS or SMB, or let every NFS and SMB client only read it: `PUT /v1.0/tenants/{tenantGuid}/containers/{containerGuid}/file-access`, the
   `fileAccess` of a container, the SDKs, Postman, and the container's details in the dashboard. Connected clients of every Warden follow

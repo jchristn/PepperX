@@ -101,6 +101,24 @@ namespace PepperX.Core.FileState
         }
 
         /// <summary>
+        /// Take back what clients of every protocol cache of everything in a folder, whoever asks: a client that only keeps a file or
+        /// folder open in its cache closes it, so that it is not in the way of a rename.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <param name="folderId">Object ID of the folder.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Task.</returns>
+        public async Task RecallFolderAsync(string containerId, long folderId, CancellationToken token)
+        {
+            if (_Names == null || !await _Index.MayHoldAsync(containerId, token).ConfigureAwait(false)) return;
+            string? path = await _Names.PathOfAsync(containerId, folderId, token).ConfigureAwait(false);
+            if (String.IsNullOrEmpty(path)) return;
+            CachingChange change = new CachingChange(this, containerId, null);
+            change.Folders.Add(path);
+            await RecallAsync(change, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Take back what clients cache of objects that are gone already: expiry removes them, and nobody waits for that.
         /// </summary>
         /// <param name="removed">Their rows.</param>

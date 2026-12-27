@@ -25,6 +25,8 @@ x-node-environment: &node-environment
   PEPPERX_NFS_ENABLED: "true"
   PEPPERX_NFS_GRACE_PERIOD_SECONDS: "${PX_FILES_GRACE_SECONDS:-90}"
   PEPPERX_FILES_LOCK_LEASE_SECONDS: "${PX_FILES_LEASE_SECONDS:-90}"
+  # smbtorture expects a server that waits as long as Windows does for a client to give up an oplock (smb2.oplock.batch22a).
+  PEPPERX_FILES_RECALL_TIMEOUT_SECONDS: "35"
   PEPPERX_SMB_ENABLED: "true"
   PEPPERX_SMB_ALLOW_GUEST: "true"
 
