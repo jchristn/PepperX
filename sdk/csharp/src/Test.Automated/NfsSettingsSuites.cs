@@ -38,7 +38,8 @@ namespace PepperX.Sdk.Test.Automated
             {
                 Unit("Read", "The settings response maps every field of the Nfs block and the NFS protocol", ReadAsync),
                 Unit("Defaults", "A server without the Nfs block reads as the defaults", DefaultsAsync),
-                Unit("Update", "An update sends the Nfs fields that are set, 0 and an empty string included", UpdateAsync)
+                Unit("Update", "An update sends the Nfs fields that are set, 0 and an empty string included", UpdateAsync),
+                Unit("Files", "The settings response and an update carry every field of the Files block", FilesAsync)
             });
         }
 
@@ -94,6 +95,21 @@ namespace PepperX.Sdk.Test.Automated
                 SdkSuites.Assert(JsonNode.DeepEquals(new JsonObject { ["NfsRpcBindPort"] = 0 }, handler.Bodies[1]), "one field: " + handler.Bodies[1]);
                 await client.UpdateSettingsAsync(new SettingsUpdateRequest { FilesEnforceModeBits = false }).ConfigureAwait(false);
                 SdkSuites.Assert(JsonNode.DeepEquals(new JsonObject { ["FilesEnforceModeBits"] = false }, handler.Bodies[2]), "mode bits: " + handler.Bodies[2]);
+            }
+        }
+
+        private static async Task FilesAsync()
+        {
+            JsonObject fixture = JsonNode.Parse(FixtureExchangeHandler.FixtureText("settings", "files-settings.json"))!.AsObject();
+            JsonNode mapped = JsonSerializer.SerializeToNode((await ReadSettingsAsync(fixture["Settings"]!.ToJsonString()).ConfigureAwait(false)).Files)!;
+            SdkSuites.Assert(JsonNode.DeepEquals(fixture["Settings"]!["Files"], mapped), "Files: " + mapped.ToJsonString());
+            SdkSuites.AssertEqual(4194304, (await ReadSettingsAsync("{}").ConfigureAwait(false)).Files.PieceBytes, "default piece size");
+
+            FakeHandler handler = new FakeHandler(_ => 200, _ => "{}");
+            using (PepperXRestClient client = new PepperXRestClient("http://127.0.0.1:1", new HttpClient(handler)))
+            {
+                await client.UpdateSettingsAsync(fixture["SettingsUpdate"]!.Deserialize<SettingsUpdateRequest>()!).ConfigureAwait(false);
+                SdkSuites.Assert(JsonNode.DeepEquals(fixture["SettingsUpdate"], handler.Bodies[0]), "update body: " + handler.Bodies[0]);
             }
         }
 

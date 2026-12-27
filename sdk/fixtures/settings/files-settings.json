@@ -1,0 +1,51 @@
+{
+  "Description": "The Files block of the settings response, and the flat Files fields of a settings update. The C#, JavaScript, and Python unit tests all run it.",
+  "Settings": {
+    "Files": {
+      "PieceBytes": 8388608,
+      "InlineMaxBytes": 1024,
+      "ManifestCheckpointEvery": 32,
+      "DefaultFileMode": 384,
+      "DefaultDirectoryMode": 448,
+      "DefaultUid": 1000,
+      "DefaultGid": 1001,
+      "FeatureCheckIntervalSeconds": 60,
+      "EntryCacheEntries": 50000,
+      "WriteBackMaxBytes": 536870912,
+      "WriteBackMaxAgeMs": 2500,
+      "CompactionMaxBytesPerSecond": 33554432,
+      "LockLeaseSeconds": 120,
+      "RenameBatchKeys": 500,
+      "RenameWorkers": 4,
+      "DeferredDeleteIntervalSeconds": 20,
+      "DeferredDeleteBatchSize": 200,
+      "DeferredDeleteWorkers": 2,
+      "MaxSymlinkDepth": 8,
+      "MaxLinkCount": 1000,
+      "EnforceModeBits": false
+    }
+  },
+  "SettingsUpdate": {
+    "FilesPieceBytes": 8388608,
+    "FilesInlineMaxBytes": 1024,
+    "FilesManifestCheckpointEvery": 32,
+    "FilesDefaultFileMode": 384,
+    "FilesDefaultDirectoryMode": 448,
+    "FilesDefaultUid": 1000,
+    "FilesDefaultGid": 1001,
+    "FilesFeatureCheckIntervalSeconds": 60,
+    "FilesEntryCacheEntries": 50000,
+    "FilesWriteBackMaxBytes": 536870912,
+    "FilesWriteBackMaxAgeMs": 2500,
+    "FilesCompactionMaxBytesPerSecond": 33554432,
+    "FilesLockLeaseSeconds": 120,
+    "FilesRenameBatchKeys": 500,
+    "FilesRenameWorkers": 4,
+    "FilesDeferredDeleteIntervalSeconds": 20,
+    "FilesDeferredDeleteBatchSize": 200,
+    "FilesDeferredDeleteWorkers": 2,
+    "FilesMaxSymlinkDepth": 8,
+    "FilesMaxLinkCount": 1000,
+    "FilesEnforceModeBits": false
+  }
+}

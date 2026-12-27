@@ -2410,6 +2410,84 @@ class ProxyProtocolSettings:
 
 
 @dataclass
+class FilesSettings:
+    """The ``Files`` block of the settings response: how file content, folders, and locks are kept.
+
+    - ``piece_bytes``: Size of the pieces that content is cut into, for containers created without their own (``Files.PieceBytes``).
+    - ``inline_max_bytes``: Largest file content kept in the database row, in bytes (``Files.InlineMaxBytes``).
+    - ``manifest_checkpoint_every``: Changes of an object between full manifest records (``Files.ManifestCheckpointEvery``).
+    - ``default_file_mode``: Permission bits of a file written without any, as a decimal number: 420 is octal 0644 (``Files.DefaultFileMode``).
+    - ``default_directory_mode``: Permission bits of a folder created without any, as a decimal number: 493 is octal 0755 (``Files.DefaultDirectoryMode``).
+    - ``default_uid``: Owner of an object written without one (``Files.DefaultUid``).
+    - ``default_gid``: Group of an object written without one (``Files.DefaultGid``).
+    - ``feature_check_interval_seconds``: Seconds between checks whether every controller supports partial content (``Files.FeatureCheckIntervalSeconds``).
+    - ``entry_cache_entries``: Resolved paths each controller keeps (``Files.EntryCacheEntries``).
+    - ``write_back_max_bytes``: Bytes of not yet stable writes a controller keeps in memory (``Files.WriteBackMaxBytes``).
+    - ``write_back_max_age_ms``: Milliseconds such a write waits at most before it is stored (``Files.WriteBackMaxAgeMs``).
+    - ``compaction_max_bytes_per_second``: Bytes per second that compaction of small pieces may rewrite. 0 when it is off (``Files.CompactionMaxBytesPerSecond``).
+    - ``lock_lease_seconds``: Seconds a lock of a controller that stopped is kept (``Files.LockLeaseSeconds``).
+    - ``rename_batch_keys``: Keys that one step of a folder rename moves (``Files.RenameBatchKeys``).
+    - ``rename_workers``: Folder renames a controller works on at once (``Files.RenameWorkers``).
+    - ``deferred_delete_interval_seconds``: Seconds between passes that remove the content of deleted files (``Files.DeferredDeleteIntervalSeconds``).
+    - ``deferred_delete_batch_size``: Files that one such pass takes (``Files.DeferredDeleteBatchSize``).
+    - ``deferred_delete_workers``: Workers that remove such content (``Files.DeferredDeleteWorkers``).
+    - ``max_symlink_depth``: Links one path may pass through (``Files.MaxSymlinkDepth``).
+    - ``max_link_count``: Most names a file can have (``Files.MaxLinkCount``).
+    - ``enforce_mode_bits``: Whether POSIX mode bits are checked for file protocol requests (``Files.EnforceModeBits``).
+    """
+
+    piece_bytes: int = 4194304
+    inline_max_bytes: int = 4096
+    manifest_checkpoint_every: int = 64
+    default_file_mode: int = 420
+    default_directory_mode: int = 493
+    default_uid: int = 0
+    default_gid: int = 0
+    feature_check_interval_seconds: int = 30
+    entry_cache_entries: int = 100000
+    write_back_max_bytes: int = 268435456
+    write_back_max_age_ms: int = 5000
+    compaction_max_bytes_per_second: int = 67108864
+    lock_lease_seconds: int = 90
+    rename_batch_keys: int = 1000
+    rename_workers: int = 2
+    deferred_delete_interval_seconds: int = 10
+    deferred_delete_batch_size: int = 100
+    deferred_delete_workers: int = 1
+    max_symlink_depth: int = 40
+    max_link_count: int = 65000
+    enforce_mode_bits: bool = True
+
+    @staticmethod
+    def from_wire(data: dict[str, Any] | None) -> FilesSettings:
+        """Build from the server's JSON representation."""
+        data = data or {}
+        return FilesSettings(
+            piece_bytes=data.get("PieceBytes", 4194304),
+            inline_max_bytes=data.get("InlineMaxBytes", 4096),
+            manifest_checkpoint_every=data.get("ManifestCheckpointEvery", 64),
+            default_file_mode=data.get("DefaultFileMode", 420),
+            default_directory_mode=data.get("DefaultDirectoryMode", 493),
+            default_uid=data.get("DefaultUid", 0),
+            default_gid=data.get("DefaultGid", 0),
+            feature_check_interval_seconds=data.get("FeatureCheckIntervalSeconds", 30),
+            entry_cache_entries=data.get("EntryCacheEntries", 100000),
+            write_back_max_bytes=data.get("WriteBackMaxBytes", 268435456),
+            write_back_max_age_ms=data.get("WriteBackMaxAgeMs", 5000),
+            compaction_max_bytes_per_second=data.get("CompactionMaxBytesPerSecond", 67108864),
+            lock_lease_seconds=data.get("LockLeaseSeconds", 90),
+            rename_batch_keys=data.get("RenameBatchKeys", 1000),
+            rename_workers=data.get("RenameWorkers", 2),
+            deferred_delete_interval_seconds=data.get("DeferredDeleteIntervalSeconds", 10),
+            deferred_delete_batch_size=data.get("DeferredDeleteBatchSize", 100),
+            deferred_delete_workers=data.get("DeferredDeleteWorkers", 1),
+            max_symlink_depth=data.get("MaxSymlinkDepth", 40),
+            max_link_count=data.get("MaxLinkCount", 65000),
+            enforce_mode_bits=bool(data.get("EnforceModeBits", True)),
+        )
+
+
+@dataclass
 class NfsSettings:
     """The ``Nfs`` block of the settings response, without the file handle secret, which the server never shows.
 
@@ -2585,6 +2663,7 @@ class ServerSettings:
     analytics: AnalyticsSettings = field(default_factory=AnalyticsSettings)
     smb: SmbSettings = field(default_factory=SmbSettings)
     nfs: NfsSettings = field(default_factory=NfsSettings)
+    files: FilesSettings = field(default_factory=FilesSettings)
     applied_live: list[str] = field(default_factory=list)
     restart_required: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -2620,6 +2699,7 @@ class ServerSettings:
             analytics=AnalyticsSettings.from_wire(data.get("Analytics")),
             smb=SmbSettings.from_wire(data.get("Smb")),
             nfs=NfsSettings.from_wire(data.get("Nfs")),
+            files=FilesSettings.from_wire(data.get("Files")),
             applied_live=list(data.get("AppliedLive") or []),
             restart_required=list(data.get("RestartRequired") or []),
             warnings=list(data.get("Warnings") or []),
@@ -2700,6 +2780,24 @@ _SETTINGS_UPDATE_FIELDS = {
     "files_enforce_mode_bits": "FilesEnforceModeBits",
     "files_max_link_count": "FilesMaxLinkCount",
     "files_max_symlink_depth": "FilesMaxSymlinkDepth",
+    "files_piece_bytes": "FilesPieceBytes",
+    "files_inline_max_bytes": "FilesInlineMaxBytes",
+    "files_manifest_checkpoint_every": "FilesManifestCheckpointEvery",
+    "files_default_file_mode": "FilesDefaultFileMode",
+    "files_default_directory_mode": "FilesDefaultDirectoryMode",
+    "files_default_uid": "FilesDefaultUid",
+    "files_default_gid": "FilesDefaultGid",
+    "files_feature_check_interval_seconds": "FilesFeatureCheckIntervalSeconds",
+    "files_entry_cache_entries": "FilesEntryCacheEntries",
+    "files_write_back_max_bytes": "FilesWriteBackMaxBytes",
+    "files_write_back_max_age_ms": "FilesWriteBackMaxAgeMs",
+    "files_compaction_max_bytes_per_second": "FilesCompactionMaxBytesPerSecond",
+    "files_lock_lease_seconds": "FilesLockLeaseSeconds",
+    "files_rename_batch_keys": "FilesRenameBatchKeys",
+    "files_rename_workers": "FilesRenameWorkers",
+    "files_deferred_delete_interval_seconds": "FilesDeferredDeleteIntervalSeconds",
+    "files_deferred_delete_batch_size": "FilesDeferredDeleteBatchSize",
+    "files_deferred_delete_workers": "FilesDeferredDeleteWorkers",
     "nfs_enabled": "NfsEnabled",
     "nfs_hostname": "NfsHostname",
     "nfs_port": "NfsPort",
@@ -2829,6 +2927,26 @@ class SettingsUpdateRequest:
     files_enforce_mode_bits: bool | None = None
     files_max_link_count: int | None = None
     files_max_symlink_depth: int | None = None
+    # The rest of the Files block. The rename and deferred delete workers change at the next start, the others at once.
+    # The two modes are decimal numbers: octal 0644 is 420, or 0o644.
+    files_piece_bytes: int | None = None
+    files_inline_max_bytes: int | None = None
+    files_manifest_checkpoint_every: int | None = None
+    files_default_file_mode: int | None = None
+    files_default_directory_mode: int | None = None
+    files_default_uid: int | None = None
+    files_default_gid: int | None = None
+    files_feature_check_interval_seconds: int | None = None
+    files_entry_cache_entries: int | None = None
+    files_write_back_max_bytes: int | None = None
+    files_write_back_max_age_ms: int | None = None
+    files_compaction_max_bytes_per_second: int | None = None
+    files_lock_lease_seconds: int | None = None
+    files_rename_batch_keys: int | None = None
+    files_rename_workers: int | None = None
+    files_deferred_delete_interval_seconds: int | None = None
+    files_deferred_delete_batch_size: int | None = None
+    files_deferred_delete_workers: int | None = None
     # NFS (FP7): the flat Nfs* fields of the settings API. nfs_grace_period_seconds, nfs_snapshot_directory, and
     # nfs_server_hostnames apply at once, the rest at the next start. An empty string clears a TLS file; nfs_rpc_bind_port 0 turns
     # rpcbind off, and nfs_nsm_port 0 picks a free port.

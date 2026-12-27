@@ -448,6 +448,8 @@ export type {
 } from './storage.js';
 
 // The NFS settings
+export { filesSettingsUpdateNames } from './files-settings.js';
+export type { FilesSettings, FilesSettingsUpdate } from './files-settings.js';
 export { nfsSettingsUpdateNames } from './nfs-settings.js';
 export type { NfsSettings, NfsSettingsUpdate, NfsTlsSettings, ProxyProtocolSettings } from './nfs-settings.js';
 
