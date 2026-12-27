@@ -42,7 +42,10 @@ import {
   nfsChanges,
   nfsDraft,
   nfsProblem,
+  normalizeMode,
+  publicPort,
   readKeytab,
+  smbHosts,
 } from '../../fileProtocols.js';
 
 const MODE_TONES = { off: 'neutral', allowed: 'info', required: 'success' };
@@ -52,9 +55,14 @@ const ROUTE = 'GET /v1.0/tenants/{tenantGuid}/file-protocols';
 
 // ------------------------------------------------------------------------------------------- keytab
 
-/** The keytab's service principals clients will ask for: `nfs/<host>@REALM` for each named host. */
-export function expectedPrincipals(realm, hosts) {
-  return (hosts || []).map((host) => `nfs/${host}@${realm}`);
+/**
+ * The keytab's service principals clients will ask for: `nfs/<host>@REALM` and `cifs/<host>@REALM` for each named host.
+ *
+ * @param {string} realm
+ * @param {{nfs?: string[], smb?: string[]}} hosts The host names by protocol; none for one that takes no Kerberos.
+ */
+export function expectedPrincipals(realm, { nfs = [], smb = [] } = {}) {
+  return [...nfs.map((host) => `nfs/${host}@${realm}`), ...smb.map((host) => `cifs/${host}@${realm}`)];
 }
 
 /** The realm's keytab: its entries (never a key), a new upload from a file read in the browser, and removal. */
@@ -483,7 +491,7 @@ function SystemLimits({ system }) {
         <dt>{t('warden.fileProtocols.hostnames')}</dt>
         <dd className="mono break-all">{system?.nfsHostnames?.length ? system.nfsHostnames.join(', ') : t('warden.common.none')}</dd>
         <dt>{t('warden.fileProtocols.port')}</dt>
-        <dd className="mono">{system?.nfsPort || t('warden.common.none')}</dd>
+        <dd className="mono">{system?.nfsPort ? publicPort('nfs', system) : t('warden.common.none')}</dd>
         <dt>{t('warden.smb.listener')}</dt>
         <dd>{system?.smbListening ? <Badge tone="success">{t('warden.fileProtocols.listening')}</Badge> : <Badge tone="warning">{t('warden.fileProtocols.notListening')}</Badge>}</dd>
         <dt>{t('warden.smb.allowedMethods')}</dt>
@@ -491,7 +499,7 @@ function SystemLimits({ system }) {
         <dt>{t('warden.smb.hostnames')}</dt>
         <dd className="mono break-all">{system?.smbHostnames?.length ? system.smbHostnames.join(', ') : t('warden.common.none')}</dd>
         <dt>{t('warden.smb.port')}</dt>
-        <dd className="mono">{system?.smbPort || t('warden.common.none')}</dd>
+        <dd className="mono">{system?.smbPort ? publicPort('smb', system) : t('warden.common.none')}</dd>
         <dt>{t('warden.smb.minDialect')}</dt>
         <dd className="mono">{system?.smbMinDialect || t('warden.common.none')}</dd>
       </dl>
@@ -530,7 +538,13 @@ export default function FileProtocolsView() {
 
   const system = answer?.system;
   const original = useMemo(() => (answer ? nfsDraft(answer) : null), [answer]);
-  const hosts = useMemo(() => (system ? mountHosts(system, api.baseUrl) : []), [system, api.baseUrl]);
+  // Where Kerberos is on, or everywhere while it is off for both: a keytab may be made before.
+  const hosts = useMemo(() => {
+    if (!system) return {};
+    const nfsOn = Boolean(answer?.nfs?.kerberos) && normalizeMode(answer.nfs.kerberos) !== 'off';
+    const smbOn = Boolean(answer?.smb?.kerberos);
+    return { nfs: nfsOn || !smbOn ? mountHosts(system, api.baseUrl) : [], smb: smbOn || !nfsOn ? smbHosts(system, api.baseUrl) : [] };
+  }, [answer, system, api.baseUrl]);
   const realmsConfig = useMemo(() => kerberosRealmsConfig(hosts), [hosts]);
   const changes = original && draft ? nfsChanges(original, draft) : {};
   const dirty = Object.keys(changes).length > 0;

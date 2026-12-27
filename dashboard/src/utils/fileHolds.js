@@ -86,9 +86,11 @@ export function holdDetails(t, formatters, hold) {
   const number = (value) => (Number.isSafeInteger(value) ? formatters.number(value) : `≈ ${formatters.number(value)}`);
   return hold.Ranges.map(({ Offset, Length, Exclusive }) => {
     const mode = t(Exclusive ? 'fileHolds.exclusive' : 'fileHolds.shared');
-    if (Length > 0) return t('fileHolds.range', { from: number(Offset), to: number(Offset + Length - 1), mode });
+    // No file reaches 2^62 bytes: clients lock up to the largest number they have when they mean the end of the file.
+    const isToEnd = Offset + Length > 2 ** 62;
+    if (Length > 0 && !isToEnd) return t('fileHolds.range', { from: number(Offset), to: number(Offset + Length - 1), mode });
     // Only NFS means "to the end" by a length of 0; an SMB lock can really be empty.
-    if (hold.Protocol === 'Smb') return t('fileHolds.rangeEmpty', { from: number(Offset), mode });
+    if (hold.Protocol === 'Smb' && Length === 0) return t('fileHolds.rangeEmpty', { from: number(Offset), mode });
     return Offset > 0 ? t('fileHolds.rangeToEnd', { from: number(Offset), mode }) : t('fileHolds.rangeWhole', { mode });
   });
 }

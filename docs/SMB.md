@@ -361,7 +361,7 @@ fit under the memory limit answers `STATUS_DISK_FULL`. See [Files and eviction](
 | `Smb.AccountKey` | | `PEPPERX_SMB_ACCOUNT_KEY` | made and kept in the database | 32 bytes, base64 | Restart |
 
 `GET /v1.0/admin/settings` shows the `Smb` section (without the key; `AccountKeySet` says whether it is set) and a
-`Protocols` entry `{ "Name": "SMB", "Scheme": "smb", "Hostname": "*", "Port": 445, "PublicPort": 445, "Enabled": true }`. The instance
+`Protocols` entry `{ "Name": "SMB", "Scheme": "smb", "Hostname": "*", "Port": 445, "PublicPort": 445, "Enabled": true, "Running": true }`. The instance
 lease, the time a client gets to answer an oplock or lease break, the write-back buffer, and the largest read and write come from
 `Files` (`LockLeaseSeconds`, `RecallTimeoutSeconds`, `WriteBack*`, `MaxRangeIoBytes`). A changed `RecallTimeoutSeconds` applies at once
 to changes over other protocols, and between SMB clients when the SMB server starts again.

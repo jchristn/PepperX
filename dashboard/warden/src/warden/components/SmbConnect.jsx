@@ -21,7 +21,7 @@ import { FileAccessNote } from './FileAccess.jsx';
 const CLIENTS = ['windows', 'macos', 'linux', 'smbclient'];
 
 /** What the client prints, by row of the troubleshooting table. */
-const SMB_ERRORS = { signIn: 'mount error(13)', ticket: 'mount error(126)', dialect: 'mount error(95)', share: 'mount error(2)', denied: 'Permission denied' };
+const SMB_ERRORS = { signIn: 'mount error(13), Authentication error', ticket: 'mount error(126)', dialect: 'mount error(95)', share: 'mount error(2), No such file or directory', denied: 'Permission denied' };
 
 /**
  * @param {object} props
@@ -121,7 +121,7 @@ export default function SmbConnect({ api, tenantId, allows, whoami, initialConta
                   {t(kerberos ? 'warden.smb.kerberosConnectHelp' : `warden.smb.${chosen}Help`)} {chosen === 'accessKey' ? t('warden.smb.roleNote') : null}
                 </p>
               </div>
-              {kerberos ? null : (
+              {kerberos || isWithdrawn(access, 'smb') ? null : (
                 <div className="form-field">
                   <label htmlFor="smb-user">{t(chosen === 'password' ? 'warden.smb.userId' : 'warden.smb.accessKey')}</label>
                   <input id="smb-user" className="mono" value={signIn} autoComplete="off" spellCheck={false} onChange={(event) => setSignIn(event.target.value)} />

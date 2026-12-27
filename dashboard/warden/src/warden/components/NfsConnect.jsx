@@ -34,12 +34,15 @@ x509.private_key= /etc/pki/nfs/client.key
 x509.truststore= /etc/pki/nfs/warden-ca.pem
 EOF`;
 
-/** Starting the Kerberos client side: a ticket and `rpc.gssd`. */
-export const KERBEROS_CLIENT = `kinit <user>@<REALM>
-sudo systemctl enable --now rpc-gssd`;
+/**
+ * Starting the Kerberos client side. `mount` runs as root, and by default `rpc.gssd` gives root only a ticket from the
+ * machine's keytab, without which its service does not even start. `-n` lets root use a ticket of its own.
+ */
+export const KERBEROS_CLIENT = `sudo systemctl stop rpc-gssd; sudo systemctl start rpc_pipefs.target && sudo rpc.gssd -n
+sudo kinit USER@REALM`;
 
 /** What the client prints, by row of the troubleshooting table. */
-const NFS_ERRORS = { refused: 'access denied by server while mounting', tls: 'mount.nfs: Protocol not supported', denied: 'Permission denied' };
+const NFS_ERRORS = { refused: 'access denied by server while mounting, No such file or directory', tls: 'mount.nfs: Protocol not supported', denied: 'Permission denied' };
 
 /**
  * @param {object} props

@@ -257,6 +257,8 @@ describe('helpers', () => {
     expect(nfsState(NFS_ON)).toBe('on');
     expect(nfsState(NFS_OFF)).toBe('off');
     expect(nfsState({ Nfs: { Enabled: true }, Protocols: [{ Name: 'REST', Enabled: true }] })).toBe('pending');
+    expect(nfsState({ Nfs: { Enabled: true }, Protocols: [{ Name: 'NFS', Enabled: true, Running: false }] })).toBe('pending');
+    expect(nfsState({ Nfs: { Enabled: true }, Protocols: [{ Name: 'NFS', Enabled: true, Running: true }] })).toBe('on');
     expect(nfsState({})).toBe('unknown');
     expect(nfsState(null)).toBe('unknown');
   });
@@ -656,6 +658,22 @@ describe('NFS settings', () => {
     expect(nfsUpdate(bound, { ...toNfsDraft(bound), Hostname: '' })).toEqual({ NfsHostname: '*' });
     expect(validateNfsDraft({ ...draft, ProxyHeaderTimeoutMs: '99' }, SETTINGS)).toEqual({ ProxyHeaderTimeoutMs: { code: 'settings.storageErrors.min', params: { min: 100 } } });
     expect(validateNfsDraft({ ...draft, ProxyHeaderTimeoutMs: '60001' }, SETTINGS)).toEqual({ ProxyHeaderTimeoutMs: { code: 'settings.storageErrors.max', params: { max: 60000 } } });
+  });
+
+  it('is scrolled to by a link, though the settings arrive later', () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const view = (settings) => (
+      <AppContext.Provider value={{ client: {}, notify: vi.fn(), mode: 'Durable' }}>
+        <MemoryRouter initialEntries={['/node/settings#nfs-settings']}>
+          <NfsSettings settings={settings} />
+        </MemoryRouter>
+      </AppContext.Provider>
+    );
+    const { rerender } = render(view(null));
+    rerender(view(SETTINGS));
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    delete Element.prototype.scrollIntoView;
   });
 
   it('sends the status monitor fields and the names clients mount by, and leaves them out for an older controller', async () => {

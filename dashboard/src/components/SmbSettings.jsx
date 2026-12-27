@@ -57,13 +57,14 @@ export default function SmbSettings({ settings, onSaved }) {
   // settings have loaded.
   const { hash } = useLocation();
   const anchor = useRef(null);
-  const hasSettings = Boolean(settings?.Smb);
+  // The form is drawn one render after the settings arrive.
+  const isDrawn = Boolean(settings?.Smb && draft);
   useEffect(() => {
-    if (hasSettings && hash === `#${SMB_SETTINGS_ID}`) anchor.current?.scrollIntoView?.({ block: 'start' });
-  }, [hasSettings, hash]);
+    if (isDrawn && hash === `#${SMB_SETTINGS_ID}`) anchor.current?.scrollIntoView?.({ block: 'start' });
+  }, [isDrawn, hash]);
 
   // A node without the Smb block (an older build) shows nothing rather than an empty form.
-  if (!settings?.Smb || !draft) return null;
+  if (!isDrawn) return null;
   const smb = settings.Smb;
 
   const set = (name, value) => {

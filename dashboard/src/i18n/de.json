@@ -1887,7 +1887,7 @@
       },
       "macos": {
         "means": "Eine der obigen Ursachen; macOS sagt nicht, welche.",
-        "do": "Führen Sie smbutil view //user@{{host}} im Terminal aus; es nennt den Grund."
+        "do": "Führen Sie den Befehl mount_smbfs von oben im Terminal aus; er nennt den Grund."
       }
     },
     "nfsTitle": "NFS",
@@ -1933,7 +1933,7 @@
       },
       "permission": {
         "means": "Die Berechtigungen der Datei erlauben es diesem Benutzer nicht. Der Export ordnet Root eventuell einem anderen Benutzer zu.",
-        "do": "Prüfen Sie Besitzer und Berechtigungen auf der Registerkarte Dateien des Containers und die Benutzer-IDs im Export."
+        "do": "Prüfen Sie auf der Registerkarte Dateien des Containers Besitzer und Berechtigungen der Datei und, über Ordnerdetails, des obersten Ordners: In einem neuen Container gehört er Benutzer 0. Prüfen Sie dann die Benutzer-IDs im Export."
       },
       "locks": {
         "means": "Der Sperrdienst von NFSv3 ist nicht erreichbar.",
@@ -3381,6 +3381,7 @@
     "squashAll": "Alle auf anonym abbilden: jeder Benutzer des Clients handelt als {{uid}}",
     "squashNone": "Client-IDs vertrauen: root auf dem Client ist hier root",
     "squashNoneWarning": "Wer in diesen Netzen auf dem eigenen Rechner root ist, kann jede Datei dieses Exports lesen und ändern.",
+    "ownerHint": "Der oberste Ordner eines neuen Containers gehört Benutzer 0, und nur sein Besitzer kann darin schreiben. Ändern Sie bei dieser Auswahl zuerst seinen Besitzer oder seine Berechtigungen: Registerkarte Dateien, Ordnerdetails.",
     "squashRootShort": "Root auf anonym",
     "squashAllShort": "Alle auf anonym",
     "squashNoneShort": "Vertraut",
@@ -3557,6 +3558,7 @@
     "writeThrough": "Jeden Schreibvorgang vor der Antwort festschreiben",
     "writeThroughHint": "Aus (Standard): Schreibvorgänge werden wie bei Windows Server kurz im Speicher gehalten und innerhalb des Write-back-Alters aus den Dateieinstellungen in den Speicher geschrieben. Ein Flush des Clients, ein Schließen und ein Write-through-Schreibvorgang werden immer zuerst festgeschrieben. Ein: Jeder Schreibvorgang wird festgeschrieben, bevor der Client den Erfolg erfährt. Langsamer, aber nichts, was einem Client als geschrieben gemeldet wurde, geht verloren, wenn der Controller anhält.",
     "smbOff": "SMB ist auf diesem Controller ausgeschaltet. Freigaben werden gespeichert, aber Clients können sich erst verbinden, wenn Smb.Enabled eingeschaltet ist.",
+    "smbRestartPending": "SMB ist eingeschaltet, aber der Controller wurde noch nicht neu gestartet.",
     "openSettings": "SMB-Einstellungen öffnen",
     "restartNeeded": "Neustart nötig",
     "settingsUnknown": "Es konnte nicht gelesen werden, ob SMB eingeschaltet ist.",

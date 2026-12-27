@@ -15,6 +15,9 @@ namespace PepperX.Sdk.Models
         /// <summary>Whether the listener is enabled.</summary>
         public bool Enabled { get; set; } = false;
 
+        /// <summary>Whether the controller started with the listener; it differs from <see cref="Enabled"/> until a restart. Null from a server that does not report it.</summary>
+        public bool? Running { get; set; } = null;
+
         /// <summary>Hostname the listener binds to.</summary>
         public string Hostname { get; set; } = String.Empty;
 

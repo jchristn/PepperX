@@ -324,6 +324,11 @@
   gap: var(--spacing-sm);
 }
 
+/* Filters wrap where they do not fit beside the title. */
+.card-actions:has(> .inline-filters) {
+  flex-shrink: 1;
+}
+
 .card > .form-field,
 .card > .filter-grid,
 .card > .detail-grid,
@@ -1103,7 +1108,7 @@
 /* Open files and locks: a long path wraps, so that the columns after it stay near. */
 .data-table .hold-file {
   display: block;
-  min-width: 28ch;
+  min-width: 18ch;
   max-width: 40ch;
   white-space: normal;
 }

@@ -113,7 +113,8 @@ server images of version 0.7.0 or later, or [a local build](../docker/README.md#
   admit the compose network, and cannot tell clients apart. Restrict who reaches port 445 with a firewall.
 - **Docker Desktop** (macOS, Windows) hides the addresses of clients that come in through a published port. In tests on macOS they all
   appeared as one address: `192.168.65.1`, or the gateway of the compose network (such as `192.168.176.1`). An export has to admit that
-  address. A controller's log names it when it refuses a mount.
+  address. A controller's log names it when it refuses a share (`SMB connect to share team from 192.168.65.1 refused`) or an NFSv3 mount.
+  It does not log a refused NFSv4 mount, which the client only sees as `No such file or directory`.
 
 **Other host ports.** `docker/.env` can move the host side of each port. NFSv4 and SMB clients then name the port (`-o port=`). NFSv3
 clients ask rpcbind, which answers with the ports inside the stack, so keep the standard numbers for NFSv3. Windows before

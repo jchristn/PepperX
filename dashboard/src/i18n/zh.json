@@ -1887,7 +1887,7 @@
       },
       "macos": {
         "means": "以上任一原因；macOS 不会说明是哪一个。",
-        "do": "在终端中运行 smbutil view //user@{{host}}，它会显示原因。"
+        "do": "在终端中运行上面的 mount_smbfs 命令，它会显示原因。"
       }
     },
     "nfsTitle": "NFS",
@@ -1933,7 +1933,7 @@
       },
       "permission": {
         "means": "文件权限不允许此用户操作。导出可能将 root 映射为其他用户。",
-        "do": "在容器的“文件”选项卡中检查所有者和权限，并检查导出的用户 ID 设置。"
+        "do": "在容器的“文件”选项卡中检查文件的所有者和权限，并通过“文件夹详细信息”检查顶层文件夹：在新容器中它属于用户 0。然后检查导出的用户 ID 设置。"
       },
       "locks": {
         "means": "无法访问 NFSv3 的锁服务。",
@@ -3381,6 +3381,7 @@
     "squashAll": "将所有人映射为匿名：客户端上的每个用户都以 {{uid}} 身份操作",
     "squashNone": "信任客户端 ID：客户端上的 root 在此处也是 root",
     "squashNoneWarning": "这些网络上任何在自己机器上拥有 root 权限的人，都可以读取和更改此导出中的每个文件。",
+    "ownerHint": "新容器的顶层文件夹属于用户 0，只有其所有者可以写入。选择此项时，请先在“文件”选项卡的“文件夹详细信息”中更改其所有者或权限。",
     "squashRootShort": "root 映射为匿名",
     "squashAllShort": "全部映射为匿名",
     "squashNoneShort": "受信任",
@@ -3557,6 +3558,7 @@
     "writeThrough": "在应答前提交每次写入",
     "writeThroughHint": "关闭（默认）：写入会像 Windows Server 一样在内存中短暂保留，并在文件设置的回写时限内提交到存储。客户端的刷新、关闭和直写写入总是先提交。开启：每次写入都在告知客户端成功之前提交。速度较慢，但即使控制器停止，已告知客户端写入的内容也不会丢失。",
     "smbOff": "此控制器已关闭 SMB。共享会被保存，但在 Smb.Enabled 开启之前客户端无法连接。",
+    "smbRestartPending": "SMB 已打开，但控制器尚未重启。",
     "openSettings": "打开 SMB 设置",
     "restartNeeded": "需要重启",
     "settingsUnknown": "无法读取 SMB 是否已开启。",

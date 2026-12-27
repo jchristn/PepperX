@@ -22,8 +22,8 @@ import { useTour } from '../components/Tour.jsx';
 import { pathFor } from '../navigation.js';
 import { offeredPolicies } from '../protection.js';
 
-/** The built-in roles the credential step offers, by their own names. */
-const CREDENTIAL_ROLES = ['Viewer', 'Editor'];
+/** The built-in roles the user and credential steps offer, by their own names. */
+const OFFERED_ROLES = ['Viewer', 'Editor'];
 
 export const SETUP_STEPS = ['tenant', 'user', 'credential', 'container', 'done'];
 
@@ -53,7 +53,7 @@ export default function SetupView() {
 
   const [tenantChoice, setTenantChoice] = useState(systemAdmin && tenantId ? 'existing' : 'new');
   const [tenantForm, setTenantForm] = useState({ name: '' });
-  const [userForm, setUserForm] = useState({ email: '', password: '', firstName: '', lastName: '', isTenantAdmin: false });
+  const [userForm, setUserForm] = useState({ email: '', password: '', firstName: '', lastName: '', isTenantAdmin: false, role: '' });
   const [credentialForm, setCredentialForm] = useState({ name: '', userId: '', role: '' });
   const [containerForm, setContainerForm] = useState({ name: '' });
   const [protection, setProtection] = useState(NO_PROTECTION);
@@ -130,6 +130,17 @@ export default function SetupView() {
     });
   };
 
+  // What was made stays made, so a role that cannot be assigned is only told.
+  const giveRole = async (name, collection, holder, failedKey) => {
+    try {
+      const roles = await api.builtInRoles(activeTenant);
+      const roleId = (roles?.objects ?? roles ?? []).find((role) => role.name === name)?.id;
+      await api.collection(collection, activeTenant).create({ ...holder, roleId, resourceScope: 'Tenant' });
+    } catch (caught) {
+      notify(t(failedKey, { message: messageOf(caught, t) }), 'danger');
+    }
+  };
+
   const submitUser = (event) => {
     event.preventDefault();
     void run(async () => {
@@ -143,6 +154,7 @@ export default function SetupView() {
       const user = await api.collection('users', activeTenant).create(body);
       setMade((previous) => ({ ...previous, user }));
       setCredentialForm((previous) => ({ ...previous, userId: previous.userId || user.id }));
+      if (userForm.role && !userForm.isTenantAdmin) await giveRole(userForm.role, 'userRoleAssignments', { userId: user.id }, 'warden.setup.userRoleFailed');
     });
   };
 
@@ -155,15 +167,7 @@ export default function SetupView() {
       const credential = answer?.credential || answer;
       setMade((previous) => ({ ...previous, credential }));
       if (answer?.secretKey) setSecret({ accessKey: credential?.accessKey, secretKey: answer.secretKey });
-      if (!credentialForm.role) return;
-      // The credential is there and its secret is shown once, so a role that cannot be assigned is only told.
-      try {
-        const roles = await api.builtInRoles(activeTenant);
-        const roleId = (roles?.objects ?? roles ?? []).find((role) => role.name === credentialForm.role)?.id;
-        await api.collection('credentialScopeAssignments', activeTenant).create({ credentialId: credential.id, roleId, resourceScope: 'Tenant' });
-      } catch (caught) {
-        notify(t('warden.setup.roleFailed', { message: messageOf(caught, t) }), 'danger');
-      }
+      if (credentialForm.role) await giveRole(credentialForm.role, 'credentialScopeAssignments', { credentialId: credential.id }, 'warden.setup.roleFailed');
     });
   };
 
@@ -182,7 +186,7 @@ export default function SetupView() {
     setError(null);
     setTenantChoice(systemAdmin && tenantId ? 'existing' : 'new');
     setTenantForm({ name: '' });
-    setUserForm({ email: '', password: '', firstName: '', lastName: '', isTenantAdmin: false });
+    setUserForm({ email: '', password: '', firstName: '', lastName: '', isTenantAdmin: false, role: '' });
     setCredentialForm({ name: '', userId: '', role: '' });
     setContainerForm({ name: '' });
   };
@@ -281,6 +285,20 @@ export default function SetupView() {
               <input type="checkbox" checked={userForm.isTenantAdmin} onChange={(event) => setUserForm({ ...userForm, isTenantAdmin: event.target.checked })} />
               <span>{t('warden.fields.isTenantAdmin')}</span>
             </label>
+            {userForm.isTenantAdmin ? null : (
+              <div className="form-field">
+                <label htmlFor="setup-user-role">{t('warden.fields.role')}</label>
+                <select id="setup-user-role" value={userForm.role} onChange={(event) => setUserForm({ ...userForm, role: event.target.value })}>
+                  <option value="">{t('warden.setup.roleNone')}</option>
+                  {OFFERED_ROLES.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+                <p className="field-hint">{t('warden.setup.userRoleHelp')}</p>
+              </div>
+            )}
             <div className="row">
               {back}
               {skip}
@@ -307,7 +325,7 @@ export default function SetupView() {
                 <label htmlFor="setup-credential-role">{t('warden.setup.role')}</label>
                 <select id="setup-credential-role" value={credentialForm.role} onChange={(event) => setCredentialForm({ ...credentialForm, role: event.target.value })}>
                   <option value="">{t('warden.setup.roleNone')}</option>
-                  {CREDENTIAL_ROLES.map((role) => (
+                  {OFFERED_ROLES.map((role) => (
                     <option key={role} value={role}>
                       {role}
                     </option>

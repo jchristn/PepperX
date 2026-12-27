@@ -658,6 +658,12 @@ All notable changes to PepperX are documented here. The format follows
   `compose.warden.yaml`. Parallel calls could reach different nodes, and a file's writes and its commit have to meet on one. In a test with eight
   parallel writers 39 of 40 files failed. Warden now sends its NFS calls to one address of the name, and its SMB calls to one, until that one cannot be reached,
   and gives up on an address after `Backend.ConnectTimeoutMs`.
+- **Warden accepted settings of the file listeners that kept it from starting again** (FP22), such as one port for NFS and SMB. It refuses them now and
+  names the settings, and it reports that changes to these listeners need a restart.
+- **The dashboard said nothing while NFS or SMB waited for a restart** (FP22). `GET /v1.0/admin/settings` has `Running` for each protocol, the SDKs have it too,
+  and the pages about files say that the controller has to be restarted.
+- **The credential of Warden's setup wizard could do nothing, because the user who owns it had no role** (FP18.5). The wizard asks for the user's role.
+- **The Kerberos commands for NFS that Warden's dashboard prints did not mount** (FP22).
 - **Warden sent RESP and MCP over TCP connections to the nodes in turn, whatever they had open** (FP18.2). They now go to the node with the fewest
   open connections.
 - **A snapshot rollback raises a `Deleted` event for a hard link name it removes** (FP4.10). Before, the name went without one, so

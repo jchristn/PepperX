@@ -2359,11 +2359,12 @@ something an operator should see, not something that should silently disappear.
 A non-secret view of the controller's configuration: protocol listeners, storage driver and directory,
 database location, controller identity, mode, request-history retention, and the 0.2.0 blocks.
 In `Protocols`, `Port` is the port a listener binds and `PublicPort` the one clients connect to: the value in `PublicPorts`
-([OPERATIONS.md](OPERATIONS.md)), or `Port` when none is set.
+([OPERATIONS.md](OPERATIONS.md)), or `Port` when none is set. `Running` says whether the controller started with the listener: it
+differs from `Enabled` after a change, until the controller restarts.
 
 ```json
 {
-  "Protocols": [ { "Name": "REST", "Enabled": true, "Hostname": "*", "Port": 8000, "PublicPort": 8000, "Scheme": "http" } ],
+  "Protocols": [ { "Name": "REST", "Enabled": true, "Running": true, "Hostname": "*", "Port": 8000, "PublicPort": 8000, "Scheme": "http" } ],
   "StorageDriver": "Memory",
   "DatabaseType": "Memory",
   "MaxKeyBytes": 1024,

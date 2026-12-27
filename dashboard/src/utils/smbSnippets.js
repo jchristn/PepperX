@@ -42,7 +42,8 @@ export function cifsVersion(maxDialect) {
 
 /**
  * Every command for one share. `account` is the account name, or null for guest. `encryptionRequired` adds `seal` on
- * Linux. Returns `{ windows, macos, linux }`: Windows `{ command, explorer }` (no command for a guest), macOS
+ * Linux. Returns `{ windows, macos, linux }`: Windows `{ command, explorer }` (no command for a
+ * guest, no Explorer path for a port other than 445), macOS
  * `{ finder, terminal }`, Linux `{ credentials, mount }`: `credentials` asks for the password and writes the file that
  * `mount` reads, so it is run first (null for a guest). Nothing here holds the password.
  */
@@ -56,7 +57,8 @@ export function smbCommands({ host = 'localhost', port = DEFAULT_SMB_PORT, share
 
   const windows = {
     command: account ? `net use Z: ${windowsQuote(unc)}${customPort ? ` /TCPPORT:${port}` : ''} /user:${account} *` : null,
-    explorer: unc,
+    // Explorer has no way to name a port.
+    explorer: customPort ? null : unc,
   };
 
   const macMount = `~/${file}`;

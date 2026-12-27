@@ -100,6 +100,8 @@ describe('a record in words', () => {
     expect(holdDetails(t, formatters, { ...NFS3_LOCK, Ranges: [{ Offset: 0, Length: 0, Exclusive: true }] })).toEqual(['The whole file, exclusive']);
     expect(holdDetails(t, formatters, { ...NFS3_LOCK, Protocol: 'Smb', Ranges: [{ Offset: 5, Length: 0, Exclusive: true }] })).toEqual(['Empty range at byte 5, exclusive']);
     expect(holdDetails(t, formatters, { ...NFS3_LOCK, Ranges: [{ Offset: 2 ** 62, Length: 1, Exclusive: true }] })[0]).toContain('≈');
+    // What flock on Linux sends for the whole file.
+    expect(holdDetails(t, formatters, { ...NFS3_LOCK, Ranges: [{ Offset: 0, Length: 2 ** 64, Exclusive: true }] })).toEqual(['The whole file, exclusive']);
     expect(holdDetails(t, formatters, NFS4_OPEN)).toEqual(['Read and write', 'Others may not write']);
   });
 

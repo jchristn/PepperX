@@ -2075,6 +2075,8 @@ class ProtocolSettings:
     scheme: str = ""
     #: Port clients connect to, for example a container's published port. 0 from a server that does not report it.
     public_port: int = 0
+    #: Whether the controller started with the listener; it differs from ``enabled`` until a restart. None from a server that does not report it.
+    running: bool | None = None
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> ProtocolSettings:
@@ -2086,6 +2088,7 @@ class ProtocolSettings:
             port=data.get("Port", 0),
             scheme=data.get("Scheme", ""),
             public_port=data.get("PublicPort", 0),
+            running=data.get("Running"),
         )
 
 

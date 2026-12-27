@@ -32,6 +32,7 @@ import {
   posixIdProblem,
   readKeytab,
 } from '../fileProtocols.js';
+import { KERBEROS_CLIENT } from '../components/NfsConnect.jsx';
 import { expectedPrincipals, mappingDomainProblem, principalProblem } from '../views/admin/FileProtocolsView.jsx';
 
 const BASE = 'http://127.0.0.1:9000';
@@ -148,7 +149,10 @@ describe('file protocol rules', () => {
     expect(mappingDomainProblem('', { mappingRule: 'nameAtDomain' })).toBe('warden.kerberos.mappingDomainRequired');
     expect(mappingDomainProblem('', { mappingRule: 'explicit' })).toBeNull();
     expect(mappingDomainProblem('corp.example', { mappingRule: 'NameAtDomain' })).toBeNull();
-    expect(expectedPrincipals('CORP.EXAMPLE', ['a.example', 'b.example'])).toEqual(['nfs/a.example@CORP.EXAMPLE', 'nfs/b.example@CORP.EXAMPLE']);
+    // mount runs as root, which gets a ticket of its own only with -n.
+    expect(KERBEROS_CLIENT).toContain('sudo rpc.gssd -n\nsudo kinit ');
+    expect(expectedPrincipals('CORP.EXAMPLE', { nfs: ['a.example', 'b.example'] })).toEqual(['nfs/a.example@CORP.EXAMPLE', 'nfs/b.example@CORP.EXAMPLE']);
+    expect(expectedPrincipals('CORP.EXAMPLE', { nfs: ['a.example'], smb: ['f.example'] })).toEqual(['nfs/a.example@CORP.EXAMPLE', 'cifs/f.example@CORP.EXAMPLE']);
     expect(certificateExpired({ notAfterUtc: '2020-01-01T00:00:00Z' })).toBe(true);
     expect(certificateExpired({ notAfterUtc: '2999-01-01T00:00:00Z' })).toBe(false);
   });

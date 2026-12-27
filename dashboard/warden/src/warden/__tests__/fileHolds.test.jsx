@@ -87,7 +87,8 @@ describe('Activity > Open files and locks', () => {
     const row = (await screen.findByText('web1')).closest('tr');
     expect(within(row).getByText('shop/db/main.lock')).toBeInTheDocument();
     expect(within(row).getByText('The whole file, exclusive')).toBeInTheDocument();
-    expect(within(row).getByText('through Warden')).toBeInTheDocument();
+    // The controller is a column to turn on, so that the row's actions fit beside the rest.
+    expect(within(row).queryByText('through Warden')).toBeNull();
     expect(within(row).getByText('not known')).toBeInTheDocument();
     expect(screen.getByText('Others may not read')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'Open' } });

@@ -269,6 +269,8 @@ export default function SmbSharesView() {
     {
       key: 'Encryption',
       label: t('shares.encryption'),
+      // Off until turned on, so that the row menu fits at 1280 px.
+      defaultHidden: true,
       render: (share) =>
         share.Encryption === 'Off' ? <Badge tone="warning">{t('shares.encryptionOff')}</Badge> : t(`shares.encryption${share.Encryption}`, { defaultValue: share.Encryption }),
     },

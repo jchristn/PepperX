@@ -182,6 +182,7 @@ describe('How to connect to one container', () => {
   it('gives no commands for a protocol the container is withdrawn from, and says so', async () => {
     renderAt('/dashboard/data/connect?container=shop', { access: { nfs: true, smb: false, readOnly: true } });
     expect(await screen.findByText(/^The container shop is not offered over SMB/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^SMB user name/)).toBeNull();
     expect(screen.queryByText(/net use/)).toBeNull();
     expect(await screen.findByText(/^The container shop is read-only for NFS and SMB/)).toBeInTheDocument();
     expect(screen.getByText(/xprtsec=mtls nfs\.acme\.test:\/shop/)).toBeInTheDocument();

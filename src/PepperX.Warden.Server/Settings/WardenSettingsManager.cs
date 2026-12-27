@@ -210,6 +210,44 @@ namespace PepperX.Warden.Server.Settings
         }
 
         /// <summary>
+        /// Check the NFS and SMB listeners: no port of another enabled listener, usable PROXY protocol settings, and a
+        /// certificate where TLS is required. Warden does not start with such settings, so saving them is refused too.
+        /// </summary>
+        /// <param name="settings">Settings.</param>
+        /// <returns>What is wrong, by the field that has to change; null when nothing is.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="settings"/> is null.</exception>
+        public static SettingsFieldError? FileListenerProblem(WardenSettings settings)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            DataPlaneSettings plane = settings.DataPlane;
+            List<KeyValuePair<string, int>> others = new List<KeyValuePair<string, int>>();
+            others.Add(new KeyValuePair<string, int>("Management.Port", settings.Management.Port));
+            if (plane.Rest.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.Rest.Port", plane.Rest.Port));
+            if (plane.S3.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.S3.Port", plane.S3.Port));
+            if (plane.Websockets.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.Websockets.Port", plane.Websockets.Port));
+            if (plane.McpHttp.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.McpHttp.Port", plane.McpHttp.Port));
+            if (plane.McpTcp.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.McpTcp.Port", plane.McpTcp.Port));
+            if (plane.Resp.Enabled) others.Add(new KeyValuePair<string, int>("DataPlane.Resp.Port", plane.Resp.Port));
+            List<KeyValuePair<string, int>> files = plane.Nfs.ListenerPorts();
+            if (plane.Smb.Enabled) files.Add(new KeyValuePair<string, int>("DataPlane.Smb.Port", plane.Smb.Port));
+            foreach (KeyValuePair<string, int> file in files)
+            {
+                foreach (KeyValuePair<string, int> other in others)
+                {
+                    if (file.Value == other.Value) return new SettingsFieldError(file.Key, file.Key + " " + file.Value + " is already used by " + other.Key + ". Choose another port for one of them.");
+                }
+
+                others.Add(file);
+            }
+
+            string? error;
+            if (plane.Nfs.Enabled && plane.Nfs.RequireTls && !plane.Nfs.TlsConfigured) return new SettingsFieldError("DataPlane.Nfs.RequireTls", "DataPlane.Nfs.RequireTls needs DataPlane.Nfs.PemCertificateFile.");
+            if (plane.Nfs.Enabled && !plane.Nfs.ProxyProtocol.Validate("DataPlane.Nfs.ProxyProtocol", out error)) return new SettingsFieldError("DataPlane.Nfs.ProxyProtocol.TrustedProxies", error!);
+            if (plane.Smb.Enabled && !plane.Smb.ProxyProtocol.Validate("DataPlane.Smb.ProxyProtocol", out error)) return new SettingsFieldError("DataPlane.Smb.ProxyProtocol.TrustedProxies", error!);
+            return null;
+        }
+
+        /// <summary>
         /// Settings that start but deserve an operator's attention (W6.2 <c>ConfigurationWarning</c>): insecure defaults
         /// that are switched on, secrets accepted on listeners without TLS, administrator API keys on a management port
         /// without TLS, and certificate settings that are ignored because the listener's <c>Ssl</c> is false. Key

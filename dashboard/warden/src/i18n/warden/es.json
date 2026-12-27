@@ -1042,7 +1042,9 @@
     "role": "Rol de la credencial",
     "roleNone": "Sin rol todavía",
     "roleHelp": "Sin rol, la clave de acceso inicia sesión pero no puede hacer nada. Viewer lee; Editor también escribe y elimina. Ninguno puede hacer más que el propietario.",
-    "roleFailed": "La credencial se creó, pero no se asignó su rol: {{message}} Asígnalo en Acceso > Asignaciones."
+    "roleFailed": "La credencial se creó, pero no se asignó su rol: {{message}} Asígnalo en Acceso > Asignaciones.",
+    "userRoleHelp": "Sin rol, el usuario no puede hacer nada en los contenedores del inquilino, y tampoco una credencial suya. Viewer lee; Editor también escribe y elimina.",
+    "userRoleFailed": "El usuario se creó, pero no se asignó el rol: {{message}} Asígnalo en Acceso > Asignaciones."
   },
   "tour": {
     "take": "Hacer el recorrido",
@@ -1618,7 +1620,7 @@
     "tlsOff": "TLS mutuo está desactivado para este inquilino.",
     "kerberosTitle": "Kerberos",
     "kerberosStep1": "Un administrador del inquilino registra el reino, sube un keytab con nfs/<host>@REALM y asigna principales (o elige una regla de asignación) en Acceso > Protocolos de archivos.",
-    "kerberosStep2": "En el cliente, obtén un ticket y ejecuta rpc.gssd.",
+    "kerberosStep2": "En el cliente, ejecuta el primer comando de abajo. mount se ejecuta como root, así que root necesita su propio tique; los demás obtienen el suyo con kinit.",
     "kerberosStep3": "Monta con sec= y una de las variantes que acepta el inquilino.",
     "kerberosClient": "Ticket y rpc.gssd",
     "kerberosOff": "Kerberos está desactivado para este inquilino.",
@@ -1632,7 +1634,7 @@
     "trouble": {
       "refused": {
         "means": "El certificado o el tique fue rechazado, el contenedor no existe o no puedes leerlo.",
-        "action": "Comprueba que el certificado esté registrado, activado y no haya caducado. La denegación está en Actividad > Auditoría."
+        "action": "Comprueba que el certificado esté registrado, activado y no haya caducado. Un certificado o tique rechazado figura en Actividad > Auditoría. Si no hay nada, la credencial o el usuario no tiene un rol que lea el contenedor."
       },
       "tls": {
         "means": "El kernel del cliente es anterior a 6.5 o tlshd no se está ejecutando.",
@@ -1643,7 +1645,7 @@
         "action": "Pide el permiso a un administrador del inquilino."
       }
     },
-    "roleNote": "La credencial necesita un rol que lea el contenedor: Acceso > Asignaciones."
+    "roleNote": "La credencial y su propietario necesitan cada uno un rol que lea el contenedor: Acceso > Asignaciones, en Ámbitos de credenciales y Asignaciones de roles a usuarios."
   },
   "smb": {
     "title": "SMB",
@@ -1722,7 +1724,7 @@
         "action": "Pide el permiso a un administrador del inquilino."
       }
     },
-    "roleNote": "Una clave de acceso nueva no puede hacer nada hasta que tenga un rol: Acceso > Asignaciones.",
+    "roleNote": "Una clave de acceso no puede hacer nada hasta que ella y su propietario tengan cada uno un rol: Acceso > Asignaciones, en Ámbitos de credenciales y Asignaciones de roles a usuarios.",
     "noTenant": "No hay inquilino elegido, así que no se muestra la configuración SMB del inquilino. Elija un inquilino en la barra superior.",
     "unknown": "No se pudo leer la configuración SMB del inquilino; se muestran ambos métodos."
   },
