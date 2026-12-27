@@ -32,6 +32,7 @@ import {
   posixIdProblem,
   readKeytab,
 } from '../fileProtocols.js';
+import { KERBEROS_CLIENT } from '../components/NfsConnect.jsx';
 import { expectedPrincipals, mappingDomainProblem, principalProblem } from '../views/admin/FileProtocolsView.jsx';
 
 const BASE = 'http://127.0.0.1:9000';
