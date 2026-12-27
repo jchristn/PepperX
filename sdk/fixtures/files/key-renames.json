@@ -87,7 +87,7 @@
       "Exception": "IsADirectory",
       "Body": {
         "Error": "IsADirectory",
-        "Message": "'a' is a folder. Read and write files; list a folder with GET .../fs/objects/5120/entries.",
+        "Message": "'a' is a folder, not a file. List what is in it, or name a file.",
         "StatusCode": 409
       }
     },
@@ -95,7 +95,7 @@
       "Exception": "NotAFile",
       "Body": {
         "Error": "NotAFile",
-        "Message": "'cart' is a Hash value, read-only as a file. Change it over RESP or the value routes.",
+        "Message": "'cart' is a structured value, which cannot be read or written as a file. Use RESP or the value routes.",
         "StatusCode": 409
       }
     },
@@ -111,7 +111,7 @@
       "Exception": "NameCaseConflict",
       "Body": {
         "Error": "NameCaseConflict",
-        "Message": "'docs/Readme.md' differs only in case from a name that exists in its folder. Container 'shop' treats them as the same name.",
+        "Message": "'docs/Readme.md' differs only in case from a name that exists in its folder. The container treats them as the same name. Use the spelling that is there, or another name.",
         "StatusCode": 409
       }
     }

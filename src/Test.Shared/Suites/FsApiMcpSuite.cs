@@ -58,6 +58,10 @@ namespace Test.Shared.Suites
                     Check.True(replaced.GetProperty("Eof").GetBoolean(), "eof");
                     string both = await AnalyticsTestApi.McpTcpAsync(server, "pepperx_file_write", "{\"container\":\"" + c + "\",\"path\":\"a.txt\",\"text\":\"x\",\"dataBase64\":\"eA==\"}", ct);
                     Check.True(IsError(both), "text and dataBase64 together");
+                    string neither = await AnalyticsTestApi.McpTcpAsync(server, "pepperx_file_write", "{\"container\":\"" + c + "\",\"path\":\"a.txt\"}", ct);
+                    Check.True(IsError(neither) && neither.Contains("Give text or dataBase64", StringComparison.Ordinal), "a write without content is refused: " + neither);
+                    Check.Equal("short", (await ToolAsync(server, "pepperx_file_read", "{\"container\":\"" + c + "\",\"path\":\"a.txt\"}", ct)).GetProperty("Text").GetString(), "and leaves the file");
+                    Check.Equal(0L, (await ToolAsync(server, "pepperx_file_write", "{\"container\":\"" + c + "\",\"path\":\"a.txt\",\"text\":\"\"}", ct)).GetProperty("SizeBytes").GetInt64(), "an empty text empties it");
                 }),
 
                 Case("T-FSMCP-03", "pepperx_file_read pages by offset and count, and answers base64 for bytes that are not UTF-8", async (server, c, ct) =>

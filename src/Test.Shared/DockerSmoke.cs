@@ -199,7 +199,7 @@ namespace Test.Shared
             }
         }
 
-        private static string? FindRepositoryFile(string relative)
+        internal static string? FindRepositoryFile(string relative)
         {
             DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
             while (dir != null)

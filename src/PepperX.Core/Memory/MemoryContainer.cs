@@ -646,7 +646,7 @@ namespace PepperX.Core.Memory
                 {
                     if (_Folded.TryGetValue(KeyRules.Fold(name), out MemoryFoldedName? used) && !String.Equals(used.Actual, name, StringComparison.Ordinal)
                         && !String.Equals(used.Actual, leaving, StringComparison.Ordinal))
-                        return new NameCaseConflictException(_Model.Name, key);
+                        return new NameCaseConflictException(key);
                 }
             }
             return null;

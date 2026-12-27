@@ -417,6 +417,9 @@
           "DELETE": [
             "/{*path}"
           ],
+          "PATCH": [
+            "/{*path}"
+          ],
           "OPTIONS": [
             "/{*path}"
           ]

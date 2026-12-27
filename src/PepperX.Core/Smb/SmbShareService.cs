@@ -259,7 +259,7 @@ namespace PepperX.Core.Smb
             if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
             foreach (string text in share.ClientNetworks)
             {
-                if (IPNetwork.TryParse(text, out IPNetwork network) && network.Contains(address)) return true;
+                if (NfsExportService.TryParseNetwork(text, out IPNetwork network) && network.Contains(address)) return true;
             }
             return false;
         }
@@ -315,8 +315,8 @@ namespace PepperX.Core.Smb
                 throw Field("ClientNetworks lists " + request.ClientNetworks.Count + " ranges; the most is " + MaxClientNetworks + ".", "ClientNetworks");
             foreach (string text in request.ClientNetworks)
             {
-                if (String.IsNullOrWhiteSpace(text) || !IPNetwork.TryParse(text.Trim(), out IPNetwork network))
-                    throw Field("ClientNetworks has '" + text + "', which is not a CIDR range such as 10.0.4.0/24 or fd00::/8.", "ClientNetworks");
+                if (!NfsExportService.TryParseNetwork(text, out IPNetwork network))
+                    throw Field("'" + text + "' is not a CIDR range or an address. Use a range such as 10.0.4.0/24 or fd00::/8, or one address.", "ClientNetworks");
                 networks.Add(network.ToString());
             }
 
@@ -355,6 +355,8 @@ namespace PepperX.Core.Smb
                 warnings.Add("Guests cannot connect to '" + share.Name + "' while Smb.AllowGuest is false. The setting is saved and applies once Smb.AllowGuest is true.");
             if (share.GuestAccess != SmbGuestAccessEnum.None && share.Encryption == SmbEncryptionEnum.Required)
                 warnings.Add("Guest sessions cannot encrypt, so Encryption Required keeps guests out of '" + share.Name + "'.");
+            if (share.Accounts != null && _Settings.Smb.AllowGuest && share.GuestAccess != SmbGuestAccessEnum.None && share.Encryption != SmbEncryptionEnum.Required)
+                warnings.Add("Accounts does not keep guests out: any user name without an account connects as a guest (GuestAccess " + share.GuestAccess + "). Set GuestAccess to None to admit only the listed accounts.");
             foreach (string network in share.ClientNetworks)
             {
                 if (network == "0.0.0.0/0" || network == "::/0")

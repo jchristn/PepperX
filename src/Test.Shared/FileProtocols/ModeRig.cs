@@ -296,7 +296,7 @@ namespace Test.Shared.FileProtocols
         {
             JsonNode node = JsonNode.Parse(json.GetRawText())!;
             Clean(node);
-            return Regex.Replace(node.ToJsonString(), "\\(object [0-9]+\\)", "(object)").Replace(Files.Container, "<container>", StringComparison.Ordinal).Replace("\\u0027this container\\u0027", "\\u0027<container>\\u0027", StringComparison.Ordinal);
+            return Regex.Replace(node.ToJsonString(), "\\(object [0-9]+\\)", "(object)").Replace(Files.Container, "<container>", StringComparison.Ordinal);
         }
 
         private void Clean(JsonNode? node)

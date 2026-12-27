@@ -7,6 +7,7 @@ namespace PepperX.Core.Requests
     /// <summary>
     /// Create or replace an NFS export (<c>POST /v1.0/admin/nfs/exports</c>, <c>PUT /v1.0/admin/nfs/exports/{id}</c>).
     /// </summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public class NfsExportRequest
     {
         #region Public-Members

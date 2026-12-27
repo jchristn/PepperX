@@ -190,7 +190,7 @@ namespace PepperX.Core.Services
             }
             catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.TooManyLinks)
             {
-                throw new FileSystemException(ApiErrorEnum.TooManyLinks, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' already has " + limit.ToString(CultureInfo.InvariantCulture) + " names (Files.MaxLinkCount).",
+                throw new FileSystemException(ApiErrorEnum.TooManyLinks, 409, "'" + RedisKeyCodec.Display(sourcePath) + "' already has " + limit.ToString(CultureInfo.InvariantCulture) + " names, the most a file can have (Files.MaxLinkCount). Remove one first.",
                     new Dictionary<string, object> { { "MaxLinkCount", limit } });
             }
             // FP4.4: the new key is announced as a write of the object it names.
@@ -324,8 +324,8 @@ namespace PepperX.Core.Services
                 if (Names.RenamesInPlace)
                 {
                     // FP3.12: the target goes and the source takes its name in one transaction.
-                    if (source.Kind == FsEntryKindEnum.Directory && target.Kind != FsEntryKindEnum.Directory) throw NotADirectory(targetPath);
-                    if (source.Kind != FsEntryKindEnum.Directory && target.Kind == FsEntryKindEnum.Directory) throw IsADirectory(targetPath);
+                    if (source.Kind == FsEntryKindEnum.Directory && target.Kind != FsEntryKindEnum.Directory) throw CannotReplace(targetPath, false);
+                    if (source.Kind != FsEntryKindEnum.Directory && target.Kind == FsEntryKindEnum.Directory) throw CannotReplace(targetPath, true);
                     bool targetIsDirectory = target.Kind == FsEntryKindEnum.Directory;
                     ExtentCurrentDeleteResult removed;
                     try
@@ -345,12 +345,12 @@ namespace PepperX.Core.Services
                 }
                 if (source.Kind == FsEntryKindEnum.Directory)
                 {
-                    if (target.Kind != FsEntryKindEnum.Directory) throw NotADirectory(targetPath);
+                    if (target.Kind != FsEntryKindEnum.Directory) throw CannotReplace(targetPath, false);
                     await RemoveDirectoryAsync(containerName, targetPath, token).ConfigureAwait(false);
                 }
                 else
                 {
-                    if (target.Kind == FsEntryKindEnum.Directory) throw IsADirectory(targetPath);
+                    if (target.Kind == FsEntryKindEnum.Directory) throw CannotReplace(targetPath, true);
                     await RemoveAsync(containerName, targetPath, token).ConfigureAwait(false);
                 }
             }
@@ -604,7 +604,7 @@ namespace PepperX.Core.Services
         internal static PepperXException NotEmpty(string path, long entryCount)
         {
             return new FileSystemException(ApiErrorEnum.NotEmpty, 409, "Folder '" + RedisKeyCodec.Display(path) + "' is not empty: it has " + entryCount.ToString(CultureInfo.InvariantCulture)
-                + (entryCount == 1 ? " name" : " names") + ". Remove its entries first.", new Dictionary<string, object> { { "EntryCount", entryCount } });
+                + (entryCount == 1 ? " name" : " names") + ". Remove what is in it first, or delete the folder with everything in it (POST .../fs/delete).", new Dictionary<string, object> { { "EntryCount", entryCount } });
         }
 
         /// <summary>
@@ -644,9 +644,16 @@ namespace PepperX.Core.Services
             return new PepperXException(ApiErrorEnum.RenameCycle, 409, "Cannot move '" + RedisKeyCodec.Display(sourcePath) + "' into '" + RedisKeyCodec.Display(targetPath) + "', which is inside it.");
         }
 
+        // A rename onto an entry of the other kind.
+        internal static PepperXException CannotReplace(string path, bool targetIsFolder)
+        {
+            return new PepperXException(targetIsFolder ? ApiErrorEnum.IsADirectory : ApiErrorEnum.NotADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is "
+                + (targetIsFolder ? "a folder, and a file cannot replace it" : "not a folder, and a folder cannot replace it") + ". Choose another name.");
+        }
+
         internal static PepperXException IsADirectory(string path)
         {
-            return new PepperXException(ApiErrorEnum.IsADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is a folder. Remove it with rmdir once it is empty.");
+            return new PepperXException(ApiErrorEnum.IsADirectory, 409, "'" + RedisKeyCodec.Display(path) + "' is a folder, not a file.");
         }
 
         #endregion

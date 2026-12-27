@@ -144,6 +144,7 @@ namespace Test.Shared.Suites
             await ErrorAsync(http, "{\"Name\":\"TEAM/DOCS\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 409, "Conflict", "names are unique ignoring case", ct);
             await ErrorAsync(http, "{\"Name\":\"bad name\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 400, "BadRequest", "name characters", ct);
             await ErrorAsync(http, "{\"Name\":\"x1\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[]}", 400, "BadRequest", "networks required", ct);
+            await ErrorAsync(http, "{\"Name\":\"x1\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"10.0.0.0/8\"],\"ReadOnyl\":true}", 400, "BadRequest", "a misspelled member", ct);
             await ErrorAsync(http, "{\"Name\":\"x2\",\"ContainerName\":\"" + c + "\",\"ClientNetworks\":[\"10.0.0.0/33\"]}", 400, "BadRequest", "bad prefix length", ct);
             await ErrorAsync(http, "{\"Name\":\"x3\",\"ContainerName\":\"no-such-container-" + Guid.NewGuid().ToString("N") + "\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 404, null, "missing container", ct);
             await ErrorAsync(http, "{\"Name\":\"x4\",\"ContainerName\":\"" + c + "\",\"Path\":\"nope\",\"ClientNetworks\":[\"10.0.0.0/8\"]}", 404, null, "missing folder", ct);

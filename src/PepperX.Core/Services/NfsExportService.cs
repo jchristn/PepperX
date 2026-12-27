@@ -334,7 +334,7 @@ namespace PepperX.Core.Services
             foreach (string text in request.ClientNetworks)
             {
                 if (!TryParseNetwork(text, out IPNetwork network))
-                    throw Field("ClientNetworks", "'" + text + "' is not a CIDR range or an address. Use a range such as 10.0.4.0/24 (the address part must have no bits past the prefix) or one address.");
+                    throw Field("ClientNetworks", "'" + text + "' is not a CIDR range or an address. Use a range such as 10.0.4.0/24 or one address.");
                 string canonical = network.ToString();
                 if (!networks.Contains(canonical, StringComparer.OrdinalIgnoreCase)) networks.Add(canonical);
             }

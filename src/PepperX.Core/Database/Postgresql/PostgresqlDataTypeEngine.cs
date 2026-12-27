@@ -288,7 +288,7 @@ namespace PepperX.Core.Database.Postgresql
         /// <returns>The command error, or null.</returns>
         internal static CommandException? AsCommandError(Exception error)
         {
-            return KeyCommandErrors.From(error) ?? KeyCommandErrors.From(PostgresqlNamespaceErrors.Translate(error, null));
+            return KeyCommandErrors.From(error) ?? KeyCommandErrors.From(PostgresqlNamespaceErrors.Translate(error));
         }
 
         /// <summary>
