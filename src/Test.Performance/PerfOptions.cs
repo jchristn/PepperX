@@ -192,6 +192,11 @@ namespace Test.Performance
         public string Group { get; set; } = "memory-scripts";
 
         /// <summary>
+        /// Script round: write the machine's dirty pages to disk before each measurement, so that none pays for the one before it.
+        /// </summary>
+        public bool Sync { get; set; } = false;
+
+        /// <summary>
         /// Script benchmark: the launch that this harness run belongs to, from 1. It decides the order of the arms.
         /// </summary>
         public int Round { get; set; } = 1;
@@ -303,6 +308,7 @@ namespace Test.Performance
                     case "--rest": if (next != null) { options.Rest = next.TrimEnd('/'); i++; } break;
                     case "--s3": if (next != null) { options.S3 = next.TrimEnd('/'); i++; } break;
                     case "--group": if (next != null) { options.Group = next.ToLowerInvariant(); i++; } break;
+                    case "--sync": options.Sync = true; break;
                     case "--round": if (next != null && Int32.TryParse(next, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rd)) { options.Round = Math.Max(1, rd); i++; } break;
                     case "--input": if (next != null) { options.Input = next; i++; } break;
                     case "--markdown": if (next != null) { options.Markdown = next; i++; } break;

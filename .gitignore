@@ -72,3 +72,6 @@ build/
 
 # Simulated user testing evidence (SIMULATED_USER_TESTING.md): screenshots and captures stay local.
 user-testing/evidence/
+
+# Smoke runs of bench/files.sh: their numbers are void
+bench/results/files-*-smoke-*.json

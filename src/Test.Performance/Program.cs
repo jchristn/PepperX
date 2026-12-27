@@ -271,7 +271,7 @@ namespace Test.Performance
             Console.WriteLine("                                        memory, PutObject per checksum and with signed chunks, conditional writes, multipart;");
             Console.WriteLine("                                        spec is name=..;s3=url;key=..;secret=..;pid=label:pid,... (bench/s3.sh). Workloads: " + String.Join(", ", S3Bench.Workloads));
             Console.WriteLine("  --mode scripts --group G --round N --arm spec [--arm spec ...]   one round of the E13 script benchmark: every workload on each");
-            Console.WriteLine("                                        arm, results in --results; spec is name=..;resp=host:port;rest=url;s3=url, and an arm");
+            Console.WriteLine("                                        arm, results in --results; spec is name=..;resp=host:port;rest=url;s3=url;ws=url;mcp=url, and an arm");
             Console.WriteLine("                                        named redis is the reference (bench/scripts.sh runs it). Flushes every arm.");
             Console.WriteLine("  --mode pg-proxy --resp *:5432 --upstream host:port --counter *:5433   forward PostgreSQL connections and count their round trips");
             Console.WriteLine("  --mode scripts-roundtrips --resp host:port --counter host:port [--calls N]   PostgreSQL round trips per script call");
