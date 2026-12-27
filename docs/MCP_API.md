@@ -371,7 +371,7 @@ By path, as an agent reasons in paths. See [File tools](#file-tools).
 | `pepperx_file_list` | `container` | `path` (a folder; `''` or omitted for the root), `prefix`, `includeAttributes` (default `true`), `maxResults` (1 to 1000, default 100), `continuationToken`. One folder, one page, in name byte order; a folder's attributes carry `EntryCount` |
 | `pepperx_file_stat` | `container`, `path` | `followSymlinks` (default `false`). Kind, size, mode, owner, times, link count, object ID |
 | `pepperx_file_read` | `container`, `path` | `offset` (default 0), `count` (default and at most `Mcp.MaxInlineBytes`), `encoding` (`auto`, `text`, `base64`; default `auto`). `Text` or `DataBase64`, plus `Eof` |
-| `pepperx_file_write` | `container`, `path` | `text` or `dataBase64` (not both, at most `Mcp.MaxInlineBytes`), `offset` (write into the file instead of replacing it), `createParents`, `mode`. Committed before the answer; returns the file's attributes |
+| `pepperx_file_write` | `container`, `path` | `text` or `dataBase64` (one of them, at most `Mcp.MaxInlineBytes`; `text: ""` writes an empty file), `offset` (write into the file instead of replacing it), `createParents`, `mode`. Committed before the answer; returns the file's attributes |
 | `pepperx_file_delete` | `container`, `paths` | 1 to 1000 paths; a folder goes with everything in it. Answers when the delete has ended, or after 2 seconds with `State` `Running` and a `JobId`. `Failures` lists what was left and why |
 | `pepperx_file_delete_read` | `container`, `jobId` | How far a delete is |
 | `pepperx_file_delete_cancel` | `container`, `jobId` | Stops a delete; what is gone stays gone |

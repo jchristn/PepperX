@@ -411,8 +411,8 @@ Every error answer is the usual `{ "Error", "Message", "StatusCode", "Context" }
 | `NotFound` | 404 | The container, or a part of the path (`Context.ResolvedPath`, `Context.MissingName`) |
 | `StaleObject` | 404 | The object ID names nothing any more (`Context.ObjectId`) |
 | `AlreadyExists` | 409 | The name exists (`Context.ObjectId`, `Context.Path`) |
-| `NotADirectory` | 409 | A folder was expected |
-| `IsADirectory` | 409 | A folder where a file was expected |
+| `NotADirectory` | 409 | A folder was expected, or a folder is renamed onto something else |
+| `IsADirectory` | 409 | A folder where a file was expected, or something else is renamed onto a folder |
 | `NotAFile` | 409 | Bytes asked of a link, structured value, or special file |
 | `NotEmpty` | 409 | Removing or replacing a folder that has names (`Context.EntryCount`) |
 | `TooManyLinks` | 409 | A file already has `Files.MaxLinkCount` names (`Context.MaxLinkCount`) |

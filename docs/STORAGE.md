@@ -839,6 +839,9 @@ acknowledged byte of either is lost elsewhere.
 | `Files.RenameBatchKeys` | 1000 | 10 to 100000 names per batch of a folder rename job | yes | `PEPPERX_FILES_RENAME_BATCH_KEYS` |
 | `Files.RenameWorkers` | 2 | 0 to 16 rename jobs run at once on this controller (0 runs none here) | no, restart | `PEPPERX_FILES_RENAME_WORKERS` |
 
+`PUT /v1.0/admin/settings` takes them without the dot: `FilesPieceBytes`, `FilesDefaultFileMode`. The two modes are decimal numbers here and in
+the settings file (420 is octal 0644), while a file's own `Mode` is an octal string (`"0644"`).
+
 The job framework's own settings (`Jobs.LeaseSeconds`, `Jobs.MaxAttempts`, the backoff, the retention, and the scheduler) are in
 [JOBS.md](JOBS.md#settings).
 

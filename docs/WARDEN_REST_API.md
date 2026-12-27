@@ -849,7 +849,8 @@ Whether the tenant offers NFS and SMB, and how their clients authenticate. Every
 
 `tls` and `kerberos` are `off`, `allowed`, or `required`. `kerberosMinimumFlavor` is `krb5`, `krb5i`, or `krb5p`. The answer's
 `system` object shows the system's side: `nfsListening`, `allowedNfsMethods`, `nfsHostnames`, and `nfsPort`. Enabling NFS
-with no method, or with one the system does not allow, is `400 BadRequest`. Changes are audited as `FileProtocolsUpdated`.
+with no method, or with one the system does not allow, is `400 BadRequest`, and so is a member the settings do not have.
+The answer can be changed and sent back. Changes are audited as `FileProtocolsUpdated`.
 
 For SMB, `accessKey`, `password`, and `kerberos` turn the sign-in methods on, and `encryption` is `off`, `preferred` (the default), or `required`, for
 SMB 3 ([WARDEN_SMB.md](WARDEN_SMB.md#signing-and-encryption)). `system` adds `smbListening`, `allowedSmbMethods`,
@@ -1405,7 +1406,7 @@ holds is `409 IndexInUse`. The REST data port's `PUT /v1.0/containers/{name}/res
 ### File access
 
 `PUT .../file-access` says how NFS and SMB clients may use the container. The body has at least one of `nfs`, `smb`, and
-`readOnly`; fields left out keep their values. A new container is offered over both, to read and write by role.
+`readOnly`; fields left out keep their values, and an unknown member is `400 BadRequest`. A new container is offered over both, to read and write by role.
 
 ```json
 { "smb": false, "readOnly": true }

@@ -23,6 +23,9 @@
 #   MCP 8003/8004, RESP 6379        MCP 8103/8104, RESP 6381
 #   dashboard 3000, Grafana 3001    dashboard 3010, Grafana 3011
 #
+# NFS (2049, and 20048, 32803, and 111 for v3) and SMB (445) are off, and their ports are commented out in the node
+# service. They have the same numbers in every stack. docs/FILES.md turns them on.
+#
 # COMPOSE_PROFILES in .env applies here too. Only "telemetry" means anything to this file ("cluster"
 # is ignored, there is no second node). Its containers, volumes, and network are prefixed with the
 # project name pepperx-memory, so they never collide with the Durable stack's.
@@ -63,6 +66,15 @@ services:
       PEPPERX_PUBLIC_WS_PORT: "${PEPPERX_MEMORY_WS_PORT:-8102}"
       PEPPERX_PUBLIC_MCP_HTTP_PORT: "${PEPPERX_MEMORY_MCP_HTTP_PORT:-8103}"
       PEPPERX_PUBLIC_RESP_PORT: "${PEPPERX_MEMORY_RESP_PORT:-6381}"
+      PEPPERX_PUBLIC_NFS_PORT: "${PEPPERX_MEMORY_NFS_PORT:-2049}"
+      PEPPERX_PUBLIC_NFS_MOUNT_PORT: "${PEPPERX_MEMORY_NFS_MOUNT_PORT:-20048}"
+      PEPPERX_PUBLIC_SMB_PORT: "${PEPPERX_MEMORY_SMB_PORT:-445}"
+      # NFS and SMB, off by default (docs/FILES.md). Set these to true in .env and uncomment the ports below.
+      # Empty leaves the choice to config/memory.json. Needs a PepperX server of version 0.7.0 or later.
+      PEPPERX_NFS_ENABLED: "${PEPPERX_NFS_ENABLED:-}"
+      PEPPERX_NFS_SERVER_HOSTNAMES: "${PEPPERX_NFS_SERVER_HOSTNAMES:-}"
+      PEPPERX_SMB_ENABLED: "${PEPPERX_SMB_ENABLED:-}"
+      PEPPERX_SMB_ACCOUNT_KEY: "${PEPPERX_SMB_ACCOUNT_KEY:-}"
     ports:
       - "${PEPPERX_MEMORY_REST_PORT:-8100}:8000"       # REST
       - "${PEPPERX_MEMORY_S3_PORT:-8101}:8001"         # S3
@@ -70,6 +82,13 @@ services:
       - "${PEPPERX_MEMORY_MCP_HTTP_PORT:-8103}:8003"   # MCP over HTTP
       - "${PEPPERX_MEMORY_MCP_TCP_PORT:-8104}:8004"    # MCP over TCP
       - "${PEPPERX_MEMORY_RESP_PORT:-6381}:6379"       # Redis RESP
+      # File protocols (docs/FILES.md). Uncomment what you use, and set PEPPERX_NFS_ENABLED or
+      # PEPPERX_SMB_ENABLED in .env. NFS v4 needs only 2049; NFS v3 needs all four NFS ports, on these numbers.
+      # - "${PEPPERX_MEMORY_NFS_PORT:-2049}:2049"            # NFS
+      # - "${PEPPERX_MEMORY_NFS_MOUNT_PORT:-20048}:20048"    # NFS v3 MOUNT
+      # - "${PEPPERX_MEMORY_NFS_LOCK_PORT:-32803}:32803"     # NFS v3 locks (NLM)
+      # - "${PEPPERX_MEMORY_NFS_RPCBIND_PORT:-111}:111"      # NFS v3 port lookup (rpcbind)
+      # - "${PEPPERX_MEMORY_SMB_PORT:-445}:445"              # SMB
     volumes:
       # Read-write so the Settings page can persist edits (see config/README.md). This is the only file
       # the node writes outside its memory; the data itself is never written anywhere.

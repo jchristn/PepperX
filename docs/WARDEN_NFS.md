@@ -274,7 +274,8 @@ Warden logs a warning, keeps trying, and a change shows after at most `attribute
 - **Two NFSv4 clients that give the same name** are one client to OpenNFS, whatever their certificates: the second ends the
   first one's opens and locks. With Kerberos the second is refused instead, while the first is there. It gets no access to them. Give hosts distinct names.
 - **`df`** shows a constant 1 PiB, because the size of the storage is not a tenant's to see.
-- The gaps in [NFS.md](NFS.md#known-gaps) that come from OpenNFS (special files, extended attributes) apply here too.
+- The gaps in [NFS.md](NFS.md#known-gaps) that come from OpenNFS (special files, extended attributes, share reservations over NFSv3, delegations)
+  apply here too.
 
 ## Testing
 

@@ -4267,7 +4267,7 @@ five are for the file operations (create, rename, link, and reading a path as a 
 | `Error` | HTTP | Message |
 |---|---|---|
 | `InvalidKey` | 400 | `Key '{key}' cannot be a file path: {reason}.` `{reason}` is one of: `it is empty; name the object`; `it has an empty part between two slashes; write 'a/b' or name the part`; `it starts with '/'; keys are relative, write 'a/b'`; `a part is '.' or '..'`; `it contains a NUL byte`; `part '{part}' is {n} bytes, over the 255-byte limit`; `'{path}' is a file, so nothing can be inside it`; `'{path}' is a folder, so it cannot also be a file` (or the reverse); `'{path}' is a link; write the file it points to`; `a key ending in '/' is a folder and cannot hold content` |
-| `NameCaseConflict` | 409 | `'{key}' differs only in case from a name that exists in its folder. Container '{container}' treats them as the same name.` |
+| `NameCaseConflict` | 409 | `'{key}' differs only in case from a name that exists in its folder. The container treats them as the same name. Use the spelling that is there, or another name.` |
 | `AlreadyExists` | 409 | The name exists in its folder; choose another name, or rename with `Replace` |
 | `NotADirectory` | 409 | A path goes through a file |
 | `IsADirectory` | 409 | The path is a folder where a file was expected |
