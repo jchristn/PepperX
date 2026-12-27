@@ -250,7 +250,8 @@ namespace PepperX.Core.Services
             FsEntry? existing = await LookupAsync(container, path, token).ConfigureAwait(false);
             if (existing != null)
             {
-                if (request.Exclusive || existing.Kind != kind) throw AlreadyExists(container, existing);
+                if (request.Exclusive || existing.Kind != kind)
+                    throw AlreadyExists(existing, existing.Kind == kind ? "Choose another name, or pass Exclusive: false to use the one that is there." : "Choose another name.");
                 return new FileEntryCreateResult { Created = false, Entry = await EntryOfAsync(container, existing, true, token).ConfigureAwait(false) };
             }
 
@@ -324,7 +325,8 @@ namespace PepperX.Core.Services
             else ValidateKey(target, true);
             await RequireFolderAsync(container, ParentOf(target), token).ConfigureAwait(false);
             FsEntry? replaced = await LookupAsync(container, target, token).ConfigureAwait(false);
-            if (replaced != null && !request.Replace && !String.Equals(source, target, StringComparison.Ordinal)) throw AlreadyExists(container, replaced);
+            if (replaced != null && !request.Replace && !String.Equals(source, target, StringComparison.Ordinal))
+                throw AlreadyExists(replaced, "Choose another name, or pass Replace: true to rename over it.");
 
             await RequireShareAsync(container, moving, FileShareAccessEnum.Delete, shareClient, token).ConfigureAwait(false);
             if (replaced != null && replaced.ObjectId != moving.ObjectId) await RequireShareAsync(container, replaced, FileShareAccessEnum.Delete, shareClient, token).ConfigureAwait(false);
@@ -361,7 +363,7 @@ namespace PepperX.Core.Services
             target = await SpellParentAsync(container, target, token).ConfigureAwait(false);
             await RequireFolderAsync(container, ParentOf(target), token).ConfigureAwait(false);
             FsEntry? existing = await LookupAsync(container, target, token).ConfigureAwait(false);
-            if (existing != null) throw AlreadyExists(container, existing);
+            if (existing != null) throw AlreadyExists(existing, "Choose another name, or remove that one first.");
             FsEntry linked = await _Namespace.LinkAsync(container.Name, source.Path, target, token).ConfigureAwait(false);
             return await EntryOfAsync(container, linked, true, token).ConfigureAwait(false);
         }
@@ -721,23 +723,23 @@ namespace PepperX.Core.Services
         private static FileSystemException IsADirectory(Container container, string path)
         {
             return new FileSystemException(ApiErrorEnum.IsADirectory, 409,
-                "'" + Display(path) + "' is a folder. Read and write files; list a folder with GET .../fs/objects/{id}/entries.", Context("Path", path));
+                "'" + Display(path) + "' is a folder, not a file. List what is in it, or name a file.", Context("Path", path));
         }
 
         private static FileSystemException NotAFile(Container container, FsEntry entry)
         {
             string what = entry.Kind == FsEntryKindEnum.Symlink ? "is a link; resolve it with followSymlinks=true first"
                 : SpecialFiles.IsSpecial(entry.Kind) ? "is a FIFO, device, or socket, which holds no data"
-                : "is a structured value, read-only as a file. Change it over RESP or the value routes";
+                : "is a structured value, which cannot be read or written as a file. Use RESP or the value routes";
             return new FileSystemException(ApiErrorEnum.NotAFile, 409, "'" + Display(entry.Path) + "' " + what + ".", Context("Path", entry.Path));
         }
 
-        private static FileSystemException AlreadyExists(Container container, FsEntry existing)
+        private static FileSystemException AlreadyExists(FsEntry existing, string advice)
         {
             string folder = ParentOf(existing.Path);
             string message = "'" + Display(NameOf(existing.Path)) + "' already exists in " + (folder.Length == 0 ? "the root folder" : "'" + Display(folder) + "'")
                 + (existing.ObjectId > 0 ? " (object " + existing.ObjectId.ToString(CultureInfo.InvariantCulture) + ")" : String.Empty)
-                + ". Choose another name, or pass Replace: true to rename over it.";
+                + ". " + advice;
             Dictionary<string, object> context = new Dictionary<string, object> { { "Path", existing.Path } };
             if (existing.ObjectId > 0) context["ObjectId"] = existing.ObjectId;
             return new FileSystemException(ApiErrorEnum.AlreadyExists, 409, message, context);

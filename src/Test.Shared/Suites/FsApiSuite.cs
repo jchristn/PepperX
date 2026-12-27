@@ -90,6 +90,9 @@ namespace Test.Shared.Suites
                     Check.Equal(made.Long("ObjectId"), again.Json.GetProperty("Context").GetProperty("ObjectId").GetInt64(), "context object id");
                     FsApiReply existing = (await fs.CreateAsync("root", "{\"Path\":\"x/y/z\",\"Kind\":\"Directory\",\"Exclusive\":false}", ct)).Expect(200, "not exclusive");
                     Check.Equal(made.Long("ObjectId"), existing.Long("ObjectId"), "same folder");
+                    Check.True(again.Str("Message")!.Contains("Exclusive: false", StringComparison.Ordinal), "what a create can do about it" + ": " + again.Str("Message"));
+                    FsApiReply kind = (await fs.CreateAsync("root", "{\"Path\":\"x/y/z\",\"Kind\":\"File\",\"Exclusive\":false}", ct)).ExpectError(409, "AlreadyExists", "another kind");
+                    Check.True(kind.Str("Message")!.EndsWith("Choose another name.", StringComparison.Ordinal), "another kind: " + kind.Str("Message"));
                     (await fs.CreateAsync("root", "{\"Path\":\"q/r\",\"Kind\":\"Directory\"}", ct)).ExpectError(404, "NotFound", "missing parent without CreateParents");
                     long y = (await fs.GetAsync("/resolve?path=x/y", ct)).Expect(200, "resolve x/y").Json.GetProperty("Object").GetProperty("ObjectId").GetInt64();
                     FsApiReply child = (await fs.CreateAsync(y.ToString(), "{\"Name\":\"f.txt\",\"Kind\":\"File\"}", ct)).Expect(201, "create by folder id");
@@ -212,6 +215,10 @@ namespace Test.Shared.Suites
                     Check.Equal("src/c.txt", back.Str("Path"), "path by id");
                     long other = await fs.NewFileAsync("src/d.txt", ct);
                     (await fs.PostAsync("/rename", "{\"SourcePath\":\"src/c.txt\",\"TargetPath\":\"src/d.txt\"}", ct)).ExpectError(409, "AlreadyExists", "target exists");
+                    FsApiReply onFile = (await fs.PostAsync("/rename", "{\"SourcePath\":\"dst\",\"TargetPath\":\"src/d.txt\",\"Replace\":true}", ct)).ExpectError(409, "NotADirectory", "a folder onto a file");
+                    Check.True(onFile.Str("Message")!.Contains("a folder cannot replace it", StringComparison.Ordinal), "a folder onto a file" + ": " + onFile.Str("Message"));
+                    FsApiReply onFolder = (await fs.PostAsync("/rename", "{\"SourcePath\":\"src/d.txt\",\"TargetPath\":\"dst\",\"Replace\":true}", ct)).ExpectError(409, "IsADirectory", "a file onto a folder");
+                    Check.True(onFolder.Str("Message")!.Contains("a file cannot replace it", StringComparison.Ordinal), "a file onto a folder" + ": " + onFolder.Str("Message"));
                     FsApiReply replaced = (await fs.PostAsync("/rename", "{\"SourcePath\":\"src/c.txt\",\"TargetPath\":\"src/d.txt\",\"Replace\":true}", ct)).Expect(200, "replace");
                     Check.Equal(other, replaced.Long("ReplacedObjectId"), "replaced object");
                     await fs.NewFolderAsync("top/inner", ct);
@@ -294,6 +301,12 @@ namespace Test.Shared.Suites
                 Case("T-FSAPI-16", "Malformed requests: unknown fields, bad JSON, missing offset, Name and Path together", async (fs, ct) =>
                 {
                     (await fs.CreateAsync("root", "{\"Name\":\"a\",\"Kind\":\"File\",\"Bogus\":1}", ct)).Expect(400, "unknown field");
+                    FsApiReply number = (await fs.CreateAsync("root", "{\"Name\":\"a\",\"Kind\":\"File\",\"Mode\":644}", ct)).Expect(400, "a mode that is a number");
+                    Check.True(number.Str("Message")!.Contains("Mode must be a string, in quotes: \"644\"", StringComparison.Ordinal), "a mode that is a number" + ": " + number.Str("Message"));
+                    FsApiReply paths = (await fs.PostAsync("/delete", "{\"Entries\":[\"a\"]}", ct)).Expect(400, "entries that are not objects");
+                    Check.True(paths.Str("Message")!.Contains("Entries must be a list of objects with ", StringComparison.Ordinal), "entries that are not objects" + ": " + paths.Str("Message"));
+                    FsApiReply member = (await fs.PostAsync("/delete", "{\"Entries\":[{\"Pathh\":\"a\"}]}", ct)).Expect(400, "a misspelled member of an entry");
+                    Check.True(member.Str("Message")!.Contains("Pathh: unknown member", StringComparison.Ordinal), "a misspelled member of an entry" + ": " + member.Str("Message"));
                     (await fs.CreateAsync("root", "{\"Name\":", ct)).Expect(400, "bad JSON");
                     (await fs.CreateAsync("root", "{\"Name\":\"a\",\"Path\":\"b\",\"Kind\":\"File\"}", ct)).Expect(400, "name and path");
                     (await fs.CreateAsync("root", "{\"Name\":\"a\",\"Kind\":\"Door\"}", ct)).Expect(400, "unknown kind");
@@ -414,6 +427,7 @@ namespace Test.Shared.Suites
                     FsApiClient ci = await FsApiClient.CreateAsync(fs.Http, "\"NameCase\":\"Insensitive\"", ct);
                     await ci.NewFileAsync("Report.txt", ct);
                     (await ci.CreateAsync("root", "{\"Name\":\"report.TXT\",\"Kind\":\"File\"}", ct)).ExpectError(409, "NameCaseConflict", "case conflict");
+                    Check.True((await ci.CreateAsync("root", "{\"Name\":\"report.TXT\",\"Kind\":\"File\"}", ct)).Str("Message")!.EndsWith("Use the spelling that is there, or another name.", StringComparison.Ordinal), "what to do about it");
                     await ci.NewFileAsync("other.txt", ct);
                     (await ci.PostAsync("/rename", "{\"SourcePath\":\"other.txt\",\"TargetPath\":\"REPORT.TXT\"}", ct)).Expect(409, "rename onto another spelling");
                     FsApiReply r = (await ci.GetAsync("/resolve?path=Report.txt", ct)).Expect(200, "lookup by the stored spelling");

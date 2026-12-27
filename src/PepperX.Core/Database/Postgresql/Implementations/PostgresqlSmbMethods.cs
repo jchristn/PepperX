@@ -82,7 +82,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 AddShare(cmd, share);
                 cmd.Parameters.AddWithValue("created", Converters.AsUtc(share.CreatedUtc));
-                await ExecuteUniqueAsync(cmd, "An SMB share named '" + share.Name + "' exists already.", token).ConfigureAwait(false);
+                await ExecuteUniqueAsync(cmd, "An SMB share named '" + share.Name + "' exists already. Choose another name.", token).ConfigureAwait(false);
             }
         }
 
@@ -96,7 +96,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             await using (NpgsqlCommand cmd = _DataSource.CreateCommand(sql))
             {
                 AddShare(cmd, share);
-                return await ExecuteUniqueAsync(cmd, "An SMB share named '" + share.Name + "' exists already.", token).ConfigureAwait(false) > 0;
+                return await ExecuteUniqueAsync(cmd, "An SMB share named '" + share.Name + "' exists already. Choose another name.", token).ConfigureAwait(false) > 0;
             }
         }
 
@@ -162,7 +162,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             {
                 AddAccount(cmd, account);
                 cmd.Parameters.AddWithValue("created", Converters.AsUtc(account.CreatedUtc));
-                await ExecuteUniqueAsync(cmd, "An SMB account named '" + account.Name + "' exists already.", token).ConfigureAwait(false);
+                await ExecuteUniqueAsync(cmd, "An SMB account named '" + account.Name + "' exists already. Choose another name.", token).ConfigureAwait(false);
             }
         }
 

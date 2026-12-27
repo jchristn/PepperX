@@ -140,6 +140,10 @@ All notable changes to PepperX are documented here. The format follows
 - **How every protocol's data is stored, read back, and protected** (FP26): `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md` follows each kind of
   write to its rows, pieces, manifest records, and shard files, with a worked example and what happens in each failure. The walkthroughs
   can be repeated against a running node with `tests/files/storage-layout/run.sh`, which checks every fact.
+- **The `Files*` settings in the C#, JavaScript, and Python SDKs** (FP23): read under `Files` and changed with the settings update.
+- **A share that lists `Accounts` while guests may connect returns a warning** (FP23), and `ClientNetworks` of a share accepts an address without a
+  prefix.
+- **`compose.memory.yaml` and `compose.single.yaml` have the NFS and SMB ports** (FP23), commented out, with variables of their own.
 - **NFS and SMB in the Docker stacks** (FP18.1): `compose.yaml` and `compose.warden.yaml` have the ports, commented out, and variables that turn
   the protocols on (`PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED`, `WARDEN_NFS_ENABLED`, `WARDEN_SMB_ENABLED`, and others in `docker/.env`).
   Switchboard balances NFS by the client's address and SMB by the fewest connections, and passes the client's address on for NFS. The file
@@ -612,6 +616,15 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **Both load-balanced stacks refused `PATCH` on REST** (FP23), so a file's attributes and size could not be set through the published port. The
+  Switchboard configurations of `compose.yaml` and `compose.warden.yaml` allow it now. Copies of them need `PATCH` in their method lists too.
+- **The settings API saved an NFS or SMB port that another listener uses** (FP23), and the controller could not start again. That is `400` now.
+- **Misspelled members were ignored** (FP23) in NFS exports (`"ReadOnyl": true` made a writable export) and in Warden's file protocol settings,
+  file access, and Kerberos realms (`"encrypton": "required"` required nothing). They are `400` with the names there are.
+- **The MCP tool `pepperx_file_write` emptied the file when a call had no content** (FP23). `text` or `dataBase64` is required now.
+- **Errors of the filesystem API, exports, and shares say what to do** (FP23): which option replaces an entry, which route serves a folder, that
+  modes in the settings are decimal, and which values a member takes. `NameCaseConflict` has the same text in both modes.
+- **The Files folder of the Postman collection failed behind a load balancer** (FP23), and its examples showed guests as off.
 - The filters of Warden's Audit page and other record pages wrap instead of running past the edge, where Apply was out of sight.
 - Warden removes the header `x-pepperx-fs-client` from a tenant's REST requests. With `*` in it, a tenant's own write
   went through although an NFS or SMB client had the file open without sharing it.
@@ -837,6 +850,8 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Documentation
 
+- **Known limits of NFS clients are stated** (FP23) in `docs/NFS.md` and `docs/WARDEN_NFS.md`. An NFSv4.0 client that only reads and writes for more than
+  300 seconds can lose its locks; mount with 4.1 or 4.2.
 - **[docs/FILES.md](docs/FILES.md) is the entry point for files** (FP18.3): the model, turning NFS and SMB on with and without Warden, what each
   protocol sees and when, limits, clients, balancing, and security. The README, the Docker Hub pages, and the documents on Warden, high availability, and
   the REST API refer to it.

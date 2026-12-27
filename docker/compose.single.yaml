@@ -17,6 +17,9 @@
 #
 #   REST 8200, S3 8201, WS 8202, MCP 8203/8204, RESP 6382, dashboard 3020, Grafana 3021
 #
+# NFS (2049, and 20048, 32803, and 111 for v3) and SMB (445) are off, and their ports are commented out in the node
+# service. They have the same numbers in every stack. docs/FILES.md turns them on.
+#
 # Only "telemetry" in COMPOSE_PROFILES means anything to this file.
 #
 # There is no authentication anywhere in this stack. Do not publish these ports to a public network.
@@ -69,6 +72,15 @@ services:
       PEPPERX_PUBLIC_WS_PORT: "${PEPPERX_SINGLE_WS_PORT:-8202}"
       PEPPERX_PUBLIC_MCP_HTTP_PORT: "${PEPPERX_SINGLE_MCP_HTTP_PORT:-8203}"
       PEPPERX_PUBLIC_RESP_PORT: "${PEPPERX_SINGLE_RESP_PORT:-6382}"
+      PEPPERX_PUBLIC_NFS_PORT: "${PEPPERX_SINGLE_NFS_PORT:-2049}"
+      PEPPERX_PUBLIC_NFS_MOUNT_PORT: "${PEPPERX_SINGLE_NFS_MOUNT_PORT:-20048}"
+      PEPPERX_PUBLIC_SMB_PORT: "${PEPPERX_SINGLE_SMB_PORT:-445}"
+      # NFS and SMB, off by default (docs/FILES.md). Set these to true in .env and uncomment the ports below.
+      # Empty leaves the choice to config/single.json. Needs a PepperX server of version 0.7.0 or later.
+      PEPPERX_NFS_ENABLED: "${PEPPERX_NFS_ENABLED:-}"
+      PEPPERX_NFS_SERVER_HOSTNAMES: "${PEPPERX_NFS_SERVER_HOSTNAMES:-}"
+      PEPPERX_SMB_ENABLED: "${PEPPERX_SMB_ENABLED:-}"
+      PEPPERX_SMB_ACCOUNT_KEY: "${PEPPERX_SMB_ACCOUNT_KEY:-}"
     ports:
       - "${PEPPERX_SINGLE_REST_PORT:-8200}:8000"       # REST
       - "${PEPPERX_SINGLE_S3_PORT:-8201}:8001"         # S3
@@ -76,6 +88,13 @@ services:
       - "${PEPPERX_SINGLE_MCP_HTTP_PORT:-8203}:8003"   # MCP over HTTP
       - "${PEPPERX_SINGLE_MCP_TCP_PORT:-8204}:8004"    # MCP over TCP
       - "${PEPPERX_SINGLE_RESP_PORT:-6382}:6379"       # Redis RESP
+      # File protocols (docs/FILES.md). Uncomment what you use, and set PEPPERX_NFS_ENABLED or
+      # PEPPERX_SMB_ENABLED in .env. NFS v4 needs only 2049; NFS v3 needs all four NFS ports, on these numbers.
+      # - "${PEPPERX_SINGLE_NFS_PORT:-2049}:2049"            # NFS
+      # - "${PEPPERX_SINGLE_NFS_MOUNT_PORT:-20048}:20048"    # NFS v3 MOUNT
+      # - "${PEPPERX_SINGLE_NFS_LOCK_PORT:-32803}:32803"     # NFS v3 locks (NLM)
+      # - "${PEPPERX_SINGLE_NFS_RPCBIND_PORT:-111}:111"      # NFS v3 port lookup (rpcbind)
+      # - "${PEPPERX_SINGLE_SMB_PORT:-445}:445"              # SMB
     volumes:
       # Read-write so the Settings page can persist edits (see config/README.md).
       - ./config/single.json:/app/pepperx.json

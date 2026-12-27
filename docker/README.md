@@ -65,8 +65,8 @@ is named `node`.
 - **Free host ports.** 8000 to 8004, 6379, 9000, 3000 to 3002 for `compose.yaml`; the same plus 9001, and 9090 and
   3200 on 127.0.0.1, for `compose.warden.yaml`; 8200 to 8204, 6382, and 3020 (plus 3021 with telemetry) for `compose.single.yaml`;
   8100 to 8104, 6381, and 3010 (plus 3011, 3101, 3201, 4327, 4328,
-  and 9091 with telemetry) for `compose.memory.yaml`. With NFS or SMB turned on, `compose.yaml` and `compose.warden.yaml`
-  also take 2049 (20048, 32803, and 111 for NFSv3) and 445. Every port can be moved in [`.env`](#variables-env).
+  and 9091 with telemetry) for `compose.memory.yaml`. With NFS or SMB turned on, a stack also takes
+  2049 (20048, 32803, and 111 for NFSv3) and 445, so by default only one stack on a host can have them. Every port can be moved in [`.env`](#variables-env).
 - **For the scripts:** `bash` (Git Bash or WSL on Windows for the `.sh` scripts; `.bat` twins exist for
   `factory/reset` and `update`), `curl`, and `python3` for seeding. `warden/rolling-restart.sh` also needs `jq`.
 - **Images.** Every stack pulls published images and works from a bare copy of `docker/`. The source tree is
@@ -297,7 +297,7 @@ docker compose -f compose.single.yaml down -v    # stop and delete everything, d
 
 | Container | Host port | What it is | Credentials |
 |---|---|---|---|
-| `pepperx-single-node` | `8200` REST, `8201` S3, `8202` WebSockets, `8203` MCP over HTTP, `8204` MCP over TCP, `6382` RESP | The controller with its storage node | S3 `pepperx` / `pepperx` (`config/single.json`); otherwise none |
+| `pepperx-single-node` | `8200` REST, `8201` S3, `8202` WebSockets, `8203` MCP over HTTP, `8204` MCP over TCP, `6382` RESP; commented out: `2049`, `20048`, `32803`, `111` NFS, `445` SMB | The controller with its storage node | S3 `pepperx` / `pepperx` (`config/single.json`); otherwise none |
 | `pepperx-single-dashboard` | `3020` | PepperX dashboard (connect to `http://127.0.0.1:8200`) | None |
 | `pepperx-single-postgres` | none | Database `pepperx` | `pepperx` / `pepperx` |
 | `pepperx-single-grafana` | `3021` | Grafana (`telemetry`) | `admin` / `admin` |
@@ -331,7 +331,7 @@ That is why this stack has no Switchboard, and each container publishes its own 
 
 | Container | Host port | What it is | Credentials |
 |---|---|---|---|
-| `pepperx-memory-node` | `8100` REST, `8101` S3, `8102` WebSockets, `8103` MCP over HTTP, `8104` MCP over TCP, `6381` RESP | The controller | S3 `pepperx` / `pepperx` (`config/memory.json`); otherwise none |
+| `pepperx-memory-node` | `8100` REST, `8101` S3, `8102` WebSockets, `8103` MCP over HTTP, `8104` MCP over TCP, `6381` RESP; commented out: `2049`, `20048`, `32803`, `111` NFS, `445` SMB | The controller | S3 `pepperx` / `pepperx` (`config/memory.json`); otherwise none |
 | `pepperx-memory-dashboard` | `3010` | PepperX dashboard (connect to `http://127.0.0.1:8100`) | None |
 | `pepperx-memory-grafana` | `3011` | Grafana (`telemetry`) | `admin` / `admin` |
 | `pepperx-memory-otel-collector` | `4327` (gRPC), `4328` (HTTP) | OTLP collector (`telemetry`) | None |
@@ -351,6 +351,7 @@ curl 'http://127.0.0.1:8100/v1.0/containers/resp0/object?key=greeting'
 | `PEPPERX_MEMORY_VERSION` | empty, so `PEPPERX_VERSION` | Image tag; Memory mode needs 0.2.0 or later |
 | `PEPPERX_MEMORY_OTLP_ENDPOINT` | `http://otel-collector:4317` | The Memory stack's own collector |
 | `PEPPERX_MEMORY_REST_PORT`, `_S3_PORT`, `_WS_PORT`, `_MCP_HTTP_PORT`, `_MCP_TCP_PORT`, `_RESP_PORT` | `8100` to `8104`, `6381` | |
+| `PEPPERX_MEMORY_NFS_PORT`, `_NFS_MOUNT_PORT`, `_NFS_LOCK_PORT`, `_NFS_RPCBIND_PORT`, `_SMB_PORT` | `2049`, `20048`, `32803`, `111`, `445` | Commented out; [docs/FILES.md](../docs/FILES.md#turn-it-on) turns NFS and SMB on |
 | `PEPPERX_MEMORY_DASHBOARD_PORT`, `PEPPERX_MEMORY_DASHBOARD_SERVER_URL` | `3010`, `http://127.0.0.1:8100` | |
 | `PEPPERX_MEMORY_OTLP_GRPC_PORT`, `_OTLP_HTTP_PORT`, `_PROMETHEUS_PORT`, `_GRAFANA_PORT`, `_LOKI_PORT`, `_TEMPO_PORT` | `4327`, `4328`, `9091`, `3011`, `3101`, `3201` | `telemetry` profile |
 
@@ -609,7 +610,7 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `PEPPERX_STORAGE_PREVIOUS_CLUSTER_KEY` | empty | The old key, only while [changing it](#changing-the-cluster-key) |
 | `SWITCHBOARD_VERSION` | `v7.6.1` | Tag of `switchboard` and `switchboard-ui` (both stacks) |
 | `SWITCHBOARD_IMAGE`, `SWITCHBOARD_UI_IMAGE` | `jchristn77/switchboard`, `jchristn77/switchboard-ui` | |
-| `PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED` | empty, so off | `true` turns NFS or SMB on, with the ports of the `switchboard` service uncommented ([docs/FILES.md](../docs/FILES.md#turn-it-on)). Needs 0.7.0 or later |
+| `PEPPERX_NFS_ENABLED`, `PEPPERX_SMB_ENABLED` | empty, so off | `true` turns NFS or SMB on, with the ports uncommented, in the `switchboard` service or, in `compose.single.yaml` and `compose.memory.yaml`, the `node` service ([docs/FILES.md](../docs/FILES.md#turn-it-on)). Needs 0.7.0 or later |
 | `PEPPERX_SMB_ACCOUNT_KEY` | empty | Encrypts the stored SMB passwords: base64 of 32 bytes. Empty keeps a generated key in the database beside them |
 | `PEPPERX_NFS_SERVER_HOSTNAMES` | empty | Addresses and names NFSv3 clients mount by, comma-separated, so that they take their locks again after a controller fails |
 | `PEPPERX_NFS_PORT`, `PEPPERX_NFS_MOUNT_PORT`, `PEPPERX_NFS_LOCK_PORT`, `PEPPERX_NFS_RPCBIND_PORT`, `PEPPERX_SMB_PORT` | `2049`, `20048`, `32803`, `111`, `445` | Host ports for NFS and SMB. NFSv3 needs its four numbers unchanged |
@@ -624,6 +625,7 @@ The Memory stack's variables are in [Memory mode](#memory-mode), the Warden stac
 | `PEPPERX_DASHBOARD_SERVER_URL` | `http://127.0.0.1:8000` | Pre-filled on the dashboard's connect screen; keep in step with `PEPPERX_REST_PORT` |
 | `PEPPERX_SINGLE_PROJECT_NAME` | `pepperx-single` | Compose project of `compose.single.yaml` |
 | `PEPPERX_SINGLE_REST_PORT`, `_S3_PORT`, `_WS_PORT`, `_MCP_HTTP_PORT`, `_MCP_TCP_PORT`, `_RESP_PORT` | `8200` to `8204`, `6382` | The controller's ports in `compose.single.yaml` |
+| `PEPPERX_SINGLE_NFS_PORT`, `_NFS_MOUNT_PORT`, `_NFS_LOCK_PORT`, `_NFS_RPCBIND_PORT`, `_SMB_PORT` | `2049`, `20048`, `32803`, `111`, `445` | Its NFS and SMB ports, commented out |
 | `PEPPERX_SINGLE_DASHBOARD_PORT`, `PEPPERX_SINGLE_DASHBOARD_SERVER_URL`, `PEPPERX_SINGLE_GRAFANA_PORT` | `3020`, `http://127.0.0.1:8200`, `3021` | Its dashboard and Grafana |
 | `PEPPERX_MEMORY_*` | see [Memory mode](#memory-mode) | Only `compose.memory.yaml` reads these |
 | `WARDEN_*` | see [Warden variables](#warden-variables) | Only `compose.warden.yaml` reads these |

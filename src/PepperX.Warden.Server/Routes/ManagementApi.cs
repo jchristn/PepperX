@@ -436,6 +436,21 @@ namespace PepperX.Warden.Server.Routes
         }
 
         /// <summary>
+        /// Deserialize the JSON body, and refuse members that neither the request nor the answer has (<see cref="RequestBodyCheck"/>).
+        /// </summary>
+        /// <typeparam name="T">Body type.</typeparam>
+        /// <typeparam name="TAnswer">Type that the route answers; its read-only members are ignored.</typeparam>
+        /// <param name="request">Request.</param>
+        /// <returns>The body. Never null.</returns>
+        /// <exception cref="JsonException">The body is not valid JSON for the type.</exception>
+        /// <exception cref="ArgumentException">A member is unknown, or a value is not one of the names.</exception>
+        public static T ReadBody<T, TAnswer>(ApiRequest request) where T : class, new()
+        {
+            RequestBodyCheck.Check(request.Http.Request.DataAsString, typeof(T), typeof(TAnswer));
+            return ReadBody<T>(request);
+        }
+
+        /// <summary>
         /// The tenant a tenant-scoped route acts in: the route's <c>tenantGuid</c>, which authentication already checked
         /// against the caller.
         /// </summary>

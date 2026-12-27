@@ -64,6 +64,13 @@ namespace Test.Shared.Suites.Warden
                 ManagementAnswer bare = await f.ExpectAsync(HttpMethod.Put, path, adminHeaders, "{\"nfs\":{\"enabled\":true}}", 400, "NFS cannot be enabled without a method").ConfigureAwait(false);
                 Check.True(bare.Text.Contains("AUTH_SYS", StringComparison.Ordinal), "the refusal says AUTH_SYS alone is not accepted: " + bare.Text);
                 await f.ExpectAsync(HttpMethod.Put, path, adminHeaders, "{\"nfs\":{\"tls\":\"sometimes\"}}", 400, "an unknown mode is refused").ConfigureAwait(false);
+                foreach ((string body, string said) in new (string, string)[] { ("{\"nfs\":{\"tls\":\"sometimes\"}}", "nfs.tls must be one of off, allowed, required."), ("{\"smb\":{\"encrypton\":\"required\"}}", "smb.encrypton: unknown member; use enabled, accessKey, password, kerberos, encryption."), ("{\"sbm\":{\"enabled\":false}}", "sbm: unknown member; use nfs, smb.") })
+                {
+                    ManagementAnswer refused = await f.ExpectAsync(HttpMethod.Put, path, adminHeaders, body, 400, "a misspelled setting is refused, not ignored: " + body).ConfigureAwait(false);
+                    Check.True(refused.Text.Contains(said, StringComparison.Ordinal), "the refusal says what is allowed: " + refused.Text);
+                }
+
+                await f.ExpectAsync(HttpMethod.Put, path, adminHeaders, initial.Text, 200, "what GET answers can be sent back").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, path, memberHeaders, "{\"nfs\":{\"enabled\":true,\"tls\":\"allowed\"}}", 403, "a member cannot change the settings").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Get, path, memberHeaders, null, 200, "a member reads them (tenant:read), so the Connect page can say whether NFS is offered").ConfigureAwait(false);
 
@@ -84,7 +91,7 @@ namespace Test.Shared.Suites.Warden
                 await f.ExpectAsync(HttpMethod.Get, "/v1.0/tenants/ten_missing/file-protocols", f.AdminKeyHeaders, null, 404, "an unknown tenant").ConfigureAwait(false);
 
                 int records = await CountAuditAsync(f, a, AuditEventTypeEnum.FileProtocolsUpdated, 3).ConfigureAwait(false);
-                Check.Equal(3, records, "every accepted change is audited");
+                Check.Equal(4, records, "every accepted change is audited");
                 NfsTenantSettings inForce = await f.Server.FileProtocols!.NfsInForceAsync(a).ConfigureAwait(false);
                 Check.False(inForce.Enabled, "the data plane sees the last change");
             }
@@ -119,6 +126,8 @@ namespace Test.Shared.Suites.Warden
                 await f.ExpectAsync(HttpMethod.Put, path, outsider, "{\"readOnly\":true}", 404, "nor another tenant's administrator").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, "/v1.0/tenants/" + b + "/containers/" + media.Id + "/file-access", outsider, "{\"readOnly\":true}", 404, "who does not reach the container through its own tenant either").ConfigureAwait(false);
                 await f.ExpectAsync(HttpMethod.Put, containers + foreign.Id + "/file-access", admin, "{\"readOnly\":true}", 404, "and the other way").ConfigureAwait(false);
+                ManagementAnswer misspelled = await f.ExpectAsync(HttpMethod.Put, path, admin, "{\"smb\":true,\"readOnyl\":true}", 400, "a misspelled member is refused, not ignored").ConfigureAwait(false);
+                Check.True(misspelled.Text.Contains("readOnyl: unknown member; use nfs, smb, readOnly.", StringComparison.Ordinal), "the refusal names it: " + misspelled.Text);
                 await f.ExpectAsync(HttpMethod.Put, path, admin, "{}", 400, "a change has to say something").ConfigureAwait(false);
                 ManagementAnswer before = await f.ExpectAsync(HttpMethod.Get, containers + media.Id, admin, null, 200, "read").ConfigureAwait(false);
                 Check.Equal("{\"nfs\":true,\"smb\":true,\"readOnly\":false}", before.Json.GetProperty("fileAccess").GetRawText().Replace(" ", String.Empty, StringComparison.Ordinal).Replace("\n", String.Empty, StringComparison.Ordinal), "none of that changed anything, and a container starts offered over both");

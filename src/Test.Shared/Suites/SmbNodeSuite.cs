@@ -327,6 +327,14 @@ namespace Test.Shared.Suites
             (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"bad/name\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"127.0.0.0/8\"]}", ct).ConfigureAwait(false)).Expect(400, "a bad name");
             (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"x\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"127.0.0.0/8\"],\"Bogus\":1}", ct).ConfigureAwait(false)).Expect(400, "an unknown field");
 
+            FsApiReply listed = (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"listed\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"127.0.0.1\"],\"Accounts\":[\"" + _User + "\"]}", ct).ConfigureAwait(false)).Expect(201, "a share for one account, from one address");
+            Check.Equal("127.0.0.1/32", listed.Json.GetProperty("ClientNetworks")[0].GetString(), "a bare address is one host");
+            Check.False(listed.Body.Contains("Accounts does not keep guests out", StringComparison.Ordinal), "no guest warning while guests are off");
+            (await SendAsync(http, HttpMethod.Put, "/v1.0/admin/settings", "{\"SmbAllowGuest\":true}", ct).ConfigureAwait(false)).Expect(200, "guests on");
+            FsApiReply guests = (await SendAsync(http, HttpMethod.Put, "/v1.0/admin/smb/shares/" + listed.Str("Id"), "{\"Name\":\"listed\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"127.0.0.1\"],\"Accounts\":[\"" + _User + "\"]}", ct).ConfigureAwait(false)).Expect(200, "the same share with guests on");
+            Check.True(guests.Body.Contains("Accounts does not keep guests out", StringComparison.Ordinal), "a warning that guests still get in");
+            (await SendAsync(http, HttpMethod.Put, "/v1.0/admin/settings", "{\"SmbAllowGuest\":false}", ct).ConfigureAwait(false)).Expect(200, "guests off again");
+
             FsApiReply open = (await SendAsync(http, HttpMethod.Post, "/v1.0/admin/smb/shares", "{\"Name\":\"wide\",\"ContainerName\":\"" + container + "\",\"ClientNetworks\":[\"0.0.0.0/0\"],\"GuestAccess\":\"ReadOnly\"}", ct).ConfigureAwait(false)).Expect(201, "a share open to every address");
             Check.True(open.Body.Contains("Warnings", StringComparison.Ordinal), "warnings for an open network and guests off");
 

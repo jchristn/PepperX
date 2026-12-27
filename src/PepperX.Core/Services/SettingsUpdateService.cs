@@ -388,8 +388,8 @@ namespace PepperX.Core.Services
             if (u.FilesPieceBytes.HasValue) Range("FilesPieceBytes", u.FilesPieceBytes.Value, Settings.FilesSettings.MinPieceBytes, Settings.FilesSettings.MaxPieceBytes);
             if (u.FilesInlineMaxBytes.HasValue) Range("FilesInlineMaxBytes", u.FilesInlineMaxBytes.Value, 0, Settings.FilesSettings.MaxInlineBytes);
             if (u.FilesManifestCheckpointEvery.HasValue) Range("FilesManifestCheckpointEvery", u.FilesManifestCheckpointEvery.Value, 1, 4096);
-            if (u.FilesDefaultFileMode.HasValue) Range("FilesDefaultFileMode", u.FilesDefaultFileMode.Value, 0, Settings.FilesSettings.ModeMask);
-            if (u.FilesDefaultDirectoryMode.HasValue) Range("FilesDefaultDirectoryMode", u.FilesDefaultDirectoryMode.Value, 0, Settings.FilesSettings.ModeMask);
+            if (u.FilesDefaultFileMode.HasValue) FileMode("FilesDefaultFileMode", u.FilesDefaultFileMode.Value);
+            if (u.FilesDefaultDirectoryMode.HasValue) FileMode("FilesDefaultDirectoryMode", u.FilesDefaultDirectoryMode.Value);
             if (u.FilesDefaultUid.HasValue) Range("FilesDefaultUid", u.FilesDefaultUid.Value, 0, Settings.FilesSettings.MaxPosixId);
             if (u.FilesDefaultGid.HasValue) Range("FilesDefaultGid", u.FilesDefaultGid.Value, 0, Settings.FilesSettings.MaxPosixId);
             if (u.FilesFeatureCheckIntervalSeconds.HasValue) Range("FilesFeatureCheckIntervalSeconds", u.FilesFeatureCheckIntervalSeconds.Value, 1, 3600);
@@ -449,6 +449,13 @@ namespace PepperX.Core.Services
                 if (u.SmbMaxDialect != null) smb.MaxDialect = u.SmbMaxDialect.Trim();
                 if (u.SmbServerName != null) smb.ServerName = u.SmbServerName.Trim().Length == 0 ? null : u.SmbServerName.Trim();
                 if (!smb.Validate(out string? smbError)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, smbError ?? "The SMB settings are not valid.");
+            }
+            if (NfsChanged(u) || u.SmbEnabled.HasValue || u.SmbPort.HasValue)
+            {
+                // A port in use would be saved, and the controller would not start again.
+                PepperXSettings changed = Copy(_Settings);
+                u.ApplyTo(changed);
+                if (!changed.ValidateFilePorts(out string? portError)) throw new PepperXException(ApiErrorEnum.BadRequest, 400, portError ?? "Two listeners share a port.");
             }
             if (u.RespMaxSubscriptionsPerConnection.HasValue) Range("RespMaxSubscriptionsPerConnection", u.RespMaxSubscriptionsPerConnection.Value, 1, 1000000);
             if (u.RespPubSubOutputBufferBytes.HasValue) Range("RespPubSubOutputBufferBytes", u.RespPubSubOutputBufferBytes.Value, _MiB, _GiB);
@@ -559,6 +566,12 @@ namespace PepperX.Core.Services
         {
             if (value < min || value > max)
                 Fail(field, value + " is out of range; use " + prefix + min + " to " + max);
+        }
+
+        private static void FileMode(string field, int value)
+        {
+            if (value < 0 || value > Settings.FilesSettings.ModeMask)
+                Fail(field, value + " is out of range; use 0 to " + Settings.FilesSettings.ModeMask + ", as a decimal number: octal 0644 is 420");
         }
 
         private static void Fail(string field, string message)

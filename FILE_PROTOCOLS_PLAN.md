@@ -112,9 +112,9 @@ Tasks marked **[HUMAN]** need a maintainer decision. Status values: `Not started
 | FP18 | Compose, load balancing, documentation, rollout | all others | M | In progress (FP18.1 to FP18.3 done on branch 2026-12-25; FP18.4 and FP18.5 open) |
 | FP19 | Memory mode: NFS and SMB on Memory nodes (F6) | FP1 to FP4 | L | Done on branch (2026-12-25) |
 | FP20 | UX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP20.4 maintainer review open) |
-| FP21 | DX design pass | FP0 | M | Done on branch (2026-12-23, agent reviewer; FP21.3 and FP21.4 open) |
+| FP21 | DX design pass | FP0 | M | Done on branch (2026-12-26, agent reviewer) |
 | FP22 | UX validation against the implementation | FP15, FP16 | M | Not started |
-| FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Not started |
+| FP23 | DX validation against the implementation | FP6, FP7, FP8, FP9, FP10 | M | Done on branch (2026-12-26) |
 | FP24 | Architecture document and block diagrams | FP0 | M | Done on branch (2026-12-25; FP24.4 and FP24.6 repeat when FP13 or Kerberos ships) |
 | FP25 | Snapshots over NFS and SMB (`.snapshot`, Previous Versions) | FP7, FP8, SNAPSHOTS SN4 | M | Done on branch (2026-12-26; FP25.4 needs a Windows check) |
 | FP26 | `docs/MULTIPROTOCOL_STORAGE_LAYOUT.md`: how every protocol's data is stored, read back, and protected | FP0 | L | Done on branch (2026-12-26), except the FP23 check |
@@ -1613,18 +1613,19 @@ Log:
 
 ### FP21. DX design pass
 
-Status: Not started · Depends on: FP0 · Size: M
+Status: Done on branch (2026-12-26) · Depends on: FP0 · Size: M
 
 - [x] FP21.1 [HUMAN] Assign the DX reviewer; record who in the Log. (Agent reviewer, 2026-12-23.)
 - [x] FP21.2 Write `design/files/DX.md` with the contents listed in [Design reviews](#design-reviews).
-- [ ] FP21.3 The reviewer writes each DX task against the design in all three SDKs and with curl, and records friction.
-- [ ] FP21.4 Fold changes into this plan, striking out what they replace.
+- [x] FP21.3 The reviewer writes each DX task against the design in all three SDKs and with curl, and records friction.
+- [x] FP21.4 Fold changes into this plan, striking out what they replace.
 
 Acceptance: every route, tool, setting, and error has an example and an agreed name, and the DX tasks read naturally in all three SDKs.
 
 Log:
 
-- (none yet)
+- 2026-12-26: FP21.3 was done on the shipped product together with FP23 (`user-testing/2026-12-26-files-dx.md`). FP21.4: nothing in this plan had to
+  change; the message table of `design/files/DX.md` has the texts as built.
 
 ### FP22. UX validation against the implementation
 
@@ -1642,17 +1643,19 @@ Log:
 
 ### FP23. DX validation against the implementation
 
-Status: Not started · Depends on: FP6, FP7, FP8, FP9, FP10 · Size: M
+Status: Done on branch (2026-12-26) · Depends on: FP6, FP7, FP8, FP9, FP10 · Size: M
 
-- [ ] FP23.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-files-dx.md`.
-- [ ] FP23.2 Provoke every documented error and judge its message; fix what does not say what to do.
-- [ ] FP23.3 File, fix, and re-run as for UX; repeat for each milestone that ships new API.
+- [x] FP23.1 Do every DX task from the docs alone in all three SDKs, Postman, and curl; write `user-testing/{date}-files-dx.md`.
+- [x] FP23.2 Provoke every documented error and judge its message; fix what does not say what to do.
+- [x] FP23.3 File, fix, and re-run as for UX; repeat for each milestone that ships new API.
 
 Acceptance: a report exists for each milestone, and no Blocker or Major is open.
 
 Log:
 
-- (none yet)
+- 2026-12-26: `user-testing/2026-12-26-files-dx.md`, by an agent that did not write the code: 1 Blocker, 7 Major, 13 Minor. Blocker, Majors, and 9
+  Minors are fixed and run again. The Blocker: both load-balanced stacks refused `PATCH`. Open Minors: DXF-18 to DXF-21. Not checked: Windows and
+  Finder, `WriteBufferFull`.
 
 ### FP24. Architecture document and block diagrams
 
@@ -1691,6 +1694,7 @@ Log:
 - 2026-12-25: FP24.4: what is built moved to `docs/ARCHITECTURE.md`; `design/files/ARCHITECTURE.md` keeps caching grants (FP13), Kerberos, and the
   open points. FP24.6: a script compared every service, published or commented-out port, and named volume of the four compose files with the
   diagrams, both ways: no difference. The implementer did this check, not a separate reviewer. Every Mermaid block parses.
+- 2026-12-26: FP24.6 again, by the FP23 reviewer, after the Memory and single stacks got their file protocol ports: no difference.
 
 ### FP25. Snapshots over NFS and SMB
 
@@ -1753,7 +1757,7 @@ like `docs/ARCHITECTURE.md` (FP24). The design draft was replaced by the documen
       database loss, torn write) with what happens in each.
 - [x] FP26.5 Worked example end to end: one file written over NFS, edited over SMB, read over S3, snapshotted,
       partially overwritten, compacted, and restored, with every row and extent shown at each step.
-- [ ] FP26.6 Linked from `README.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/STORAGE.md`, and `docs/FILES.md`;
+- [x] FP26.6 Linked from `README.md`, `docs/README.md`, `docs/ARCHITECTURE.md`, `docs/STORAGE.md`, and `docs/FILES.md`;
       the DX validation reviewer (FP23) checks every walkthrough against the running product by inspecting rows and
       extents.
 
@@ -1775,6 +1779,8 @@ Log:
     record in storage named; times in records moved by the time zone of the controller (suite `ManifestRehydration`, three cases).
   - Open bug: a snapshot restored by a rebuild lacks files that were piece lists. `T-SNP-14-Pieces` (suite `Snapshot`) fails until the
     snapshot manifest has the pieces, as backup exports do.
+- 2026-12-26: FP26.6: the FP23 reviewer ran every walkthrough against the compose stack (rows, extents, and shard files) and a Memory node: 142 and
+  35 facts, all hold.
 - 2026-12-26: Linked from `docs/FILES.md`, so only the FP23 check of FP26.6 is open. `T-SNP-14-Pieces` is fixed: manifests of snapshots
   have the pieces of files (format 2), a rebuild gives them back, the `SnapshotManifests` job writes old manifests again (migration 46), and the
   report counts and names what is lost. New suite `SnapshotManifests` (11 cases). Also fixed: a file whose whole content was replaced

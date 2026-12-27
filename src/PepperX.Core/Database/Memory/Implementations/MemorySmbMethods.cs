@@ -139,7 +139,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             lock (_Lock)
             {
                 if (_Accounts.Count >= ISmbMethods.MaxRecords) throw new InvalidOperationException("The cluster has " + ISmbMethods.MaxRecords + " SMB accounts, the most it keeps.");
-                if (_Accounts.ContainsKey(account.Name)) throw new InvalidOperationException("An SMB account named '" + account.Name + "' exists already.");
+                if (_Accounts.ContainsKey(account.Name)) throw new InvalidOperationException("An SMB account named '" + account.Name + "' exists already. Choose another name.");
                 _Accounts[account.Name] = account.Clone();
             }
             return Task.CompletedTask;
@@ -190,7 +190,7 @@ namespace PepperX.Core.Database.Memory.Implementations
             foreach (SmbShare other in _Shares.Values)
             {
                 if (other.Id != share.Id && String.Equals(other.Name, share.Name, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("An SMB share named '" + share.Name + "' exists already.");
+                    throw new InvalidOperationException("An SMB share named '" + share.Name + "' exists already. Choose another name.");
             }
         }
 

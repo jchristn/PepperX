@@ -181,7 +181,7 @@ namespace PepperX.Core.Database.Memory
                     if (target.ObjectId != 0 && target.ObjectId == source.ObjectId && target.Kind == source.Kind) return true;
                     if (folder)
                     {
-                        if (target.Kind != FsEntryKindEnum.Directory) throw FsNamespaceService.NotADirectory(targetPath);
+                        if (target.Kind != FsEntryKindEnum.Directory) throw FsNamespaceService.CannotReplace(targetPath, false);
                         foreach (string key in container.KeysUnder(targetPath + "/", null, 2))
                         {
                             if (key.Length > targetPath.Length + 1) throw FsNamespaceService.NotEmpty(targetPath, WalkNames(container, targetPath + "/", null, null, false).LongCount());
@@ -191,7 +191,7 @@ namespace PepperX.Core.Database.Memory
                     }
                     else
                     {
-                        if (target.Kind == FsEntryKindEnum.Directory) throw FsNamespaceService.IsADirectory(targetPath);
+                        if (target.Kind == FsEntryKindEnum.Directory) throw FsNamespaceService.CannotReplace(targetPath, true);
                         if (!_Store.RemoveName(container, targetPath))
                         {
                             MemoryEntry? replaced = _Store.GetEntryIncludingExpired(container, targetPath);
