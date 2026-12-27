@@ -1645,7 +1645,7 @@
         "action": "Demandez l'autorisation à un administrateur du locataire."
       }
     },
-    "roleNote": "L'identifiant a besoin d'un rôle qui lise le conteneur : Accès > Attributions > Portées des identifiants."
+    "roleNote": "L'identifiant et son propriétaire ont chacun besoin d'un rôle qui lise le conteneur : Accès > Attributions, sous « Portées des identifiants » et « Attributions de rôles aux utilisateurs »."
   },
   "smb": {
     "title": "SMB",
@@ -1724,7 +1724,7 @@
         "action": "Demandez l'autorisation à un administrateur du locataire."
       }
     },
-    "roleNote": "Une nouvelle clé d'accès ne peut rien faire tant qu'elle n'a pas de rôle : Accès > Attributions > Portées des identifiants.",
+    "roleNote": "Une clé d'accès ne peut rien faire tant qu'elle et son propriétaire n'ont pas chacun un rôle : Accès > Attributions, sous « Portées des identifiants » et « Attributions de rôles aux utilisateurs ».",
     "noTenant": "Aucun locataire n'est choisi : les paramètres SMB du locataire ne sont pas affichés. Choisissez un locataire dans la barre du haut.",
     "unknown": "Les paramètres SMB du locataire n'ont pas pu être lus ; les deux méthodes sont affichées."
   },

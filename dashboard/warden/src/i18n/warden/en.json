@@ -1645,7 +1645,7 @@
         "action": "Ask a tenant administrator for the permission."
       }
     },
-    "roleNote": "The credential needs a role that reads the container: Access > Assignments > Credential scopes."
+    "roleNote": "The credential and its owner each need a role that reads the container: Access > Assignments, under Credential scopes and User role assignments."
   },
   "smb": {
     "title": "SMB",
@@ -1724,7 +1724,7 @@
         "action": "Ask a tenant administrator for the permission."
       }
     },
-    "roleNote": "A new access key can do nothing until it has a role: Access > Assignments > Credential scopes.",
+    "roleNote": "An access key can do nothing until it and its owner each have a role: Access > Assignments, under Credential scopes and User role assignments.",
     "noTenant": "No tenant is chosen, so the tenant's SMB settings are not shown. Choose a tenant in the top bar.",
     "unknown": "The tenant's SMB settings could not be read; both methods are shown."
   },

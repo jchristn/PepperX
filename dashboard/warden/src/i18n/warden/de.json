@@ -1645,7 +1645,7 @@
         "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
       }
     },
-    "roleNote": "Die Anmeldedaten brauchen eine Rolle, die den Container liest: Zugriff > Zuweisungen > Geltungsbereiche von Anmeldedaten."
+    "roleNote": "Die Anmeldedaten und ihr Besitzer brauchen je eine Rolle, die den Container liest: Zugriff > Zuweisungen, unter Geltungsbereiche von Anmeldedaten und Rollenzuweisungen für Benutzer."
   },
   "smb": {
     "title": "SMB",
@@ -1724,7 +1724,7 @@
         "action": "Bitten Sie einen Mandantenadministrator um die Berechtigung."
       }
     },
-    "roleNote": "Ein neuer Zugriffsschlüssel kann nichts, bis er eine Rolle hat: Zugriff > Zuweisungen > Geltungsbereiche von Anmeldedaten.",
+    "roleNote": "Ein Zugriffsschlüssel kann nichts, bis er und sein Besitzer je eine Rolle haben: Zugriff > Zuweisungen, unter Geltungsbereiche von Anmeldedaten und Rollenzuweisungen für Benutzer.",
     "noTenant": "Kein Mandant gewählt, daher werden die SMB-Einstellungen des Mandanten nicht angezeigt. Wählen Sie oben einen Mandanten.",
     "unknown": "Die SMB-Einstellungen des Mandanten konnten nicht gelesen werden; beide Methoden werden gezeigt."
   },

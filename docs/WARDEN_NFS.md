@@ -69,8 +69,8 @@ filehandle copied to another connection carries no rights.
 The export is the tenant's container name. Mounting `/` over NFSv4 lists the containers the caller may read.
 
 The dashboard's **Data > Connect** page fills these commands in for a container. First make a certificate on the client, and
-register what it prints on a credential (**Access > Credentials**, then Client certificates on its row). The credential needs
-a role that reads the container:
+register what it prints on a credential (**Access > Credentials**, then Client certificates on its row). The credential
+and the user who owns it each need a role that reads the container:
 
 ```bash
 sudo mkdir -p /etc/pki/nfs && sudo openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj "/CN=$(hostname)" -addext "extendedKeyUsage=clientAuth" -keyout /etc/pki/nfs/client.key -out /etc/pki/nfs/client.pem && sudo chmod 600 /etc/pki/nfs/client.key && sudo cat /etc/pki/nfs/client.pem

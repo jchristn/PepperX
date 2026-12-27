@@ -1645,7 +1645,7 @@
         "action": "Pide el permiso a un administrador del inquilino."
       }
     },
-    "roleNote": "La credencial necesita un rol que lea el contenedor: Acceso > Asignaciones > Ámbitos de credenciales."
+    "roleNote": "La credencial y su propietario necesitan cada uno un rol que lea el contenedor: Acceso > Asignaciones, en Ámbitos de credenciales y Asignaciones de roles a usuarios."
   },
   "smb": {
     "title": "SMB",
@@ -1724,7 +1724,7 @@
         "action": "Pide el permiso a un administrador del inquilino."
       }
     },
-    "roleNote": "Una clave de acceso nueva no puede hacer nada hasta que tenga un rol: Acceso > Asignaciones > Ámbitos de credenciales.",
+    "roleNote": "Una clave de acceso no puede hacer nada hasta que ella y su propietario tengan cada uno un rol: Acceso > Asignaciones, en Ámbitos de credenciales y Asignaciones de roles a usuarios.",
     "noTenant": "No hay inquilino elegido, así que no se muestra la configuración SMB del inquilino. Elija un inquilino en la barra superior.",
     "unknown": "No se pudo leer la configuración SMB del inquilino; se muestran ambos métodos."
   },
