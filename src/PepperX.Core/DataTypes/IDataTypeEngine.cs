@@ -88,5 +88,10 @@ namespace PepperX.Core.DataTypes
         /// The mode this engine serves.
         /// </summary>
         ServerModeEnum Mode { get; }
+
+        /// <summary>
+        /// Takes back what file protocol clients cache of a value before a command changes it (FP13); null for none.
+        /// </summary>
+        PepperX.Core.FileState.CachingGrantService? CachingGrants => null;
     }
 }

@@ -1,10 +1,12 @@
 namespace PepperX.Core.Smb
 {
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenCIFS.Protocol;
     using OpenCIFS.Server;
 
     /// <summary>
@@ -34,11 +36,20 @@ namespace PepperX.Core.Smb
         /// </summary>
         public Action<string, long, bool>? LockRecorded { get; set; } = null;
 
+        /// <summary>
+        /// Called with an object whose writes a client of this server cached, when it gave that up and before whoever asked goes on, so
+        /// that what it wrote is there for every node.
+        /// </summary>
+        public Func<long, Task>? WritesReturned { get; set; } = null;
+
         #endregion
 
         #region Private-Members
 
         private readonly IOpenCifsSharedStateStore _Inner;
+        // What this server's clients cache of each object, and the version of the state that said so.
+        private readonly ConcurrentDictionary<long, KeyValuePair<long, Smb2LeaseState>> _Caching = new ConcurrentDictionary<long, KeyValuePair<long, Smb2LeaseState>>();
+        private string? _InstanceId = null;
         private int _Severed = 0;
 
         #endregion
@@ -70,6 +81,11 @@ namespace PepperX.Core.Smb
         public Task RegisterInstanceAsync(string instanceId, TimeSpan leaseDuration, IOpenCifsSharedStateBreakHandler breakHandler, CancellationToken cancellationToken)
         {
             ThrowIfSevered();
+            if (!String.Equals(_InstanceId, instanceId, StringComparison.Ordinal))
+            {
+                _InstanceId = instanceId;
+                _Caching.Clear();
+            }
             return _Inner.RegisterInstanceAsync(instanceId, leaseDuration, new SeverableBreakHandler(this, breakHandler), cancellationToken);
         }
 
@@ -106,7 +122,7 @@ namespace PepperX.Core.Smb
         {
             ThrowIfSevered();
             Action<string, long, bool>? recorded = LockRecorded;
-            if (recorded == null || !IsLockChange(expected, replacement)) return _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken);
+            if (recorded == null || !IsLockChange(expected, replacement)) return ReplaceAsync(expected, replacement, cancellationToken);
             return ReplaceLocksAsync(recorded, expected, replacement, cancellationToken);
         }
 
@@ -126,7 +142,37 @@ namespace PepperX.Core.Smb
 
         #endregion
 
+        #region Internal-Methods
+
+        /// <summary>
+        /// What the clients of this server cache of an object (FP13). Known here before the client is told that it may.
+        /// </summary>
+        /// <param name="objectId">Object.</param>
+        /// <returns>Caching rights of all its opens together.</returns>
+        internal Smb2LeaseState CachingOf(long objectId)
+        {
+            return _Caching.TryGetValue(objectId, out KeyValuePair<long, Smb2LeaseState> held) ? held.Value : Smb2LeaseState.None;
+        }
+
+        #endregion
+
         #region Private-Methods
+
+        private async Task<bool> ReplaceAsync(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken cancellationToken)
+        {
+            Smb2LeaseState caching = Smb2LeaseState.None;
+            foreach (OpenCifsSharedOpen open in replacement.Opens)
+                if (String.Equals(open.InstanceId, _InstanceId, StringComparison.Ordinal)) caching |= open.EffectiveCaching;
+            bool replaced = await _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+            if (!replaced) return false;
+            long objectId = unchecked((long)replacement.Key.FileId);
+            KeyValuePair<long, Smb2LeaseState> now = new KeyValuePair<long, Smb2LeaseState>(expected.Version, caching);
+            if (caching == Smb2LeaseState.None && !_Caching.ContainsKey(objectId)) return true;
+            // Two changes of one file can end here in either order; the later version is right.
+            now = _Caching.AddOrUpdate(objectId, now, (_, held) => held.Key > now.Key ? held : now);
+            if (now.Value == Smb2LeaseState.None) _Caching.TryRemove(new KeyValuePair<long, KeyValuePair<long, Smb2LeaseState>>(objectId, now));
+            return true;
+        }
 
         // CLOSE takes an open's locks with it, so a change of the locks is a LOCK request only when the opens stay.
         private static bool IsLockChange(OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement)
@@ -137,7 +183,7 @@ namespace PepperX.Core.Smb
         private async Task<bool> ReplaceLocksAsync(Action<string, long, bool> recorded, OpenCifsSharedFileState expected, OpenCifsSharedFileState replacement, CancellationToken cancellationToken)
         {
             long start = Stopwatch.GetTimestamp();
-            bool replaced = await _Inner.TryReplaceFileStateAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
+            bool replaced = await ReplaceAsync(expected, replacement, cancellationToken).ConfigureAwait(false);
             recorded(replacement.Key.VolumeId, start, replaced);
             return replaced;
         }

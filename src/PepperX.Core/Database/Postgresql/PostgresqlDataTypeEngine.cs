@@ -41,6 +41,9 @@ namespace PepperX.Core.Database.Postgresql
         /// <inheritdoc/>
         public ServerModeEnum Mode => ServerModeEnum.Durable;
 
+        /// <inheritdoc/>
+        public PepperX.Core.FileState.CachingGrantService? CachingGrants => Pg.CachingGrants;
+
         /// <summary>
         /// How many times a command is retried when PostgreSQL reports a transient conflict (a unique-index race
         /// with a concurrent non-engine writer, a deadlock, or a serialization failure). Default 3, minimum 0.

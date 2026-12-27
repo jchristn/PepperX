@@ -14,6 +14,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Jobs;
     using PepperX.Core.Jobs.Handlers;
     using PepperX.Core.Models;
@@ -223,6 +224,7 @@ namespace PepperX.Core.Services
                     token.ThrowIfCancellationRequested();
                     try
                     {
+                        await using CachingChange? changing = await _Db.ChangingAsync(run.Target.Id, gone.Key, token).ConfigureAwait(false);
                         bool removed = false;
                         await context.WriteAsync(cursor.MoveTo(gone.Key, 0).Encode(), units + 1, 0, changed ? run.Payload(context.Job, run.Result) : null, async () =>
                         {
@@ -286,6 +288,7 @@ namespace PepperX.Core.Services
                         changed = true;
                         continue;
                     }
+                    await using CachingChange? changing = await _Db.ChangingAsync(container.Id, record.Key, token).ConfigureAwait(false);
                     await context.WriteAsync(cursor.Encode(), 1, 0, changed ? run.Payload(context.Job, run.Result) : null,
                         () => source != null ? links.LinkAsync(source, record, token) : RestoreRecordAsync(record, container, links, token), token).ConfigureAwait(false);
                     changed = false;
@@ -527,6 +530,7 @@ namespace PepperX.Core.Services
                         changed = true;
                         continue;
                     }
+                    await using CachingChange? changing = await _Db.ChangingAsync(target.Id, record.Key, token).ConfigureAwait(false);
                     await context.WriteAsync(cursor.Encode(), 1, source != null ? 0 : record.SizeBytes, changed ? run.Payload(context.Job, result) : null,
                         () => source != null ? links.LinkAsync(source, record, token) : RestoreRecordAsync(record, target, links, token), token).ConfigureAwait(false);
                     changed = false;

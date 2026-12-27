@@ -13,6 +13,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Requests;
@@ -415,6 +416,7 @@ namespace PepperX.Core.Services
                     NoOverwrite = noOverwrite,
                     Condition = noOverwrite ? null : condition
                 };
+                await using CachingChange? changing = await _Db.ChangingAsync(container.Id, key, token).ConfigureAwait(false);
                 PepperX.Core.DataTypes.Engine.ValueReplaceResult result = await engine.ValueReplaceAsync(context, request, token).ConfigureAwait(false);
 
                 ObjectWriteResponse response = new ObjectWriteResponse
@@ -895,6 +897,7 @@ namespace PepperX.Core.Services
             Container container = await RequireContainerAsync(containerName, token).ConfigureAwait(false);
             PepperX.Core.DataTypes.Engine.DataTypeContext context = new PepperX.Core.DataTypes.Engine.DataTypeContext(
                 new PepperX.Core.DataTypes.Engine.DataTypeContainer(container.Id, container.Name, container.RespDatabaseIndex));
+            await using CachingChange? changing = await _Db.ChangingAsync(container.Id, key, token).ConfigureAwait(false);
             PepperX.Core.DataTypes.Engine.ValueRestoreVersionResult result = await engine.ValueRestoreVersionAsync(
                 context, new PepperX.Core.DataTypes.Engine.ValueRestoreVersionRequest { Key = key, VersionId = versionId }, token).ConfigureAwait(false);
             if (!result.Found) throw new ObjectNotFoundException(containerName, key);
@@ -1141,6 +1144,7 @@ namespace PepperX.Core.Services
 
         private async Task<ExtentReplaceResult> ReplaceWithRetryAsync(Extent extent, ObjectWriteCondition? condition, CancellationToken token)
         {
+            await using CachingChange? changing = await _Db.ChangingAsync(extent.ContainerId, extent.Key, token).ConfigureAwait(false);
             // A retried replace checks a condition again under the lock, so a lost race still fails as a conflict.
             int attempts = _StorageSettings.ReplaceRetryCount + 1;
             for (int i = 0; i < attempts; i++)

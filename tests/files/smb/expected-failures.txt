@@ -12,7 +12,7 @@
 # Causes, the letter starts each reason:
 #   (a) PepperX behavior a Windows file server would not show; candidates for a fix (see README.md "Findings")
 #   (b) a feature the PepperX SMB listener does not offer by design (named streams, setting creation or change time,
-#       security descriptors, directory leases, quotas, object IDs, multichannel, anonymous sessions)
+#       security descriptors, quotas, object IDs, multichannel, anonymous sessions)
 #   (c) a client, test, or environment limitation (Windows-only or Samba-only expectations, the Linux client's own
 #       rules, kernel configuration)
 #   (d) OpenCIFS.Server 0.4.0 library behavior, shared with its sample server (spec-conformant choices that the test,
@@ -45,6 +45,7 @@ smb2.oplock.batch26  both  (b) named streams: opens a stream of the file
 smb2.oplock.stream1  both  (b) named streams: creates a stream
 smb2.oplock.levelii500  both  (d) acknowledges a break that is not in progress: [MS-SMB2] 3.3.5.22.1 requires STATUS_INVALID_DEVICE_STATE, Windows answers STATUS_INVALID_OPLOCK_PROTOCOL
 smb2.lease.request  both  (b) named streams: opens a stream after the lease cases pass
+smb2.lease.v2_request  both  (a) a folder shows the Archive attribute, which every object has by default (the test expects a folder without it). Skipped until directory leases were on
 smb2.lease.breaking3  both  (d) expects Windows' queueing of one break level at a time while an earlier break is unacknowledged ([MS-SMB2] 3.3.4.7)
 smb2.lease.v2_breaking3  both  (d) same as breaking3 with lease V2 contexts
 smb2.lease.v2_epoch2  both  (d) expects Windows' V2 response to a V1 request for a V2 lease; [MS-SMB2] 3.3.5.9.8 answers an SMB2_CREATE_REQUEST_LEASE with an SMB2_CREATE_RESPONSE_LEASE
@@ -92,6 +93,7 @@ smb2.replay.*  both  (d) OpenCIFS.Server 0.4.0 drops the connection on any reque
 
 # Durable runs only (PostgreSQL shared state)
 smb2.lease.rename_wait  Durable  (c) intermittent, README Finding 12: the test acknowledges the break it expects before the answer to its next CREATE; a Durable node reads PostgreSQL first and sends the break 1 ms after that answer, so the test acknowledges an all-zero lease key and gets STATUS_OBJECT_NAME_NOT_FOUND, as [MS-SMB2] 3.3.5.22.2 says. No order between the two is promised
+smb2.compound.interim1  Durable  (d) intermittent, README Finding 15: OpenCIFS.Server 0.4.0 drops a CANCEL that arrives while it still sends the directory lease breaks of the compound that created the folder, and the test waits for the cancelled CHANGE_NOTIFY until it is stopped
 
 # SMB 2.0.2 runs (--torture-dialect SMB2_02 --label SMB2_02)
 smb2.rw.rw1  SMB2_02  (c) the test writes more than MaxWriteSize (65536), which a 2.0.2 connection cannot exceed ([MS-SMB2] 3.3.5.13 STATUS_INVALID_PARAMETER)

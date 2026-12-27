@@ -10,50 +10,18 @@ When one of the parts below ships, move it there too.
 
 ## Caching grants across controllers
 
-FP13: NFS delegations, and SMB oplocks and leases that every protocol respects (F11). Locks, opens, and share reservations are already
-cluster-wide, and SMB oplocks already work between SMB clients of different controllers. What is missing is a grant that a write over
-another protocol recalls.
+FP13. SMB oplocks and leases that every protocol respects are built, and are described in
+[docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md#opens-and-locks-across-controllers). What is missing is NFS delegations. They join as a second
+`ICachingGrantHolder`:
 
 ```mermaid
-flowchart TB
-    nc["NFS client X"]
-    sc["SMB client Y"]
-    oc["S3 client Z"]
-    c1["controller 1<br/>OpenNFS"]
-    c2["controller 2<br/>OpenCIFS"]
-    c3["controller 3<br/>S3 handler"]
-    grants[("PostgreSQL: caching grants<br/>NFS delegations, SMB oplocks,<br/>file and directory leases")]
-    notify["LISTEN/NOTIFY<br/>ObjectEventBus fan-out"]
-    nc --> c1
-    sc --> c2
-    oc --> c3
-    c1 -->|"grant a delegation"| grants
-    c2 -->|"grant a lease"| grants
-    c3 -->|"a write checks grants on the object"| grants
-    c3 -.->|"publish: recall"| notify
-    notify -.->|"recall a delegation"| c1
-    notify -.->|"break a lease"| c2
-```
-
-A conflicting access waits for the recall or break, bounded by `Files.RecallTimeoutSeconds` (15), then the grant is revoked:
-
-```mermaid
-sequenceDiagram
-    participant Z as S3 client
-    participant C3 as Controller 3
-    participant P as PostgreSQL
-    participant C1 as Controller 1
-    participant X as NFS client X
-    Z->>C3: PUT build/out.log
-    C3->>P: Grants on object 3002? X holds a write delegation through controller 1
-    C3->>P: NOTIFY recall 3002
-    P-->>C1: Recall 3002
-    C1->>X: CB_RECALL
-    X->>C1: Flush its cached writes, then DELEGRETURN
-    C1->>P: Commit X's writes, delete the grant
-    P-->>C3: Grant gone (or RecallTimeoutSeconds passed: revoke it)
-    C3->>P: Commit the PUT under the object's lock
-    C3-->>Z: 200
+flowchart LR
+    w["A change over any protocol"] --> svc["CachingGrantService"]
+    svc -->|"who holds a grant?"| grants[("fs_caching_grants")]
+    svc --> smb["SMB holder: oplocks and leases"]
+    svc -.->|"not built"| nfs["NFS holder: delegations"]
+    nfs -.->|"CB_RECALL"| nc["NFS client"]
+    smb -->|"break"| sc["SMB client"]
 ```
 
 ## Kerberos through Warden
@@ -81,5 +49,6 @@ flowchart LR
   no lines for NFS and SMB. They move every port so that stacks can run side by side, and Windows, the Finder, and NFSv3 need the standard numbers.
 - **Keeping NFSv4 locks through Switchboard.** A client has to reach another controller 120 to 150 seconds after its own failed, and Switchboard 7.6 moves
   it at once. It needs a setting there that delays failover on a TCP endpoint.
-- **Recall delivery to Warden.** DX.md proposes WebSocket `FileGrantRecall` events, pending FP13.
+- **Recall delivery to Warden.** Not needed: Warden grants no caching ([why](../../docs/WARDEN_SMB.md#locks-and-share-modes)). DX.md's WebSocket
+  `FileGrantRecall` events stay a proposal.
 - **Inline content** (F21). The content form exists, and no protocol writes it yet.

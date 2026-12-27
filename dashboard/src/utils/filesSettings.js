@@ -34,7 +34,7 @@ export const FILES_GROUPS = [
   },
   {
     key: 'writes',
-    fields: [field('WriteBackMaxBytes', 16777216, 17179869184, { unit: 'bytes' }), field('WriteBackMaxAgeMs', 100, 60000), field('LockLeaseSeconds', 15, 600)],
+    fields: [field('WriteBackMaxBytes', 16777216, 17179869184, { unit: 'bytes' }), field('WriteBackMaxAgeMs', 100, 60000), field('LockLeaseSeconds', 15, 600), field('RecallTimeoutSeconds', 1, 90)],
   },
   {
     key: 'work',

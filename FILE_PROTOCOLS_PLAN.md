@@ -1338,7 +1338,7 @@ Log:
 
 ### FP13. Delegations, oplocks, and leases, cluster-wide
 
-Status: Not started · Depends on: FP5, FP12, L8, L9 · Size: L
+Status: SMB part done on branch (2026-12-26); NFS delegations not started · Depends on: FP5, FP12, L8, L9 · Size: L
 
 Answered 2026-12-23 (F11): in the first release, not later.
 
@@ -1358,6 +1358,37 @@ before the write is applied, and no client ever reads stale data after the write
 Log:
 
 - 2026-12-23: moved into M1 and M2 with F11.
+- 2026-12-26: **SMB, what already held** (new `SmbCaching` suite run against the code before the change: 2 of 15 cases passed on Durable, 1 of 10
+  on Memory). FP13.1: file leases and oplocks were in `fs_caching_grants` with their node and lease. FP13.2: only between SMB clients.
+  Nothing done over S3, REST, RESP, WebSockets, MCP, NFS, or the filesystem API broke a lease, on the same node or another, and between two nodes an
+  SMB client could read the version before last. FP13.3: a dead node's grants did expire with its lease. FP13.4: Memory mode had the
+  same gaps. Directory leases were off.
+- 2026-12-26: **SMB, what was built.** `CachingGrantService` takes grants back for every service that changes objects, before the change and again
+  after its commit, since a grant may be given between. It is protocol-neutral: `ICachingGrantIndex` says who may hold a grant,
+  `ICachingGrantHolder` takes it back, and `SmbCachingGrantHolder` is the only holder so far. New setting `Files.RecallTimeoutSeconds` (15).
+  Directory leases are on. No migration.
+- 2026-12-26: **Decisions.** (1) Reads over S3, REST, and RESP recall nothing; reads over NFS and the filesystem API take back write caching. (2) Containers
+  without a share are known from memory, read once a second, so their writes send no statement more; a write in a shared container
+  sends two. For that a new share grants nothing for 2 seconds. (3) An UNSTABLE write breaks its own node's leases at once
+  and those of others when it is committed, which is when others can see it. (4) Changes made by SMB clients are left to OpenCIFS, except
+  that their commit breaks leases on other nodes. (5) A metadata change breaks a lease too. (6) Compaction does not.
+- 2026-12-26: **Found with the Linux client** (`tests/files/smb`): with directory leases on, `mv` of a folder was refused (`STATUS_ACCESS_DENIED`), because
+  Linux keeps listed folders open and OpenCIFS 0.4.0 refuses to rename a folder with anything open in it without first breaking the handle
+  caching of those opens ([MS-FSA] 2.1.5.15.12). For OpenCIFS to fix; until then PepperX breaks everything cached in a folder before its rename.
+  Second: a CANCEL that comes while OpenCIFS still sends the directory lease breaks of a compound that created a folder and started a
+  CHANGE_NOTIFY is dropped (`EndInFlight` runs after `SendDeferredDirectoryLeaseBreaksAsync`), so the watch goes on until its folder is closed.
+  smbtorture's `smb2.compound.interim1` hangs on it in Durable mode, 19 of 20 runs; clients open an existing folder to watch it, which is
+  not affected. For OpenCIFS to fix. The harness has checks for a caching client now: its cached file and its cached listing after a change over REST.
+- 2026-12-26: **SMB through Warden keeps granting nothing.** Reads and opens from a client's cache would bypass the permission checks, the audit log, and
+  FP29's sharing, read-only, and withdrawal, which must take effect at once; writes cached at a client could be refused after a
+  container became read-only, and be lost; and a break has no way from a node through Warden to the client and back.
+- 2026-12-26: **Limits.** In Memory mode a key that a Lua script writes without declaring it has its leases broken after the script.
+  A command that runs longer than 2 seconds from within the first second of a new share can miss a grant. SMB-to-SMB breaks use a changed timeout
+  only after the SMB server restarts (OpenCIFS fixes it when it starts). The OpenCIFS client does not offer the directory leasing
+  capability, so the suites test directory leases with a holder in the shared state, and the grant itself needs a real client.
+- 2026-12-26: **Left for NFS delegations:** an `ICachingGrantHolder` for NFS, added with `FileState.Caching.Add`; `CachingGrantService.Origin()` telling NFS
+  requests from others; `nfs_exports` among the containers of `PostgresqlCachingGrantIndex` with the wait for new exports; NFS state in
+  `MemoryCachingGrantIndex`. FP13.1 to FP13.5 stay open until then; FP17's benchmark with and without grants has not been run.
 
 ### FP14. Telemetry, analytics, Grafana
 

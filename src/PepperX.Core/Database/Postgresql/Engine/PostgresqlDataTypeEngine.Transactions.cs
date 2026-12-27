@@ -43,7 +43,7 @@ namespace PepperX.Core.Database.Postgresql
             string outcome = DataTypeTelemetry.OutcomeError;
             try
             {
-                DataTypeTransactionResult result = await TransactionExecuteLockedAsync(context, request, ordered, token).ConfigureAwait(false);
+                DataTypeTransactionResult result = await CommandCaching.TransactionAsync(CachingGrants, request, () => TransactionExecuteLockedAsync(context, request, ordered, token), token).ConfigureAwait(false);
                 outcome = result.Executed ? DataTypeTelemetry.OutcomeExecuted : DataTypeTelemetry.OutcomeWatchAborted;
                 return result;
             }
@@ -64,11 +64,15 @@ namespace PepperX.Core.Database.Postgresql
         }
 
         /// <inheritdoc/>
-        public async Task<ScriptExecutionResult> ScriptExecuteAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token = default)
+        public Task<ScriptExecutionResult> ScriptExecuteAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token = default)
         {
             if (context == null) throw new ArgumentNullException(nameof(context));
             if (request == null) throw new ArgumentNullException(nameof(request));
+            return CommandCaching.ScriptAsync(CachingGrants, context, request, () => ScriptExecuteCoreAsync(context, request, token), token);
+        }
 
+        private async Task<ScriptExecutionResult> ScriptExecuteCoreAsync(DataTypeContext context, ScriptExecutionRequest request, CancellationToken token)
+        {
             long[] ids = new long[request.Keys.Count];
             for (int i = 0; i < request.Keys.Count; i++) ids[i] = KeyLockOrder.LockId(request.Keys[i].ContainerId, request.Keys[i].Key);
             long[] ordered = KeyLockOrder.Order(ids);

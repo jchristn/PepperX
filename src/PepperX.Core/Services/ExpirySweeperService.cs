@@ -106,6 +106,7 @@ namespace PepperX.Core.Services
                     token.ThrowIfCancellationRequested();
                     IReadOnlyList<Extent> claimed = await _Db.Extents.ClaimExpiredAsync(_Settings.SweepBatchSize, token).ConfigureAwait(false);
                     claimedTotal += claimed.Count;
+                    if (claimed.Count > 0 && _Db.CachingGrants != null) await _Db.CachingGrants.RemovedAsync(claimed, token).ConfigureAwait(false);
 
                     foreach (Extent extent in claimed)
                     {

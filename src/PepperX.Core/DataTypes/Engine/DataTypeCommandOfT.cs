@@ -94,6 +94,8 @@ namespace PepperX.Core.DataTypes.Engine
             if (context == null) throw new ArgumentNullException(nameof(context));
             // FP6.8. The Durable engine checks in the command's transaction.
             if (context.ShareClient != null && engine is MemoryDataTypeEngine memory) memory.Store.ShareModes?.Require(context, Spec, TypedRequest);
+            PepperX.Core.FileState.CachingGrantService? caching = Spec.IsWrite ? engine?.CachingGrants : null;
+            if (caching != null) return CommandCaching.ExecuteAsync(caching, this, context, engine!.Mode == ServerModeEnum.Memory, () => _Execute(engine!, context, TypedRequest, token), token);
             return _Execute(engine!, context, TypedRequest, token);
         }
 

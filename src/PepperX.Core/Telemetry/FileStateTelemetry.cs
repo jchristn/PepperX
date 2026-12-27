@@ -15,7 +15,8 @@ namespace PepperX.Core.Telemetry
     /// <list type="bullet">
     /// <item><c>pepperx.files.conflicts</c> (counter; protocol nfs, or rest for the filesystem API; <c>pepperx.kind</c> lock, share,
     /// delegation): locks and opens refused because another client holds the file</item>
-    /// <item><c>pepperx.files.recalls</c> (counter; <c>pepperx.kind</c> delegation): NFS delegations recalled</item>
+    /// <item><c>pepperx.files.recalls</c> (counter; <c>pepperx.kind</c> delegation, oplock, lease): NFS delegations recalled, and SMB oplocks and leases
+    /// broken for a change over another protocol</item>
     /// <item><c>pepperx.files.grace_periods</c> (counter): NFS grace periods this controller began or extended</item>
     /// <item><c>pepperx.files.reclaims</c> (counter; <c>pepperx.status</c> ok, refused): opens and locks NFS 4 clients asked to take back in a grace period</item>
     /// <item><c>pepperx.files.opens</c>, <c>.locks</c>, <c>.caching_grants</c>, <c>.reclaims_pending</c> (gauges): rows of the state store</item>
@@ -56,7 +57,7 @@ namespace PepperX.Core.Telemetry
         private static readonly Counter<long> _Conflicts = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.files.conflicts", null, "Locks and opens refused because another client holds the file.");
         private static readonly Counter<long> _Recalls = PepperXTelemetry.Meter.CreateCounter<long>(
-            "pepperx.files.recalls", null, "NFS delegations recalled.");
+            "pepperx.files.recalls", null, "NFS delegations, and SMB oplocks and leases, taken back for a change over another protocol.");
         private static readonly Counter<long> _GracePeriods = PepperXTelemetry.Meter.CreateCounter<long>(
             "pepperx.files.grace_periods", null, "NFS grace periods begun or extended.");
         private static readonly Counter<long> _Reclaims = PepperXTelemetry.Meter.CreateCounter<long>(

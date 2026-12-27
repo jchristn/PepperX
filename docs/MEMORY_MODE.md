@@ -390,6 +390,9 @@ file state     = 512 per NFS client, open, lock, delegation, SMB open, SMB lock,
 - **Snapshots** count the inline content and payloads they keep.
 - **File state is counted when the instance lease is renewed** (every third of `Files.LockLeaseSeconds`), so it can lag by that much.
   Opens and locks are never refused for lack of memory.
+- **SMB oplocks and leases are broken as in Durable mode** ([SMB.md](SMB.md#what-breaks-a-clients-cache)), with one difference: a key that
+  a Lua script writes without naming it in `KEYS` has its leases broken after the script, not before, because nothing can be waited for
+  inside one.
 
 The accounted size of a file is never less than the content held for it, and is at most 1024 bytes per name, 160 bytes per piece, and
 24 bytes per 64 KiB more. For files of 1 MiB and up it is within 10% of what the process uses for them. The suite `MemoryFiles` checks

@@ -398,6 +398,7 @@ namespace PepperX.Core.Services
             if (u.FilesWriteBackMaxAgeMs.HasValue) Range("FilesWriteBackMaxAgeMs", u.FilesWriteBackMaxAgeMs.Value, Settings.FilesSettings.MinWriteBackAgeMs, Settings.FilesSettings.MaxWriteBackAgeMs);
             if (u.FilesCompactionMaxBytesPerSecond.HasValue) Range("FilesCompactionMaxBytesPerSecond", u.FilesCompactionMaxBytesPerSecond.Value, 0L, Settings.FilesSettings.MaxCompactionBytesPerSecond);
             if (u.FilesLockLeaseSeconds.HasValue) Range("FilesLockLeaseSeconds", u.FilesLockLeaseSeconds.Value, Settings.FilesSettings.MinLockLeaseSeconds, Settings.FilesSettings.MaxLockLeaseSeconds);
+            if (u.FilesRecallTimeoutSeconds.HasValue) Range("FilesRecallTimeoutSeconds", u.FilesRecallTimeoutSeconds.Value, Settings.FilesSettings.MinRecallTimeoutSeconds, Settings.FilesSettings.MaxRecallTimeoutSeconds);
             if (u.FilesRenameBatchKeys.HasValue) Range("FilesRenameBatchKeys", u.FilesRenameBatchKeys.Value, Settings.FilesSettings.MinRenameBatchKeys, Settings.FilesSettings.MaxRenameBatchKeys);
             if (u.FilesRenameWorkers.HasValue) Range("FilesRenameWorkers", u.FilesRenameWorkers.Value, 0, Settings.FilesSettings.MaxRenameWorkers);
             if (u.FilesDeferredDeleteIntervalSeconds.HasValue) Range("FilesDeferredDeleteIntervalSeconds", u.FilesDeferredDeleteIntervalSeconds.Value, Settings.FilesSettings.MinDeferredDeleteIntervalSeconds, Settings.FilesSettings.MaxDeferredDeleteIntervalSeconds);
@@ -670,6 +671,7 @@ namespace PepperX.Core.Services
 
             // The file protocol state service reads these on every renewal and janitor pass.
             Add(u.FilesLockLeaseSeconds.HasValue, "Files.LockLeaseSeconds", true, live, restart);
+            Add(u.FilesRecallTimeoutSeconds.HasValue, "Files.RecallTimeoutSeconds", true, live, restart);
             Add(u.NfsSnapshotDirectory.HasValue, "Nfs.SnapshotDirectory", true, live, restart);
             Add(u.NfsGracePeriodSeconds.HasValue, "Nfs.GracePeriodSeconds", true, live, restart);
             Add(u.FilesEnforceModeBits.HasValue, "Files.EnforceModeBits", true, live, restart);

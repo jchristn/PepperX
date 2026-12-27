@@ -6,6 +6,7 @@ namespace PepperX.Core.Database.Memory
     using PepperX.Core.Database.Interfaces;
     using PepperX.Core.Database.Memory.Implementations;
     using PepperX.Core.Enums;
+    using PepperX.Core.FileState;
     using PepperX.Core.Memory;
 
     /// <summary>
@@ -115,6 +116,19 @@ namespace PepperX.Core.Database.Memory
 
         /// <inheritdoc />
         public INfsExportMethods? NfsExports => _NfsExports;
+
+        /// <inheritdoc />
+        public CachingGrantService? CachingGrants
+        {
+            get
+            {
+                return Store.CachingGrants;
+            }
+            set
+            {
+                Store.CachingGrants = value;
+            }
+        }
 
         /// <inheritdoc />
         public ISmbMethods? Smb => _Smb;

@@ -18,6 +18,7 @@ namespace PepperX.Core.FileState
 
         // FILE_READ_DATA, FILE_WRITE_DATA, and DELETE.
         private const uint _AllAccess = 0x00010003U;
+        private static readonly AsyncLocal<string[]?> _Rename = new AsyncLocal<string[]?>();
         private static readonly AsyncLocal<CifsStateFlowMark?> _Mark = new AsyncLocal<CifsStateFlowMark?>();
 
         #endregion
@@ -100,6 +101,25 @@ namespace PepperX.Core.FileState
             ArgumentNullException.ThrowIfNull(file);
             OpenCifsSharedOpen blocker = new OpenCifsSharedOpen("nfs:open", "nfs", _AllAccess, 0U, false, Smb2OplockLevel.None, Guid.Empty, null, Smb2LeaseState.None, false, false);
             return OpenCifsSharedFileState.CreateEmpty(file, 0).WithOpen(blocker);
+        }
+
+        /// <summary>
+        /// The request that runs in this flow renames a file or folder. Its first lookup takes the path.
+        /// </summary>
+        /// <param name="path">Path in the share.</param>
+        public static void BeginRename(string path)
+        {
+            _Rename.Value = new string[] { path };
+        }
+
+        /// <summary>
+        /// The path that the request of this flow renames, once.
+        /// </summary>
+        /// <returns>Path in the share, or null.</returns>
+        public static string? TakeRename()
+        {
+            string[]? rename = _Rename.Value;
+            return rename == null ? null : Interlocked.Exchange(ref rename[0], null!);
         }
 
         #endregion

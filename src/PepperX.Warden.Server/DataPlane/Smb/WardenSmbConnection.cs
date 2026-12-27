@@ -644,8 +644,8 @@ namespace PepperX.Warden.Server.DataPlane.Smb
 
         private NtStatus? OnCreate(OpenCifsServerCreateContext context)
         {
-            // No oplocks or leases for anyone (and so no durable handles): other Warden replicas, NFS, and the API change files
-            // without breaking them, and a client's cache would go stale.
+            // No oplocks or leases for anyone (and so no durable handles): what a client does in its cache would reach neither the
+            // permission checks and the audit log nor a container's withdrawal, and nodes cannot ask a client of Warden to give one up.
             context.Request.RequestedOplockLevel = Smb2OplockLevel.None;
             if (!_BySession.TryGetValue(context.SessionId, out WardenSmbSession? session)) return NtStatus.AccessDenied;
             _Current.Value = new WardenSmbOperation(session, context.Request);

@@ -3,6 +3,7 @@ namespace PepperX.Core.Smb
     using System;
     using System.Threading;
     using System.Threading.Tasks;
+    using OpenCIFS.Protocol;
     using OpenCIFS.Server;
 
     /// <summary>
@@ -39,7 +40,22 @@ namespace PepperX.Core.Smb
         public Task<OpenCifsSharedBreakResult> HandleBreakAsync(OpenCifsSharedBreakRequest request, CancellationToken cancellationToken)
         {
             _Owner.ThrowIfSevered();
-            return _Inner.HandleBreakAsync(request, cancellationToken);
+            long objectId = unchecked((long)request.File.FileId);
+            Func<long, Task>? returned = _Owner.WritesReturned;
+            if (returned == null || (request.BreakCaching & Smb2LeaseState.WriteCaching) == 0 || (_Owner.CachingOf(objectId) & Smb2LeaseState.WriteCaching) == 0)
+                return _Inner.HandleBreakAsync(request, cancellationToken);
+            return ReturnWritesAsync(returned, objectId, request, cancellationToken);
+        }
+
+        #endregion
+
+        #region Private-Methods
+
+        private async Task<OpenCifsSharedBreakResult> ReturnWritesAsync(Func<long, Task> returned, long objectId, OpenCifsSharedBreakRequest request, CancellationToken cancellationToken)
+        {
+            OpenCifsSharedBreakResult result = await _Inner.HandleBreakAsync(request, cancellationToken).ConfigureAwait(false);
+            await returned(objectId).ConfigureAwait(false);
+            return result;
         }
 
         #endregion

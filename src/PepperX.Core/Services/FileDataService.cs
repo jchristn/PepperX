@@ -9,6 +9,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Database;
     using PepperX.Core.Enums;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Jobs;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
@@ -158,6 +159,7 @@ namespace PepperX.Core.Services
             ThrowIfDisposed();
             if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
             if (count < 0 || count > FilesSettings.MaxRangeIoBytes) throw new ArgumentOutOfRangeException(nameof(count), "A read is 0 to " + FilesSettings.MaxRangeIoBytes + " bytes.");
+            await RecallHereAsync(objectId, CachingConflictEnum.Read, token).ConfigureAwait(false);
             FileDirtyObject? dirty;
             if (_Dirty.TryGetValue(objectId, out dirty))
             {
@@ -179,6 +181,10 @@ namespace PepperX.Core.Services
                 }
             }
             Extent committed = await _Writes.RequireObjectAsync(objectId, token).ConfigureAwait(false);
+            // Writes that only a client of another node has come in and are committed there.
+            CachingGrantService? caching = _Db.CachingGrants;
+            if (caching != null && await caching.RecallForReadAsync(committed.ContainerId, objectId, token).ConfigureAwait(false))
+                committed = await _Writes.RequireObjectAsync(objectId, token).ConfigureAwait(false);
             byte[] bytes = await ReadCommittedAsync(committed, offset, count, committed.SizeBytes, token).ConfigureAwait(false);
             return new FileReadResult { Data = bytes, Eof = Math.Min(offset, committed.SizeBytes) + bytes.Length >= committed.SizeBytes, SizeBytes = committed.SizeBytes };
         }
@@ -212,6 +218,7 @@ namespace PepperX.Core.Services
             Interlocked.Add(ref _ClientBytes, data.Length);
             bool commitNow = stability != FileWriteStabilityEnum.Unstable || WriteThroughAlways;
             byte[] copy = data.ToArray();
+            await RecallHereAsync(objectId, CachingConflictEnum.Write, token).ConfigureAwait(false);
             FileWriteResult result = new FileWriteResult { ObjectId = objectId, Offset = offset, BytesWritten = data.Length, WriteVerifier = _WriteVerifier };
 
             while (true)
@@ -229,6 +236,7 @@ namespace PepperX.Core.Services
                     }
                     if (copy.Length > 0)
                     {
+                        dirty.NoteWriter(CachingGrantService.Origin());
                         // Memory mode: buffered bytes need room under the memory limit as stored ones do.
                         if (_Memory != null) await _Memory.ReserveBufferAsync(copy.Length, token).ConfigureAwait(false);
                         dirty.ModifiedUtc = modifiedUtc;
@@ -261,6 +269,8 @@ namespace PepperX.Core.Services
                 break;
             }
 
+            // Granted since: its client may have read what was there before.
+            await RecallHereAsync(objectId, CachingConflictEnum.Write, CancellationToken.None).ConfigureAwait(false);
             if (!commitNow && Interlocked.Read(ref _BufferedBytes) > _Settings.Files.WriteBackMaxBytes) await RelievePressureAsync(token).ConfigureAwait(false);
             return result;
         }
@@ -434,6 +444,16 @@ namespace PepperX.Core.Services
 
         #region Private-Methods
 
+        // FP13: what a client of this node caches must not outlive an access through this service, whose buffer only this node sees. Other
+        // nodes' clients are asked when the buffer is committed. Never under a file's gate: a client that gives its lease up writes first.
+        private async Task RecallHereAsync(long objectId, CachingConflictEnum conflict, CancellationToken token)
+        {
+            CachingGrantService? caching = _Db.CachingGrants;
+            if (caching == null || !caching.IsHeldHere(objectId, conflict)) return;
+            Extent current = await _Writes.RequireObjectAsync(objectId, token).ConfigureAwait(false);
+            await caching.RecallAsync(current.ContainerId, objectId, conflict, token).ConfigureAwait(false);
+        }
+
         private async Task<FileCommitResult> FlushAsync(long objectId, string trigger, CancellationToken token, DateTime? modifiedUtc = null)
         {
             ThrowIfDisposed();
@@ -567,9 +587,11 @@ namespace PepperX.Core.Services
         {
             _Memory?.FileUses.Charge(-bytes);
             bool done = false;
+            ContentCommitOptions options = CommitOptions(dirty) ?? new ContentCommitOptions();
+            options.WrittenBy = dirty.WrittenBy;
             try
             {
-                ContentCommitResult committed = await _Writes.CommitObjectAsync(dirty.ObjectId, change, CommitOptions(dirty), token).ConfigureAwait(false);
+                ContentCommitResult committed = await _Writes.CommitObjectAsync(dirty.ObjectId, change, options, token).ConfigureAwait(false);
                 done = true;
                 return committed;
             }

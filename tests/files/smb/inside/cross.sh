@@ -104,6 +104,27 @@ if check "${P}.mount-default-options" mount -t cifs "//${SMB_HOST}/${SMB_SHARE}"
   umount "${M2}"
 fi
 
+# A client that caches: the kernel keeps a file's data and a folder's listing for as long as it holds a lease, so what changes over
+# REST is seen at once only because the server breaks the lease. actimeo=60 keeps it from asking again by itself.
+M3=/mnt/px-cross-cached
+mkdir -p "${M3}"
+if check "${P}.mount-cached" mount -t cifs "//${SMB_HOST}/${SMB_SHARE}" "${M3}" -o "credentials=${SMB_CREDFILE},port=${SMB_PORT},vers=${vers},sec=ntlmssp,cache=strict,actimeo=60${MOUNT_OPTIONS:+,${MOUNT_OPTIONS}}"; then
+  printf 'version one\n' > /tmp/px-v1; printf 'version two\n' > /tmp/px-v2
+  check "${P}.cached-rest-put" rest_put "${D}/lease/held.txt" /tmp/px-v1
+  exec 7< "${M3}/${D}/lease/held.txt"
+  check "${P}.cached-first-read" same /tmp/px-v1 "${M3}/${D}/lease/held.txt"
+  check "${P}.cached-rest-overwrite" rest_put "${D}/lease/held.txt" /tmp/px-v2
+  check "${P}.cached-read-after-rest-overwrite" same /tmp/px-v2 "${M3}/${D}/lease/held.txt"
+  exec 7<&-
+  ls "${M3}/${D}/lease" >/dev/null; ls "${M3}/${D}/lease" >/dev/null
+  cat /proc/fs/cifs/open_dirs > "${OUT}/cached-dirs.txt" 2>&1
+  check "${P}.cached-rest-put-in-listed-folder" rest_put "${D}/lease/new.txt" /tmp/px-v1
+  check "${P}.cached-listing-after-rest-put" sh -c "ls '${M3}/${D}/lease' | grep -qx new.txt"
+  check "${P}.cached-rest-delete" rest_delete "${D}/lease/new.txt"
+  check "${P}.cached-listing-after-rest-delete" sh -c "! ls '${M3}/${D}/lease' | grep -qx new.txt"
+  umount "${M3}"
+fi
+
 check "${P}.cleanup" rm -rf "${M}/${D}"
 umount "${M}"
 exit 0

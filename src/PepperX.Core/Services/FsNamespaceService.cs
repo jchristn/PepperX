@@ -17,6 +17,7 @@ namespace PepperX.Core.Services
     using PepperX.Core.Enums;
     using PepperX.Core.Events;
     using PepperX.Core.Exceptions;
+    using PepperX.Core.FileState;
     using PepperX.Core.Helpers;
     using PepperX.Core.Models;
     using PepperX.Core.Settings;
@@ -186,6 +187,7 @@ namespace PepperX.Core.Services
             long limit = _Settings.Files.MaxLinkCount;
             try
             {
+                await using CachingChange? changing = await _Db.ChangingAsync(container.Id, targetPath, token).ConfigureAwait(false);
                 await Names.LinkAsync(container.Id, sourcePath, targetPath, limit, token).ConfigureAwait(false);
             }
             catch (PepperXException ex) when (ex.ErrorType == ApiErrorEnum.TooManyLinks)
@@ -302,6 +304,7 @@ namespace PepperX.Core.Services
                 throw RenameCycle(sourcePath, targetPath);
             await RequireFolderAsync(container.Id, ParentOf(targetPath), token).ConfigureAwait(false);
 
+            await using CachingChange? changing = await RenamingAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
             // Memory mode (FP3.12): one step under the container's gate, replace included; key by key only for a time series.
             MemoryNamespaceMethods? memory = Names as MemoryNamespaceMethods;
             if (memory != null)
@@ -364,6 +367,16 @@ namespace PepperX.Core.Services
                 await RenameByKeyAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
             }
             return await RenamedAsync(container, source, sourcePath, targetPath, token).ConfigureAwait(false);
+        }
+
+        // FP13: clients may cache what is renamed, what it replaces, both folders' listings, and, by path, everything in a renamed folder.
+        private async ValueTask<CachingChange?> RenamingAsync(Container container, FsEntry source, string sourcePath, string targetPath, CancellationToken token)
+        {
+            CachingGrantService? caching = _Db.CachingGrants;
+            if (caching == null) return null;
+            bool folder = source.Kind == FsEntryKindEnum.Directory;
+            string[] keys = folder ? new string[] { sourcePath + "/", targetPath + "/" } : new string[] { sourcePath, targetPath };
+            return await caching.BeginAsync(container.Id, keys, folder ? new string[] { sourcePath, targetPath } : null, false, token).ConfigureAwait(false);
         }
 
         // After a rename commits: wakes this controller's rename workers for a folder's job and publishes Renamed.
@@ -495,7 +508,12 @@ namespace PepperX.Core.Services
 
         private async Task<bool> RemoveNameAsync(Container container, FsEntry entry, CancellationToken token)
         {
-            if (!await Names.UnlinkNameAsync(container.Id, entry.Path, token).ConfigureAwait(false))
+            bool unlinked;
+            await using (CachingChange? changing = await _Db.ChangingAsync(container.Id, entry.Path, token).ConfigureAwait(false))
+            {
+                unlinked = await Names.UnlinkNameAsync(container.Id, entry.Path, token).ConfigureAwait(false);
+            }
+            if (!unlinked)
                 return await _Deletes.DeleteAsync(container.Name, entry.Path, token).ConfigureAwait(false);
             // FP4.4: one name of an object with others went; the key is gone for every protocol, so it is announced.
             Extent? row = entry.ObjectId > 0 ? await _Db.Extents.ReadCurrentByObjectIdAsync(entry.ObjectId, token).ConfigureAwait(false) : null;

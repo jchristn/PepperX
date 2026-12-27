@@ -249,6 +249,33 @@ namespace PepperX.Core.FileState
         }
 
         /// <summary>
+        /// Whether an SMB server runs, or a file that one served is still open.
+        /// </summary>
+        internal bool IsServing
+        {
+            get
+            {
+                lock (_Lock) return _Instances.Count > 0 || _Used.Count > 0;
+            }
+        }
+
+        /// <summary>
+        /// The objects of a container that are open or locked.
+        /// </summary>
+        /// <param name="containerId">Container.</param>
+        /// <returns>Object IDs.</returns>
+        internal List<long> OpenObjects(string containerId)
+        {
+            List<long> ids = new List<long>();
+            lock (_Lock)
+            {
+                foreach (OpenCifsSharedFileKey file in _Files.Keys)
+                    if (String.Equals(file.VolumeId, containerId, StringComparison.Ordinal) && _Used.Contains(file.ToString())) ids.Add(unchecked((long)file.FileId));
+            }
+            return ids;
+        }
+
+        /// <summary>
         /// Whether a file was ever opened since the process started.
         /// </summary>
         internal bool MayHaveOpens
