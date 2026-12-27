@@ -69,7 +69,7 @@ namespace PepperX.Core.Nfs
                 // Every export is listed here, admitted or not: MOUNT then refuses a client outside an export's networks
                 // with ACCES (through AuthorizeAsync) rather than claiming the export does not exist, and every NFS request
                 // checks the caller against its export again.
-                NfsObjectRecord? root = await _Files.NfsLocateAsync(served.Container, served.RootObjectId, request.CancellationToken).ConfigureAwait(false);
+                NfsObjectRecord? root = await LocateAsync(served.Container, served.RootObjectId, request.CancellationToken).ConfigureAwait(false);
                 if (root == null || root.Entry.Kind != FsEntryKindEnum.Directory) continue;
                 result.Add(new OpenNfsExportDefinition(served.ExportPath, NfsSourceId.ForObject(served.Export.Id, served.RootObjectId), served.Export.ReadOnly));
             }

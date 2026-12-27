@@ -306,6 +306,14 @@ namespace PepperX.Core.Database.Memory
         }
 
         /// <inheritdoc />
+        public async Task<FsEntry?> FindAsync(string containerId, long objectId, CancellationToken token = default)
+        {
+            string? path = await PathOfAsync(containerId, objectId, token).ConfigureAwait(false);
+            FsEntry? entry = path != null ? await LookupAsync(containerId, path, token).ConfigureAwait(false) : null;
+            return entry?.ObjectId == objectId ? entry : null;
+        }
+
+        /// <inheritdoc />
         public Task<string?> PathOfAsync(string containerId, long objectId, CancellationToken token = default)
         {
             if (objectId <= 0) return Task.FromResult<string?>(null);

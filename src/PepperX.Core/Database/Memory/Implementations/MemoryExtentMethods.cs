@@ -99,6 +99,19 @@ namespace PepperX.Core.Database.Memory.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<IReadOnlyDictionary<long, Extent>> ReadCurrentRowsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default)
+        {
+            ArgumentNullException.ThrowIfNull(objectIds);
+            Dictionary<long, Extent> rows = new Dictionary<long, Extent>();
+            foreach (long objectId in objectIds)
+            {
+                Extent? row = await ReadCurrentByObjectIdAsync(objectId, token).ConfigureAwait(false);
+                if (row != null && row.State == ExtentStateEnum.Active && String.Equals(row.ContainerId, containerId, StringComparison.Ordinal)) rows[objectId] = row;
+            }
+            return rows;
+        }
+
+        /// <inheritdoc />
         public async Task<Extent?> ReadCurrentByObjectIdAsync(long objectId, CancellationToken token = default)
         {
             if (objectId <= 0) return null;

@@ -40,7 +40,9 @@ namespace Test.Shared
         /// <summary>
         /// Start counting.
         /// </summary>
-        public StatementCounter()
+        /// <param name="everything">Count what the whole process sends, as a server does on tasks of its own, and not only what is sent
+        /// under the current activity.</param>
+        public StatementCounter(bool everything = false)
         {
             _Root = new Activity("statement-counter");
             _Root.SetIdFormat(ActivityIdFormat.W3C);
@@ -49,7 +51,7 @@ namespace Test.Shared
             _Listener = new ActivityListener
             {
                 ShouldListenTo = source => String.Equals(source.Name, "Npgsql", StringComparison.Ordinal),
-                Sample = (ref ActivityCreationOptions<ActivityContext> options) => options.Parent.TraceId == trace ? ActivitySamplingResult.PropagationData : ActivitySamplingResult.None,
+                Sample = (ref ActivityCreationOptions<ActivityContext> options) => everything || options.Parent.TraceId == trace ? ActivitySamplingResult.PropagationData : ActivitySamplingResult.None,
                 ActivityStarted = _ =>
                 {
                     Interlocked.Increment(ref _Count);

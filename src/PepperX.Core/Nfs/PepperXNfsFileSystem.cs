@@ -7,6 +7,7 @@ namespace PepperX.Core.Nfs
     using System.Globalization;
     using System.IO;
     using System.Net;
+    using System.Runtime.CompilerServices;
     using System.Threading;
     using System.Threading.Tasks;
     using OpenNFS.Server;
@@ -75,6 +76,7 @@ namespace PepperX.Core.Nfs
         private readonly ConcurrentDictionary<string, NfsOwnerCacheEntry> _Owners = new ConcurrentDictionary<string, NfsOwnerCacheEntry>(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<ulong, NfsCookieEntry> _Cookies = new ConcurrentDictionary<ulong, NfsCookieEntry>();
         private readonly ConcurrentQueue<ulong> _CookieOrder = new ConcurrentQueue<ulong>();
+        private readonly ConditionalWeakTable<NfsCallerContext, NfsRequestMemo> _Memos = new ConditionalWeakTable<NfsCallerContext, NfsRequestMemo>();
         private long _NextCookie = (long)NfsDirectoryPageEntry.MinimumCookie;
 
         #endregion
@@ -123,6 +125,13 @@ namespace PepperX.Core.Nfs
 
         #region Internal-Methods
 
+        // Read every object again from here on, for the rest of the RPC: something was changed, or somebody was waited for.
+        internal void ForgetRead()
+        {
+            NfsCallerContext? caller = NfsCallerContext.Current;
+            if (caller != null && _Memos.TryGetValue(caller, out NfsRequestMemo? memo)) memo.Clear();
+        }
+
         // An operation that reaches only the state store (OPEN, LOCK, ...), recorded by NfsStateRecorder. The container is known
         // when the file key is one of ours and an export serves it.
         internal void RecordState(string operation, int status, long start, string? fileKey, Activity? span, Exception? error)
@@ -136,6 +145,16 @@ namespace PepperX.Core.Nfs
         #endregion
 
         #region Private-Methods
+
+        // Null for work that no RPC asked for.
+        private NfsRequestMemo? Memo
+        {
+            get
+            {
+                NfsCallerContext? caller = NfsCallerContext.Current;
+                return caller == null ? null : _Memos.GetValue(caller, _ => new NfsRequestMemo());
+            }
+        }
 
         private bool EnforceModeBits
         {
@@ -233,9 +252,42 @@ namespace PepperX.Core.Nfs
             NfsServedExport? served = snapshot.ById(id.ExportId);
             if (served == null) return null;
             if (!rootWithoutAdmission || id.ObjectId != served.RootObjectId) Admit(served, caller);
-            NfsObjectRecord? record = await _Files.NfsLocateAsync(served.Container, id.ObjectId, token).ConfigureAwait(false) ?? UnlinkedRecord(served.Container.Id, id.ObjectId);
+            NfsObjectRecord? record = await LocateAsync(served.Container, id.ObjectId, token).ConfigureAwait(false) ?? UnlinkedRecord(served.Container.Id, id.ObjectId);
             if (record == null) return null;
             return new NfsTarget(served, record, NfsCallerIdentity.Of(caller, served.Export));
+        }
+
+        // An object, read once for an RPC. A commit of its buffered writes since then makes what was read old.
+        private async Task<NfsObjectRecord?> LocateAsync(Container container, long objectId, CancellationToken token)
+        {
+            NfsRequestMemo? memo = Memo;
+            long id = objectId > 0 ? objectId : container.RootObjectId;
+            NfsObjectRecord? record = memo?.Get(container.Id, id);
+            if (record != null && !_Data.CommittedSince(id, record.Mark)) return record;
+            record = await _Files.NfsLocateAsync(container, objectId, token).ConfigureAwait(false);
+            if (record != null) memo?.Put(container.Id, record);
+            return record;
+        }
+
+        // A name in a folder. Names are looked up each time; the object found is what the rest of the RPC asks for.
+        private async Task<NfsObjectRecord?> LookupAsync(NfsTarget directory, string name, CancellationToken token)
+        {
+            NfsObjectRecord? child = await _Files.NfsLookupAsync(directory.Served.Container, directory.Record.Entry, name, token).ConfigureAwait(false);
+            if (child != null && child.Entry.ObjectId > 0) Memo?.Put(directory.Served.Container.Id, child);
+            return child;
+        }
+
+        // Do what changes something, or may wait for somebody else's change. What was read before is read again after it.
+        private async Task<T> ChangeAsync<T>(Func<Task<T>> change)
+        {
+            try
+            {
+                return await change().ConfigureAwait(false);
+            }
+            finally
+            {
+                ForgetRead();
+            }
         }
 
         private async Task<NfsTarget> ResolveAsync(string sourceId, NfsCallerContext? caller, CancellationToken token)

@@ -622,6 +622,10 @@ All notable changes to PepperX are documented here. The format follows
 
 ### Fixed
 
+- **An NFS request reads each object from the database once.** OpenNFS asks for the same object several times while it answers a request, and each time
+  it was read again with everything it has. A LOOKUP in Durable mode takes 3 round trips to PostgreSQL instead of 14, ACCESS with
+  GETATTR 3 instead of 23, a SETATTR 27 instead of 57, a rename 36 instead of 106, and listing 100 names with their attributes 7 instead of 321.
+  Nothing is kept from one request to the next.
 - The filters of Warden's Audit page and other record pages wrap instead of running past the edge, where Apply was out of sight.
 - Warden removes the header `x-pepperx-fs-client` from a tenant's REST requests. With `*` in it, a tenant's own write
   went through although an NFS or SMB client had the file open without sharing it.

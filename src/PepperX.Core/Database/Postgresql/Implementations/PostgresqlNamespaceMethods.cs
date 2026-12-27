@@ -442,6 +442,26 @@ namespace PepperX.Core.Database.Postgresql.Implementations
         }
 
         /// <inheritdoc />
+        public async Task<FsEntry?> FindAsync(string containerId, long objectId, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            if (objectId <= 0) return null;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "WITH p AS MATERIALIZED (SELECT pepperx_object_path(@oid, false) AS path FROM entries f WHERE f.object_id = @oid AND f.container_id = @cid AND NOT f.is_marker LIMIT 1) " +
+                "SELECT " + _EntryColumns + ", p.path FROM p JOIN entries e ON e.entry_id = pepperx_entry_at(@cid, p.path) WHERE e.object_id = @oid" + _NotExpired + ";"))
+            {
+                cmd.Parameters.AddWithValue("cid", containerId);
+                cmd.Parameters.AddWithValue("oid", objectId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    if (!await reader.ReadAsync(token).ConfigureAwait(false)) return null;
+                    string path = PostgresqlKeys.Read(reader, reader.GetOrdinal("path"));
+                    return ReadEntry(reader, path.EndsWith('/') ? path.Substring(0, path.Length - 1) : path);
+                }
+            }
+        }
+
+        /// <inheritdoc />
         public async Task<FsRootAttributes?> ReadRootAttributesAsync(string containerId, CancellationToken token = default)
         {
             if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));

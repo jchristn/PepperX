@@ -2,6 +2,7 @@ namespace PepperX.Core.Database.Postgresql.Implementations
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -141,6 +142,30 @@ namespace PepperX.Core.Database.Postgresql.Implementations
             Extent? extent = await ReadActiveRowAsync(containerId, key, token).ConfigureAwait(false);
             if (extent != null) await HydrateAsync(new List<Extent> { extent }, true, token).ConfigureAwait(false);
             return extent;
+        }
+
+        /// <inheritdoc />
+        public async Task<IReadOnlyDictionary<long, Extent>> ReadCurrentRowsAsync(string containerId, IReadOnlyCollection<long> objectIds, CancellationToken token = default)
+        {
+            if (String.IsNullOrEmpty(containerId)) throw new ArgumentNullException(nameof(containerId));
+            ArgumentNullException.ThrowIfNull(objectIds);
+            Dictionary<long, Extent> rows = new Dictionary<long, Extent>();
+            if (objectIds.Count == 0) return rows;
+            await using (NpgsqlCommand cmd = _DataSource.CreateCommand(
+                "SELECT " + Columns + " FROM extents WHERE object_id = ANY(@oids) AND container_id = @cid AND state = 'Active' AND (expires_utc IS NULL OR expires_utc > now());"))
+            {
+                cmd.Parameters.AddWithValue("oids", objectIds.ToArray());
+                cmd.Parameters.AddWithValue("cid", containerId);
+                await using (NpgsqlDataReader reader = await cmd.ExecuteReaderAsync(token).ConfigureAwait(false))
+                {
+                    while (await reader.ReadAsync(token).ConfigureAwait(false))
+                    {
+                        Extent row = Converters.ReadExtent(reader);
+                        rows[row.ObjectId] = row;
+                    }
+                }
+            }
+            return rows;
         }
 
         /// <inheritdoc />

@@ -165,6 +165,7 @@ namespace PepperX.Core.Nfs
             // OpenNFS checks an NFS 4.0 open before it adds it. A refusal ends the OPEN; one that may go on is recorded then.
             long start = Stopwatch.GetTimestamp();
             NfsStateOpenResult result = await Inner.CheckOpenAsync(open, scope, now, cancellationToken).ConfigureAwait(false);
+            _Files.ForgetRead();
             if (result.Succeeded) return result;
             FileStateTelemetry.RecordConflict(FileOperationTelemetry.Nfs, result.ConflictingDelegation != null ? FileStateTelemetry.KindDelegation : FileStateTelemetry.KindShare);
             _Files.RecordState("OPEN", _Conflict, start, open.FileKey, null, null);
@@ -194,6 +195,8 @@ namespace PepperX.Core.Nfs
             }
             finally
             {
+                // It may have waited for another client.
+                _Files.ForgetRead();
                 _Files.RecordState(operation, status, start, fileKey, span, error);
             }
         }

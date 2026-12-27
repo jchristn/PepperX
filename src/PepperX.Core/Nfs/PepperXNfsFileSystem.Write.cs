@@ -46,7 +46,7 @@ namespace PepperX.Core.Nfs
                 RequireData(target, NfsPermissions.Write);
                 if (request.Offset > long.MaxValue) throw new OverflowException("The offset is past the largest file.");
                 FileWriteStabilityEnum stability = request.Stability == NfsWriteStability.Unstable ? FileWriteStabilityEnum.Unstable : FileWriteStabilityEnum.FileSync;
-                FileWriteResult written = await _Data.WriteAsync(target.ObjectId, (long)request.Offset, request.Data, stability, request.CancellationToken).ConfigureAwait(false);
+                FileWriteResult written = await ChangeAsync(() => _Data.WriteAsync(target.ObjectId, (long)request.Offset, request.Data, stability, request.CancellationToken)).ConfigureAwait(false);
                 scope.BytesIn = written.BytesWritten;
                 NoteWrite(target.ObjectId);
                 NfsWriteStability committed = written.Committed ? NfsWriteStability.FileSync : NfsWriteStability.Unstable;
@@ -70,6 +70,7 @@ namespace PepperX.Core.Nfs
                 if (target.Record.Entry.Kind == FsEntryKindEnum.File)
                 {
                     await _Data.CommitAsync(target.ObjectId, request.CancellationToken).ConfigureAwait(false);
+                    ForgetRead();
                     await SettleTimesAsync(target.ObjectId, request.CancellationToken).ConfigureAwait(false);
                     target = await ResolveAsync(request.SourcePath, request.Caller, request.CancellationToken).ConfigureAwait(false);
                 }
@@ -98,7 +99,7 @@ namespace PepperX.Core.Nfs
                 FileEntryCreateResult created;
                 try
                 {
-                    created = await _Files.CreateEntryAsync(directory.Served.Container.Name, directory.ObjectId, create, request.CancellationToken).ConfigureAwait(false);
+                    created = await ChangeAsync(() => _Files.CreateEntryAsync(directory.Served.Container.Name, directory.ObjectId, create, request.CancellationToken)).ConfigureAwait(false);
                 }
                 catch (PepperXException ex) when (request.FailIfExists && IsNameTaken(ex, request.Caller))
                 {
@@ -128,7 +129,7 @@ namespace PepperX.Core.Nfs
                 FileEntryCreateResult created;
                 try
                 {
-                    created = await _Files.CreateEntryAsync(directory.Served.Container.Name, directory.ObjectId, create, request.CancellationToken).ConfigureAwait(false);
+                    created = await ChangeAsync(() => _Files.CreateEntryAsync(directory.Served.Container.Name, directory.ObjectId, create, request.CancellationToken)).ConfigureAwait(false);
                 }
                 catch (PepperXException ex) when (IsNameTaken(ex, request.Caller))
                 {
@@ -160,7 +161,7 @@ namespace PepperX.Core.Nfs
                 RequireNameAllowed(request.DestinationEntryName);
                 if (source.Record.Entry.Kind == FsEntryKindEnum.Symlink) throw new NotSupportedException("A symbolic link has one name.");
                 FileLinkRequest link = new FileLinkRequest { ObjectId = source.ObjectId, TargetParentId = directory.ObjectId, TargetName = request.DestinationEntryName };
-                await _Files.LinkAsync(directory.Served.Container.Name, link, request.CancellationToken).ConfigureAwait(false);
+                await ChangeAsync(() => _Files.LinkAsync(directory.Served.Container.Name, link, request.CancellationToken)).ConfigureAwait(false);
                 NfsPathInfo info = await InfoOfObjectAsync(source.Served, source.ObjectId, request.CancellationToken).ConfigureAwait(false);
                 return new NfsCreateHardLinkResponse(info, info);
             });
@@ -182,14 +183,14 @@ namespace PepperX.Core.Nfs
                 scope.Container = directory.Served.Container.Name;
                 RequireWritable(directory);
                 Require(directory, NfsPermissions.Write | NfsPermissions.Execute);
-                NfsObjectRecord child = await _Files.NfsLookupAsync(directory.Served.Container, directory.Record.Entry, request.EntryName, request.CancellationToken).ConfigureAwait(false)
+                NfsObjectRecord child = await LookupAsync(directory, request.EntryName, request.CancellationToken).ConfigureAwait(false)
                     ?? throw new FileNotFoundException("No such entry.", request.EntryName);
                 RequireSticky(directory, child);
-                await UnlinkAsync(child, async () =>
+                await ChangeAsync(() => UnlinkAsync(child, async () =>
                 {
                     await _Files.RemoveEntryAsync(directory.Served.Container.Name, directory.ObjectId, request.EntryName, null, request.CancellationToken).ConfigureAwait(false);
                     return true;
-                }, request.CancellationToken).ConfigureAwait(false);
+                }, request.CancellationToken)).ConfigureAwait(false);
                 string removed = NfsSourceId.ForObject(directory.Served.Export.Id, child.Entry.ObjectId > 0 ? child.Entry.ObjectId : 0);
                 Forget(removed);
                 _RecentWrites.TryRemove(child.Entry.ObjectId, out _);
@@ -217,10 +218,10 @@ namespace PepperX.Core.Nfs
                 Require(from, NfsPermissions.Write | NfsPermissions.Execute);
                 Require(to, NfsPermissions.Write | NfsPermissions.Execute);
                 RequireNameAllowed(request.DestinationEntryName);
-                NfsObjectRecord moving = await _Files.NfsLookupAsync(from.Served.Container, from.Record.Entry, request.SourceEntryName, request.CancellationToken).ConfigureAwait(false)
+                NfsObjectRecord moving = await LookupAsync(from, request.SourceEntryName, request.CancellationToken).ConfigureAwait(false)
                     ?? throw new FileNotFoundException("No such entry.", request.SourceEntryName);
                 RequireSticky(from, moving);
-                NfsObjectRecord? replaced = await _Files.NfsLookupAsync(to.Served.Container, to.Record.Entry, request.DestinationEntryName, request.CancellationToken).ConfigureAwait(false);
+                NfsObjectRecord? replaced = await LookupAsync(to, request.DestinationEntryName, request.CancellationToken).ConfigureAwait(false);
                 if (replaced != null && replaced.Entry.ObjectId != moving.Entry.ObjectId) RequireSticky(to, replaced);
                 if (moving.Entry.Kind == FsEntryKindEnum.Directory && from.ObjectId != to.ObjectId)
                     Require(new NfsTarget(from.Served, moving, from.Who), NfsPermissions.Write);
@@ -233,7 +234,7 @@ namespace PepperX.Core.Nfs
                     Replace = request.ReplaceExistingDestination
                 };
                 NfsObjectRecord? unlinked = replaced != null && replaced.Entry.ObjectId != moving.Entry.ObjectId ? replaced : null;
-                FileRenameResult result = await UnlinkAsync(unlinked, () => _Files.RenameAsync(from.Served.Container.Name, rename, request.CancellationToken), request.CancellationToken).ConfigureAwait(false);
+                FileRenameResult result = await ChangeAsync(() => UnlinkAsync(unlinked, () => _Files.RenameAsync(from.Served.Container.Name, rename, request.CancellationToken), request.CancellationToken)).ConfigureAwait(false);
                 if (replaced != null) Forget(NfsSourceId.ForObject(to.Served.Export.Id, replaced.Entry.ObjectId));
                 NfsPathInfo moved = await InfoOfObjectAsync(to.Served, result.ObjectId, request.CancellationToken).ConfigureAwait(false);
                 return new NfsRenamePathResponse(Missing(_AbsentId), moved, result.ReplacedObjectId.HasValue);
@@ -328,13 +329,13 @@ namespace PepperX.Core.Nfs
 
         private async Task<NfsPathInfo?> ExistingAsync(NfsTarget directory, string name, CancellationToken token)
         {
-            NfsObjectRecord? child = await _Files.NfsLookupAsync(directory.Served.Container, directory.Record.Entry, name, token).ConfigureAwait(false);
+            NfsObjectRecord? child = await LookupAsync(directory, name, token).ConfigureAwait(false);
             return child == null ? null : await InfoOfAsync(directory.Served, child, token).ConfigureAwait(false);
         }
 
         private async Task<NfsPathInfo> InfoOfObjectAsync(NfsServedExport served, long objectId, CancellationToken token)
         {
-            NfsObjectRecord record = await _Files.NfsLocateAsync(served.Container, objectId, token).ConfigureAwait(false)
+            NfsObjectRecord record = await LocateAsync(served.Container, objectId, token).ConfigureAwait(false)
                 ?? throw new FileNotFoundException("The object was removed while it was changed.");
             return await InfoOfAsync(served, record, token).ConfigureAwait(false);
         }
@@ -401,6 +402,7 @@ namespace PepperX.Core.Nfs
             {
                 // Data written before the new time must not carry a later commit time over it.
                 await _Data.CommitAsync(target.ObjectId, token).ConfigureAwait(false);
+                ForgetRead();
                 _RecentWrites.TryRemove(target.ObjectId, out _);
             }
 
@@ -416,7 +418,7 @@ namespace PepperX.Core.Nfs
             bool attributes = update.Mode != null || update.Uid.HasValue || update.Gid.HasValue || update.AccessedUtc.HasValue || update.ModifiedUtc.HasValue;
             if (update.SizeBytes.HasValue || attributes)
             {
-                await _Files.UpdateAttributesAsync(target.Served.Container.Name, target.ObjectId, update, null, token).ConfigureAwait(false);
+                await ChangeAsync(() => _Files.UpdateAttributesAsync(target.Served.Container.Name, target.ObjectId, update, null, token)).ConfigureAwait(false);
                 if (update.SizeBytes.HasValue) NoteWrite(target.ObjectId);
             }
             Forget(target.SourceId);

@@ -1163,6 +1163,14 @@ Log:
   NFS, FS API, namespace, container delete, and Warden coverage suites, 142 passed, 16 skipped, 0 failed.
 - 2026-12-25: FP7.7 merged (fp/fpgaps). Kernel NFS over TLS with a verified certificate: 59 of 59 checks for v4.0 to v4.2 in both
   modes, through a TLS relay because Docker Desktop's kernel has no TLS for NFS.
+- 2026-12-26: **Database cost of a request.** OpenNFS asks for the same object several times in one RPC (identity, attributes, access, the operation), and each
+  time cost three round trips or more. `NfsRequestMemo` keeps what one RPC has read, on its `NfsCallerContext`. Whatever changes something or
+  can wait for another client empties it, and admission and permissions are checked every time as before. An object's place and entry
+  come in one statement (`INamespaceMethods.FindAsync`), its row without labels, tags, and parts, and a page of a listing in one
+  (`IExtentMethods.ReadCurrentRowsAsync`). Round trips before and after: v4.1 LOOKUP 14 and 3, one folder down 22 and 6, of a missing name 6 and 2; ACCESS with GETATTR 23
+  and 3; v3 LOOKUP 7 and 3, v3 GETATTR 6 and 3; SETATTR 57 and 27; OPEN that creates 108 and 65; RENAME 106 and 36; READDIR of 100 names 321 and 7. The
+  `NfsCost` suite fails when one grows. What is left of the last three writes is the services' own checks before the change and after
+  its recall, which other protocols pay too.
 
 ### FP8. SMB on a node
 
