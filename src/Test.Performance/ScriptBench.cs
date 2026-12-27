@@ -35,7 +35,7 @@ namespace Test.Performance
                 WardenArm arm = WardenArm.Parse(spec);
                 if (arm.RespHost == null) throw new ArgumentException("Arm '" + arm.Name + "' needs resp=host:port.");
                 bool redis = arm.Name == "redis";
-                arms.Add(new BenchTarget { Name = arm.Name, Host = arm.RespHost, Port = arm.RespPort, RestBaseUrl = arm.RestUrl, S3BaseUrl = arm.S3Url, IsPepperX = !redis, Mode = redis ? "redis" : mode, MayFlush = true });
+                arms.Add(new BenchTarget { Name = arm.Name, Host = arm.RespHost, Port = arm.RespPort, RestBaseUrl = arm.RestUrl, S3BaseUrl = arm.S3Url, WebSocketUrl = arm.WebSocketUrl, McpUrl = arm.McpUrl, IsPepperX = !redis, Mode = redis ? "redis" : mode, MayFlush = true });
             }
             if (arms.Count == 0)
             {
@@ -45,6 +45,7 @@ namespace Test.Performance
 
             List<Workload> workloads = new List<Workload>();
             List<Workload> all = WorkloadCatalog.All();
+            all.AddRange(ObjectWorkloadCatalog.All());
             foreach (string name in options.Workloads)
             {
                 Workload? workload = all.FirstOrDefault(w => w.Name == name);

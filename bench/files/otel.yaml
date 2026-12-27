@@ -1,0 +1,15 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+exporters:
+  nop:
+service:
+  pipelines:
+    metrics: { receivers: [otlp], exporters: [nop] }
+    traces: { receivers: [otlp], exporters: [nop] }
+    logs: { receivers: [otlp], exporters: [nop] }
+  telemetry:
+    metrics:
+      address: 0.0.0.0:8888

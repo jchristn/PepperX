@@ -9,6 +9,7 @@ Benchmark scripts. Results, with the commit, images, and host they ran on, go to
 | `warden.sh` | `archive/WARDEN_PLAN.md` W19: what Warden costs, on the running Warden stack (`docker/compose.warden.yaml`) |
 | `s3.sh` | `S3_IMPROVEMENTS_PLAN.md` S27: the S3 endpoint before and after the S3 plan, direct to a node and through Warden |
 | `scripts.sh` | `archive/EVAL_SUPPORT_PLAN.md` E13: Lua scripts against Redis, and what scripting costs everybody else. One command for the whole pass |
+| `files.sh` | `FILE_PROTOCOLS_PLAN.md` FP17: NFS and SMB on a node and through Warden, against S3 and a Linux knfsd, and what they cost everybody else. One command per arm |
 
 ## Warden (W19)
 
@@ -299,3 +300,95 @@ out and listed.
 ### Results
 
 None yet. The pass needs a quiet machine.
+
+## Files (FP17)
+
+`files.sh` measures NFS and SMB. Each arm is one command and answers its own hypotheses, which are fixed in
+`FILE_PROTOCOLS_PLAN.md` (Performance targets).
+
+```bash
+bench/files.sh sequential            # the full measurement, on a quiet machine
+bench/files.sh sequential --smoke    # minutes: proves that the arm works end to end; its numbers are void
+```
+
+It needs Docker and nothing else on the host. Every pass rebuilds its images with `docker buildx --load`, starts a compose project of
+its own (`px-fp17-<run>`, no published ports), and removes both at the end, also after Ctrl-C. Nothing is pushed. Results
+go to `results/files-<commit>-<arm>-<time>.json`; those of smoke runs are not kept in git.
+
+### Arms
+
+| Arm | What it does | Answers | Wrong if |
+|---|---|---|---|
+| `sequential` | Writes and reads one object of 1 GiB over S3, NFSv4.1, and encrypted SMB 3.1.1, on the node and through Warden, and on knfsd | H-F1, H-F2, H-F6 | NFS writes below 70% of S3 `PutObject`; NFS reads below 80% of `GetObject`; SMB reads below 60% of NFS |
+| `random` | `fio`: 4 KiB writes at random places in a file of 256 MiB for 60 s, with an fsync after each MiB (UNSTABLE writes and one COMMIT). Then the same with every write synchronous | H-F3 | fewer than 2,000 writes a second for one client |
+| `git` | `git clone` of a generated repository of 50,000 files, then a cold `git status` | H-F4 | it takes 3 times as long as on knfsd, or longer |
+| `rename` | Renames a folder with 100,000 descendants, and reads files at the new name over the same path and over S3 | H-F5 | the median is 50 ms or more |
+| `metadata` | getattr, open, create, setattr, lock, readdir, rename, unlink, and 4 KiB reads and writes, one at a time | H-F7 | the median of an operation through Warden is twice that of the node, or more |
+| `telemetry` | The operations of `metadata` over NFS and SMB in Durable mode, on `c6105b54` (before FP14.2) and `f771c1c2` (after it) | FP14.4 | no limit was set: the report gives the ratio, next to the ratio of the old build to itself |
+| `regression` | Whole objects of 1 KiB and 16 MiB over S3 and REST, 1 KiB over WebSockets and MCP, 1 KiB and 1 MiB over RESP, metadata search, and `FT.SEARCH`, on 0.6.0 and on the working tree, in Durable and Memory mode | H-F0, and search of FP1.9 | throughput below 95%, or p50 or p99 at 105% or more, of 0.6.0 |
+
+H-F8 (latency by the depth of a key) and H-F9 (`ListObjectsV2` over a million keys) have no arm here.
+
+The first five run on a cluster: two controllers on one PostgreSQL, three storage nodes with three copies, Warden in front of
+the controller that is also measured directly, and knfsd exporting ext4 with `sync`. The last two start fresh servers for every round, each
+build on a database of its own.
+
+### How the numbers are made
+
+- **Builds and paths alternate.** Within a round all paths or builds run one after the other, and the order changes with the round.
+- **Comparisons are paired by round**: the ratio is taken within each round, and the report gives the geometric mean with its 95% interval.
+  A hypothesis is met or missed only when the whole interval is on one side of the limit, after at least 3 rounds. Otherwise the report says
+  `not decided`: repeat with more `--rounds`.
+- **`before-again`** is a second copy of the old build. Its ratio to `before` shows the noise. If that is not 100% within its
+  interval, do not trust the other ratios. `regression` judges dozens of figures at 95%, so repeat a single narrow miss before
+  acting on it.
+- **A quiet machine.** The limits are those of `scripts.sh`. A busy machine is refused with exit code 3. `--allow-busy` goes on, and
+  the results then say that they are not valid. Before each round the script waits up to 5 minutes for quiet. The load is recorded
+  before and after each round. A round that began or ended busy makes the verdicts `void`.
+
+### What shows that the protocol was measured
+
+- One path is mounted at a time, and the only server connected must be the one named. (The Linux client would otherwise send all NFSv4.1
+  mounts of a server through one session.)
+- The client is unmounted and mounted again before every timed read, so its page cache is gone. Every path reads once without a clock
+  first, so the caches of the servers are equally warm: these are warm reads of the server.
+- The network counters of the client's container must show at least the bytes, or the calls, that the work needs. NFS calls are also counted
+  by the kernel (`/proc/self/mountstats`): a round without one COMMIT for each MiB, or with fewer `OPEN` than files opened, is refused.
+- Where a server lets the client answer alone (a lock under a delegation or a lease), the operation is noted as not measured. It gets no latency.
+- SMB mounts must say `vers=3.1.1` and `seal`. Every MiB read is checked for its number, clones for all their files, and every reply of
+  `regression` for its content.
+- `telemetry` checks at the collector that metrics and spans arrived.
+
+### Durations
+
+Estimates, scaled up from smoke runs on a busy machine; no full run has been made. A smoke run takes 1 to 6 minutes after the images are
+built, `regression` about 10.
+
+| Arm | Rounds | Full run, about |
+|---|---|---|
+| `sequential` | 5 | 40 minutes |
+| `random` | 5 | 70 minutes |
+| `git` | 3 | 5 to 6 hours, nearly all of it on `nfs-node` |
+| `rename` | 5 | 25 minutes |
+| `metadata` | 5 | 1.5 to 2 hours |
+| `telemetry` | 10 | 2 to 4.5 hours |
+| `regression` | 8 | 4 hours |
+
+### Limits
+
+- **NFS over TLS goes through a relay.** The kernel of Docker Desktop has no TLS for sockets (`CONFIG_TLS`), so `xprtsec` does not work. Warden
+  takes NFS clients by certificate only, so `tests/files/warden-nfs/tls_relay.py` does the TLS in the client's container. H-F7 therefore compares
+  Warden with `nfs-node-tls`, the node through the same relay. The ratio is Warden's cost plus an equal part on both sides, which
+  brings it closer to 1 than it would be without the relay; compare `nfs-node` with `nfs-node-tls` to see how much. Throughput of `nfs-warden` is
+  limited by the relay and is not a result.
+- **One machine.** Client, servers, PostgreSQL, and knfsd share one VM, its kernel, its memory, and its disk. Containers
+  have CPUs of their own when Docker has 16 or more, but knfsd's threads are the kernel's and run on any. There is no real network, which
+  favors the protocol with more round trips.
+- **Linux clients only.** Windows and macOS clients cache and batch differently.
+- **H-F7 is a ratio.** A slow node makes Warden look good, so read it with the latencies of both, and with knfsd's.
+- **MCP** runs at 80 calls a second, because a node refuses more than 100. Its latency is compared, not its throughput.
+- `metadata`, `rename`, and `telemetry` turn the client's attribute cache off. Real clients keep it and send fewer calls.
+
+### Results
+
+None yet. The passes need a quiet machine (FP17.2).

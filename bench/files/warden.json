@@ -1,0 +1,9 @@
+{
+  "management": { "hostname": "0.0.0.0", "port": 9000 },
+  "dataPlane": {
+    "rest": { "enabled": true, "hostname": "0.0.0.0", "port": 8000 },
+    "s3": { "enabled": true, "hostname": "0.0.0.0", "port": 8001 }
+  },
+  "backend": { "nodeHostname": "node-a", "proxyProtocol": true },
+  "logging": { "consoleLogging": true, "fileLogging": false, "minimumSeverity": "Warn" }
+}

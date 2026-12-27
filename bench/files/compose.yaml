@@ -1,0 +1,207 @@
+# The stacks of bench/files.sh. Not a deployment. No port is published, and nothing has a fixed name: the project is
+# px-fp17-<run>, so runs, tests, and other stacks do not meet.
+#
+#   profile cluster   node-a and node-b on one PostgreSQL and three storage nodes (three copies, the default policy), Warden
+#                     in front of node-a, a Linux knfsd that exports ext4, and the client
+#   profile builds    the same node from different builds, one database each on one PostgreSQL, and what drives them
+#
+# files.sh sets every BENCH_* variable. The keys are for this stack only and go with it.
+
+x-node: &node
+  image: ${BENCH_IMAGES}-node
+  healthcheck: &health
+    test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/v1.0/api/health"]
+    interval: 2s
+    timeout: 5s
+    start_period: 60s
+    retries: 10
+
+x-node-environment: &node-environment
+  PEPPERX_DB_HOSTNAME: postgres
+  PEPPERX_DB_USERNAME: pepperx
+  PEPPERX_DB_PASSWORD: pepperx
+  PEPPERX_TELEMETRY_ENABLED: "false"
+  PEPPERX_NFS_ENABLED: "true"
+  PEPPERX_SMB_ENABLED: "true"
+
+x-cluster-node: &cluster-node
+  <<: *node
+  profiles: [cluster]
+  cpuset: "${BENCH_NODE_CPUS}"
+  depends_on:
+    postgres: { condition: service_healthy }
+    storage-1: { condition: service_healthy }
+    storage-2: { condition: service_healthy }
+    storage-3: { condition: service_healthy }
+  volumes:
+    # What compose.warden.yaml ships: controllers of one cluster that trust Warden's forwarded addresses.
+    - ../../docker/warden/node.json:/app/pepperx.json:ro
+    - ${BENCH_WORK}/certs:/certs:ro
+
+x-cluster-environment: &cluster-environment
+  <<: *node-environment
+  PEPPERX_DB_DATABASE: pepperx
+  PEPPERX_STORAGE_SEEDS: storage-1,storage-2,storage-3
+  PEPPERX_STORAGE_CLUSTER_KEY: &cluster-key files-bench-key-not-for-production-use
+  PEPPERX_NFS_TLS_PEM_CERTIFICATE_FILE: /certs/server.pem
+  PEPPERX_NFS_TLS_PEM_PRIVATE_KEY_FILE: /certs/server.key
+
+x-storage: &storage
+  profiles: [cluster]
+  image: ${BENCH_IMAGES}-storage
+  cpuset: "${BENCH_STORAGE_CPUS}"
+  healthcheck:
+    <<: *health
+    test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8010/v1.0/api/health"]
+
+# One build of the node, alone on its database with its storage node in process. The image, the telemetry, and the mode
+# are files.sh's.
+x-build: &build
+  <<: *node
+  profiles: [builds]
+  cpuset: "${BENCH_NODE_CPUS}"
+  mem_limit: 1536m
+  depends_on:
+    postgres: { condition: service_healthy }
+  volumes:
+    - ../config/${BENCH_CONFIG:-durable.json}:/app/pepperx.json:ro
+    - /app/data
+
+x-build-environment: &build-environment
+  <<: *node-environment
+  PEPPERX_NFS_ENABLED: "${BENCH_FILES}"
+  PEPPERX_SMB_ENABLED: "${BENCH_FILES}"
+  PEPPERX_MODE: ${BENCH_MODE:-Durable}
+  PEPPERX_TELEMETRY_ENABLED: "${BENCH_TELEMETRY:-false}"
+  PEPPERX_TELEMETRY_OTLP_ENDPOINT: http://otel:4317
+
+services:
+  postgres:
+    image: postgres:17
+    profiles: [cluster, builds]
+    # New rows are analyzed within seconds, so that a measurement does not depend on whether the minute was just up.
+    command: ["postgres", "-c", "max_connections=600", "-c", "autovacuum_naptime=5s"]
+    cpuset: "${BENCH_POSTGRES_CPUS}"
+    environment:
+      POSTGRES_USER: pepperx
+      POSTGRES_PASSWORD: pepperx
+      POSTGRES_DB: pepperx
+    volumes:
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # Over TCP: the server that runs the init script answers only on its socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pepperx -d pepperx"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  storage-1:
+    <<: *storage
+    environment: { PEPPERX_STORAGE_NODE_CLUSTER_KEY: *cluster-key, PEPPERX_STORAGE_NODE_VOLUMES: /data/volume1, PEPPERX_STORAGE_NODE_HOST: storage-1 }
+    volumes: [/data/volume1]
+  storage-2:
+    <<: *storage
+    environment: { PEPPERX_STORAGE_NODE_CLUSTER_KEY: *cluster-key, PEPPERX_STORAGE_NODE_VOLUMES: /data/volume1, PEPPERX_STORAGE_NODE_HOST: storage-2 }
+    volumes: [/data/volume1]
+  storage-3:
+    <<: *storage
+    environment: { PEPPERX_STORAGE_NODE_CLUSTER_KEY: *cluster-key, PEPPERX_STORAGE_NODE_VOLUMES: /data/volume1, PEPPERX_STORAGE_NODE_HOST: storage-3 }
+    volumes: [/data/volume1]
+
+  node-a:
+    <<: *cluster-node
+    environment: { <<: *cluster-environment, PEPPERX_NODE_ID: node-a }
+
+  # The second controller carries no load. It is there because sharing a cluster costs something: events, locks, and leases.
+  node-b:
+    <<: *cluster-node
+    cpuset: "${BENCH_STORAGE_CPUS}"
+    environment: { <<: *cluster-environment, PEPPERX_NODE_ID: node-b }
+
+  warden:
+    profiles: [cluster]
+    image: ${BENCH_IMAGES}-warden
+    cpuset: "${BENCH_WARDEN_CPUS}"
+    depends_on:
+      node-a: { condition: service_healthy }
+    environment:
+      PEPPERX_WARDEN_DB_TYPE: postgresql
+      PEPPERX_WARDEN_DB_SERVER: postgres
+      PEPPERX_WARDEN_DB_DATABASE: warden
+      PEPPERX_WARDEN_DB_USERNAME: pepperx
+      PEPPERX_WARDEN_DB_PASSWORD: pepperx
+      PEPPERX_WARDEN_ADMIN_API_KEY: ${BENCH_ADMIN_KEY}
+      PEPPERX_WARDEN_AUTH_TOKEN_KEY: ${BENCH_TOKEN_KEY}
+      PEPPERX_WARDEN_AUTH_SECRET_KEY: ${BENCH_SECRET_KEY}
+      PEPPERX_WARDEN_BOOTSTRAP_EXAMPLE_DATA: "false"
+      PEPPERX_WARDEN_NFS_ENABLED: "true"
+      PEPPERX_WARDEN_NFS_TLS_CERTIFICATE: /certs/server.pem
+      PEPPERX_WARDEN_NFS_TLS_KEY: /certs/server.key
+      PEPPERX_WARDEN_SMB_ENABLED: "true"
+    volumes:
+      - ./warden.json:/app/warden.json:ro
+      - ${BENCH_WORK}/certs:/certs:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9000/v1.0/api/ready"]
+
+  # The kernel's own NFS server, on ext4 (the entry checks that). Its threads are the kernel's: no cpuset holds them.
+  knfsd:
+    profiles: [cluster]
+    image: ${BENCH_IMAGES}-client
+    privileged: true
+    init: true
+    command: ["/bench/knfsd.sh"]
+    volumes: [/export]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "test", "-e", "/run/knfsd-ready"]
+
+  client:
+    image: ${BENCH_IMAGES}-client
+    profiles: [cluster, builds]
+    privileged: true
+    init: true
+    hostname: files-bench-client
+    cpuset: "${BENCH_CLIENT_CPUS}"
+    command: ["sleep", "infinity"]
+    environment:
+      BENCH_ADMIN_KEY: ${BENCH_ADMIN_KEY}
+    volumes:
+      - ${BENCH_WORK}/rounds:/rounds
+      - ${BENCH_WORK}/certs:/certs:ro
+      - /scratch
+
+  before:
+    <<: *build
+    image: ${BENCH_IMAGES}-before
+    environment: { <<: *build-environment, PEPPERX_DB_DATABASE: before }
+  before-again:
+    <<: *build
+    image: ${BENCH_IMAGES}-before
+    environment: { <<: *build-environment, PEPPERX_DB_DATABASE: before_again }
+  after:
+    <<: *build
+    image: ${BENCH_IMAGES}-after
+    environment: { <<: *build-environment, PEPPERX_DB_DATABASE: after }
+  after-off:
+    <<: *build
+    image: ${BENCH_IMAGES}-after
+    environment: { <<: *build-environment, PEPPERX_DB_DATABASE: after_off, PEPPERX_TELEMETRY_ENABLED: "false" }
+
+  # Takes what the nodes export and drops it, so that telemetry costs what it costs with a collector that answers.
+  otel:
+    profiles: [builds]
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    cpuset: "${BENCH_CLIENT_CPUS}"
+    volumes:
+      - ./otel.yaml:/etc/otelcol-contrib/config.yaml:ro
+
+  # Test.Performance (bench/scripts.Dockerfile).
+  load:
+    profiles: [builds]
+    image: ${BENCH_IMAGES}-load
+    cpuset: "${BENCH_CLIENT_CPUS}"
+    volumes:
+      - ${BENCH_WORK}/rounds:/rounds
+      - /sys/fs/cgroup:/host-cgroup:ro
